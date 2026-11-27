@@ -1,0 +1,355 @@
+# Journal de cadrage
+
+Cadrage du 2026-11-27. La spec `docs/specs/1-tomorrow-code.md` et les ADR 0001-0013 en dérivent. En
+cas de conflit, ce journal fait foi, et une décision plus bas remplace une décision plus haut.
+
+## Principes produit
+
+- **Motif :** performance et scalabilité d'abord, puis distribution en binaire unique.
+- **Autonomie :** l'outil travaille seul. L'humain cadre et ne décide que de ce qui est vraiment
+  important.
+- **Enjeux :** productivité, visibilité sur l'avancée vers les objectifs, mesure.
+- **Contrôle absolu :**
+  - transparence totale ;
+  - pilotage en direct ;
+  - politique souveraine ;
+  - plan de contrôle multi-agents (Claude Code et Codex CLI comme exécutants).
+- **UX :** soignée et simple. Se distinguer de Claude Code, Codex et opencode par la simplicité et
+  l'efficacité.
+- **Indépendance :** harness indépendant, 100 % compatible avec l'écosystème (Claude Code, Codex,
+  skills). L'orchestrateur et la méthode (skills, plugins comme tomorrow-dev) ont des responsabilités
+  séparées.
+- **Nom :**
+  - produit : Tomorrow Code ;
+  - commande : `tmrw`, avec des alias simples et mémorisables ;
+  - dépôt : `tomorrow-code`, privé au départ. Le fork TS `sycatle/syacode` garde son nom ; il est gelé
+    et ne reçoit que des correctifs.
+- **Distribution :** usage personnel d'abord (Linux x86_64), public plus tard.
+
+## Architecture
+
+| Sujet | Décision |
+|---|---|
+| Base | Code neuf. Le fork TS sert de référence produit, codex-rs (Apache-2.0) de référence technique |
+| Cohabitation | Binaire parallèle au fork TS, qui reste utilisable jusqu'à la bascule |
+| Core | Commandes et flux d'événements typés uniquement, JSON serde de type JSON-RPC, transport pluggable |
+| Exécution | Développement en local sur ce PC. Le produit doit être portable et facile à installer sur un VPS pour du 24 h/24 |
+| Installation | Binaire statique musl, `tmrw daemon install` (systemd user), `tmrw remote add` (bootstrap SSH, sans copie de secrets) |
+| Workspace | ~8 crates par domaine |
+| Stockage | Journal append-only SQLite, rusqlite et un thread écrivain unique (group commit) |
+| Providers | Anthropic Messages natif + client OpenAI-compatible (OpenAI, modèles locaux ; pas de llm-router) |
+| Auth | Login OAuth propre à Tomorrow Code. Les clés API sont lues depuis l'auth.json du fork |
+| Config | `tmrw.jsonc` séparé (utilisateur + projet), prioritaire. opencode.json reste lu pour l'existant |
+| Dev loop | Local avec garde-fous (-j limité, profil dev allégé, sccache). Release et suites lourdes sur build-host |
+| Perf | Remplacé par le banc dès la tranche 1 (voir plus bas). Les règles de conception restent |
+| Socle | tokio, reqwest+rustls, serde, thiserror/anyhow, tracing dans un fichier, édition 2024, mimalloc, nextest+insta, ratatui+crossterm |
+
+## Outils et exécution
+
+| Sujet | Décision |
+|---|---|
+| Noms et schémas | Ceux de Claude Code en interne (Read, Edit, Write, Bash, Grep, Glob, Task, TodoWrite, WebFetch) ; mapping seulement pour GPT |
+| Édition | str_replace pour Claude, apply_patch pour GPT |
+| Bash | Un processus par appel, cwd et env suivis par le core, PTY à la demande |
+| Recherche | Crates ripgrep embarqués (grep-searcher, ignore, globset) |
+| Sandbox | Port Rust de la conception de srt (sandbox-runtime de Claude Code, Apache-2.0) : bwrap, seccomp (seccompiler), proxy HTTP/SOCKS embarqué avec filtrage par domaine. Schéma `sandbox` de Claude Code lu tel quel, règles Read/Edit/WebFetch fusionnées, bloc du fork converti |
+| MCP | rmcp (SDK officiel), côté client |
+| Git | git CLI partout |
+| Index | Liste de fichiers incrémentale (ignore + notify) + LSP paresseux pour symboles et diagnostics |
+| Undo | Dépôt git fantôme par projet, instantané à chaque tour |
+| Isolation | Worktree dédié pour les agents qui écrivent ; les agents en lecture partagent celui du parent |
+| Compaction | Résumé structuré par petit modèle + N derniers tours. Les vieilles sorties d'outils deviennent des références au journal. Préfixe intact |
+| Tokens | Usage renvoyé par l'API + estimation calibrée, sans tokenizer embarqué |
+
+## TUI
+
+- Plein écran alterné, vue virtualisée.
+- pulldown-cmark et syntect, avec des grammaires chargées paresseusement.
+
+## Compatibilité écosystème
+
+- **Hooks :** le format du fork (commande, HTTP, petit modèle, Jev) et les plugins Claude. La
+  compatibilité Claude Code est maximisée.
+- **Surfaces Claude Code :**
+  - settings.json sur 3 niveaux (permissions, hooks au protocole exact, env) ;
+  - commandes, agents, skills et plugins ;
+  - CLAUDE.md complet (hiérarchie, `@imports`, rules) ;
+  - statusline et output styles.
+- **Headless :** compatible `claude -p` (stream-json, --resume, --allowedTools, --permission-mode),
+  avec des extensions.
+- **Modes de permission :** default, acceptEdits, plan et bypassPermissions, plus `auto`.
+- **Primitives natives pour les plugins :**
+  - des champs optionnels namespacés `tomorrow.*` dans le frontmatter (SKILL.md, agents) et dans
+    plugin.json ;
+  - une spec ouverte ;
+  - les autres harness ignorent ces champs.
+- **Daemon :** la méthode (quoi lancer, avec quel rôle) reste dans les plugins. La mécanique
+  (supervision, heartbeat, résultats typés, quota, reprise, worktrees chauds) est dans le runtime.
+
+## Productivité, visibilité, mesure
+
+- **Hiérarchie :** objectif > epic > ticket > session. Stockage local d'abord (voir « Travaux » plus
+  bas), qui remplace « GitHub source de vérité ».
+- **Métriques :** coût, flux, qualité, autonomie.
+- **Visibilité :** cockpit TUI et digest d'abord, puis web léger et desktop avant la bascule.
+- **Sollicitation :**
+  - une inbox de décisions asynchrone, avec une recommandation pour chaque décision ;
+  - l'agent continue ses branches indépendantes en attendant ;
+  - après un délai, la recommandation est appliquée si la décision est réversible.
+- **Frontière de décision :** te remontent le cadrage (produit, design, archi non tranchés) et
+  l'irréversible (données, interface publique, argent, sécurité, prod). L'agent décide le reste, merge
+  compris quand les preuves sont vertes.
+- **Budget :** un budget par ticket, avec une entrée inbox à 80 % et un arrêt propre à 100 %.
+- **Accélérateurs :**
+  - pool de worktrees chauds ;
+  - estimation avant lancement ;
+  - routage par phase ;
+  - best-of-N sur tickets durs.
+- **Canaux :** adaptateurs externes en JSON lignes sur stdin/stdout, webhook sortant fourni. Aucun
+  canal compilé dans le binaire.
+
+## UX
+
+- **Accueil :** une ligne d'intention au-dessus du cockpit (À décider, En cours, Livré, avec le coût et
+  l'avancée par objectif).
+- **Profondeur :**
+  - une même entrée, profondeur choisie automatiquement ;
+  - une petite tâche part en mode direct, comme Claude Code (dossier courant, sans ticket, sans
+    worktree ni cadrage) ;
+  - une grosse tâche part en cadrage puis en travail autonome ;
+  - le choix est annoncé, et une touche bascule dans les deux sens.
+- **Mode direct :**
+  - la conversation en plein écran, avec un bandeau cockpit d'une ligne ;
+  - journal, mesure, politique et undo restent actifs ;
+  - la preuve est suggérée, pas imposée.
+- **Notions :** intention, travail, décision, livraison. Le reste (sessions, agents, worktrees, outils,
+  payload) est visible au zoom.
+- **Onboarding :**
+  - détection automatique de Claude Code, Codex et opencode (skills, plugins, MCP, agents, clés) ;
+  - un seul écran de confirmation, avec le login OAuth.
+- **CLI :** anglais court, alias d'une lettre : `tmrw`, `tmrw "…"`, `d`, `s`, `l`, `p`, `x`, `-p`.
+- **Clavier :** palette Ctrl-K, touches uniques contextuelles avec barre d'aide, `/` pour les commandes
+  et les skills.
+- **Zoom :** récit condensé et dépliable jusqu'au détail brut.
+- **Langue :** catalogue EN (par défaut) et FR dès le début.
+- **Style :** palette ANSI du terminal, un seul accent, mode contraste élevé.
+
+## Moteur, exécutants, méthode
+
+- **Moteur natif :** il doit faire mieux que Claude Code (tokens, perf, succès). Il s'inspire des
+  réimplémentations open source et des méthodes publiées (recherche en cours).
+- **Exécutants externes :**
+  - Claude Code et Codex en ACP d'abord, en headless (`claude -p`, `codex exec`) à défaut ;
+  - `tmrw` s'expose lui-même en ACP.
+- **Abonnement :** le moteur natif utilise l'OAuth de l'abonnement Claude. Le risque de blocage par
+  Anthropic est accepté.
+  - Plan B : à la première erreur d'auth typée « client non autorisé », les travaux en cours se garent
+    et une décision part dans l'inbox (exécutant Claude Code, clé API ou autre provider). Le journal
+    fait foi, rien ne se perd.
+- **Méthode minimale intégrée :**
+  - intention → questions groupées → plan court → exécution → preuves → livraison ;
+  - un plugin la remplace entièrement.
+- **Preuve :** imposée nativement avant « Livré » en travail autonome :
+  - codes de sortie des vérifications déclarées (`tomorrow.proofs`, AGENTS.md, détection
+    Cargo/package.json) ;
+  - verdict du reviewer si configuré.
+- **Licence publique :** FSL, qui bascule en Apache-2.0 après 2 ans.
+- **Données :**
+  - les secrets sont masqués avant le journal et avant le modèle ;
+  - journal détaillé conservé 90 jours (réglable), métriques agrégées conservées indéfiniment ;
+  - aucune télémétrie sortante.
+- **Mises à jour :** `tmrw update` manuel, signé (minisign). Le daemon redémarre entre deux tours.
+- **Contexte :**
+  - géré côté client par une projection déterministe du journal ;
+  - d'abord masquage restaurable des vieilles sorties d'outils ;
+  - puis compaction structurée au seuil min(80 % de la fenêtre, plafond tarifaire), groupée ;
+  - les fonctions serveur (context-editing, compaction) sont activables par modèle si le banc le
+    justifie.
+- **Outils :**
+  - un noyau fixe d'une douzaine d'outils, dans un ordre figé ;
+  - MCP et outils rares différés via la recherche d'outils native, ajoutés sans casser le cache ;
+  - repli BM25 maison pour les modèles locaux et les providers sans recherche native.
+- **Travail long :** un registre JSON des critères (`passes`, liés aux preuves) et un fichier de
+  progression. Une session par critère, qui commit puis s'arrête. Le harness est jetable, le journal fait
+  foi.
+- **Modèles :** un exécutant rapide, avec escalade par brief vers un modèle fort (voir Router ; cela
+  remplace « conseiller fort via advisor »). Spec et plan sont écrits par le modèle fort, et l'effort
+  est réglé par message.
+- **Reprise de codex-rs :** pas de vendoring (crates non publiées, couplées aux internes de Codex,
+  formats différents de Claude Code). Tout est réécrit en s'alignant sur Claude Code :
+  - sandbox : port de srt (voir le tableau Outils et exécution) ;
+  - politique : évaluateur maison des règles Claude Code, découpe des commandes par tree-sitter-bash ;
+  - apply_patch : parseur V4A maison d'après la spec OpenAI, validé sur les cas de test de codex
+    (repris avec attribution) ;
+  - troncature : limites de Claude Code.
+  codex-rs reste une référence technique et une source de cas de test.
+- **Banc d'évaluation dès la tranche 1 :**
+  - environ 30 tâches réelles, jouées par `tmrw` natif et par `claude -p` ;
+  - corpus tiré de l'historique git de tes dépôts, façon SWE-bench : commit avec tests, retour au
+    parent, intention donnée, tests du commit comme oracle. Tailles S et M, TS et Rust ;
+  - mesure du succès, des tokens, du coût, de la durée, des erreurs d'outils, du taux de hit du cache et
+    du comportement ;
+  - perf suivie sans bloquer : ≤ 50 ms jusqu'à la première saisie, ≤ 10 Mo par session supplémentaire,
+    50 sessions concurrentes ;
+  - lancé à la demande et sur build-host. Cette décision remplace « mesurer plus tard ».
+- **Adopté sans débat (issu de la recherche) :**
+  - préfixe strictement déterministe, cache 1 h pour les sessions longues et 5 min pour le direct ;
+  - diagnostics de cache-miss ;
+  - troncature alignée sur Claude Code (Bash 30 000 caractères puis fichier et aperçu de 2 000 ;
+    Read 25 000 tokens en vue partielle ; MCP 25 000 tokens, fichier au-delà de 50 000 caractères),
+    avec consigne actionnable ;
+  - erreurs d'outils courtes ;
+  - bootstrap de l'environnement au démarrage, timeouts courts ;
+  - notifications système injectées en cours de session ;
+  - todo obligatoire en autonome ;
+  - notification de conflit de fichiers entre agents parallèles.
+- **Cache et contexte (priorité d'ingénierie n°1, jugée au banc sur le rapport
+  qualité/perf/coût) :**
+  - préfixe canonique partagé, octet pour octet, entre agents et rôles d'un projet ; les consignes de
+    rôle arrivent en message ;
+  - TTL adaptatif par point d'arrêt : 1 h pour le préfixe partagé et les attentes, 5 min quand
+    l'agent enchaîne ;
+  - code mode local (QuickJS via rquickjs, sandboxé), qui appelle nos outils sous notre politique ;
+  - orientation juste à temps et Grep orienté agent (structure englobante, résultats déjà vus
+    résumés), symboles via le LSP, pas de repo map ;
+  - pas d'index de graphe : graphify reste un skill externe lancé à la main, hors du produit et du
+    banc ;
+  - données dynamiques en fin de contexte, lectures et éditions diff-aware, sorties filtrées ;
+  - `prompt_cache_key` côté OpenAI, compaction de préférence quand le cache est froid ;
+  - taux de hit du cache suivi au cockpit, miss expliqués.
+- **Travaux :** local d'abord (journal `tmrw`). GitHub, puis GitLab, en adaptateurs de synchronisation
+  dans les deux sens.
+- **Politique :** syntaxe de permissions Claude étendue (chemins, réseau, coûts, modèles, frontière de
+  décision), évaluée sur l'argv parsé (tree-sitter-bash, sémantique documentée de Claude Code).
+- **Remote :** le daemon écoute sur un socket Unix seul, joint par tunnel SSH. Aucun port exposé.
+- **Parité avec le fork (« rien de moins ») :** une matrice de parité est tirée de `docs/fork/seams.md`
+  et du backlog du fork. Chaque ligne reçoit un équivalent `tmrw` et une tranche, ou un remplacement
+  explicitement meilleur. La bascule n'a lieu qu'à 100 %. La matrice inclut :
+  - quota abonnement et wrap-up ;
+  - wakeups, loop, schedule et workflow ;
+  - Bash en arrière-plan et Monitor ;
+  - sous-agents en arrière-plan et `inherit` ;
+  - messagerie entre sessions, EnterWorktree et ExitWorktree ;
+  - mémoire MEMORY.md ;
+  - prompt suggestion, outil question, `plan_enter` et `plan_exit` ;
+  - garde contre l'injection, classifieur du mode auto ;
+  - pins et aperçu de compaction ;
+  - widgets, Discord Rich Presence ;
+  - WebSearch, formatters et diagnostics LSP après édition, reconnexion et OAuth MCP.
+- **Parité avec Claude Code et Codex (strict minimum) :** toutes leurs fonctionnalités sont incluses,
+  sans exception. La matrice de parité les liste à côté de celles du fork (inventaire du 2026-11-27 :
+  Claude Code 2.1.332, Codex 0.172), chacune avec sa tranche. Une fonction réservée à une autre
+  plateforme (macOS) entre dans la tranche qui ouvre cette plateforme. Moyens retenus :
+  - navigateur et computer use par MCP (chrome-devtools, playwright, wayland), avec les commandes et
+    drapeaux de Claude Code (`--chrome`, `/chrome`) qui les branchent ;
+  - cloud : le daemon distant tient lieu de cloud, avec `tmrw teleport` (session, journal, worktree,
+    branche) entre machines, et des routines cron et événementielles. Il est configurable et
+    installable par quiconque a un VPS, sans service hébergé ;
+  - OpenTelemetry, dictée vocale et agent teams (affichage tmux) inclus explicitement.
+- **Router :** natif dans `tmrw`, sans llm-router. On repart de la logique du fork, mais repensée :
+  routage relatif au provider et conçu autour du cache (le cache est propre à chaque modèle, donc
+  changer de modèle en cours de conversation relit tout le contexte sans cache).
+  - **Granularité :**
+    - l'effort change à chaque tour, par message `role: system` (Anthropic) ou `configuration_update`
+      (OpenAI), sans casser le cache sur les modèles qui le permettent ;
+    - le modèle change seulement aux frontières de contexte : nouvelle session, sous-agent,
+      compaction, cache expiré, session par critère ;
+    - exception : un passage vers le bas en cours de session est permis si le calcul montre qu'il est
+      remboursé sur les tours restants. Jamais vers le haut en cours de session.
+  - **Escalade :** l'exécutant qui bloque produit un brief borné (état, tentatives, preuves en échec).
+    Un sous-agent fort le traite dans un contexte neuf. Si l'échec persiste, la session suivante du
+    critère part sur le modèle fort. L'outil advisor n'est pas le défaut : il lit tout le transcript,
+    et les gains publiés sont faibles. Le banc le juge comme option.
+  - **Calcul :** le coût espéré est appris. Les probabilités de réussite (par type de tâche, modèle et
+    effort) partent du banc, puis sont mises à jour par les issues du journal. Le choix minimise
+    coût selon l'état du cache + P(échec) × coût de reprise, sous une cible de qualité. Chaque décision
+    est journalisée avec son calcul, et l'exploration reste prudente.
+  - **Monnaie :** sur abonnement, le coût est pondéré par l'occupation des fenêtres de 5 h et 7 j
+    (prix fictif croissant). Sur clé API, il est compté en dollars. Les deux s'additionnent.
+  - **Provider :** les paliers sont définis par provider. Le provider ne change que sur panne ou
+    quota épuisé, avec un handoff compacté par le modèle de destination.
+  - **Flotte :** peu de modèles actifs, pour garder chauds leurs préfixes partagés. Un préfixe n'est
+    préchauffé sur un modèle que si plusieurs agents l'utiliseront. Le fast mode se décide au début de
+    la session (cache séparé).
+  - **Signaux :** Jev, ou à défaut le petit modèle, les produit aux frontières seulement. Leur coût
+    entre dans le calcul.
+- **Effort :**
+  - **Granularité :** l'effort varie par type de pas : plan, première tentative, boucle d'outils,
+    débogage après un échec, preuve et revue. Il est ajusté en cours de tour par message système,
+    avec une hystérésis.
+  - **Décision :**
+    - le niveau de base vient de l'estimateur, qui choisit conjointement la paire (modèle, effort)
+      par type de pas ;
+    - les signaux du tour l'ajustent : tests en échec, appels répétés, stagnation ou édition annulée
+      le font monter, une série de réussites le fait redescendre ;
+    - le modèle peut demander plus d'effort par un outil, que le Router accorde ou refuse selon le
+      budget ;
+    - tout est journalisé.
+  - **Escalade :** d'abord l'effort, puis le brief vers un sous-agent fort, puis le modèle fort à la
+    session suivante du critère. Chaque barreau a un plafond de tentatives, et l'inbox est le dernier
+    recours.
+  - **Rôles et quota :** les sous-agents prennent l'effort de leur rôle (explore bas, reviewer haut),
+    sans héritage du parent. Quand la fenêtre de quota se remplit, l'effort baisse, sauf sur les pas
+    décisifs.
+  - **Contrôle :**
+    - `/effort` force un niveau jusqu'à nouvel ordre, et le Router ne fait plus que conseiller ;
+    - les mots-clés de Claude Code (`ultrathink`…) valent pour un seul tour ;
+    - un plancher et un plafond se règlent par ticket ou par projet ;
+    - l'effort courant est affiché au bandeau.
+  - **Cache :** sur un modèle sans effort par message, l'effort ne change qu'aux frontières.
+  - **Mesure :** effort, tokens de réflexion et issue sont journalisés par pas. Le cockpit montre la
+    répartition et la réflexion gaspillée.
+- **Jev :** service natif partagé (client unique, timeout, mode shadow, journal). Il sert au Router, au
+  classifieur du mode auto, à la garde contre l'injection, au préchargement d'outils et au tri du
+  masquage. Le petit modèle prend le relais en son absence.
+- **Web et mobile :** un client web léger (cockpit, inbox, conversation, pilotage) sur le protocole du
+  daemon, servi en local et joint par tunnel (SSH ou Tailscale), sans port public. Il est requis avant
+  la bascule et complété par les canaux.
+- **Surfaces de base d'opencode incluses dans la parité :**
+  - agent GitHub et commande `pr` ;
+  - serveur HTTP et SDK (sur le protocole du daemon) ;
+  - app desktop (coque autour du web) ;
+  - import et export de sessions, stats, liens de partage (vues du journal).
+- **Ordre de construction :**
+  1. `tmrw -p` natif minimal et banc contre `claude -p` ;
+  2. journal, outils et contexte, itérés jusqu'à battre Claude Code ;
+  3. TUI en mode direct ;
+  4. daemon, cockpit, inbox, mesure et budgets ;
+  5. autonomie (registre, preuves, worktrees chauds) ;
+  6. exécutants ACP, canaux et remote. Le moteur natif doit battre Claude Code ; l'ordre sera tranché
+  après la recherche.
+
+## System prompts (2026-11-27, après recherche sourcée)
+
+- **Ordre :**
+  1. outils ;
+  2. noyau ;
+  3. couche de famille ;
+  4. contexte projet en message ;
+  5. environnement en message, figé par session ;
+  6. rôle et historique, en ajout seul ;
+  7. messages système du tour.
+
+  Les éléments 1 à 3 sont partagés entre projets sur un même modèle (ADR 0015).
+- **Dynamique :** l'environnement (cwd, shell, OS, date, branche) arrive en message en tête de
+  conversation. Les rappels (plan, unattended, statut, wrap-up, notifications) arrivent en messages
+  `role: system` en cours de conversation, avec `clear_at` pour un seul tour. Chez OpenAI, ils passent
+  par `developer` et `configuration_update`. Aucun texte n'est collé à un `tool_result`.
+- **Variantes :** un noyau commun, une couche courte par famille (Anthropic, OpenAI, locaux) et une
+  table par modèle révisée au banc à chaque sortie.
+- **Projet :** CLAUDE.md, AGENTS.md et l'index de la mémoire sont livrés en message après le système,
+  figés par session. Les rules à `paths:` se chargent à la demande. Une modification en cours de
+  session est annoncée par un message système avec un diff court.
+- **Style :** ton normal et pourquoi expliqué, sans majuscules ni MUST. `tmrw doctor prompt` audite
+  aussi les fichiers de l'utilisateur et propose des corrections sans rien écrire.
+- **Consignes de comportement :** elles sont liées au type de pas et arrivent dans le même message
+  que le changement d'effort. Le noyau garde l'essentiel.
+- **Budget :** il n'est pas montré au modèle, sauf aux seuils d'action (85 et 95 % du quota, 80 % du
+  budget d'un ticket, compaction imminente).
+- **Source :** le prompt du fork est réécrit. Celui de Claude Code sert de référence de comportement,
+  sans être copié.
+- **Validation :** les prompts sont versionnés et leur version est inscrite au journal. Un changement
+  n'est adopté qu'avec un A/B du banc. GEPA viendra une fois le banc stable.
+- **Ordre de construction :** 7 tranches. La 7e, « parité et bascule », comprend le web léger, le
+  desktop, l'API HTTP et le SDK, ainsi que les intégrations. La bascule a lieu à 100 % de la matrice.
+  Cette décision remplace l'ordre en 6 étapes ci-dessus.
