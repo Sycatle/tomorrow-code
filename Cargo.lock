@@ -1975,6 +1975,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tmrw-config",
+ "tmrw-context",
  "tmrw-core",
  "tmrw-mcp",
  "tmrw-policy",
@@ -1996,6 +1997,9 @@ dependencies = [
 [[package]]
 name = "tmrw-context"
 version = "0.0.0"
+dependencies = [
+ "tmrw-provider",
+]
 
 [[package]]
 name = "tmrw-core"
@@ -2005,6 +2009,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tmrw-context",
  "tmrw-provider",
  "tmrw-tools",
  "tokio",

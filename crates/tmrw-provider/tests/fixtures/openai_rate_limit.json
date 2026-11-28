@@ -1,0 +1,8 @@
+{
+  "error": {
+    "message": "Rate limit reached for gpt-5.5 in organization org-fixture on tokens per min (TPM): Limit 30000, Used 29000, Requested 4000. Please try again in 6s.",
+    "type": "tokens",
+    "param": null,
+    "code": "rate_limit_exceeded"
+  }
+}

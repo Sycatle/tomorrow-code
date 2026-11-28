@@ -16,7 +16,9 @@ use tmrw_provider::{
 };
 
 /// Strings that must never reach an output: they stand for tokens.
-const SECRETS: [&str; 6] = [
+const SECRETS: [&str; 8] = [
+    CODEX_ACCESS,
+    "rt-codex-refresh",
     "sk-ant-oat-fork-access",
     "sk-ant-ort-fork-refresh",
     "sk-ant-oat-claude-access",
@@ -25,6 +27,8 @@ const SECRETS: [&str; 6] = [
     "sk-ant-ort-other-refresh",
 ];
 const FAR: u64 = 4_102_444_800_000;
+/// The shape of a ChatGPT access token: a JWT whose claims hold `exp` and the plan `plus`.
+const CODEX_ACCESS: &str = "eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X3BsYW5fdHlwZSI6InBsdXMiLCJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0LTEifX0.sig";
 
 struct Home {
     dir: tempfile::TempDir,
@@ -56,7 +60,24 @@ impl Home {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let file = json!({
             "anthropic": { "type": "oauth", "access": access, "refresh": refresh, "expires": FAR },
-            "openai": { "type": "oauth", "access": "not-ours", "refresh": "not-ours", "expires": FAR },
+        });
+        std::fs::write(path, file.to_string()).unwrap();
+    }
+
+    /// Codex CLI's `auth.json` of a ChatGPT login, in `home/.codex`.
+    fn write_codex(&self) {
+        let path = self.path("home/.codex/auth.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = json!({
+            "auth_mode": "chatgpt",
+            "OPENAI_API_KEY": null,
+            "tokens": {
+                "access_token": CODEX_ACCESS,
+                "refresh_token": "rt-codex-refresh",
+                "id_token": "id.token.codex",
+                "account_id": "acct-1",
+            },
+            "last_refresh": "2026-01-01T00:00:00Z",
         });
         std::fs::write(path, file.to_string()).unwrap();
     }
@@ -86,6 +107,7 @@ impl Home {
             .env("XDG_DATA_HOME", self.path("data"))
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
             .stdin(Stdio::null())
             .output()
             .unwrap();
@@ -380,5 +402,68 @@ async fn the_account_is_in_init_and_the_journal_and_a_switch_is_warned_and_recor
     assert_eq!(
         (switches[0].from.as_str(), switches[0].to.as_str()),
         ("ultra", "max")
+    );
+}
+
+#[test]
+fn a_chatgpt_login_is_an_openai_account_listed_beside_the_anthropic_ones() {
+    let home = Home::new();
+    home.write_fork("sk-ant-oat-fork-access", "sk-ant-ort-fork-refresh");
+    home.write_codex();
+    let origin = std::fs::read(home.path("home/.codex/auth.json")).unwrap();
+
+    let before = home.tmrw(&["auth", "list"]);
+    assert!(before.out.contains("[anthropic]"), "{}", before.out);
+    assert!(before.out.contains("[openai]"), "{}", before.out);
+    assert!(before.out.contains("Found, not imported: codex"));
+
+    let wrong = home.tmrw(&[
+        "auth",
+        "import",
+        "--source",
+        "codex",
+        "--provider",
+        "anthropic",
+    ]);
+    assert_eq!(wrong.code, Some(1));
+    assert!(wrong.err.contains("--provider openai"), "{}", wrong.err);
+
+    let imported = home.tmrw(&["auth", "import", "--source", "codex"]);
+    assert_eq!(imported.code, Some(0), "{}", imported.err);
+    assert!(
+        imported.out.contains("Imported 'codex'"),
+        "{}",
+        imported.out
+    );
+    assert!(imported.out.contains("chatgpt (plus)"), "{}", imported.out);
+
+    let status = home.tmrw(&["auth", "status", "--account", "codex"]);
+    assert_eq!(status.code, Some(0), "{}", status.err);
+    assert!(status.out.contains("provider: openai"), "{}", status.out);
+    assert!(status.out.contains("subscription: chatgpt (plus)"));
+
+    // The Anthropic side does not see it, and an import without a source finds nothing new.
+    let anthropic = home.tmrw(&["auth", "list", "--provider", "anthropic"]);
+    assert!(!anthropic.out.contains("codex"), "{}", anthropic.out);
+    let openai = home.tmrw(&["auth", "list", "--provider", "openai"]);
+    assert!(openai.out.starts_with("* codex"), "{}", openai.out);
+
+    let out = home.tmrw(&["auth", "logout", "--account", "codex"]);
+    assert_eq!(out.code, Some(0), "{}", out.err);
+    assert_eq!(
+        std::fs::read(home.path("home/.codex/auth.json")).unwrap(),
+        origin
+    );
+}
+
+#[test]
+fn the_chatgpt_sign_in_is_refused_with_the_way_around_it() {
+    let home = Home::new();
+    let done = home.tmrw(&["login", "--provider", "openai"]);
+    assert_eq!(done.code, Some(1));
+    assert!(
+        done.err.contains("auth import --source codex"),
+        "{}",
+        done.err
     );
 }

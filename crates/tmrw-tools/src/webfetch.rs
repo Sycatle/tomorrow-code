@@ -130,6 +130,7 @@ impl WebFetch {
             }],
             tools: Vec::new(),
             max_tokens: EXTRACTION_MAX_TOKENS,
+            ..Request::default()
         };
         let mut stream = self.provider.stream(request);
         while let Some(event) = stream.next().await {

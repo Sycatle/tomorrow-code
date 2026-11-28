@@ -120,7 +120,7 @@ impl Rule {
         }
         match rule {
             "Read" => matches!(tool, "Grep" | "Glob"),
-            "Edit" => matches!(tool, "Write" | "NotebookEdit" | "MultiEdit"),
+            "Edit" => matches!(tool, "Write" | "NotebookEdit" | "MultiEdit" | "apply_patch"),
             _ => {
                 rule.contains('*') && self.behavior != Behavior::Allow && bash::wildcard(rule, tool)
             }
@@ -157,7 +157,8 @@ impl Rule {
         let parameter = match self.tool.as_str() {
             "Bash" => is_name && (BASH_PARAMETERS.contains(&name) || name == "command"),
             "WebFetch" => is_name && name != "domain",
-            "Read" | "Edit" | "Write" | "Glob" | "Grep" | "NotebookEdit" | "MultiEdit" => false,
+            "Read" | "Edit" | "Write" | "Glob" | "Grep" | "NotebookEdit" | "MultiEdit"
+            | "apply_patch" => false,
             // `Agent(name)` is an agent type, and a name may hold a `:` (`plugin:agent`).
             "Agent" | "Task" => AGENT_PARAMETERS.contains(&name),
             _ => is_name,

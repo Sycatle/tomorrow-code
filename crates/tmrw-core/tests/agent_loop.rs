@@ -7,7 +7,7 @@ use futures::stream::BoxStream;
 use serde_json::json;
 use tmrw_core::{AgentConfig, Command, Event, SessionId, spawn};
 use tmrw_provider::{
-    ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role, StopReason,
+    ContentBlock, Effort, ErrorKind, Message, Provider, ProviderError, Request, Role, StopReason,
     StreamEvent, Usage,
 };
 use tmrw_tools::ToolRegistry;
@@ -99,12 +99,22 @@ impl Harness {
         cwd: &std::path::Path,
         allowed_tools: Option<Vec<String>>,
     ) -> Self {
+        Self::start_with(provider, cwd, allowed_tools, None)
+    }
+
+    fn start_with(
+        provider: Arc<ScriptedProvider>,
+        cwd: &std::path::Path,
+        allowed_tools: Option<Vec<String>>,
+        effort: Option<Effort>,
+    ) -> Self {
         let (commands, events) = spawn(AgentConfig {
             provider,
             tools: ToolRegistry::core(cwd),
             model: "test-model".into(),
             system: "test system".into(),
             allowed_tools,
+            effort,
         });
         Self { commands, events }
     }
@@ -176,6 +186,25 @@ async fn text_turn_streams_deltas_then_ends() {
             .collect::<Vec<_>>(),
         ["Read", "Grep", "Glob", "Bash"]
     );
+}
+
+#[tokio::test]
+async fn requests_carry_the_effort_and_one_cache_key_per_session() {
+    let provider = ScriptedProvider::new(vec![text_reply("a", 1, 1), text_reply("b", 1, 1)]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Harness::start_with(provider.clone(), dir.path(), None, Some(Effort::High));
+
+    core.prompt("one").await;
+    core.turn().await;
+    core.prompt("two").await;
+    core.turn().await;
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        assert_eq!(request.effort, Some(Effort::High));
+        assert_eq!(request.cache_key.as_deref(), Some("s1"));
+    }
 }
 
 #[tokio::test]

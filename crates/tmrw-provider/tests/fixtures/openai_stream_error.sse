@@ -1,0 +1,6 @@
+event: response.created
+data: {"type":"response.created","response":{"id":"resp_0a1b","object":"response","status":"in_progress","output":[]},"sequence_number":0}
+
+event: error
+data: {"type":"error","error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"Slow down","param":null},"sequence_number":1}
+

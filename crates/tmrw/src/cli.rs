@@ -1,5 +1,6 @@
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
+use tmrw_provider::Effort;
 
 /// The options of `claude -p` that tmrw honors, with Claude Code's names (ADR 0005).
 #[derive(Debug, Default, Parser)]
@@ -53,8 +54,17 @@ pub struct Cli {
     #[arg(long)]
     pub dangerously_skip_permissions: bool,
 
+    /// The model; `gpt-…`, `codex-…` and `o3`-style names go to OpenAI, the others to Anthropic
     #[arg(long)]
     pub model: Option<String>,
+
+    /// The provider serving the model, instead of the one its name implies
+    #[arg(long, value_enum)]
+    pub provider: Option<LoginProvider>,
+
+    /// The reasoning effort: low, medium, high, xhigh or max, clamped to what the model accepts
+    #[arg(long)]
+    pub effort: Option<Effort>,
 
     /// The named account to use first (see `tmrw auth list`); the failover order still applies
     #[arg(long, value_name = "NAME")]
@@ -99,8 +109,7 @@ pub enum Command {
         account: Option<String>,
     },
     /// List, inspect, import, order and remove the named accounts
-    #[command(subcommand)]
-    Auth(AuthCommand),
+    Auth(AuthArgs),
     /// Run tmrw and `claude -p` on the bench corpus and report cost, cache and perf
     Bench(Box<crate::bench::Args>),
     /// Configure and inspect MCP servers
@@ -108,20 +117,41 @@ pub enum Command {
     Mcp(McpCommand),
 }
 
-#[derive(Debug, Clone, Copy, Default, ValueEnum)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub enum LoginProvider {
     #[default]
     Anthropic,
+    Openai,
+}
+
+impl LoginProvider {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Anthropic => tmrw_provider::ANTHROPIC,
+            Self::Openai => tmrw_provider::OPENAI,
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct AuthArgs {
+    /// The provider whose accounts to act on; `list`, `status` and `import` cover both without it
+    #[arg(long, value_enum, global = true)]
+    pub provider: Option<LoginProvider>,
+    #[command(subcommand)]
+    pub command: AuthCommand,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum ImportSource {
     /// tmrw's own login, from before accounts existed
     Tmrw,
-    /// The `anthropic` entry of the fork's `auth.json`
+    /// The `anthropic` (or, with `--provider openai`, `openai`) entry of the fork's `auth.json`
     Fork,
     /// A Claude Code `.credentials.json`, from `~/.claude` or any `CLAUDE_CONFIG_DIR`
     ClaudeCode,
+    /// Codex CLI's `auth.json` (`~/.codex` or `$CODEX_HOME`): a ChatGPT subscription login
+    Codex,
 }
 
 #[derive(Debug, Subcommand)]

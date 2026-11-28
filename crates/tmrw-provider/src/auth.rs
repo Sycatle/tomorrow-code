@@ -22,6 +22,8 @@ const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const SCOPES: &str = "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload user:plugins";
 /// Entry of both `auth.json` files that holds the Anthropic credential.
 const PROVIDER_KEY: &str = "anthropic";
+/// Entry of the fork's `auth.json` that holds the ChatGPT or API credential.
+pub(crate) const OPENAI_KEY: &str = "openai";
 /// Key of Claude Code's `~/.claude/.credentials.json` that holds the subscription login.
 const CLAUDE_CODE_KEY: &str = "claudeAiOauth";
 /// Default lifetime when the token endpoint omits `expires_in`.
@@ -63,27 +65,41 @@ pub enum StoredCredential {
 
 #[derive(Debug, Clone, Copy)]
 enum Layout {
-    /// `{"anthropic": {"type": "oauth", "access", "refresh", "expires"}}`, tmrw's and the fork's.
-    Entry,
+    /// `{"<provider>": {"type": "oauth", "access", "refresh", "expires"}}`, tmrw's and the fork's.
+    Entry(&'static str),
     /// `{"claudeAiOauth": {"accessToken", "refreshToken", "expiresAt"}}`, Claude Code's.
     ClaudeCode,
+    /// Codex CLI's `{"auth_mode": "chatgpt", "tokens": {"access_token", "refresh_token",
+    /// "id_token", "account_id"}, "last_refresh"}`. It has no expiry field: the access token is a
+    /// JWT, and its `exp` claim is the expiry.
+    Codex,
 }
 
 impl Layout {
     fn object(self) -> &'static str {
         match self {
-            Self::Entry => PROVIDER_KEY,
+            Self::Entry(key) => key,
             Self::ClaudeCode => CLAUDE_CODE_KEY,
+            Self::Codex => "tokens",
         }
     }
 
     /// Names of the access token, refresh token and expiry fields.
     fn fields(self) -> [&'static str; 3] {
         match self {
-            Self::Entry => ["access", "refresh", "expires"],
+            Self::Entry(_) => ["access", "refresh", "expires"],
             Self::ClaudeCode => ["accessToken", "refreshToken", "expiresAt"],
+            Self::Codex => ["access_token", "refresh_token", ""],
         }
     }
+}
+
+/// The claims of a JWT payload. The signature is not checked: the token is only read for its
+/// expiry and the plan, never trusted.
+pub(crate) fn jwt_claims(token: &str) -> Option<Value> {
+    let payload = token.split('.').nth(1)?;
+    let bytes = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// An OAuth login stored in one of the three files. Refreshed tokens go back to the file they
@@ -95,11 +111,24 @@ pub(crate) struct TokenFile {
 }
 
 impl TokenFile {
-    /// An entry-layout file: the fork's `auth.json` or one of tmrw's own.
+    /// An entry-layout file with the Anthropic entry: the fork's `auth.json` or one of tmrw's own.
     pub(crate) fn fork(path: &Path) -> Self {
+        Self::entry(path, PROVIDER_KEY)
+    }
+
+    /// An entry-layout file with the entry `key`.
+    pub(crate) fn entry(path: &Path, key: &'static str) -> Self {
         Self {
             path: path.into(),
-            layout: Layout::Entry,
+            layout: Layout::Entry(key),
+        }
+    }
+
+    /// Codex CLI's `~/.codex/auth.json`.
+    pub(crate) fn codex(path: &Path) -> Self {
+        Self {
+            path: path.into(),
+            layout: Layout::Codex,
         }
     }
 
@@ -117,15 +146,22 @@ impl TokenFile {
             return Ok(None);
         };
         let entry = &root[self.layout.object()];
-        if matches!(self.layout, Layout::Entry) && entry["type"] != "oauth" {
+        if matches!(self.layout, Layout::Entry(_)) && entry["type"] != "oauth" {
             return Ok(None);
         }
         let [access, refresh, expires] = self.layout.fields();
         let text = |name: &str| entry[name].as_str().filter(|value| !value.is_empty());
-        let (Some(access), Some(refresh), Some(expires)) =
-            (text(access), text(refresh), millis(&entry[expires]))
-        else {
+        let (Some(access), Some(refresh)) = (text(access), text(refresh)) else {
             return Ok(None);
+        };
+        let expires = match self.layout {
+            Layout::Codex => jwt_claims(access)
+                .and_then(|claims| claims["exp"].as_u64())
+                .map_or(0, |seconds| seconds * 1000),
+            _ => match millis(&entry[expires]) {
+                Some(expires) => expires,
+                None => return Ok(None),
+            },
         };
         Ok(Some(OAuthTokens {
             access: Secret::new(access),
@@ -137,6 +173,16 @@ impl TokenFile {
     /// Updates the three token fields in place: every other field and entry of the file is kept,
     /// and so is its mode. The file is replaced atomically.
     pub(crate) fn write(&self, tokens: &OAuthTokens) -> Result<(), ProviderError> {
+        self.write_with_id(tokens, None)
+    }
+
+    /// [`Self::write`], also replacing the `id_token` of a Codex file, which a refresh renews and
+    /// Codex reads for the plan. Codex's `last_refresh` is stamped too.
+    pub(crate) fn write_with_id(
+        &self,
+        tokens: &OAuthTokens,
+        id_token: Option<&Secret>,
+    ) -> Result<(), ProviderError> {
         let mut root = read_json(&self.path)?
             .ok_or_else(|| auth_error(format!("{} disappeared", self.path.display())))?;
         let entry = root[self.layout.object()]
@@ -145,7 +191,14 @@ impl TokenFile {
         let [access, refresh, expires] = self.layout.fields();
         entry.insert(access.into(), json!(tokens.access));
         entry.insert(refresh.into(), json!(tokens.refresh));
-        entry.insert(expires.into(), json!(tokens.expires));
+        if matches!(self.layout, Layout::Codex) {
+            if let Some(id_token) = id_token {
+                entry.insert("id_token".into(), json!(id_token));
+            }
+            root["last_refresh"] = json!(rfc3339(now_ms() / 1000));
+        } else {
+            entry.insert(expires.into(), json!(tokens.expires));
+        }
         let mode = std::fs::metadata(&self.path)
             .map_or(0o600, |metadata| metadata.permissions().mode() & 0o777);
         write_atomic(&self.path, &root, mode)
@@ -164,12 +217,59 @@ impl TokenFile {
         let root = read_json(&self.path).ok()??;
         let entry = &root[self.layout.object()];
         let text = |name: &str| entry[name].as_str().filter(|value| !value.is_empty());
+        if matches!(self.layout, Layout::Codex | Layout::Entry(OPENAI_KEY)) {
+            // The plan is in the JWT claims: `chatgpt (plus)`.
+            let claims = jwt_claims(text(self.layout.fields()[0])?)?;
+            let plan = claims["https://api.openai.com/auth"]["chatgpt_plan_type"].as_str()?;
+            return Some(format!("chatgpt ({plan})"));
+        }
         match (text("subscriptionType"), text("rateLimitTier")) {
             (Some(kind), Some(tier)) => Some(format!("{kind} ({tier})")),
             (Some(value), None) | (None, Some(value)) => Some(value.to_owned()),
             (None, None) => None,
         }
     }
+}
+
+impl TokenFile {
+    /// The ChatGPT account the login belongs to, sent as `chatgpt-account-id`.
+    pub(crate) fn account_id(&self) -> Option<String> {
+        let root = read_json(&self.path).ok()??;
+        let entry = &root[self.layout.object()];
+        let stored = ["account_id", "accountId"]
+            .iter()
+            .find_map(|name| entry[*name].as_str().filter(|id| !id.is_empty()));
+        let claim = |token: &str| {
+            jwt_claims(entry[token].as_str()?)?["https://api.openai.com/auth"]["chatgpt_account_id"]
+                .as_str()
+                .map(str::to_owned)
+        };
+        stored
+            .map(str::to_owned)
+            .or_else(|| claim("id_token"))
+            .or_else(|| claim(self.layout.fields()[0]))
+    }
+}
+
+/// `2026-11-28T10:00:00Z` for Unix seconds, the format of Codex's `last_refresh`.
+fn rfc3339(seconds: u64) -> String {
+    let (days, rest) = (seconds / 86_400, seconds % 86_400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
 }
 
 /// Takes the `<path>.lock` inter-process lock, waiting up to [`LOCK_TIMEOUT`].
@@ -207,15 +307,35 @@ pub(crate) struct FileLock {
 #[derive(Debug, Clone)]
 pub struct AuthStore {
     file: TokenFile,
+    /// The entry of the file this store owns: `anthropic` or `openai`.
+    key: &'static str,
 }
 
 impl AuthStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self::for_entry(path, PROVIDER_KEY)
+    }
+
+    /// The store of the `openai` entry: an API key, or a ChatGPT login.
+    pub fn openai(path: impl Into<PathBuf>) -> Self {
+        Self::for_entry(path, OPENAI_KEY)
+    }
+
+    /// The store of the entry of `provider`.
+    pub fn for_provider(path: impl Into<PathBuf>, provider: &str) -> Self {
+        match provider {
+            crate::OPENAI => Self::openai(path),
+            _ => Self::new(path),
+        }
+    }
+
+    fn for_entry(path: impl Into<PathBuf>, key: &'static str) -> Self {
         Self {
             file: TokenFile {
                 path: path.into(),
-                layout: Layout::Entry,
+                layout: Layout::Entry(key),
             },
+            key,
         }
     }
 
@@ -236,7 +356,7 @@ impl AuthStore {
         let Some(root) = read_json(self.path())? else {
             return Ok(None);
         };
-        let entry = &root[PROVIDER_KEY];
+        let entry = &root[self.key];
         if entry["type"] == "api" {
             return Ok(entry["key"]
                 .as_str()
@@ -269,7 +389,7 @@ impl AuthStore {
         let Some(Value::Object(mut root)) = read_json(self.path())? else {
             return Ok(());
         };
-        root.remove(PROVIDER_KEY);
+        root.remove(self.key);
         if root.is_empty() {
             return std::fs::remove_file(self.path()).map_err(|error| {
                 auth_error(format!("cannot remove {}: {error}", self.path().display()))
@@ -284,7 +404,7 @@ impl AuthStore {
             Some(Value::Object(map)) => map,
             _ => Map::new(),
         };
-        root.insert(PROVIDER_KEY.into(), entry);
+        root.insert(self.key.into(), entry);
         write_atomic(self.path(), &Value::Object(root), 0o600)
     }
 }
@@ -292,6 +412,14 @@ impl AuthStore {
 /// Path of the fork's `auth.json`: `$XDG_DATA_HOME/opencode/auth.json`.
 pub fn fork_auth_path() -> PathBuf {
     data_dir().join("opencode").join("auth.json")
+}
+
+/// Path of Codex CLI's `~/.codex/auth.json`: `$CODEX_HOME`, else `~/.codex`.
+pub fn codex_auth_path() -> PathBuf {
+    std::env::var_os("CODEX_HOME")
+        .filter(|value| !value.is_empty())
+        .map_or_else(|| home_dir().join(".codex"), PathBuf::from)
+        .join("auth.json")
 }
 
 /// Path of Claude Code's `~/.claude/.credentials.json`.

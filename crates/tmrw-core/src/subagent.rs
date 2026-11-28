@@ -5,7 +5,8 @@
 
 use std::sync::{Arc, OnceLock, Weak};
 
-use tmrw_provider::{ContentBlock, ErrorKind, Message, Provider, Role};
+use tmrw_context::Family;
+use tmrw_provider::{ContentBlock, Effort, ErrorKind, Message, Provider, Role};
 use tmrw_tools::{Background, MAX_DEPTH, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry};
 use tokio::sync::mpsc;
 
@@ -19,6 +20,12 @@ pub trait SubagentHost: Send + Sync {
     /// subagent so that its state (todo list, files read) is its own, and it must list the tools
     /// in the same order as the main conversation's.
     fn tools(&self) -> ToolRegistry;
+
+    /// The effort the user asked for; subagents without one use the default of their model's
+    /// family.
+    fn effort(&self) -> Option<Effort> {
+        None
+    }
 
     /// Opens the session of a subagent, journaled under `run.parent`.
     fn open(&self, run: &SubagentRun) -> Result<Child, String>;
@@ -55,7 +62,7 @@ impl Subagents {
         let _ = self.task.set(Arc::downgrade(task));
     }
 
-    fn registry(&self, run: &SubagentRun, depth: u32) -> ToolRegistry {
+    fn registry(&self, run: &SubagentRun, depth: u32, deferred_tools: bool) -> ToolRegistry {
         let mut tools = self.host.tools();
         if depth < MAX_DEPTH
             && let Some(task) = self.task.get().and_then(Weak::upgrade)
@@ -64,7 +71,7 @@ impl Subagents {
         }
         tools.retain(|name| run.agent.allows(name));
         // After the filter: a subagent that keeps an MCP tool can always search for it.
-        tools.enable_tool_search();
+        tools.enable_tool_search(deferred_tools);
         tools.set_background(self.background.clone());
         tools
     }
@@ -74,10 +81,13 @@ impl SubagentRunner for Subagents {
     fn start(&self, run: SubagentRun) -> Result<Started, String> {
         let child = self.host.open(&run)?;
         let depth = run.parent.depth + 1;
+        let model = resolve_model(run.agent.model.as_deref(), &run.parent.model);
+        let capabilities = child.provider.capabilities(&model);
         let config = Arc::new(AgentConfig {
+            tools: self.registry(&run, depth, capabilities.deferred_tools),
             provider: child.provider,
-            tools: self.registry(&run, depth),
-            model: resolve_model(run.agent.model.as_deref(), &run.parent.model),
+            effort: self.host.effort().or(tmrw_context::profile(&model).effort),
+            model,
             system: child.system,
             allowed_tools: None,
         });
@@ -122,10 +132,13 @@ impl Drop for Finish {
 }
 
 /// `inherit` and no model use the model of the session that launched the subagent, which for a
-/// nested one is the spawning subagent's.
+/// nested one is the spawning subagent's. The Claude aliases name Claude models: under another
+/// family they inherit too, as that family has no model of these names.
 fn resolve_model(model: Option<&str>, parent: &str) -> String {
+    let claude = Family::of(parent) == Family::Claude;
     match model.map(str::trim) {
         None | Some("" | "inherit") => parent.into(),
+        Some("haiku" | "sonnet" | "opus") if !claude => parent.into(),
         Some("haiku") => "claude-haiku-4-5".into(),
         Some("sonnet") => "claude-sonnet-4-5".into(),
         Some("opus") => "claude-opus-4-5".into(),
@@ -159,4 +172,24 @@ fn api_error(kind: ErrorKind, message: &str, partial: &str) -> String {
         return error;
     }
     format!("{error}\n\nThe agent did not finish its task. What it had written:\n{partial}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_model;
+
+    #[test]
+    fn claude_aliases_resolve_under_claude_and_inherit_under_gpt() {
+        assert_eq!(
+            resolve_model(Some("haiku"), "claude-opus-4-5"),
+            "claude-haiku-4-5"
+        );
+        assert_eq!(resolve_model(Some("haiku"), "gpt-5.5"), "gpt-5.5");
+        assert_eq!(resolve_model(Some("inherit"), "gpt-5.5"), "gpt-5.5");
+        assert_eq!(resolve_model(None, "gpt-5.5"), "gpt-5.5");
+        assert_eq!(
+            resolve_model(Some("gpt-5-mini"), "claude-opus-4-5"),
+            "gpt-5-mini"
+        );
+    }
 }

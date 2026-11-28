@@ -83,8 +83,73 @@ impl Quota {
         })
     }
 
+    /// The `x-codex-primary-*` and `x-codex-secondary-*` headers of the ChatGPT backend. Each
+    /// reports `used-percent`, `window-minutes` and `reset-at` (Unix seconds); a window of six
+    /// hours or less is the `five_hour` one, a longer one the `seven_day` one. `None` when the
+    /// response has none.
+    pub fn from_codex_headers(headers: &HeaderMap, now_ms: u64) -> Option<Self> {
+        let windows: Vec<(bool, Window)> = ["primary", "secondary"]
+            .iter()
+            .filter_map(|id| {
+                let get = |key: &str| {
+                    headers
+                        .get(format!("x-codex-{id}-{key}"))
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::trim)
+                };
+                let used: f64 = get("used-percent")?.parse().ok()?;
+                let short = get("window-minutes")
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .is_none_or(|minutes| minutes <= 360);
+                let status = if used >= 100.0 { "rejected" } else { "allowed" };
+                Some((
+                    short,
+                    Window {
+                        utilization: used / 100.0,
+                        reset: get("reset-at").and_then(|value| value.parse().ok()),
+                        status: Some(status.into()),
+                    },
+                ))
+            })
+            .collect();
+        let pick = |short: bool| {
+            windows
+                .iter()
+                .find(|(is_short, _)| *is_short == short)
+                .map(|(_, window)| window.clone())
+        };
+        let (five_hour, seven_day) = (pick(true), pick(false));
+        let rejected = |window: &Option<Window>| {
+            window
+                .as_ref()
+                .is_some_and(|window| window.status.as_deref() == Some("rejected"))
+        };
+        if windows.is_empty() {
+            return None;
+        }
+        let claim = match (rejected(&five_hour), rejected(&seven_day)) {
+            (true, _) => Some("five_hour"),
+            (_, true) => Some("seven_day"),
+            _ => None,
+        };
+        Some(Self {
+            updated_at: now_ms,
+            status: if claim.is_some() {
+                "rejected"
+            } else {
+                "allowed"
+            }
+            .into(),
+            claim: claim.map(str::to_owned),
+            reset: None,
+            five_hour,
+            seven_day,
+            overage_status: None,
+        })
+    }
+
     /// The window that rejected the request, if the headers say one did.
-    fn rejection(&self) -> Option<Exhausted> {
+    pub(crate) fn rejection(&self) -> Option<Exhausted> {
         let rejected = |window: &Option<Window>| {
             window
                 .as_ref()

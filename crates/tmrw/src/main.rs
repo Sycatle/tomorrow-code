@@ -4,9 +4,12 @@ use std::sync::Arc;
 
 use clap::Parser;
 use tmrw::accounts;
-use tmrw::cli::{Cli, Command};
+use tmrw::cli::{Cli, Command, LoginProvider};
 use tmrw::headless::{self, Env};
-use tmrw_provider::{AccountRegistry, AnthropicConfig, AnthropicProvider};
+use tmrw_provider::{
+    AccountRegistry, AnthropicConfig, AnthropicProvider, OPENAI, OpenAiConfig, OpenAiProvider,
+    Provider,
+};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -24,19 +27,33 @@ async fn main() -> ExitCode {
         }
     };
     match cli.command {
+        // The ChatGPT sign-in flow is not implemented: a ChatGPT login is imported from Codex CLI,
+        // and an API key is stored in an account of its own.
+        Some(Command::Login {
+            provider: LoginProvider::Openai,
+            api_key,
+            account,
+        }) if !api_key || account.is_none() => {
+            eprintln!(
+                "Login failed: tmrw cannot sign in to ChatGPT yet. Import the login of Codex CLI \
+                 with `tmrw auth import --source codex`, or store an API key with \
+                 `tmrw login --provider openai --api-key --account <name>`."
+            );
+            ExitCode::FAILURE
+        }
         Some(Command::Login {
             api_key,
-            provider: _,
+            provider,
             account: Some(name),
-        }) => login_account(&name, api_key).await,
+        }) => login_account(provider, &name, api_key).await,
         Some(Command::Login {
             api_key,
-            provider: _,
             account: None,
+            ..
         }) => login(api_key).await,
-        Some(Command::Auth(command)) => {
+        Some(Command::Auth(args)) => {
             let code = accounts::run(
-                command,
+                args,
                 &accounts::Paths::from_env(),
                 &mut io::stdout(),
                 &mut io::stderr(),
@@ -69,14 +86,27 @@ async fn main() -> ExitCode {
                 _ => None,
             };
             let cwd = std::env::current_dir().unwrap_or_default();
-            let plan =
-                match accounts::plan(cli.account.as_deref(), &cwd, &accounts::Paths::from_env()) {
-                    Ok(plan) => plan,
-                    Err(message) => {
-                        eprintln!("Error: {message}");
-                        return ExitCode::FAILURE;
-                    }
-                };
+            // The model decides the provider, unless `--provider` says otherwise.
+            let provider = cli.provider.map_or_else(
+                || {
+                    tmrw_provider::route(
+                        &cli.model.clone().unwrap_or_else(tmrw_config::default_model),
+                    )
+                },
+                LoginProvider::name,
+            );
+            let plan = match accounts::plan(
+                provider,
+                cli.account.as_deref(),
+                &cwd,
+                &accounts::Paths::from_env(),
+            ) {
+                Ok(plan) => plan,
+                Err(message) => {
+                    eprintln!("Error: {message}");
+                    return ExitCode::FAILURE;
+                }
+            };
             let env = Env {
                 cwd,
                 journal: tmrw_config::journal_path(),
@@ -84,18 +114,18 @@ async fn main() -> ExitCode {
                 vars: std::env::vars().collect(),
                 account: plan.as_ref().map(|plan| plan.chain[0].name.clone()),
             };
-            let provider = AnthropicProvider::with_config(AnthropicConfig {
-                accounts: plan,
-                ..AnthropicConfig::default()
-            });
-            let code = headless::run(
-                &cli,
-                env,
-                Arc::new(provider),
-                &mut io::stdout(),
-                &mut io::stderr(),
-            )
-            .await;
+            let provider: Arc<dyn Provider> = match provider == OPENAI {
+                true => Arc::new(OpenAiProvider::with_config(OpenAiConfig {
+                    accounts: plan,
+                    ..OpenAiConfig::default()
+                })),
+                false => Arc::new(AnthropicProvider::with_config(AnthropicConfig {
+                    accounts: plan,
+                    ..AnthropicConfig::default()
+                })),
+            };
+            let code =
+                headless::run(&cli, env, provider, &mut io::stdout(), &mut io::stderr()).await;
             ExitCode::from(code as u8)
         }
         None => {
@@ -139,17 +169,23 @@ async fn login(api_key: bool) -> ExitCode {
 }
 
 /// `tmrw login --account <name>`: the login becomes a named account with tokens of its own.
-async fn login_account(name: &str, api_key: bool) -> ExitCode {
+async fn login_account(provider: LoginProvider, name: &str, api_key: bool) -> ExitCode {
     let registry = AccountRegistry::new(tmrw_config::accounts_path());
     let accounts_dir = tmrw_config::accounts_dir();
     let result = if api_key {
-        tmrw_provider::login_account_api_key(&registry, &accounts_dir, name, || {
-            eprint!("Anthropic API key: ");
-            io::stderr().flush()?;
-            let mut key = String::new();
-            io::stdin().read_line(&mut key)?;
-            Ok(key)
-        })
+        tmrw_provider::login_account_api_key_for(
+            &registry,
+            provider.name(),
+            &accounts_dir,
+            name,
+            || {
+                eprint!("{} API key: ", provider.name());
+                io::stderr().flush()?;
+                let mut key = String::new();
+                io::stdin().read_line(&mut key)?;
+                Ok(key)
+            },
+        )
         .await
     } else {
         tmrw_provider::login_account_default(&registry, &accounts_dir, name, |url| {

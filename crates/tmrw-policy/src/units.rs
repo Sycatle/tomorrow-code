@@ -57,6 +57,19 @@ impl Policy {
             "Edit" | "Write" | "MultiEdit" => {
                 one(self.path_subject(Access::Edit, field("file_path")))
             }
+            "apply_patch" => {
+                let paths = patch_paths(field("input").unwrap_or_default());
+                if paths.is_empty() {
+                    return one(Subject::Missing);
+                }
+                paths
+                    .into_iter()
+                    .map(|path| Unit {
+                        tool: tool.to_string(),
+                        subject: self.path_subject(Access::Edit, Some(path)),
+                    })
+                    .collect()
+            }
             "NotebookEdit" => one(self.path_subject(Access::Edit, field("notebook_path"))),
             "WebFetch" => one(field("url")
                 .and_then(web::host)
@@ -124,4 +137,22 @@ impl Policy {
             .chain(redirects)
             .collect()
     }
+}
+
+/// The files a patch adds, updates, deletes or moves to: each is a path the call edits.
+fn patch_paths(patch: &str) -> Vec<&str> {
+    patch
+        .lines()
+        .filter_map(|line| {
+            [
+                "*** Add File:",
+                "*** Update File:",
+                "*** Delete File:",
+                "*** Move to:",
+            ]
+            .iter()
+            .find_map(|header| line.trim().strip_prefix(header))
+        })
+        .map(str::trim)
+        .collect()
 }

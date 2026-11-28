@@ -34,6 +34,7 @@ strip-ansi-escapes = "0.2.1"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tmrw-config = { path = "crates/tmrw-config" }
+tmrw-context = { path = "crates/tmrw-context" }
 tmrw-core = { path = "crates/tmrw-core" }
 tmrw-mcp = { path = "crates/tmrw-mcp" }
 tmrw-policy = { path = "crates/tmrw-policy" }

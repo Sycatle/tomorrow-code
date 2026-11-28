@@ -1,8 +1,10 @@
 //! Core tools, MCP client (rmcp), code mode (rquickjs), lazy LSP, shadow git (ADR 0005, 0007).
 //!
-//! The core tools carry Claude Code's names and input schemas. Read, Edit and Write share one
-//! [`FileState`] per session.
+//! The core tools carry Claude Code's names and input schemas. Read, Edit, Write and
+//! [`ApplyPatch`], which the GPT family uses in place of Edit and Write, share one [`FileState`]
+//! per session.
 
+mod apply_patch;
 mod bash;
 mod edit;
 mod files;
@@ -28,6 +30,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tmrw_provider::{ToolContent, ToolSpec};
 
+pub use apply_patch::ApplyPatch;
 pub use bash::Bash;
 pub use edit::Edit;
 pub use files::FileState;
@@ -124,13 +127,14 @@ impl ToolRegistry {
 
     /// Adds [`ToolSearch`] over the deferred tools, unless there are none: then `specs()` stays
     /// what it would be without MCP. Call it after the other tools, as its spec comes last of
-    /// the tools that are not deferred.
-    pub fn enable_tool_search(&mut self) {
+    /// the tools that are not deferred. `deferred_tools` is the provider's capability: without
+    /// it, the search also describes each tool in text.
+    pub fn enable_tool_search(&mut self, deferred_tools: bool) {
         if self.deferred.is_empty() {
             return;
         }
         let names = self.deferred.iter().map(|tool| tool.spec()).collect();
-        self.register(ToolSearch::new(names));
+        self.register(ToolSearch::new(names, !deferred_tools));
     }
 
     /// The tools that are not deferred, then the deferred ones marked `defer_loading`. This order

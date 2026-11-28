@@ -1,37 +1,152 @@
-//! Native Anthropic Messages, OAuth, OpenAI-compatible client (ADR 0004).
+//! Native Anthropic Messages and OpenAI Responses adapters, OAuth, named accounts (ADR 0004, 0016).
 //!
 //! This module fixes the contract shared by every provider and by `tmrw-core`: the request, the
-//! content blocks of the conversation, the streamed events and the typed errors.
+//! content blocks of the conversation, the streamed events, the typed errors and the capabilities
+//! each adapter declares.
 
 mod accounts;
 mod anthropic;
 mod auth;
+mod openai;
 mod quota;
 mod secret;
 mod sse;
 
 pub use accounts::{
-    ANTHROPIC, Account, AccountPlan, AccountRegistry, Imported, LoggedOut, Method, Registry,
-    Source, TokenState, import, is_valid_name, login_account, login_account_api_key,
-    login_account_default, logout,
+    ANTHROPIC, Account, AccountPlan, AccountRegistry, Imported, LoggedOut, Method, OPENAI,
+    Registry, Source, TokenState, import, import_account, is_valid_name, login_account,
+    login_account_api_key, login_account_api_key_for, login_account_default, logout,
+    logout_account,
 };
 pub use quota::{Quota, Window};
 
 pub use anthropic::{AnthropicConfig, AnthropicProvider};
 pub use auth::{
     AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential, claude_credentials_path,
-    fork_auth_path, login, login_api_key, login_with,
+    codex_auth_path, fork_auth_path, login, login_api_key, login_with,
 };
+pub use openai::{OpenAiConfig, OpenAiProvider};
 pub use secret::Secret;
 
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::str::FromStr;
+
+/// The provider that serves `model`: the one whose API names it. A model nothing recognizes goes
+/// to Anthropic, the default. `--provider` overrides this.
+pub fn route(model: &str) -> &'static str {
+    let model = model.to_ascii_lowercase();
+    let reasoning_series = model
+        .strip_prefix('o')
+        .is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()));
+    if reasoning_series
+        || ["gpt-", "codex-", "chatgpt-"]
+            .iter()
+            .any(|p| model.starts_with(p))
+    {
+        return OPENAI;
+    }
+    ANTHROPIC
+}
+
+/// How an adapter caches the prompt prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheMode {
+    None,
+    /// The caller places explicit breakpoints with a lifetime (Anthropic `cache_control`).
+    Breakpoints,
+    /// The provider caches the longest common prefix by itself; a key routes requests of one
+    /// conversation to the same cache (OpenAI `prompt_cache_key`).
+    Keyed,
+}
+
+/// What an adapter declares it can do for a model (ADR 0016). The core picks its path from this
+/// and never from the name of the provider: `ToolSearch` answers with `tool_reference` blocks
+/// where `deferred_tools` holds and with a text block of definitions elsewhere; `WebSearch` is
+/// offered only where `server_tools` holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    pub cache: CacheMode,
+    /// A tool sent with `defer_loading` stays out of the cached prefix until it is referenced.
+    pub deferred_tools: bool,
+    /// Tools the API runs itself, such as `web_search`.
+    pub server_tools: bool,
+    /// Honors [`Request::effort`].
+    pub effort: bool,
+    /// Streams the model's reasoning as [`StreamEvent::ThinkingDelta`].
+    pub thinking: bool,
+    pub images: bool,
+    /// Context window, in tokens.
+    pub max_context: u64,
+}
+
+impl Default for Capabilities {
+    /// What nothing can be assumed to do.
+    fn default() -> Self {
+        Self {
+            cache: CacheMode::None,
+            deferred_tools: false,
+            server_tools: false,
+            effort: false,
+            thinking: false,
+            images: false,
+            max_context: 128_000,
+        }
+    }
+}
+
+/// How hard the model reasons. An adapter maps it to what the model accepts and lowers it to the
+/// highest level the model has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    #[serde(rename = "xhigh")]
+    XHigh,
+    Max,
+}
+
+impl Effort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::XHigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
+}
+
+impl FromStr for Effort {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        match text.to_ascii_lowercase().as_str() {
+            "low" => Ok(Self::Low),
+            "medium" => Ok(Self::Medium),
+            "high" => Ok(Self::High),
+            "xhigh" => Ok(Self::XHigh),
+            "max" => Ok(Self::Max),
+            _ => Err(format!(
+                "unknown effort '{text}': use low, medium, high, xhigh or max"
+            )),
+        }
+    }
+}
 
 /// A provider streams one model turn per call. The core reloads history and calls again for the
 /// next turn; a provider never runs tools itself.
 pub trait Provider: Send + Sync {
     fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>>;
+
+    /// What this adapter does for `model`.
+    fn capabilities(&self, _model: &str) -> Capabilities {
+        Capabilities::default()
+    }
 
     /// The account switches made since the last call, oldest first. A provider with no accounts
     /// has none.
@@ -52,13 +167,20 @@ pub struct AccountSwitch {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Request {
     pub model: String,
     pub system: String,
     pub messages: Vec<Message>,
     pub tools: Vec<ToolSpec>,
     pub max_tokens: u32,
+    /// Asked reasoning effort; an adapter without the capability ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
+    /// Identifies the conversation, so that a provider that routes by key keeps its requests on
+    /// the same cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,7 +365,7 @@ impl std::ops::Add for Usage {
 impl Usage {
     /// List-price cost in USD, searches included, or `None` for a model whose prices are unknown.
     pub fn cost_usd(&self, model: &str) -> Option<f64> {
-        let (input, output) = list_prices(model)?;
+        let (input, output, cached) = list_prices(model)?;
         let created_1h = self
             .cache_creation_1h_input_tokens
             .min(self.cache_creation_input_tokens);
@@ -252,7 +374,7 @@ impl Usage {
         Some(
             input
                 * (millions(self.input_tokens)
-                    + 0.1 * millions(self.cache_read_input_tokens)
+                    + cached * millions(self.cache_read_input_tokens)
                     + 1.25 * millions(created_5m)
                     + 2.0 * millions(created_1h))
                 + output * millions(self.output_tokens)
@@ -264,27 +386,67 @@ impl Usage {
 /// USD per `web_search` request, whatever the model.
 const WEB_SEARCH_USD: f64 = 0.01;
 
-/// USD per million input and output tokens, from Anthropic's public price list. Opus before 4.5
-/// (`claude-opus-4-20250514`, `-4-1`, Claude 3) kept the old 15/75 prices.
-fn list_prices(model: &str) -> Option<(f64, f64)> {
+/// USD per million input and output tokens, and the share of the input price a cached input token
+/// costs, from the public price lists.
+fn list_prices(model: &str) -> Option<(f64, f64, f64)> {
+    claude_prices(model).or_else(|| gpt_prices(model))
+}
+
+/// Opus before 4.5 (`claude-opus-4-20250514`, `-4-1`, Claude 3) kept the old 15/75 prices.
+fn claude_prices(model: &str) -> Option<(f64, f64, f64)> {
     let model = model.to_ascii_lowercase();
     let has = |parts: &[&str]| parts.iter().any(|part| model.contains(part));
-    if has(&["opus-4-1", "opus-4-0", "opus-4-2", "3-opus"]) {
-        return Some((15.0, 75.0));
-    }
-    if has(&["opus"]) {
-        return Some((5.0, 25.0));
-    }
-    if has(&["sonnet"]) {
-        return Some((3.0, 15.0));
-    }
-    if has(&["3-5-haiku", "haiku-3-5"]) {
-        return Some((0.8, 4.0));
-    }
-    if has(&["3-haiku"]) {
-        return Some((0.25, 1.25));
-    }
-    has(&["haiku"]).then_some((1.0, 5.0))
+    let (input, output) = if has(&["opus-4-1", "opus-4-0", "opus-4-2", "3-opus"]) {
+        (15.0, 75.0)
+    } else if has(&["opus"]) {
+        (5.0, 25.0)
+    } else if has(&["sonnet"]) {
+        (3.0, 15.0)
+    } else if has(&["3-5-haiku", "haiku-3-5"]) {
+        (0.8, 4.0)
+    } else if has(&["3-haiku"]) {
+        (0.25, 1.25)
+    } else if has(&["haiku"]) {
+        (1.0, 5.0)
+    } else {
+        return None;
+    };
+    Some((input, output, 0.1))
+}
+
+/// Only models whose prices are known: a newer one reports no cost rather than a wrong one.
+fn gpt_prices(model: &str) -> Option<(f64, f64, f64)> {
+    let model = model.to_ascii_lowercase();
+    // A dated snapshot costs what its family does: `gpt-5-2025-08-07` ends in `-YYYY-MM-DD`.
+    let family = model
+        .len()
+        .checked_sub(11)
+        .filter(|at| model.is_char_boundary(*at))
+        .map(|at| model.split_at(at))
+        .filter(|(_, date)| {
+            date.bytes().enumerate().all(|(at, byte)| match at {
+                0 | 5 | 8 => byte == b'-',
+                _ => byte.is_ascii_digit(),
+            })
+        })
+        .map_or(model.as_str(), |(family, _)| family);
+    Some(match family {
+        "gpt-5" | "gpt-5-codex" | "gpt-5.1" | "gpt-5.1-codex" | "gpt-5.1-codex-max" => {
+            (1.25, 10.0, 0.1)
+        }
+        "gpt-5-mini" | "gpt-5.1-codex-mini" => (0.25, 2.0, 0.1),
+        "gpt-5-nano" => (0.05, 0.4, 0.1),
+        "gpt-5.2" | "gpt-5.2-codex" => (1.75, 14.0, 0.1),
+        "gpt-4.1" => (2.0, 8.0, 0.25),
+        "gpt-4.1-mini" => (0.4, 1.6, 0.25),
+        "gpt-4.1-nano" => (0.1, 0.4, 0.25),
+        "gpt-4o" => (2.5, 10.0, 0.5),
+        "gpt-4o-mini" => (0.15, 0.6, 0.5),
+        "o3" => (2.0, 8.0, 0.25),
+        "o3-mini" => (1.1, 4.4, 0.5),
+        "o4-mini" => (1.1, 4.4, 0.25),
+        _ => return None,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,7 +528,29 @@ mod tests {
         expect("claude-opus-4-5", 5.0, 25.0);
         expect("claude-opus-4-1-20250805", 15.0, 75.0);
         expect("claude-opus-4-20250514", 15.0, 75.0);
-        assert_eq!(usage.cost_usd("gpt-5"), None);
+        assert_eq!(usage.cost_usd("some-local-model"), None);
+    }
+
+    #[test]
+    fn gpt_cost_prices_cached_input_apart_and_ignores_the_snapshot_date() {
+        // Usage as the OpenAI adapter reports it: cached tokens are not in `input_tokens`.
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 1_000_000,
+            cache_read_input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        let expect = |model: &str, cost: f64| {
+            let got = usage.cost_usd(model).unwrap();
+            assert!((got - cost).abs() < 1e-9, "{model}: {got}");
+        };
+        expect("gpt-5", 1.25 * 1.1 + 10.0);
+        expect("gpt-5-2025-08-07", 1.25 * 1.1 + 10.0);
+        expect("gpt-5.2-codex", 1.75 * 1.1 + 14.0);
+        expect("gpt-4.1", 2.0 * 1.25 + 8.0);
+        // A model whose price is not known reports none rather than a wrong one.
+        assert_eq!(usage.cost_usd("gpt-5.6-terra"), None);
+        assert_eq!(usage.cost_usd("gpt-6-luna"), None);
     }
 
     #[test]

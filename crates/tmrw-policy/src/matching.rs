@@ -183,7 +183,7 @@ impl Policy {
         // Claude Code accepts a path on these tools but only checks `Read` and `Edit` paths.
         if matches!(
             rule.tool.as_str(),
-            "Write" | "NotebookEdit" | "MultiEdit" | "Glob" | "Grep"
+            "Write" | "NotebookEdit" | "MultiEdit" | "apply_patch" | "Glob" | "Grep"
         ) {
             return PathRule::Never;
         }

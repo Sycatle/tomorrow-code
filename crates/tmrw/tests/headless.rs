@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use tmrw::cli::Cli;
 use tmrw::headless::{Env, run};
 use tmrw_provider::{
-    ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role, StopReason,
-    StreamEvent, Usage,
+    CacheMode, Capabilities, ContentBlock, Effort, ErrorKind, Message, Provider, ProviderError,
+    Request, Role, StopReason, StreamEvent, Usage,
 };
 
 #[path = "../../tmrw-mcp/tests/support/mod.rs"]
@@ -22,13 +22,44 @@ type Script = Vec<Result<StreamEvent, ProviderError>>;
 struct Scripted {
     scripts: Mutex<VecDeque<Script>>,
     requests: Mutex<Vec<Request>>,
+    capabilities: Capabilities,
 }
 
 impl Scripted {
+    /// Declares what the Anthropic adapter does: explicit cache breakpoints, deferred tools and
+    /// server tools.
     fn new(scripts: Vec<Script>) -> Arc<Self> {
+        Self::declaring(
+            scripts,
+            Capabilities {
+                cache: CacheMode::Breakpoints,
+                deferred_tools: true,
+                server_tools: true,
+                effort: true,
+                thinking: true,
+                ..Capabilities::default()
+            },
+        )
+    }
+
+    /// Declares what the OpenAI adapter does: a keyed cache, no deferred or server tools.
+    fn openai(scripts: Vec<Script>) -> Arc<Self> {
+        Self::declaring(
+            scripts,
+            Capabilities {
+                cache: CacheMode::Keyed,
+                effort: true,
+                thinking: true,
+                ..Capabilities::default()
+            },
+        )
+    }
+
+    fn declaring(scripts: Vec<Script>, capabilities: Capabilities) -> Arc<Self> {
         Arc::new(Self {
             scripts: Mutex::new(scripts.into()),
             requests: Mutex::default(),
+            capabilities,
         })
     }
 
@@ -47,6 +78,10 @@ impl Provider for Scripted {
             })]
         });
         futures::stream::iter(script).boxed()
+    }
+
+    fn capabilities(&self, _model: &str) -> Capabilities {
+        self.capabilities
     }
 }
 
@@ -1028,6 +1063,99 @@ async fn model_and_system_prompt_options_reach_the_provider() {
     let request = &provider.requests()[0];
     assert_eq!(request.model, "claude-opus-4-5");
     assert_eq!(request.system, "Be terse.\n\nAnswer in French.");
+}
+
+#[tokio::test]
+async fn a_gpt_model_gets_apply_patch_its_prompt_layer_and_the_default_effort() {
+    let sandbox = Sandbox::new();
+    let patch = "*** Begin Patch\n*** Add File: made.txt\n+from gpt\n*** End Patch";
+    let provider = Scripted::openai(vec![
+        tool_reply("call_1", "apply_patch", json!({ "input": patch })),
+        text_reply("done"),
+    ]);
+
+    let outcome = sandbox
+        .run(
+            &[
+                "write it",
+                "--model",
+                "gpt-5.5",
+                "--permission-mode",
+                "acceptEdits",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert_eq!(
+        std::fs::read_to_string(sandbox.work().join("made.txt")).unwrap(),
+        "from gpt\n"
+    );
+    let requests = provider.requests();
+    let names = tool_names(&requests[0]);
+    assert!(names.contains(&"apply_patch"), "{names:?}");
+    assert!(
+        !names.contains(&"Edit") && !names.contains(&"Write"),
+        "{names:?}"
+    );
+    assert!(
+        !names.contains(&"WebSearch"),
+        "a server tool the adapter lacks: {names:?}"
+    );
+    assert!(requests[0].system.contains("apply_patch tool"));
+    assert_eq!(requests[0].effort, Some(Effort::Medium));
+    assert!(requests[0].cache_key.is_some());
+    // The init line keeps its shape and lists the tools of the family.
+    let init: Value = serde_json::from_str(outcome.out.lines().next().unwrap()).unwrap();
+    assert_eq!(init["subtype"], "init");
+    assert_eq!(init["model"], "gpt-5.5");
+    assert!(
+        init["tools"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("apply_patch"))
+    );
+    let result: Value = serde_json::from_str(outcome.out.lines().last().unwrap()).unwrap();
+    assert_eq!(result["type"], "result");
+    assert_eq!(result["is_error"], false);
+}
+
+#[tokio::test]
+async fn effort_and_provider_options_reach_the_request_and_claude_keeps_edit_and_write() {
+    let sandbox = Sandbox::new();
+    let gpt = Scripted::openai(vec![text_reply("ok")]);
+    sandbox
+        .run(&["hi", "--model", "gpt-5.5", "--effort", "xhigh"], &gpt)
+        .await;
+    assert_eq!(gpt.requests()[0].effort, Some(Effort::XHigh));
+
+    // A name nothing recognizes is served by the provider the flag names.
+    let custom = Scripted::openai(vec![text_reply("ok")]);
+    sandbox
+        .run(
+            &["hi", "--model", "ft:mine", "--provider", "openai"],
+            &custom,
+        )
+        .await;
+    assert!(tool_names(&custom.requests()[0]).contains(&"apply_patch"));
+
+    let claude = Scripted::new(vec![text_reply("ok")]);
+    sandbox
+        .run(&["hi", "--model", "claude-opus-4-5"], &claude)
+        .await;
+    let request = &claude.requests()[0];
+    let names = tool_names(request);
+    assert!(
+        names.contains(&"Edit") && names.contains(&"Write"),
+        "{names:?}"
+    );
+    assert!(!names.contains(&"apply_patch"));
+    assert_eq!(request.effort, None);
+    assert!(!request.system.contains("apply_patch"));
 }
 
 // --- exit codes -------------------------------------------------------------------------------

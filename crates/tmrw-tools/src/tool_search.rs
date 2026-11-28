@@ -17,8 +17,12 @@ const B: f64 = 0.75;
 /// them out of the cached prefix and expands a tool where the conversation references it, in this
 /// request and in the later ones, so the model gets its schema and the strict grammar applies it.
 /// Nothing is remembered here, which keeps a resumed session working.
+///
+/// A provider without deferred tools (`Capabilities::deferred_tools`) takes the same answer with a
+/// text block first, which describes each match: it sends a tool once a reference names it.
 pub struct ToolSearch {
     entries: Vec<Entry>,
+    describe: bool,
 }
 
 struct Entry {
@@ -34,8 +38,9 @@ struct Input {
 }
 
 impl ToolSearch {
-    pub fn new(specs: Vec<ToolSpec>) -> Self {
+    pub fn new(specs: Vec<ToolSpec>, describe: bool) -> Self {
         Self {
+            describe,
             entries: specs
                 .into_iter()
                 .map(|spec| Entry {
@@ -183,12 +188,19 @@ impl Tool for ToolSearch {
                     self.entries.len()
                 )));
             }
-            Ok(ToolContent::Blocks(
-                found
+            let described = self.describe.then(|| ResultBlock::Text {
+                text: found
                     .iter()
-                    .map(|spec| ResultBlock::ToolReference {
+                    .map(|spec| format!("{}: {}", spec.name, spec.description))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            });
+            Ok(ToolContent::Blocks(
+                described
+                    .into_iter()
+                    .chain(found.iter().map(|spec| ResultBlock::ToolReference {
                         tool_name: spec.name.clone(),
-                    })
+                    }))
                     .collect(),
             ))
         })
@@ -213,19 +225,26 @@ mod tests {
     }
 
     fn search() -> ToolSearch {
-        ToolSearch::new(vec![
-            spec("mcp__github__get_issue", "Read one issue of a repository"),
-            spec(
-                "mcp__github__list_issues",
-                "List the issues of a repository",
-            ),
-            spec("mcp__slack__send_message", "Post a message in a channel"),
-            spec(
-                "mcp__slack__list_channels",
-                "List the channels of the workspace",
-            ),
-            spec("mcp__sentry__get_event", "Fetch a crash event"),
-        ])
+        search_with(false)
+    }
+
+    fn search_with(describe: bool) -> ToolSearch {
+        ToolSearch::new(
+            vec![
+                spec("mcp__github__get_issue", "Read one issue of a repository"),
+                spec(
+                    "mcp__github__list_issues",
+                    "List the issues of a repository",
+                ),
+                spec("mcp__slack__send_message", "Post a message in a channel"),
+                spec(
+                    "mcp__slack__list_channels",
+                    "List the channels of the workspace",
+                ),
+                spec("mcp__sentry__get_event", "Fetch a crash event"),
+            ],
+            describe,
+        )
     }
 
     #[test]
@@ -272,5 +291,20 @@ mod tests {
         );
         let none = search().call(json!({ "query": "zzz" })).await.unwrap();
         assert!(none.contains("5 deferred tools"), "{none}");
+    }
+
+    #[tokio::test]
+    async fn without_deferred_tools_the_references_come_after_a_description() {
+        let result = search_with(true)
+            .call_content(json!({ "query": "select:mcp__sentry__get_event" }))
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&result).unwrap(),
+            json!([
+                { "type": "text", "text": "mcp__sentry__get_event: Fetch a crash event" },
+                { "type": "tool_reference", "tool_name": "mcp__sentry__get_event" },
+            ])
+        );
     }
 }

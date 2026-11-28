@@ -574,6 +574,49 @@ fn edit_rules_cover_every_editing_tool_and_read_rules_every_reading_tool() {
 }
 
 #[test]
+fn apply_patch_is_checked_file_by_file_like_an_edit() {
+    let policy = make(
+        Mode::Default,
+        Rules {
+            allow: &["Edit(src/**)"],
+            deny: &["Edit(src/secret/**)"],
+            ..Rules::default()
+        },
+    );
+    let patch = |body: &str| {
+        policy.check(
+            "apply_patch",
+            &json!({ "input": format!("*** Begin Patch\n{body}\n*** End Patch") }),
+        )
+    };
+    assert!(is_allow(&patch(
+        "*** Update File: src/a.rs\n@@\n-x\n+y\n*** Add File: src/b.rs\n+z"
+    )));
+    // One file out of the rule asks, and one denied file denies the whole patch.
+    assert!(is_ask(&patch(
+        "*** Add File: src/a.rs\n+x\n*** Delete File: other.rs"
+    )));
+    assert!(is_deny(&patch(
+        "*** Add File: src/a.rs\n+x\n*** Update File: src/ok.rs\n*** Move to: src/secret/ok.rs\n@@\n-x\n+y"
+    )));
+    // A patch that names no file cannot be checked: it is refused where an Edit rule denies.
+    assert!(is_deny(
+        &policy.check("apply_patch", &json!({ "input": "not a patch" }))
+    ));
+    assert!(is_ask(
+        &allowing(&["Edit(src/**)"]).check("apply_patch", &json!({}))
+    ));
+}
+
+#[test]
+fn accept_edits_allows_apply_patch_in_the_working_directories() {
+    let policy = make(Mode::AcceptEdits, Rules::default());
+    let input = |path: &str| json!({ "input": format!("*** Begin Patch\n*** Add File: {path}\n+x\n*** End Patch") });
+    assert!(is_allow(&policy.check("apply_patch", &input("a.txt"))));
+    assert!(is_ask(&policy.check("apply_patch", &input("/etc/a.txt"))));
+}
+
+#[test]
 fn a_path_rule_on_write_glob_or_grep_matches_nothing() {
     let policy = make(
         Mode::Default,

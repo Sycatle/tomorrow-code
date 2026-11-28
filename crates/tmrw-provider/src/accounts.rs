@@ -20,6 +20,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 pub const ANTHROPIC: &str = "anthropic";
+pub const OPENAI: &str = "openai";
 const REGISTRY_VERSION: u32 = 1;
 const MAX_NAME_LEN: usize = 32;
 
@@ -38,11 +39,13 @@ pub enum Method {
 pub enum Source {
     /// A file of tmrw's own: `tmrw login`, or the file it wrote before accounts existed.
     Tmrw,
-    /// The `anthropic` entry of the fork's `auth.json`.
+    /// The `anthropic` or `openai` entry of the fork's `auth.json`.
     Fork,
     /// The `claudeAiOauth` entry of a Claude Code `.credentials.json`, from `~/.claude` or any
     /// `CLAUDE_CONFIG_DIR`.
     ClaudeCode,
+    /// Codex CLI's `~/.codex/auth.json` (or `$CODEX_HOME`): a ChatGPT subscription login.
+    Codex,
 }
 
 impl Source {
@@ -51,6 +54,7 @@ impl Source {
             Self::Tmrw => "tmrw",
             Self::Fork => "fork",
             Self::ClaudeCode => "claude-code",
+            Self::Codex => "codex",
         }
     }
 }
@@ -81,10 +85,17 @@ pub enum TokenState {
 
 impl Account {
     pub(crate) fn token_file(&self) -> TokenFile {
-        match self.source {
-            Source::ClaudeCode => TokenFile::claude_code(&self.path),
-            Source::Tmrw | Source::Fork => TokenFile::fork(&self.path),
+        match (self.provider.as_str(), self.source) {
+            (_, Source::ClaudeCode) => TokenFile::claude_code(&self.path),
+            (_, Source::Codex) => TokenFile::codex(&self.path),
+            (OPENAI, _) => TokenFile::entry(&self.path, auth::OPENAI_KEY),
+            _ => TokenFile::fork(&self.path),
         }
+    }
+
+    /// The store of an API-key account or of a tmrw login.
+    pub(crate) fn auth_store(&self) -> AuthStore {
+        AuthStore::for_provider(&self.path, &self.provider)
     }
 
     /// `max (default_claude_max_5x)` when the store records it, as Claude Code's does.
@@ -97,7 +108,7 @@ impl Account {
 
     pub fn token_state(&self) -> TokenState {
         match self.method {
-            Method::ApiKey => match AuthStore::new(&self.path).load() {
+            Method::ApiKey => match self.auth_store().load() {
                 Ok(Some(StoredCredential::ApiKey(_))) => TokenState::ApiKey,
                 _ => TokenState::Missing,
             },
@@ -384,9 +395,9 @@ pub async fn login_account(
     name: &str,
     prompt: impl FnOnce(&str) -> io::Result<String>,
 ) -> Result<Account, ProviderError> {
-    let path = store_path(registry, accounts_dir, name)?;
+    let path = store_path(registry, ANTHROPIC, accounts_dir, name)?;
     auth::login_with(http, endpoints, &AuthStore::new(&path), prompt).await?;
-    register(registry, name, Method::Oauth, path).await
+    register(registry, ANTHROPIC, name, Method::Oauth, path).await
 }
 
 /// [`login_account`] against Anthropic's real OAuth endpoints.
@@ -414,16 +425,28 @@ pub async fn login_account_api_key(
     name: &str,
     read_key: impl FnOnce() -> io::Result<String>,
 ) -> Result<Account, ProviderError> {
-    let path = store_path(registry, accounts_dir, name)?;
+    login_account_api_key_for(registry, ANTHROPIC, accounts_dir, name, read_key).await
+}
+
+/// [`login_account_api_key`] for any provider.
+pub async fn login_account_api_key_for(
+    registry: &AccountRegistry,
+    provider: &str,
+    accounts_dir: &Path,
+    name: &str,
+    read_key: impl FnOnce() -> io::Result<String>,
+) -> Result<Account, ProviderError> {
+    let path = store_path(registry, provider, accounts_dir, name)?;
     let key = read_key().map_err(|error| auth_error(format!("cannot read the key: {error}")))?;
-    AuthStore::new(&path).save_api_key(&Secret::new(key.trim()))?;
-    register(registry, name, Method::ApiKey, path).await
+    AuthStore::for_provider(&path, provider).save_api_key(&Secret::new(key.trim()))?;
+    register(registry, provider, name, Method::ApiKey, path).await
 }
 
 /// Where the login of `name` is stored. A name already taken by an import cannot be logged in
 /// again: its tokens belong to the fork or Claude Code.
 fn store_path(
     registry: &AccountRegistry,
+    provider: &str,
     accounts_dir: &Path,
     name: &str,
 ) -> Result<PathBuf, ProviderError> {
@@ -432,24 +455,25 @@ fn store_path(
             "'{name}' is not an account name: use 1 to {MAX_NAME_LEN} of a-z, 0-9, '-' and '_'"
         )));
     }
-    match registry.load()?.get(ANTHROPIC, name) {
+    match registry.load()?.get(provider, name) {
         Some(account) if account.source != Source::Tmrw => Err(auth_error(format!(
             "account '{name}' was imported from {}: remove it with `tmrw auth logout --account {name}` first",
             account.source.label()
         ))),
         Some(account) => Ok(account.path.clone()),
-        None => Ok(accounts_dir.join(ANTHROPIC).join(format!("{name}.json"))),
+        None => Ok(accounts_dir.join(provider).join(format!("{name}.json"))),
     }
 }
 
 async fn register(
     registry: &AccountRegistry,
+    provider: &str,
     name: &str,
     method: Method,
     path: PathBuf,
 ) -> Result<Account, ProviderError> {
     let account = Account {
-        provider: ANTHROPIC.into(),
+        provider: provider.into(),
         name: name.into(),
         method,
         source: Source::Tmrw,
@@ -481,25 +505,42 @@ pub async fn import(
     path: &Path,
     name: &str,
 ) -> Result<Imported, ProviderError> {
+    import_account(registry, ANTHROPIC, source, path, name).await
+}
+
+/// [`import`] for any provider. Only a subscription login is taken from a foreign store: an API
+/// key found there is left alone and has to be registered with an explicit API-key login.
+pub async fn import_account(
+    registry: &AccountRegistry,
+    provider: &str,
+    source: Source,
+    path: &Path,
+    name: &str,
+) -> Result<Imported, ProviderError> {
     if !is_valid_name(name) {
         return Err(auth_error(format!(
             "'{name}' is not an account name: use 1 to {MAX_NAME_LEN} of a-z, 0-9, '-' and '_'"
         )));
     }
     let account = Account {
-        provider: ANTHROPIC.into(),
+        provider: provider.into(),
         name: name.into(),
         method: Method::Oauth,
         source,
         path: path.into(),
         quota: None,
     };
-    let method = match (source, AuthStore::new(path).load()) {
+    let method = match (source, account.auth_store().load()) {
         (Source::Tmrw, Ok(Some(StoredCredential::ApiKey(_)))) => Method::ApiKey,
         _ if account.token_file().read()?.is_some() => Method::Oauth,
         _ => {
             return Err(auth_error(format!(
-                "no Claude subscription login in {}",
+                "no {} subscription login in {}",
+                if provider == OPENAI {
+                    "ChatGPT"
+                } else {
+                    "Claude"
+                },
                 path.display()
             )));
         }
@@ -508,7 +549,7 @@ pub async fn import(
     registry
         .update(|registry| {
             if let Some(known) = registry
-                .of(ANTHROPIC)
+                .of(provider)
                 .into_iter()
                 .find(|known| known.source == source && known.path == account.path)
             {
@@ -518,13 +559,13 @@ pub async fn import(
                     same_login: None,
                 });
             }
-            if registry.get(ANTHROPIC, name).is_some() {
+            if registry.get(provider, name).is_some() {
                 return Err(auth_error(format!(
                     "an account named '{name}' already exists with another store"
                 )));
             }
             let same_login = registry
-                .of(ANTHROPIC)
+                .of(provider)
                 .into_iter()
                 .find(|known| known.same_login(&account))
                 .map(|known| known.name.clone());
@@ -548,16 +589,25 @@ pub struct LoggedOut {
 /// Forgets an account. The tokens of a tmrw login are deleted; those of an import belong to the
 /// fork or Claude Code and stay.
 pub async fn logout(registry: &AccountRegistry, name: &str) -> Result<LoggedOut, ProviderError> {
+    logout_account(registry, ANTHROPIC, name).await
+}
+
+/// [`logout`] for any provider.
+pub async fn logout_account(
+    registry: &AccountRegistry,
+    provider: &str,
+    name: &str,
+) -> Result<LoggedOut, ProviderError> {
     let account = registry
         .update(|registry| {
             registry
-                .remove(ANTHROPIC, name)
-                .ok_or_else(|| auth_error(format!("no {ANTHROPIC} account named '{name}'")))
+                .remove(provider, name)
+                .ok_or_else(|| auth_error(format!("no {provider} account named '{name}'")))
         })
         .await?;
     let tokens_removed = account.source == Source::Tmrw;
     if tokens_removed {
-        AuthStore::new(&account.path).remove()?;
+        account.auth_store().remove()?;
     }
     Ok(LoggedOut {
         account,

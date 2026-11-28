@@ -6,21 +6,29 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::json;
+use tmrw_context::{EditFormat, Profile};
 use tmrw_core::{Child, SubagentHost, Subagents};
 use tmrw_mcp::McpTool;
-use tmrw_provider::Provider;
+use tmrw_provider::{Capabilities, Effort, Provider};
 use tmrw_store::Journal;
 use tmrw_tools::{
-    Background, Bash, Edit, FileState, Glob, Grep, NotebookEdit, Read, Shells, Skill, SkillDef,
-    SubagentRun, Task, TaskStop, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch,
-    load_agents, load_skills,
+    ApplyPatch, Background, Bash, Edit, FileState, Glob, Grep, NotebookEdit, Read, Shells, Skill,
+    SkillDef, SubagentRun, Task, TaskStop, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch,
+    WebSearch, load_agents, load_skills,
 };
 
 use super::permissions::{Guarded, Permissions};
 use super::recorder::Recorder;
 
-/// The small model WebFetch uses to read a page.
-const FETCH_MODEL: &str = "claude-haiku-4-5";
+/// What the session runs on: the provider, the model, and the profile of the model's family that
+/// shapes the tools it is given.
+pub struct Target {
+    pub provider: Arc<dyn Provider>,
+    pub model: String,
+    pub profile: Profile,
+    /// What `--effort` asked for; subagents without it use the default of their family.
+    pub effort: Option<Effort>,
+}
 
 /// The tools of the main conversation, `Task` then `ToolSearch` last, and the deferred `mcp` tools
 /// after them. Subagents get the same tools, in the same order, from [`Host::tools`], so that one
@@ -31,17 +39,22 @@ pub fn registry(
     cwd: &Path,
     config_dir: Option<&Path>,
     journal: &Path,
-    provider: &Arc<dyn Provider>,
+    target: Target,
     permissions: &Permissions,
     bash: Bash,
     mcp: Vec<McpTool>,
 ) -> (ToolRegistry, Arc<Shells>) {
     let background = Background::new();
     let shells = Shells::announced(tmrw_tools::scratch_dir().join("tasks"), background.clone());
+    let capabilities = target.provider.capabilities(&target.model);
     let host = Arc::new(Host {
         cwd: cwd.to_path_buf(),
         journal: journal.to_path_buf(),
-        provider: provider.clone(),
+        provider: target.provider,
+        model: target.model,
+        profile: target.profile,
+        capabilities,
+        effort: target.effort,
         permissions: permissions.clone(),
         bash: bash.with_shells(shells.clone()),
         shells: shells.clone(),
@@ -57,7 +70,7 @@ pub fn registry(
     runner.install(&task);
     let mut tools = host.tools();
     tools.register_shared(task);
-    tools.enable_tool_search();
+    tools.enable_tool_search(capabilities.deferred_tools);
     tools.set_background(background);
     (tools, shells)
 }
@@ -66,6 +79,10 @@ struct Host {
     cwd: PathBuf,
     journal: PathBuf,
     provider: Arc<dyn Provider>,
+    model: String,
+    profile: Profile,
+    capabilities: Capabilities,
+    effort: Option<Effort>,
     permissions: Permissions,
     /// Built once from the permissions, so that subagents run in the parent's sandbox.
     bash: Bash,
@@ -82,24 +99,36 @@ impl SubagentHost for Host {
         tools.register(Guarded::new(Grep::new(self.cwd.clone()), &self.permissions));
         tools.register(Guarded::new(Glob::new(self.cwd.clone()), &self.permissions));
         tools.register(Guarded::new(self.bash.clone(), &self.permissions));
-        tools.register(Guarded::new(Edit::new(files.clone()), &self.permissions));
-        tools.register(Guarded::new(
-            tmrw_tools::Write::new(files.clone()),
-            &self.permissions,
-        ));
+        match self.profile.edit_format {
+            EditFormat::EditWrite => {
+                tools.register(Guarded::new(Edit::new(files.clone()), &self.permissions));
+                tools.register(Guarded::new(
+                    tmrw_tools::Write::new(files.clone()),
+                    &self.permissions,
+                ));
+            }
+            EditFormat::ApplyPatch => tools.register(Guarded::new(
+                ApplyPatch::new(files.clone(), self.cwd.clone()),
+                &self.permissions,
+            )),
+        }
         tools.register(Guarded::new(
             TodoWrite::new(TodoList::default()),
             &self.permissions,
         ));
         // The page reader calls the raw provider: its tokens stay out of the run's turn statistics.
         tools.register(Guarded::new(
-            WebFetch::new(self.provider.clone(), FETCH_MODEL),
+            WebFetch::new(
+                self.provider.clone(),
+                self.profile.fetch_model.unwrap_or(&self.model),
+            ),
             &self.permissions,
         ));
         // WebSearch runs on the API side: the policy decides here whether the request carries it,
         // as nobody could answer a prompt later. It sits before `Task` and `ToolSearch`, which
         // carry the cache breakpoint, so that the position of every tool is the same all session.
-        if self.permissions.check("WebSearch", &json!({})).is_ok() {
+        if self.capabilities.server_tools && self.permissions.check("WebSearch", &json!({})).is_ok()
+        {
             tools.register(WebSearch::new(self.permissions.blocked_search_domains()));
         }
         tools.register(Guarded::new(NotebookEdit::new(files), &self.permissions));
@@ -115,6 +144,10 @@ impl SubagentHost for Host {
             tools.register_deferred(Guarded::new(tool.clone(), &self.permissions));
         }
         tools
+    }
+
+    fn effort(&self) -> Option<Effort> {
+        self.effort
     }
 
     fn open(&self, run: &SubagentRun) -> Result<Child, String> {

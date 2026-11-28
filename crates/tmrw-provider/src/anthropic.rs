@@ -371,7 +371,7 @@ fn refused(error: ProviderError, credential: &Credential) -> ProviderError {
     }
 }
 
-fn in_account(account: &Account, error: ProviderError) -> ProviderError {
+pub(crate) fn in_account(account: &Account, error: ProviderError) -> ProviderError {
     ProviderError {
         kind: error.kind,
         message: format!("account '{}': {}", account.name, error.message),
@@ -379,7 +379,7 @@ fn in_account(account: &Account, error: ProviderError) -> ProviderError {
 }
 
 /// `five_hour window exhausted, resets in 2h14`.
-fn describe(hit: &Exhausted) -> String {
+pub(crate) fn describe(hit: &Exhausted) -> String {
     match hit.reset {
         Some(reset) => format!(
             "{} window exhausted, resets {}",
@@ -539,7 +539,7 @@ fn is_cacheable(block: &Value) -> bool {
     }
 }
 
-fn canonical(value: Value) -> Value {
+pub(crate) fn canonical(value: Value) -> Value {
     match value {
         Value::Object(map) => {
             let mut entries: Vec<_> = map.into_iter().collect();

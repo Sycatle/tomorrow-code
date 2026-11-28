@@ -39,7 +39,11 @@
 //!   account is in the `system/init` line (`account`) and in the journal; when its subscription
 //!   window is exhausted the request moves to the next account of the failover order, with a
 //!   warning on stderr and a journal row. `apiKeySource` stays `none`.
-//! - `--model` is sent as is: Claude Code aliases such as `sonnet` are not expanded.
+//! - `--model` is sent as is: Claude Code aliases such as `sonnet` are not expanded. Its name
+//!   picks the provider (`gpt-`, `codex-`, `chatgpt-` and `o3`-style names go to OpenAI, the rest
+//!   to Anthropic) unless `--provider` says otherwise, and its family decides the system prompt
+//!   layer, the edit tools (`apply_patch` for GPT, `Edit` and `Write` for Claude) and the default
+//!   `--effort`; `init` and `result` keep the same shape.
 //! - Error results use `error_during_execution`, `terminal_reason: "error"` and an HTTP-like
 //!   `api_error_status` per error kind; Claude Code's exact values for them are not recorded.
 
@@ -55,6 +59,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::{Value, json};
+use tmrw_context::Family;
 use tmrw_core::{AgentConfig, Command, Event, SessionId, spawn};
 use tmrw_mcp::{Manager, Settings, Status};
 use tmrw_provider::Provider;
@@ -169,19 +174,34 @@ async fn run_inner(
             writeln!(err, "Warning: MCP server {name} failed to connect: {why}")?;
         }
     }
+    // `--provider` decides the family of a model whose name does not say.
+    let profile = tmrw_context::profile_of(cli.provider.map_or_else(
+        || Family::of(&model),
+        |provider| Family::served_by(provider.name()),
+    ));
     let (tools, started_shells) = subagents::registry(
         &env.cwd,
         config_dir.as_deref(),
         &env.journal,
-        &provider,
+        subagents::Target {
+            provider: provider.clone(),
+            model: model.clone(),
+            profile,
+            effort: cli.effort,
+        },
         &permissions,
         bash,
         manager.tools(),
     );
     *shells = Some(started_shells);
     let system = manager.note().map_or_else(
-        || system_prompt(cli, &cwd),
-        |note| format!("{}\n\n{note}", system_prompt(cli, &cwd)),
+        || system_prompt(cli, &cwd, profile.system_layer),
+        |note| {
+            format!(
+                "{}\n\n{note}",
+                system_prompt(cli, &cwd, profile.system_layer)
+            )
+        },
     );
     let tool_names = tools
         .specs()
@@ -204,6 +224,7 @@ async fn run_inner(
         model: model.clone(),
         system,
         allowed_tools: None,
+        effort: cli.effort.or(profile.effort),
     });
     let id = SessionId(session_id.clone());
     if !history.is_empty() {
@@ -420,11 +441,16 @@ fn resolve_session(
     Ok((id, history))
 }
 
-fn system_prompt(cli: &Cli, cwd: &str) -> String {
-    let base = cli
-        .system_prompt
-        .clone()
-        .unwrap_or_else(|| format!("{DEFAULT_SYSTEM}\n\nWorking directory: {cwd}"));
+/// `layer` is the family's addition to the default prompt: a `--system-prompt` replaces both.
+fn system_prompt(cli: &Cli, cwd: &str, layer: &str) -> String {
+    let base = cli.system_prompt.clone().unwrap_or_else(|| {
+        let layer = if layer.is_empty() {
+            String::new()
+        } else {
+            format!("\n\n{layer}")
+        };
+        format!("{DEFAULT_SYSTEM}{layer}\n\nWorking directory: {cwd}")
+    });
     match &cli.append_system_prompt {
         Some(extra) => format!("{base}\n\n{extra}"),
         None => base,

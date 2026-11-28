@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use tmrw_provider::{
-    ContentBlock, ErrorKind, Message, Provider, Request, Role, StopReason, StreamEvent,
+    ContentBlock, Effort, ErrorKind, Message, Provider, Request, Role, StopReason, StreamEvent,
     ToolContent, Usage,
 };
 use tmrw_tools::{CALLER, Caller, Finished, ToolRegistry};
@@ -21,6 +21,8 @@ pub struct AgentConfig {
     pub system: String,
     /// Tool names the model may run; `None` allows every registered tool.
     pub allowed_tools: Option<Vec<String>>,
+    /// The reasoning effort of every request; the adapter maps it to what the model accepts.
+    pub effort: Option<Effort>,
 }
 
 /// Starts the core on the current tokio runtime. Sessions are created by their first `Prompt`
@@ -149,6 +151,9 @@ impl Session {
                 messages: self.history.clone(),
                 tools: self.config.tools.specs(),
                 max_tokens: MAX_TOKENS,
+                effort: self.config.effort,
+                // One conversation is one cache key: its turns share their prefix.
+                cache_key: Some(self.id.0.clone()),
             });
             let mut done = None;
             while let Some(item) = stream.next().await {

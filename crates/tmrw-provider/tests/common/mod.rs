@@ -214,6 +214,10 @@ pub fn fixture(name: &str) -> Value {
         .unwrap()
 }
 
+pub fn fixture_text(name: &str) -> String {
+    std::fs::read_to_string(format!("tests/fixtures/{name}")).unwrap()
+}
+
 pub fn write_json(path: &Path, value: &Value, mode: u32) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, serde_json::to_string_pretty(value).unwrap()).unwrap();
@@ -268,6 +272,7 @@ pub fn request() -> Request {
         }],
         tools: vec![],
         max_tokens: 1024,
+        ..Request::default()
     }
 }
 

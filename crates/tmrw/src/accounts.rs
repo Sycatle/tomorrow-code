@@ -4,10 +4,10 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::cli::{AuthCommand, ImportSource};
+use crate::cli::{AuthArgs, AuthCommand, ImportSource, LoginProvider};
 use tmrw_provider::{
-    ANTHROPIC, Account, AccountPlan, AccountRegistry, AuthStore, Method, Quota, Registry, Source,
-    TokenState, Window,
+    ANTHROPIC, Account, AccountPlan, AccountRegistry, AuthStore, Method, OPENAI, Quota, Registry,
+    Source, TokenState, Window,
 };
 
 /// Where the registry and the stores of every source are.
@@ -17,6 +17,7 @@ pub struct Paths {
     pub tmrw_auth: PathBuf,
     pub fork_auth: PathBuf,
     pub claude_credentials: PathBuf,
+    pub codex_auth: PathBuf,
 }
 
 impl Paths {
@@ -27,59 +28,79 @@ impl Paths {
             tmrw_auth: AuthStore::default_path(),
             fork_auth: tmrw_provider::fork_auth_path(),
             claude_credentials: tmrw_provider::claude_credentials_path(),
+            codex_auth: tmrw_provider::codex_auth_path(),
         }
     }
 
-    fn defaults(&self) -> [(Source, &Path, &'static str); 3] {
+    /// The stores a provider's logins are found in by default.
+    fn defaults(&self, provider: &str) -> [(Source, &Path, &'static str); 3] {
+        let own = match provider == OPENAI {
+            true => (Source::Codex, self.codex_auth.as_path(), "codex"),
+            false => (
+                Source::ClaudeCode,
+                self.claude_credentials.as_path(),
+                "claude-code",
+            ),
+        };
         [
             (Source::Tmrw, &self.tmrw_auth, "tmrw"),
             (Source::Fork, &self.fork_auth, "fork"),
-            (Source::ClaudeCode, &self.claude_credentials, "claude-code"),
+            own,
         ]
     }
 }
 
-/// The accounts a run tries, from `--account`, else `tmrw.jsonc` (project, then user), else the
-/// provider's default. `None` when no account is registered and none was asked for: the provider
-/// then reads the sources it always read.
+/// The accounts a run tries on `provider`, from `--account`, else `tmrw.jsonc` (project, then
+/// user), else the provider's default. `None` when no account is registered and none was asked
+/// for: the provider then reads the sources it always read. A `tmrw.jsonc` account that belongs
+/// to the other provider is not for this run.
 pub fn plan(
+    provider: &str,
     cli_account: Option<&str>,
     cwd: &Path,
     paths: &Paths,
 ) -> Result<Option<AccountPlan>, String> {
+    let registry = AccountRegistry::new(&paths.registry);
+    let state = registry.load().map_err(|error| error.message)?;
     let chosen = match cli_account {
         Some(name) => Some(name.to_owned()),
-        None => tmrw_config::account(cwd, &paths.config_dir)?,
+        None => tmrw_config::account(cwd, &paths.config_dir)?.filter(|name| {
+            state.get(provider, name).is_some()
+                || [ANTHROPIC, OPENAI]
+                    .iter()
+                    .all(|other| state.get(other, name).is_none())
+        }),
     };
-    let registry = AccountRegistry::new(&paths.registry);
-    let chain = registry
-        .load()
-        .map_err(|error| error.message)?
-        .plan(ANTHROPIC, chosen.as_deref())?;
+    let chain = state.plan(provider, chosen.as_deref())?;
     Ok(AccountPlan::new(chain, registry))
 }
 
-pub async fn run(
-    command: AuthCommand,
-    paths: &Paths,
-    out: &mut impl Write,
-    err: &mut impl Write,
-) -> i32 {
+pub async fn run(args: AuthArgs, paths: &Paths, out: &mut impl Write, err: &mut impl Write) -> i32 {
     let registry = AccountRegistry::new(&paths.registry);
-    let result = match command {
-        AuthCommand::List => list(&registry, paths),
-        AuthCommand::Status { account } => status(&registry, account.as_deref()),
-        AuthCommand::Logout { account } => logout(&registry, account.as_deref()).await,
+    let flag = args.provider.map(LoginProvider::name);
+    let result = match args.command {
+        AuthCommand::List => list(&registry, paths, flag),
+        AuthCommand::Status { account } => status(&registry, account.as_deref(), flag),
+        AuthCommand::Logout { account } => {
+            let provider = owner(&registry, account.as_deref(), flag);
+            logout(&registry, provider, account.as_deref()).await
+        }
         AuthCommand::Import {
             source,
             path,
             account,
-        } => import(&registry, paths, source, path, account).await,
-        AuthCommand::Default { name } => set_default(&registry, &name).await,
+        } => import(&registry, paths, source, path, account, flag).await,
+        AuthCommand::Default { name } => {
+            let provider = owner(&registry, Some(&name), flag);
+            set_default(&registry, provider, &name).await
+        }
         AuthCommand::Failover {
             names,
             allow_api_key,
-        } => set_failover(&registry, &names, allow_api_key).await,
+        } => {
+            let provider = owner(&registry, names.first().map(String::as_str), flag);
+            set_failover(&registry, provider, &names, allow_api_key).await
+        }
     };
     match result {
         Ok(text) => {
@@ -93,15 +114,66 @@ pub async fn run(
     }
 }
 
-fn list(registry: &AccountRegistry, paths: &Paths) -> Result<String, String> {
+/// The providers a command covers: the one asked for, else both.
+fn providers(flag: Option<&'static str>) -> Vec<&'static str> {
+    flag.map_or_else(|| vec![ANTHROPIC, OPENAI], |provider| vec![provider])
+}
+
+/// The provider of an account name: the flag, else the one that has such an account, else
+/// Anthropic's, which reports the unknown name.
+fn owner(
+    registry: &AccountRegistry,
+    name: Option<&str>,
+    flag: Option<&'static str>,
+) -> &'static str {
+    flag.unwrap_or_else(|| {
+        let state = registry.load().ok();
+        [ANTHROPIC, OPENAI]
+            .into_iter()
+            .find(|provider| {
+                name.zip(state.as_ref())
+                    .is_some_and(|(name, state)| state.get(provider, name).is_some())
+            })
+            .unwrap_or(ANTHROPIC)
+    })
+}
+
+fn list(
+    registry: &AccountRegistry,
+    paths: &Paths,
+    flag: Option<&'static str>,
+) -> Result<String, String> {
     let state = registry.load().map_err(|error| error.message)?;
-    let accounts = state.of(ANTHROPIC);
+    // Anthropic always answers; another provider only when it has something to show.
+    let sections = providers(flag)
+        .into_iter()
+        .filter_map(|provider| {
+            let (lines, found) = list_provider(&state, paths, provider);
+            (flag.is_some() || provider == ANTHROPIC || found).then_some((provider, lines))
+        })
+        .collect::<Vec<_>>();
+    let titled = sections.len() > 1;
+    let lines = sections
+        .into_iter()
+        .flat_map(|(provider, lines)| {
+            titled
+                .then(|| format!("[{provider}]"))
+                .into_iter()
+                .chain(lines)
+        })
+        .collect::<Vec<_>>();
+    Ok(lines.join("\n") + "\n")
+}
+
+/// The lines of one provider, and whether it has an account or a login to import.
+fn list_provider(state: &Registry, paths: &Paths, provider: &str) -> (Vec<String>, bool) {
+    let accounts = state.of(provider);
     let mut lines = Vec::new();
     if accounts.is_empty() {
         lines.push("No account registered.".to_owned());
     } else {
         let default = state
-            .default_of(ANTHROPIC)
+            .default_of(provider)
             .map(|account| account.name.as_str());
         let width = accounts
             .iter()
@@ -125,7 +197,7 @@ fn list(registry: &AccountRegistry, paths: &Paths) -> Result<String, String> {
         }
         let order = state
             .failover
-            .get(ANTHROPIC)
+            .get(provider)
             .filter(|order| !order.is_empty());
         lines.push(match order {
             Some(order) => format!("Failover: {}", order.join(" -> ")),
@@ -135,8 +207,10 @@ fn list(registry: &AccountRegistry, paths: &Paths) -> Result<String, String> {
             None => "Failover: none".to_owned(),
         });
     }
-    for (source, path, _) in paths.defaults() {
-        if !registered(&state, source, path) && has_login(source, path) {
+    let mut found = !accounts.is_empty();
+    for (source, path, _) in paths.defaults(provider) {
+        if !registered(state, provider, source, path) && has_login(provider, source, path) {
+            found = true;
             lines.push(format!(
                 "Found, not imported: {} ({}); run `tmrw auth import --source {}`",
                 source.label(),
@@ -145,27 +219,37 @@ fn list(registry: &AccountRegistry, paths: &Paths) -> Result<String, String> {
             ));
         }
     }
-    Ok(lines.join("\n") + "\n")
+    (lines, found)
 }
 
-fn status(registry: &AccountRegistry, only: Option<&str>) -> Result<String, String> {
+fn status(
+    registry: &AccountRegistry,
+    only: Option<&str>,
+    flag: Option<&'static str>,
+) -> Result<String, String> {
     let state = registry.load().map_err(|error| error.message)?;
     let accounts = match only {
-        Some(name) => vec![
-            state
-                .get(ANTHROPIC, name)
-                .ok_or_else(|| unknown(&state, name))?,
-        ],
-        None => state.of(ANTHROPIC),
+        Some(name) => {
+            let provider = owner(registry, only, flag);
+            vec![
+                state
+                    .get(provider, name)
+                    .ok_or_else(|| unknown(&state, provider, name))?,
+            ]
+        }
+        None => providers(flag)
+            .into_iter()
+            .flat_map(|provider| state.of(provider))
+            .collect(),
     };
     if accounts.is_empty() {
         return Ok("No account registered.\n".to_owned());
     }
-    let default = state
-        .default_of(ANTHROPIC)
-        .map(|account| account.name.as_str());
     let now = now_secs();
     let blocks = accounts.iter().map(|account| {
+        let default = state
+            .default_of(&account.provider)
+            .map(|account| account.name.as_str());
         let mut lines = vec![format!(
             "{}{}",
             account.name,
@@ -199,9 +283,13 @@ fn status(registry: &AccountRegistry, only: Option<&str>) -> Result<String, Stri
     Ok(blocks.collect::<Vec<_>>().join("\n\n") + "\n")
 }
 
-async fn logout(registry: &AccountRegistry, account: Option<&str>) -> Result<String, String> {
+async fn logout(
+    registry: &AccountRegistry,
+    provider: &str,
+    account: Option<&str>,
+) -> Result<String, String> {
     let state = registry.load().map_err(|error| error.message)?;
-    let name = match (account, state.of(ANTHROPIC).as_slice()) {
+    let name = match (account, state.of(provider).as_slice()) {
         (Some(name), _) => name.to_owned(),
         (None, [only]) => only.name.clone(),
         (None, []) => return Err("no account is registered".into()),
@@ -216,7 +304,7 @@ async fn logout(registry: &AccountRegistry, account: Option<&str>) -> Result<Str
             ));
         }
     };
-    let done = tmrw_provider::logout(registry, &name)
+    let done = tmrw_provider::logout_account(registry, provider, &name)
         .await
         .map_err(|error| error.message)?;
     Ok(match done.tokens_removed {
@@ -235,22 +323,43 @@ async fn import(
     source: Option<ImportSource>,
     path: Option<PathBuf>,
     account: Option<String>,
+    flag: Option<&'static str>,
 ) -> Result<String, String> {
     let wanted = match source {
-        Some(source) => vec![explicit(paths, source, path, account)],
-        None => paths
-            .defaults()
+        Some(source) => {
+            let provider = match source {
+                ImportSource::Codex => OPENAI,
+                ImportSource::ClaudeCode => ANTHROPIC,
+                ImportSource::Tmrw | ImportSource::Fork => flag.unwrap_or(ANTHROPIC),
+            };
+            if flag.is_some_and(|flag| flag != provider) {
+                return Err(format!(
+                    "the {} source holds {provider} logins: pass --provider {provider}",
+                    explicit_label(source)
+                ));
+            }
+            let (source, path, name) = explicit(paths, source, path, account);
+            vec![(provider, source, path, name)]
+        }
+        None => providers(flag)
             .into_iter()
-            .filter(|(source, path, _)| has_login(*source, path))
-            .map(|(source, path, name)| (source, path.to_owned(), name.to_owned()))
+            .flat_map(|provider| {
+                paths
+                    .defaults(provider)
+                    .into_iter()
+                    .filter(move |(source, path, _)| has_login(provider, *source, path))
+                    .map(move |(source, path, name)| {
+                        (provider, source, path.to_owned(), name.to_owned())
+                    })
+            })
             .collect(),
     };
     if wanted.is_empty() {
-        return Err("no login found in tmrw's, the fork's or Claude Code's default place; pass --source and --path".into());
+        return Err("no login found in tmrw's, the fork's, Claude Code's or Codex's default place; pass --source and --path".into());
     }
     let mut lines = Vec::new();
-    for (source, path, name) in wanted {
-        let imported = tmrw_provider::import(registry, source, &path, &name)
+    for (provider, source, path, name) in &wanted {
+        let imported = tmrw_provider::import_account(registry, provider, *source, path, name)
             .await
             .map_err(|error| error.message)?;
         lines.push(match imported.added {
@@ -275,10 +384,27 @@ async fn import(
         }
     }
     let state = registry.load().map_err(|error| error.message)?;
-    if state.of(ANTHROPIC).len() > 1 && state.failover.get(ANTHROPIC).is_none_or(Vec::is_empty) {
-        lines.push("Several accounts and no failover order: declare it with `tmrw auth failover <name>...`.".to_owned());
+    for provider in providers(flag) {
+        if wanted.iter().any(|(wanted, ..)| *wanted == provider)
+            && state.of(provider).len() > 1
+            && state.failover.get(provider).is_none_or(Vec::is_empty)
+        {
+            lines.push(match provider == ANTHROPIC {
+                true => "Several accounts and no failover order: declare it with `tmrw auth failover <name>...`.".to_owned(),
+                false => format!("Several {provider} accounts and no failover order: declare it with `tmrw auth failover --provider {provider} <name>...`."),
+            });
+        }
     }
     Ok(lines.join("\n") + "\n")
+}
+
+fn explicit_label(source: ImportSource) -> &'static str {
+    match source {
+        ImportSource::Tmrw => "tmrw",
+        ImportSource::Fork => "fork",
+        ImportSource::ClaudeCode => "claude-code",
+        ImportSource::Codex => "codex",
+    }
 }
 
 /// `--source` with its `--path` and `--account`: the defaults of the source fill what is missing.
@@ -293,6 +419,7 @@ fn explicit(
         ImportSource::Tmrw => (Source::Tmrw, &paths.tmrw_auth, "tmrw"),
         ImportSource::Fork => (Source::Fork, &paths.fork_auth, "fork"),
         ImportSource::ClaudeCode => (Source::ClaudeCode, &paths.claude_credentials, "claude-code"),
+        ImportSource::Codex => (Source::Codex, &paths.codex_auth, "codex"),
     };
     let path = match (source, path) {
         (_, None) => default_path.clone(),
@@ -338,9 +465,13 @@ fn name_from(path: &Path, fallback: &str) -> String {
     }
 }
 
-async fn set_default(registry: &AccountRegistry, name: &str) -> Result<String, String> {
+async fn set_default(
+    registry: &AccountRegistry,
+    provider: &str,
+    name: &str,
+) -> Result<String, String> {
     registry
-        .update(|state| state.set_default(ANTHROPIC, name))
+        .update(|state| state.set_default(provider, name))
         .await
         .map_err(|error| error.message)?;
     Ok(format!("'{name}' is now the default account.\n"))
@@ -348,11 +479,12 @@ async fn set_default(registry: &AccountRegistry, name: &str) -> Result<String, S
 
 async fn set_failover(
     registry: &AccountRegistry,
+    provider: &str,
     names: &[String],
     allow_api_key: bool,
 ) -> Result<String, String> {
     registry
-        .update(|state| state.set_failover(ANTHROPIC, names, allow_api_key))
+        .update(|state| state.set_failover(provider, names, allow_api_key))
         .await
         .map_err(|error| error.message)?;
     Ok(format!(
@@ -361,29 +493,29 @@ async fn set_failover(
     ))
 }
 
-fn unknown(state: &Registry, name: &str) -> String {
+fn unknown(state: &Registry, provider: &str, name: &str) -> String {
     let known = state
-        .of(ANTHROPIC)
+        .of(provider)
         .iter()
         .map(|account| account.name.as_str())
         .collect::<Vec<_>>();
     format!(
-        "no {ANTHROPIC} account named '{name}' (known: {})",
+        "no {provider} account named '{name}' (known: {})",
         known.join(", ")
     )
 }
 
-fn registered(state: &Registry, source: Source, path: &Path) -> bool {
+fn registered(state: &Registry, provider: &str, source: Source, path: &Path) -> bool {
     state
-        .of(ANTHROPIC)
+        .of(provider)
         .iter()
         .any(|account| account.source == source && account.path == path)
 }
 
 /// Whether the store holds a login (or an API key, for tmrw's own).
-fn has_login(source: Source, path: &Path) -> bool {
+fn has_login(provider: &str, source: Source, path: &Path) -> bool {
     let probe = Account {
-        provider: ANTHROPIC.into(),
+        provider: provider.into(),
         name: String::new(),
         method: Method::Oauth,
         source,
@@ -391,7 +523,12 @@ fn has_login(source: Source, path: &Path) -> bool {
         quota: None,
     };
     probe.token_state() != TokenState::Missing
-        || (source == Source::Tmrw && AuthStore::new(path).load().ok().flatten().is_some())
+        || (source == Source::Tmrw
+            && AuthStore::for_provider(path, provider)
+                .load()
+                .ok()
+                .flatten()
+                .is_some())
 }
 
 fn subscription(account: &Account) -> String {

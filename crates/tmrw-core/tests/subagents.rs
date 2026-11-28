@@ -180,6 +180,7 @@ impl Core {
             model: "parent-model".into(),
             system: "parent system".into(),
             allowed_tools: None,
+            effort: None,
         });
         Self {
             commands,

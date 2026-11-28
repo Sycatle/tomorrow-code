@@ -1,0 +1,970 @@
+//! The OpenAI Responses adapter against a local fake server. The streams in `fixtures/openai_*.sse`
+//! are real recordings of the Responses API (from the opencode fork's `packages/llm` recordings),
+//! except `openai_reasoning_summary.sse`, `openai_stream_error.sse` and the two error bodies, which
+//! are written from the documented event and error shapes. Nothing here reaches the network, and
+//! the adapter has not been run against the real API.
+
+mod common;
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::{FAR, Reply, TempDir, TestServer, fixture_text, now_ms, request, write_json};
+use futures::StreamExt;
+use serde_json::{Value, json};
+use tmrw_provider::{
+    Account, AccountPlan, AccountRegistry, AuthStore, CacheMode, ContentBlock, Effort, ErrorKind,
+    Message, Method, OPENAI, OpenAiConfig, OpenAiProvider, Provider, ProviderError, Request,
+    ResultBlock, Role, Secret, Source, StopReason, StreamEvent, TokenState, ToolContent, ToolSpec,
+    Usage, import_account, login_account_api_key_for, logout_account, route,
+};
+
+type Events = Vec<Result<StreamEvent, ProviderError>>;
+
+fn config(server: &TestServer, dir: &TempDir) -> OpenAiConfig {
+    OpenAiConfig {
+        api_base_url: server.url.clone(),
+        chatgpt_base_url: server.url.clone(),
+        token_url: format!("{}/oauth/token", server.url),
+        tmrw_auth: AuthStore::openai(dir.join("tmrw/auth.json")),
+        codex_auth_path: dir.join("codex/auth.json"),
+        fork_auth_path: dir.join("fork/auth.json"),
+        accounts: None,
+        cache_retention: None,
+    }
+}
+
+/// A token shaped like the ChatGPT access token: a JWT whose payload carries `exp` (seconds) and
+/// the plan and account of the login. The signature is not checked by anyone.
+fn jwt(exp_ms: u64, plan: &str) -> String {
+    let part = |value: Value| URL_SAFE_NO_PAD.encode(value.to_string());
+    format!(
+        "{}.{}.sig",
+        part(json!({"alg": "none"})),
+        part(json!({
+            "exp": exp_ms / 1000,
+            "https://api.openai.com/auth": {
+                "chatgpt_plan_type": plan,
+                "chatgpt_account_id": "acct-from-claim",
+            },
+        }))
+    )
+}
+
+/// Codex's `~/.codex/auth.json`, with fake tokens.
+fn write_codex(path: &std::path::Path, access: &str, refresh: &str) {
+    write_json(
+        path,
+        &json!({
+            "auth_mode": "chatgpt",
+            "OPENAI_API_KEY": null,
+            "tokens": {
+                "access_token": access,
+                "refresh_token": refresh,
+                "id_token": "id.token.old",
+                "account_id": "acct-1",
+            },
+            "last_refresh": "2026-01-01T00:00:00Z",
+        }),
+        0o600,
+    );
+}
+
+fn write_fork_openai(path: &std::path::Path, access: &str, refresh: &str, expires: u64) {
+    write_json(
+        path,
+        &json!({
+            "openai": {
+                "type": "oauth",
+                "access": access,
+                "refresh": refresh,
+                "expires": expires,
+                "accountId": "acct-fork",
+            },
+            "anthropic": {"type": "api", "key": "sk-ant-unrelated"},
+        }),
+        0o600,
+    );
+}
+
+fn gpt() -> Request {
+    Request {
+        model: "gpt-5.5".into(),
+        ..request()
+    }
+}
+
+async fn run(provider: &OpenAiProvider, request: Request) -> Events {
+    provider.stream(request).collect().await
+}
+
+fn done(events: &Events) -> (&Message, &Usage, &StopReason) {
+    match events.last() {
+        Some(Ok(StreamEvent::MessageDone {
+            message,
+            usage,
+            stop_reason,
+        })) => (message, usage, stop_reason),
+        other => panic!("the stream did not end with a message: {other:?}"),
+    }
+}
+
+fn error(events: &Events) -> &ProviderError {
+    events
+        .iter()
+        .find_map(|event| event.as_ref().err())
+        .expect("an error")
+}
+
+fn body(server: &TestServer) -> (Value, std::collections::HashMap<String, String>) {
+    let recorded = server.requests().pop().expect("a request");
+    (
+        serde_json::from_str(&recorded.body).unwrap(),
+        recorded.headers,
+    )
+}
+
+async fn chatgpt_provider(server: &TestServer, dir: &TempDir) -> OpenAiProvider {
+    let config = config(server, dir);
+    write_codex(&config.codex_auth_path, &jwt(FAR, "plus"), "rt_codex");
+    OpenAiProvider::with_config(config)
+}
+
+fn tool(name: &str, defer_loading: bool) -> ToolSpec {
+    ToolSpec {
+        name: name.into(),
+        description: format!("{name} tool"),
+        input_schema: json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+        }),
+        defer_loading,
+    }
+}
+
+#[tokio::test]
+async fn a_text_turn_streams_deltas_and_ends_with_the_message_and_its_usage() {
+    let server = TestServer::start(vec![Reply::sse(&fixture_text("openai_text.sse"))]).await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let events = run(&provider, gpt()).await;
+
+    let deltas: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Ok(StreamEvent::TextDelta { text }) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(deltas, ["Hello", "!"]);
+    let (message, usage, stop) = done(&events);
+    // The recorded reasoning item has no encrypted content: it cannot be sent back, so it is not kept.
+    assert_eq!(
+        message.content,
+        [ContentBlock::Text {
+            text: "Hello!".into()
+        }]
+    );
+    assert_eq!((usage.input_tokens, usage.output_tokens), (20, 18));
+    assert_eq!(*stop, StopReason::EndTurn);
+}
+
+#[tokio::test]
+async fn a_function_call_becomes_a_tool_use_with_its_call_id() {
+    let server = TestServer::start(vec![Reply::sse(&fixture_text("openai_tool_call.sse"))]).await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let events = run(&provider, gpt()).await;
+
+    let (message, usage, stop) = done(&events);
+    assert_eq!(
+        message.content,
+        [ContentBlock::ToolUse {
+            id: "call_ZAbAwsIFeJSyPqz3HaHRXBSn".into(),
+            name: "get_weather".into(),
+            input: json!({"city": "Paris"}),
+        }]
+    );
+    assert_eq!(*stop, StopReason::ToolUse);
+    assert_eq!((usage.input_tokens, usage.output_tokens), (61, 18));
+}
+
+#[tokio::test]
+async fn cached_tokens_are_counted_apart_from_the_input() {
+    let server = TestServer::start(vec![Reply::sse(&fixture_text("openai_cached.sse"))]).await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let events = run(&provider, gpt()).await;
+
+    let (_, usage, _) = done(&events);
+    assert_eq!(usage.input_tokens, 4765 - 4608);
+    assert_eq!(usage.cache_read_input_tokens, 4608);
+    assert_eq!(usage.output_tokens, 3);
+}
+
+#[tokio::test]
+async fn reasoning_summaries_stream_and_the_encrypted_state_comes_back_on_the_next_request() {
+    let server = TestServer::start(vec![
+        Reply::sse(&fixture_text("openai_reasoning_summary.sse")),
+        Reply::sse(&fixture_text("openai_text.sse")),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let events = run(&provider, gpt()).await;
+
+    let thinking: String = events
+        .iter()
+        .filter_map(|event| match event {
+            Ok(StreamEvent::ThinkingDelta { text }) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(thinking, "Checking the file\n\nThen edit it");
+    let (message, usage, stop) = done(&events);
+    assert_eq!(*stop, StopReason::ToolUse);
+    assert_eq!(
+        (usage.input_tokens, usage.cache_read_input_tokens),
+        (56, 64)
+    );
+    let ContentBlock::Thinking { thinking, .. } = &message.content[0] else {
+        panic!("the reasoning is kept first: {:?}", message.content);
+    };
+    assert_eq!(thinking, "Checking the file\n\nThen edit it");
+
+    let mut next = gpt();
+    next.messages.push(message.clone());
+    next.messages.push(Message {
+        role: Role::User,
+        content: vec![ContentBlock::ToolResult {
+            tool_use_id: "call_Fixture0001".into(),
+            content: "contents".into(),
+            is_error: false,
+        }],
+    });
+    // A reasoning block of Anthropic's has another signature and is never sent to OpenAI.
+    next.messages.insert(
+        0,
+        Message {
+            role: Role::Assistant,
+            content: vec![ContentBlock::Thinking {
+                thinking: "claude thought".into(),
+                signature: "EqQBCkYI".into(),
+            }],
+        },
+    );
+    server.requests();
+    run(&provider, next).await;
+
+    let (sent, _) = body(&server);
+    let input = sent["input"].as_array().unwrap();
+    let kinds: Vec<_> = input
+        .iter()
+        .map(|item| item["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "message",
+            "reasoning",
+            "function_call",
+            "function_call_output"
+        ]
+    );
+    assert_eq!(
+        input[1]["encrypted_content"],
+        "gAAAAABqFAKEfixtureENCRYPTEDreasoningSTATE_0123456789-_abcdef"
+    );
+    assert!(input[1].get("id").is_none());
+    assert_eq!(input[1]["summary"].as_array().unwrap().len(), 2);
+    assert_eq!(input[2]["call_id"], "call_Fixture0001");
+    assert_eq!(input[2]["arguments"], r#"{"file_path":"/tmp/a.txt"}"#);
+    assert_eq!(input[3]["call_id"], "call_Fixture0001");
+    assert_eq!(input[3]["output"], "contents");
+}
+
+#[tokio::test]
+async fn a_chatgpt_request_is_stateless_and_carries_the_codex_headers() {
+    let server = TestServer::start(vec![Reply::sse(&fixture_text("openai_text.sse"))]).await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+    let access = jwt(FAR, "plus");
+    let mut asked = gpt();
+    asked.effort = Some(Effort::XHigh);
+    asked.cache_key = Some("session-42".into());
+    asked.tools = vec![tool("Read", false), tool("Later", true)];
+
+    run(&provider, asked).await;
+
+    let recorded = server.requests().pop().unwrap();
+    let sent: Value = serde_json::from_str(&recorded.body).unwrap();
+    assert_eq!(recorded.path, "/responses");
+    assert_eq!(
+        recorded.headers["authorization"],
+        format!("Bearer {access}")
+    );
+    assert_eq!(recorded.headers["chatgpt-account-id"], "acct-1");
+    assert_eq!(recorded.headers["openai-beta"], "responses=experimental");
+    assert_eq!(recorded.headers["originator"], "tmrw");
+    assert_eq!(recorded.headers["session_id"], "session-42");
+    assert_eq!(recorded.headers["accept"], "text/event-stream");
+    assert_eq!(sent["model"], "gpt-5.5");
+    assert_eq!(sent["instructions"], "Be brief.");
+    assert_eq!(sent["store"], false);
+    assert_eq!(sent["stream"], true);
+    assert_eq!(sent["include"], json!(["reasoning.encrypted_content"]));
+    assert_eq!(sent["prompt_cache_key"], "session-42");
+    assert_eq!(
+        sent["reasoning"],
+        json!({"effort": "xhigh", "summary": "auto"})
+    );
+    assert!(
+        sent.get("max_output_tokens").is_none(),
+        "the Codex backend takes none"
+    );
+    assert_eq!(
+        sent["input"][0]["content"][0],
+        json!({"type": "input_text", "text": "Weather in Paris?"})
+    );
+    // OpenAI has no deferred loading: a deferred tool nothing referenced is not sent, and
+    // `$schema` is not a parameter.
+    let tools = sent["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["type"], "function");
+    assert_eq!(tools[0]["name"], "Read");
+    assert!(tools[0]["parameters"].get("$schema").is_none());
+}
+
+#[tokio::test]
+async fn a_deferred_tool_is_sent_once_a_tool_reference_named_it() {
+    let server = TestServer::start(vec![Reply::sse(&fixture_text("openai_text.sse"))]).await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+    let mut asked = gpt();
+    asked.tools = vec![tool("Read", false), tool("Later", true)];
+    asked.messages.push(Message {
+        role: Role::User,
+        content: vec![ContentBlock::ToolResult {
+            tool_use_id: "call_1".into(),
+            content: ToolContent::Blocks(vec![
+                ResultBlock::Text {
+                    text: "Later: does things".into(),
+                },
+                ResultBlock::ToolReference {
+                    tool_name: "Later".into(),
+                },
+            ]),
+            is_error: false,
+        }],
+    });
+
+    run(&provider, asked).await;
+
+    let (sent, _) = body(&server);
+    let names: Vec<_> = sent["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Read", "Later"]);
+    assert_eq!(sent["input"][1]["output"], "Later: does things\nLater");
+}
+
+#[tokio::test]
+async fn an_api_key_goes_to_the_api_with_a_token_budget_and_no_account_header() {
+    let server = TestServer::start(vec![Reply::sse(&fixture_text("openai_text.sse"))]).await;
+    let dir = TempDir::new();
+    let mut config = config(&server, &dir);
+    config
+        .tmrw_auth
+        .save_api_key(&Secret::new("sk-test-key"))
+        .unwrap();
+    config.cache_retention = Some("24h".into());
+    let provider = OpenAiProvider::with_config(config);
+
+    run(&provider, gpt()).await;
+
+    let (sent, headers) = body(&server);
+    assert_eq!(headers["authorization"], "Bearer sk-test-key");
+    assert!(!headers.contains_key("chatgpt-account-id"));
+    assert!(!headers.contains_key("openai-beta"));
+    assert_eq!(sent["max_output_tokens"], 1024);
+    assert_eq!(sent["prompt_cache_retention"], "24h");
+    assert_eq!(sent["store"], false);
+}
+
+#[tokio::test]
+async fn a_model_that_does_not_reason_gets_no_reasoning_parameters() {
+    let server = TestServer::start(vec![Reply::sse(&fixture_text("openai_text.sse"))]).await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+    let mut asked = gpt();
+    asked.model = "gpt-4.1".into();
+    asked.effort = Some(Effort::High);
+
+    run(&provider, asked).await;
+
+    let (sent, _) = body(&server);
+    assert!(sent.get("reasoning").is_none() && sent.get("include").is_none());
+}
+
+#[tokio::test]
+async fn an_expired_chatgpt_login_is_refreshed_into_the_file_it_came_from() {
+    let fresh = jwt(FAR, "plus");
+    let token_reply = json!({
+        "id_token": "id.token.new",
+        "access_token": fresh,
+        "refresh_token": "rt_new",
+        "expires_in": 3600,
+    });
+    let server = TestServer::start(vec![
+        Reply::json(200, &token_reply.to_string()),
+        Reply::sse(&fixture_text("openai_text.sse")),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let config = config(&server, &dir);
+    write_codex(&config.codex_auth_path, &jwt(1_000_000, "plus"), "rt_old");
+    let path = config.codex_auth_path.clone();
+    let provider = OpenAiProvider::with_config(config);
+
+    let events = run(&provider, gpt()).await;
+
+    done(&events);
+    let recorded = server.requests();
+    assert_eq!(recorded[0].path, "/oauth/token");
+    assert_eq!(
+        recorded[0].headers["content-type"],
+        "application/x-www-form-urlencoded"
+    );
+    assert_eq!(
+        recorded[0].body,
+        "grant_type=refresh_token&refresh_token=rt_old&client_id=app_EMoamEEZ73f0CkXaXp7hrann"
+    );
+    assert_eq!(
+        recorded[1].headers["authorization"],
+        format!("Bearer {fresh}")
+    );
+    let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(file["tokens"]["access_token"], fresh);
+    assert_eq!(file["tokens"]["refresh_token"], "rt_new");
+    assert_eq!(file["tokens"]["id_token"], "id.token.new");
+    // What the refresh does not own is kept.
+    assert_eq!(file["tokens"]["account_id"], "acct-1");
+    assert_eq!(file["auth_mode"], "chatgpt");
+    assert_ne!(file["last_refresh"], "2026-01-01T00:00:00Z");
+    assert!(file["last_refresh"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(common::mode(&path), 0o600);
+}
+
+#[tokio::test]
+async fn a_refresh_the_endpoint_refuses_is_an_auth_error_that_names_no_secret() {
+    let server = TestServer::start(vec![Reply::json(
+        401,
+        r#"{"error":{"code":"refresh_token_reused","message":"echo rt_old"}}"#,
+    )])
+    .await;
+    let dir = TempDir::new();
+    let config = config(&server, &dir);
+    write_codex(&config.codex_auth_path, &jwt(1_000_000, "plus"), "rt_old");
+    let provider = OpenAiProvider::with_config(config);
+
+    let events = run(&provider, gpt()).await;
+
+    let failure = error(&events);
+    assert_eq!(failure.kind, ErrorKind::Auth);
+    assert!(failure.message.contains("refresh_token_reused"));
+    assert!(!failure.message.contains("rt_old"));
+}
+
+#[tokio::test]
+async fn the_fork_login_is_the_last_source_and_is_refreshed_in_place() {
+    let fresh = jwt(FAR, "plus");
+    let token_reply = json!({"access_token": fresh, "expires_in": 3600});
+    let server = TestServer::start(vec![
+        Reply::json(200, &token_reply.to_string()),
+        Reply::sse(&fixture_text("openai_text.sse")),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let config = config(&server, &dir);
+    write_fork_openai(&config.fork_auth_path, "old-access", "rt_fork", 1);
+    let path = config.fork_auth_path.clone();
+    let provider = OpenAiProvider::with_config(config);
+
+    done(&run(&provider, gpt()).await);
+
+    let (_, headers) = body(&server);
+    assert_eq!(headers["chatgpt-account-id"], "acct-fork");
+    let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(file["openai"]["access"], fresh);
+    // No rotation: the refresh token stays.
+    assert_eq!(file["openai"]["refresh"], "rt_fork");
+    assert!(file["openai"]["expires"].as_u64().unwrap() > now_ms());
+    assert_eq!(file["anthropic"]["key"], "sk-ant-unrelated");
+}
+
+#[tokio::test]
+async fn without_any_login_the_error_says_where_it_looked() {
+    let server = TestServer::start(vec![]).await;
+    let dir = TempDir::new();
+    let provider = OpenAiProvider::with_config(config(&server, &dir));
+
+    let events = run(&provider, gpt()).await;
+
+    let failure = error(&events);
+    assert_eq!(failure.kind, ErrorKind::Auth);
+    assert!(failure.message.contains("~/.codex/auth.json"));
+    assert!(server.requests().is_empty());
+}
+
+fn codex_account(dir: &TempDir, name: &str, refresh: &str) -> Account {
+    let path = dir.join(&format!("{name}/auth.json"));
+    write_codex(&path, &jwt(FAR, "plus"), refresh);
+    Account {
+        provider: OPENAI.into(),
+        name: name.into(),
+        method: Method::Oauth,
+        source: Source::Codex,
+        path,
+        quota: None,
+    }
+}
+
+async fn with_accounts(
+    server: &TestServer,
+    dir: &TempDir,
+    accounts: &[Account],
+) -> (OpenAiProvider, AccountRegistry) {
+    let registry = AccountRegistry::new(dir.join("config/accounts.json"));
+    registry
+        .update(|known| {
+            accounts
+                .iter()
+                .for_each(|account| known.upsert(account.clone()));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut config = config(server, dir);
+    config.accounts = AccountPlan::new(accounts.to_vec(), registry.clone());
+    (OpenAiProvider::with_config(config), registry)
+}
+
+fn usage_limit(headers: bool) -> Reply {
+    let reply = Reply::json(429, &fixture_text("openai_usage_limit.json"));
+    match headers {
+        true => reply.with_headers(&[
+            ("x-codex-primary-used-percent", "100.0"),
+            ("x-codex-primary-window-minutes", "300"),
+            ("x-codex-primary-reset-at", "4102444800"),
+            ("x-codex-secondary-used-percent", "37.5"),
+            ("x-codex-secondary-window-minutes", "10080"),
+            ("x-codex-secondary-reset-at", "4102999999"),
+        ]),
+        false => reply,
+    }
+}
+
+#[tokio::test]
+async fn an_exhausted_chatgpt_window_moves_the_request_to_the_next_account() {
+    let server = TestServer::start(vec![
+        usage_limit(true),
+        Reply::sse(&fixture_text("openai_text.sse")),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let (a, b) = (
+        codex_account(&dir, "a", "rt_a"),
+        codex_account(&dir, "b", "rt_b"),
+    );
+    let (provider, registry) = with_accounts(&server, &dir, &[a, b]).await;
+
+    let events = run(&provider, gpt()).await;
+
+    done(&events);
+    assert_eq!(server.requests().len(), 2);
+    let switches = provider.take_account_switches();
+    assert_eq!(switches.len(), 1);
+    assert_eq!(
+        (switches[0].from.as_str(), switches[0].to.as_str()),
+        ("a", "b")
+    );
+    assert!(
+        switches[0]
+            .reason
+            .starts_with("five_hour window exhausted, resets in")
+    );
+    // What the 429 reported is kept for the router.
+    let quota = registry
+        .load()
+        .unwrap()
+        .get(OPENAI, "a")
+        .unwrap()
+        .quota
+        .clone()
+        .unwrap();
+    assert_eq!(quota.status, "rejected");
+    assert_eq!(quota.claim.as_deref(), Some("five_hour"));
+    assert_eq!(quota.five_hour.unwrap().utilization, 1.0);
+    assert_eq!(quota.seven_day.unwrap().utilization, 0.375);
+}
+
+#[tokio::test]
+async fn the_usage_limit_body_alone_is_enough_to_move_on() {
+    let server = TestServer::start(vec![
+        usage_limit(false),
+        Reply::sse(&fixture_text("openai_text.sse")),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let (a, b) = (
+        codex_account(&dir, "a", "rt_a"),
+        codex_account(&dir, "b", "rt_b"),
+    );
+    let (provider, _) = with_accounts(&server, &dir, &[a, b]).await;
+
+    done(&run(&provider, gpt()).await);
+
+    let switches = provider.take_account_switches();
+    assert_eq!(switches.len(), 1);
+    assert!(
+        switches[0]
+            .reason
+            .starts_with("unknown window exhausted, resets in")
+    );
+}
+
+#[tokio::test]
+async fn the_request_starts_at_the_account_that_served_last() {
+    let server = TestServer::start(vec![
+        usage_limit(true),
+        Reply::sse(&fixture_text("openai_text.sse")),
+        Reply::sse(&fixture_text("openai_text.sse")),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let (a, b) = (
+        codex_account(&dir, "a", "rt_a"),
+        codex_account(&dir, "b", "rt_b"),
+    );
+    let (provider, _) = with_accounts(&server, &dir, &[a, b]).await;
+
+    run(&provider, gpt()).await;
+    run(&provider, gpt()).await;
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(
+        requests[1].headers["authorization"],
+        requests[2].headers["authorization"]
+    );
+}
+
+#[tokio::test]
+async fn when_every_account_is_exhausted_the_error_says_so() {
+    let server = TestServer::start(vec![usage_limit(true), usage_limit(false)]).await;
+    let dir = TempDir::new();
+    let (a, b) = (
+        codex_account(&dir, "a", "rt_a"),
+        codex_account(&dir, "b", "rt_b"),
+    );
+    let (provider, _) = with_accounts(&server, &dir, &[a, b]).await;
+
+    let events = run(&provider, gpt()).await;
+
+    let failure = error(&events);
+    assert_eq!(failure.kind, ErrorKind::QuotaExhausted);
+    assert!(
+        failure
+            .message
+            .contains("every account of the ChatGPT subscription")
+    );
+    assert!(failure.message.contains("a: five_hour"));
+    assert!(failure.message.contains("b: unknown"));
+}
+
+#[tokio::test]
+async fn a_transient_429_is_not_an_exhausted_window_and_stays_on_the_account() {
+    let server = TestServer::start(vec![
+        Reply::json(429, &fixture_text("openai_rate_limit.json")).with_headers(&[
+            ("x-codex-primary-used-percent", "41.0"),
+            ("x-codex-primary-window-minutes", "300"),
+            ("x-codex-primary-reset-at", "4102444800"),
+        ]),
+        Reply::sse(&fixture_text("openai_text.sse")),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let (a, b) = (
+        codex_account(&dir, "a", "rt_a"),
+        codex_account(&dir, "b", "rt_b"),
+    );
+    let (provider, _) = with_accounts(&server, &dir, &[a, b]).await;
+
+    let events = run(&provider, gpt()).await;
+
+    let failure = error(&events);
+    assert_eq!(failure.kind, ErrorKind::RateLimited);
+    assert!(
+        failure
+            .message
+            .starts_with("account 'a': HTTP 429: Rate limit reached")
+    );
+    assert_eq!(server.requests().len(), 1);
+    assert!(provider.take_account_switches().is_empty());
+}
+
+#[tokio::test]
+async fn without_a_registry_a_usage_limit_is_a_quota_error_and_never_retried() {
+    let server = TestServer::start(vec![usage_limit(true), usage_limit(true)]).await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let events = run(&provider, gpt()).await;
+
+    let failure = error(&events);
+    assert_eq!(failure.kind, ErrorKind::QuotaExhausted);
+    assert!(failure.message.contains("The usage limit has been reached"));
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn an_api_key_out_of_credit_is_a_quota_error_with_no_failover() {
+    let server = TestServer::start(vec![Reply::json(
+        429,
+        r#"{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","param":null,"code":"insufficient_quota"}}"#,
+    )])
+    .await;
+    let dir = TempDir::new();
+    let config = config(&server, &dir);
+    config
+        .tmrw_auth
+        .save_api_key(&Secret::new("sk-test-key"))
+        .unwrap();
+    let provider = OpenAiProvider::with_config(config);
+
+    let events = run(&provider, gpt()).await;
+
+    assert_eq!(error(&events).kind, ErrorKind::QuotaExhausted);
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn http_errors_are_typed() {
+    let cases = [
+        (
+            401,
+            r#"{"error":{"code":"invalid_api_key","message":"Incorrect API key"}}"#,
+            ErrorKind::Auth,
+        ),
+        (403, r#"{"detail":"Forbidden"}"#, ErrorKind::Auth),
+        (
+            400,
+            r#"{"error":{"code":"context_length_exceeded","message":"too long"}}"#,
+            ErrorKind::InvalidRequest,
+        ),
+        (
+            503,
+            r#"{"error":{"code":"server_is_overloaded","message":"busy"}}"#,
+            ErrorKind::Overloaded,
+        ),
+        (
+            500,
+            r#"{"error":{"type":"server_error","message":"oops"}}"#,
+            ErrorKind::Server,
+        ),
+    ];
+    for (status, text, kind) in cases {
+        let server = TestServer::start(vec![Reply::json(status, text)]).await;
+        let dir = TempDir::new();
+        let provider = chatgpt_provider(&server, &dir).await;
+
+        let events = run(&provider, gpt()).await;
+
+        assert_eq!(error(&events).kind, kind, "{status} {text}");
+    }
+}
+
+#[tokio::test]
+async fn an_error_event_in_the_stream_is_typed_like_the_http_one() {
+    let server =
+        TestServer::start(vec![Reply::sse(&fixture_text("openai_stream_error.sse"))]).await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let events = run(&provider, gpt()).await;
+
+    let failure = error(&events);
+    assert_eq!(failure.kind, ErrorKind::RateLimited);
+    assert_eq!(failure.message, "Slow down");
+}
+
+#[tokio::test]
+async fn response_failed_and_incomplete_end_the_turn_as_the_api_says() {
+    let created = r#"data: {"type":"response.created","response":{"id":"resp_1","status":"in_progress","output":[]}}"#;
+    let failed = r#"data: {"type":"response.failed","response":{"id":"resp_1","status":"failed","error":{"code":"server_error","message":"The model failed"}}}"#;
+    let incomplete = r#"data: {"type":"response.incomplete","response":{"id":"resp_1","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[],"usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":0},"output_tokens":1024,"output_tokens_details":{"reasoning_tokens":1024},"total_tokens":1034}}}"#;
+    let server = TestServer::start(vec![
+        Reply::sse(&format!("{created}\n\n{failed}\n\n")),
+        Reply::sse(&format!("{created}\n\n{incomplete}\n\n")),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let first = run(&provider, gpt()).await;
+    let second = run(&provider, gpt()).await;
+
+    assert_eq!(error(&first).kind, ErrorKind::Server);
+    assert_eq!(*done(&second).2, StopReason::MaxTokens);
+    assert_eq!(done(&second).1.output_tokens, 1024);
+}
+
+#[tokio::test]
+async fn a_stream_cut_before_completion_is_a_network_error() {
+    let text = fixture_text("openai_text.sse");
+    let cut = text.split("event: response.completed").next().unwrap();
+    let server = TestServer::start(vec![Reply::sse(cut)]).await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let events = run(&provider, gpt()).await;
+
+    assert_eq!(error(&events).kind, ErrorKind::Network);
+}
+
+#[test]
+fn capabilities_are_declared_by_model() {
+    let provider = OpenAiProvider::with_config(OpenAiConfig::default());
+
+    let gpt5 = provider.capabilities("gpt-5.5");
+    assert_eq!(gpt5.cache, CacheMode::Keyed);
+    assert!(gpt5.effort && gpt5.thinking);
+    assert!(!gpt5.deferred_tools && !gpt5.server_tools);
+    assert_eq!(gpt5.max_context, 272_000);
+    let gpt41 = provider.capabilities("gpt-4.1");
+    assert!(!gpt41.effort && !gpt41.thinking);
+    assert_eq!(gpt41.max_context, 1_047_576);
+}
+
+#[test]
+fn a_model_is_routed_to_the_provider_that_names_it() {
+    for model in [
+        "gpt-5.5",
+        "gpt-4.1",
+        "codex-mini-latest",
+        "o3",
+        "o4-mini",
+        "chatgpt-4o-latest",
+    ] {
+        assert_eq!(route(model), OPENAI, "{model}");
+    }
+    for model in [
+        "claude-sonnet-4-5",
+        "opus",
+        "some-local-model",
+        "ollama/llama3",
+    ] {
+        assert_eq!(route(model), "anthropic", "{model}");
+    }
+}
+
+#[tokio::test]
+async fn a_codex_login_is_imported_as_an_account_and_its_origin_is_left_alone() {
+    let dir = TempDir::new();
+    let path = dir.join("codex/auth.json");
+    write_codex(&path, &jwt(FAR, "plus"), "rt_codex");
+    let before = std::fs::read(&path).unwrap();
+    let registry = AccountRegistry::new(dir.join("config/accounts.json"));
+
+    let imported = import_account(&registry, OPENAI, Source::Codex, &path, "chatgpt")
+        .await
+        .unwrap();
+
+    assert!(imported.added);
+    assert_eq!(imported.account.provider, OPENAI);
+    assert_eq!(
+        imported.account.subscription().as_deref(),
+        Some("chatgpt (plus)")
+    );
+    assert!(matches!(
+        imported.account.token_state(),
+        TokenState::Valid(_)
+    ));
+    let again = import_account(&registry, OPENAI, Source::Codex, &path, "chatgpt")
+        .await
+        .unwrap();
+    assert!(!again.added);
+    logout_account(&registry, OPENAI, "chatgpt").await.unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(registry.load().unwrap().of(OPENAI).is_empty());
+}
+
+#[tokio::test]
+async fn the_fork_openai_entry_is_imported_but_an_api_key_in_a_foreign_store_is_not() {
+    let dir = TempDir::new();
+    let registry = AccountRegistry::new(dir.join("config/accounts.json"));
+    let oauth = dir.join("fork/auth.json");
+    write_fork_openai(&oauth, &jwt(1_000_000, "pro"), "rt_fork", 1);
+    let key = dir.join("other/auth.json");
+    write_json(
+        &key,
+        &json!({"openai": {"type": "api", "key": "sk-foreign"}}),
+        0o600,
+    );
+
+    let imported = import_account(&registry, OPENAI, Source::Fork, &oauth, "fork")
+        .await
+        .unwrap();
+    let refused = import_account(&registry, OPENAI, Source::Fork, &key, "keyed").await;
+
+    assert_eq!(
+        imported.account.subscription().as_deref(),
+        Some("chatgpt (pro)")
+    );
+    assert!(matches!(
+        imported.account.token_state(),
+        TokenState::Expired(1)
+    ));
+    assert!(
+        refused
+            .unwrap_err()
+            .message
+            .contains("no ChatGPT subscription login")
+    );
+    assert_eq!(registry.load().unwrap().of(OPENAI).len(), 1);
+}
+
+#[tokio::test]
+async fn an_api_key_account_lives_in_tmrws_own_openai_file() {
+    let dir = TempDir::new();
+    let registry = AccountRegistry::new(dir.join("config/accounts.json"));
+    let accounts = dir.join("accounts");
+
+    let account = login_account_api_key_for(&registry, OPENAI, &accounts, "billing", || {
+        Ok("sk-test-key\n".into())
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(account.path, accounts.join("openai/billing.json"));
+    assert_eq!(account.method, Method::ApiKey);
+    assert_eq!(account.token_state(), TokenState::ApiKey);
+    assert_eq!(common::mode(&account.path), 0o600);
+    let stored: Value =
+        serde_json::from_str(&std::fs::read_to_string(&account.path).unwrap()).unwrap();
+    assert_eq!(stored["openai"]["type"], "api");
+    assert!(
+        logout_account(&registry, OPENAI, "billing")
+            .await
+            .unwrap()
+            .tokens_removed
+    );
+    assert!(!account.path.exists());
+}
