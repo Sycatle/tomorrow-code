@@ -1,0 +1,22 @@
+Tomorrow Code
+Copyright 2026 Sycatle
+
+Tomorrow Code is licensed under the Functional Source License, Version 1.1,
+ALv2 Future License (FSL-1.1-ALv2). See LICENSE.
+
+This product includes work derived from the following projects, licensed under
+the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0):
+
+- sandbox-runtime (srt)
+  https://github.com/anthropic-experimental/sandbox-runtime
+  Copyright Anthropic, PBC
+  The sandbox design in crates/tmrw-policy (bubblewrap and seccomp isolation,
+  per-domain network proxy) is ported from srt.
+
+- Codex CLI
+  https://github.com/openai/codex
+  Copyright OpenAI
+  Test cases adapted from codex-rs.
+
+Files derived from these projects keep their original copyright notices and
+are distributed under the Apache License, Version 2.0.

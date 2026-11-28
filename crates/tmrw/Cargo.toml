@@ -1,0 +1,12 @@
+[package]
+name = "tmrw"
+description = "Tomorrow Code: CLI, headless, daemon, ACP, channels, remote, HTTP API, bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
