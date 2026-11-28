@@ -227,6 +227,9 @@ et l'ACP en profitent aussi.
     session ; Ctrl-R cherche dans l'historique des prompts de tous les projets ;
   - **épingler pour la compaction :** un message ou une décision gardé mot pour mot quand l'historique
     est compacté.
+- **Écarté pour l'instant :** la réécriture des prompts par un LLM avant l'envoi. Les modèles forts
+  lisent bien les prompts humains ; un appel de plus coûte, ajoute de la latence et risque de déformer
+  l'intention.
 
 ## Moteur, exécutants, méthode
 
