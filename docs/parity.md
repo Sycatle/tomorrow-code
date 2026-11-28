@@ -443,7 +443,7 @@ Client MCP avec rmcp (ADR 0005). Les outils MCP sont différés derrière la rec
 | Variables d'environnement dans les configs, `headersHelper`, `MCP_TIMEOUT` | CC mcp, env-vars | Expansion `${VAR}` et en-têtes dynamiques par aide externe | 2 | à faire |
 | Garde d'injection en option sur les sorties MCP | Fork seam `guard-plugin` | Détection par Jev, activable par option de config | 4 | à faire |
 | Débogage d'un serveur MCP | Fork cmd mcp (debug) | `tmrw mcp debug <nom>` | 2 | à faire |
-| Navigateur et computer use par MCP (chrome-devtools, playwright, wayland) | CC chrome, computer-use; Codex config (`browser_use`, `computer_use`), features (`in_app_browser`, `computer_use`) | Configurés comme MCP avec `--chrome` et `/chrome` qui les branchent | 7 | à faire |
+| Navigateur et computer use par MCP (chrome-devtools, playwright, wayland ; Obscura candidat) | CC chrome, computer-use; Codex config (`browser_use`, `computer_use`), features (`in_app_browser`, `computer_use`) | Configurés comme MCP avec `--chrome` et `/chrome` qui les branchent | 7 | à faire |
 
 ## Headless et SDK
 

@@ -1,12 +1,18 @@
 //! Core tools, MCP client (rmcp), code mode (rquickjs), lazy LSP, shadow git (ADR 0005, 0007).
 //!
-//! The core tools carry Claude Code's names and input schemas.
+//! The core tools carry Claude Code's names and input schemas. Read, Edit and Write share one
+//! [`FileState`] per session.
 
 mod bash;
+mod edit;
+mod files;
 mod glob;
 mod grep;
 mod read;
+mod todo;
 mod walk;
+mod webfetch;
+mod write;
 
 use std::path::PathBuf;
 
@@ -16,9 +22,14 @@ use serde_json::Value;
 use tmrw_provider::ToolSpec;
 
 pub use bash::Bash;
+pub use edit::Edit;
+pub use files::FileState;
 pub use glob::Glob;
 pub use grep::Grep;
 pub use read::Read;
+pub use todo::{Todo, TodoList, TodoStatus, TodoWrite};
+pub use webfetch::WebFetch;
+pub use write::Write;
 
 /// `Ok` is the content of a successful `tool_result`, `Err` the content of one with `is_error`.
 pub trait Tool: Send + Sync {
@@ -40,7 +51,7 @@ impl ToolRegistry {
     pub fn core(cwd: impl Into<PathBuf>) -> Self {
         let cwd = cwd.into();
         let mut registry = Self::new();
-        registry.register(Read);
+        registry.register(Read::new(FileState::default()));
         registry.register(Grep::new(cwd.clone()));
         registry.register(Glob::new(cwd.clone()));
         registry.register(Bash::new(cwd));

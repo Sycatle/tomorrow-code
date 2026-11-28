@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
 
-use crate::walk::{display, resolve, walker};
+use crate::walk::{resolve, walker};
 use crate::{Tool, parse_input};
 
 const MAX_RESULTS: usize = 100;
@@ -32,7 +32,7 @@ impl Tool for Glob {
         ToolSpec {
             name: "Glob".into(),
             description: "Fast file pattern matching tool. Supports glob patterns like \
-                \"**/*.js\" or \"src/**/*.ts\". Returns matching file paths sorted by \
+                \"**/*.js\" or \"src/**/*.ts\". Returns matching absolute file paths sorted by \
                 modification time, newest first. Respects .gitignore."
                 .into(),
             input_schema: json!({
@@ -66,7 +66,9 @@ impl Tool for Glob {
 }
 
 fn find(cwd: &Path, input: Input) -> Result<String, String> {
-    let root = resolve(cwd, input.path);
+    // Absolute paths, whatever the cwd: the model passes them straight to Read and Edit.
+    let root = std::path::absolute(resolve(cwd, input.path))
+        .map_err(|err| format!("Cannot resolve the search path: {err}"))?;
     if !root.is_dir() {
         return Err(format!("Not a directory: {}", root.display()));
     }
@@ -106,7 +108,7 @@ fn find(cwd: &Path, input: Input) -> Result<String, String> {
     let mut out = found
         .iter()
         .take(MAX_RESULTS)
-        .map(|(_, path)| display(cwd, path))
+        .map(|(_, path)| path.display().to_string())
         .collect::<Vec<_>>()
         .join("\n");
     if total > MAX_RESULTS {

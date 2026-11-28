@@ -215,16 +215,31 @@ async fn glob_matches_at_any_depth_and_skips_ignored_files() {
     let out = run("Glob", json!({ "pattern": "*.rs" })).await.unwrap();
     let mut found = lines(&out);
     found.sort();
-    assert_eq!(found, ["src/config.rs", "src/main.rs", "src/util.rs"]);
+    let absolute = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| fixture().join(name).display().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        found,
+        absolute(&["src/config.rs", "src/main.rs", "src/util.rs"])
+    );
 
     let nested = run("Glob", json!({ "pattern": "src/*.rs", "path": "." }))
         .await
         .unwrap();
     assert_eq!(lines(&nested).len(), 3);
+    assert!(
+        lines(&nested)
+            .iter()
+            .all(|path| path.starts_with('/') && !path.contains("/./")),
+        "{nested}"
+    );
 
     let all = run("Glob", json!({ "pattern": "**/*" })).await.unwrap();
     assert!(
-        all.contains(".github/ci.yml"),
+        all.contains("/.github/ci.yml"),
         "hidden files are listed: {all}"
     );
     assert!(
@@ -247,7 +262,9 @@ async fn glob_sorts_by_modification_time_newest_first() {
     touch("src/util.rs", 3_000_000);
     touch("src/config.rs", 2_000_000);
     let out = run("Glob", json!({ "pattern": "src/*.rs" })).await.unwrap();
-    assert_eq!(lines(&out), ["src/util.rs", "src/config.rs", "src/main.rs"]);
+    let expected = ["src/util.rs", "src/config.rs", "src/main.rs"]
+        .map(|name| fixture().join(name).display().to_string());
+    assert_eq!(lines(&out), expected);
 }
 
 #[tokio::test]
@@ -292,7 +309,7 @@ async fn bash_strips_ansi_escapes() {
 }
 
 #[tokio::test]
-async fn bash_truncates_long_output_with_an_actionable_hint() {
+async fn bash_spills_long_output_to_a_file_with_an_actionable_hint() {
     let out = run(
         "Bash",
         json!({ "command": "head -c 40000 /dev/zero | tr '\\0' 'a'" }),
@@ -300,11 +317,11 @@ async fn bash_truncates_long_output_with_an_actionable_hint() {
     .await
     .unwrap();
     assert!(
-        out.contains("Output truncated: 10000 characters omitted. Re-run with a narrower command"),
-        "{}",
-        &out[14_900..15_300]
+        out.contains("Output is 40000 characters, over the 30000 limit")
+            && out.contains("Read it with Read (offset and limit)"),
+        "{out}"
     );
-    assert!(out.chars().count() < 30_300);
+    assert!(out.chars().count() < 7_000);
     assert!(out.starts_with("aaaa") && out.ends_with("aaaa"));
 
     let exact = run(

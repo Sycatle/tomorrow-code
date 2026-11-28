@@ -16,12 +16,16 @@ futures.workspace = true
 globset.workspace = true
 grep-regex.workspace = true
 grep-searcher.workspace = true
+htmd.workspace = true
 ignore.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+similar.workspace = true
 strip-ansi-escapes.workspace = true
 tmrw-provider.workspace = true
 tokio = { workspace = true, features = ["fs", "process", "rt", "time"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }

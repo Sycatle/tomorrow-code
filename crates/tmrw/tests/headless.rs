@@ -411,7 +411,19 @@ async fn stream_json_with_a_tool_matches_the_recorded_sequence_and_shapes() {
     assert_eq!(outcome.code, 0, "{}", outcome.err);
     let lines = outcome.lines();
     assert_stream_matches(&lines, &fixture_lines("stream_json_read.jsonl"));
-    assert_eq!(lines[0]["tools"], json!(["Read", "Grep", "Glob", "Bash"]));
+    assert_eq!(
+        lines[0]["tools"],
+        json!([
+            "Read",
+            "Grep",
+            "Glob",
+            "Bash",
+            "Edit",
+            "Write",
+            "TodoWrite",
+            "WebFetch"
+        ])
+    );
     assert_eq!(lines[0]["permissionMode"], "default");
     let session = lines[0]["session_id"].as_str().unwrap();
     assert!(lines.iter().all(|line| line["session_id"] == session));

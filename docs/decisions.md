@@ -373,3 +373,14 @@ cas de conflit, ce journal fait foi, et une décision plus bas remplace une déc
   nouveau login. Une erreur d'auth arrête le travail avec un message explicite ; aucune bascule
   silencieuse sur une clé API. La clé API est un opt-in explicite et `ANTHROPIC_API_KEY` est ignorée
   par défaut (ADR 0004).
+
+## WebFetch et navigateur (2026-11-28)
+
+- **WebFetch sans navigateur :** comme Claude Code, un GET HTTP, une conversion HTML vers markdown et
+  une extraction par petit modèle (#18). Aucun Chromium ni moteur embarqué : cela tiendrait mal les
+  cibles de démarrage à froid et de mémoire.
+- **Repli pour les pages rendues en JS :** item séparé, plus tard. Candidat : le binaire externe
+  Obscura (`obscura fetch --dump markdown`), détecté dans le PATH, jamais une dépendance obligatoire,
+  et jamais son build « stealth » (contournement anti-bot contraire à la politique WebFetch).
+- **Tranche 7 :** Obscura (serveur MCP intégré, CDP) est évalué comme backend navigateur à côté de
+  chrome-devtools et playwright, sur la fidélité du rendu.

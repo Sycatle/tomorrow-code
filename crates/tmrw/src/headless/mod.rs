@@ -36,7 +36,9 @@ use serde_json::{Value, json};
 use tmrw_core::{AgentConfig, Command, Event, SessionId, spawn};
 use tmrw_provider::Provider;
 use tmrw_store::Journal;
-use tmrw_tools::{Bash, Glob, Grep, Read, ToolRegistry};
+use tmrw_tools::{
+    Bash, Edit, FileState, Glob, Grep, Read, TodoList, TodoWrite, ToolRegistry, WebFetch,
+};
 
 use crate::cli::{Cli, InputFormat, OutputFormat, PermissionMode};
 use output::Outcome;
@@ -45,6 +47,9 @@ use recorder::{MAX_TURNS, Recorder};
 
 const DEFAULT_SYSTEM: &str = "You are Tomorrow Code, a coding agent running in a terminal. \
 Use the tools to read and search the code and to run commands, then answer concisely.";
+
+/// The small model WebFetch uses to read a page.
+const FETCH_MODEL: &str = "claude-haiku-4-5";
 
 pub struct Env {
     pub cwd: PathBuf,
@@ -98,10 +103,22 @@ async fn run_inner(
     };
     let permissions = Permissions::new(mode, &cli.allowed_tools, &cli.disallowed_tools, &env.cwd);
     let mut tools = ToolRegistry::new();
-    tools.register(Guarded::new(Read, &permissions));
+    let files = FileState::default();
+    tools.register(Guarded::new(Read::new(files.clone()), &permissions));
     tools.register(Guarded::new(Grep::new(env.cwd.clone()), &permissions));
     tools.register(Guarded::new(Glob::new(env.cwd.clone()), &permissions));
     tools.register(Guarded::new(Bash::new(env.cwd.clone()), &permissions));
+    tools.register(Guarded::new(Edit::new(files.clone()), &permissions));
+    tools.register(Guarded::new(tmrw_tools::Write::new(files), &permissions));
+    tools.register(Guarded::new(
+        TodoWrite::new(TodoList::default()),
+        &permissions,
+    ));
+    // The page reader calls the raw provider: its tokens stay out of the run's turn statistics.
+    tools.register(Guarded::new(
+        WebFetch::new(provider.clone(), FETCH_MODEL),
+        &permissions,
+    ));
     let tool_names = tools
         .specs()
         .into_iter()
