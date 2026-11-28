@@ -134,6 +134,41 @@ cas de conflit, ce journal fait foi, et une décision plus bas remplace une déc
 - **Langue :** catalogue EN (par défaut) et FR dès le début.
 - **Style :** palette ANSI du terminal, un seul accent, mode contraste élevé.
 
+### Principes directeurs (2026-11-28)
+
+Chaque écran du TUI et du web est jugé sur ces quatre principes, dans cet ordre.
+
+- **Contrôle :** l'utilisateur sait toujours ce que fait l'agent et peut agir à tout moment.
+  - Interrompre, réorienter, annuler un tour (undo) et refuser restent à une touche, même pendant
+    un stream ou une commande longue.
+  - Ce qui va se passer (plan, todos, prochaine action risquée) est visible avant d'arriver.
+  - Rien d'irréversible n'arrive sans être annoncé.
+- **Agents perçus comme intelligents et productifs :** on montre le travail accompli, pas l'activité.
+  - Le récit est formulé en intentions et en résultats (« corrige le parseur », « 3 fichiers
+    modifiés, tests verts »). Pas de défilé d'appels d'outils bruts.
+  - Chaque tour finit par un bilan court : ce qui a changé, ce qui est prouvé, coût et temps.
+  - Les sous-agents parallèles se lisent comme une équipe : une ligne chacun, avec leur objectif et
+    leur état.
+  - L'attente est toujours expliquée (« lance les tests », « attend ta décision »). Pas de spinner
+    muet.
+- **Strict nécessaire, le reste à la demande :** chaque information affichée doit servir une décision
+  ou rassurer.
+  - Le détail (raisonnement, sorties d'outils, payload, calcul du router) est replié à un niveau,
+    jamais supprimé.
+  - Le même zoom marche partout : une ligne, puis le résumé, puis le brut.
+- **Performance et scalabilité d'abord :** l'interface ne ralentit jamais, quelles que soient la
+  taille de la session, le nombre d'agents ou la taille du dépôt.
+  - Rendu virtualisé : seules les lignes visibles sont construites, et l'historique est lu dans le
+    journal par pages.
+  - Mémoire bornée par l'écran, pas par l'historique.
+  - Le stream ne bloque jamais la saisie ; les rendus sont coalescés à la fréquence de l'écran.
+  - Le web reçoit des deltas (SSE), jamais d'état complet. Une page de cockpit tient avec 50 sessions
+    en direct.
+  - Cibles mesurées au banc avec les autres :
+    - première saisie ≤ 50 ms et ≤ 10 Mo par session (déjà en spec) ;
+    - latence de frappe ≤ 16 ms pendant un stream ;
+    - défilement fluide sur une session de 10 000 tours.
+
 ### Cadrage détaillé (2026-11-28)
 
 - **Surfaces :** le TUI est l'outil quotidien et passe d'abord (tranche 3). Le web est un cockpit de
