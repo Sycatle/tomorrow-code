@@ -1839,6 +1839,7 @@ dependencies = [
  "clap",
  "futures",
  "getrandom 0.4.3",
+ "serde",
  "serde_json",
  "tempfile",
  "tmrw-config",

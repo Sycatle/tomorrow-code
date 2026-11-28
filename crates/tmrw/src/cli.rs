@@ -80,6 +80,8 @@ pub enum Command {
         #[arg(long)]
         api_key: bool,
     },
+    /// Run tmrw and `claude -p` on the bench corpus and report cost, cache and perf
+    Bench(Box<crate::bench::Args>),
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum)]

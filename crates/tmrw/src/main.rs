@@ -20,6 +20,7 @@ async fn main() -> ExitCode {
     };
     match cli.command {
         Some(Command::Login { api_key }) => login(api_key).await,
+        Some(Command::Bench(args)) => tmrw::bench::run(*args),
         None if cli.print => {
             let stdin = match cli.prompt {
                 None if !io::stdin().is_terminal() => {

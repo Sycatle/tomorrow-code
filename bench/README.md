@@ -65,3 +65,22 @@ Un commit qui ajoute ou modifie des tests et le code qu'ils couvrent, S ou M, av
 - ts : 21 tâches validées en local (échec sur le parent, réussite sur la référence).
 - rust : 9 tâches en attente (`validated: false`), à valider sur build-host avec `bench/validate.sh <id> --update`. Contrôle statique déjà fait : les fichiers de test du diff sont sélectionnés et chaque nom de `tests` existe dans ces fichiers à la référence.
 - `awb-add63ff` et `sycode-b53a2f5` : le lockfile est désynchronisé à ces commits, `setup` utilise `npm install` et n'est donc pas strictement reproductible.
+
+## Lancer le banc
+
+```sh
+tmrw bench                                  # tâches validées, tmrw puis claude -p
+tmrw bench --tasks sycode-428822b,awb-add63ff
+tmrw bench --tag ts --tag bug               # toutes les étiquettes doivent correspondre
+tmrw bench --harness tmrw --no-perf --json rapport.json
+```
+
+Étiquettes : `kind`, `language`, `size` et nom du dépôt. Les tâches `validated: false` sont ignorées (et listées) sauf `--include-unvalidated`.
+
+Pour chaque tâche et chaque harness : worktree jetable au commit `parent` (clone local de `BENCH_WORKSPACE`/`--workspace` s'il a le commit, sinon clone dans le cache), `setup`, agent (`<bin> -p --output-format stream-json --verbose --permission-mode bypassPermissions`, l'énoncé sur stdin), puis les fichiers de test du commit de référence et l'`oracle`. La tâche réussit si l'oracle sort à 0 et que chaque nom de `tests` apparaît dans sa sortie. Une erreur du banc (clone, setup, agent sans `result`, délai dépassé) est rapportée `ERROR`, distincte d'un échec de l'oracle.
+
+Le rapport donne les tokens (entrée, sortie, lecture et écriture de cache), le coût, la durée de l'agent, les erreurs d'outils et le taux de hit du cache (`cache read / (entrée + cache read + cache write)`). Le coût est celui du harness ; `tmrw` n'en émet pas (0), il est alors estimé (`~`) d'après les prix catalogue par famille de modèle. `--json` écrit aussi les relectures de fichiers et le nombre d'appels d'outils.
+
+Les résultats de `claude -p` sont mis en cache dans `$XDG_CACHE_HOME/tmrw/bench/claude/<version>__<modèle>__<tours>/<tâche>.json` (`--cache-dir`) ; `--refresh` les rejoue. `tmrw` n'est jamais mis en cache. Seules les exécutions terminées sont gardées.
+
+Perf de `tmrw` (sans bloquer, `--no-perf` pour l'omettre) : `tmrw -p` est lancé avec un stdin ouvert ; le temps jusqu'à ce qu'il attende sa première saisie (premier lancement, puis médiane de `--perf-runs`) et son pic de mémoire résidente (`VmHWM`) sont comparés à 50 ms et 10 Mo. Linux uniquement. C'est une mesure du processus seul, pas encore de l'interface interactive ni de plusieurs sessions concurrentes.
