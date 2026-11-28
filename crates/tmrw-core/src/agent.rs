@@ -9,7 +9,7 @@ use tmrw_provider::{
 use tmrw_tools::{CALLER, Caller, Finished, ToolRegistry};
 use tokio::sync::mpsc;
 
-use crate::{Command, Event, SessionId};
+use crate::{Command, Event, SessionId, ansi};
 
 const CHANNEL_CAPACITY: usize = 256;
 pub(crate) const MAX_TOKENS: u32 = 32_000;
@@ -226,9 +226,11 @@ impl Session {
                 })
                 .await?;
                 let result = self.run_tool(&name, input).await;
+                // One place for every tool, the MCP ones included: escape sequences never reach
+                // the model's context nor the events.
                 let (content, is_error) = match result {
-                    Ok(content) => (content, false),
-                    Err(content) => (content.into(), true),
+                    Ok(content) => (ansi::strip_content(content), false),
+                    Err(content) => (ansi::strip_content(content.into()), true),
                 };
                 self.emit(Event::ToolResult {
                     session_id: self.id.clone(),

@@ -56,7 +56,14 @@ pub struct AnthropicConfig {
 impl Default for AnthropicConfig {
     fn default() -> Self {
         Self {
-            base_url: "https://api.anthropic.com".into(),
+            // Claude Code's variable: a gateway, or a local server in tests.
+            base_url: std::env::var("ANTHROPIC_BASE_URL")
+                .ok()
+                .filter(|url| !url.is_empty())
+                .map_or_else(
+                    || "https://api.anthropic.com".into(),
+                    |url| url.trim_end_matches('/').to_string(),
+                ),
             oauth: OAuthEndpoints::default(),
             tmrw_auth: AuthStore::new(AuthStore::default_path()),
             fork_auth_path: auth::fork_auth_path(),

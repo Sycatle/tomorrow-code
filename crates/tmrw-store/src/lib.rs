@@ -3,11 +3,15 @@
 //! Tranche 1 keeps the sessions and their messages, enough to resume one; the writer thread,
 //! secret masking and retention come with tranche 2.
 
+mod repair;
+
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use tmrw_provider::{ContentBlock, Message, Role};
+
+pub use repair::{INTERRUPTED, repair};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -118,7 +122,9 @@ impl Journal {
         Ok(())
     }
 
-    /// The messages of a session in the order they were appended.
+    /// The messages of a session in the order they were appended, as the journal holds them: a
+    /// session killed mid-call has a `tool_use` without its `tool_result`. Run them through
+    /// [`repair`] before sending them to a model.
     pub fn messages(&self, session_id: &str) -> Result<Vec<Message>, Error> {
         let mut statement = self
             .conn

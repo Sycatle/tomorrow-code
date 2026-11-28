@@ -41,7 +41,7 @@ cloud, sans télémétrie sortante.
 | `--json` (événements JSON lignes), `-o/--output-last-message`, `--color` | Codex exec | Sortie JSON lignes de `tmrw -p`, dernier message dans un fichier, couleur auto | 1 | à faire |
 | `--json-schema` et `--output-schema <fichier>` : sortie validée par un schéma | CC cli-reference, headless; Codex exec | `--json-schema` accepte un fichier ou du JSON en ligne ; `--output-schema` en alias | 1 | à faire |
 | `-r/--resume <id ou nom>` (sélecteur sans argument), `codex resume`, `exec resume` | CC cli-reference, sessions; Codex cli (resume, exec resume) | Reprise depuis le journal par ID, nom ou chemin ; sélecteur interactif | 1 | à faire |
-| `-c/--continue`, `resume --last` : reprise de la dernière session du dossier | CC cli-reference; Codex cli | Reprise sans événement perdu ni dupliqué après Ctrl-C ou crash | 2 | à faire |
+| `-c/--continue`, `resume --last` : reprise de la dernière session du dossier | CC cli-reference; Codex cli | Reprise sans événement perdu ni dupliqué après Ctrl-C ou crash : chaque message est journalisé dès qu'il existe, un `tool_use` sans `tool_result` reçoit un résultat d'erreur `[Request interrupted by user for tool use]` à la lecture, les rôles alternent, le préfixe reste stable d'une reprise à l'autre ; `resume --last` : `-c` | 2 | fait |
 | `--session-id <uuid>`, `-n/--name` | CC cli-reference | Session à ID imposé, nom affiché dans le sélecteur | 2 | à faire |
 | `--fork-session`, `codex fork [--last]` | CC cli-reference; Codex cli (fork) | Nouvelle session issue d'une reprise, journal copié jusqu'au point choisi | 2 | à faire |
 | `--no-session-persistence`, `--ephemeral` | CC cli-reference; Codex exec | Session sans écriture au journal durable (mémoire seule) | 2 | à faire |

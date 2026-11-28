@@ -26,6 +26,11 @@ Chaque événement (intention, appel et sortie d'outil, réponse du modèle, dé
 - **Rétention :** le détail est conservé 90 jours (réglable), les métriques agrégées indéfiniment.
 - **Reprise :** le harness est jetable et le journal fait foi. Une session se reprend en rejouant son
   journal.
+  Chaque message est écrit dès qu'il existe (avant l'appel au modèle, ou dès la réponse complète et
+  avant que ses outils démarrent). Un journal laissé par un `kill -9` peut contenir un `tool_use` sans
+  `tool_result` : la réparation se fait à la lecture, par une fonction pure du journal (résultat
+  d'erreur d'interruption, fusion des messages consécutifs d'un même rôle), jamais en réécrivant les
+  lignes. Deux reprises successives envoient donc le même préfixe.
 
 ## Alternatives considered
 

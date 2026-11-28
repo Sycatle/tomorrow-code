@@ -2,6 +2,7 @@
 //! The only interface is `Command` in and `Event` out (ADR 0002, 0008, 0014).
 
 mod agent;
+mod ansi;
 mod subagent;
 
 use serde::{Deserialize, Serialize};

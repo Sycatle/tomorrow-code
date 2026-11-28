@@ -834,6 +834,155 @@ async fn continue_picks_the_latest_session_of_the_cwd() {
     assert_eq!(provider.requests()[0].messages.len(), 3);
 }
 
+/// Writes into the journal of `sandbox` a session that a kill left as `messages`.
+fn journal_killed_session(sandbox: &Sandbox, id: &str, messages: &[Message]) {
+    let journal =
+        tmrw_store::Journal::open(sandbox.dir.path().join("data").join("journal.db")).unwrap();
+    journal
+        .open_session(id, &sandbox.work().to_string_lossy())
+        .unwrap();
+    for message in messages {
+        journal.append(id, message).unwrap();
+    }
+}
+
+fn say(role: Role, text: &str) -> Message {
+    Message {
+        role,
+        content: vec![ContentBlock::Text { text: text.into() }],
+    }
+}
+
+fn calls(ids: &[&str]) -> Message {
+    Message {
+        role: Role::Assistant,
+        content: ids
+            .iter()
+            .map(|id| ContentBlock::ToolUse {
+                id: (*id).into(),
+                name: "Bash".into(),
+                input: json!({ "command": "sleep 30" }),
+            })
+            .collect(),
+    }
+}
+
+#[tokio::test]
+async fn continue_after_a_kill_during_a_tool_call_answers_the_orphan_call() {
+    let sandbox = Sandbox::new();
+    let id = "33333333-3333-4333-8333-333333333333";
+    journal_killed_session(
+        &sandbox,
+        id,
+        &[say(Role::User, "wait"), calls(&["toolu_a", "toolu_b"])],
+    );
+
+    let provider = Scripted::new(vec![text_reply("ok"), text_reply("ok again")]);
+    let outcome = sandbox
+        .run(
+            &["go on", "--continue", "--output-format", "json"],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let sent = &provider.requests()[0].messages;
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[2].role, Role::User);
+    assert_eq!(
+        sent[2].content,
+        vec![
+            ContentBlock::ToolResult {
+                tool_use_id: "toolu_a".into(),
+                content: tmrw_store::INTERRUPTED.into(),
+                is_error: true,
+            },
+            ContentBlock::ToolResult {
+                tool_use_id: "toolu_b".into(),
+                content: tmrw_store::INTERRUPTED.into(),
+                is_error: true,
+            },
+            ContentBlock::Text {
+                text: "go on".into()
+            },
+        ]
+    );
+
+    // The next resume sends the same prefix, and the journal holds each message once.
+    let again = sandbox
+        .run(
+            &["and now", "--continue", "--output-format", "json"],
+            &provider,
+        )
+        .await;
+    assert_eq!(again.code, 0, "{}", again.err);
+    let resent = &provider.requests()[1].messages;
+    assert_eq!(resent.len(), 5);
+    assert_eq!(resent[..3], sent[..]);
+    let journal =
+        tmrw_store::Journal::open(sandbox.dir.path().join("data").join("journal.db")).unwrap();
+    assert_eq!(journal.messages(id).unwrap().len(), 6);
+}
+
+#[tokio::test]
+async fn continue_after_a_kill_while_the_model_was_answering_keeps_the_roles_alternating() {
+    let sandbox = Sandbox::new();
+    let id = "44444444-4444-4444-8444-444444444444";
+    journal_killed_session(&sandbox, id, &[say(Role::User, "first question")]);
+
+    let provider = Scripted::new(vec![text_reply("ok")]);
+    let outcome = sandbox
+        .run(&["are you there", "--continue"], &provider)
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let sent = &provider.requests()[0].messages;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].content,
+        vec![
+            ContentBlock::Text {
+                text: "first question".into()
+            },
+            ContentBlock::Text {
+                text: "are you there".into()
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn ansi_sequences_in_a_tool_output_never_reach_the_model() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![
+        tool_reply(
+            "toolu_1",
+            "Bash",
+            json!({ "command": "printf '\\033[1;31mred\\033[0m \\033]0;title\\007plain'" }),
+        ),
+        text_reply("done"),
+    ]);
+
+    let outcome = sandbox
+        .run(
+            &[
+                "colors",
+                "--allowedTools",
+                "Bash",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let sent = &provider.requests()[1];
+    assert_eq!(tool_results(sent), [("red plain".to_string(), false)]);
+    assert!(!outcome.out.contains("\\u001b"), "{}", outcome.out);
+}
+
 // --- inputs and options -----------------------------------------------------------------------
 
 #[tokio::test]

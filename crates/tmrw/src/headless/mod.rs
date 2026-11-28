@@ -154,7 +154,13 @@ async fn run_inner(
         .map(|spec| spec.name)
         .collect::<Vec<_>>();
 
-    let recorder = Recorder::new(provider, history.len(), cli.max_turns);
+    let recorder = Recorder::journaled(
+        provider,
+        history.len(),
+        cli.max_turns,
+        journal,
+        session_id.clone(),
+    );
     let (commands, mut events) = spawn(AgentConfig {
         provider: recorder.clone(),
         tools,
@@ -187,7 +193,6 @@ async fn run_inner(
         let init = output::init(&session_id, &cwd, tool_names, &model, mode.name());
         emit(out, &init)?;
     }
-    let mut journal_failed = false;
     let mut text = String::new();
     let mut tool_calls = HashMap::<String, (String, Value)>::new();
     let mut denials = Vec::new();
@@ -243,9 +248,8 @@ async fn run_inner(
                 finished = true;
             }
         }
-        if !journal_failed && let Err(error) = append(&journal, &session_id, &recorder) {
+        if let Some(error) = recorder.take_journal_error() {
             writeln!(err, "Warning: the journal stopped recording: {error}")?;
-            journal_failed = true;
         }
         if finished {
             break;
@@ -373,17 +377,6 @@ fn system_prompt(cli: &Cli, cwd: &str) -> String {
         Some(extra) => format!("{base}\n\n{extra}"),
         None => base,
     }
-}
-
-fn append(
-    journal: &Journal,
-    session_id: &str,
-    recorder: &Recorder,
-) -> Result<(), tmrw_store::Error> {
-    recorder
-        .take_unjournaled()
-        .iter()
-        .try_for_each(|message| journal.append(session_id, message))
 }
 
 /// Prints the assistant messages completed since the last call, one line per content block.
