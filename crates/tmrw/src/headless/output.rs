@@ -1,6 +1,6 @@
 //! The JSON objects of `--output-format json` and `stream-json`, with Claude Code's names. Fields
-//! tmrw cannot fill honestly are left out, or neutral: `total_cost_usd` and `costUSD` are 0
-//! because no price list is embedded.
+//! tmrw cannot fill honestly are left out, or neutral. `total_cost_usd` and `costUSD` are list
+//! prices of the main model; a model without a known price reports 0.
 
 use serde_json::{Value, json};
 use tmrw_provider::{ContentBlock, ErrorKind, StopReason, Usage};
@@ -50,11 +50,28 @@ pub fn assistant(
             "content": [block],
             "stop_reason": null,
             "stop_sequence": null,
-            "usage": usage,
+            "usage": usage_json(usage),
         },
         "parent_tool_use_id": null,
         "session_id": session_id,
         "uuid": crate::headless::uuid(),
+    })
+}
+
+/// Usage with the API's names, cache writes split by TTL like Claude Code reports them.
+fn usage_json(usage: &Usage) -> Value {
+    let created_1h = usage
+        .cache_creation_1h_input_tokens
+        .min(usage.cache_creation_input_tokens);
+    json!({
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "cache_read_input_tokens": usage.cache_read_input_tokens,
+        "cache_creation_input_tokens": usage.cache_creation_input_tokens,
+        "cache_creation": {
+            "ephemeral_1h_input_tokens": created_1h,
+            "ephemeral_5m_input_tokens": usage.cache_creation_input_tokens - created_1h,
+        },
     })
 }
 
@@ -95,6 +112,8 @@ pub struct Outcome {
 }
 
 pub fn result(outcome: &Outcome) -> Value {
+    // Unknown models report 0, as before a price list existed.
+    let cost = outcome.usage.cost_usd(&outcome.model).unwrap_or(0.0);
     let mut value = json!({
         "type": "result",
         "subtype": outcome.subtype,
@@ -104,8 +123,8 @@ pub fn result(outcome: &Outcome) -> Value {
         "num_turns": outcome.num_turns,
         "stop_reason": outcome.stop_reason,
         "session_id": outcome.session_id,
-        "total_cost_usd": 0.0,
-        "usage": outcome.usage,
+        "total_cost_usd": cost,
+        "usage": usage_json(&outcome.usage),
         "modelUsage": {
             outcome.model.as_str(): {
                 "inputTokens": outcome.usage.input_tokens,
@@ -113,7 +132,7 @@ pub fn result(outcome: &Outcome) -> Value {
                 "cacheReadInputTokens": outcome.usage.cache_read_input_tokens,
                 "cacheCreationInputTokens": outcome.usage.cache_creation_input_tokens,
                 "webSearchRequests": 0,
-                "costUSD": 0.0,
+                "costUSD": cost,
             },
         },
         "permission_denials": outcome.permission_denials,

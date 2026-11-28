@@ -3,6 +3,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tmrw_provider::Usage;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
@@ -57,7 +58,7 @@ pub struct Metrics {
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
     pub cost_usd: f64,
-    /// The harness reported no cost, so `cost_usd` comes from [`estimate_cost`].
+    /// The harness reported no cost, so `cost_usd` comes from list prices ([`Usage::cost_usd`]).
     pub cost_estimated: bool,
     pub turns: u64,
     pub tool_calls: u64,
@@ -128,32 +129,22 @@ pub fn parse(stream: &str) -> Option<Metrics> {
             .and_then(|models| models.keys().next())
             .map(String::as_str)
             .unwrap_or_default();
-        if let Some(cost) = estimate_cost(model, &metrics) {
+        let usage = Usage {
+            input_tokens: metrics.input_tokens,
+            output_tokens: metrics.output_tokens,
+            cache_read_input_tokens: metrics.cache_read_tokens,
+            cache_creation_input_tokens: metrics.cache_write_tokens,
+            cache_creation_1h_input_tokens:
+                result["usage"]["cache_creation"]["ephemeral_1h_input_tokens"]
+                    .as_u64()
+                    .unwrap_or(0),
+        };
+        if let Some(cost) = usage.cost_usd(model) {
             metrics.cost_usd = cost;
             metrics.cost_estimated = true;
         }
     }
     Some(metrics)
-}
-
-/// List price per million tokens (input, output) by model family. Cache reads cost a tenth of
-/// the input price and cache writes 1.25 times it. `None` for an unknown model.
-pub fn estimate_cost(model: &str, metrics: &Metrics) -> Option<f64> {
-    let (input, output) = [
-        ("opus", (5.0, 25.0)),
-        ("sonnet", (3.0, 15.0)),
-        ("haiku", (1.0, 5.0)),
-    ]
-    .into_iter()
-    .find(|(family, _)| model.contains(family))?
-    .1;
-    let tokens = |count: u64, price: f64| count as f64 * price / 1e6;
-    Some(
-        tokens(metrics.input_tokens, input)
-            + tokens(metrics.output_tokens, output)
-            + tokens(metrics.cache_read_tokens, input * 0.1)
-            + tokens(metrics.cache_write_tokens, input * 1.25),
-    )
 }
 
 #[cfg(test)]

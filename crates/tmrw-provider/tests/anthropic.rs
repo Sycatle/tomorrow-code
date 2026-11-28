@@ -70,6 +70,7 @@ async fn replays_text_thinking_tool_use_and_usage() {
                     output_tokens: 87,
                     cache_read_input_tokens: 4000,
                     cache_creation_input_tokens: 120,
+                    cache_creation_1h_input_tokens: 100,
                 },
                 stop_reason: StopReason::ToolUse,
             },

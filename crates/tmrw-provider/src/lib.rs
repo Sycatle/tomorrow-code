@@ -85,6 +85,69 @@ pub struct Usage {
     pub output_tokens: u64,
     pub cache_read_input_tokens: u64,
     pub cache_creation_input_tokens: u64,
+    /// The part of `cache_creation_input_tokens` written with the 1 h TTL, billed 2× the input
+    /// price instead of 1.25×.
+    #[serde(default)]
+    pub cache_creation_1h_input_tokens: u64,
+}
+
+impl std::ops::Add for Usage {
+    type Output = Usage;
+
+    fn add(self, other: Usage) -> Usage {
+        Usage {
+            input_tokens: self.input_tokens + other.input_tokens,
+            output_tokens: self.output_tokens + other.output_tokens,
+            cache_read_input_tokens: self.cache_read_input_tokens + other.cache_read_input_tokens,
+            cache_creation_input_tokens: self.cache_creation_input_tokens
+                + other.cache_creation_input_tokens,
+            cache_creation_1h_input_tokens: self.cache_creation_1h_input_tokens
+                + other.cache_creation_1h_input_tokens,
+        }
+    }
+}
+
+impl Usage {
+    /// List-price cost in USD, or `None` for a model whose prices are unknown.
+    pub fn cost_usd(&self, model: &str) -> Option<f64> {
+        let (input, output) = list_prices(model)?;
+        let created_1h = self
+            .cache_creation_1h_input_tokens
+            .min(self.cache_creation_input_tokens);
+        let created_5m = self.cache_creation_input_tokens - created_1h;
+        let millions = |tokens: u64| tokens as f64 / 1_000_000.0;
+        Some(
+            input
+                * (millions(self.input_tokens)
+                    + 0.1 * millions(self.cache_read_input_tokens)
+                    + 1.25 * millions(created_5m)
+                    + 2.0 * millions(created_1h))
+                + output * millions(self.output_tokens),
+        )
+    }
+}
+
+/// USD per million input and output tokens, from Anthropic's public price list. Opus before 4.5
+/// (`claude-opus-4-20250514`, `-4-1`, Claude 3) kept the old 15/75 prices.
+fn list_prices(model: &str) -> Option<(f64, f64)> {
+    let model = model.to_ascii_lowercase();
+    let has = |parts: &[&str]| parts.iter().any(|part| model.contains(part));
+    if has(&["opus-4-1", "opus-4-0", "opus-4-2", "3-opus"]) {
+        return Some((15.0, 75.0));
+    }
+    if has(&["opus"]) {
+        return Some((5.0, 25.0));
+    }
+    if has(&["sonnet"]) {
+        return Some((3.0, 15.0));
+    }
+    if has(&["3-5-haiku", "haiku-3-5"]) {
+        return Some((0.8, 4.0));
+    }
+    if has(&["3-haiku"]) {
+        return Some((0.25, 1.25));
+    }
+    has(&["haiku"]).then_some((1.0, 5.0))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,4 +197,34 @@ pub enum ErrorKind {
     InvalidRequest,
     Network,
     Server,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cost_follows_list_prices_and_the_cache_write_ttl() {
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 1_000_000,
+            cache_read_input_tokens: 1_000_000,
+            cache_creation_input_tokens: 2_000_000,
+            cache_creation_1h_input_tokens: 1_000_000,
+        };
+        // Input-priced tokens: 1 + 0.1 (read) + 1.25 (5 min write) + 2 (1 h write) = 4.35.
+        let expect = |model: &str, input: f64, output: f64| {
+            let cost = usage.cost_usd(model).unwrap();
+            assert!(
+                (cost - (input * 4.35 + output)).abs() < 1e-9,
+                "{model}: {cost}"
+            );
+        };
+        expect("claude-haiku-4-5", 1.0, 5.0);
+        expect("claude-sonnet-4-5", 3.0, 15.0);
+        expect("claude-opus-4-5", 5.0, 25.0);
+        expect("claude-opus-4-1-20250805", 15.0, 75.0);
+        expect("claude-opus-4-20250514", 15.0, 75.0);
+        assert_eq!(usage.cost_usd("gpt-5"), None);
+    }
 }

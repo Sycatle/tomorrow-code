@@ -86,6 +86,12 @@ struct WireUsage {
     output_tokens: Option<u64>,
     cache_read_input_tokens: Option<u64>,
     cache_creation_input_tokens: Option<u64>,
+    cache_creation: Option<WireCacheCreation>,
+}
+
+#[derive(Deserialize)]
+struct WireCacheCreation {
+    ephemeral_1h_input_tokens: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -274,6 +280,10 @@ impl Decoder {
         self.usage.cache_creation_input_tokens = usage
             .cache_creation_input_tokens
             .unwrap_or(self.usage.cache_creation_input_tokens);
+        self.usage.cache_creation_1h_input_tokens = usage
+            .cache_creation
+            .and_then(|split| split.ephemeral_1h_input_tokens)
+            .unwrap_or(self.usage.cache_creation_1h_input_tokens);
     }
 }
 

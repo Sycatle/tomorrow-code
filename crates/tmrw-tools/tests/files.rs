@@ -298,6 +298,45 @@ async fn read_returns_a_partial_view_past_25000_tokens() {
 }
 
 #[tokio::test]
+async fn read_accepts_line_numbers_as_strings_and_ranges() {
+    let session = Session::new();
+    let body = (1..=300).map(|n| format!("line {n}\n")).collect::<String>();
+    let path = session.file("lines.txt", &body);
+    let window = |offset: Value, limit: Value| {
+        session
+            .read
+            .call(json!({ "file_path": path, "offset": offset, "limit": limit }))
+    };
+
+    let out = window(json!("150"), json!("2")).await.unwrap();
+    assert!(
+        out.starts_with("   150\tline 150\n   151\tline 151"),
+        "{out}"
+    );
+    // Distinct windows: re-reading the same one only returns the "unchanged" notice.
+    for (range, expected) in [(json!("[150, 160]"), 11), (json!([150, 161]), 12)] {
+        let out = window(range, Value::Null).await.unwrap();
+        let lines = out.lines().filter(|line| line.contains('\t')).count();
+        assert!(out.starts_with("   150\tline 150"), "{out}");
+        assert_eq!(lines, expected, "{out}");
+    }
+    let err = window(json!([160, 150]), Value::Null).await.unwrap_err();
+    assert!(err.contains("ends before it starts"), "{err}");
+    let err = window(json!("abc"), Value::Null).await.unwrap_err();
+    assert!(err.contains("offset must be a whole number"), "{err}");
+}
+
+#[tokio::test]
+async fn read_on_a_directory_lists_it() {
+    let session = Session::new();
+    session.file("a.txt", "a");
+    std::fs::create_dir(session.path("sub")).unwrap();
+    let out = read(&session, session.dir.path()).await.unwrap();
+    assert!(out.contains("is a directory"), "{out}");
+    assert!(out.contains("a.txt\nsub/"), "{out}");
+}
+
+#[tokio::test]
 async fn bash_saves_long_output_to_a_file() {
     let dir = tempfile::tempdir().unwrap();
     let bash = Bash::new(dir.path().to_path_buf());

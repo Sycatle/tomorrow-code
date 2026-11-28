@@ -153,16 +153,21 @@ fn total_row(harness: Harness, runs: &[&TaskRun]) -> [String; 10] {
 
 fn perf_lines(perf: &Perf) -> String {
     let flag = |over: bool| if over { "  OVER TARGET" } else { "  ok" };
-    let memory = match perf.peak_rss_kib {
-        Some(kib) => format!(
-            "{:.1} MiB{}",
-            kib as f64 / 1024.0,
-            flag(perf.rss_over_target())
-        ),
+    let mib = |kib: Option<u64>| match kib {
+        Some(kib) => format!("{:.1} MiB", kib as f64 / 1024.0),
         None => "not available".into(),
     };
+    let memory = match perf.private_kib {
+        Some(_) => format!(
+            "{}{} (peak resident set, shared binary pages included: {})",
+            mib(perf.private_kib),
+            flag(perf.rss_over_target()),
+            mib(perf.peak_rss_kib)
+        ),
+        None => mib(None),
+    };
     format!(
-        "  first input, cold: {:.1} ms{}\n  first input, median of {}: {:.1} ms\n  memory (peak resident set): {memory}\n",
+        "  first input, cold: {:.1} ms{}\n  first input, median of {}: {:.1} ms\n  memory per session (anonymous): {memory}\n",
         perf.cold_start_ms,
         flag(perf.start_over_target()),
         perf.runs,

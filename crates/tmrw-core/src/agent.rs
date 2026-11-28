@@ -177,7 +177,7 @@ impl Session {
                     "the provider stream ended before the message was complete".into(),
                 ));
             };
-            usage = add_usage(usage, call_usage);
+            usage = usage + call_usage;
 
             let tool_uses = message
                 .content
@@ -260,14 +260,5 @@ impl Session {
             kind,
             message,
         }
-    }
-}
-
-fn add_usage(a: Usage, b: Usage) -> Usage {
-    Usage {
-        input_tokens: a.input_tokens + b.input_tokens,
-        output_tokens: a.output_tokens + b.output_tokens,
-        cache_read_input_tokens: a.cache_read_input_tokens + b.cache_read_input_tokens,
-        cache_creation_input_tokens: a.cache_creation_input_tokens + b.cache_creation_input_tokens,
     }
 }

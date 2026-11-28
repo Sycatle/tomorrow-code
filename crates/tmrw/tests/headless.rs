@@ -53,6 +53,7 @@ fn usage(input: u64, output: u64) -> Usage {
         output_tokens: output,
         cache_read_input_tokens: 7,
         cache_creation_input_tokens: 3,
+        cache_creation_1h_input_tokens: 2,
     }
 }
 
@@ -388,7 +389,30 @@ async fn json_prints_one_result_object_like_claude() {
     assert_eq!(result["usage"]["input_tokens"], 10);
     assert_eq!(result["usage"]["output_tokens"], 4);
     assert_eq!(result["permission_denials"], json!([]));
-    assert_eq!(result["total_cost_usd"], 0.0);
+    assert_eq!(
+        result["usage"]["cache_creation"]["ephemeral_1h_input_tokens"],
+        2
+    );
+    assert_eq!(
+        result["usage"]["cache_creation"]["ephemeral_5m_input_tokens"],
+        1
+    );
+    let model = result["modelUsage"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap();
+    let cost = usage(10, 4)
+        .cost_usd(model)
+        .expect("the default model has a price");
+    for reported in [
+        &result["total_cost_usd"],
+        &result["modelUsage"][model]["costUSD"],
+    ] {
+        let reported = reported.as_f64().unwrap();
+        assert!((reported - cost).abs() < 1e-12, "{reported} != {cost}");
+    }
 }
 
 #[tokio::test]

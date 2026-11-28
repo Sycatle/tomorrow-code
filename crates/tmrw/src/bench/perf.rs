@@ -11,8 +11,12 @@ pub struct Perf {
     /// Spawn to first input, first run.
     pub cold_start_ms: f64,
     pub median_start_ms: f64,
-    /// Peak resident set (`VmHWM`) when the process waits for its first input.
+    /// Peak resident set (`VmHWM`) when the process waits for its first input. It counts the
+    /// pages of the binary, which every session shares: shown for information only.
     pub peak_rss_kib: Option<u64>,
+    /// Anonymous memory (`RssAnon`) then: what one more session costs, the measure of the
+    /// 10 MB target (spec 1, 50 concurrent sessions).
+    pub private_kib: Option<u64>,
     pub runs: usize,
 }
 
@@ -22,7 +26,7 @@ impl Perf {
     }
 
     pub fn rss_over_target(&self) -> bool {
-        self.peak_rss_kib.is_some_and(|kib| kib > TARGET_RSS_KIB)
+        self.private_kib.is_some_and(|kib| kib > TARGET_RSS_KIB)
     }
 }
 
@@ -32,10 +36,12 @@ impl Perf {
 pub fn measure(bin: &str, runs: usize) -> Result<Perf, String> {
     let mut times = Vec::new();
     let mut peak = None;
+    let mut private = None;
     for _ in 0..runs.max(1) {
-        let (time, rss) = once(bin)?;
+        let (time, memory) = once(bin)?;
         times.push(time);
-        peak = peak.max(rss);
+        peak = peak.max(memory.peak);
+        private = private.max(memory.private);
     }
     let cold_start_ms = times[0];
     times.sort_by(f64::total_cmp);
@@ -43,11 +49,17 @@ pub fn measure(bin: &str, runs: usize) -> Result<Perf, String> {
         cold_start_ms,
         median_start_ms: times[times.len() / 2],
         peak_rss_kib: peak,
+        private_kib: private,
         runs: times.len(),
     })
 }
 
-fn once(bin: &str) -> Result<(f64, Option<u64>), String> {
+struct Memory {
+    peak: Option<u64>,
+    private: Option<u64>,
+}
+
+fn once(bin: &str) -> Result<(f64, Memory), String> {
     let data = tempfile::tempdir().map_err(|error| error.to_string())?;
     let started = Instant::now();
     // `spawn` returns once the exec succeeded, so the clock does not include the fork.
@@ -62,7 +74,11 @@ fn once(bin: &str) -> Result<(f64, Option<u64>), String> {
     let pid = child.id();
     let result = loop {
         if state(pid).is_some_and(|state| state == 'S') {
-            break Ok((started.elapsed().as_secs_f64() * 1000.0, peak_rss_kib(pid)));
+            let memory = Memory {
+                peak: status_kib(pid, "VmHWM:"),
+                private: status_kib(pid, "RssAnon:"),
+            };
+            break Ok((started.elapsed().as_secs_f64() * 1000.0, memory));
         }
         if started.elapsed() > Duration::from_secs(5) || child.try_wait().ok().flatten().is_some() {
             break Err(format!("{bin} never waited for its first input"));
@@ -80,11 +96,11 @@ fn state(pid: u32) -> Option<char> {
     stat.rsplit_once(')')?.1.trim_start().chars().next()
 }
 
-fn peak_rss_kib(pid: u32) -> Option<u64> {
+fn status_kib(pid: u32, field: &str) -> Option<u64> {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
     status
         .lines()
-        .find_map(|line| line.strip_prefix("VmHWM:"))?
+        .find_map(|line| line.strip_prefix(field))?
         .split_whitespace()
         .next()?
         .parse()
@@ -110,6 +126,7 @@ mod tests {
         assert_eq!(perf.runs, 3);
         assert!(perf.cold_start_ms > 0.0 && perf.median_start_ms > 0.0);
         assert!(perf.peak_rss_kib.is_some_and(|kib| kib > 0));
+        assert!(perf.private_kib.is_some_and(|kib| kib > 0));
     }
 
     #[test]
@@ -123,7 +140,8 @@ mod tests {
         let perf = |ms, kib| Perf {
             cold_start_ms: ms,
             median_start_ms: ms,
-            peak_rss_kib: Some(kib),
+            peak_rss_kib: Some(kib + 8 * 1024),
+            private_kib: Some(kib),
             runs: 1,
         };
         assert!(!perf(49.0, 10 * 1024).start_over_target());

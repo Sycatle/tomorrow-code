@@ -26,8 +26,8 @@ impl Read {
 #[derive(Deserialize)]
 struct Input {
     file_path: String,
-    offset: Option<usize>,
-    limit: Option<usize>,
+    offset: Option<Value>,
+    limit: Option<Value>,
 }
 
 impl Tool for Read {
@@ -70,12 +70,19 @@ impl Tool for Read {
         Box::pin(async move {
             let input = parse_input::<Input>("Read", input)?;
             let path = require_absolute(&input.file_path)?;
+            let (offset, limit) = line_window(input.offset.as_ref(), input.limit.as_ref())?;
+            if tokio::fs::metadata(path)
+                .await
+                .is_ok_and(|meta| meta.is_dir())
+            {
+                return list_directory(path, &input.file_path).await;
+            }
             let bytes = tokio::fs::read(path)
                 .await
                 .map_err(|err| format!("Cannot read {}: {err}", input.file_path))?;
             let text = String::from_utf8_lossy(&bytes);
-            let start = input.offset.unwrap_or(1).max(1) - 1;
-            let limit = input.limit.unwrap_or(DEFAULT_LIMIT);
+            let start = offset.unwrap_or(1).max(1) - 1;
+            let limit = limit.unwrap_or(DEFAULT_LIMIT);
             let previous = self.files.get(path);
             self.files
                 .record(path, text.clone().into_owned(), Some((start, limit)));
@@ -143,6 +150,90 @@ impl Tool for Read {
             Ok(out)
         })
     }
+}
+
+/// Reads `offset` and `limit` leniently: small models send numbers as strings, or a
+/// `view_range`-style `[start, end]` pair (as an array or a string) in `offset`. Rejecting
+/// those costs a whole provider turn for an unambiguous request.
+fn line_window(
+    offset: Option<&Value>,
+    limit: Option<&Value>,
+) -> Result<(Option<usize>, Option<usize>), String> {
+    let limit = limit.map(|value| line_number(value, "limit")).transpose()?;
+    let Some(offset) = offset else {
+        return Ok((None, limit));
+    };
+    let range = match offset {
+        Value::Array(items) => Some(items.clone()),
+        Value::String(text) if text.trim_start().starts_with('[') => {
+            serde_json::from_str::<Vec<Value>>(text).ok()
+        }
+        _ => None,
+    };
+    let Some(range) = range else {
+        return Ok((Some(line_number(offset, "offset")?), limit));
+    };
+    match range.as_slice() {
+        [start, end] => {
+            let start = line_number(start, "offset")?;
+            let end = line_number(end, "offset")?;
+            if end < start {
+                return Err(format!(
+                    "Invalid input for Read: range [{start}, {end}] ends before it starts"
+                ));
+            }
+            Ok((Some(start), limit.or(Some(end - start + 1))))
+        }
+        _ => Err(
+            "Invalid input for Read: offset is a line number; pass the line count in limit".into(),
+        ),
+    }
+}
+
+fn line_number(value: &Value, field: &str) -> Result<usize, String> {
+    let number = match value {
+        Value::Number(number) => number.as_u64(),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    };
+    number.map(|number| number as usize).ok_or_else(|| {
+        format!("Invalid input for Read: {field} must be a whole number, got {value}")
+    })
+}
+
+/// Reading a directory lists it instead of failing, saving the turn the model would spend on `ls`.
+async fn list_directory(path: &std::path::Path, file_path: &str) -> Result<String, String> {
+    const MAX_ENTRIES: usize = 500;
+    let mut dir = tokio::fs::read_dir(path)
+        .await
+        .map_err(|err| format!("Cannot list {file_path}: {err}"))?;
+    let mut names = Vec::new();
+    while let Some(entry) = dir
+        .next_entry()
+        .await
+        .map_err(|err| format!("Cannot list {file_path}: {err}"))?
+    {
+        let suffix = match entry.file_type().await {
+            Ok(kind) if kind.is_dir() => "/",
+            _ => "",
+        };
+        names.push(format!("{}{suffix}", entry.file_name().to_string_lossy()));
+    }
+    names.sort();
+    let total = names.len();
+    names.truncate(MAX_ENTRIES);
+    let more = match total > MAX_ENTRIES {
+        true => format!(
+            "\n({} more entries not shown: use Glob to search.)",
+            total - MAX_ENTRIES
+        ),
+        false => String::new(),
+    };
+    Ok(format!(
+        "{file_path} is a directory, not a file. Its entries ({total}):\n{}{more}\n\nCall Read \
+         with a file path to read a file.",
+        names.join("\n")
+    ))
 }
 
 /// A unified diff of what changed since the last read, unless it would be longer than the file.
