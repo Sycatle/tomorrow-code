@@ -1,4 +1,5 @@
-//! Native Anthropic Messages and OpenAI Responses adapters, OAuth, named accounts (ADR 0004, 0016).
+//! Native Anthropic Messages, OpenAI Responses and Gemini adapters, the OpenAI-compatible Chat
+//! Completions adapter, OAuth, named accounts (ADR 0004, 0016).
 //!
 //! This module fixes the contract shared by every provider and by `tmrw-core`: the request, the
 //! content blocks of the conversation, the streamed events, the typed errors and the capabilities
@@ -7,13 +8,16 @@
 mod accounts;
 mod anthropic;
 mod auth;
+mod compat;
+mod gemini;
 mod openai;
 mod quota;
 mod secret;
 mod sse;
+mod stream;
 
 pub use accounts::{
-    ANTHROPIC, Account, AccountPlan, AccountRegistry, Imported, LoggedOut, Method, OPENAI,
+    ANTHROPIC, Account, AccountPlan, AccountRegistry, GEMINI, Imported, LoggedOut, Method, OPENAI,
     Registry, Source, TokenState, import, import_account, is_valid_name, login_account,
     login_account_api_key, login_account_api_key_for, login_account_default, logout,
     logout_account,
@@ -23,8 +27,10 @@ pub use quota::{Quota, Window};
 pub use anthropic::{AnthropicConfig, AnthropicProvider};
 pub use auth::{
     AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential, claude_credentials_path,
-    codex_auth_path, fork_auth_path, login, login_api_key, login_with,
+    codex_auth_path, fork_auth_path, gemini_cli_path, login, login_api_key, login_with,
 };
+pub use compat::{CompatConfig, CompatProvider, Endpoint, Probed, endpoints, is_local_endpoint};
+pub use gemini::{GeminiConfig, GeminiProvider};
 pub use openai::{OpenAiConfig, OpenAiProvider};
 pub use secret::Secret;
 
@@ -33,10 +39,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::str::FromStr;
 
-/// The provider that serves `model`: the one whose API names it. A model nothing recognizes goes
-/// to Anthropic, the default. `--provider` overrides this.
+/// The name `route` gives to every model served through a named OpenAI-compatible endpoint.
+pub const COMPAT: &str = "compat";
+
+/// The provider that serves `model`: the one whose API names it. `endpoint/model` (`ollama/qwen3`,
+/// `openrouter/openai/gpt-5`) goes to the OpenAI-compatible adapter, which finds the endpoint by
+/// its name. A model nothing recognizes goes to Anthropic, the default. `--provider` overrides
+/// this.
 pub fn route(model: &str) -> &'static str {
+    if split_endpoint(model).is_some() {
+        return COMPAT;
+    }
     let model = model.to_ascii_lowercase();
+    if model.starts_with("gemini-") || model.starts_with("models/gemini-") {
+        return GEMINI;
+    }
     let reasoning_series = model
         .strip_prefix('o')
         .is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()));
@@ -50,6 +67,18 @@ pub fn route(model: &str) -> &'static str {
     ANTHROPIC
 }
 
+/// `endpoint/model` as its two parts. The endpoint is a name of the form `[a-z0-9][a-z0-9_-]*`;
+/// the model is everything after the first slash, slashes included (`openai/gpt-5` on OpenRouter,
+/// `hf.co/user/model` on Ollama).
+pub fn split_endpoint(model: &str) -> Option<(&str, &str)> {
+    let (endpoint, name) = model.split_once('/')?;
+    let valid = endpoint.starts_with(|ch: char| ch.is_ascii_lowercase() || ch.is_ascii_digit())
+        && endpoint
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-' || ch == '_');
+    (valid && !name.is_empty() && endpoint != "models").then_some((endpoint, name))
+}
+
 /// How an adapter caches the prompt prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheMode {
@@ -59,6 +88,9 @@ pub enum CacheMode {
     /// The provider caches the longest common prefix by itself; a key routes requests of one
     /// conversation to the same cache (OpenAI `prompt_cache_key`).
     Keyed,
+    /// The provider caches the longest common prefix by itself, with nothing to send and no key
+    /// (Gemini implicit caching, DeepSeek).
+    Automatic,
 }
 
 /// What an adapter declares it can do for a model (ADR 0016). The core picks its path from this
@@ -389,7 +421,18 @@ const WEB_SEARCH_USD: f64 = 0.01;
 /// USD per million input and output tokens, and the share of the input price a cached input token
 /// costs, from the public price lists.
 fn list_prices(model: &str) -> Option<(f64, f64, f64)> {
-    claude_prices(model).or_else(|| gpt_prices(model))
+    // A model served through a named endpoint is priced by the model itself: a local endpoint
+    // costs nothing, a hosted one passes the list price of the model it serves through.
+    let model = match split_endpoint(model) {
+        Some((endpoint, _)) if is_local_endpoint(endpoint) => return Some((0.0, 0.0, 0.0)),
+        Some((_, name)) => name.rsplit('/').next().unwrap_or(name),
+        None => model,
+    };
+    claude_prices(model)
+        .or_else(|| gpt_prices(model))
+        .or_else(|| gemini_prices(model))
+        .or_else(|| mistral_prices(model))
+        .or_else(|| deepseek_prices(model))
 }
 
 /// Opus before 4.5 (`claude-opus-4-20250514`, `-4-1`, Claude 3) kept the old 15/75 prices.
@@ -447,6 +490,52 @@ fn gpt_prices(model: &str) -> Option<(f64, f64, f64)> {
         "o4-mini" => (1.1, 4.4, 0.25),
         _ => return None,
     })
+}
+
+/// Gemini list prices up to 200k tokens of prompt; a longer prompt of 2.5 Pro and 3 Pro costs
+/// more, which the usage sum cannot tell. Thinking tokens are billed as output. Cached input is
+/// 10 % of the price (25 % for 2.0).
+fn gemini_prices(model: &str) -> Option<(f64, f64, f64)> {
+    let model = model.to_ascii_lowercase();
+    let model = model.strip_prefix("models/").unwrap_or(&model);
+    // A dated or preview suffix (`-preview-09-2025`, `-001`) costs what its family does.
+    let family = ["-preview", "-exp", "-001", "-002"]
+        .iter()
+        .find_map(|marker| model.find(marker).map(|at| &model[..at]))
+        .unwrap_or(model);
+    Some(match family {
+        "gemini-2.5-pro" => (1.25, 10.0, 0.1),
+        "gemini-2.5-flash" => (0.30, 2.50, 0.1),
+        "gemini-2.5-flash-lite" => (0.10, 0.40, 0.1),
+        "gemini-2.0-flash" => (0.10, 0.40, 0.25),
+        "gemini-2.0-flash-lite" => (0.075, 0.30, 1.0),
+        "gemini-3-pro" => (2.0, 12.0, 0.1),
+        "gemini-3-flash" => (0.50, 3.0, 0.1),
+        _ => return None,
+    })
+}
+
+/// Mistral list prices of the pinned model names. A `-latest` alias moves from one model to
+/// another, so it is not priced.
+fn mistral_prices(model: &str) -> Option<(f64, f64, f64)> {
+    let (input, output) = match model.to_ascii_lowercase().as_str() {
+        "mistral-large-2411" | "pixtral-large-2411" => (2.0, 6.0),
+        "mistral-medium-2505" | "devstral-medium-2507" => (0.4, 2.0),
+        "mistral-small-2506" | "devstral-small-2507" => (0.1, 0.3),
+        "codestral-2508" => (0.3, 0.9),
+        "open-mistral-nemo" | "open-mistral-nemo-2407" => (0.15, 0.15),
+        _ => return None,
+    };
+    Some((input, output, 1.0))
+}
+
+/// DeepSeek's two API names share one price list; a cache hit costs a tenth of a miss.
+fn deepseek_prices(model: &str) -> Option<(f64, f64, f64)> {
+    matches!(
+        model.to_ascii_lowercase().as_str(),
+        "deepseek-chat" | "deepseek-reasoner"
+    )
+    .then_some((0.28, 0.42, 0.1))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -551,6 +640,87 @@ mod tests {
         // A model whose price is not known reports none rather than a wrong one.
         assert_eq!(usage.cost_usd("gpt-5.6-terra"), None);
         assert_eq!(usage.cost_usd("gpt-6-luna"), None);
+    }
+
+    #[test]
+    fn gemini_mistral_and_deepseek_costs_follow_their_price_lists() {
+        // Gemini counts cached tokens apart too: `input_tokens` excludes them.
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 1_000_000,
+            cache_read_input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        let expect = |model: &str, input: f64, output: f64, cached: f64| {
+            let got = usage.cost_usd(model).unwrap();
+            let want = input * (1.0 + cached) + output;
+            assert!((got - want).abs() < 1e-9, "{model}: {got} != {want}");
+        };
+        expect("gemini-2.5-pro", 1.25, 10.0, 0.1);
+        expect("gemini-2.5-flash", 0.30, 2.50, 0.1);
+        expect("gemini-2.5-flash-lite-preview-09-2025", 0.10, 0.40, 0.1);
+        expect("gemini-2.0-flash-001", 0.10, 0.40, 0.25);
+        expect("models/gemini-3-pro-preview", 2.0, 12.0, 0.1);
+        expect("mistral-large-2411", 2.0, 6.0, 1.0);
+        expect("deepseek-chat", 0.28, 0.42, 0.1);
+        // An endpoint prefix is not part of the model: OpenRouter passes the list price through.
+        expect("openrouter/google/gemini-2.5-flash", 0.30, 2.50, 0.1);
+        expect("deepseek/deepseek-reasoner", 0.28, 0.42, 0.1);
+        // Aliases that move, unknown models and hosted endpoints with unknown models: no cost.
+        assert_eq!(usage.cost_usd("mistral-large-latest"), None);
+        assert_eq!(usage.cost_usd("gemini-9-ultra"), None);
+        assert_eq!(usage.cost_usd("openrouter/acme/mystery-1"), None);
+    }
+
+    #[test]
+    fn a_local_endpoint_costs_nothing_whatever_the_model() {
+        let usage = Usage {
+            input_tokens: 5_000_000,
+            output_tokens: 5_000_000,
+            ..Usage::default()
+        };
+        assert_eq!(usage.cost_usd("ollama/qwen2.5-coder:7b"), Some(0.0));
+        assert_eq!(usage.cost_usd("lmstudio/anything"), Some(0.0));
+    }
+
+    #[test]
+    fn a_model_is_routed_to_the_adapter_whose_api_names_it() {
+        for (model, provider) in [
+            ("claude-haiku-4-5", ANTHROPIC),
+            ("some-unknown-model", ANTHROPIC),
+            ("gpt-5", OPENAI),
+            ("o3", OPENAI),
+            ("codex-mini-latest", OPENAI),
+            ("gemini-2.5-flash", GEMINI),
+            ("models/gemini-2.5-pro", GEMINI),
+            ("ollama/qwen2.5-coder:7b", COMPAT),
+            ("openrouter/openai/gpt-5", COMPAT),
+            ("my-box_2/llama", COMPAT),
+        ] {
+            assert_eq!(route(model), provider, "{model}");
+        }
+    }
+
+    #[test]
+    fn an_endpoint_prefix_is_the_name_before_the_first_slash() {
+        assert_eq!(split_endpoint("ollama/qwen3"), Some(("ollama", "qwen3")));
+        assert_eq!(
+            split_endpoint("openrouter/openai/gpt-5"),
+            Some(("openrouter", "openai/gpt-5"))
+        );
+        assert_eq!(
+            split_endpoint("ollama/hf.co/user/model:Q4"),
+            Some(("ollama", "hf.co/user/model:Q4"))
+        );
+        for not_an_endpoint in [
+            "gpt-5",
+            "models/gemini-2.5-pro",
+            "Org/Model",
+            "ollama/",
+            "/x",
+        ] {
+            assert_eq!(split_endpoint(not_an_endpoint), None, "{not_an_endpoint}");
+        }
     }
 
     #[test]

@@ -40,10 +40,12 @@
 //!   window is exhausted the request moves to the next account of the failover order, with a
 //!   warning on stderr and a journal row. `apiKeySource` stays `none`.
 //! - `--model` is sent as is: Claude Code aliases such as `sonnet` are not expanded. Its name
-//!   picks the provider (`gpt-`, `codex-`, `chatgpt-` and `o3`-style names go to OpenAI, the rest
-//!   to Anthropic) unless `--provider` says otherwise, and its family decides the system prompt
-//!   layer, the edit tools (`apply_patch` for GPT, `Edit` and `Write` for Claude) and the default
-//!   `--effort`; `init` and `result` keep the same shape.
+//!   picks the provider (`gpt-`, `codex-`, `chatgpt-` and `o3`-style names go to OpenAI,
+//!   `gemini-` to Google, `endpoint/model` to the OpenAI-compatible endpoint of that name, the
+//!   rest to Anthropic) unless `--provider` says otherwise, and its family decides the system
+//!   prompt layer, the tools (`apply_patch` for GPT, `Edit` and `Write` for the others, the six
+//!   core tools only for a small local model) and the default `--effort`; `init` and `result`
+//!   keep the same shape. `--oss` and `--local-provider` send the model to Ollama or LM Studio.
 //! - Error results use `error_during_execution`, `terminal_reason: "error"` and an HTTP-like
 //!   `api_error_status` per error kind; Claude Code's exact values for them are not recorded.
 
@@ -83,6 +85,9 @@ pub struct Env {
     pub vars: HashMap<String, String>,
     /// The account the run starts on, when the provider uses named accounts (ADR 0016).
     pub account: Option<String>,
+    /// The model is served by a local server of the user's own, named in `tmrw.jsonc` or a
+    /// preset: it gets the profile of a small local model.
+    pub local: bool,
 }
 
 /// Runs one prompt and returns the exit code: 0 on success, 1 on any error, as `claude -p`.
@@ -136,7 +141,7 @@ async fn run_inner(
         return fail(err, &format!("cannot write the journal: {error}"));
     }
 
-    let model = cli.model.clone().unwrap_or_else(tmrw_config::default_model);
+    let model = cli.model_name();
     let mode = if cli.dangerously_skip_permissions {
         PermissionMode::BypassPermissions
     } else {
@@ -174,11 +179,16 @@ async fn run_inner(
             writeln!(err, "Warning: MCP server {name} failed to connect: {why}")?;
         }
     }
-    // `--provider` decides the family of a model whose name does not say.
-    let profile = tmrw_context::profile_of(cli.provider.map_or_else(
-        || Family::of(&model),
-        |provider| Family::served_by(provider.name()),
-    ));
+    // `--provider` decides the family of a model whose name does not say; a model behind a local
+    // endpoint of the user's is a small local model, whatever the endpoint is called.
+    let profile = match (cli.provider, env.local) {
+        (Some(provider), _) => tmrw_context::profile_of(Family::served_by(provider.name())),
+        (None, true) => tmrw_context::Profile {
+            fetch_model: None,
+            ..tmrw_context::profile_of(Family::Local)
+        },
+        (None, false) => tmrw_context::profile(&model),
+    };
     let (tools, started_shells) = subagents::registry(
         &env.cwd,
         config_dir.as_deref(),

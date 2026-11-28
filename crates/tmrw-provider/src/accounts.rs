@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 pub const ANTHROPIC: &str = "anthropic";
 pub const OPENAI: &str = "openai";
+pub const GEMINI: &str = "gemini";
 const REGISTRY_VERSION: u32 = 1;
 const MAX_NAME_LEN: usize = 32;
 
@@ -46,6 +47,8 @@ pub enum Source {
     ClaudeCode,
     /// Codex CLI's `~/.codex/auth.json` (or `$CODEX_HOME`): a ChatGPT subscription login.
     Codex,
+    /// Gemini CLI's `~/.gemini/oauth_creds.json`: a Google login.
+    GeminiCli,
 }
 
 impl Source {
@@ -55,6 +58,7 @@ impl Source {
             Self::Fork => "fork",
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
+            Self::GeminiCli => "gemini-cli",
         }
     }
 }
@@ -88,7 +92,9 @@ impl Account {
         match (self.provider.as_str(), self.source) {
             (_, Source::ClaudeCode) => TokenFile::claude_code(&self.path),
             (_, Source::Codex) => TokenFile::codex(&self.path),
+            (_, Source::GeminiCli) => TokenFile::gemini_cli(&self.path),
             (OPENAI, _) => TokenFile::entry(&self.path, auth::OPENAI_KEY),
+            (GEMINI, _) => TokenFile::entry(&self.path, auth::GEMINI_KEY),
             _ => TokenFile::fork(&self.path),
         }
     }
@@ -536,10 +542,10 @@ pub async fn import_account(
         _ => {
             return Err(auth_error(format!(
                 "no {} subscription login in {}",
-                if provider == OPENAI {
-                    "ChatGPT"
-                } else {
-                    "Claude"
+                match provider {
+                    OPENAI => "ChatGPT",
+                    GEMINI => "Google",
+                    _ => "Claude",
                 },
                 path.display()
             )));

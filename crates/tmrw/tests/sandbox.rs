@@ -132,6 +132,7 @@ impl Project {
                     self.dir.path().join("home").display().to_string(),
                 )]),
                 account: None,
+                local: false,
             },
             provider,
             &mut out,

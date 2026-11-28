@@ -865,12 +865,7 @@ fn a_model_is_routed_to_the_provider_that_names_it() {
     ] {
         assert_eq!(route(model), OPENAI, "{model}");
     }
-    for model in [
-        "claude-sonnet-4-5",
-        "opus",
-        "some-local-model",
-        "ollama/llama3",
-    ] {
+    for model in ["claude-sonnet-4-5", "opus", "some-local-model"] {
         assert_eq!(route(model), "anthropic", "{model}");
     }
 }

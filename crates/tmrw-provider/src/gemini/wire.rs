@@ -1,0 +1,424 @@
+//! The `generateContent` request body: history as `contents`, tools as `functionDeclarations`.
+
+use crate::openai::referenced_tools;
+use crate::{ContentBlock, Effort, Request, Role};
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+
+/// Marks a `Thinking` block that carries a Gemini `thoughtSignature`, which follows. Its text,
+/// when not empty, is the thought part the signature came on; when empty, the signature belongs
+/// to the part that follows the block. A block without the prefix (Anthropic's) is not sent.
+pub(crate) const SIGNATURE_PREFIX: &str = "gemini-signature:";
+/// What Gemini 3 accepts in place of a signature it did not issue, such as one from a history
+/// written by another model.
+const SKIP_SIGNATURE: &str = "skip_thought_signature_validator";
+
+pub(crate) fn body(request: &Request) -> Value {
+    let model = request.model.to_ascii_lowercase();
+    let mut body = json!({ "contents": contents(request, model.contains("gemini-3")) });
+    if !request.system.is_empty() {
+        body["systemInstruction"] = json!({ "parts": [{ "text": request.system }] });
+    }
+    let referenced = referenced_tools(request);
+    let declarations: Vec<Value> = request
+        .tools
+        .iter()
+        .filter(|tool| !tool.is_server())
+        .filter(|tool| !tool.defer_loading || referenced.contains(tool.name.as_str()))
+        .map(|tool| {
+            let mut declaration = json!({ "name": tool.name, "description": tool.description });
+            if let Some(parameters) = project(&sanitize(&tool.input_schema)) {
+                declaration["parameters"] = parameters;
+            }
+            declaration
+        })
+        .collect();
+    if !declarations.is_empty() {
+        body["tools"] = json!([{ "functionDeclarations": declarations }]);
+    }
+    if request.max_tokens > 0 {
+        body["generationConfig"]["maxOutputTokens"] = request.max_tokens.into();
+    }
+    if let Some(thinking) = thinking_config(&model, request.effort) {
+        body["generationConfig"]["thinkingConfig"] = thinking;
+    }
+    body
+}
+
+/// Gemini 2.5 and 3 think, and show a summary of it when asked to.
+pub(crate) fn thinks(model: &str) -> bool {
+    let model = model.to_ascii_lowercase();
+    ["gemini-2.5", "gemini-3"]
+        .iter()
+        .any(|family| model.contains(family))
+}
+
+/// Gemini 2.5 takes a budget of thinking tokens, Gemini 3 a level; both cap at what the model
+/// has.
+fn thinking_config(model: &str, effort: Option<Effort>) -> Option<Value> {
+    if !thinks(model) {
+        return None;
+    }
+    let mut config = json!({ "includeThoughts": true });
+    let Some(effort) = effort else {
+        return Some(config);
+    };
+    if model.contains("gemini-3") {
+        let level = match (effort, model.contains("flash")) {
+            (Effort::Low, _) => "low",
+            (Effort::Medium, true) => "medium",
+            _ => "high",
+        };
+        config["thinkingLevel"] = level.into();
+        return Some(config);
+    }
+    let cap = if model.contains("pro") {
+        32_768
+    } else {
+        24_576
+    };
+    let budget: u32 = match effort {
+        Effort::Low => 1_024,
+        Effort::Medium => 8_192,
+        Effort::High => 24_576,
+        Effort::XHigh | Effort::Max => 32_768,
+    };
+    config["thinkingBudget"] = budget.min(cap).into();
+    Some(config)
+}
+
+fn contents(request: &Request, gemini_3: bool) -> Vec<Value> {
+    let names: HashMap<&str, &str> = request
+        .messages
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(|block| match block {
+            ContentBlock::ToolUse { id, name, .. } => Some((id.as_str(), name.as_str())),
+            _ => None,
+        })
+        .collect();
+    let mut contents: Vec<(&str, Vec<Value>)> = Vec::new();
+    for message in &request.messages {
+        let role = match message.role {
+            Role::User => "user",
+            Role::Assistant => "model",
+        };
+        let mut parts = Vec::new();
+        // A signature whose block had no text: it goes on the next part.
+        let mut pending: Option<&str> = None;
+        let mut needs_skip = gemini_3 && message.role == Role::Assistant;
+        for block in &message.content {
+            let mut part = match block {
+                ContentBlock::Text { text } if !text.is_empty() => json!({ "text": text }),
+                ContentBlock::Thinking {
+                    thinking,
+                    signature,
+                } => {
+                    let Some(signature) = signature.strip_prefix(SIGNATURE_PREFIX) else {
+                        continue;
+                    };
+                    if thinking.is_empty() {
+                        pending = Some(signature);
+                        continue;
+                    }
+                    json!({ "text": thinking, "thought": true, "thoughtSignature": signature })
+                }
+                ContentBlock::ToolUse { name, input, .. } => {
+                    json!({ "functionCall": { "name": name, "args": input } })
+                }
+                ContentBlock::ToolResult {
+                    tool_use_id,
+                    content,
+                    is_error,
+                } => json!({ "functionResponse": {
+                    "name": names.get(tool_use_id.as_str()).copied().unwrap_or("unknown"),
+                    "response": { if *is_error { "error" } else { "output" }: content.text() },
+                } }),
+                _ => continue,
+            };
+            if let Some(signature) = pending.take() {
+                part["thoughtSignature"] = signature.into();
+            }
+            if part.get("functionCall").is_some() && part.get("thoughtSignature").is_none() {
+                if needs_skip {
+                    part["thoughtSignature"] = SKIP_SIGNATURE.into();
+                }
+                needs_skip = false;
+            }
+            parts.push(part);
+        }
+        if parts.is_empty() {
+            continue;
+        }
+        // The API wants roles to alternate: consecutive messages of one role are one content.
+        match contents.last_mut() {
+            Some((last, existing)) if *last == role => existing.extend(parts),
+            _ => contents.push((role, parts)),
+        }
+    }
+    contents
+        .into_iter()
+        .map(|(role, parts)| json!({ "role": role, "parts": parts }))
+        .collect()
+}
+
+const INTENT_KEYS: [&str; 14] = [
+    "type",
+    "properties",
+    "items",
+    "prefixItems",
+    "enum",
+    "const",
+    "$ref",
+    "additionalProperties",
+    "patternProperties",
+    "required",
+    "not",
+    "if",
+    "then",
+    "else",
+];
+
+fn has_combiner(schema: &Value) -> bool {
+    ["anyOf", "oneOf", "allOf"]
+        .iter()
+        .any(|key| schema[key].is_array())
+}
+
+fn has_intent(schema: &Value) -> bool {
+    schema.as_object().is_some_and(|object| {
+        has_combiner(schema) || INTENT_KEYS.iter().any(|key| object.contains_key(*key))
+    })
+}
+
+/// Repairs the shapes Gemini rejects: numeric enums, a `required` that names a property that is
+/// not there, an array with no `items`, `properties` on a scalar.
+fn sanitize(schema: &Value) -> Value {
+    let object = match schema {
+        Value::Object(object) => object,
+        Value::Array(items) => return Value::Array(items.iter().map(sanitize).collect()),
+        other => return other.clone(),
+    };
+    let mut result: Map<String, Value> = object
+        .iter()
+        .map(|(key, value)| match (key.as_str(), value) {
+            ("enum", Value::Array(values)) => (
+                key.clone(),
+                values
+                    .iter()
+                    .map(|value| match value {
+                        Value::String(text) => text.clone(),
+                        other => other.to_string(),
+                    })
+                    .collect(),
+            ),
+            _ => (key.clone(), sanitize(value)),
+        })
+        .collect();
+    let kind = result
+        .get("type")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if result.get("enum").is_some_and(Value::is_array)
+        && matches!(kind.as_deref(), Some("integer" | "number"))
+    {
+        result.insert("type".into(), "string".into());
+    }
+    if kind.as_deref() == Some("object")
+        && let (Some(Value::Object(properties)), Some(Value::Array(required))) =
+            (result.get("properties"), result.get("required"))
+    {
+        let kept: Vec<Value> = required
+            .iter()
+            .filter(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|name| properties.contains_key(name))
+            })
+            .cloned()
+            .collect();
+        result.insert("required".into(), kept.into());
+    }
+    let combiner = has_combiner(&Value::Object(result.clone()));
+    if kind.as_deref() == Some("array") && !combiner {
+        let items = result.remove("items").unwrap_or_else(|| json!({}));
+        let items = match has_intent(&items) {
+            true => items,
+            false => {
+                let mut items = items.as_object().cloned().unwrap_or_default();
+                items.insert("type".into(), "string".into());
+                Value::Object(items)
+            }
+        };
+        result.insert("items".into(), items);
+    }
+    if matches!(kind.as_deref(), Some(kind) if kind != "object") && !combiner {
+        result.remove("properties");
+        result.remove("required");
+    }
+    Value::Object(result)
+}
+
+/// The subset of JSON Schema Gemini accepts. `None` for an object with nothing in it, which
+/// Gemini refuses to receive.
+fn project(schema: &Value) -> Option<Value> {
+    let object = schema.as_object()?;
+    let kind = object.get("type");
+    let empty_object = kind.is_some_and(|kind| kind == "object")
+        && object
+            .get("properties")
+            .and_then(Value::as_object)
+            .is_none_or(Map::is_empty)
+        && !object
+            .get("additionalProperties")
+            .is_some_and(|value| value.as_bool().unwrap_or(true));
+    if empty_object {
+        return None;
+    }
+    let types: Vec<&str> = match kind {
+        Some(Value::Array(kinds)) => kinds.iter().filter_map(Value::as_str).collect(),
+        Some(Value::String(kind)) => vec![kind.as_str()],
+        _ => Vec::new(),
+    };
+    let nullable = kind.is_some_and(Value::is_array) && types.contains(&"null");
+    let mut result = Map::new();
+    let mut put = |key: &str, value: Option<Value>| {
+        if let Some(value) = value {
+            result.insert(key.into(), value);
+        }
+    };
+    put("description", object.get("description").cloned());
+    put("required", object.get("required").cloned());
+    // Gemini knows `enum` and `date-time` for a string, and the width of a number.
+    let format = object
+        .get("format")
+        .and_then(Value::as_str)
+        .filter(
+            |format| match types.iter().find(|kind| **kind != "null").copied() {
+                Some("string") => matches!(*format, "enum" | "date-time"),
+                Some("integer") => matches!(*format, "int32" | "int64"),
+                Some("number") => matches!(*format, "float" | "double"),
+                _ => false,
+            },
+        );
+    put("format", format.map(Value::from));
+    put(
+        "type",
+        types
+            .iter()
+            .find(|kind| **kind != "null")
+            .map(|kind| Value::from(*kind)),
+    );
+    put("nullable", nullable.then_some(Value::Bool(true)));
+    put(
+        "enum",
+        object
+            .get("const")
+            .map(|constant| json!([constant]))
+            .or_else(|| object.get("enum").cloned()),
+    );
+    put(
+        "properties",
+        object
+            .get("properties")
+            .and_then(Value::as_object)
+            .map(|properties| {
+                properties
+                    .iter()
+                    .filter_map(|(name, value)| Some((name.clone(), project(value)?)))
+                    .collect()
+            }),
+    );
+    put(
+        "items",
+        match object.get("items") {
+            Some(Value::Array(items)) => Some(items.iter().filter_map(project).collect()),
+            Some(items) => project(items),
+            None => None,
+        },
+    );
+    for key in ["allOf", "anyOf", "oneOf"] {
+        put(
+            key,
+            object
+                .get(key)
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(project).collect()),
+        );
+    }
+    put("minLength", object.get("minLength").cloned());
+    Some(Value::Object(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_schema_is_projected_to_what_gemini_accepts() {
+        let schema = json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "ghost"],
+            "properties": {
+                "path": { "type": "string", "description": "where", "format": "uri" },
+                "mode": { "type": "integer", "enum": [1, 2] },
+                "note": { "type": ["string", "null"] },
+                "kind": { "const": "file" },
+                "tags": { "type": "array" },
+                "empty": { "type": "object", "properties": {} },
+                "age": { "type": "number", "format": "double", "properties": { "x": {} } }
+            }
+        });
+        assert_eq!(
+            project(&sanitize(&schema)).unwrap(),
+            json!({
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": { "type": "string", "description": "where" },
+                    "mode": { "type": "string", "enum": ["1", "2"] },
+                    "note": { "type": "string", "nullable": true },
+                    "kind": { "enum": ["file"] },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "age": { "type": "number", "format": "double" }
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn a_tool_without_parameters_has_no_parameters_field() {
+        assert_eq!(
+            project(&sanitize(&json!({ "type": "object", "properties": {} }))),
+            None
+        );
+    }
+
+    #[test]
+    fn thinking_follows_the_family_and_is_capped() {
+        let config = |model: &str, effort| thinking_config(model, effort);
+        assert_eq!(config("gemini-2.0-flash", Some(Effort::High)), None);
+        assert_eq!(
+            config("gemini-2.5-flash", None),
+            Some(json!({ "includeThoughts": true }))
+        );
+        assert_eq!(
+            config("gemini-2.5-flash", Some(Effort::Max)).unwrap()["thinkingBudget"],
+            24_576
+        );
+        assert_eq!(
+            config("gemini-2.5-pro", Some(Effort::Max)).unwrap()["thinkingBudget"],
+            32_768
+        );
+        assert_eq!(
+            config("gemini-3-pro-preview", Some(Effort::Medium)).unwrap()["thinkingLevel"],
+            "high"
+        );
+        assert_eq!(
+            config("gemini-3-flash-preview", Some(Effort::Medium)).unwrap()["thinkingLevel"],
+            "medium"
+        );
+    }
+}

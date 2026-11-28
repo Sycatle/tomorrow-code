@@ -505,6 +505,13 @@ et l'ACP en profitent aussi.
   d'outils au JSON cassé, fenêtre de contexte lue dans Ollama, coût nul). Pas d'essai réel pour
   l'instant : ni Ollama installé, ni abonnement OpenAI ou Gemini ; #40 et #41 sont validés contre un
   faux serveur.
+- **Livré (#41) :** adaptateurs Gemini natif et OpenAI-compatible, profils Gemini, petit modèle
+  local et générique. Routage : `gemini-…` vers Gemini, `endpoint/modèle` (`ollama/qwen3:8b`,
+  `openrouter/openai/gpt-5`) vers l'endpoint nommé de `tmrw.jsonc`, `--oss` et `--local-provider`
+  vers Ollama ou LM Studio. Les clés API ne sont jamais lues dans `GEMINI_API_KEY`,
+  `GOOGLE_API_KEY` ni `OPENAI_API_KEY` : `tmrw login --api-key --account`, ou la variable nommée par
+  `api_key_env` pour un endpoint. Jamais essayé contre une API réelle ; fixtures réelles reprises du
+  fork là où elles existent, le reste écrit à la main (liste dans l'en-tête des tests).
 
 ## Performance, concurrence et qualité (2026-11-28, après audit)
 

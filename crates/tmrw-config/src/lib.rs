@@ -54,38 +54,86 @@ pub fn accounts_dir() -> PathBuf {
 /// else the one of the user file in `user_dir`. `--account` overrides both; with none, the
 /// provider's default account applies.
 pub fn account(cwd: &Path, user_dir: &Path) -> Result<Option<String>, String> {
-    let project = cwd
-        .ancestors()
-        .map(|dir| dir.join(FILE))
-        .find(|file| file.is_file());
-    for file in project.into_iter().chain([user_dir.join(FILE)]) {
-        if let Some(account) = read_account(&file)? {
-            return Ok(Some(account));
+    for file in files(cwd, user_dir) {
+        let Some(config) = read_config(&file)? else {
+            continue;
+        };
+        match &config["account"] {
+            serde_json::Value::Null => {}
+            serde_json::Value::String(name) if !name.is_empty() => return Ok(Some(name.clone())),
+            _ => {
+                return Err(format!(
+                    "{}: `account` must be the name of an account",
+                    file.display()
+                ));
+            }
         }
     }
     Ok(None)
 }
 
+/// The named endpoints of `tmrw.jsonc` (`"endpoints": { "name": { "base_url": ... } }`): those of
+/// the user file, each overridden field by field by the nearest project file's.
+pub fn endpoints(
+    cwd: &Path,
+    user_dir: &Path,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let mut merged = serde_json::Map::new();
+    // The user file first, so that the project file overrides it.
+    for file in files(cwd, user_dir).into_iter().rev() {
+        let Some(config) = read_config(&file)? else {
+            continue;
+        };
+        let serde_json::Value::Object(found) = &config["endpoints"] else {
+            if config["endpoints"].is_null() {
+                continue;
+            }
+            return Err(format!(
+                "{}: `endpoints` must be an object of named endpoints",
+                file.display()
+            ));
+        };
+        for (name, endpoint) in found {
+            let serde_json::Value::Object(fields) = endpoint else {
+                return Err(format!(
+                    "{}: endpoint `{name}` must be an object",
+                    file.display()
+                ));
+            };
+            let entry = merged
+                .entry(name.clone())
+                .or_insert_with(|| serde_json::Value::Object(Default::default()));
+            if let serde_json::Value::Object(into) = entry {
+                into.extend(fields.clone());
+            }
+        }
+    }
+    Ok(merged)
+}
+
 const FILE: &str = "tmrw.jsonc";
 
+/// The config files by priority: the nearest project file, from `cwd` up, then the user file.
+fn files(cwd: &Path, user_dir: &Path) -> Vec<PathBuf> {
+    cwd.ancestors()
+        .map(|dir| dir.join(FILE))
+        .find(|file| file.is_file())
+        .into_iter()
+        .chain([user_dir.join(FILE)])
+        .collect()
+}
+
 /// A missing file chooses nothing; an unreadable or malformed one is an error, not a silent
-/// fallback to another account.
-fn read_account(file: &Path) -> Result<Option<String>, String> {
+/// fallback to another file.
+fn read_config(file: &Path) -> Result<Option<serde_json::Value>, String> {
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("cannot read {}: {error}", file.display())),
     };
-    let config: serde_json::Value = serde_json::from_str(&strip_jsonc(&text))
-        .map_err(|error| format!("{} is not valid JSONC: {error}", file.display()))?;
-    match &config["account"] {
-        serde_json::Value::Null => Ok(None),
-        serde_json::Value::String(name) if !name.is_empty() => Ok(Some(name.clone())),
-        _ => Err(format!(
-            "{}: `account` must be the name of an account",
-            file.display()
-        )),
-    }
+    serde_json::from_str(&strip_jsonc(&text))
+        .map(Some)
+        .map_err(|error| format!("{} is not valid JSONC: {error}", file.display()))
 }
 
 /// Removes `//` and `/* */` comments and the commas before a closing bracket, outside strings.
@@ -208,6 +256,48 @@ mod tests {
             account(cwd.path(), user.path())
                 .unwrap_err()
                 .contains("must be the name")
+        );
+    }
+
+    #[test]
+    fn the_project_endpoints_override_the_user_ones_field_by_field() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        assert!(endpoints(project.path(), user.path()).unwrap().is_empty());
+        write(
+            user.path(),
+            r#"{ "endpoints": { "vllm": { "base_url": "http://a/v1", "api_key_env": "A" }, "x": {} } }"#,
+        );
+        write(
+            project.path(),
+            r#"{ "endpoints": { "vllm": { "base_url": "http://b/v1" }, "y": { "local": true }, }, }"#,
+        );
+        let merged = endpoints(project.path(), user.path()).unwrap();
+        assert_eq!(
+            serde_json::Value::Object(merged),
+            serde_json::json!({
+                "vllm": { "base_url": "http://b/v1", "api_key_env": "A" },
+                "x": {},
+                "y": { "local": true },
+            })
+        );
+    }
+
+    #[test]
+    fn malformed_endpoints_are_an_error() {
+        let user = tempfile::tempdir().unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        write(cwd.path(), r#"{ "endpoints": [] }"#);
+        assert!(
+            endpoints(cwd.path(), user.path())
+                .unwrap_err()
+                .contains("`endpoints` must be an object")
+        );
+        write(cwd.path(), r#"{ "endpoints": { "a": 1 } }"#);
+        assert!(
+            endpoints(cwd.path(), user.path())
+                .unwrap_err()
+                .contains("endpoint `a` must be an object")
         );
     }
 }

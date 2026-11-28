@@ -558,7 +558,7 @@ fn wire_effort(model: &str, effort: Effort) -> &'static str {
 
 /// The names the history already referenced through a `tool_reference`: those deferred tools are
 /// sent from then on. OpenAI has no deferred loading, so a tool is either sent or not.
-fn referenced_tools(request: &Request) -> HashSet<&str> {
+pub(crate) fn referenced_tools(request: &Request) -> HashSet<&str> {
     request
         .messages
         .iter()
@@ -742,7 +742,7 @@ pub(crate) fn map_error(status: Option<u16>, error: &ApiError) -> ProviderError 
 }
 
 /// `application/x-www-form-urlencoded` of one value.
-fn form_encode(value: &str) -> String {
+pub(crate) fn form_encode(value: &str) -> String {
     value
         .bytes()
         .map(|byte| match byte {

@@ -7,8 +7,8 @@ use tmrw::accounts;
 use tmrw::cli::{Cli, Command, LoginProvider};
 use tmrw::headless::{self, Env};
 use tmrw_provider::{
-    AccountRegistry, AnthropicConfig, AnthropicProvider, OPENAI, OpenAiConfig, OpenAiProvider,
-    Provider,
+    AccountRegistry, AnthropicConfig, AnthropicProvider, COMPAT, CompatConfig, CompatProvider,
+    GEMINI, GeminiConfig, GeminiProvider, OPENAI, OpenAiConfig, OpenAiProvider, Provider,
 };
 
 #[tokio::main(flavor = "current_thread")]
@@ -27,17 +27,22 @@ async fn main() -> ExitCode {
         }
     };
     match cli.command {
-        // The ChatGPT sign-in flow is not implemented: a ChatGPT login is imported from Codex CLI,
-        // and an API key is stored in an account of its own.
+        // The ChatGPT and Google sign-in flows are not implemented: such a login is imported from
+        // Codex CLI or Gemini CLI, and an API key is stored in an account of its own.
         Some(Command::Login {
-            provider: LoginProvider::Openai,
+            provider: provider @ (LoginProvider::Openai | LoginProvider::Gemini),
             api_key,
             account,
         }) if !api_key || account.is_none() => {
+            let (service, cli, source) = match provider {
+                LoginProvider::Gemini => ("Google", "Gemini CLI", "gemini-cli"),
+                _ => ("ChatGPT", "Codex CLI", "codex"),
+            };
             eprintln!(
-                "Login failed: tmrw cannot sign in to ChatGPT yet. Import the login of Codex CLI \
-                 with `tmrw auth import --source codex`, or store an API key with \
-                 `tmrw login --provider openai --api-key --account <name>`."
+                "Login failed: tmrw cannot sign in to {service} yet. Import the login of {cli} \
+                 with `tmrw auth import --source {source}`, or store an API key with \
+                 `tmrw login --provider {} --api-key --account <name>`.",
+                provider.name(),
             );
             ExitCode::FAILURE
         }
@@ -86,25 +91,56 @@ async fn main() -> ExitCode {
                 _ => None,
             };
             let cwd = std::env::current_dir().unwrap_or_default();
+            let model = cli.model_name();
             // The model decides the provider, unless `--provider` says otherwise.
-            let provider = cli.provider.map_or_else(
-                || {
-                    tmrw_provider::route(
-                        &cli.model.clone().unwrap_or_else(tmrw_config::default_model),
-                    )
-                },
-                LoginProvider::name,
-            );
-            let plan = match accounts::plan(
-                provider,
-                cli.account.as_deref(),
-                &cwd,
-                &accounts::Paths::from_env(),
-            ) {
-                Ok(plan) => plan,
-                Err(message) => {
-                    eprintln!("Error: {message}");
-                    return ExitCode::FAILURE;
+            let provider = cli
+                .provider
+                .map_or_else(|| tmrw_provider::route(&model), LoginProvider::name);
+            let mut local = false;
+            let (plan, provider): (_, Arc<dyn Provider>) = match provider {
+                COMPAT => {
+                    let compat = match compat(&cwd, &model) {
+                        Ok((compat, is_local)) => {
+                            local = is_local;
+                            compat
+                        }
+                        Err(message) => {
+                            eprintln!("Error: {message}");
+                            return ExitCode::FAILURE;
+                        }
+                    };
+                    warn_about_ollama(&compat, &model).await;
+                    (None, Arc::new(compat))
+                }
+                name => {
+                    let plan = match accounts::plan(
+                        name,
+                        cli.account.as_deref(),
+                        &cwd,
+                        &accounts::Paths::from_env(),
+                    ) {
+                        Ok(plan) => plan,
+                        Err(message) => {
+                            eprintln!("Error: {message}");
+                            return ExitCode::FAILURE;
+                        }
+                    };
+                    let account = plan.as_ref().map(|plan| plan.chain[0].name.clone());
+                    let provider: Arc<dyn Provider> = match name {
+                        OPENAI => Arc::new(OpenAiProvider::with_config(OpenAiConfig {
+                            accounts: plan,
+                            ..OpenAiConfig::default()
+                        })),
+                        GEMINI => Arc::new(GeminiProvider::with_config(GeminiConfig {
+                            accounts: plan,
+                            ..GeminiConfig::default()
+                        })),
+                        _ => Arc::new(AnthropicProvider::with_config(AnthropicConfig {
+                            accounts: plan,
+                            ..AnthropicConfig::default()
+                        })),
+                    };
+                    (account, provider)
                 }
             };
             let env = Env {
@@ -112,17 +148,8 @@ async fn main() -> ExitCode {
                 journal: tmrw_config::journal_path(),
                 stdin,
                 vars: std::env::vars().collect(),
-                account: plan.as_ref().map(|plan| plan.chain[0].name.clone()),
-            };
-            let provider: Arc<dyn Provider> = match provider == OPENAI {
-                true => Arc::new(OpenAiProvider::with_config(OpenAiConfig {
-                    accounts: plan,
-                    ..OpenAiConfig::default()
-                })),
-                false => Arc::new(AnthropicProvider::with_config(AnthropicConfig {
-                    accounts: plan,
-                    ..AnthropicConfig::default()
-                })),
+                account: plan,
+                local,
             };
             let code =
                 headless::run(&cli, env, provider, &mut io::stdout(), &mut io::stderr()).await;
@@ -132,6 +159,38 @@ async fn main() -> ExitCode {
             println!("tmrw {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+    }
+}
+
+/// The provider of the named endpoints: the presets, overridden by those of `tmrw.jsonc`. `local`
+/// tells whether the endpoint of `model` is a local server.
+fn compat(cwd: &std::path::Path, model: &str) -> Result<(CompatProvider, bool), String> {
+    let endpoints =
+        tmrw_provider::endpoints(&tmrw_config::endpoints(cwd, &tmrw_config::config_dir())?)?;
+    let local = tmrw_provider::split_endpoint(model)
+        .and_then(|(name, _)| endpoints.iter().find(|endpoint| endpoint.name == name))
+        .is_some_and(|endpoint| endpoint.local);
+    let provider = CompatProvider::with_config(CompatConfig {
+        endpoints,
+        env: std::env::vars().collect(),
+    });
+    Ok((provider, local))
+}
+
+/// What Ollama says about the model, when it answers: a model without tool support cannot work as
+/// an agent, and the default context of Ollama is much smaller than what the model holds.
+async fn warn_about_ollama(provider: &CompatProvider, model: &str) {
+    let Some(probed) = provider.probe(model).await else {
+        return;
+    };
+    if probed.tools == Some(false) {
+        eprintln!("Warning: {model} does not report tool support: it cannot call the tools.");
+    }
+    if !probed.num_ctx_set {
+        eprintln!(
+            "Warning: {model} sets no num_ctx: Ollama serves it with its default context \
+             (4096 tokens unless OLLAMA_CONTEXT_LENGTH is set), which a coding session fills quickly."
+        );
     }
 }
 

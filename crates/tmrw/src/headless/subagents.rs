@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::json;
-use tmrw_context::{EditFormat, Profile};
+use tmrw_context::{EditFormat, Profile, ToolSet};
 use tmrw_core::{Child, SubagentHost, Subagents};
 use tmrw_mcp::McpTool;
 use tmrw_provider::{Capabilities, Effort, Provider};
@@ -30,7 +30,7 @@ pub struct Target {
     pub effort: Option<Effort>,
 }
 
-/// The tools of the main conversation, `Task` then `ToolSearch` last, and the deferred `mcp` tools
+/// The tools of the main conversation (a small local model gets only the core ones), `Task` then `ToolSearch` last, and the deferred `mcp` tools
 /// after them. Subagents get the same tools, in the same order, from [`Host::tools`], so that one
 /// with all of them reads the parent's cached prefix; the `mcp` tools they inherit are deferred too.
 /// `config_dir` is where the user's skills live. The commands that Bash starts in the background
@@ -69,7 +69,9 @@ pub fn registry(
     ));
     runner.install(&task);
     let mut tools = host.tools();
-    tools.register_shared(task);
+    if host.profile.tools == ToolSet::Full {
+        tools.register_shared(task);
+    }
     tools.enable_tool_search(capabilities.deferred_tools);
     tools.set_background(background);
     (tools, shells)
@@ -111,6 +113,11 @@ impl SubagentHost for Host {
                 ApplyPatch::new(files.clone(), self.cwd.clone()),
                 &self.permissions,
             )),
+        }
+        // A small model picks the wrong tool among many: it gets these six and nothing else, no
+        // subagents and no MCP tools.
+        if self.profile.tools == ToolSet::Core {
+            return tools;
         }
         tools.register(Guarded::new(
             TodoWrite::new(TodoList::default()),

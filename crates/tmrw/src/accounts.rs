@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use crate::cli::{AuthArgs, AuthCommand, ImportSource, LoginProvider};
 use tmrw_provider::{
-    ANTHROPIC, Account, AccountPlan, AccountRegistry, AuthStore, Method, OPENAI, Quota, Registry,
-    Source, TokenState, Window,
+    ANTHROPIC, Account, AccountPlan, AccountRegistry, AuthStore, GEMINI, Method, OPENAI, Quota,
+    Registry, Source, TokenState, Window,
 };
 
 /// Where the registry and the stores of every source are.
@@ -18,6 +18,7 @@ pub struct Paths {
     pub fork_auth: PathBuf,
     pub claude_credentials: PathBuf,
     pub codex_auth: PathBuf,
+    pub gemini_cli: PathBuf,
 }
 
 impl Paths {
@@ -29,26 +30,39 @@ impl Paths {
             fork_auth: tmrw_provider::fork_auth_path(),
             claude_credentials: tmrw_provider::claude_credentials_path(),
             codex_auth: tmrw_provider::codex_auth_path(),
+            gemini_cli: tmrw_provider::gemini_cli_path(),
         }
     }
 
     /// The stores a provider's logins are found in by default.
-    fn defaults(&self, provider: &str) -> [(Source, &Path, &'static str); 3] {
-        let own = match provider == OPENAI {
-            true => (Source::Codex, self.codex_auth.as_path(), "codex"),
-            false => (
-                Source::ClaudeCode,
-                self.claude_credentials.as_path(),
-                "claude-code",
-            ),
-        };
-        [
-            (Source::Tmrw, &self.tmrw_auth, "tmrw"),
-            (Source::Fork, &self.fork_auth, "fork"),
-            own,
-        ]
+    fn defaults(&self, provider: &str) -> Vec<(Source, &Path, &'static str)> {
+        let tmrw = (Source::Tmrw, self.tmrw_auth.as_path(), "tmrw");
+        let fork = (Source::Fork, self.fork_auth.as_path(), "fork");
+        match provider {
+            OPENAI => vec![
+                tmrw,
+                fork,
+                (Source::Codex, self.codex_auth.as_path(), "codex"),
+            ],
+            // The fork's auth.json keeps no Google login.
+            GEMINI => vec![
+                tmrw,
+                (Source::GeminiCli, self.gemini_cli.as_path(), "gemini-cli"),
+            ],
+            _ => vec![
+                tmrw,
+                fork,
+                (
+                    Source::ClaudeCode,
+                    self.claude_credentials.as_path(),
+                    "claude-code",
+                ),
+            ],
+        }
     }
 }
+
+const PROVIDERS: [&str; 3] = [ANTHROPIC, OPENAI, GEMINI];
 
 /// The accounts a run tries on `provider`, from `--account`, else `tmrw.jsonc` (project, then
 /// user), else the provider's default. `None` when no account is registered and none was asked
@@ -66,7 +80,7 @@ pub fn plan(
         Some(name) => Some(name.to_owned()),
         None => tmrw_config::account(cwd, &paths.config_dir)?.filter(|name| {
             state.get(provider, name).is_some()
-                || [ANTHROPIC, OPENAI]
+                || PROVIDERS
                     .iter()
                     .all(|other| state.get(other, name).is_none())
         }),
@@ -116,7 +130,7 @@ pub async fn run(args: AuthArgs, paths: &Paths, out: &mut impl Write, err: &mut 
 
 /// The providers a command covers: the one asked for, else both.
 fn providers(flag: Option<&'static str>) -> Vec<&'static str> {
-    flag.map_or_else(|| vec![ANTHROPIC, OPENAI], |provider| vec![provider])
+    flag.map_or_else(|| PROVIDERS.to_vec(), |provider| vec![provider])
 }
 
 /// The provider of an account name: the flag, else the one that has such an account, else
@@ -128,7 +142,7 @@ fn owner(
 ) -> &'static str {
     flag.unwrap_or_else(|| {
         let state = registry.load().ok();
-        [ANTHROPIC, OPENAI]
+        PROVIDERS
             .into_iter()
             .find(|provider| {
                 name.zip(state.as_ref())
@@ -329,6 +343,7 @@ async fn import(
         Some(source) => {
             let provider = match source {
                 ImportSource::Codex => OPENAI,
+                ImportSource::GeminiCli => GEMINI,
                 ImportSource::ClaudeCode => ANTHROPIC,
                 ImportSource::Tmrw | ImportSource::Fork => flag.unwrap_or(ANTHROPIC),
             };
@@ -355,7 +370,7 @@ async fn import(
             .collect(),
     };
     if wanted.is_empty() {
-        return Err("no login found in tmrw's, the fork's, Claude Code's or Codex's default place; pass --source and --path".into());
+        return Err("no login found in tmrw's, the fork's, Claude Code's, Codex's or Gemini CLI's default place; pass --source and --path".into());
     }
     let mut lines = Vec::new();
     for (provider, source, path, name) in &wanted {
@@ -404,6 +419,7 @@ fn explicit_label(source: ImportSource) -> &'static str {
         ImportSource::Fork => "fork",
         ImportSource::ClaudeCode => "claude-code",
         ImportSource::Codex => "codex",
+        ImportSource::GeminiCli => "gemini-cli",
     }
 }
 
@@ -420,6 +436,7 @@ fn explicit(
         ImportSource::Fork => (Source::Fork, &paths.fork_auth, "fork"),
         ImportSource::ClaudeCode => (Source::ClaudeCode, &paths.claude_credentials, "claude-code"),
         ImportSource::Codex => (Source::Codex, &paths.codex_auth, "codex"),
+        ImportSource::GeminiCli => (Source::GeminiCli, &paths.gemini_cli, "gemini-cli"),
     };
     let path = match (source, path) {
         (_, None) => default_path.clone(),

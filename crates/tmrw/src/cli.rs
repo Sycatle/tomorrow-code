@@ -54,13 +54,23 @@ pub struct Cli {
     #[arg(long)]
     pub dangerously_skip_permissions: bool,
 
-    /// The model; `gpt-…`, `codex-…` and `o3`-style names go to OpenAI, the others to Anthropic
+    /// The model; `gpt-…`, `codex-…` and `o3`-style names go to OpenAI, `gemini-…` to Google,
+    /// `endpoint/model` (`ollama/qwen3:8b`, `openrouter/openai/gpt-5`) to the named endpoint of
+    /// `tmrw.jsonc`, the others to Anthropic
     #[arg(long)]
     pub model: Option<String>,
 
     /// The provider serving the model, instead of the one its name implies
     #[arg(long, value_enum)]
     pub provider: Option<LoginProvider>,
+
+    /// Use a local open-weight model: `gpt-oss:20b` on the local provider, unless `--model` is set
+    #[arg(long)]
+    pub oss: bool,
+
+    /// The local server `--oss` and a bare `--model` name go to
+    #[arg(long, value_enum, value_name = "SERVER")]
+    pub local_provider: Option<LocalProvider>,
 
     /// The reasoning effort: low, medium, high, xhigh or max, clamped to what the model accepts
     #[arg(long)]
@@ -122,6 +132,7 @@ pub enum LoginProvider {
     #[default]
     Anthropic,
     Openai,
+    Gemini,
 }
 
 impl LoginProvider {
@@ -129,6 +140,44 @@ impl LoginProvider {
         match self {
             Self::Anthropic => tmrw_provider::ANTHROPIC,
             Self::Openai => tmrw_provider::OPENAI,
+            Self::Gemini => tmrw_provider::GEMINI,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum LocalProvider {
+    Ollama,
+    Lmstudio,
+}
+
+impl LocalProvider {
+    pub fn endpoint(self) -> &'static str {
+        match self {
+            Self::Ollama => "ollama",
+            Self::Lmstudio => "lmstudio",
+        }
+    }
+}
+
+impl Cli {
+    /// The model of the run: `--model`, else `gpt-oss:20b` with `--oss`, else the default. With
+    /// `--local-provider` (or `--oss`, which means Ollama), a name that no endpoint prefixes is
+    /// served by the local server.
+    pub fn model_name(&self) -> String {
+        let local = self
+            .local_provider
+            .or(self.oss.then_some(LocalProvider::Ollama));
+        let model = match (&self.model, self.oss) {
+            (Some(model), _) => model.clone(),
+            (None, true) => "gpt-oss:20b".to_owned(),
+            (None, false) => return tmrw_config::default_model(),
+        };
+        match local {
+            Some(local) if tmrw_provider::split_endpoint(&model).is_none() => {
+                format!("{}/{model}", local.endpoint())
+            }
+            _ => model,
         }
     }
 }
@@ -152,6 +201,8 @@ pub enum ImportSource {
     ClaudeCode,
     /// Codex CLI's `auth.json` (`~/.codex` or `$CODEX_HOME`): a ChatGPT subscription login
     Codex,
+    /// Gemini CLI's `oauth_creds.json` (`~/.gemini` or `$GEMINI_CLI_HOME`): a Google login
+    GeminiCli,
 }
 
 #[derive(Debug, Subcommand)]

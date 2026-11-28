@@ -5,8 +5,7 @@
 
 use std::sync::{Arc, OnceLock, Weak};
 
-use tmrw_context::Family;
-use tmrw_provider::{ContentBlock, Effort, ErrorKind, Message, Provider, Role};
+use tmrw_provider::{ANTHROPIC, ContentBlock, Effort, ErrorKind, Message, Provider, Role, route};
 use tmrw_tools::{Background, MAX_DEPTH, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry};
 use tokio::sync::mpsc;
 
@@ -135,7 +134,7 @@ impl Drop for Finish {
 /// nested one is the spawning subagent's. The Claude aliases name Claude models: under another
 /// family they inherit too, as that family has no model of these names.
 fn resolve_model(model: Option<&str>, parent: &str) -> String {
-    let claude = Family::of(parent) == Family::Claude;
+    let claude = route(parent) == ANTHROPIC;
     match model.map(str::trim) {
         None | Some("" | "inherit") => parent.into(),
         Some("haiku" | "sonnet" | "opus") if !claude => parent.into(),
@@ -185,6 +184,15 @@ mod tests {
             "claude-haiku-4-5"
         );
         assert_eq!(resolve_model(Some("haiku"), "gpt-5.5"), "gpt-5.5");
+        assert_eq!(
+            resolve_model(Some("haiku"), "gemini-2.5-pro"),
+            "gemini-2.5-pro"
+        );
+        // A Claude model behind an endpoint cannot reach the Anthropic alias.
+        assert_eq!(
+            resolve_model(Some("haiku"), "openrouter/anthropic/claude-sonnet-4.5"),
+            "openrouter/anthropic/claude-sonnet-4.5"
+        );
         assert_eq!(resolve_model(Some("inherit"), "gpt-5.5"), "gpt-5.5");
         assert_eq!(resolve_model(None, "gpt-5.5"), "gpt-5.5");
         assert_eq!(

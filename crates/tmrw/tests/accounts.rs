@@ -365,6 +365,7 @@ async fn the_account_is_in_init_and_the_journal_and_a_switch_is_warned_and_recor
             stdin: None,
             vars: HashMap::from([("HOME".to_string(), home.path("home").display().to_string())]),
             account: Some("ultra".into()),
+            local: false,
         },
         Arc::new(Switching {
             switches: Mutex::default(),

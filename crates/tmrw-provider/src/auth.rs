@@ -24,6 +24,8 @@ const SCOPES: &str = "user:profile user:inference user:sessions:claude_code user
 const PROVIDER_KEY: &str = "anthropic";
 /// Entry of the fork's `auth.json` that holds the ChatGPT or API credential.
 pub(crate) const OPENAI_KEY: &str = "openai";
+/// Entry of tmrw's `auth.json` that holds a Gemini API key.
+pub(crate) const GEMINI_KEY: &str = "gemini";
 /// Key of Claude Code's `~/.claude/.credentials.json` that holds the subscription login.
 const CLAUDE_CODE_KEY: &str = "claudeAiOauth";
 /// Default lifetime when the token endpoint omits `expires_in`.
@@ -73,14 +75,33 @@ enum Layout {
     /// "id_token", "account_id"}, "last_refresh"}`. It has no expiry field: the access token is a
     /// JWT, and its `exp` claim is the expiry.
     Codex,
+    /// Gemini CLI's `{"access_token", "refresh_token", "expiry_date", ...}`, at the top level of
+    /// the file; `expiry_date` is in milliseconds.
+    GeminiCli,
 }
 
 impl Layout {
+    /// The key of the object that holds the login; empty when it is the file itself.
     fn object(self) -> &'static str {
         match self {
             Self::Entry(key) => key,
             Self::ClaudeCode => CLAUDE_CODE_KEY,
             Self::Codex => "tokens",
+            Self::GeminiCli => "",
+        }
+    }
+
+    fn entry(self, root: &Value) -> &Value {
+        match self {
+            Self::GeminiCli => root,
+            _ => &root[self.object()],
+        }
+    }
+
+    fn entry_mut(self, root: &mut Value) -> &mut Value {
+        match self {
+            Self::GeminiCli => root,
+            _ => &mut root[self.object()],
         }
     }
 
@@ -90,6 +111,7 @@ impl Layout {
             Self::Entry(_) => ["access", "refresh", "expires"],
             Self::ClaudeCode => ["accessToken", "refreshToken", "expiresAt"],
             Self::Codex => ["access_token", "refresh_token", ""],
+            Self::GeminiCli => ["access_token", "refresh_token", "expiry_date"],
         }
     }
 }
@@ -132,11 +154,23 @@ impl TokenFile {
         }
     }
 
+    /// Gemini CLI's `~/.gemini/oauth_creds.json`.
+    pub(crate) fn gemini_cli(path: &Path) -> Self {
+        Self {
+            path: path.into(),
+            layout: Layout::GeminiCli,
+        }
+    }
+
     pub(crate) fn claude_code(path: &Path) -> Self {
         Self {
             path: path.into(),
             layout: Layout::ClaudeCode,
         }
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
     /// `None` when the file, the entry or one of its fields is missing, or the entry is not an
@@ -145,7 +179,7 @@ impl TokenFile {
         let Some(root) = read_json(&self.path)? else {
             return Ok(None);
         };
-        let entry = &root[self.layout.object()];
+        let entry = self.layout.entry(&root);
         if matches!(self.layout, Layout::Entry(_)) && entry["type"] != "oauth" {
             return Ok(None);
         }
@@ -185,7 +219,9 @@ impl TokenFile {
     ) -> Result<(), ProviderError> {
         let mut root = read_json(&self.path)?
             .ok_or_else(|| auth_error(format!("{} disappeared", self.path.display())))?;
-        let entry = root[self.layout.object()]
+        let entry = self
+            .layout
+            .entry_mut(&mut root)
             .as_object_mut()
             .ok_or_else(|| auth_error(format!("{} lost its login", self.path.display())))?;
         let [access, refresh, expires] = self.layout.fields();
@@ -215,7 +251,7 @@ impl TokenFile {
     /// there: `subscriptionType` and `rateLimitTier`.
     pub(crate) fn subscription(&self) -> Option<String> {
         let root = read_json(&self.path).ok()??;
-        let entry = &root[self.layout.object()];
+        let entry = self.layout.entry(&root);
         let text = |name: &str| entry[name].as_str().filter(|value| !value.is_empty());
         if matches!(self.layout, Layout::Codex | Layout::Entry(OPENAI_KEY)) {
             // The plan is in the JWT claims: `chatgpt (plus)`.
@@ -235,7 +271,7 @@ impl TokenFile {
     /// The ChatGPT account the login belongs to, sent as `chatgpt-account-id`.
     pub(crate) fn account_id(&self) -> Option<String> {
         let root = read_json(&self.path).ok()??;
-        let entry = &root[self.layout.object()];
+        let entry = self.layout.entry(&root);
         let stored = ["account_id", "accountId"]
             .iter()
             .find_map(|name| entry[*name].as_str().filter(|id| !id.is_empty()));
@@ -321,10 +357,16 @@ impl AuthStore {
         Self::for_entry(path, OPENAI_KEY)
     }
 
+    /// The store of the `gemini` entry: an API key.
+    pub fn gemini(path: impl Into<PathBuf>) -> Self {
+        Self::for_entry(path, GEMINI_KEY)
+    }
+
     /// The store of the entry of `provider`.
     pub fn for_provider(path: impl Into<PathBuf>, provider: &str) -> Self {
         match provider {
             crate::OPENAI => Self::openai(path),
+            crate::GEMINI => Self::gemini(path),
             _ => Self::new(path),
         }
     }
@@ -420,6 +462,15 @@ pub fn codex_auth_path() -> PathBuf {
         .filter(|value| !value.is_empty())
         .map_or_else(|| home_dir().join(".codex"), PathBuf::from)
         .join("auth.json")
+}
+
+/// Path of Gemini CLI's `~/.gemini/oauth_creds.json`: under `$GEMINI_CLI_HOME`, else the home.
+pub fn gemini_cli_path() -> PathBuf {
+    std::env::var_os("GEMINI_CLI_HOME")
+        .filter(|value| !value.is_empty())
+        .map_or_else(home_dir, PathBuf::from)
+        .join(".gemini")
+        .join("oauth_creds.json")
 }
 
 /// Path of Claude Code's `~/.claude/.credentials.json`.
