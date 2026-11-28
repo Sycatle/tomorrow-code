@@ -35,7 +35,13 @@ une clé OpenAI et parfois par des modèles locaux. L'OAuth de l'abonnement util
   tokenizer embarqué.
 - **Plan B :** risque de blocage accepté. À la première erreur d'auth typée « client non autorisé »,
   les travaux se garent et une décision part dans l'inbox (exécutant Claude Code, clé API ou autre
-  provider). Avant le daemon, `tmrw -p` bascule sur une clé API si elle existe.
+  provider). Aucune bascule silencieuse vers la facturation API, même avant le daemon : `tmrw -p`
+  s'arrête sur une erreur explicite. La clé API ne sert que si l'utilisateur l'a choisie
+  (`tmrw login --api-key` ou option explicite) ; `ANTHROPIC_API_KEY` est ignorée par défaut.
+- **Sources de l'abonnement, dans l'ordre :** login `tmrw`, OAuth `anthropic` de l'`auth.json` du fork
+  (`~/.local/share/opencode/auth.json`), puis `claudeAiOauth` de `~/.claude/.credentials.json`. Un
+  token rafraîchi est réécrit atomiquement dans son magasin d'origine, sous verrou, car le refresh
+  fait tourner le refresh token partagé avec le fork et Claude Code.
 
 ## Alternatives considered
 

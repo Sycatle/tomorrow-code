@@ -353,3 +353,11 @@ cas de conflit, ce journal fait foi, et une décision plus bas remplace une déc
 - **Ordre de construction :** 7 tranches. La 7e, « parité et bascule », comprend le web léger, le
   desktop, l'API HTTP et le SDK, ainsi que les intégrations. La bascule a lieu à 100 % de la matrice.
   Cette décision remplace l'ordre en 6 étapes ci-dessus.
+
+## Facturation Claude (2026-11-27)
+
+- **Abonnement d'abord, jamais la facturation API par défaut :** le provider Anthropic utilise l'OAuth
+  de l'abonnement Claude (token `sk-ant-oat01-`), réutilisé depuis le fork ou Claude Code sans
+  nouveau login. Une erreur d'auth arrête le travail avec un message explicite ; aucune bascule
+  silencieuse sur une clé API. La clé API est un opt-in explicite et `ANTHROPIC_API_KEY` est ignorée
+  par défaut (ADR 0004).

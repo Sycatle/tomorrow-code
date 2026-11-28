@@ -1,0 +1,264 @@
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+
+use futures::StreamExt;
+use tmrw_provider::{
+    ContentBlock, ErrorKind, Message, Provider, Request, Role, StopReason, StreamEvent, Usage,
+};
+use tmrw_tools::ToolRegistry;
+use tokio::sync::mpsc;
+
+use crate::{Command, Event, SessionId};
+
+const CHANNEL_CAPACITY: usize = 256;
+const MAX_TOKENS: u32 = 32_000;
+
+pub struct AgentConfig {
+    pub provider: Arc<dyn Provider>,
+    pub tools: ToolRegistry,
+    pub model: String,
+    pub system: String,
+    /// Tool names the model may run; `None` allows every registered tool.
+    pub allowed_tools: Option<Vec<String>>,
+}
+
+/// Starts the core on the current tokio runtime. Sessions are created by their first `Prompt`
+/// and run concurrently; the core stops once the command sender is dropped and turns in flight
+/// have ended.
+pub fn spawn(config: AgentConfig) -> (mpsc::Sender<Command>, mpsc::Receiver<Event>) {
+    let (command_tx, mut command_rx) = mpsc::channel::<Command>(CHANNEL_CAPACITY);
+    let (event_tx, event_rx) = mpsc::channel(CHANNEL_CAPACITY);
+    let config = Arc::new(config);
+    tokio::spawn(async move {
+        let mut sessions = HashMap::<SessionId, mpsc::Sender<Command>>::new();
+        while let Some(command) = command_rx.recv().await {
+            let (Command::Prompt { session_id, .. } | Command::Interrupt { session_id }) = &command;
+            let session_id = session_id.clone();
+            if !sessions.contains_key(&session_id) {
+                if matches!(command, Command::Interrupt { .. }) {
+                    continue;
+                }
+                let (tx, rx) = mpsc::channel(CHANNEL_CAPACITY);
+                tokio::spawn(run_session(
+                    Session {
+                        id: session_id.clone(),
+                        config: config.clone(),
+                        events: event_tx.clone(),
+                        history: Vec::new(),
+                    },
+                    rx,
+                ));
+                sessions.insert(session_id.clone(), tx);
+            }
+            if sessions[&session_id].send(command).await.is_err() {
+                sessions.remove(&session_id);
+            }
+        }
+    });
+    (command_tx, event_rx)
+}
+
+struct Session {
+    id: SessionId,
+    config: Arc<AgentConfig>,
+    events: mpsc::Sender<Event>,
+    history: Vec<Message>,
+}
+
+/// The event receiver was dropped: nobody listens, so the session stops.
+struct Closed;
+
+async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>) {
+    let mut queued = VecDeque::new();
+    let mut commands_open = true;
+    loop {
+        let text = match queued.pop_front() {
+            Some(text) => text,
+            None if !commands_open => return,
+            None => match commands.recv().await {
+                Some(Command::Prompt { text, .. }) => text,
+                Some(Command::Interrupt { .. }) => continue,
+                None => return,
+            },
+        };
+        session.history.push(Message {
+            role: Role::User,
+            content: vec![ContentBlock::Text { text }],
+        });
+        let checkpoint = session.history.len();
+
+        let outcome = {
+            let turn = session.run_turn();
+            tokio::pin!(turn);
+            loop {
+                tokio::select! {
+                    outcome = &mut turn => break Some(outcome),
+                    command = commands.recv(), if commands_open => match command {
+                        Some(Command::Prompt { text, .. }) => queued.push_back(text),
+                        Some(Command::Interrupt { .. }) => break None,
+                        None => commands_open = false,
+                    },
+                }
+            }
+        };
+
+        let sent = match outcome {
+            Some(Ok(event)) => session.events.send(event).await.is_ok(),
+            Some(Err(Closed)) => false,
+            None => {
+                // Drop the unfinished provider call and its tool results, which would leave a
+                // `tool_use` without its `tool_result`. Two user messages in a row are valid.
+                session.history.truncate(checkpoint);
+                session
+                    .events
+                    .send(Event::Interrupted {
+                        session_id: session.id.clone(),
+                    })
+                    .await
+                    .is_ok()
+            }
+        };
+        if !sent {
+            return;
+        }
+    }
+}
+
+impl Session {
+    /// Runs provider calls and tools until the model stops asking for tools. Returns the event
+    /// that closes the turn: `TurnEnd` or `Error`.
+    async fn run_turn(&mut self) -> Result<Event, Closed> {
+        let mut usage = Usage::default();
+        loop {
+            let mut stream = self.config.provider.stream(Request {
+                model: self.config.model.clone(),
+                system: self.config.system.clone(),
+                messages: self.history.clone(),
+                tools: self.config.tools.specs(),
+                max_tokens: MAX_TOKENS,
+            });
+            let mut done = None;
+            while let Some(item) = stream.next().await {
+                match item {
+                    Ok(StreamEvent::TextDelta { text }) => {
+                        self.emit(Event::TextDelta {
+                            session_id: self.id.clone(),
+                            text,
+                        })
+                        .await?
+                    }
+                    Ok(StreamEvent::ThinkingDelta { text }) => {
+                        self.emit(Event::ThinkingDelta {
+                            session_id: self.id.clone(),
+                            text,
+                        })
+                        .await?
+                    }
+                    Ok(StreamEvent::MessageDone {
+                        message,
+                        usage,
+                        stop_reason,
+                    }) => done = Some((message, usage, stop_reason)),
+                    Err(err) => return Ok(self.error(err.kind, err.message)),
+                }
+            }
+            let Some((message, call_usage, stop_reason)) = done else {
+                return Ok(self.error(
+                    ErrorKind::Network,
+                    "the provider stream ended before the message was complete".into(),
+                ));
+            };
+            usage = add_usage(usage, call_usage);
+
+            let tool_uses = message
+                .content
+                .iter()
+                .filter_map(|block| match block {
+                    ContentBlock::ToolUse { id, name, input } => {
+                        Some((id.clone(), name.clone(), input.clone()))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            self.history.push(message);
+            if stop_reason != StopReason::ToolUse || tool_uses.is_empty() {
+                return Ok(Event::TurnEnd {
+                    session_id: self.id.clone(),
+                    stop_reason,
+                    usage,
+                });
+            }
+
+            let mut results = Vec::new();
+            for (id, name, input) in tool_uses {
+                self.emit(Event::ToolCall {
+                    session_id: self.id.clone(),
+                    id: id.clone(),
+                    name: name.clone(),
+                    input: input.clone(),
+                })
+                .await?;
+                let result = self.run_tool(&name, input).await;
+                let (content, is_error) = match result {
+                    Ok(content) => (content, false),
+                    Err(content) => (content, true),
+                };
+                self.emit(Event::ToolResult {
+                    session_id: self.id.clone(),
+                    id: id.clone(),
+                    content: content.clone(),
+                    is_error,
+                })
+                .await?;
+                results.push(ContentBlock::ToolResult {
+                    tool_use_id: id,
+                    content,
+                    is_error,
+                });
+            }
+            self.history.push(Message {
+                role: Role::User,
+                content: results,
+            });
+        }
+    }
+
+    async fn run_tool(&self, name: &str, input: serde_json::Value) -> Result<String, String> {
+        let allowed = self
+            .config
+            .allowed_tools
+            .as_ref()
+            .is_none_or(|allowed| allowed.iter().any(|entry| entry == name));
+        if !allowed {
+            return Err(format!(
+                "Tool {name} is not allowed in this session (allowedTools). \
+                 Use one of the allowed tools or finish without it."
+            ));
+        }
+        match self.config.tools.get(name) {
+            Some(tool) => tool.call(input).await,
+            None => Err(format!("Unknown tool: {name}")),
+        }
+    }
+
+    async fn emit(&self, event: Event) -> Result<(), Closed> {
+        self.events.send(event).await.map_err(|_| Closed)
+    }
+
+    fn error(&self, kind: ErrorKind, message: String) -> Event {
+        Event::Error {
+            session_id: self.id.clone(),
+            kind,
+            message,
+        }
+    }
+}
+
+fn add_usage(a: Usage, b: Usage) -> Usage {
+    Usage {
+        input_tokens: a.input_tokens + b.input_tokens,
+        output_tokens: a.output_tokens + b.output_tokens,
+        cache_read_input_tokens: a.cache_read_input_tokens + b.cache_read_input_tokens,
+        cache_creation_input_tokens: a.cache_creation_input_tokens + b.cache_creation_input_tokens,
+    }
+}

@@ -1,0 +1,386 @@
+mod common;
+
+use common::{FAR, Reply, TempDir, TestServer, collect, config, request, write_claude, write_fork};
+use futures::StreamExt;
+use serde_json::{Value, json};
+use tmrw_provider::{
+    AnthropicProvider, ContentBlock, ErrorKind, Message, Provider, Role, Secret, StopReason,
+    StreamEvent, Usage,
+};
+
+const TOOLS_SSE: &str = include_str!("fixtures/message_tools.sse");
+const ERROR_SSE: &str = include_str!("fixtures/error_event.sse");
+const TRUNCATED_SSE: &str = include_str!("fixtures/truncated.sse");
+const CLIENT_BLOCKED: &str = "This credential is only authorized for use with Claude Code and cannot be used for other API requests.";
+
+/// A server and a provider whose only credential is a valid login in the fork's `auth.json`.
+async fn with_fork_login(replies: Vec<Reply>) -> (TestServer, TempDir, AnthropicProvider) {
+    let server = TestServer::start(replies).await;
+    let dir = TempDir::new();
+    let config = config(&server, &dir);
+    write_fork(&config, "fork-access", "fork-refresh", FAR, 0o600);
+    (server, dir, AnthropicProvider::with_config(config))
+}
+
+#[tokio::test]
+async fn replays_text_thinking_tool_use_and_usage() {
+    let (_server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
+
+    let events: Vec<_> = collect(&provider)
+        .await
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+
+    assert_eq!(
+        events,
+        vec![
+            StreamEvent::ThinkingDelta {
+                text: "The user wants ".into()
+            },
+            StreamEvent::ThinkingDelta {
+                text: "the weather.".into()
+            },
+            StreamEvent::TextDelta {
+                text: "Let me check ".into()
+            },
+            StreamEvent::TextDelta {
+                text: "the weather.".into()
+            },
+            StreamEvent::MessageDone {
+                message: Message {
+                    role: Role::Assistant,
+                    content: vec![
+                        ContentBlock::Thinking {
+                            thinking: "The user wants the weather.".into(),
+                            signature: "EqQBCgIYAhIM".into(),
+                        },
+                        ContentBlock::Text {
+                            text: "Let me check the weather.".into()
+                        },
+                        ContentBlock::ToolUse {
+                            id: "toolu_01Fixture".into(),
+                            name: "get_weather".into(),
+                            input: json!({"city": "Paris", "days": 3}),
+                        },
+                    ],
+                },
+                usage: Usage {
+                    input_tokens: 25,
+                    output_tokens: 87,
+                    cache_read_input_tokens: 4000,
+                    cache_creation_input_tokens: 120,
+                },
+                stop_reason: StopReason::ToolUse,
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn oauth_request_carries_the_claude_code_identity() {
+    let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
+    collect(&provider).await;
+
+    let sent = server.requests().remove(0);
+    let body: Value = serde_json::from_str(&sent.body).unwrap();
+    assert_eq!(sent.path, "/v1/messages");
+    assert_eq!(sent.headers["authorization"], "Bearer fork-access");
+    let betas = &sent.headers["anthropic-beta"];
+    assert!(betas.contains("oauth-2025-04-20") && betas.contains("claude-code-20250219"));
+    assert!(sent.headers["user-agent"].starts_with("claude-cli/"));
+    assert!(!sent.headers.contains_key("x-api-key"));
+    assert_eq!(body["stream"], true);
+    assert!(
+        body["system"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("x-anthropic-billing-header:")
+    );
+    assert_eq!(
+        body["system"][1]["text"],
+        "You are Claude Code, Anthropic's official CLI for Claude."
+    );
+    assert_eq!(body["system"].as_array().unwrap().len(), 2);
+    // The caller's system prompt moves to the first user message.
+    assert_eq!(body["messages"][0]["content"][0]["text"], "Be brief.");
+    assert_eq!(
+        body["messages"][0]["content"][1]["text"],
+        "Weather in Paris?"
+    );
+}
+
+#[tokio::test]
+async fn sources_are_tried_in_order_tmrw_fork_claude_code() {
+    let server = TestServer::start(vec![
+        Reply::sse(TOOLS_SSE),
+        Reply::sse(TOOLS_SSE),
+        Reply::sse(TOOLS_SSE),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let config = config(&server, &dir);
+    write_claude(&config, "claude-access", "claude-refresh", FAR, 0o600);
+    write_fork(&config, "fork-access", "fork-refresh", FAR, 0o600);
+    config
+        .tmrw_auth
+        .save_oauth(&common::tokens("tmrw-access", "tmrw-refresh", FAR))
+        .unwrap();
+    let provider = AnthropicProvider::with_config(config.clone());
+
+    collect(&provider).await;
+    std::fs::remove_file(config.tmrw_auth.path()).unwrap();
+    collect(&provider).await;
+    std::fs::remove_file(&config.fork_auth_path).unwrap();
+    collect(&provider).await;
+
+    let bearers: Vec<_> = server
+        .requests()
+        .iter()
+        .map(|sent| sent.headers["authorization"].clone())
+        .collect();
+    assert_eq!(
+        bearers,
+        [
+            "Bearer tmrw-access",
+            "Bearer fork-access",
+            "Bearer claude-access"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn fork_api_key_entry_is_not_a_source() {
+    let server = TestServer::start(vec![]).await;
+    let dir = TempDir::new();
+    let config = config(&server, &dir);
+    common::write_json(
+        &config.fork_auth_path,
+        &common::fixture("fork_auth_api_only.json"),
+        0o600,
+    );
+    let provider = AnthropicProvider::with_config(config);
+
+    let events = collect(&provider).await;
+
+    assert_eq!(events[0].as_ref().unwrap_err().kind, ErrorKind::Auth);
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn without_any_source_the_error_invites_to_login() {
+    let server = TestServer::start(vec![]).await;
+    let dir = TempDir::new();
+    let provider = AnthropicProvider::with_config(config(&server, &dir));
+
+    let events = collect(&provider).await;
+
+    assert_eq!(events.len(), 1);
+    let error = events[0].as_ref().unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Auth);
+    assert!(error.message.contains("tmrw login"), "{}", error.message);
+    assert!(server.requests().is_empty());
+}
+
+/// `ANTHROPIC_API_KEY` must not become a credential. Setting an environment variable is unsafe,
+/// so the check runs in a child process that inherits one.
+#[tokio::test]
+async fn anthropic_api_key_env_is_ignored() {
+    if std::env::var_os("TMRW_TEST_CHILD").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["anthropic_api_key_env_is_ignored", "--exact", "--nocapture"])
+            .env("TMRW_TEST_CHILD", "1")
+            .env("ANTHROPIC_API_KEY", "sk-ant-env-must-be-ignored")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    assert!(std::env::var_os("ANTHROPIC_API_KEY").is_some());
+    let server = TestServer::start(vec![Reply::sse(TOOLS_SSE)]).await;
+    let dir = TempDir::new();
+    let provider = AnthropicProvider::with_config(config(&server, &dir));
+
+    let events = collect(&provider).await;
+
+    assert_eq!(events[0].as_ref().unwrap_err().kind, ErrorKind::Auth);
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn opted_in_api_key_is_used_and_a_login_replaces_it() {
+    let server = TestServer::start(vec![Reply::sse(TOOLS_SSE), Reply::sse(TOOLS_SSE)]).await;
+    let dir = TempDir::new();
+    let config = config(&server, &dir);
+    // A subscription login elsewhere does not matter: the user chose the key.
+    write_fork(&config, "fork-access", "fork-refresh", FAR, 0o600);
+    config
+        .tmrw_auth
+        .save_api_key(&Secret::new("sk-ant-api03-OPT-IN"))
+        .unwrap();
+    let provider = AnthropicProvider::with_config(config.clone());
+
+    collect(&provider).await;
+    config
+        .tmrw_auth
+        .save_oauth(&common::tokens("tmrw-access", "tmrw-refresh", FAR))
+        .unwrap();
+    collect(&provider).await;
+
+    let sent = server.requests();
+    assert_eq!(sent[0].headers["x-api-key"], "sk-ant-api03-OPT-IN");
+    assert!(!sent[0].headers.contains_key("authorization"));
+    let body: Value = serde_json::from_str(&sent[0].body).unwrap();
+    assert_eq!(body["system"], "Be brief.");
+    assert_eq!(sent[1].headers["authorization"], "Bearer tmrw-access");
+    assert!(!sent[1].headers.contains_key("x-api-key"));
+}
+
+#[tokio::test]
+async fn unauthorized_client_stops_with_an_explicit_error_and_no_replay() {
+    let (server, _dir, provider) = with_fork_login(vec![
+        Reply::api_error(403, "permission_error", CLIENT_BLOCKED),
+        Reply::sse(TOOLS_SSE),
+    ])
+    .await;
+
+    let events = collect(&provider).await;
+
+    assert_eq!(events.len(), 1);
+    let error = events[0].as_ref().unwrap_err();
+    assert_eq!(error.kind, ErrorKind::UnauthorizedClient);
+    assert!(error.message.contains("refused the Claude subscription"));
+    assert!(error.message.contains("tmrw login --api-key"));
+    assert!(error.message.contains(CLIENT_BLOCKED));
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn http_errors_map_to_error_kinds() {
+    let cases = [
+        (
+            401,
+            "authentication_error",
+            "invalid bearer token",
+            ErrorKind::Auth,
+        ),
+        (403, "permission_error", "Forbidden", ErrorKind::Auth),
+        (
+            403,
+            "permission_error",
+            CLIENT_BLOCKED,
+            ErrorKind::UnauthorizedClient,
+        ),
+        (
+            401,
+            "authentication_error",
+            "unauthorized_client",
+            ErrorKind::UnauthorizedClient,
+        ),
+        (
+            403,
+            "permission_error",
+            "OAuth authentication is currently not supported.",
+            ErrorKind::UnauthorizedClient,
+        ),
+        (429, "rate_limit_error", "slow down", ErrorKind::RateLimited),
+        (529, "overloaded_error", "Overloaded", ErrorKind::Overloaded),
+        (
+            400,
+            "invalid_request_error",
+            "bad field",
+            ErrorKind::InvalidRequest,
+        ),
+        (
+            404,
+            "not_found_error",
+            "model: nope",
+            ErrorKind::InvalidRequest,
+        ),
+        (500, "api_error", "Internal server error", ErrorKind::Server),
+        (503, "api_error", "unavailable", ErrorKind::Server),
+    ];
+    for (status, kind, message, expected) in cases {
+        let (server, _dir, provider) =
+            with_fork_login(vec![Reply::api_error(status, kind, message)]).await;
+
+        let events = collect(&provider).await;
+
+        let error = events[0].as_ref().unwrap_err();
+        assert_eq!(error.kind, expected, "{status} {kind} {message}");
+        assert!(error.message.contains(message), "{}", error.message);
+        assert_eq!(events.len(), 1);
+        assert_eq!(server.requests().len(), 1, "no replay");
+    }
+}
+
+#[tokio::test]
+async fn non_json_error_body_is_still_classified() {
+    let (_server, _dir, provider) =
+        with_fork_login(vec![Reply::json(502, "<html>Bad gateway</html>")]).await;
+
+    let events = collect(&provider).await;
+
+    let error = events[0].as_ref().unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Server);
+    assert!(error.message.contains("Bad gateway"));
+}
+
+#[tokio::test]
+async fn error_event_in_stream_maps_to_overloaded() {
+    let (_server, _dir, provider) = with_fork_login(vec![Reply::sse(ERROR_SSE)]).await;
+
+    let events = collect(&provider).await;
+
+    assert_eq!(events.len(), 2);
+    assert_eq!(
+        events[0].as_ref().unwrap(),
+        &StreamEvent::TextDelta {
+            text: "Partial".into()
+        }
+    );
+    assert_eq!(events[1].as_ref().unwrap_err().kind, ErrorKind::Overloaded);
+}
+
+#[tokio::test]
+async fn truncated_stream_is_a_network_error() {
+    let (_server, _dir, provider) = with_fork_login(vec![Reply::sse(TRUNCATED_SSE)]).await;
+
+    let events = collect(&provider).await;
+
+    assert_eq!(
+        events.last().unwrap().as_ref().unwrap_err().kind,
+        ErrorKind::Network
+    );
+}
+
+#[tokio::test]
+async fn unreachable_server_is_a_network_error() {
+    let server = TestServer::start(vec![]).await;
+    let dir = TempDir::new();
+    let mut cfg = config(&server, &dir);
+    write_fork(&cfg, "fork-access", "fork-refresh", FAR, 0o600);
+    // Nothing listens on port 1.
+    cfg.base_url = "http://127.0.0.1:1".into();
+    let provider = AnthropicProvider::with_config(cfg);
+
+    let events = collect(&provider).await;
+
+    assert_eq!(events[0].as_ref().unwrap_err().kind, ErrorKind::Network);
+}
+
+#[tokio::test]
+async fn tools_are_sent_in_the_anthropic_shape() {
+    let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
+    let mut req = request();
+    req.tools = vec![tmrw_provider::ToolSpec {
+        name: "get_weather".into(),
+        description: "Weather".into(),
+        input_schema: json!({"type": "object"}),
+    }];
+    let _: Vec<_> = provider.stream(req).collect().await;
+
+    let body: Value = serde_json::from_str(&server.requests()[0].body).unwrap();
+    assert_eq!(body["tools"][0]["name"], "get_weather");
+    assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
+}

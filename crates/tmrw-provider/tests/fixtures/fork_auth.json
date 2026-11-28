@@ -1,0 +1,4 @@
+{
+  "anthropic": { "type": "oauth", "access": "fork-access", "refresh": "fork-refresh", "expires": 4102444800000, "accountId": "acct-fork" },
+  "openai": { "type": "oauth", "access": "fake-openai-access", "refresh": "fake-openai-refresh", "expires": 1, "accountId": "acct" }
+}
