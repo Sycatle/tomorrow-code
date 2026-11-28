@@ -544,3 +544,41 @@ remise à niveau passent avant l'écosystème `.claude` (#34 à #37).
 - **Séquence :** le banc de charge et le profil release d'abord, pour fixer la base de référence ;
   puis, en série et chacun mesuré contre elle : isolation des sessions, journal, runtime,
   historique, projection, provider, frontière du core, qualité.
+
+## Sécurité sans perte de productivité (2026-11-28)
+
+Principe : la sécurité retire des questions au lieu d'en ajouter. Le sandbox et les règles tranchent
+ce qu'ils savent trancher ; l'humain n'est dérangé que pour l'irréversible ou l'inconnu. Complète
+l'ADR 0010.
+
+- **Posture par défaut :** sandbox actif. Une commande qui tourne dedans (dossier de travail, réseau
+  filtré par domaine) passe sans question. On demande seulement pour sortir du sandbox, pour
+  l'irréversible (push, suppression hors du dépôt, déploiement) et pour un domaine inconnu.
+- **Juge en zone grise :** en autonome, ce que règles et sandbox ne tranchent pas (commande hors
+  règles, action après un contenu non fiable) passe par un juge au lieu de remonter à l'humain.
+  - Backend enfichable : un petit modèle rapide, ou Jev (TypeSafe, classifieur structuré déjà
+    utilisé par le fork, `packages/fork/src/jev.ts`), avec les modes `off`, `shadow` et `on`.
+  - Contrairement au fork, le juge de sécurité échoue fermé : un appel en échec ou hors délai
+    devient une question (ou une entrée d'inbox en autonome), jamais un accord.
+- **Secrets, niveau maximal :**
+  - lecture refusée sans accord explicite sur tout fichier qui ressemble à un secret, `.env` du
+    projet compris, ainsi que les magasins connus (`~/.ssh`, `.credentials.json`, `auth.json`,
+    trousseaux) ;
+  - l'accord se donne par fichier et par projet, une fois, pour ne pas redemander ;
+  - les motifs de secrets connus (clés API, JWT, tokens) sont masqués dans le journal, l'affichage et
+    ce qui part au modèle ;
+  - les variables d'environnement sensibles sont retirées des commandes.
+- **Injection de prompt :** tout contenu externe (WebFetch, WebSearch, MCP, issues, mails) est marqué
+  non fiable. Après un tel contenu, une action d'exfiltration (réseau vers un nouveau domaine,
+  écriture hors du projet, envoi) passe par le juge ou une question, le temps du tour. Le reste
+  continue normalement.
+- **Code tiers :** à la première ouverture d'un dépôt, un seul écran liste ce qu'il veut exécuter
+  (hooks, serveurs MCP, commandes de statut, plugins activés par le projet). On valide une fois.
+  L'empreinte est mémorisée et on ne redemande que si le contenu change. Les configs de
+  l'utilisateur sont de confiance d'office.
+- **Friction mesurée :** le banc compte les questions de permission, les refus et les échecs dus au
+  sandbox par tâche. Une régression de friction bloque comme une régression de performance. Une
+  commande propose les règles qui auraient évité les questions récentes.
+- **Audit :** chaque décision de sécurité est un événement du journal. Cela couvre la règle
+  appliquée, le sandbox, le juge et sa raison, l'accord humain, le secret masqué et le contenu non
+  fiable. Le cockpit a une vue « sécurité » et `tmrw audit` interroge ces événements.
