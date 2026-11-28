@@ -361,7 +361,7 @@ fn assert_stream_matches(actual: &[Value], recorded: &[Value]) {
 // --- text, json, stream-json ------------------------------------------------------------------
 
 #[tokio::test]
-async fn text_streams_the_answer_and_exits_zero() {
+async fn text_prints_the_answer_and_exits_zero() {
     let sandbox = Sandbox::new();
     let provider = Scripted::new(vec![text_reply("Hello there")]);
 
@@ -475,7 +475,7 @@ async fn stream_json_with_a_tool_matches_the_recorded_sequence_and_shapes() {
 }
 
 #[tokio::test]
-async fn text_prints_the_text_of_every_round_on_its_own_line() {
+async fn text_prints_only_the_final_answer_like_claude() {
     let sandbox = Sandbox::new();
     let mut first = vec![Ok(StreamEvent::TextDelta {
         text: "Looking.".into(),
@@ -485,7 +485,7 @@ async fn text_prints_the_text_of_every_round_on_its_own_line() {
 
     let outcome = sandbox.run(&["look"], &provider).await;
 
-    assert_eq!(outcome.out, "Looking.\nFound nothing\n");
+    assert_eq!(outcome.out, "Found nothing\n");
 }
 
 // --- permissions ------------------------------------------------------------------------------

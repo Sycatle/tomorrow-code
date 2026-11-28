@@ -189,7 +189,6 @@ async fn run_inner(
     }
     let mut journal_failed = false;
     let mut text = String::new();
-    let mut line_open = false;
     let mut tool_calls = HashMap::<String, (String, Value)>::new();
     let mut denials = Vec::new();
     // How the turn ended: the error kind and message, or `None` for success.
@@ -197,32 +196,15 @@ async fn run_inner(
     let mut finished = false;
     while let Some(event) = events.recv().await {
         match event {
-            Event::TextDelta { text: delta, .. } => {
-                if format == OutputFormat::Text {
-                    write!(out, "{delta}")?;
-                    out.flush()?;
-                    line_open = !delta.ends_with('\n');
-                }
-                text.push_str(&delta);
-            }
+            Event::TextDelta { text: delta, .. } => text.push_str(&delta),
             Event::ThinkingDelta { .. } => {}
-            Event::BackgroundResult { .. } => {
-                // What the model said before the result is not the answer.
-                if line_open {
-                    writeln!(out)?;
-                    line_open = false;
-                }
-                text.clear();
-            }
+            // What the model said before the result is not the answer.
+            Event::BackgroundResult { .. } => text.clear(),
             Event::ToolCall {
                 id, name, input, ..
             } => {
                 if format == OutputFormat::StreamJson {
                     print_assistant(out, &recorder, Some(&id), &session_id, &model)?;
-                }
-                if line_open {
-                    writeln!(out)?;
-                    line_open = false;
                 }
                 tool_calls.insert(id, (name, input));
                 // Text before a tool call is commentary, not the answer.
@@ -310,9 +292,10 @@ async fn run_inner(
         permission_denials: denials,
     };
     match format {
+        // Like `claude -p`: only the final answer, once the run is over.
         OutputFormat::Text => {
-            if line_open {
-                writeln!(out)?;
+            if let Some(result) = &outcome.result {
+                writeln!(out, "{result}")?;
             }
             if let Some(message) = outcome.errors.first() {
                 writeln!(err, "Error: {message}")?;
