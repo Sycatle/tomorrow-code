@@ -30,11 +30,14 @@ tempfile = "3.27.0"
 thiserror = "2.0.21"
 tmrw-config = { path = "crates/tmrw-config" }
 tmrw-core = { path = "crates/tmrw-core" }
+tmrw-policy = { path = "crates/tmrw-policy" }
 tmrw-provider = { path = "crates/tmrw-provider" }
 tmrw-store = { path = "crates/tmrw-store" }
 tmrw-tools = { path = "crates/tmrw-tools" }
 tokio = "1.54.1"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+tree-sitter = "0.27.2"
+tree-sitter-bash = "0.25.1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

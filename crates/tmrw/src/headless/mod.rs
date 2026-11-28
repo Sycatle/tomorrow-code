@@ -4,13 +4,14 @@
 //! provider and a temporary journal.
 //!
 //! Differences from `claude -p` in this tranche:
-//! - Permissions: `default`, `plan`, `dontAsk`, `manual` and `auto` allow Read, Grep and Glob and
-//!   refuse every other tool unless `--allowedTools` allows it; the refusal is an error
-//!   `tool_result` listed in `permission_denials`, and the run still exits 0. `acceptEdits` and
-//!   `bypassPermissions` allow every tool (Claude Code's `acceptEdits` still refuses Bash).
-//!   `--disallowedTools` wins over everything. Rule specifiers are evaluated for Bash only
-//!   (`Bash(git log:*)`, `Bash(npm run *)`), and an allow rule never matches a command that
-//!   chains or substitutes others; an unevaluable deny rule denies the whole tool.
+//! - Permissions: `tmrw-policy` evaluates the `permissions` of `~/.claude/settings.json`,
+//!   `.claude/settings.json` and `.claude/settings.local.json`, `--allowedTools`,
+//!   `--disallowedTools` and `--permission-mode` (deny, then ask, then allow). A call that would
+//!   ask is refused, as nobody can answer: the refusal is an error `tool_result` listed in
+//!   `permission_denials`, and the run still exits 0. Reads inside the working directory need no
+//!   rule; `acceptEdits` also allows file edits there but never Bash; `bypassPermissions` allows
+//!   everything no deny or ask rule names. `claude -p` approves some filesystem commands
+//!   (`touch`, `mkdir`, ...) in `acceptEdits` and a read-only command set in every mode: not here.
 //! - The prompt is read from stdin only when no prompt argument is given.
 //! - `--input-format stream-json` is refused; only `text` is supported.
 //! - `total_cost_usd` and `costUSD` are 0 (no price list); `apiKeySource` is `none`;
@@ -95,7 +96,7 @@ async fn run_inner(
     } else {
         cli.permission_mode
     };
-    let permissions = Permissions::new(mode, &cli.allowed_tools, &cli.disallowed_tools);
+    let permissions = Permissions::new(mode, &cli.allowed_tools, &cli.disallowed_tools, &env.cwd);
     let mut tools = ToolRegistry::new();
     tools.register(Guarded::new(Read, &permissions));
     tools.register(Guarded::new(Grep::new(env.cwd.clone()), &permissions));

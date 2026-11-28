@@ -18,6 +18,7 @@ getrandom.workspace = true
 serde_json.workspace = true
 tmrw-config.workspace = true
 tmrw-core.workspace = true
+tmrw-policy.workspace = true
 tmrw-provider.workspace = true
 tmrw-store.workspace = true
 tmrw-tools.workspace = true

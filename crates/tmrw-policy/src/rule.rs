@@ -1,0 +1,318 @@
+//! One permission rule: `Tool` or `Tool(specifier)`.
+
+use std::path::PathBuf;
+
+use serde_json::Value;
+
+use crate::bash;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Behavior {
+    Allow,
+    Ask,
+    Deny,
+}
+
+/// Where a rule comes from, in decreasing order of priority.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// `--allowedTools` and `--disallowedTools`.
+    Cli,
+    /// `.claude/settings.local.json`.
+    Local,
+    /// `.claude/settings.json`.
+    Project,
+    /// `~/.claude/settings.json`.
+    User,
+}
+
+impl Source {
+    pub const ALL: [Source; 4] = [Source::Cli, Source::Local, Source::Project, Source::User];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cli => "the command line",
+            Self::Local => "the local settings",
+            Self::Project => "the project settings",
+            Self::User => "the user settings",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Rule {
+    pub behavior: Behavior,
+    pub source: Source,
+    /// What a leading `/` in a path specifier is relative to.
+    pub anchor: PathBuf,
+    pub tool: String,
+    pub specifier: Option<String>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Match {
+    Yes,
+    No,
+    /// The rule names the tool but cannot be evaluated: a deny or ask rule then covers the whole
+    /// tool, and an allow rule covers nothing.
+    Unevaluable,
+}
+
+/// Input fields that hold what a tool acts on: a `Tool(field:value)` rule cannot target them.
+const CONTENT_FIELDS: [&str; 5] = ["command", "file_path", "path", "notebook_path", "url"];
+
+/// Bash parameters a `Bash(param:value)` rule may match; any other `word:` is part of a command.
+const BASH_PARAMETERS: [&str; 4] = [
+    "run_in_background",
+    "dangerouslyDisableSandbox",
+    "description",
+    "timeout",
+];
+
+impl Rule {
+    pub fn parse(behavior: Behavior, source: Source, anchor: PathBuf, text: &str) -> Option<Self> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        let (tool, specifier) = match text.split_once('(') {
+            Some((tool, rest)) => (
+                tool.trim(),
+                Some(rest.strip_suffix(')').unwrap_or(rest).to_string()),
+            ),
+            None => (text, None),
+        };
+        Some(Self {
+            behavior,
+            source,
+            anchor,
+            tool: tool.to_string(),
+            specifier,
+            text: text.to_string(),
+        })
+    }
+
+    /// The rule is about this tool, not looking at what the call does.
+    pub fn names(&self, tool: &str) -> bool {
+        let rule = self.tool.as_str();
+        if rule == tool {
+            return true;
+        }
+        if tool.starts_with("mcp__") {
+            return self.names_mcp(tool);
+        }
+        match rule {
+            "Read" => matches!(tool, "Grep" | "Glob"),
+            "Edit" => matches!(tool, "Write" | "NotebookEdit" | "MultiEdit"),
+            _ => {
+                rule.contains('*') && self.behavior != Behavior::Allow && bash::wildcard(rule, tool)
+            }
+        }
+    }
+
+    fn names_mcp(&self, tool: &str) -> bool {
+        let rule = self.tool.as_str();
+        if rule.contains('*') {
+            // An allow glob must name a server: `mcp__srv__*`, never `*` or `mcp__*`.
+            let anchored = rule
+                .strip_prefix("mcp__")
+                .and_then(|rest| rest.split_once("__"))
+                .is_some_and(|(server, _)| !server.is_empty() && !server.contains('*'));
+            return (self.behavior != Behavior::Allow || anchored) && bash::wildcard(rule, tool);
+        }
+        if !rule.starts_with("mcp__") {
+            return false;
+        }
+        if self.behavior == Behavior::Allow {
+            // `mcp__srv` is the server `srv`: a server whose name holds `__` needs `mcp__srv__*`.
+            let server = tool["mcp__".len()..].split("__").next();
+            return server.is_some_and(|server| rule == format!("mcp__{server}"));
+        }
+        tool.starts_with(&format!("{rule}__"))
+    }
+
+    /// The specifier, when it is `param:value` and so targets a top-level input field.
+    pub fn parameter(&self) -> Option<(&str, &str)> {
+        let (name, value) = self.specifier.as_deref()?.split_once(':')?;
+        let name = name.trim();
+        let is_name =
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let parameter = match self.tool.as_str() {
+            "Bash" => is_name && (BASH_PARAMETERS.contains(&name) || name == "command"),
+            "WebFetch" => is_name && name != "domain",
+            "Read" | "Edit" | "Write" | "Glob" | "Grep" | "NotebookEdit" | "MultiEdit" => false,
+            _ => is_name,
+        };
+        parameter.then_some((name, value.trim()))
+    }
+
+    /// `Tool(param:value)` against the input of a call.
+    pub fn parameter_match(&self, name: &str, value: &str, input: &Value) -> Match {
+        if CONTENT_FIELDS.contains(&name) {
+            return Match::Unevaluable;
+        }
+        // Only deny and ask rules match on a parameter; an allow rule keeps the tool's own syntax.
+        if self.behavior == Behavior::Allow {
+            return Match::No;
+        }
+        let actual = match input.get(name) {
+            Some(Value::String(text)) => text.clone(),
+            Some(Value::Bool(flag)) => flag.to_string(),
+            Some(Value::Number(number)) => number.to_string(),
+            _ => return Match::No,
+        };
+        if bash::wildcard(value, &actual) {
+            return Match::Yes;
+        }
+        Match::No
+    }
+}
+
+/// Splits `--allowedTools` values on commas and whitespace outside parentheses, so that
+/// `Bash(git log:*), Read` gives two rules and `Bash(git log:*)` stays whole.
+pub fn split_entries(value: &str) -> Vec<String> {
+    let mut entries = vec![String::new()];
+    let mut depth = 0usize;
+    for ch in value.chars() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' | ' ' | '\t' | '\n' if depth == 0 => {
+                entries.push(String::new());
+                continue;
+            }
+            _ => {}
+        }
+        entries.last_mut().expect("never empty").push(ch);
+    }
+    entries.retain(|entry| !entry.is_empty());
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn rule(behavior: Behavior, text: &str) -> Rule {
+        Rule::parse(behavior, Source::Cli, PathBuf::from("/"), text).unwrap()
+    }
+
+    #[test]
+    fn rules_are_a_tool_and_an_optional_specifier() {
+        let bare = rule(Behavior::Allow, " Read ");
+        assert_eq!(
+            (bare.tool.as_str(), bare.specifier.as_deref()),
+            ("Read", None)
+        );
+        let specific = rule(Behavior::Allow, "Bash(git log:*)");
+        assert_eq!(specific.specifier.as_deref(), Some("git log:*"));
+        let nested = rule(Behavior::Allow, "Bash(echo (a))");
+        assert_eq!(nested.specifier.as_deref(), Some("echo (a)"));
+        let open = rule(Behavior::Allow, "Bash(git");
+        assert_eq!(open.specifier.as_deref(), Some("git"));
+        assert!(Rule::parse(Behavior::Allow, Source::Cli, "/".into(), "  ").is_none());
+    }
+
+    #[test]
+    fn entries_split_outside_parentheses() {
+        assert_eq!(
+            split_entries("Bash(git log:*), Read Grep"),
+            ["Bash(git log:*)", "Read", "Grep"]
+        );
+        assert_eq!(split_entries("Bash(git *) Edit"), ["Bash(git *)", "Edit"]);
+        assert!(split_entries(" , ").is_empty());
+    }
+
+    #[test]
+    fn tool_names_match_exactly_and_by_class() {
+        assert!(rule(Behavior::Allow, "Bash").names("Bash"));
+        assert!(!rule(Behavior::Allow, "Bash").names("Read"));
+        assert!(rule(Behavior::Deny, "Read").names("Grep"));
+        assert!(rule(Behavior::Allow, "Edit").names("Write"));
+        assert!(!rule(Behavior::Allow, "Write").names("Edit"));
+        assert!(!rule(Behavior::Allow, "Read").names("Edit"));
+    }
+
+    #[test]
+    fn mcp_rules_cover_a_tool_a_server_or_a_glob() {
+        let tool = "mcp__github__get_issue";
+        assert!(rule(Behavior::Allow, tool).names(tool));
+        assert!(rule(Behavior::Allow, "mcp__github").names(tool));
+        assert!(rule(Behavior::Allow, "mcp__github__*").names(tool));
+        assert!(rule(Behavior::Allow, "mcp__github__get_*").names(tool));
+        assert!(!rule(Behavior::Allow, "mcp__github__list_*").names(tool));
+        assert!(!rule(Behavior::Allow, "mcp__git").names(tool));
+        assert!(
+            !rule(Behavior::Allow, "mcp__*").names(tool),
+            "unanchored allow glob"
+        );
+        assert!(!rule(Behavior::Allow, "*").names(tool));
+        assert!(!rule(Behavior::Allow, "mcp__*__get_issue").names(tool));
+        assert!(rule(Behavior::Deny, "mcp__*").names(tool));
+        assert!(rule(Behavior::Deny, "*").names(tool));
+        assert!(rule(Behavior::Ask, "*").names("Bash"));
+        assert!(!rule(Behavior::Allow, "*").names("Bash"));
+        assert!(rule(Behavior::Deny, "B*").names("Bash"));
+        assert!(rule(Behavior::Deny, "mcp__github").names(tool));
+    }
+
+    #[test]
+    fn a_server_name_with_double_underscore_needs_the_wildcard_form_in_allow() {
+        let tool = "mcp__reports__v2__list";
+        assert!(!rule(Behavior::Allow, "mcp__reports__v2").names(tool));
+        assert!(rule(Behavior::Allow, "mcp__reports__v2__*").names(tool));
+        assert!(rule(Behavior::Deny, "mcp__reports__v2").names(tool));
+        assert!(rule(Behavior::Deny, "mcp__reports").names(tool));
+    }
+
+    #[test]
+    fn parameter_specifiers_target_top_level_fields() {
+        let agent = rule(Behavior::Deny, "Agent(model:opus)");
+        assert_eq!(agent.parameter(), Some(("model", "opus")));
+        let input = json!({ "model": "opus", "isolation": "worktree", "n": 3, "flag": true });
+        assert_eq!(agent.parameter_match("model", "opus", &input), Match::Yes);
+        assert_eq!(agent.parameter_match("model", "sonnet", &input), Match::No);
+        assert_eq!(agent.parameter_match("missing", "*", &input), Match::No);
+        assert_eq!(agent.parameter_match("isolation", "*", &input), Match::Yes);
+        assert_eq!(agent.parameter_match("n", "3", &input), Match::Yes);
+        assert_eq!(agent.parameter_match("flag", "true", &input), Match::Yes);
+        assert_eq!(
+            agent.parameter_match("command", "x", &input),
+            Match::Unevaluable
+        );
+        let allow = rule(Behavior::Allow, "Agent(model:opus)");
+        assert_eq!(allow.parameter_match("model", "opus", &input), Match::No);
+    }
+
+    #[test]
+    fn only_known_bash_parameters_are_parameters() {
+        assert_eq!(
+            rule(Behavior::Deny, "Bash(run_in_background:true)").parameter(),
+            Some(("run_in_background", "true"))
+        );
+        assert!(rule(Behavior::Deny, "Bash(git:*)").parameter().is_none());
+        assert!(
+            rule(Behavior::Deny, "Bash(git push:*)")
+                .parameter()
+                .is_none()
+        );
+        assert_eq!(
+            rule(Behavior::Deny, "Bash(command:rm *)").parameter(),
+            Some(("command", "rm *"))
+        );
+        assert!(rule(Behavior::Deny, "Read(a:b)").parameter().is_none());
+        assert!(
+            rule(Behavior::Deny, "WebFetch(domain:a.com)")
+                .parameter()
+                .is_none()
+        );
+        assert!(
+            rule(Behavior::Deny, "WebFetch(url:a.com)")
+                .parameter()
+                .is_some()
+        );
+    }
+}

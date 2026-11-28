@@ -534,8 +534,8 @@ async fn disallowed_tools_win_over_bypass_permissions() {
 }
 
 #[tokio::test]
-async fn bypass_and_accept_edits_allow_without_a_rule() {
-    for mode in ["bypassPermissions", "acceptEdits"] {
+async fn bypass_allows_without_a_rule_and_accept_edits_still_refuses_bash() {
+    for (mode, created) in [("bypassPermissions", true), ("acceptEdits", false)] {
         let sandbox = Sandbox::new();
         let marker = sandbox.work().join("created.txt");
         let provider = Scripted::new(touch_script(&marker));
@@ -545,8 +545,80 @@ async fn bypass_and_accept_edits_allow_without_a_rule() {
             .await;
 
         assert_eq!(outcome.code, 0, "{mode}");
-        assert!(marker.exists(), "{mode}");
+        assert_eq!(marker.exists(), created, "{mode}");
     }
+}
+
+fn write_project_settings(sandbox: &Sandbox, file: &str, content: &str) {
+    std::fs::create_dir_all(sandbox.work().join(".claude")).unwrap();
+    std::fs::write(sandbox.work().join(".claude").join(file), content).unwrap();
+}
+
+#[tokio::test]
+async fn project_settings_allow_and_deny_rules_apply() {
+    let sandbox = Sandbox::new();
+    write_project_settings(
+        &sandbox,
+        "settings.json",
+        r#"{"permissions":{"allow":["Bash(touch:*)"]}}"#,
+    );
+    let marker = sandbox.work().join("created.txt");
+    let provider = Scripted::new(touch_script(&marker));
+
+    sandbox.run(&["touch it"], &provider).await;
+    assert!(marker.exists());
+
+    // A local deny wins over the project allow and over `bypassPermissions`.
+    let sandbox = Sandbox::new();
+    write_project_settings(
+        &sandbox,
+        "settings.json",
+        r#"{"permissions":{"allow":["Bash(touch:*)"]}}"#,
+    );
+    write_project_settings(
+        &sandbox,
+        "settings.local.json",
+        r#"{"permissions":{"deny":["Bash(touch:*)"]}}"#,
+    );
+    let marker = sandbox.work().join("created.txt");
+    let provider = Scripted::new(touch_script(&marker));
+
+    let outcome = sandbox
+        .run(
+            &["touch it", "--permission-mode", "bypassPermissions"],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0);
+    assert!(!marker.exists());
+}
+
+#[tokio::test]
+async fn a_compound_command_is_refused_when_one_part_is_not_allowed() {
+    let sandbox = Sandbox::new();
+    let marker = sandbox.work().join("created.txt");
+    let provider = Scripted::new(vec![
+        tool_reply(
+            "toolu_1",
+            "Bash",
+            json!({ "command": format!("touch {} && touch {}.2", marker.display(), marker.display()) }),
+        ),
+        text_reply("done"),
+    ]);
+
+    sandbox
+        .run(
+            &[
+                "touch it",
+                "--allowedTools",
+                &format!("Bash(touch {})", marker.display()),
+            ],
+            &provider,
+        )
+        .await;
+
+    assert!(!marker.exists(), "no part of a refused command runs");
 }
 
 // --- max turns --------------------------------------------------------------------------------

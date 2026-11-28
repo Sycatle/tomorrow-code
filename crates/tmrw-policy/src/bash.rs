@@ -1,0 +1,518 @@
+//! Splits a Bash command into the commands it runs (tree-sitter-bash), so that a rule is checked
+//! against each of them and not against the whole text.
+
+use tree_sitter::{Node, Parser};
+
+/// Longer commands exceed what Claude Code analyzes: they always need approval.
+const MAX_LEN: usize = 10_000;
+
+/// Variables an allow rule may see past: a prefix such as `NODE_ENV=test npm test`.
+const SAFE_VARIABLES: [&str; 17] = [
+    "CGO_ENABLED",
+    "CI",
+    "COLORTERM",
+    "FORCE_COLOR",
+    "GOARCH",
+    "GOOS",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "NODE_ENV",
+    "NO_COLOR",
+    "PYTHONDONTWRITEBYTECODE",
+    "PYTHONUNBUFFERED",
+    "RUST_BACKTRACE",
+    "RUST_LOG",
+    "TERM",
+    "TZ",
+];
+
+#[derive(Debug, Default)]
+pub struct Parsed {
+    pub commands: Vec<Command>,
+    pub redirects: Vec<Redirect>,
+    /// A `cd` runs somewhere in the command, so a relative path no longer means what it says.
+    pub changes_dir: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Command {
+    /// Texts a deny or ask rule is matched against: the command as written, then with each
+    /// leading assignment and wrapper removed.
+    pub deny_forms: Vec<String>,
+    /// Same, but stopping at an assignment of a variable that is not known to be safe.
+    pub allow_forms: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Redirect {
+    pub target: String,
+    pub write: bool,
+}
+
+/// `None` when the command cannot be fully parsed: the caller must not trust any allow rule.
+pub fn parse(source: &str) -> Option<Parsed> {
+    if source.trim().is_empty() || source.len() > MAX_LEN {
+        return None;
+    }
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_bash::LANGUAGE.into())
+        .ok()?;
+    let tree = parser.parse(source, None)?;
+    if tree.root_node().has_error() {
+        return None;
+    }
+    let mut parsed = Parsed::default();
+    collect(tree.root_node(), source, &mut parsed);
+    if parsed.commands.is_empty() && parsed.redirects.is_empty() {
+        // Only assignments or comments: nothing runs, but no rule names it either.
+        parsed.commands.push(command(source.trim()));
+    }
+    Some(parsed)
+}
+
+/// What can be matched when the parser gives up: pieces split on every shell operator. Only deny
+/// and ask rules use it.
+pub fn fallback(source: &str) -> Vec<Command> {
+    source
+        .replace("$(", "\n")
+        .replace(['\n', ';', '|', '&', '(', ')', '`', '{', '}'], "\n")
+        .lines()
+        .map(str::trim)
+        .filter(|piece| !piece.is_empty())
+        .map(command)
+        .collect()
+}
+
+fn collect(node: Node, source: &str, parsed: &mut Parsed) {
+    match node.kind() {
+        "command" | "declaration_command" | "unset_command" => {
+            let text = without_redirects(node, source);
+            parsed.changes_dir |= tokens(&text)
+                .first()
+                .is_some_and(|(start, end)| &text[*start..*end] == "cd");
+            parsed.commands.push(command(&text));
+        }
+        "file_redirect" => {
+            if let Some(redirect) = redirect(node, source) {
+                parsed.redirects.push(redirect);
+            }
+        }
+        _ => {}
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect(child, source, parsed);
+    }
+}
+
+fn without_redirects(node: Node, source: &str) -> String {
+    let mut text = String::new();
+    let mut at = node.start_byte();
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if matches!(
+            child.kind(),
+            "file_redirect" | "heredoc_redirect" | "herestring_redirect"
+        ) {
+            text.push_str(&source[at..child.start_byte()]);
+            at = child.end_byte();
+        }
+    }
+    text.push_str(&source[at..node.end_byte()]);
+    text.trim().to_string()
+}
+
+fn redirect(node: Node, source: &str) -> Option<Redirect> {
+    let destination = node.child_by_field_name("destination")?;
+    let target = source[destination.byte_range()].trim();
+    let operator = source[node.start_byte()..destination.start_byte()].trim();
+    let operator = operator.trim_start_matches(|c: char| c.is_ascii_digit());
+    // `2>&1` and `<&3` duplicate a descriptor, `/dev/null` has no file behind it.
+    let duplicates = operator.ends_with('&') && (target == "-" || target.parse::<u32>().is_ok());
+    if duplicates || target == "/dev/null" {
+        return None;
+    }
+    Some(Redirect {
+        target: unquote(target),
+        write: operator.contains('>'),
+    })
+}
+
+fn unquote(text: &str) -> String {
+    let quoted = |quote: char| text.len() > 1 && text.starts_with(quote) && text.ends_with(quote);
+    if quoted('"') || quoted('\'') {
+        return text[1..text.len() - 1].to_string();
+    }
+    text.to_string()
+}
+
+fn command(text: &str) -> Command {
+    Command {
+        deny_forms: forms(text, false),
+        allow_forms: forms(text, true),
+    }
+}
+
+fn forms(text: &str, strict: bool) -> Vec<String> {
+    let mut forms = vec![text.to_string()];
+    let mut rest = text;
+    while let Some(next) = strip_once(rest, strict) {
+        forms.push(next.to_string());
+        rest = next;
+    }
+    forms
+}
+
+/// Removes the first assignment or wrapper of `text`; `None` when there is none or nothing would
+/// be left.
+fn strip_once(text: &str, strict: bool) -> Option<&str> {
+    let tokens = tokens(text);
+    let words = tokens
+        .iter()
+        .map(|(start, end)| &text[*start..*end])
+        .collect::<Vec<_>>();
+    let first = *words.first()?;
+    let count = match assignment(first) {
+        Some((name, value)) if strict && !is_safe(name, value) => return None,
+        Some(_) => 1,
+        None => wrapper_len(&words)?,
+    };
+    let rest = tokens.get(count).map(|(start, _)| &text[*start..])?;
+    Some(rest)
+}
+
+/// `NAME=value` as a leading word.
+fn assignment(word: &str) -> Option<(&str, &str)> {
+    let (name, value) = word.split_once('=')?;
+    let valid = !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    valid.then_some((name, value))
+}
+
+fn is_safe(name: &str, value: &str) -> bool {
+    SAFE_VARIABLES.contains(&name) && !value.contains(['$', '`', '(', ')', ';', '&', '|', '<', '>'])
+}
+
+/// Number of words a wrapper takes before the command it runs: `timeout`, `time`, `nice`,
+/// `nohup`, `stdbuf`, `command`, `builtin`, `noglob` and a flagless `xargs`.
+fn wrapper_len(words: &[&str]) -> Option<usize> {
+    let flag = |at: usize| words.get(at).is_some_and(|word| word.starts_with('-'));
+    let len = match words[0] {
+        "timeout" => {
+            let mut at = 1;
+            while flag(at) {
+                at += if matches!(words[at], "-s" | "-k" | "--signal" | "--kill-after") {
+                    2
+                } else {
+                    1
+                };
+            }
+            at + 1
+        }
+        "time" | "nohup" | "builtin" | "noglob" => {
+            let mut at = 1;
+            while words[0] == "time" && flag(at) {
+                at += 1;
+            }
+            at
+        }
+        "nice" => match words.get(1) {
+            Some(&"-n") => 3,
+            Some(word) if word.starts_with('-') => 2,
+            _ => 1,
+        },
+        "stdbuf" => {
+            let mut at = 1;
+            while flag(at) {
+                at += if matches!(words[at], "-i" | "-o" | "-e") {
+                    2
+                } else {
+                    1
+                };
+            }
+            at
+        }
+        // `command -v` looks a command up instead of running it.
+        "command" => match words.get(1) {
+            Some(&"-v" | &"-V") => return None,
+            Some(&"-p") => 2,
+            _ => 1,
+        },
+        "xargs" if !flag(1) => 1,
+        _ => return None,
+    };
+    (len < words.len()).then_some(len)
+}
+
+/// Byte ranges of the words of a command, quotes and escapes kept in the word.
+fn tokens(text: &str) -> Vec<(usize, usize)> {
+    let mut tokens = Vec::new();
+    let mut start = None;
+    let mut quote = None;
+    let mut escaped = false;
+    for (at, ch) in text.char_indices() {
+        if start.is_none() && !ch.is_whitespace() {
+            start = Some(at);
+        }
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match (quote, ch) {
+            (_, '\\') if quote != Some('\'') => escaped = true,
+            (None, '\'' | '"') => quote = Some(ch),
+            (Some(open), _) if open == ch => quote = None,
+            (None, _) if ch.is_whitespace() => {
+                if let Some(from) = start.take() {
+                    tokens.push((from, at));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(from) = start {
+        tokens.push((from, text.len()));
+    }
+    tokens
+}
+
+/// Bash rule semantics: `*` matches any text; a trailing ` *` (or `:*`) also matches the bare
+/// command; without `*` the rule matches one exact command.
+pub fn matches(pattern: &str, command: &str) -> bool {
+    let command = command.trim();
+    let pattern = pattern.trim();
+    let pattern = pattern
+        .strip_suffix(":*")
+        .map_or_else(|| pattern.to_string(), |prefix| format!("{prefix} *"));
+    if let Some(prefix) = pattern.strip_suffix(" *")
+        && !has_wildcard(prefix)
+    {
+        return command == unescape(prefix)
+            || command
+                .strip_prefix(&unescape(prefix))
+                .is_some_and(|rest| rest.starts_with(' '));
+    }
+    wildcard(&pattern, command)
+}
+
+fn has_wildcard(pattern: &str) -> bool {
+    split_wildcards(pattern).len() > 1
+}
+
+fn unescape(pattern: &str) -> String {
+    split_wildcards(pattern).concat()
+}
+
+/// Literal parts around the unescaped `*`; `\*` is a literal star and `\\` a backslash.
+fn split_wildcards(pattern: &str) -> Vec<String> {
+    let mut parts = vec![String::new()];
+    let mut chars = pattern.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '*' => parts.push(String::new()),
+            '\\' => match chars.next() {
+                Some(next @ ('*' | '\\')) => parts.last_mut().expect("never empty").push(next),
+                Some(next) => {
+                    let part = parts.last_mut().expect("never empty");
+                    part.push('\\');
+                    part.push(next);
+                }
+                None => parts.last_mut().expect("never empty").push('\\'),
+            },
+            _ => parts.last_mut().expect("never empty").push(ch),
+        }
+    }
+    parts
+}
+
+/// `*` matches any text, anything else must match as written.
+pub fn wildcard(pattern: &str, text: &str) -> bool {
+    let parts = split_wildcards(pattern);
+    let last = parts.len() - 1;
+    let Some(mut rest) = text.strip_prefix(parts[0].as_str()) else {
+        return false;
+    };
+    if last == 0 {
+        return rest.is_empty();
+    }
+    for part in &parts[1..last] {
+        match rest.find(part.as_str()) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
+        }
+    }
+    rest.ends_with(parts[last].as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(source: &str) -> Vec<String> {
+        parse(source)
+            .expect("parses")
+            .commands
+            .into_iter()
+            .map(|command| command.deny_forms[0].clone())
+            .collect()
+    }
+
+    #[test]
+    fn operators_split_into_commands() {
+        assert_eq!(
+            texts("ls && pwd || echo hi; date"),
+            ["ls", "pwd", "echo hi", "date"]
+        );
+        assert_eq!(texts("git status | wc -l"), ["git status", "wc -l"]);
+        assert_eq!(texts("sleep 1 & ls"), ["sleep 1", "ls"]);
+        assert_eq!(texts("ls\npwd"), ["ls", "pwd"]);
+    }
+
+    #[test]
+    fn substitutions_and_subshells_are_commands_too() {
+        assert_eq!(texts("echo $(rm x)"), ["echo $(rm x)", "rm x"]);
+        assert_eq!(texts("echo `rm x`"), ["echo `rm x`", "rm x"]);
+        assert_eq!(
+            texts("echo \"a $(rm x) b\""),
+            ["echo \"a $(rm x) b\"", "rm x"]
+        );
+        assert_eq!(texts("(cd a && rm x)"), ["cd a", "rm x"]);
+        assert_eq!(texts("cat <(rm x)"), ["cat <(rm x)", "rm x"]);
+        assert_eq!(texts("for f in a b; do rm $f; done"), ["rm $f"]);
+        assert_eq!(texts("if true; then rm x; fi"), ["true", "rm x"]);
+    }
+
+    #[test]
+    fn quoted_operators_do_not_split() {
+        assert_eq!(texts("echo 'a && b; c'"), ["echo 'a && b; c'"]);
+        assert_eq!(texts("grep \"a|b\" file"), ["grep \"a|b\" file"]);
+    }
+
+    #[test]
+    fn redirects_leave_the_command_text_and_become_targets() {
+        let parsed = parse("echo hi > out.txt 2>&1 < in.txt >> /dev/null").unwrap();
+        assert_eq!(parsed.commands[0].deny_forms[0], "echo hi");
+        assert_eq!(
+            parsed.redirects,
+            [
+                Redirect {
+                    target: "out.txt".into(),
+                    write: true
+                },
+                Redirect {
+                    target: "in.txt".into(),
+                    write: false
+                },
+            ]
+        );
+        let quoted = parse("ls > \"a b\"").unwrap();
+        assert_eq!(quoted.redirects[0].target, "a b");
+    }
+
+    #[test]
+    fn heredocs_are_not_redirect_targets_but_their_substitutions_run() {
+        let parsed = parse("cat <<EOF\nhello $(rm x)\nEOF").unwrap();
+        assert!(parsed.redirects.is_empty());
+        let names = parsed
+            .commands
+            .iter()
+            .map(|c| c.deny_forms[0].as_str())
+            .collect::<Vec<_>>();
+        assert!(names.contains(&"rm x"), "{names:?}");
+    }
+
+    #[test]
+    fn unparseable_commands_are_reported() {
+        assert!(parse("npm test &&").is_none());
+        assert!(parse("echo $(").is_none());
+        assert!(parse("if true; then").is_none());
+        assert!(parse("").is_none());
+        assert!(parse(&format!("echo {}", "a".repeat(MAX_LEN))).is_none());
+    }
+
+    #[test]
+    fn the_fallback_splits_on_every_operator() {
+        let texts = fallback("npm test && rm -rf x $(curl a")
+            .into_iter()
+            .map(|command| command.deny_forms[0].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(texts, ["npm test", "rm -rf x", "curl a"]);
+    }
+
+    #[test]
+    fn a_cd_is_noticed() {
+        assert!(parse("cd a && ls").unwrap().changes_dir);
+        assert!(!parse("ls a").unwrap().changes_dir);
+        assert!(!parse("echo cd").unwrap().changes_dir);
+    }
+
+    #[test]
+    fn wrappers_and_safe_assignments_are_stripped() {
+        let forms = |text: &str, strict: bool| forms(text, strict);
+        assert_eq!(
+            forms("timeout 30 npm test", true),
+            ["timeout 30 npm test", "npm test"]
+        );
+        assert_eq!(forms("timeout -s KILL 30 npm test", true)[1], "npm test");
+        assert_eq!(forms("nice -n 5 npm test", true)[1], "npm test");
+        assert_eq!(forms("nice npm test", true)[1], "npm test");
+        assert_eq!(
+            forms("nohup time npm test", true),
+            ["nohup time npm test", "time npm test", "npm test"]
+        );
+        assert_eq!(forms("stdbuf -oL grep a", true)[1], "grep a");
+        assert_eq!(forms("command grep a", true)[1], "grep a");
+        assert_eq!(forms("builtin cd a", true)[1], "cd a");
+        assert_eq!(forms("xargs grep a", true)[1], "grep a");
+        assert_eq!(forms("NODE_ENV=test npm test", true)[1], "npm test");
+    }
+
+    #[test]
+    fn what_is_not_a_wrapper_stays_whole() {
+        assert_eq!(forms("command -v git", false).len(), 1);
+        assert_eq!(forms("xargs -n1 grep a", false).len(), 1);
+        assert_eq!(forms("npx rm x", false).len(), 1);
+        assert_eq!(forms("timeout 30", false).len(), 1);
+        assert_eq!(forms("/usr/bin/timeout 30 npm test", false).len(), 1);
+    }
+
+    #[test]
+    fn an_unsafe_assignment_hides_the_command_from_allow_rules_only() {
+        assert_eq!(forms("FOO=bar rm x", true), ["FOO=bar rm x"]);
+        assert_eq!(forms("FOO=bar rm x", false), ["FOO=bar rm x", "rm x"]);
+        assert_eq!(forms("NODE_ENV=$(rm x) npm test", true).len(), 1);
+        assert_eq!(
+            forms("FOO=bar NODE_ENV=test timeout 5 rm x", false).last(),
+            Some(&"rm x".to_string())
+        );
+    }
+
+    #[test]
+    fn rules_match_like_claude_code() {
+        assert!(matches("npm run build", "npm run build"));
+        assert!(!matches("npm run build", "npm run build --watch"));
+        assert!(matches("npm run *", "npm run build"));
+        assert!(matches("npm run *", "npm run test --watch"));
+        assert!(matches("npm run *", "npm run"));
+        assert!(!matches("npm run *", "npm install"));
+        assert!(matches("ls *", "ls"));
+        assert!(!matches("ls *", "lsof"));
+        assert!(matches("ls*", "lsof"));
+        assert!(matches("ls:*", "ls -la"));
+        assert!(!matches("ls:*", "lsof"));
+        assert!(matches("git log * main", "git log --oneline main"));
+        assert!(!matches("git log * main", "git log main"));
+        assert!(matches("git * main", "git push origin main"));
+        assert!(matches("* --version", "node --version"));
+        assert!(!matches("* --version", "node -v"));
+        assert!(matches("* --help *", "npm --help x"));
+        assert!(!matches("* --help *", "npm --help"));
+        assert!(matches("*", "anything at all"));
+        assert!(!matches("git:* push", "git push"));
+        assert!(matches("echo a\\*b", "echo a*b"));
+        assert!(!matches("echo a\\*b", "echo axb"));
+    }
+}
