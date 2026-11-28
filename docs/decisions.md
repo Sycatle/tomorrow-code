@@ -191,6 +191,43 @@ Chaque écran du TUI et du web est jugé sur ces quatre principes, dans cet ordr
 - **Stack web :** pages servies par le binaire `tmrw` (HTML, un peu de JS, mises à jour par SSE),
   embarquées dans le binaire. Pas de build JS séparé.
 
+### Fonctions de contrôle (2026-11-28)
+
+Ce qui suit vit dans le core (commandes et événements), pas dans le TUI, pour que le web, le daemon
+et l'ACP en profitent aussi.
+
+- **File de prompts :**
+  - un prompt tapé pendant que l'agent travaille est un steer par défaut, injecté au prochain point
+    sûr (entre deux appels d'outils, comme Claude Code) ;
+  - il reste dans une file visible au-dessus de la saisie jusqu'à son injection : ↑ pour le reprendre
+    et le modifier, le supprimer ou le réordonner ;
+  - une touche le fait passer en file stricte, envoyé seulement à la fin du tour.
+- **Retour en arrière :**
+  - **rewind par tour :** double Échap liste les tours, puis restaure le code, la conversation ou les
+    deux (dépôt git fantôme et journal) ;
+  - **éditer un message passé :** crée une branche à ce point, l'ancienne reste consultable et on
+    peut y revenir (le `parent_id` du journal v2 le permet déjà) ;
+  - **régénérer autrement :** relancer un tour avec un autre modèle ou effort, comparer, garder le
+    meilleur ;
+  - **pause au point sûr :** suspendre sans tuer, regarder, puis reprendre ou réorienter.
+- **Avant le travail :**
+  - **plan éditable :** pour une tâche non triviale, plan et todos s'affichent avant l'exécution ;
+    on modifie, retire une étape ou valide ;
+  - **revue des diffs par hunk :** mode optionnel où les éditions restent en attente, acceptées ou
+    refusées hunk par hunk avant d'écrire sur le disque ;
+  - **garde-fous par prompt :** plafond attaché à un prompt (« 1 $ », « 10 min », « pas de push ») ;
+    l'agent s'arrête proprement en l'atteignant ;
+  - **prompt différé :** envoyé sur un événement (« quand les tests sont finis », « après cette
+    tâche »).
+- **Contexte et agents :**
+  - **inspecteur de contexte :** ce qui occupe le contexte (fichiers, sorties d'outils, skills, MCP)
+    avec son poids ; retirer ou épingler avant le tour suivant ;
+  - **parler à un sous-agent :** envoyer une consigne à un sous-agent en cours depuis le panneau ;
+  - **brouillons et historique :** la saisie non envoyée survit à un crash ou à un changement de
+    session ; Ctrl-R cherche dans l'historique des prompts de tous les projets ;
+  - **épingler pour la compaction :** un message ou une décision gardé mot pour mot quand l'historique
+    est compacté.
+
 ## Moteur, exécutants, méthode
 
 - **Moteur natif :** il doit faire mieux que Claude Code (tokens, perf, succès). Il s'inspire des
