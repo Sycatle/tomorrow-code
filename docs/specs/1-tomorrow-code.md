@@ -62,7 +62,9 @@ matrice. La bascule n'a lieu qu'à 100 %.
   - la durée, les erreurs d'outils et le taux de hit du cache.
 - Étant donné un démarrage à froid, quand le banc mesure `tmrw`, alors le temps jusqu'à la première
   saisie et la mémoire par session apparaissent au rapport face aux cibles (≤ 50 ms, ≤ 10 Mo par
-  session supplémentaire). Un dépassement est signalé mais ne bloque rien.
+  session supplémentaire au repos, ≤ 25 Mo à 10 000 tours avec 50 sessions actives). Les bancs
+  tournent en local avant chaque fusion ; une cible dépassée ou une régression de plus de 5 % bloque
+  la fusion (décision du 28/11).
 
 ### Tranche 2 : journal, outils, contexte et cache
 

@@ -505,3 +505,42 @@ et l'ACP en profitent aussi.
   d'outils au JSON cassé, fenêtre de contexte lue dans Ollama, coût nul). Pas d'essai réel pour
   l'instant : ni Ollama installé, ni abonnement OpenAI ou Gemini ; #40 et #41 sont validés contre un
   faux serveur.
+
+## Performance, concurrence et qualité (2026-11-28, après audit)
+
+L'audit du 28/11 (commit `69a8476`) montre que le core n'est pas prêt pour des sessions longues et
+simultanées. État partagé entre sessions, canal d'événements unique, historique entier copié 5 à
+6 fois par requête, runtime `current_thread` avec I/O bloquantes, journal hors ADR 0003. Les lots de
+remise à niveau passent avant l'écosystème `.claude` (#34 à #37).
+
+- **Runtime :** tokio multi-thread, 2 à 4 workers. Les I/O bloquantes et la sérialisation lourde
+  sortent de l'exécuteur. Une session est une tâche avec son jeton d'annulation, ses tâches filles
+  (shells, sous-agents, MCP) et son propre canal d'événements ; l'arrêt est en cascade.
+  `panic = "unwind"` : une session qui panique ne tue pas les autres.
+- **Historique :** chaque message est sérialisé une fois, à l'ajout, en JSON canonique partagé
+  (`Arc`). Une requête assemble ces fragments sans copie ; les octets restent identiques d'une
+  requête à l'autre pour le cache de prompt. Une vue typée sert l'affichage.
+- **Mémoire résidente :** bornée par la fenêtre de contexte projetée (ADR 0007 : projection,
+  masquage, compaction), pas par l'historique. Le reste se lit dans le journal par pages. Les
+  sorties d'outils sont plafonnées à la source.
+- **Journal :** une base SQLite, un thread écrivain unique avec écritures groupées, un pool de
+  lecteurs et lecture paginée (ADR 0003). Le core journalise lui-même, au fil de l'eau.
+- **Sous-agents :** des sessions filles complètes, qui passent par `Command` et `Event`. Elles sont
+  journalisées au fil de l'eau, visibles et pilotables dans le TUI et le web, et annulées avec leur
+  parent.
+- **Cibles :** ≤ 10 Mo de mémoire privée par session supplémentaire au repos, et ≤ 25 Mo à
+  10 000 tours avec 50 sessions actives ; première saisie ≤ 50 ms.
+- **Garde de performance :** micro-bancs sur les chemins chauds, plus un banc de charge (50 sessions,
+  10 000 tours, faux provider) qui mesure la mémoire, la latence et les allocations. Ils tournent
+  en local avant chaque fusion ; une régression de plus de 5 % ou une cible dépassée bloque.
+- **Lints :** dans `[workspace.lints]`, clippy pedantic et un choix de lints nursery en
+  avertissement, `missing_docs` et `unwrap_used` (hors tests) interdits, `unsafe_code` interdit.
+  Toute exception porte un `#[expect(..., reason = "...")]`. La dette se résorbe crate par crate,
+  dans chaque lot qui touche la crate, puis devient bloquante.
+- **Documentation :** doc de crate et de module (rôle, invariants, qui appelle qui), rustdoc sur
+  tout item public (erreurs, garanties de concurrence), et un `docs/architecture.md` vivant (carte
+  des crates, flux d'un tour, modèle de mémoire et de concurrence). Les ADR gardent les décisions
+  et sont amendés dans le lot qui change leur sujet.
+- **Séquence :** le banc de charge et le profil release d'abord, pour fixer la base de référence ;
+  puis, en série et chacun mesuré contre elle : isolation des sessions, journal, runtime,
+  historique, projection, provider, frontière du core, qualité.
