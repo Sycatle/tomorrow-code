@@ -69,6 +69,19 @@ pub enum ContentBlock {
         #[serde(default)]
         is_error: bool,
     },
+    /// A call to a tool the API runs itself (`web_search`). Kept as the API sent it, and sent
+    /// back as is: the next request must carry it, with its result, to follow the conversation.
+    ServerToolUse {
+        id: String,
+        name: String,
+        input: Value,
+    },
+    /// The results of a `web_search`, or its error object. `encrypted_content` of each result
+    /// must travel back unchanged, so the content stays opaque.
+    WebSearchToolResult {
+        tool_use_id: String,
+        content: Value,
+    },
 }
 
 /// What a `tool_result` holds. Text is a plain string, as the journal has always stored it; blocks
@@ -140,6 +153,34 @@ pub struct ToolSpec {
     pub defer_loading: bool,
 }
 
+impl ToolSpec {
+    /// A tool the API runs itself. `name` is the one tmrw and the policy use (`WebSearch`);
+    /// `definition` is what the request carries, with its `type` and the `name` the API expects.
+    /// It lives in `input_schema`, where a client tool always has `"type": "object"`.
+    pub fn server(name: &str, definition: Value) -> Self {
+        Self {
+            name: name.into(),
+            description: String::new(),
+            input_schema: definition,
+            defer_loading: false,
+        }
+    }
+
+    pub fn is_server(&self) -> bool {
+        self.input_schema["type"]
+            .as_str()
+            .is_some_and(|kind| kind != "object")
+    }
+
+    /// The tool as the request carries it.
+    pub fn wire(&self) -> Value {
+        match self.is_server() {
+            true => self.input_schema.clone(),
+            false => serde_json::json!(self),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
     pub input_tokens: u64,
@@ -150,6 +191,9 @@ pub struct Usage {
     /// price instead of 1.25×.
     #[serde(default)]
     pub cache_creation_1h_input_tokens: u64,
+    /// Searches the API ran for `web_search` calls, billed 10 USD per 1000.
+    #[serde(default)]
+    pub web_search_requests: u64,
 }
 
 impl std::ops::Add for Usage {
@@ -164,12 +208,13 @@ impl std::ops::Add for Usage {
                 + other.cache_creation_input_tokens,
             cache_creation_1h_input_tokens: self.cache_creation_1h_input_tokens
                 + other.cache_creation_1h_input_tokens,
+            web_search_requests: self.web_search_requests + other.web_search_requests,
         }
     }
 }
 
 impl Usage {
-    /// List-price cost in USD, or `None` for a model whose prices are unknown.
+    /// List-price cost in USD, searches included, or `None` for a model whose prices are unknown.
     pub fn cost_usd(&self, model: &str) -> Option<f64> {
         let (input, output) = list_prices(model)?;
         let created_1h = self
@@ -183,10 +228,14 @@ impl Usage {
                     + 0.1 * millions(self.cache_read_input_tokens)
                     + 1.25 * millions(created_5m)
                     + 2.0 * millions(created_1h))
-                + output * millions(self.output_tokens),
+                + output * millions(self.output_tokens)
+                + WEB_SEARCH_USD * self.web_search_requests as f64,
         )
     }
 }
+
+/// USD per `web_search` request, whatever the model.
+const WEB_SEARCH_USD: f64 = 0.01;
 
 /// USD per million input and output tokens, from Anthropic's public price list. Opus before 4.5
 /// (`claude-opus-4-20250514`, `-4-1`, Claude 3) kept the old 15/75 prices.
@@ -272,6 +321,7 @@ mod tests {
             cache_read_input_tokens: 1_000_000,
             cache_creation_input_tokens: 2_000_000,
             cache_creation_1h_input_tokens: 1_000_000,
+            web_search_requests: 0,
         };
         // Input-priced tokens: 1 + 0.1 (read) + 1.25 (5 min write) + 2 (1 h write) = 4.35.
         let expect = |model: &str, input: f64, output: f64| {
@@ -287,5 +337,31 @@ mod tests {
         expect("claude-opus-4-1-20250805", 15.0, 75.0);
         expect("claude-opus-4-20250514", 15.0, 75.0);
         assert_eq!(usage.cost_usd("gpt-5"), None);
+    }
+
+    #[test]
+    fn a_search_costs_a_cent_on_top_of_the_tokens() {
+        let usage = Usage {
+            web_search_requests: 3,
+            ..Usage::default()
+        };
+        assert!((usage.cost_usd("claude-haiku-4-5").unwrap() - 0.03).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_server_tool_goes_to_the_wire_as_its_definition() {
+        let search = ToolSpec::server(
+            "WebSearch",
+            serde_json::json!({ "type": "web_search_20250305", "name": "web_search" }),
+        );
+        let client = ToolSpec {
+            name: "Read".into(),
+            description: "d".into(),
+            input_schema: serde_json::json!({ "type": "object" }),
+            defer_loading: false,
+        };
+        assert!(search.is_server() && !client.is_server());
+        assert_eq!(search.wire()["name"], "web_search");
+        assert_eq!(client.wire()["name"], "Read");
     }
 }

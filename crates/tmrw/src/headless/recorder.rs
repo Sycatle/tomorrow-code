@@ -45,6 +45,8 @@ struct State {
     journal_error: Option<String>,
     /// Complete assistant messages not yet printed.
     unprinted: Vec<(Message, Usage)>,
+    /// The answer when a web search shaped it, see [`answer_after_search`].
+    answer: Option<String>,
 }
 
 struct Sink {
@@ -73,6 +75,9 @@ pub struct Stats {
     pub api_time: Duration,
     pub usage: Usage,
     pub stop_reason: Option<StopReason>,
+    /// The final text of a run that searched the web, where the streamed text would also hold
+    /// what the model said before and between the searches.
+    pub answer: Option<String>,
 }
 
 impl Recorder {
@@ -158,6 +163,7 @@ impl Recorder {
             api_time: state.api_time,
             usage: state.usage,
             stop_reason: state.stop_reason.clone(),
+            answer: state.answer.clone(),
         }
     }
 }
@@ -201,6 +207,10 @@ impl Provider for Recorder {
                 }) = item
                 {
                     let mut state = state.lock().unwrap();
+                    state.answer = answer_after_search(
+                        message,
+                        state.stop_reason.as_ref() == Some(&StopReason::PauseTurn),
+                    );
                     state.api_time += started.elapsed();
                     state.usage = state.usage + *usage;
                     state.stop_reason = Some(stop_reason.clone());
@@ -212,4 +222,25 @@ impl Provider for Recorder {
             })
             .boxed()
     }
+}
+
+/// A search is a server tool: no `ToolCall` event separates the model's commentary from its
+/// answer, so the answer is the text after the last search result of the message. After a
+/// `pause_turn` the message continues the paused one, whose text was only commentary.
+fn answer_after_search(message: &Message, resumed: bool) -> Option<String> {
+    let after = message
+        .content
+        .iter()
+        .rposition(|block| matches!(block, ContentBlock::WebSearchToolResult { .. }))
+        .map_or(0, |at| at + 1);
+    let searched = after > 0;
+    (searched || resumed).then(|| {
+        message.content[after..]
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    })
 }

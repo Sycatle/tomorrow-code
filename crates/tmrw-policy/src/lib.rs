@@ -59,6 +59,9 @@ pub struct Policy {
     home: Option<PathBuf>,
     /// The working directory and the additional directories, as given and with symlinks resolved.
     directories: Vec<PathBuf>,
+    /// Directories whose files may be read, never edited, without asking: what tmrw itself writes
+    /// for the model to read.
+    read_directories: Vec<PathBuf>,
     rules: Vec<Rule>,
     sandbox: SandboxSettings,
     /// Set by whoever builds the sandbox: the settings turn it on, this says it can run.
@@ -74,6 +77,7 @@ impl Policy {
             cwd: cwd.to_path_buf(),
             home: home.map(Path::to_path_buf),
             directories: Vec::new(),
+            read_directories: Vec::new(),
             rules: Vec::new(),
             sandbox: SandboxSettings::default(),
             sandbox_available: false,
@@ -91,6 +95,13 @@ impl Policy {
         );
         self.directories.push(path::resolve(&directory));
         self.directories.push(directory);
+    }
+
+    /// Lets `Read`, `Grep` and `Glob` open files under `directory` with no approval. A deny rule
+    /// still applies.
+    pub fn add_read_directory(&mut self, directory: &Path) {
+        self.read_directories.push(path::resolve(directory));
+        self.read_directories.push(directory.to_path_buf());
     }
 
     /// Adds command line rules, e.g. the values of `--allowedTools`: each value may hold several

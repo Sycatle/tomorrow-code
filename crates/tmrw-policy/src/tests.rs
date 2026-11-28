@@ -1041,3 +1041,107 @@ fn reasons_name_the_rule_and_where_it_comes_from() {
     };
     assert!(reason.contains("Bash"), "{reason}");
 }
+
+// --- WebSearch, Skill, TaskStop, scratch files ---------------------------------------------------
+
+#[test]
+fn web_search_needs_a_rule_or_bypass_and_a_deny_rule_wins() {
+    let ask = |policy: &Policy| policy.check("WebSearch", &json!({}));
+    assert!(is_ask(&ask(&make(Mode::Default, Rules::default()))));
+    assert!(is_allow(&ask(&allowing(&["WebSearch"]))));
+    assert!(is_allow(&ask(&make(
+        Mode::BypassPermissions,
+        Rules::default()
+    ))));
+    let denied = make(
+        Mode::BypassPermissions,
+        Rules {
+            deny: &["WebSearch"],
+            ..Rules::default()
+        },
+    );
+    assert!(is_deny(&ask(&denied)));
+}
+
+#[test]
+fn skill_rules_match_the_name_exactly_or_as_a_prefix_with_arguments() {
+    let skill = |policy: &Policy, name: &str| policy.check("Skill", &json!({ "skill": name }));
+    let free = make(Mode::Default, Rules::default());
+    assert!(is_allow(&skill(&free, "commit")));
+
+    let denied = make(
+        Mode::Default,
+        Rules {
+            deny: &["Skill(deploy)", "Skill(review *)"],
+            ..Rules::default()
+        },
+    );
+    assert!(is_deny(&skill(&denied, "deploy")));
+    assert!(is_deny(&skill(&denied, "/deploy")));
+    assert!(is_allow(&skill(&denied, "deploy-staging")));
+    assert!(is_deny(&skill(&denied, "review")));
+    assert!(is_deny(&skill(&denied, "review:pr")));
+    assert!(is_allow(&skill(&denied, "reviewer")));
+    // The tool as a whole stays available for the skills no rule names.
+    assert!(is_allow(&denied.check("Skill", &json!({}))));
+    let all = make(
+        Mode::Default,
+        Rules {
+            deny: &["Skill"],
+            ..Rules::default()
+        },
+    );
+    assert!(is_deny(&all.check("Skill", &json!({}))));
+}
+
+#[test]
+fn task_stop_needs_no_approval() {
+    let policy = make(Mode::Default, Rules::default());
+    assert!(is_allow(
+        &policy.check("TaskStop", &json!({ "task_id": "b1" }))
+    ));
+}
+
+#[test]
+fn a_read_directory_is_readable_but_not_editable_and_a_deny_rule_still_wins() {
+    let mut policy = make(
+        Mode::Default,
+        Rules {
+            deny: &["Read(//scratch/secret/**)"],
+            ..Rules::default()
+        },
+    );
+    policy.add_read_directory(Path::new("/scratch"));
+
+    assert!(is_allow(&read(&policy, "/scratch/b1.output")));
+    assert!(is_ask(&read(&policy, "/elsewhere/b1.output")));
+    assert!(is_ask(&edit(&policy, "/scratch/b1.output")));
+    assert!(is_deny(&read(&policy, "/scratch/secret/x")));
+}
+
+#[test]
+fn search_blocks_the_denied_hosts_in_the_form_the_api_takes() {
+    let mut policy = make(
+        Mode::Default,
+        Rules {
+            deny: &[
+                "WebFetch(domain:Evil.test)",
+                "WebFetch(domain:*.ads.test)",
+                "WebFetch(domain:*)",
+            ],
+            ..Rules::default()
+        },
+    );
+    policy
+        .add_settings(
+            Source::User,
+            Path::new(HOME),
+            r#"{"sandbox":{"network":{"deniedDomains":["bad.test:443","evil.test","a*b.test"]}}}"#,
+        )
+        .unwrap();
+
+    assert_eq!(
+        policy.blocked_search_domains(),
+        ["ads.test", "bad.test", "evil.test"]
+    );
+}

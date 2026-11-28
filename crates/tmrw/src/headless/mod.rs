@@ -18,6 +18,14 @@
 //!   rule; `acceptEdits` also allows file edits there but never Bash; `bypassPermissions` allows
 //!   everything no deny or ask rule names. `claude -p` approves some filesystem commands
 //!   (`touch`, `mkdir`, ...) in `acceptEdits` and a read-only command set in every mode: not here.
+//! - Bash `run_in_background` writes the output to a file the model reads with `Read` and stops
+//!   with `TaskStop` (Claude Code 2.1.326 has no `BashOutput` or `KillShell`). `claude -p` waits
+//!   for such commands; tmrw kills the ones left when the run ends. There is no completion notice.
+//! - `WebSearch` is the API's server tool, sent only when the policy allows it (default mode asks,
+//!   so headless needs `--allowedTools WebSearch` or `bypassPermissions`). `Skill` is sent only
+//!   when `~/.claude/skills` or `.claude/skills` hold a skill the model may invoke. Skills read
+//!   `name`, `description`, `when_to_use` and `disable-model-invocation`, and `$ARGUMENTS`; the
+//!   other frontmatter fields, `!` injection and plugin skills are not supported.
 //! - The prompt is read from stdin only when no prompt argument is given.
 //! - `--input-format stream-json` is refused; only `text` is supported.
 //! - `total_cost_usd` and `costUSD` are 0 (no price list); `apiKeySource` is `none`;
@@ -47,6 +55,7 @@ use tmrw_core::{AgentConfig, Command, Event, SessionId, spawn};
 use tmrw_mcp::{Manager, Settings, Status};
 use tmrw_provider::Provider;
 use tmrw_store::Journal;
+use tmrw_tools::Shells;
 
 use crate::cli::{Cli, InputFormat, OutputFormat, PermissionMode};
 use output::Outcome;
@@ -74,10 +83,15 @@ pub async fn run(
     err: &mut impl Write,
 ) -> i32 {
     let mut mcp = None;
+    let mut shells = None;
     // A write failure means nobody reads the output (closed pipe): stop with the error code.
-    let code = run_inner(cli, env, provider, out, err, &mut mcp)
+    let code = run_inner(cli, env, provider, out, err, &mut mcp, &mut shells)
         .await
         .unwrap_or(1);
+    // `claude -p` waits for its background commands; tmrw ends them with the session.
+    if let Some(shells) = shells {
+        shells.kill_all();
+    }
     if let Some(manager) = mcp {
         manager.shutdown().await;
     }
@@ -91,6 +105,7 @@ async fn run_inner(
     out: &mut impl Write,
     err: &mut impl Write,
     mcp: &mut Option<Manager>,
+    shells: &mut Option<Arc<Shells>>,
 ) -> io::Result<i32> {
     let started = Instant::now();
     let cwd = env.cwd.to_string_lossy().into_owned();
@@ -121,6 +136,18 @@ async fn run_inner(
         Ok(bash) => bash,
         Err(message) => return fail(err, &message),
     };
+    // Read from the run's variables, not the process's, so that a test has its own skills.
+    let config_dir = env
+        .vars
+        .get("CLAUDE_CONFIG_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env.vars
+                .get("HOME")
+                .filter(|home| !home.is_empty())
+                .map(|home| PathBuf::from(home).join(".claude"))
+        });
     let mut settings = Settings::new(env.cwd.clone(), env.vars);
     settings.config = cli.mcp_config.clone();
     settings.strict = cli.strict_mcp_config;
@@ -136,14 +163,16 @@ async fn run_inner(
             writeln!(err, "Warning: MCP server {name} failed to connect: {why}")?;
         }
     }
-    let tools = subagents::registry(
+    let (tools, started_shells) = subagents::registry(
         &env.cwd,
+        config_dir.as_deref(),
         &env.journal,
         &provider,
         &permissions,
         bash,
         manager.tools(),
     );
+    *shells = Some(started_shells);
     let system = manager.note().map_or_else(
         || system_prompt(cli, &cwd),
         |note| format!("{}\n\n{note}", system_prompt(cli, &cwd)),
@@ -278,7 +307,7 @@ async fn run_inner(
         is_error: failure.is_some(),
         subtype,
         terminal_reason,
-        result: failure.is_none().then_some(text),
+        result: failure.is_none().then(|| stats.answer.unwrap_or(text)),
         errors: match (&failure, cli.max_turns) {
             (None, _) => Vec::new(),
             (Some(_), Some(max)) if max_turns => {

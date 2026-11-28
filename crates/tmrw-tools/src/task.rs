@@ -6,7 +6,7 @@
 //! background results and the bounded, scanned report.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
@@ -234,14 +234,14 @@ pub fn parse_agent(text: &str) -> Option<AgentDef> {
     })
 }
 
-enum Field {
+pub(crate) enum Field {
     Text(String),
     List(Vec<String>),
 }
 
 /// The subset of YAML that agent headers use: `key: value`, quoted values, `[a, b]`, `- item`
 /// lists and `|` / `>` block scalars. Nested maps (`hooks`, `mcpServers`) are skipped.
-fn parse_header(header: &[&str]) -> HashMap<String, Field> {
+pub(crate) fn parse_header(header: &[&str]) -> HashMap<String, Field> {
     let mut fields = HashMap::new();
     let mut at = 0;
     while at < header.len() {
@@ -379,17 +379,33 @@ struct Inbox {
     finished: VecDeque<Finished>,
 }
 
-/// A background subagent that ended, for the session that launched it.
+/// A background subagent or Bash command that ended, for the session that launched it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finished {
     pub id: String,
     pub description: String,
     pub outcome: Result<String, String>,
+    /// The output file of a Bash command; `None` for a subagent.
+    pub output: Option<PathBuf>,
 }
 
 impl Finished {
     /// The message that tells the model about it, in the shape of Claude Code's.
     pub fn notification(&self) -> String {
+        if let Some(output) = &self.output {
+            let (status, end) = match &self.outcome {
+                Ok(end) => ("completed", end),
+                Err(end) => ("failed", end),
+            };
+            return format!(
+                "<task-notification>\n<task-id>{}</task-id>\n<output-file>{}</output-file>\n\
+                 <status>{status}</status>\n<summary>Background command \"{}\" {status}: \
+                 {end}</summary>\n</task-notification>",
+                self.id,
+                output.display(),
+                self.description
+            );
+        }
         let (status, summary, body) = match &self.outcome {
             Ok(report) => (
                 "completed",
@@ -442,7 +458,7 @@ impl Background {
         Ok(Slot(self.clone()))
     }
 
-    fn launch(&self, session: &str) {
+    pub(crate) fn launch(&self, session: &str) {
         self.lock()
             .sessions
             .entry(session.to_string())
@@ -450,7 +466,7 @@ impl Background {
             .pending += 1;
     }
 
-    fn finish(&self, session: &str, finished: Finished) {
+    pub(crate) fn finish(&self, session: &str, finished: Finished) {
         let mut state = self.lock();
         let inbox = state.sessions.entry(session.to_string()).or_default();
         inbox.pending = inbox.pending.saturating_sub(1);
@@ -604,6 +620,7 @@ impl Task {
                     id: started.id,
                     description: input.description,
                     outcome,
+                    output: None,
                 },
             );
             drop(slot);
@@ -866,6 +883,7 @@ mod tests {
                 id: "c".into(),
                 description: "d".into(),
                 outcome: Ok("done".into()),
+                output: None,
             },
         );
         let finished = waiting.await.unwrap();

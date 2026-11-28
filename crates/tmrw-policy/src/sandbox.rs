@@ -306,6 +306,45 @@ impl Policy {
         })
     }
 
+    /// The `WebFetch(domain:...)` rules of one behavior.
+    fn rule_domains(&self, behavior: Behavior) -> Vec<String> {
+        self.rules
+            .iter()
+            .filter(move |rule| rule.behavior == behavior && rule.tool == "WebFetch")
+            .filter_map(|rule| rule.specifier.as_deref()?.trim().strip_prefix("domain:"))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The domains `WebSearch` must leave out of its results, as the API's `blocked_domains`
+    /// writes them: the denied hosts of the sandbox and of the `WebFetch` deny rules, without
+    /// port or `*.` (a subdomain is always included). A pattern the API cannot express is left
+    /// out. Sorted, so that the tool definition is the same from one request to the next.
+    pub fn blocked_search_domains(&self) -> Vec<String> {
+        let mut domains = self
+            .sandbox
+            .denied_domains
+            .iter()
+            .cloned()
+            .chain(self.rule_domains(Behavior::Deny))
+            .filter_map(|entry| {
+                let entry = entry.trim().to_ascii_lowercase();
+                let host = match entry.split_once(':') {
+                    Some((host, port)) if !port.contains(':') => host,
+                    _ => entry.as_str(),
+                };
+                let host = host
+                    .strip_prefix("*.")
+                    .unwrap_or(host)
+                    .trim_end_matches('.');
+                (!host.is_empty() && !host.contains(['*', '[', ':'])).then(|| host.to_string())
+            })
+            .collect::<Vec<_>>();
+        domains.sort();
+        domains.dedup();
+        domains
+    }
+
     /// What a sandboxed command may do on the network: `deniedDomains` and `WebFetch` deny rules
     /// refuse, `allowedDomains` and `WebFetch(domain:...)` allow rules let through, and any other
     /// host is a question for the permission mode.
@@ -314,14 +353,7 @@ impl Policy {
             .trim_matches(['[', ']'])
             .trim_end_matches('.')
             .to_ascii_lowercase();
-        let rule_domains = |behavior: Behavior| {
-            self.rules
-                .iter()
-                .filter(move |rule| rule.behavior == behavior && rule.tool == "WebFetch")
-                .filter_map(|rule| rule.specifier.as_deref()?.trim().strip_prefix("domain:"))
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        };
+        let rule_domains = |behavior: Behavior| self.rule_domains(behavior);
         let listed = |entries: &[String]| {
             entries
                 .iter()

@@ -4,7 +4,8 @@ use crate::auth::{self, AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential
 use crate::secret::Secret;
 use crate::sse::{Decoder, SseParser, WireError};
 use crate::{
-    ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role, StreamEvent, Usage,
+    ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role, StreamEvent,
+    ToolSpec, Usage,
 };
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
@@ -309,7 +310,7 @@ fn prepare(request: &Request, oauth: bool) -> Prepared {
     }
     body["messages"] = json!(messages);
     if !request.tools.is_empty() {
-        body["tools"] = json!(request.tools);
+        body["tools"] = request.tools.iter().map(ToolSpec::wire).collect();
     }
 
     // A deferred tool cannot carry `cache_control`: the breakpoint sits on the last tool that is not.

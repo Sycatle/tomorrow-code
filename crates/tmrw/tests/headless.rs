@@ -57,6 +57,7 @@ fn usage(input: u64, output: u64) -> Usage {
         cache_read_input_tokens: 7,
         cache_creation_input_tokens: 3,
         cache_creation_1h_input_tokens: 2,
+        web_search_requests: 0,
     }
 }
 
@@ -454,6 +455,8 @@ async fn stream_json_with_a_tool_matches_the_recorded_sequence_and_shapes() {
             "Write",
             "TodoWrite",
             "WebFetch",
+            "NotebookEdit",
+            "TaskStop",
             "Task"
         ])
     );
@@ -1387,10 +1390,10 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
     let requests = provider.requests();
     assert_eq!(requests.len(), 3);
 
-    // The request lists the 10 tools that are not deferred, ToolSearch the last of them, then the
+    // The request lists the 12 tools that are not deferred, ToolSearch the last of them, then the
     // 50 MCP tools, all marked `defer_loading`.
     let tools = &requests[0].tools;
-    let (open, deferred) = tools.split_at(10);
+    let (open, deferred) = tools.split_at(12);
     assert_eq!(
         open.last().map(|tool| tool.name.as_str()),
         Some("ToolSearch")
@@ -1603,4 +1606,264 @@ async fn an_unreadable_mcp_config_exits_one_before_calling_the_model() {
         outcome.err
     );
     assert!(provider.requests().is_empty());
+}
+
+// --- WebSearch, Skill, NotebookEdit, background commands -----------------------------------------
+
+fn search_blocks() -> Vec<ContentBlock> {
+    vec![
+        ContentBlock::Text {
+            text: "Je cherche.".into(),
+        },
+        ContentBlock::ServerToolUse {
+            id: "srvtoolu_1".into(),
+            name: "web_search".into(),
+            input: json!({ "query": "habitants Paris" }),
+        },
+        ContentBlock::WebSearchToolResult {
+            tool_use_id: "srvtoolu_1".into(),
+            content: json!([{
+                "type": "web_search_result",
+                "url": "https://example.test/paris",
+                "title": "Paris",
+                "encrypted_content": "EqgfCioIARgB",
+                "page_age": null
+            }]),
+        },
+        ContentBlock::Text {
+            text: "Environ 2,1 millions.".into(),
+        },
+    ]
+}
+
+fn searched(stop_reason: StopReason, content: Vec<ContentBlock>) -> Script {
+    vec![Ok(StreamEvent::MessageDone {
+        message: Message {
+            role: Role::Assistant,
+            content,
+        },
+        usage: Usage {
+            web_search_requests: 1,
+            ..usage(10, 4)
+        },
+        stop_reason,
+    })]
+}
+
+#[tokio::test]
+async fn web_search_is_a_server_tool_only_when_the_policy_lets_it_run() {
+    let sandbox = Sandbox::new();
+    for (args, sent) in [
+        (vec!["go"], false),
+        (vec!["go", "--allowedTools", "WebSearch"], true),
+        (vec!["go", "--permission-mode", "bypassPermissions"], true),
+        (
+            vec![
+                "go",
+                "--permission-mode",
+                "bypassPermissions",
+                "--disallowedTools",
+                "WebSearch",
+            ],
+            false,
+        ),
+    ] {
+        let provider = Scripted::new(vec![text_reply("ok")]);
+        assert_eq!(sandbox.run(&args, &provider).await.code, 0);
+        let request = &provider.requests()[0];
+        let names = tool_names(request);
+        assert_eq!(names.contains(&"WebSearch"), sent, "{args:?}");
+        if sent {
+            let search = request
+                .tools
+                .iter()
+                .find(|t| t.name == "WebSearch")
+                .unwrap();
+            assert!(search.is_server());
+            assert_eq!(search.wire()["type"], "web_search_20250305");
+            assert_eq!(search.wire()["name"], "web_search");
+            // Before the tools that carry the cache breakpoint, so that nothing moves.
+            assert_eq!(names.last(), Some(&"Task"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn web_search_blocks_are_kept_resent_unchanged_and_counted() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![
+        searched(StopReason::PauseTurn, search_blocks()[..3].to_vec()),
+        searched(StopReason::EndTurn, search_blocks()[3..].to_vec()),
+    ]);
+
+    let outcome = sandbox
+        .run(
+            &[
+                "combien d'habitants à Paris",
+                "--allowedTools",
+                "WebSearch",
+                "--model",
+                "claude-haiku-4-5",
+                "--output-format",
+                "json",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    // `pause_turn` resumes with the history as it is: the assistant message comes back unchanged.
+    assert_eq!(requests.len(), 2);
+    let resumed = requests[1].messages.last().unwrap();
+    assert_eq!(resumed.role, Role::Assistant);
+    assert_eq!(resumed.content, search_blocks()[..3].to_vec());
+
+    let result = &outcome.lines()[0];
+    assert_eq!(result["result"], "Environ 2,1 millions.");
+    assert_eq!(result["usage"]["server_tool_use"]["web_search_requests"], 2);
+    assert_eq!(
+        result["modelUsage"]["claude-haiku-4-5"]["webSearchRequests"],
+        2
+    );
+    // Two searches at $0.01 each on top of the tokens.
+    assert!(result["total_cost_usd"].as_f64().unwrap() > 0.02);
+}
+
+#[tokio::test]
+async fn skills_are_listed_in_the_tool_and_loaded_by_name_under_the_test_home() {
+    let sandbox = Sandbox::new();
+    let skill = sandbox.dir.path().join("home/.claude/skills/release");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: release\ndescription: Cuts a release\n---\nRun the checklist for $ARGUMENTS.\n",
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![
+        tool_reply(
+            "toolu_1",
+            "Skill",
+            json!({ "skill": "release", "args": "1.2" }),
+        ),
+        text_reply("done"),
+    ]);
+
+    let outcome = sandbox.run(&["go"], &provider).await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    let spec = requests[0]
+        .tools
+        .iter()
+        .find(|t| t.name == "Skill")
+        .unwrap();
+    assert!(spec.description.contains("release: Cuts a release"));
+    let loaded = last_tool_result(&requests[1]);
+    assert!(loaded.contains("Run the checklist for 1.2."), "{loaded}");
+
+    // No skill, no tool.
+    let empty = Sandbox::new();
+    let provider = Scripted::new(vec![text_reply("ok")]);
+    empty.run(&["go"], &provider).await;
+    assert!(!tool_names(&provider.requests()[0]).contains(&"Skill"));
+}
+
+#[tokio::test]
+async fn a_denied_skill_tool_is_not_sent() {
+    let sandbox = Sandbox::new();
+    let skill = sandbox.dir.path().join("home/.claude/skills/release");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\ndescription: x\n---\nbody\n").unwrap();
+    let provider = Scripted::new(vec![text_reply("ok")]);
+
+    sandbox
+        .run(&["go", "--disallowedTools", "Skill"], &provider)
+        .await;
+
+    assert!(!tool_names(&provider.requests()[0]).contains(&"Skill"));
+}
+
+#[tokio::test]
+async fn notebook_edit_changes_one_cell_and_keeps_the_prefix() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.work().join("n.ipynb");
+    std::fs::write(
+        &path,
+        json!({
+            "cells": [{ "cell_type": "code", "metadata": {}, "source": ["print(1)"],
+                        "outputs": [], "execution_count": null }],
+            "metadata": {}, "nbformat": 4, "nbformat_minor": 4
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let path_text = path.to_string_lossy().into_owned();
+    let provider = Scripted::new(vec![
+        tool_reply("toolu_1", "Read", json!({ "file_path": path_text })),
+        tool_reply(
+            "toolu_2",
+            "NotebookEdit",
+            json!({ "notebook_path": path_text, "cell_id": "cell-0", "new_source": "print(2)" }),
+        ),
+        text_reply("done"),
+    ]);
+
+    let outcome = sandbox
+        .run(
+            &[
+                "go",
+                "--permission-mode",
+                "acceptEdits",
+                "--allowedTools",
+                "Read",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let notebook: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(notebook["cells"][0]["source"], json!(["print(2)"]));
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(tool_names(&requests[0]), tool_names(&requests[2]));
+    assert_eq!(requests[0].tools, requests[2].tools);
+}
+
+#[tokio::test]
+async fn a_background_command_is_waited_for_and_notified_like_claude() {
+    let sandbox = Sandbox::new();
+    let marker = sandbox.work().join("finished");
+    let provider = Scripted::new(vec![
+        tool_reply(
+            "toolu_1",
+            "Bash",
+            json!({ "command": "echo started; sleep 0.3; touch finished", "run_in_background": true }),
+        ),
+        text_reply("It runs."),
+        text_reply("done"),
+    ]);
+
+    let outcome = sandbox
+        .run(&["go", "--permission-mode", "bypassPermissions"], &provider)
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert_eq!(outcome.out, "done\n");
+    assert!(marker.exists(), "the run waited for the command");
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 3);
+    let started = last_tool_result(&requests[1]);
+    assert!(
+        started.contains("running in background with ID: b1"),
+        "{started}"
+    );
+    let notified = serde_json::to_string(requests[2].messages.last().unwrap()).unwrap();
+    assert!(notified.contains("<task-notification>"), "{notified}");
+    assert!(notified.contains("<task-id>b1</task-id>"), "{notified}");
+    assert!(
+        notified.contains("<status>completed</status>"),
+        "{notified}"
+    );
 }

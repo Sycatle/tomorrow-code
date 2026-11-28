@@ -81,8 +81,15 @@ impl Policy {
                 requested,
                 resolved,
             } => {
-                let inside =
-                    self.in_working_directories(requested) && self.in_working_directories(resolved);
+                let readable = |path: &Path| {
+                    self.in_working_directories(path)
+                        || (*access == Access::Read
+                            && self
+                                .read_directories
+                                .iter()
+                                .any(|directory| path.starts_with(directory)))
+                };
+                let inside = readable(requested) && readable(resolved);
                 let edits = *access == Access::Edit;
                 if !inside {
                     format!(
@@ -101,7 +108,10 @@ impl Policy {
             Subject::Command(_) => format!("{tool} needs approval to run this command"),
             Subject::Domain(host) => format!("{tool} needs approval to fetch {host}"),
             // Launching a subagent is free: what it does is checked tool by tool, with these rules.
-            Subject::Opaque if tool == "TodoWrite" || is_agent_tool(tool) => return None,
+            // `TaskStop` only ends what the session started, `Skill` only loads instructions: what
+            // a skill makes the model do is checked tool by tool.
+            Subject::Opaque if matches!(tool, "TodoWrite" | "TaskStop" | "Skill") => return None,
+            Subject::Opaque if is_agent_tool(tool) => return None,
             Subject::Opaque => format!("{tool} needs approval"),
             Subject::Missing => format!("{tool} needs approval: its input cannot be read"),
             Subject::Unanalyzable(why) => format!("{tool} needs approval: {why}"),
@@ -146,6 +156,15 @@ impl Policy {
                     .and_then(Value::as_str)
                     .unwrap_or("general-purpose");
                 flag(bash::wildcard(specifier, agent))
+            }
+            // `Skill(name)` is exact, `Skill(name *)` takes the skill and the ones in its namespace.
+            Subject::Opaque if rule.tool == "Skill" && unit.tool == "Skill" => {
+                let skill = input.get("skill").and_then(Value::as_str);
+                flag(
+                    skill.is_some_and(|skill| {
+                        skill_matches(specifier, skill.trim_start_matches('/'))
+                    }),
+                )
             }
             Subject::Path { .. } | Subject::Opaque | Subject::Missing => Match::Unevaluable,
         }
@@ -217,6 +236,18 @@ impl Policy {
             }
         }
         None
+    }
+}
+
+fn skill_matches(specifier: &str, skill: &str) -> bool {
+    match specifier.strip_suffix(" *") {
+        Some(prefix) => {
+            skill == prefix
+                || skill
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with(':'))
+        }
+        None => specifier == skill,
     }
 }
 

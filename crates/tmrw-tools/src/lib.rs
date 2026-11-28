@@ -8,12 +8,16 @@ mod edit;
 mod files;
 mod glob;
 mod grep;
+mod notebook;
 mod read;
+mod shell;
+mod skill;
 mod task;
 mod todo;
 mod tool_search;
 mod walk;
 mod webfetch;
+mod websearch;
 mod write;
 
 use std::path::PathBuf;
@@ -29,7 +33,10 @@ pub use edit::Edit;
 pub use files::FileState;
 pub use glob::Glob;
 pub use grep::Grep;
+pub use notebook::NotebookEdit;
 pub use read::Read;
+pub use shell::{Shells, TaskStop};
+pub use skill::{Skill, SkillDef, load_skills};
 pub use task::{
     AgentDef, Background, CALLER, Caller, Finished, MAX_CONCURRENT, MAX_DEPTH, Slot, Started,
     SubagentRun, SubagentRunner, Task, builtin_agents, load_agents, parse_agent,
@@ -37,7 +44,14 @@ pub use task::{
 pub use todo::{Todo, TodoList, TodoStatus, TodoWrite};
 pub use tool_search::ToolSearch;
 pub use webfetch::WebFetch;
+pub use websearch::WebSearch;
 pub use write::Write;
+
+/// Where this process puts the files it hands to the model to `Read`: the full output of a long
+/// command and the output of the background ones. Private to the user (mode 0700 once created).
+pub fn scratch_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("tmrw-{}", std::process::id()))
+}
 
 /// `Ok` is the content of a successful `tool_result`, `Err` the content of one with `is_error`.
 pub trait Tool: Send + Sync {

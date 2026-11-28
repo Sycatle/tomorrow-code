@@ -194,6 +194,11 @@ impl Session {
                 })
                 .collect::<Vec<_>>();
             self.history.push(message);
+            // A server tool (web search) that ran long: the API gives the turn back, and sending
+            // the history as it is, assistant message last, resumes it.
+            if stop_reason == StopReason::PauseTurn && tool_uses.is_empty() {
+                continue;
+            }
             if stop_reason != StopReason::ToolUse || tool_uses.is_empty() {
                 // Subagents running in the background belong to this turn: the model gets their
                 // results and answers again before the turn ends.

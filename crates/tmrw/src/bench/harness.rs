@@ -138,6 +138,9 @@ pub fn parse(stream: &str) -> Option<Metrics> {
                 result["usage"]["cache_creation"]["ephemeral_1h_input_tokens"]
                     .as_u64()
                     .unwrap_or(0),
+            web_search_requests: result["usage"]["server_tool_use"]["web_search_requests"]
+                .as_u64()
+                .unwrap_or(0),
         };
         if let Some(cost) = usage.cost_usd(model) {
             metrics.cost_usd = cost;

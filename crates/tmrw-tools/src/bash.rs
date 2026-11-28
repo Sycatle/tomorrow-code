@@ -11,6 +11,7 @@ use tmrw_provider::ToolSpec;
 use tmrw_sandbox::Sandbox;
 use tokio::process::Command;
 
+use crate::shell::{DEFAULT_LIMIT, MAX_LIMIT, Shells};
 use crate::{Tool, parse_input};
 
 const DEFAULT_TIMEOUT_MS: u64 = 120_000;
@@ -22,11 +23,25 @@ const PREVIEW_CHARS: usize = 3_000;
 pub struct Bash {
     cwd: PathBuf,
     sandbox: Option<Arc<Sandbox>>,
+    shells: Option<Arc<Shells>>,
 }
 
 impl Bash {
     pub fn new(cwd: PathBuf) -> Self {
-        Self { cwd, sandbox: None }
+        Self {
+            cwd,
+            sandbox: None,
+            shells: None,
+        }
+    }
+
+    /// Lets a call set `run_in_background`: the command then runs in `shells`, in the same
+    /// sandbox as a foreground one.
+    pub fn with_shells(self, shells: Arc<Shells>) -> Self {
+        Self {
+            shells: Some(shells),
+            ..self
+        }
     }
 
     /// Commands run in the sandbox, unless a call sets `dangerouslyDisableSandbox`. The caller
@@ -35,6 +50,7 @@ impl Bash {
         Self {
             cwd,
             sandbox: Some(sandbox),
+            shells: None,
         }
     }
 }
@@ -45,6 +61,8 @@ struct Input {
     timeout: Option<u64>,
     #[serde(rename = "dangerouslyDisableSandbox")]
     dangerously_disable_sandbox: Option<bool>,
+    #[serde(default)]
+    run_in_background: bool,
 }
 
 impl Tool for Bash {
@@ -78,6 +96,19 @@ impl Tool for Bash {
                 "$schema": "http://json-schema.org/draft-07/schema#"
             }),
         };
+        if self.shells.is_some() {
+            spec.description.push_str(
+                " With run_in_background the command runs detached and the call returns at \
+                 once with a task ID and the file its output goes to: Read that file to follow \
+                 the command, and stop it with TaskStop. Do not poll in a loop or sleep to wait.",
+            );
+            spec.input_schema["properties"]["run_in_background"] = json!({
+                "type": "boolean",
+                "description": "Set to true to run this command in the background. Use Read to \
+                    read its output file later, and TaskStop to stop it. Its timeout is 30 \
+                    minutes, or the timeout you pass (2 hours at most)."
+            });
+        }
         if self.sandbox.is_some() {
             spec.input_schema["properties"]["dangerouslyDisableSandbox"] = json!({
                 "type": "boolean",
@@ -91,10 +122,6 @@ impl Tool for Bash {
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
         Box::pin(async move {
             let input = parse_input::<Input>("Bash", input)?;
-            let timeout = input
-                .timeout
-                .unwrap_or(DEFAULT_TIMEOUT_MS)
-                .min(MAX_TIMEOUT_MS);
             // Merging stderr into stdout inside the shell keeps both streams in emission order.
             let script = format!("exec 2>&1; {}", input.command);
             let sandbox = self
@@ -115,8 +142,34 @@ impl Tool for Bash {
                     (command, None)
                 }
             };
+            command.current_dir(&self.cwd);
+            if input.run_in_background {
+                let shells = self
+                    .shells
+                    .as_ref()
+                    .ok_or("run_in_background is not available in this session")?;
+                let limit = input
+                    .timeout
+                    .map_or(DEFAULT_LIMIT, Duration::from_millis)
+                    .min(MAX_LIMIT);
+                let sandbox = sandbox.cloned();
+                let started = shells.start(command, &input.command, limit, move || {
+                    let blocked = finish(sandbox.as_ref(), run);
+                    (!blocked.is_empty()).then(|| tmrw_sandbox::blocked_note(&blocked))
+                })?;
+                return Ok(format!(
+                    "Command running in background with ID: {}. Output is being written to: {}\n\
+                     Read that file to follow it: a last line `[Command exited with code N]` \
+                     tells that it is over. Stop it with TaskStop.",
+                    started.id,
+                    started.output.display()
+                ));
+            }
+            let timeout = input
+                .timeout
+                .unwrap_or(DEFAULT_TIMEOUT_MS)
+                .min(MAX_TIMEOUT_MS);
             let child = command
-                .current_dir(&self.cwd)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -195,7 +248,7 @@ async fn limit_output(text: String) -> String {
 
 async fn save(text: &str) -> std::io::Result<PathBuf> {
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!("tmrw-{}", std::process::id()));
+    let dir = crate::scratch_dir();
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     // The output may contain secrets that the command printed.

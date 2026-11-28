@@ -80,6 +80,8 @@ impl Permissions {
         if let Some(config_dir) = &config_dir {
             policy.load_settings(config_dir);
         }
+        // The output files of background commands: the model reads them with `Read`.
+        policy.add_read_directory(&tmrw_tools::scratch_dir());
         let mut permissions = Self::with_flags(policy, allowed, disallowed);
         permissions.start_sandbox(cwd, home.as_deref(), config_dir.as_deref());
         permissions
@@ -140,6 +142,11 @@ impl Permissions {
                 Ok(Bash::new(cwd))
             }
         }
+    }
+
+    /// The hosts `WebSearch` leaves out of its results.
+    pub fn blocked_search_domains(&self) -> Vec<String> {
+        self.policy.blocked_search_domains()
     }
 
     /// `Ok` lets the call run; `Err` is the content of the refusing `tool_result`. Nobody can

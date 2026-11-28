@@ -5,13 +5,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde_json::json;
 use tmrw_core::{Child, SubagentHost, Subagents};
 use tmrw_mcp::McpTool;
 use tmrw_provider::Provider;
 use tmrw_store::Journal;
 use tmrw_tools::{
-    Background, Bash, Edit, FileState, Glob, Grep, Read, SubagentRun, Task, TodoList, TodoWrite,
-    Tool, ToolRegistry, WebFetch, load_agents,
+    Background, Bash, Edit, FileState, Glob, Grep, NotebookEdit, Read, Shells, Skill, SkillDef,
+    SubagentRun, Task, TaskStop, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch,
+    load_agents, load_skills,
 };
 
 use super::permissions::{Guarded, Permissions};
@@ -23,25 +25,31 @@ const FETCH_MODEL: &str = "claude-haiku-4-5";
 /// The tools of the main conversation, `Task` then `ToolSearch` last, and the deferred `mcp` tools
 /// after them. Subagents get the same tools, in the same order, from [`Host::tools`], so that one
 /// with all of them reads the parent's cached prefix; the `mcp` tools they inherit are deferred too.
+/// `config_dir` is where the user's skills live. The commands that Bash starts in the background
+/// run in the returned [`Shells`]: the caller kills what is left when the session ends.
 pub fn registry(
     cwd: &Path,
+    config_dir: Option<&Path>,
     journal: &Path,
     provider: &Arc<dyn Provider>,
     permissions: &Permissions,
     bash: Bash,
     mcp: Vec<McpTool>,
-) -> ToolRegistry {
+) -> (ToolRegistry, Arc<Shells>) {
+    let background = Background::new();
+    let shells = Shells::announced(tmrw_tools::scratch_dir().join("tasks"), background.clone());
     let host = Arc::new(Host {
         cwd: cwd.to_path_buf(),
         journal: journal.to_path_buf(),
         provider: provider.clone(),
         permissions: permissions.clone(),
-        bash,
+        bash: bash.with_shells(shells.clone()),
+        shells: shells.clone(),
+        skills: load_skills(cwd, config_dir),
         mcp,
     });
-    let background = Background::new();
     let runner = Subagents::new(host.clone(), background.clone());
-    let agents = load_agents(cwd, claude_config_dir().as_deref());
+    let agents = load_agents(cwd, config_dir);
     let task: Arc<dyn Tool> = Arc::new(Guarded::new(
         Task::new(background.clone(), runner.clone(), agents),
         permissions,
@@ -51,7 +59,7 @@ pub fn registry(
     tools.register_shared(task);
     tools.enable_tool_search();
     tools.set_background(background);
-    tools
+    (tools, shells)
 }
 
 struct Host {
@@ -61,6 +69,8 @@ struct Host {
     permissions: Permissions,
     /// Built once from the permissions, so that subagents run in the parent's sandbox.
     bash: Bash,
+    shells: Arc<Shells>,
+    skills: Vec<SkillDef>,
     mcp: Vec<McpTool>,
 }
 
@@ -74,7 +84,7 @@ impl SubagentHost for Host {
         tools.register(Guarded::new(self.bash.clone(), &self.permissions));
         tools.register(Guarded::new(Edit::new(files.clone()), &self.permissions));
         tools.register(Guarded::new(
-            tmrw_tools::Write::new(files),
+            tmrw_tools::Write::new(files.clone()),
             &self.permissions,
         ));
         tools.register(Guarded::new(
@@ -86,6 +96,21 @@ impl SubagentHost for Host {
             WebFetch::new(self.provider.clone(), FETCH_MODEL),
             &self.permissions,
         ));
+        // WebSearch runs on the API side: the policy decides here whether the request carries it,
+        // as nobody could answer a prompt later. It sits before `Task` and `ToolSearch`, which
+        // carry the cache breakpoint, so that the position of every tool is the same all session.
+        if self.permissions.check("WebSearch", &json!({})).is_ok() {
+            tools.register(WebSearch::new(self.permissions.blocked_search_domains()));
+        }
+        tools.register(Guarded::new(NotebookEdit::new(files), &self.permissions));
+        tools.register(Guarded::new(
+            TaskStop::new(self.shells.clone()),
+            &self.permissions,
+        ));
+        let skill = Skill::new(self.skills.clone());
+        if !skill.is_empty() && self.permissions.check("Skill", &json!({})).is_ok() {
+            tools.register(Guarded::new(skill, &self.permissions));
+        }
         for tool in &self.mcp {
             tools.register_deferred(Guarded::new(tool.clone(), &self.permissions));
         }
@@ -118,16 +143,4 @@ impl SubagentHost for Host {
             }),
         })
     }
-}
-
-/// `$CLAUDE_CONFIG_DIR` or `~/.claude`, where the user's agents live.
-fn claude_config_dir() -> Option<PathBuf> {
-    std::env::var_os("CLAUDE_CONFIG_DIR")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|home| !home.is_empty())
-                .map(|home| PathBuf::from(home).join(".claude"))
-        })
 }

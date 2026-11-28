@@ -87,6 +87,12 @@ struct WireUsage {
     cache_read_input_tokens: Option<u64>,
     cache_creation_input_tokens: Option<u64>,
     cache_creation: Option<WireCacheCreation>,
+    server_tool_use: Option<WireServerToolUse>,
+}
+
+#[derive(Deserialize)]
+struct WireServerToolUse {
+    web_search_requests: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -110,6 +116,15 @@ enum WireBlock {
     ToolUse {
         id: String,
         name: String,
+    },
+    ServerToolUse {
+        id: String,
+        name: String,
+    },
+    /// Arrives whole in its `content_block_start`: no delta follows.
+    WebSearchToolResult {
+        tool_use_id: String,
+        content: Value,
     },
     #[serde(other)]
     Unknown,
@@ -147,8 +162,8 @@ pub(crate) struct WireError {
     pub(crate) message: String,
 }
 
-/// A block being assembled. Block kinds the contract has no variant for (server tools,
-/// redacted thinking, ...) are tracked as `Skipped` so their deltas are dropped.
+/// A block being assembled. Block kinds the contract has no variant for (redacted thinking, ...)
+/// are tracked as `Skipped` so their deltas are dropped.
 enum Partial {
     Text(String),
     Thinking {
@@ -160,6 +175,12 @@ enum Partial {
         name: String,
         json: String,
     },
+    ServerToolUse {
+        id: String,
+        name: String,
+        json: String,
+    },
+    Done(ContentBlock),
     Skipped,
 }
 
@@ -197,6 +218,18 @@ impl Decoder {
                         name,
                         json: String::new(),
                     },
+                    WireBlock::ServerToolUse { id, name } => Partial::ServerToolUse {
+                        id,
+                        name,
+                        json: String::new(),
+                    },
+                    WireBlock::WebSearchToolResult {
+                        tool_use_id,
+                        content,
+                    } => Partial::Done(ContentBlock::WebSearchToolResult {
+                        tool_use_id,
+                        content,
+                    }),
                     WireBlock::Unknown => Partial::Skipped,
                 };
                 self.partials.insert(index, partial);
@@ -219,7 +252,7 @@ impl Decoder {
                         WireDelta::SignatureDelta { signature: more },
                     ) => signature.push_str(&more),
                     (
-                        Some(Partial::ToolUse { json, .. }),
+                        Some(Partial::ToolUse { json, .. } | Partial::ServerToolUse { json, .. }),
                         WireDelta::InputJsonDelta { partial_json },
                     ) => json.push_str(&partial_json),
                     _ => {}
@@ -236,15 +269,14 @@ impl Decoder {
                         signature,
                     }),
                     Some(Partial::ToolUse { id, name, json }) => {
-                        let input = if json.trim().is_empty() {
-                            Value::Object(Default::default())
-                        } else {
-                            serde_json::from_str(&json).map_err(|error| {
-                                server_error(format!("invalid tool input for {name}: {error}"))
-                            })?
-                        };
+                        let input = tool_input(&name, &json)?;
                         Some(ContentBlock::ToolUse { id, name, input })
                     }
+                    Some(Partial::ServerToolUse { id, name, json }) => {
+                        let input = tool_input(&name, &json)?;
+                        Some(ContentBlock::ServerToolUse { id, name, input })
+                    }
+                    Some(Partial::Done(block)) => Some(block),
                     Some(Partial::Skipped) | None => None,
                 };
                 self.blocks.extend(block);
@@ -284,7 +316,19 @@ impl Decoder {
             .cache_creation
             .and_then(|split| split.ephemeral_1h_input_tokens)
             .unwrap_or(self.usage.cache_creation_1h_input_tokens);
+        self.usage.web_search_requests = usage
+            .server_tool_use
+            .and_then(|server| server.web_search_requests)
+            .unwrap_or(self.usage.web_search_requests);
     }
+}
+
+fn tool_input(name: &str, json: &str) -> Result<Value, ProviderError> {
+    if json.trim().is_empty() {
+        return Ok(Value::Object(Default::default()));
+    }
+    serde_json::from_str(json)
+        .map_err(|error| server_error(format!("invalid tool input for {name}: {error}")))
 }
 
 /// Newer stop reasons the contract does not model end the turn like `end_turn` does, except a
@@ -339,5 +383,61 @@ mod tests {
         let mut events = parser.push(b"event: ping\r\ndata: {\"a\":1}\r\n\r\ndata: tail");
         events.extend(parser.finish());
         assert_eq!(events, ["{\"a\":1}", "tail"]);
+    }
+
+    #[test]
+    fn web_search_blocks_are_kept_as_the_api_sent_them() {
+        let events = [
+            r#"{"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":1}}}"#,
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Searching."}}"#,
+            r#"{"type":"content_block_stop","index":0}"#,
+            r#"{"type":"content_block_start","index":1,"content_block":{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{}}}"#,
+            r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"query\":"}}"#,
+            r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"\"paris\"}"}}"#,
+            r#"{"type":"content_block_stop","index":1}"#,
+            r#"{"type":"content_block_start","index":2,"content_block":{"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[{"type":"web_search_result","url":"https://a.test","title":"A","encrypted_content":"EqgfCioI","page_age":null}]}}"#,
+            r#"{"type":"content_block_stop","index":2}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"pause_turn"},"usage":{"output_tokens":40,"server_tool_use":{"web_search_requests":1}}}"#,
+            r#"{"type":"message_stop"}"#,
+        ];
+        let mut decoder = Decoder::default();
+        let events = events
+            .iter()
+            .flat_map(|data| decoder.feed(data).unwrap())
+            .collect::<Vec<_>>();
+        let Some(StreamEvent::MessageDone {
+            message,
+            usage,
+            stop_reason,
+        }) = events.last()
+        else {
+            panic!("no message: {events:?}");
+        };
+        assert_eq!(usage.web_search_requests, 1);
+        assert_eq!(*stop_reason, StopReason::PauseTurn);
+        assert_eq!(
+            serde_json::to_value(&message.content).unwrap(),
+            serde_json::json!([
+                { "type": "text", "text": "Searching." },
+                {
+                    "type": "server_tool_use",
+                    "id": "srvtoolu_1",
+                    "name": "web_search",
+                    "input": { "query": "paris" },
+                },
+                {
+                    "type": "web_search_tool_result",
+                    "tool_use_id": "srvtoolu_1",
+                    "content": [{
+                        "type": "web_search_result",
+                        "url": "https://a.test",
+                        "title": "A",
+                        "encrypted_content": "EqgfCioI",
+                        "page_age": null,
+                    }],
+                },
+            ])
+        );
     }
 }

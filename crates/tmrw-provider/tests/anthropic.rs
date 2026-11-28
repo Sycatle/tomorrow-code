@@ -71,6 +71,7 @@ async fn replays_text_thinking_tool_use_and_usage() {
                     cache_read_input_tokens: 4000,
                     cache_creation_input_tokens: 120,
                     cache_creation_1h_input_tokens: 100,
+                    web_search_requests: 0,
                 },
                 stop_reason: StopReason::ToolUse,
             },
@@ -589,6 +590,56 @@ async fn deferred_tools_follow_the_last_breakpoint_and_carry_none() {
         body["messages"][2]["content"][0]["content"],
         json!([{"type": "tool_reference", "tool_name": "mcp__a__one"}])
     );
+}
+
+#[tokio::test]
+async fn a_server_tool_is_sent_as_its_definition_and_its_blocks_come_back_unchanged() {
+    let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
+    let mut req = conversation(1);
+    req.tools.insert(
+        1,
+        ToolSpec::server(
+            "WebSearch",
+            json!({ "type": "web_search_20250305", "name": "web_search", "max_uses": 8 }),
+        ),
+    );
+    let search = json!({ "query": "paris" });
+    let results = json!([{ "type": "web_search_result", "url": "https://a.test", "encrypted_content": "EqgfCioI" }]);
+    req.messages.push(Message {
+        role: Role::Assistant,
+        content: vec![
+            ContentBlock::ServerToolUse {
+                id: "srvtoolu_1".into(),
+                name: "web_search".into(),
+                input: search.clone(),
+            },
+            ContentBlock::WebSearchToolResult {
+                tool_use_id: "srvtoolu_1".into(),
+                content: results.clone(),
+            },
+            ContentBlock::Text {
+                text: "Paris has 2 million people.".into(),
+            },
+        ],
+    });
+
+    let bodies = sent_bodies(&provider, &server, vec![req]).await;
+
+    let body: Value = serde_json::from_str(&bodies[0]).unwrap();
+    assert_eq!(body["tools"][1]["type"], "web_search_20250305");
+    assert_eq!(body["tools"][1]["name"], "web_search");
+    assert_eq!(body["tools"][1]["max_uses"], 8);
+    // The breakpoint stays on the last client tool, after the server one.
+    assert!(
+        breakpoints_of(&bodies[0])
+            .iter()
+            .any(|(path, _)| path == "/tools/2")
+    );
+    let last = body["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["content"][0]["type"], "server_tool_use");
+    assert_eq!(last["content"][0]["input"], search);
+    assert_eq!(last["content"][1]["type"], "web_search_tool_result");
+    assert_eq!(last["content"][1]["content"], results);
 }
 
 #[test]

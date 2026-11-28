@@ -131,13 +131,17 @@ pub fn result(outcome: &Outcome) -> Value {
                 "outputTokens": outcome.usage.output_tokens,
                 "cacheReadInputTokens": outcome.usage.cache_read_input_tokens,
                 "cacheCreationInputTokens": outcome.usage.cache_creation_input_tokens,
-                "webSearchRequests": 0,
+                "webSearchRequests": outcome.usage.web_search_requests,
                 "costUSD": cost,
             },
         },
         "permission_denials": outcome.permission_denials,
         "terminal_reason": outcome.terminal_reason,
         "uuid": crate::headless::uuid(),
+    });
+    value["usage"]["server_tool_use"] = json!({
+        "web_search_requests": outcome.usage.web_search_requests,
+        "web_fetch_requests": 0,
     });
     // Claude Code's `error_max_turns` result has no such field.
     if outcome.subtype != "error_max_turns" {

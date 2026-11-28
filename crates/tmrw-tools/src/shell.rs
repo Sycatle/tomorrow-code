@@ -1,0 +1,453 @@
+//! Bash commands that run in the background, and `TaskStop`, which ends them.
+//!
+//! The command runs detached, in a process group of its own, and writes to a file the model
+//! reads with `Read`. Claude Code 2.1.326 has no `BashOutput` or `TaskOutput` either: the output
+//! file is the interface.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::future::BoxFuture;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tmrw_provider::ToolSpec;
+use tokio::process::Command;
+
+use crate::task::{Background, CALLER, Finished};
+use crate::{Tool, parse_input};
+
+/// What the model asked for in `timeout` is capped here; without one, a command gets the default.
+pub(crate) const DEFAULT_LIMIT: Duration = Duration::from_secs(30 * 60);
+pub(crate) const MAX_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// The background commands of a session tree. Clones of the `Arc` share them; whatever still runs
+/// when the last one is dropped is killed.
+pub struct Shells {
+    dir: PathBuf,
+    next: AtomicUsize,
+    running: Arc<Mutex<HashMap<String, Running>>>,
+    /// Where an ended command is announced to the session that started it. Like `claude -p`, the
+    /// run waits for its commands and tells the model when each one ends.
+    background: Option<Arc<Background>>,
+}
+
+struct Running {
+    pid: u32,
+    command: String,
+    /// Set by `TaskStop`, so that the output file says who ended the command.
+    stopped: Arc<AtomicBool>,
+}
+
+/// A command that was started: where its output goes.
+pub struct Started {
+    pub id: String,
+    pub output: PathBuf,
+}
+
+impl Shells {
+    /// `dir` receives one `<id>.output` file per command.
+    pub fn new(dir: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            dir,
+            next: AtomicUsize::new(1),
+            running: Arc::default(),
+            background: None,
+        })
+    }
+
+    /// Commands announce their end in `background`, under the session of the tool call.
+    pub fn announced(dir: PathBuf, background: Arc<Background>) -> Arc<Self> {
+        Arc::new(Self {
+            dir,
+            next: AtomicUsize::new(1),
+            running: Arc::default(),
+            background: Some(background),
+        })
+    }
+
+    /// Runs `command` detached, with both output streams in a file. `after` runs once the command
+    /// is over and may return a note for the end of that file (what the sandbox refused).
+    pub fn start(
+        &self,
+        mut command: Command,
+        label: &str,
+        limit: Duration,
+        after: impl FnOnce() -> Option<String> + Send + 'static,
+    ) -> Result<Started, String> {
+        let id = format!("b{}", self.next.fetch_add(1, Ordering::Relaxed));
+        let output = self.dir.join(format!("{id}.output"));
+        let spawned = create_output(&self.dir, &output)
+            .map_err(|err| format!("Cannot create the output file {}: {err}", output.display()))
+            .and_then(|file| {
+                let again = file.try_clone().map_err(|err| {
+                    format!("Cannot open the output file {}: {err}", output.display())
+                })?;
+                command
+                    .stdin(Stdio::null())
+                    .stdout(file)
+                    .stderr(again)
+                    .kill_on_drop(true)
+                    .process_group(0)
+                    .spawn()
+                    .map_err(|err| format!("Failed to start bash: {err}"))
+            });
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(error) => {
+                after();
+                return Err(error);
+            }
+        };
+        let pid = child.id().unwrap_or_default();
+        let stopped = Arc::new(AtomicBool::new(false));
+        self.lock().insert(
+            id.clone(),
+            Running {
+                pid,
+                command: label.to_string(),
+                stopped: stopped.clone(),
+            },
+        );
+
+        let running = self.running.clone();
+        let task = id.clone();
+        let path = output.clone();
+        let announce = self.background.clone().map(|background| {
+            let session = CALLER
+                .try_with(|caller| caller.session.clone())
+                .unwrap_or_default();
+            background.launch(&session);
+            (background, session, label.to_string())
+        });
+        tokio::spawn(async move {
+            let status = tokio::select! {
+                status = child.wait() => Some(status),
+                () = tokio::time::sleep(limit) => {
+                    kill_group(pid);
+                    let _ = child.wait().await;
+                    None
+                }
+            };
+            let (end, success) = match status {
+                None => (
+                    format!(
+                        "[Command stopped after reaching its background time limit of {} s]",
+                        limit.as_secs()
+                    ),
+                    false,
+                ),
+                Some(_) if stopped.load(Ordering::Relaxed) => ("[Command stopped]".into(), false),
+                Some(Ok(status)) => match status.code() {
+                    Some(code) => (format!("[Command exited with code {code}]"), code == 0),
+                    None => ("[Command terminated by a signal]".into(), false),
+                },
+                Some(Err(err)) => (format!("[Command could not be waited for: {err}]"), false),
+            };
+            let note = after().map(|note| format!("\n{note}")).unwrap_or_default();
+            append(&path, &format!("{note}\n{end}\n"));
+            running
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&task);
+            if let Some((background, session, description)) = announce {
+                background.finish(
+                    &session,
+                    Finished {
+                        id: task,
+                        description,
+                        outcome: if success { Ok(end) } else { Err(end) },
+                        output: Some(path),
+                    },
+                );
+            }
+        });
+        Ok(Started { id, output })
+    }
+
+    /// Kills the command and its children; the error lists what runs.
+    pub fn stop(&self, id: &str) -> Result<String, String> {
+        let running = self.lock();
+        let Some(task) = running.get(id) else {
+            let mut ids = running.keys().cloned().collect::<Vec<_>>();
+            ids.sort();
+            return Err(match ids.is_empty() {
+                true => format!("No running background task with ID: {id}. Nothing runs."),
+                false => format!(
+                    "No running background task with ID: {id}. Running: {}.",
+                    ids.join(", ")
+                ),
+            });
+        };
+        task.stopped.store(true, Ordering::Relaxed);
+        kill_group(task.pid);
+        Ok(format!(
+            "Successfully stopped task: {id} ({})",
+            task.command
+        ))
+    }
+
+    /// Kills every command that still runs: the end of a `-p` session.
+    pub fn kill_all(&self) {
+        for task in self.lock().values() {
+            task.stopped.store(true, Ordering::Relaxed);
+            kill_group(task.pid);
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Running>> {
+        self.running.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+impl Drop for Shells {
+    fn drop(&mut self) {
+        self.kill_all();
+    }
+}
+
+/// `kill` rather than `libc::kill`: the workspace denies unsafe code. The command is its own
+/// process group leader, so the negative pid reaches what it spawned.
+fn kill_group(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", "--", &format!("-{pid}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn create_output(dir: &Path, path: &Path) -> std::io::Result<std::fs::File> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    // The output may contain secrets that the command printed.
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+fn append(path: &Path, text: &str) {
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(path) {
+        let _ = file.write_all(text.as_bytes());
+    }
+}
+
+/// Ends a background command.
+pub struct TaskStop {
+    shells: Arc<Shells>,
+}
+
+impl TaskStop {
+    pub fn new(shells: Arc<Shells>) -> Self {
+        Self { shells }
+    }
+}
+
+#[derive(Deserialize)]
+struct Input {
+    task_id: Option<String>,
+    /// The name Claude Code used before `TaskStop`.
+    shell_id: Option<String>,
+}
+
+impl Tool for TaskStop {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            defer_loading: false,
+            name: "TaskStop".into(),
+            description: "Stops a running background task by its ID: a Bash command started \
+                with run_in_background. The command and the processes it started are killed. \
+                Its output file keeps what it wrote."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "task_id": {
+                        "type": "string",
+                        "description": "The ID of the background task to stop"
+                    },
+                    "shell_id": {
+                        "type": "string",
+                        "description": "Deprecated: use task_id instead"
+                    }
+                },
+                "additionalProperties": false,
+                "$schema": "http://json-schema.org/draft-07/schema#"
+            }),
+        }
+    }
+
+    fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move {
+            let input = parse_input::<Input>("TaskStop", input)?;
+            let id = input
+                .task_id
+                .or(input.shell_id)
+                .ok_or("Missing required parameter: task_id")?;
+            self.shells.stop(&id)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::task::Caller;
+
+    fn bash(script: &str) -> Command {
+        let mut command = Command::new("bash");
+        command.arg("-c").arg(script);
+        command
+    }
+
+    async fn output_of(started: &Started, until: &str) -> String {
+        for _ in 0..200 {
+            let text = std::fs::read_to_string(&started.output).unwrap_or_default();
+            if text.contains(until) {
+                return text;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!(
+            "no {until:?} in {:?}",
+            std::fs::read_to_string(&started.output)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_command_writes_its_output_and_its_exit_code_to_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let shells = Shells::new(dir.path().join("tasks"));
+
+        let started = shells
+            .start(
+                bash("echo out; echo err >&2; exit 3"),
+                "demo",
+                DEFAULT_LIMIT,
+                || Some("note".into()),
+            )
+            .unwrap();
+
+        let text = output_of(&started, "[Command exited").await;
+        assert_eq!(started.id, "b1");
+        assert!(text.starts_with("out\nerr\n"), "{text}");
+        assert!(text.contains("note"), "{text}");
+        assert!(text.contains("[Command exited with code 3]"), "{text}");
+        assert!(shells.stop("b1").is_err());
+    }
+
+    #[tokio::test]
+    async fn an_announced_command_is_waited_for_and_notified_to_its_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let background = Background::new();
+        let shells = Shells::announced(dir.path().join("tasks"), background.clone());
+        let caller = Caller {
+            session: "s".into(),
+            ..Caller::default()
+        };
+
+        let started = CALLER
+            .scope(caller, async {
+                shells.start(bash("sleep 0.2; exit 4"), "nap", DEFAULT_LIMIT, || None)
+            })
+            .await
+            .unwrap();
+        let finished = background.wait("s").await;
+
+        assert_eq!(finished.len(), 1);
+        assert_eq!(
+            finished[0].outcome,
+            Err("[Command exited with code 4]".into())
+        );
+        let notification = finished[0].notification();
+        assert!(
+            notification.contains("<task-id>b1</task-id>"),
+            "{notification}"
+        );
+        assert!(
+            notification.contains(&started.output.display().to_string()),
+            "{notification}"
+        );
+        assert!(
+            notification.contains("<status>failed</status>"),
+            "{notification}"
+        );
+        assert!(
+            background.wait("s").await.is_empty(),
+            "nothing left to wait for"
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_kills_the_command_and_what_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("alive");
+        let shells = Shells::new(dir.path().join("tasks"));
+        let script = format!(
+            "(while true; do touch {m}; sleep 0.05; done) & wait",
+            m = marker.display()
+        );
+        let started = shells
+            .start(bash(&script), "loop", DEFAULT_LIMIT, || None)
+            .unwrap();
+        while !marker.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let message = shells.stop(&started.id).unwrap();
+
+        assert!(message.contains("loop"), "{message}");
+        output_of(&started, "[Command stopped]").await;
+        std::fs::remove_file(&marker).unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!marker.exists(), "a child outlived the stop");
+    }
+
+    #[tokio::test]
+    async fn kill_all_ends_every_command_and_a_limit_ends_a_slow_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let shells = Shells::new(dir.path().join("tasks"));
+        let slow = shells
+            .start(bash("sleep 30"), "slow", Duration::from_millis(100), || {
+                None
+            })
+            .unwrap();
+        let other = shells
+            .start(bash("sleep 30"), "other", DEFAULT_LIMIT, || None)
+            .unwrap();
+
+        output_of(&slow, "time limit").await;
+        shells.kill_all();
+
+        output_of(&other, "[Command stopped]").await;
+    }
+
+    #[tokio::test]
+    async fn the_tool_names_the_running_tasks_when_the_id_is_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let shells = Shells::new(dir.path().join("tasks"));
+        let started = shells
+            .start(bash("sleep 30"), "sleeper", DEFAULT_LIMIT, || None)
+            .unwrap();
+        let tool = TaskStop::new(shells.clone());
+
+        let error = tool.call(json!({ "task_id": "b9" })).await.unwrap_err();
+        let ok = tool.call(json!({ "shell_id": started.id })).await.unwrap();
+
+        assert!(error.contains("Running: b1"), "{error}");
+        assert!(ok.contains("sleeper"), "{ok}");
+        assert!(tool.call(json!({})).await.unwrap_err().contains("task_id"));
+    }
+}
