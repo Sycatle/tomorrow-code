@@ -551,6 +551,18 @@ Principe : la sécurité retire des questions au lieu d'en ajouter. Le sandbox e
 ce qu'ils savent trancher ; l'humain n'est dérangé que pour l'irréversible ou l'inconnu. Complète
 l'ADR 0010.
 
+- **Tout accepter :** le mode `bypassPermissions` (`--dangerously-skip-permissions`) reste disponible
+  pour l'autonomie : plus aucune question. Le sandbox reste actif par défaut dans ce mode (fichiers
+  hors du dossier de travail et domaines non autorisés restent fermés) ; le couper demande un choix
+  explicite. Le masquage des secrets et l'audit restent actifs dans tous les cas.
+- **Accepter ce type de demande à l'avenir :** chaque question de permission propose, en plus de
+  « oui une fois » et « non », d'accepter automatiquement les demandes du même type. On choisit :
+  - la portée : cette session, ce projet (settings locaux du projet) ou partout (settings
+    utilisateur) ;
+  - la largeur : cette commande exacte, le motif proposé (par exemple `Bash(npm test:*)`,
+    `WebFetch(domain:docs.rs)`) ou tout l'outil.
+  La règle générée s'affiche et reste modifiable avant d'être enregistrée, dans la syntaxe Claude
+  Code, donc lisible par `claude` aussi.
 - **Posture par défaut :** sandbox actif. Une commande qui tourne dedans (dossier de travail, réseau
   filtré par domaine) passe sans question. On demande seulement pour sortir du sandbox, pour
   l'irréversible (push, suppression hors du dépôt, déploiement) et pour un domaine inconnu.
