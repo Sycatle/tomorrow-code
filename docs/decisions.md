@@ -384,3 +384,22 @@ cas de conflit, ce journal fait foi, et une décision plus bas remplace une déc
   et jamais son build « stealth » (contournement anti-bot contraire à la politique WebFetch).
 - **Tranche 7 :** Obscura (serveur MCP intégré, CDP) est évalué comme backend navigateur à côté de
   chrome-devtools et playwright, sur la fidélité du rendu.
+
+## Écosystème .claude (2026-11-28)
+
+- **Compatibilité complète, avancée en tranche 2 :** skills, hooks, agents, commandes slash et
+  plugins écrits pour Claude Code marchent tels quels dans tmrw (#34 à #37). Validation sur une
+  copie du `~/.claude` réel de l'utilisateur, comparée à `claude -p`, en plus des tests sans réseau.
+- **Plugins :** tmrw charge les plugins installés par `claude` ; l'installation et les marketplaces
+  restent faites par `claude plugin`.
+
+## Providers et comptes (2026-11-28)
+
+- **Agnostique du provider et du modèle, spécialisé selon le choix (ADR 0016) :** adaptateurs natifs
+  Anthropic, OpenAI Responses (clé et ChatGPT), Gemini (clé et Google), plus OpenAI-compatible pour
+  le reste. Profils par famille de modèles : prompt, format d'édition, cache, effort.
+- **Plusieurs comptes par provider :** comptes nommés (cas réel : Claude Ultra et Max), choix par
+  `--account` ou config, bascule sur le compte suivant à l'épuisement d'une fenêtre de quota, jamais
+  vers une clé API sans opt-in. Répartition de charge entre comptes par le router : gardée en tête,
+  pas livrée maintenant.
+- **Ordre :** après #31 et #32, avant l'écosystème `.claude`.
