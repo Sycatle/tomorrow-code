@@ -18,6 +18,9 @@
 //!   `slash_commands`, `skills`, `plugins`, `agents` and `mcp_servers` are empty; `usage` holds
 //!   the four token counters only; `timestamp`, `tool_use_result` and `tool_result_meta` are
 //!   not printed; `rate_limit_event` and `thinking_tokens` lines are never emitted.
+//! - Subagents (`Task`): their messages are journaled under the session that launched them but
+//!   not printed, and `stream-json` carries no `parent_tool_use_id`; a background subagent's
+//!   report is announced by `Event::BackgroundResult` and the run waits for it before it ends.
 //! - `--model` is sent as is: Claude Code aliases such as `sonnet` are not expanded.
 //! - Error results use `error_during_execution`, `terminal_reason: "error"` and an HTTP-like
 //!   `api_error_status` per error kind; Claude Code's exact values for them are not recorded.
@@ -25,6 +28,7 @@
 mod output;
 mod permissions;
 mod recorder;
+mod subagents;
 
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -36,20 +40,14 @@ use serde_json::{Value, json};
 use tmrw_core::{AgentConfig, Command, Event, SessionId, spawn};
 use tmrw_provider::Provider;
 use tmrw_store::Journal;
-use tmrw_tools::{
-    Bash, Edit, FileState, Glob, Grep, Read, TodoList, TodoWrite, ToolRegistry, WebFetch,
-};
 
 use crate::cli::{Cli, InputFormat, OutputFormat, PermissionMode};
 use output::Outcome;
-use permissions::{DENIED_PREFIX, Guarded, Permissions};
+use permissions::{DENIED_PREFIX, Permissions};
 use recorder::{MAX_TURNS, Recorder};
 
 const DEFAULT_SYSTEM: &str = "You are Tomorrow Code, a coding agent running in a terminal. \
 Use the tools to read and search the code and to run commands, then answer concisely.";
-
-/// The small model WebFetch uses to read a page.
-const FETCH_MODEL: &str = "claude-haiku-4-5";
 
 pub struct Env {
     pub cwd: PathBuf,
@@ -102,23 +100,7 @@ async fn run_inner(
         cli.permission_mode
     };
     let permissions = Permissions::new(mode, &cli.allowed_tools, &cli.disallowed_tools, &env.cwd);
-    let mut tools = ToolRegistry::new();
-    let files = FileState::default();
-    tools.register(Guarded::new(Read::new(files.clone()), &permissions));
-    tools.register(Guarded::new(Grep::new(env.cwd.clone()), &permissions));
-    tools.register(Guarded::new(Glob::new(env.cwd.clone()), &permissions));
-    tools.register(Guarded::new(Bash::new(env.cwd.clone()), &permissions));
-    tools.register(Guarded::new(Edit::new(files.clone()), &permissions));
-    tools.register(Guarded::new(tmrw_tools::Write::new(files), &permissions));
-    tools.register(Guarded::new(
-        TodoWrite::new(TodoList::default()),
-        &permissions,
-    ));
-    // The page reader calls the raw provider: its tokens stay out of the run's turn statistics.
-    tools.register(Guarded::new(
-        WebFetch::new(provider.clone(), FETCH_MODEL),
-        &permissions,
-    ));
+    let tools = subagents::registry(&env.cwd, &env.journal, &provider, &permissions);
     let tool_names = tools
         .specs()
         .into_iter()
@@ -177,6 +159,14 @@ async fn run_inner(
                 text.push_str(&delta);
             }
             Event::ThinkingDelta { .. } => {}
+            Event::BackgroundResult { .. } => {
+                // What the model said before the result is not the answer.
+                if line_open {
+                    writeln!(out)?;
+                    line_open = false;
+                }
+                text.clear();
+            }
             Event::ToolCall {
                 id, name, input, ..
             } => {

@@ -70,6 +70,21 @@ const BASH_PARAMETERS: [&str; 4] = [
     "timeout",
 ];
 
+/// Input fields of `Task` that an `Agent(param:value)` rule may match.
+const AGENT_PARAMETERS: [&str; 6] = [
+    "model",
+    "description",
+    "prompt",
+    "subagent_type",
+    "run_in_background",
+    "isolation",
+];
+
+/// `Task`, and `Agent` as Claude Code calls it since 2.1.63.
+pub fn is_agent_tool(name: &str) -> bool {
+    matches!(name, "Agent" | "Task")
+}
+
 impl Rule {
     pub fn parse(behavior: Behavior, source: Source, anchor: PathBuf, text: &str) -> Option<Self> {
         let text = text.trim();
@@ -96,7 +111,8 @@ impl Rule {
     /// The rule is about this tool, not looking at what the call does.
     pub fn names(&self, tool: &str) -> bool {
         let rule = self.tool.as_str();
-        if rule == tool {
+        // `Agent` is the new name of `Task`: a rule written with either names both.
+        if rule == tool || (is_agent_tool(rule) && is_agent_tool(tool)) {
             return true;
         }
         if tool.starts_with("mcp__") {
@@ -142,6 +158,8 @@ impl Rule {
             "Bash" => is_name && (BASH_PARAMETERS.contains(&name) || name == "command"),
             "WebFetch" => is_name && name != "domain",
             "Read" | "Edit" | "Write" | "Glob" | "Grep" | "NotebookEdit" | "MultiEdit" => false,
+            // `Agent(name)` is an agent type, and a name may hold a `:` (`plugin:agent`).
+            "Agent" | "Task" => AGENT_PARAMETERS.contains(&name),
             _ => is_name,
         };
         parameter.then_some((name, value.trim()))

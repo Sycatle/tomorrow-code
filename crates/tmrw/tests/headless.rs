@@ -445,7 +445,8 @@ async fn stream_json_with_a_tool_matches_the_recorded_sequence_and_shapes() {
             "Edit",
             "Write",
             "TodoWrite",
-            "WebFetch"
+            "WebFetch",
+            "Task"
         ])
     );
     assert_eq!(lines[0]["permissionMode"], "default");
@@ -1007,4 +1008,176 @@ fn every_claude_permission_mode_parses() {
         Cli::try_parse_from(["tmrw", "-p", "x", "--permission-mode", mode]).unwrap();
     }
     assert!(Cli::try_parse_from(["tmrw", "-p", "x", "--permission-mode", "yolo"]).is_err());
+}
+
+// --- Subagents -------------------------------------------------------------------------------
+
+fn task_call(id: &str, agent: &str, prompt: &str) -> Script {
+    tool_reply(
+        id,
+        "Task",
+        json!({ "description": "look around", "prompt": prompt, "subagent_type": agent }),
+    )
+}
+
+fn tool_names(request: &Request) -> Vec<&str> {
+    request
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect()
+}
+
+fn last_tool_result(request: &Request) -> String {
+    match request.messages.last().unwrap().content.last().unwrap() {
+        ContentBlock::ToolResult { content, .. } => content.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_markdown_agent_runs_with_its_tools_and_model_under_the_policy_of_the_parent() {
+    let sandbox = Sandbox::new();
+    std::fs::create_dir_all(sandbox.work().join(".claude/agents")).unwrap();
+    std::fs::write(
+        sandbox.work().join(".claude/agents/reviewer.md"),
+        "---\nname: reviewer\ndescription: Reviews a change\ntools: Read, Bash\nmodel: haiku\n---\nYou review code.\n",
+    )
+    .unwrap();
+    let marker = sandbox.work().join("created.txt");
+    let provider = Scripted::new(vec![
+        task_call("toolu_1", "reviewer", "review src"),
+        tool_reply(
+            "toolu_2",
+            "Bash",
+            json!({ "command": format!("touch {}", marker.display()) }),
+        ),
+        text_reply("Review: looks fine"),
+        text_reply("The reviewer found nothing."),
+    ]);
+
+    let outcome = sandbox
+        .run(&["review it", "--output-format", "json"], &provider)
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let result = &outcome.lines()[0];
+    assert_eq!(result["result"], "The reviewer found nothing.");
+    assert!(
+        !marker.exists(),
+        "the parent's policy refuses Bash in the subagent"
+    );
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 4);
+    let parent = &requests[0];
+    assert!(tool_names(parent).contains(&"Task"));
+    let task = parent
+        .tools
+        .iter()
+        .find(|tool| tool.name == "Task")
+        .unwrap();
+    for agent in [
+        "general-purpose",
+        "Explore",
+        "Plan",
+        "reviewer: Reviews a change",
+    ] {
+        assert!(task.description.contains(agent), "{agent}");
+    }
+
+    let child = &requests[1];
+    assert_eq!(child.model, "claude-haiku-4-5", "the haiku alias");
+    assert!(child.system.starts_with("You review code."));
+    assert_eq!(tool_names(child), ["Read", "Bash"]);
+    assert_eq!(child.messages.len(), 1, "a context of its own");
+    assert!(last_tool_result(&requests[2]).starts_with("Permission denied:"));
+    assert_eq!(requests[3].model, parent.model);
+    assert_eq!(last_tool_result(&requests[3]), "Review: looks fine");
+
+    let journal =
+        tmrw_store::Journal::open(sandbox.dir.path().join("data").join("journal.db")).unwrap();
+    let session = result["session_id"].as_str().unwrap();
+    let children = journal.children(session).unwrap();
+    assert_eq!(children.len(), 1);
+    let messages = journal.messages(&children[0]).unwrap();
+    assert_eq!(messages.len(), 4, "prompt, Bash call, refusal, report");
+    assert_eq!(
+        messages[3].content,
+        [ContentBlock::Text {
+            text: "Review: looks fine".into()
+        }]
+    );
+    assert_eq!(
+        journal
+            .latest_session(&sandbox.work().to_string_lossy())
+            .unwrap()
+            .as_deref(),
+        Some(session),
+        "--continue never resumes a subagent"
+    );
+}
+
+#[tokio::test]
+async fn a_deny_rule_on_an_agent_type_stops_that_agent_only() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![
+        task_call("toolu_1", "Explore", "find it"),
+        task_call("toolu_2", "Plan", "plan it"),
+        text_reply("Plan: nothing to do."),
+        text_reply("Done."),
+    ]);
+
+    let outcome = sandbox
+        .run(
+            &[
+                "go",
+                "--output-format",
+                "json",
+                "--disallowedTools",
+                "Agent(Explore)",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 4, "only the Plan agent called the model");
+    let denied = last_tool_result(&requests[1]);
+    assert!(denied.starts_with("Permission denied:"), "{denied}");
+    assert!(denied.contains("Agent(Explore)"), "{denied}");
+    let result = &outcome.lines()[0];
+    assert_eq!(result["permission_denials"][0]["tool_name"], "Task");
+    assert_eq!(result["permission_denials"].as_array().unwrap().len(), 1);
+    assert_eq!(last_tool_result(&requests[3]), "Plan: nothing to do.");
+}
+
+#[tokio::test]
+async fn an_api_error_in_a_subagent_is_a_tool_error_and_the_run_exits_zero() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![
+        task_call("toolu_1", "general-purpose", "do it"),
+        failure(ErrorKind::Overloaded, "overloaded_error"),
+        text_reply("The agent failed."),
+    ]);
+
+    let outcome = sandbox
+        .run(
+            &["go", "--output-format", "stream-json", "--verbose"],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let lines = outcome.lines();
+    let result = lines.iter().find(|line| line["type"] == "user").unwrap();
+    assert_eq!(result["message"]["content"][0]["is_error"], true);
+    assert!(
+        result["message"]["content"][0]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("Agent terminated early due to an API error (Overloaded)")
+    );
+    assert_eq!(lines.last().unwrap()["result"], "The agent failed.");
 }

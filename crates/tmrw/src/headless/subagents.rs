@@ -1,0 +1,120 @@
+//! The tools of a headless session and what its subagents need from the host: their journal and
+//! the same guarded tools as the main conversation, so that the parent's permissions apply to
+//! every call a subagent makes.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use tmrw_core::{Child, SubagentHost, Subagents};
+use tmrw_provider::Provider;
+use tmrw_store::Journal;
+use tmrw_tools::{
+    Background, Bash, Edit, FileState, Glob, Grep, Read, SubagentRun, Task, TodoList, TodoWrite,
+    Tool, ToolRegistry, WebFetch, load_agents,
+};
+
+use super::permissions::{Guarded, Permissions};
+use super::recorder::Recorder;
+
+/// The small model WebFetch uses to read a page.
+const FETCH_MODEL: &str = "claude-haiku-4-5";
+
+/// The tools of the main conversation, `Task` last. Subagents get the same tools, in the same
+/// order, from [`Host::tools`], so that one with all of them reads the parent's cached prefix.
+pub fn registry(
+    cwd: &Path,
+    journal: &Path,
+    provider: &Arc<dyn Provider>,
+    permissions: &Permissions,
+) -> ToolRegistry {
+    let host = Arc::new(Host {
+        cwd: cwd.to_path_buf(),
+        journal: journal.to_path_buf(),
+        provider: provider.clone(),
+        permissions: permissions.clone(),
+    });
+    let background = Background::new();
+    let runner = Subagents::new(host.clone(), background.clone());
+    let agents = load_agents(cwd, claude_config_dir().as_deref());
+    let task: Arc<dyn Tool> = Arc::new(Guarded::new(
+        Task::new(background.clone(), runner.clone(), agents),
+        permissions,
+    ));
+    runner.install(&task);
+    let mut tools = host.tools();
+    tools.register_shared(task);
+    tools.set_background(background);
+    tools
+}
+
+struct Host {
+    cwd: PathBuf,
+    journal: PathBuf,
+    provider: Arc<dyn Provider>,
+    permissions: Permissions,
+}
+
+impl SubagentHost for Host {
+    fn tools(&self) -> ToolRegistry {
+        let mut tools = ToolRegistry::new();
+        let files = FileState::default();
+        tools.register(Guarded::new(Read::new(files.clone()), &self.permissions));
+        tools.register(Guarded::new(Grep::new(self.cwd.clone()), &self.permissions));
+        tools.register(Guarded::new(Glob::new(self.cwd.clone()), &self.permissions));
+        tools.register(Guarded::new(Bash::new(self.cwd.clone()), &self.permissions));
+        tools.register(Guarded::new(Edit::new(files.clone()), &self.permissions));
+        tools.register(Guarded::new(
+            tmrw_tools::Write::new(files),
+            &self.permissions,
+        ));
+        tools.register(Guarded::new(
+            TodoWrite::new(TodoList::default()),
+            &self.permissions,
+        ));
+        // The page reader calls the raw provider: its tokens stay out of the run's turn statistics.
+        tools.register(Guarded::new(
+            WebFetch::new(self.provider.clone(), FETCH_MODEL),
+            &self.permissions,
+        ));
+        tools
+    }
+
+    fn open(&self, run: &SubagentRun) -> Result<Child, String> {
+        let id = super::uuid();
+        let cwd = self.cwd.to_string_lossy();
+        // One connection per subagent: the journal of the run is not shared between tasks.
+        let journal = Journal::open(&self.journal)
+            .map_err(|error| format!("cannot open the journal: {error}"))?;
+        journal
+            .open_child_session(&id, &run.parent.session, &cwd)
+            .map_err(|error| format!("cannot write the journal: {error}"))?;
+        let recorder = Recorder::new(self.provider.clone(), 0, None);
+        let session = id.clone();
+        let journaled = recorder.clone();
+        Ok(Child {
+            id,
+            provider: recorder,
+            system: format!("{}\n\nWorking directory: {cwd}", run.agent.prompt),
+            finish: Box::new(move || {
+                // A subagent cannot warn the run about a journal that stopped: the main
+                // conversation's own writes report it.
+                let _ = journaled
+                    .take_unjournaled()
+                    .iter()
+                    .try_for_each(|message| journal.append(&session, message));
+            }),
+        })
+    }
+}
+
+/// `$CLAUDE_CONFIG_DIR` or `~/.claude`, where the user's agents live.
+fn claude_config_dir() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|home| !home.is_empty())
+                .map(|home| PathBuf::from(home).join(".claude"))
+        })
+}

@@ -2,12 +2,14 @@
 //! The only interface is `Command` in and `Event` out (ADR 0002, 0008, 0014).
 
 mod agent;
+mod subagent;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tmrw_provider::{ErrorKind, Message, StopReason, Usage};
 
 pub use agent::{AgentConfig, spawn};
+pub use subagent::{Child, SubagentHost, Subagents};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -60,6 +62,14 @@ pub enum Event {
         session_id: SessionId,
         stop_reason: StopReason,
         usage: Usage,
+    },
+    /// A subagent launched with `run_in_background` ended. Its report reaches the model as a user
+    /// message; the host uses this event to tell it apart from the answer to the prompt.
+    BackgroundResult {
+        session_id: SessionId,
+        id: String,
+        content: String,
+        is_error: bool,
     },
     /// Closes a turn cut short by `Command::Interrupt`; no `TurnEnd` follows.
     Interrupted {

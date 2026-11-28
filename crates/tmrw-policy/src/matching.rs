@@ -5,7 +5,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::path::Pattern;
-use crate::rule::{Behavior, Match, Rule, Source};
+use crate::rule::{Behavior, Match, Rule, Source, is_agent_tool};
 use crate::units::{Access, Subject, Unit};
 use crate::{Mode, Policy, bash, web};
 
@@ -100,7 +100,8 @@ impl Policy {
             ),
             Subject::Command(_) => format!("{tool} needs approval to run this command"),
             Subject::Domain(host) => format!("{tool} needs approval to fetch {host}"),
-            Subject::Opaque if tool == "TodoWrite" => return None,
+            // Launching a subagent is free: what it does is checked tool by tool, with these rules.
+            Subject::Opaque if tool == "TodoWrite" || is_agent_tool(tool) => return None,
             Subject::Opaque => format!("{tool} needs approval"),
             Subject::Missing => format!("{tool} needs approval: its input cannot be read"),
             Subject::Unanalyzable(why) => format!("{tool} needs approval: {why}"),
@@ -138,6 +139,14 @@ impl Policy {
                 None => Match::Unevaluable,
             },
             Subject::Unanalyzable(_) => Match::No,
+            // `Agent(Explore)` names the agent type the call launches.
+            Subject::Opaque if is_agent_tool(&rule.tool) && is_agent_tool(&unit.tool) => {
+                let agent = input
+                    .get("subagent_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("general-purpose");
+                flag(bash::wildcard(specifier, agent))
+            }
             Subject::Path { .. } | Subject::Opaque | Subject::Missing => Match::Unevaluable,
         }
     }

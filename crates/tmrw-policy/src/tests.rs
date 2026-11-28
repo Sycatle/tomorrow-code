@@ -405,7 +405,7 @@ fn default_mode_reads_the_working_directories_and_asks_for_the_rest() {
     assert!(is_ask(&edit(&policy, "src/a.rs")));
     assert!(is_ask(&fetch(&policy, "https://example.com")));
     assert!(is_ask(&policy.check("mcp__srv__tool", &json!({}))));
-    assert!(is_ask(&policy.check("Task", &json!({}))));
+    assert!(is_allow(&policy.check("Task", &json!({}))));
     assert!(is_allow(
         &policy.check("TodoWrite", &json!({ "todos": [] }))
     ));
@@ -777,10 +777,11 @@ fn a_parameter_rule_denies_on_an_input_field() {
         ],
     );
     assert!(is_deny(&policy.check("Agent", &json!({ "model": "opus" }))));
-    assert!(is_ask(
+    assert!(is_deny(&policy.check("Task", &json!({ "model": "opus" }))));
+    assert!(is_allow(
         &policy.check("Agent", &json!({ "model": "sonnet" }))
     ));
-    assert!(is_ask(&policy.check("Agent", &json!({}))));
+    assert!(is_allow(&policy.check("Agent", &json!({}))));
     assert!(is_deny(&policy.check(
         "Bash",
         &json!({ "command": "ls", "run_in_background": true })
@@ -791,6 +792,60 @@ fn a_parameter_rule_denies_on_an_input_field() {
     )));
     assert!(is_deny(
         &policy.check("mcp__srv__run", &json!({ "mode": "fast" }))
+    ));
+}
+
+#[test]
+fn an_agent_rule_names_the_agent_type_and_task_is_the_same_tool() {
+    let policy = make(
+        Mode::Default,
+        Rules {
+            deny: &["Agent(Explore)", "Task(review-*)", "Agent(acme:planner)"],
+            ..Rules::default()
+        },
+    );
+    for tool in ["Task", "Agent"] {
+        let launch = |agent: &str| policy.check(tool, &json!({ "subagent_type": agent }));
+        assert!(is_deny(&launch("Explore")), "{tool}");
+        assert!(is_deny(&launch("review-security")), "{tool}");
+        assert!(is_deny(&launch("acme:planner")), "{tool}");
+        assert!(is_allow(&launch("Plan")), "{tool}");
+        assert!(is_allow(&launch("explorer")), "{tool}");
+        assert!(is_allow(&policy.check(tool, &json!({}))), "{tool}");
+    }
+    let reason = match policy.check("Task", &json!({ "subagent_type": "Explore" })) {
+        Decision::Deny(reason) => reason,
+        other => panic!("{other:?}"),
+    };
+    assert!(reason.contains("Agent(Explore)"), "{reason}");
+
+    let general = make(
+        Mode::Default,
+        Rules {
+            deny: &["Task(general-purpose)"],
+            ..Rules::default()
+        },
+    );
+    assert!(
+        is_deny(&general.check("Task", &json!({}))),
+        "the default type"
+    );
+}
+
+#[test]
+fn an_agent_ask_rule_asks_and_the_other_agent_types_launch() {
+    let policy = make(
+        Mode::BypassPermissions,
+        Rules {
+            ask: &["Agent(Plan)"],
+            ..Rules::default()
+        },
+    );
+    assert!(is_ask(
+        &policy.check("Task", &json!({ "subagent_type": "Plan" }))
+    ));
+    assert!(is_allow(
+        &policy.check("Task", &json!({ "subagent_type": "Explore" }))
     ));
 }
 
@@ -847,7 +902,7 @@ fn an_unevaluable_allow_allows_nothing() {
         assert!(is_ask(&edit(&policy, "a")), "{rule}");
         assert!(is_ask(&fetch(&policy, "https://x.com")), "{rule}");
         assert!(
-            is_ask(&policy.check("Agent", &json!({ "model": "opus" }))),
+            is_ask(&policy.check("mcp__srv__run", &json!({ "model": "opus" }))),
             "{rule}"
         );
         assert!(

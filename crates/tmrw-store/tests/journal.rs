@@ -120,3 +120,42 @@ fn the_journal_is_private_to_the_user() {
     assert_eq!(mode(&path), 0o600);
     assert_eq!(mode(path.parent().unwrap()), 0o700);
 }
+
+#[test]
+fn a_subagent_session_hangs_under_its_parent_and_is_never_resumed() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    journal.open_session("parent", "/work").unwrap();
+    journal
+        .open_child_session("child", "parent", "/work")
+        .unwrap();
+    journal.append("parent", &user("1")).unwrap();
+    journal.append("child", &user("2")).unwrap();
+
+    assert_eq!(journal.children("parent").unwrap(), ["child"]);
+    assert!(journal.children("child").unwrap().is_empty());
+    assert_eq!(journal.messages("child").unwrap(), [user("2")]);
+    assert_eq!(
+        journal.latest_session("/work").unwrap().as_deref(),
+        Some("parent")
+    );
+}
+
+#[test]
+fn a_version_1_journal_gains_the_parent_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    {
+        let raw = rusqlite_connection(&path);
+        raw.execute_batch(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT NOT NULL, created_at INTEGER NOT NULL);
+             INSERT INTO sessions VALUES ('old', '/work', 1);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    }
+    let journal = Journal::open(&path).unwrap();
+    journal.open_child_session("child", "old", "/work").unwrap();
+    assert_eq!(journal.children("old").unwrap(), ["child"]);
+    assert!(journal.has_session("old").unwrap());
+}

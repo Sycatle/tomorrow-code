@@ -5,13 +5,13 @@ use futures::StreamExt;
 use tmrw_provider::{
     ContentBlock, ErrorKind, Message, Provider, Request, Role, StopReason, StreamEvent, Usage,
 };
-use tmrw_tools::ToolRegistry;
+use tmrw_tools::{CALLER, Caller, Finished, ToolRegistry};
 use tokio::sync::mpsc;
 
 use crate::{Command, Event, SessionId};
 
 const CHANNEL_CAPACITY: usize = 256;
-const MAX_TOKENS: u32 = 32_000;
+pub(crate) const MAX_TOKENS: u32 = 32_000;
 
 pub struct AgentConfig {
     pub provider: Arc<dyn Provider>,
@@ -46,6 +46,7 @@ pub fn spawn(config: AgentConfig) -> (mpsc::Sender<Command>, mpsc::Receiver<Even
                         id: session_id.clone(),
                         config: config.clone(),
                         events: event_tx.clone(),
+                        depth: 0,
                         history: match &command {
                             Command::Resume { history, .. } => history.clone(),
                             _ => Vec::new(),
@@ -66,15 +67,17 @@ pub fn spawn(config: AgentConfig) -> (mpsc::Sender<Command>, mpsc::Receiver<Even
     (command_tx, event_rx)
 }
 
-struct Session {
-    id: SessionId,
-    config: Arc<AgentConfig>,
-    events: mpsc::Sender<Event>,
-    history: Vec<Message>,
+pub(crate) struct Session {
+    pub(crate) id: SessionId,
+    pub(crate) config: Arc<AgentConfig>,
+    pub(crate) events: mpsc::Sender<Event>,
+    pub(crate) history: Vec<Message>,
+    /// 0 for the main conversation, 1 for a subagent of it, and so on.
+    pub(crate) depth: u32,
 }
 
 /// The event receiver was dropped: nobody listens, so the session stops.
-struct Closed;
+pub(crate) struct Closed;
 
 async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>) {
     let mut queued = VecDeque::new();
@@ -136,7 +139,7 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
 impl Session {
     /// Runs provider calls and tools until the model stops asking for tools. Returns the event
     /// that closes the turn: `TurnEnd` or `Error`.
-    async fn run_turn(&mut self) -> Result<Event, Closed> {
+    pub(crate) async fn run_turn(&mut self) -> Result<Event, Closed> {
         let mut usage = Usage::default();
         loop {
             let mut stream = self.config.provider.stream(Request {
@@ -191,11 +194,25 @@ impl Session {
                 .collect::<Vec<_>>();
             self.history.push(message);
             if stop_reason != StopReason::ToolUse || tool_uses.is_empty() {
-                return Ok(Event::TurnEnd {
-                    session_id: self.id.clone(),
-                    stop_reason,
-                    usage,
+                // Subagents running in the background belong to this turn: the model gets their
+                // results and answers again before the turn ends.
+                let finished = match self.config.tools.background() {
+                    Some(background) => background.wait(&self.id.0).await,
+                    None => Vec::new(),
+                };
+                if finished.is_empty() {
+                    return Ok(Event::TurnEnd {
+                        session_id: self.id.clone(),
+                        stop_reason,
+                        usage,
+                    });
+                }
+                let content = self.notify(finished).await?;
+                self.history.push(Message {
+                    role: Role::User,
+                    content,
                 });
+                continue;
             }
 
             let mut results = Vec::new();
@@ -225,11 +242,36 @@ impl Session {
                     is_error,
                 });
             }
+            // Background results that arrived meanwhile follow the tool results in the same message.
+            let finished = match self.config.tools.background() {
+                Some(background) => background.drain(&self.id.0),
+                None => Vec::new(),
+            };
+            results.extend(self.notify(finished).await?);
             self.history.push(Message {
                 role: Role::User,
                 content: results,
             });
         }
+    }
+
+    /// Tells the host about background subagents that ended, and returns the text blocks that tell
+    /// the model.
+    async fn notify(&self, finished: Vec<Finished>) -> Result<Vec<ContentBlock>, Closed> {
+        let mut blocks = Vec::new();
+        for item in finished {
+            self.emit(Event::BackgroundResult {
+                session_id: self.id.clone(),
+                id: item.id.clone(),
+                content: item.outcome.clone().unwrap_or_else(|error| error),
+                is_error: item.outcome.is_err(),
+            })
+            .await?;
+            blocks.push(ContentBlock::Text {
+                text: item.notification(),
+            });
+        }
+        Ok(blocks)
     }
 
     async fn run_tool(&self, name: &str, input: serde_json::Value) -> Result<String, String> {
@@ -244,10 +286,15 @@ impl Session {
                  Use one of the allowed tools or finish without it."
             ));
         }
-        match self.config.tools.get(name) {
-            Some(tool) => tool.call(input).await,
-            None => Err(format!("Unknown tool: {name}")),
-        }
+        let Some(tool) = self.config.tools.get(name) else {
+            return Err(format!("Unknown tool: {name}"));
+        };
+        let caller = Caller {
+            session: self.id.0.clone(),
+            model: self.config.model.clone(),
+            depth: self.depth,
+        };
+        CALLER.scope(caller, tool.call(input)).await
     }
 
     async fn emit(&self, event: Event) -> Result<(), Closed> {

@@ -20,7 +20,8 @@ pub enum Error {
 }
 
 /// Rows are only ever inserted: triggers abort any `UPDATE` or `DELETE`. The schema version is
-/// `user_version`; a migration adds tables or columns and never rewrites rows.
+/// `user_version`; a migration adds tables or columns and never rewrites rows. Version 2 adds
+/// `sessions.parent_id`, the session that launched a subagent.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -43,7 +44,6 @@ CREATE TRIGGER IF NOT EXISTS messages_no_update BEFORE UPDATE ON messages
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS messages_no_delete BEFORE DELETE ON messages
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
-PRAGMA user_version = 1;
 ";
 
 pub struct Journal {
@@ -62,6 +62,7 @@ impl Journal {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         Ok(Self { conn })
     }
 
@@ -72,6 +73,24 @@ impl Journal {
             params![id, cwd, now_ms()],
         )?;
         Ok(())
+    }
+
+    /// Records the session of a subagent under the session that launched it.
+    pub fn open_child_session(&self, id: &str, parent_id: &str, cwd: &str) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO sessions (id, cwd, created_at, parent_id) VALUES (?1, ?2, ?3, ?4)",
+            params![id, cwd, now_ms(), parent_id],
+        )?;
+        Ok(())
+    }
+
+    /// The subagent sessions launched by `parent_id`, oldest first.
+    pub fn children(&self, parent_id: &str) -> Result<Vec<String>, Error> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id FROM sessions WHERE parent_id = ?1 ORDER BY created_at, rowid")?;
+        let rows = statement.query_map([parent_id], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn has_session(&self, id: &str) -> Result<bool, Error> {
@@ -121,18 +140,33 @@ impl Journal {
         .collect()
     }
 
-    /// The session of `cwd` that received the most recent message.
+    /// The session of `cwd` that received the most recent message. Subagent sessions are not
+    /// candidates: resuming one would drop the conversation that launched it.
     pub fn latest_session(&self, cwd: &str) -> Result<Option<String>, Error> {
         Ok(self
             .conn
             .query_row(
                 "SELECT m.session_id FROM messages m JOIN sessions s ON s.id = m.session_id
-                 WHERE s.cwd = ?1 ORDER BY m.seq DESC LIMIT 1",
+                 WHERE s.cwd = ?1 AND s.parent_id IS NULL ORDER BY m.seq DESC LIMIT 1",
                 [cwd],
                 |row| row.get(0),
             )
             .optional()?)
     }
+}
+
+fn migrate(conn: &Connection) -> Result<(), Error> {
+    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version < 2 {
+        let has_parent = conn
+            .prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'parent_id'")?
+            .exists([])?;
+        if !has_parent {
+            conn.execute("ALTER TABLE sessions ADD COLUMN parent_id TEXT", [])?;
+        }
+        conn.pragma_update(None, "user_version", 2)?;
+    }
+    Ok(())
 }
 
 fn now_ms() -> i64 {

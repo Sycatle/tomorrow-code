@@ -24,7 +24,7 @@ serde_json.workspace = true
 similar.workspace = true
 strip-ansi-escapes.workspace = true
 tmrw-provider.workspace = true
-tokio = { workspace = true, features = ["fs", "process", "rt", "time"] }
+tokio = { workspace = true, features = ["fs", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
 tempfile.workspace = true
