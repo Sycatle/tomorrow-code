@@ -134,6 +134,28 @@ cas de conflit, ce journal fait foi, et une décision plus bas remplace une déc
 - **Langue :** catalogue EN (par défaut) et FR dès le début.
 - **Style :** palette ANSI du terminal, un seul accent, mode contraste élevé.
 
+### Cadrage détaillé (2026-11-28)
+
+- **Surfaces :** le TUI est l'outil quotidien et passe d'abord (tranche 3). Le web est un cockpit de
+  supervision, pas un second client complet.
+- **Conversation TUI :** épurée, pleine largeur, comme Claude Code. Raisonnement replié en une ligne,
+  un outil par ligne (« Read src/main.rs (120 lignes) ») dépliable, diffs d'édition visibles, Ctrl-O
+  pour tout déplier. Une touche ouvre un panneau latéral à la demande : fichiers modifiés, todos,
+  sous-agents, contexte.
+- **Ligne d'état permanente :** modèle et effort (avec la profondeur), compte nommé et occupation
+  des fenêtres 5 h / 7 j (avertissement avant bascule), contexte utilisé et taux de cache, coût de
+  la session (dollars ou équivalent de quota).
+- **Clavier :** les touches de Claude Code à l'identique (shift+tab, Échap, double Échap, `@`, `/`,
+  `!`, `#`), plus la palette Ctrl-K qui cherche commandes, skills, sessions, modèles et comptes.
+- **Permissions :** encadré en ligne avec l'aperçu (diff, commande) ; oui, oui et toujours, non avec
+  consigne. La règle « toujours » proposée est éditable avant d'être enregistrée.
+- **Plusieurs sessions :** une seule à l'écran ; Ctrl-K ou une touche ouvre la liste (en cours, en
+  attente de décision, finies) et y bascule. Ni onglets ni splits.
+- **Cockpit web :** sessions en direct (suivre et répondre), inbox des décisions en un clic pensée
+  pour le téléphone, coûts et quotas par compte, objectifs et tickets.
+- **Stack web :** pages servies par le binaire `tmrw` (HTML, un peu de JS, mises à jour par SSE),
+  embarquées dans le binaire. Pas de build JS séparé.
+
 ## Moteur, exécutants, méthode
 
 - **Moteur natif :** il doit faire mieux que Claude Code (tokens, perf, succès). Il s'inspire des
@@ -403,3 +425,8 @@ cas de conflit, ce journal fait foi, et une décision plus bas remplace une déc
   vers une clé API sans opt-in. Répartition de charge entre comptes par le router : gardée en tête,
   pas livrée maintenant.
 - **Ordre :** après #31 et #32, avant l'écosystème `.claude`.
+- **Modèles locaux (Ollama) :** n'importe quel modèle servi par Ollama, par l'adaptateur
+  OpenAI-compatible, avec un profil adapté (prompt court, jeu d'outils réduit, réparation des appels
+  d'outils au JSON cassé, fenêtre de contexte lue dans Ollama, coût nul). Pas d'essai réel pour
+  l'instant : ni Ollama installé, ni abonnement OpenAI ou Gemini ; #40 et #41 sont validés contre un
+  faux serveur.
