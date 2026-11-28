@@ -4,8 +4,8 @@ use common::{FAR, Reply, TempDir, TestServer, collect, config, request, write_cl
 use futures::StreamExt;
 use serde_json::{Value, json};
 use tmrw_provider::{
-    AnthropicProvider, ContentBlock, ErrorKind, Message, Provider, Request, Role, Secret,
-    StopReason, StreamEvent, ToolSpec, Usage,
+    AnthropicProvider, ContentBlock, ErrorKind, Message, Provider, Request, ResultBlock, Role,
+    Secret, StopReason, StreamEvent, ToolContent, ToolSpec, Usage,
 };
 
 const TOOLS_SSE: &str = include_str!("fixtures/message_tools.sse");
@@ -375,6 +375,7 @@ async fn tools_are_sent_in_the_anthropic_shape() {
     let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
     let mut req = request();
     req.tools = vec![tmrw_provider::ToolSpec {
+        defer_loading: false,
         name: "get_weather".into(),
         description: "Weather".into(),
         input_schema: json!({"type": "object"}),
@@ -388,6 +389,7 @@ async fn tools_are_sent_in_the_anthropic_shape() {
 
 fn tool(name: &str, schema: Value) -> ToolSpec {
     ToolSpec {
+        defer_loading: false,
         name: name.into(),
         description: format!("{name} tool"),
         input_schema: schema,
@@ -545,6 +547,66 @@ async fn oauth_breakpoints_cover_tools_moved_system_and_last_block() {
     let body: Value = serde_json::from_str(&bodies[0]).unwrap();
     assert_eq!(body["messages"][0]["content"][0]["text"], "Be brief.\n\n");
     assert_eq!(body["messages"][4]["content"][0]["type"], "tool_result");
+}
+
+#[tokio::test]
+async fn deferred_tools_follow_the_last_breakpoint_and_carry_none() {
+    let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
+    let mut req = conversation(1);
+    req.tools
+        .extend(["mcp__a__one", "mcp__a__two"].map(|name| ToolSpec {
+            defer_loading: true,
+            ..tool(name, json!({"type": "object"}))
+        }));
+    req.messages[2] = Message {
+        role: Role::User,
+        content: vec![ContentBlock::ToolResult {
+            tool_use_id: "toolu_0".into(),
+            content: ToolContent::Blocks(vec![ResultBlock::ToolReference {
+                tool_name: "mcp__a__one".into(),
+            }]),
+            is_error: false,
+        }],
+    };
+
+    let bodies = sent_bodies(&provider, &server, vec![req]).await;
+
+    let body: Value = serde_json::from_str(&bodies[0]).unwrap();
+    assert_eq!(body["tools"][2]["defer_loading"], true);
+    assert_eq!(body["tools"][3]["defer_loading"], true);
+    assert_eq!(body["tools"][1].get("defer_loading"), None);
+    assert!(
+        breakpoints_of(&bodies[0])
+            .iter()
+            .all(|(path, _)| path != "/tools/2" && path != "/tools/3")
+    );
+    assert!(
+        breakpoints_of(&bodies[0])
+            .iter()
+            .any(|(path, _)| path == "/tools/1")
+    );
+    assert_eq!(
+        body["messages"][2]["content"][0]["content"],
+        json!([{"type": "tool_reference", "tool_name": "mcp__a__one"}])
+    );
+}
+
+#[test]
+fn a_journaled_tool_result_with_a_string_content_still_reads() {
+    let old = r#"{"type":"tool_result","tool_use_id":"toolu_1","content":"fn main() {}","is_error":false}"#;
+    let block: ContentBlock = serde_json::from_str(old).unwrap();
+    assert_eq!(
+        block,
+        ContentBlock::ToolResult {
+            tool_use_id: "toolu_1".into(),
+            content: "fn main() {}".into(),
+            is_error: false,
+        }
+    );
+    assert_eq!(serde_json::to_string(&block).unwrap(), old);
+    let blocks = r#"{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"tool_reference","tool_name":"mcp__a__one"}],"is_error":false}"#;
+    let block: ContentBlock = serde_json::from_str(blocks).unwrap();
+    assert_eq!(serde_json::to_string(&block).unwrap(), blocks);
 }
 
 #[tokio::test]

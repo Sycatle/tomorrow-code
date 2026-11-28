@@ -50,6 +50,7 @@ struct Input {
 impl Tool for Bash {
     fn spec(&self) -> ToolSpec {
         let mut spec = ToolSpec {
+            defer_loading: false,
             name: "Bash".into(),
             description: "Executes a bash command in the session's working directory and \
                 returns its combined stdout and stderr. Commands time out after 120000 ms by \

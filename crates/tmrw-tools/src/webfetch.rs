@@ -52,6 +52,7 @@ struct Input {
 impl Tool for WebFetch {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
+            defer_loading: false,
             name: "WebFetch".into(),
             description: "Fetches a URL, converts the page to markdown and answers the prompt \
                 about it with a small model. Use it to read documentation or a web page. The \

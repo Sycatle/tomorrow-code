@@ -1,0 +1,33 @@
+[package]
+name = "tmrw-mcp"
+description = "MCP client: server configs, transports, reconnection, output limits"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+futures.workspace = true
+reqwest.workspace = true
+rmcp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tmrw-tools.workspace = true
+tmrw-provider.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "process", "rt", "sync", "time"] }
+
+# A stdio MCP server for the tests of this crate.
+[[bin]]
+name = "tmrw-fake-mcp"
+path = "tests/support/fake_server.rs"
+test = false
+doc = false
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }

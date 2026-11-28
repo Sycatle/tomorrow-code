@@ -30,6 +30,7 @@ struct Input {
 impl Tool for Glob {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
+            defer_loading: false,
             name: "Glob".into(),
             description: "Fast file pattern matching tool. Supports glob patterns like \
                 \"**/*.js\" or \"src/**/*.ts\". Returns matching absolute file paths sorted by \

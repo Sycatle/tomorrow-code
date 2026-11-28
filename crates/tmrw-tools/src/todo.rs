@@ -54,6 +54,7 @@ struct Input {
 impl Tool for TodoWrite {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
+            defer_loading: false,
             name: "TodoWrite".into(),
             description: "Creates and updates the task list of the current session, to plan \
                 and track multi-step work. Each call replaces the whole list. Use it for tasks \

@@ -14,7 +14,8 @@ use crate::{Event, SessionId};
 
 /// What the core needs from its host to run a subagent.
 pub trait SubagentHost: Send + Sync {
-    /// A new registry of the tools every session has, without `Task`. It is built for each
+    /// A new registry of the tools every session has, without `Task` and `ToolSearch` (the
+    /// registry adds them), with the deferred tools of MCP servers. It is built for each
     /// subagent so that its state (todo list, files read) is its own, and it must list the tools
     /// in the same order as the main conversation's.
     fn tools(&self) -> ToolRegistry;
@@ -62,6 +63,8 @@ impl Subagents {
             tools.register_shared(task);
         }
         tools.retain(|name| run.agent.allows(name));
+        // After the filter: a subagent that keeps an MCP tool can always search for it.
+        tools.enable_tool_search();
         tools.set_background(self.background.clone());
         tools
     }

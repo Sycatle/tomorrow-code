@@ -25,6 +25,7 @@ struct Input {
 impl Tool for Write {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
+            defer_loading: false,
             name: "Write".into(),
             description: "Writes a file to the local filesystem, creating it and its parent \
                 directories when needed. Overwriting an existing file requires reading it with \

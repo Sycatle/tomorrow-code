@@ -295,7 +295,7 @@ async fn tool_outside_allowed_tools_is_refused_without_running() {
         .filter_map(|event| match event {
             Event::ToolResult {
                 content, is_error, ..
-            } => Some((content.as_str(), *is_error)),
+            } => Some((content.text(), *is_error)),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -325,7 +325,7 @@ async fn unknown_tool_is_an_error_result_when_everything_is_allowed() {
 
     assert!(events.iter().any(|event| matches!(
         event,
-        Event::ToolResult { content, is_error: true, .. } if content == "Unknown tool: Nope"
+        Event::ToolResult { content, is_error: true, .. } if content == &"Unknown tool: Nope"
     )));
 }
 

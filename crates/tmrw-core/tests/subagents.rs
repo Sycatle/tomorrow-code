@@ -102,7 +102,7 @@ fn texts(request: &Request) -> Vec<String> {
         .flat_map(|message| &message.content)
         .filter_map(|block| match block {
             ContentBlock::Text { text } => Some(text.clone()),
-            ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+            ContentBlock::ToolResult { content, .. } => Some(content.text()),
             _ => None,
         })
         .collect()
@@ -228,7 +228,7 @@ fn results(events: &[Event]) -> Vec<(String, bool)> {
         .filter_map(|event| match event {
             Event::ToolResult {
                 content, is_error, ..
-            } => Some((content.clone(), *is_error)),
+            } => Some((content.text(), *is_error)),
             _ => None,
         })
         .collect()
@@ -472,7 +472,7 @@ async fn at_most_four_subagents_run_at_once() {
             content, is_error, ..
         } = core.next().await
         {
-            results.push((content, is_error));
+            results.push((content.text(), is_error));
         }
     }
 

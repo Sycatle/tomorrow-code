@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tmrw_core::{Child, SubagentHost, Subagents};
+use tmrw_mcp::McpTool;
 use tmrw_provider::Provider;
 use tmrw_store::Journal;
 use tmrw_tools::{
@@ -19,14 +20,16 @@ use super::recorder::Recorder;
 /// The small model WebFetch uses to read a page.
 const FETCH_MODEL: &str = "claude-haiku-4-5";
 
-/// The tools of the main conversation, `Task` last. Subagents get the same tools, in the same
-/// order, from [`Host::tools`], so that one with all of them reads the parent's cached prefix.
+/// The tools of the main conversation, `Task` then `ToolSearch` last, and the deferred `mcp` tools
+/// after them. Subagents get the same tools, in the same order, from [`Host::tools`], so that one
+/// with all of them reads the parent's cached prefix; the `mcp` tools they inherit are deferred too.
 pub fn registry(
     cwd: &Path,
     journal: &Path,
     provider: &Arc<dyn Provider>,
     permissions: &Permissions,
     bash: Bash,
+    mcp: Vec<McpTool>,
 ) -> ToolRegistry {
     let host = Arc::new(Host {
         cwd: cwd.to_path_buf(),
@@ -34,6 +37,7 @@ pub fn registry(
         provider: provider.clone(),
         permissions: permissions.clone(),
         bash,
+        mcp,
     });
     let background = Background::new();
     let runner = Subagents::new(host.clone(), background.clone());
@@ -45,6 +49,7 @@ pub fn registry(
     runner.install(&task);
     let mut tools = host.tools();
     tools.register_shared(task);
+    tools.enable_tool_search();
     tools.set_background(background);
     tools
 }
@@ -56,6 +61,7 @@ struct Host {
     permissions: Permissions,
     /// Built once from the permissions, so that subagents run in the parent's sandbox.
     bash: Bash,
+    mcp: Vec<McpTool>,
 }
 
 impl SubagentHost for Host {
@@ -80,6 +86,9 @@ impl SubagentHost for Host {
             WebFetch::new(self.provider.clone(), FETCH_MODEL),
             &self.permissions,
         ));
+        for tool in &self.mcp {
+            tools.register_deferred(Guarded::new(tool.clone(), &self.permissions));
+        }
         tools
     }
 

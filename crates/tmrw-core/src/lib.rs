@@ -6,7 +6,7 @@ mod subagent;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tmrw_provider::{ErrorKind, Message, StopReason, Usage};
+use tmrw_provider::{ErrorKind, Message, StopReason, ToolContent, Usage};
 
 pub use agent::{AgentConfig, spawn};
 pub use subagent::{Child, SubagentHost, Subagents};
@@ -55,7 +55,7 @@ pub enum Event {
     ToolResult {
         session_id: SessionId,
         id: String,
-        content: String,
+        content: ToolContent,
         is_error: bool,
     },
     TurnEnd {
@@ -68,7 +68,7 @@ pub enum Event {
     BackgroundResult {
         session_id: SessionId,
         id: String,
-        content: String,
+        content: ToolContent,
         is_error: bool,
     },
     /// Closes a turn cut short by `Command::Interrupt`; no `TurnEnd` follows.

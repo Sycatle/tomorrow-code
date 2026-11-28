@@ -1,0 +1,110 @@
+//! The JSON-RPC side of a small MCP server, shared by the stdio binary and the HTTP and SSE test
+//! servers.
+
+use serde_json::{Value, json};
+
+pub struct Outcome {
+    pub response: Option<Value>,
+    /// The server dies after answering (the `crash` tool).
+    pub exit: bool,
+}
+
+/// `echo`, `pid`, `crash`, `big`, `fail`, then `extra` filler tools.
+pub fn handle(request: &Value, extra: usize) -> Outcome {
+    let id = request["id"].clone();
+    let params = &request["params"];
+    let mut exit = false;
+    let result = match request["method"].as_str() {
+        Some("initialize") => json!({
+            "protocolVersion": params["protocolVersion"],
+            "capabilities": { "tools": {} },
+            "serverInfo": { "name": "fake", "version": "1" },
+        }),
+        Some("tools/list") => json!({ "tools": tools(extra) }),
+        Some("tools/call") => {
+            let arguments = &params["arguments"];
+            match params["name"].as_str() {
+                Some("echo") => text(&format!(
+                    "echo: {}",
+                    arguments["text"].as_str().unwrap_or("")
+                )),
+                Some("pid") => text(&std::process::id().to_string()),
+                Some("crash") => {
+                    exit = true;
+                    text("bye")
+                }
+                Some("big") => text(&"x".repeat(arguments["size"].as_u64().unwrap_or(0) as usize)),
+                Some("fail") => {
+                    json!({ "content": [{ "type": "text", "text": "nope" }], "isError": true })
+                }
+                other => text(&format!("unknown tool {other:?}")),
+            }
+        }
+        Some("ping") => json!({}),
+        // Notifications have no id and get no answer.
+        _ if id.is_null() => {
+            return Outcome {
+                response: None,
+                exit: false,
+            };
+        }
+        _ => {
+            return Outcome {
+                response: Some(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": { "code": -32601, "message": "method not found" },
+                })),
+                exit: false,
+            };
+        }
+    };
+    Outcome {
+        response: Some(json!({ "jsonrpc": "2.0", "id": id, "result": result })),
+        exit,
+    }
+}
+
+fn text(text: &str) -> Value {
+    json!({ "content": [{ "type": "text", "text": text }] })
+}
+
+fn tools(extra: usize) -> Vec<Value> {
+    let schema = |property: &str| {
+        json!({
+            "type": "object",
+            "properties": { property: { "type": "string" } },
+        })
+    };
+    let base = [
+        ("echo", "Echo the given text back", schema("text")),
+        (
+            "pid",
+            "Report the process id of the server",
+            schema("unused"),
+        ),
+        (
+            "crash",
+            "Answer, then exit the server process",
+            schema("unused"),
+        ),
+        (
+            "big",
+            "Return `size` characters",
+            json!({ "type": "object", "properties": { "size": { "type": "number" } } }),
+        ),
+        ("fail", "Always fail", schema("unused")),
+    ];
+    base.into_iter()
+        .map(|(name, description, schema)| {
+            json!({ "name": name, "description": description, "inputSchema": schema })
+        })
+        .chain((0..extra).map(|index| {
+            json!({
+                "name": format!("filler_{index}"),
+                "description": format!("Filler tool number {index} about topic{index}"),
+                "inputSchema": schema("value"),
+            })
+        }))
+        .collect()
+}

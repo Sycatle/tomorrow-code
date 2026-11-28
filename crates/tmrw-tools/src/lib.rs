@@ -11,6 +11,7 @@ mod grep;
 mod read;
 mod task;
 mod todo;
+mod tool_search;
 mod walk;
 mod webfetch;
 mod write;
@@ -21,7 +22,7 @@ use std::sync::Arc;
 use futures::future::BoxFuture;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tmrw_provider::ToolSpec;
+use tmrw_provider::{ToolContent, ToolSpec};
 
 pub use bash::Bash;
 pub use edit::Edit;
@@ -34,6 +35,7 @@ pub use task::{
     SubagentRun, SubagentRunner, Task, builtin_agents, load_agents, parse_agent,
 };
 pub use todo::{Todo, TodoList, TodoStatus, TodoWrite};
+pub use tool_search::ToolSearch;
 pub use webfetch::WebFetch;
 pub use write::Write;
 
@@ -41,11 +43,20 @@ pub use write::Write;
 pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>>;
+
+    /// The content of the `tool_result`. Text unless the tool answers with blocks, as
+    /// [`ToolSearch`] does with `tool_reference`s.
+    fn call_content(&self, input: Value) -> BoxFuture<'_, Result<ToolContent, String>> {
+        Box::pin(async move { self.call(input).await.map(ToolContent::from) })
+    }
 }
 
 #[derive(Default)]
 pub struct ToolRegistry {
     tools: Vec<Arc<dyn Tool>>,
+    /// Tools the model finds with [`ToolSearch`] and calls by name: `specs()` lists them last,
+    /// marked `defer_loading`, so that they stay out of the cached prefix.
+    deferred: Vec<Arc<dyn Tool>>,
     background: Option<Arc<Background>>,
 }
 
@@ -75,9 +86,10 @@ impl ToolRegistry {
         self.tools.push(tool);
     }
 
-    /// Keeps the tools for which `keep` returns true, in their order.
+    /// Keeps the tools, deferred ones included, for which `keep` returns true, in their order.
     pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
         self.tools.retain(|tool| keep(&tool.spec().name));
+        self.deferred.retain(|tool| keep(&tool.spec().name));
     }
 
     /// The subagents that run in the background for the sessions of this registry; the agent loop
@@ -90,13 +102,41 @@ impl ToolRegistry {
         self.background.as_ref()
     }
 
+    /// A tool the request lists with `defer_loading`: the model calls it once [`ToolSearch`] has
+    /// returned a reference to it. Call [`Self::enable_tool_search`] once all are registered.
+    pub fn register_deferred(&mut self, tool: impl Tool + 'static) {
+        self.deferred.push(Arc::new(tool));
+    }
+
+    /// Adds [`ToolSearch`] over the deferred tools, unless there are none: then `specs()` stays
+    /// what it would be without MCP. Call it after the other tools, as its spec comes last of
+    /// the tools that are not deferred.
+    pub fn enable_tool_search(&mut self) {
+        if self.deferred.is_empty() {
+            return;
+        }
+        let names = self.deferred.iter().map(|tool| tool.spec()).collect();
+        self.register(ToolSearch::new(names));
+    }
+
+    /// The tools that are not deferred, then the deferred ones marked `defer_loading`. This order
+    /// keeps the cache breakpoint on a tool that can carry it, and the deferred tools, which the
+    /// API leaves out of the cached prefix, after it.
     pub fn specs(&self) -> Vec<ToolSpec> {
-        self.tools.iter().map(|tool| tool.spec()).collect()
+        self.tools
+            .iter()
+            .map(|tool| tool.spec())
+            .chain(self.deferred.iter().map(|tool| ToolSpec {
+                defer_loading: true,
+                ..tool.spec()
+            }))
+            .collect()
     }
 
     pub fn get(&self, name: &str) -> Option<&dyn Tool> {
         self.tools
             .iter()
+            .chain(&self.deferred)
             .map(|tool| tool.as_ref())
             .find(|tool| tool.spec().name == name)
     }

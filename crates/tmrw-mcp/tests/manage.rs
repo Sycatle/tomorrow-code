@@ -1,0 +1,397 @@
+use std::collections::HashMap;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+use tmrw_mcp::{Command, Kind, Scope, Settings, run};
+
+const FAKE: &str = env!("CARGO_BIN_EXE_tmrw-fake-mcp");
+
+struct Project {
+    dir: tempfile::TempDir,
+}
+
+struct Ran {
+    code: i32,
+    out: String,
+    err: String,
+}
+
+impl Project {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("work")).unwrap();
+        std::fs::create_dir(dir.path().join("home")).unwrap();
+        Self { dir }
+    }
+
+    fn cwd(&self) -> PathBuf {
+        self.dir.path().join("work")
+    }
+
+    fn user_file(&self) -> PathBuf {
+        self.dir.path().join("home/.claude.json")
+    }
+
+    fn json(&self, file: PathBuf) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+    }
+
+    async fn run(&self, command: Command) -> Ran {
+        let env = HashMap::from([(
+            "HOME".to_string(),
+            self.dir.path().join("home").display().to_string(),
+        )]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(command, Settings::new(self.cwd(), env), &mut out, &mut err)
+            .await
+            .unwrap();
+        Ran {
+            code,
+            out: String::from_utf8(out).unwrap(),
+            err: String::from_utf8(err).unwrap(),
+        }
+    }
+
+    async fn add(&self, name: &str, scope: Scope) -> Ran {
+        self.run(add(name, FAKE, &[], scope, Kind::Stdio)).await
+    }
+}
+
+fn add(name: &str, command: &str, args: &[&str], scope: Scope, kind: Kind) -> Command {
+    Command::Add {
+        name: name.into(),
+        command_or_url: command.into(),
+        args: args.iter().map(ToString::to_string).collect(),
+        scope,
+        kind,
+        env: Vec::new(),
+        headers: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn add_writes_each_scope_to_the_file_claude_code_uses() {
+    let project = Project::new();
+    std::fs::write(
+        project.user_file(),
+        json!({ "numStartups": 7, "projects": { "/other": { "allowedTools": [] } } }).to_string(),
+    )
+    .unwrap();
+
+    let local = project
+        .run(Command::Add {
+            name: "db".into(),
+            command_or_url: "npx".into(),
+            args: vec!["-y".into(), "server".into()],
+            scope: Scope::Local,
+            kind: Kind::Stdio,
+            env: vec!["TOKEN=a=b".into()],
+            headers: Vec::new(),
+        })
+        .await;
+    assert_eq!(local.code, 0, "{}", local.err);
+    assert!(
+        local
+            .out
+            .starts_with("Added stdio MCP server db with command: npx -y server to local config")
+    );
+
+    assert_eq!(project.add("everywhere", Scope::User).await.code, 0);
+    assert_eq!(project.add("shared", Scope::Project).await.code, 0);
+
+    let root = project.json(project.user_file());
+    let cwd = project.cwd().display().to_string();
+    assert_eq!(root["numStartups"], 7);
+    assert_eq!(root["projects"]["/other"], json!({ "allowedTools": [] }));
+    assert_eq!(
+        root["projects"][&cwd]["mcpServers"]["db"],
+        json!({ "type": "stdio", "command": "npx", "args": ["-y", "server"], "env": { "TOKEN": "a=b" } })
+    );
+    assert_eq!(root["mcpServers"]["everywhere"]["command"], FAKE);
+    assert!(root["mcpServers"].get("db").is_none());
+    let shared = project.json(project.cwd().join(".mcp.json"));
+    assert_eq!(shared["mcpServers"]["shared"]["command"], FAKE);
+}
+
+#[tokio::test]
+async fn a_new_user_file_is_private_and_a_new_project_file_is_shared() {
+    let project = Project::new();
+    project.add("a", Scope::User).await;
+    project.add("b", Scope::Project).await;
+    let mode = |file: PathBuf| std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(project.user_file()), 0o600);
+    assert_eq!(mode(project.cwd().join(".mcp.json")), 0o644);
+}
+
+#[tokio::test]
+async fn http_and_sse_servers_keep_their_headers() {
+    let project = Project::new();
+    let ran = project
+        .run(Command::Add {
+            name: "web".into(),
+            command_or_url: "https://example.test/mcp".into(),
+            args: Vec::new(),
+            scope: Scope::Project,
+            kind: Kind::Http,
+            env: Vec::new(),
+            headers: vec!["Authorization: Bearer ${TOKEN}".into()],
+        })
+        .await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(
+        project.json(project.cwd().join(".mcp.json"))["mcpServers"]["web"],
+        json!({
+            "type": "http",
+            "url": "https://example.test/mcp",
+            "headers": { "Authorization": "Bearer ${TOKEN}" },
+        })
+    );
+
+    let sse = project
+        .run(add(
+            "old",
+            "https://example.test/sse",
+            &[],
+            Scope::Project,
+            Kind::Sse,
+        ))
+        .await;
+    assert_eq!(sse.code, 0, "{}", sse.err);
+    assert_eq!(
+        project.json(project.cwd().join(".mcp.json"))["mcpServers"]["old"]["type"],
+        "sse"
+    );
+}
+
+#[tokio::test]
+async fn add_refuses_bad_input_without_writing() {
+    let project = Project::new();
+    assert_eq!(project.add("db", Scope::Project).await.code, 0);
+
+    let twice = project.add("db", Scope::Project).await;
+    assert_eq!(twice.code, 1);
+    assert_eq!(
+        twice.err,
+        "MCP server db already exists in project config\n"
+    );
+
+    let name = project.add("bad name", Scope::Project).await;
+    assert_eq!(name.code, 1);
+    assert!(
+        name.err.starts_with("Invalid name bad name"),
+        "{}",
+        name.err
+    );
+
+    let env = project
+        .run(Command::Add {
+            name: "x".into(),
+            command_or_url: "cmd".into(),
+            args: Vec::new(),
+            scope: Scope::Project,
+            kind: Kind::Stdio,
+            env: vec!["NOEQUALS".into()],
+            headers: Vec::new(),
+        })
+        .await;
+    assert_eq!(env.code, 1);
+    assert!(
+        env.err
+            .contains("Invalid environment variable format: NOEQUALS"),
+        "{}",
+        env.err
+    );
+
+    let args = project
+        .run(add(
+            "y",
+            "https://example.test",
+            &["extra"],
+            Scope::Project,
+            Kind::Http,
+        ))
+        .await;
+    assert_eq!(args.code, 1);
+    assert!(args.err.contains("Unexpected arguments"), "{}", args.err);
+
+    let servers = project.json(project.cwd().join(".mcp.json"))["mcpServers"].clone();
+    assert_eq!(servers.as_object().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn add_json_validates_then_writes_the_entry_as_given() {
+    let project = Project::new();
+    let entry =
+        json!({ "type": "http", "url": "https://example.test/mcp", "headers": { "X": "1" } });
+    let ran = project
+        .run(Command::AddJson {
+            name: "web".into(),
+            json: entry.to_string(),
+            scope: Scope::User,
+        })
+        .await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(
+        project.json(project.user_file())["mcpServers"]["web"],
+        entry
+    );
+
+    for bad in ["{not json", r#"{"type":"carrier-pigeon"}"#] {
+        let ran = project
+            .run(Command::AddJson {
+                name: "bad".into(),
+                json: bad.into(),
+                scope: Scope::User,
+            })
+            .await;
+        assert_eq!(ran.code, 1, "{bad}");
+        assert!(ran.err.starts_with("Invalid"), "{}", ran.err);
+    }
+    assert!(
+        project.json(project.user_file())["mcpServers"]
+            .get("bad")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn list_and_get_connect_to_the_servers_and_say_where_they_are_declared() {
+    let project = Project::new();
+    let empty = project.run(Command::List).await;
+    assert_eq!(empty.code, 0);
+    assert!(
+        empty.out.starts_with("No MCP servers configured"),
+        "{}",
+        empty.out
+    );
+
+    project.add("good", Scope::Project).await;
+    project
+        .run(add(
+            "bad",
+            "/nonexistent/tmrw-server",
+            &[],
+            Scope::User,
+            Kind::Stdio,
+        ))
+        .await;
+
+    let list = project.run(Command::List).await;
+    assert_eq!(list.code, 0, "{}", list.err);
+    assert!(
+        list.out
+            .contains("bad: /nonexistent/tmrw-server - ✗ Failed to connect"),
+        "{}",
+        list.out
+    );
+    assert!(
+        list.out.contains(&format!("good: {FAKE} - ✓ Connected")),
+        "{}",
+        list.out
+    );
+
+    let get = project
+        .run(Command::Get {
+            name: "good".into(),
+        })
+        .await;
+    assert_eq!(get.code, 0, "{}", get.err);
+    assert!(
+        get.out
+            .contains("Scope: Project config (shared via .mcp.json)"),
+        "{}",
+        get.out
+    );
+    assert!(get.out.contains("Status: ✓ Connected"), "{}", get.out);
+    assert!(get.out.contains(&format!("Command: {FAKE}")), "{}", get.out);
+    assert!(
+        get.out.contains("tmrw mcp remove \"good\" -s project"),
+        "{}",
+        get.out
+    );
+
+    let missing = project
+        .run(Command::Get {
+            name: "nope".into(),
+        })
+        .await;
+    assert_eq!(missing.code, 1);
+    assert_eq!(missing.err, "No MCP server found with name: nope\n");
+}
+
+#[tokio::test]
+async fn remove_needs_a_scope_when_the_name_is_in_several() {
+    let project = Project::new();
+    project.add("db", Scope::Local).await;
+    project.add("db", Scope::User).await;
+    project.add("keep", Scope::User).await;
+
+    let ambiguous = project
+        .run(Command::Remove {
+            name: "db".into(),
+            scope: None,
+        })
+        .await;
+    assert_eq!(ambiguous.code, 1);
+    assert!(
+        ambiguous.err.contains("exists in multiple scopes"),
+        "{}",
+        ambiguous.err
+    );
+    assert!(
+        ambiguous.err.contains("tmrw mcp remove \"db\" -s local"),
+        "{}",
+        ambiguous.err
+    );
+    assert!(
+        ambiguous.err.contains("tmrw mcp remove \"db\" -s user"),
+        "{}",
+        ambiguous.err
+    );
+
+    let wrong = project
+        .run(Command::Remove {
+            name: "db".into(),
+            scope: Some(Scope::Project),
+        })
+        .await;
+    assert_eq!(
+        wrong.err,
+        "No project config MCP server found with name: db\n"
+    );
+
+    let local = project
+        .run(Command::Remove {
+            name: "db".into(),
+            scope: Some(Scope::Local),
+        })
+        .await;
+    assert_eq!(local.code, 0, "{}", local.err);
+    assert!(
+        local
+            .out
+            .starts_with("Removed MCP server db from local config"),
+        "{}",
+        local.out
+    );
+
+    let only = project
+        .run(Command::Remove {
+            name: "db".into(),
+            scope: None,
+        })
+        .await;
+    assert_eq!(only.code, 0, "{}", only.err);
+    let root = project.json(project.user_file());
+    assert!(root["mcpServers"].get("db").is_none());
+    assert!(root["mcpServers"].get("keep").is_some());
+
+    let gone = project
+        .run(Command::Remove {
+            name: "db".into(),
+            scope: None,
+        })
+        .await;
+    assert_eq!(gone.err, "No MCP server found with name: db\n");
+}

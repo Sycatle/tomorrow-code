@@ -57,7 +57,7 @@ cloud, sans télémétrie sortante.
 | `--exclude-dynamic-system-prompt-sections`, `--system-prompt-snapshot` | CC cli-reference | Remplacé : l'environnement, la mémoire et le contexte projet arrivent déjà en messages figés par session et la version du prompt est au journal (ADR 0007, 0015), donc aucun drapeau n'est nécessaire | 2 | remplacé |
 | `--add-dir`, `/add-dir`, `permissions.additionalDirectories` | CC cli-reference, commands, permissions; Codex cli (`--add-dir`) | Dossiers supplémentaires lisibles et inscriptibles, hooks `DirectoryAdded` | 2 | à faire |
 | `-C/--cd <dir>`, `/cd`, `/pwd` | Codex cli (`--cd`, `/cd`, `/pwd`); CC commands (`/cd`) | Changement de dossier de travail de la session en gardant la conversation | 2 | à faire |
-| `--mcp-config`, `--strict-mcp-config` | CC cli-reference, mcp | Serveurs MCP passés en JSON, exclusion des autres sources | 2 | à faire |
+| `--mcp-config`, `--strict-mcp-config` | CC cli-reference, mcp | Serveurs MCP passés en JSON, exclusion des autres sources | 2 | fait |
 | `--settings`, `--setting-sources` | CC cli-reference, settings | Surcharge de réglages en ligne ou par fichier, choix des niveaux lus | 2 | à faire |
 | `-c clé=valeur` (surcharge de config), `--strict-config`, `--ignore-user-config`, `--ignore-rules` | Codex cli, exec | Surcharges `tmrw.jsonc` en ligne ; rejet des clés inconnues ; ignorer config utilisateur ou règles | 2 | à faire |
 | `--profile <nom>` : profils de config | Codex cli (config `profiles`) | Profils nommés dans `tmrw.jsonc`, sélectionnés par `--profile` | 2 | à faire |
@@ -120,7 +120,7 @@ mapping seulement. Les outils rares sont différés derrière la recherche d'out
 | `AskUserQuestion`, `request_user_input` : questions à choix | CC tools-reference; Codex tools (`request_user_input`); Fork decisions (outil question) | Outil question ; sans humain disponible, la question part dans l'inbox (tranche 4) | 2 | à faire |
 | `EnterPlanMode`, `ExitPlanMode`, `plan_enter`, `plan_exit` | CC tools-reference, permission-modes; Codex slash (`/plan`); Fork seams `plan-default`, `plan-enter` | Mode plan par message système ajouté à la suite, outils de bascule toujours listés | 2 | à faire |
 | `EnterWorktree`, `ExitWorktree` | CC tools-reference, worktrees; Fork seam `session-worktree` | La session principale passe dans un worktree git et en revient | 2 | à faire |
-| `ToolSearch`, `tool_search`, outils différés (`defer_loading`) | CC tools-reference, mcp; Codex tools (`tool_search`); Fork seams `deferred-tools`, `native-tool-search` | Recherche d'outils native, repli BM25 maison pour les modèles locaux ; ajout sans invalider le cache | 2 | à faire |
+| `ToolSearch`, `tool_search`, outils différés (`defer_loading`) | CC tools-reference, mcp; Codex tools (`tool_search`); Fork seams `deferred-tools`, `native-tool-search` | Recherche d'outils native, repli BM25 maison pour les modèles locaux ; ajout sans invalider le cache. Livré : `ToolSearch` côté client (`select:`, BM25, `+terme`) qui répond par des blocs `tool_reference`, outils MCP envoyés avec `defer_loading` ; reste la recherche native du provider et les modèles sans `defer_loading` | 2 | à faire |
 | `ListMcpResourcesTool`, `ReadMcpResourceTool`, `WaitForMcpServers`, ressources MCP | CC tools-reference, mcp; Codex tools (mcp_resource) | Outils de ressources MCP, attente des serveurs encore en connexion | 2 | à faire |
 | `REPL` / code mode : un script JS enchaîne des appels d'outils | CC tools-reference, code-mode; Codex tools (code mode, `js_repl`); Fork backlog #6 | Code mode QuickJS (rquickjs) sans FS ni réseau, outils sous la politique, résultat final borné | 2 | à faire |
 | Descriptions d'outils compactes | Fork seam `slim-tool-descriptions`; Fork backlog #6 | Descriptions courtes d'origine dans le noyau, mesurées au banc | 2 | à faire |
@@ -425,22 +425,22 @@ Plugins de Claude Code et de Codex lus tels quels. Aucun code tiers n'est charg�
 
 ## Extensions : MCP
 
-Client MCP avec rmcp (ADR 0005). Les outils MCP sont différés derrière la recherche d'outils.
+Client MCP avec rmcp (ADR 0005). Les outils MCP sont différés (`defer_loading`) derrière la recherche d'outils.
 
 | Fonctionnalité | Source | Équivalent tmrw | Tranche | Statut |
 |---|---|---|---|---|
-| Client MCP : transports stdio, HTTP, SSE ; `.mcp.json`, portées locale, projet, utilisateur | CC mcp; Codex config (`mcp_servers`); Fork cmd mcp | Client rmcp, mêmes fichiers et portées, `opencode.json` lu aussi | 2 | à faire |
-| `mcp add/add-json/list/get/remove/reset-project-choices/add-from-claude-desktop` | CC mcp, cli-reference; Codex cli (mcp add, list, get, remove); Fork cmd mcp (add, list) | `tmrw mcp …` avec les mêmes sous-commandes | 2 | à faire |
+| Client MCP : transports stdio, HTTP, SSE ; `.mcp.json`, portées locale, projet, utilisateur | CC mcp; Codex config (`mcp_servers`); Fork cmd mcp | Client rmcp, mêmes fichiers et portées (`.mcp.json`, `~/.claude.json`, `--mcp-config`) ; `opencode.json` n'est pas lu ; les serveurs d'un `.mcp.json` de projet sont utilisés sans étape d'approbation ; sous-agents : héritent des outils MCP sauf si leur `tools` les exclut | 2 | fait |
+| `mcp add/add-json/list/get/remove/reset-project-choices/add-from-claude-desktop` | CC mcp, cli-reference; Codex cli (mcp add, list, get, remove); Fork cmd mcp (add, list) | `tmrw mcp …` avec les mêmes sous-commandes. Livré : `add`, `add-json`, `list`, `get`, `remove` ; reste `reset-project-choices` et `add-from-claude-desktop` | 2 | à faire |
 | OAuth MCP : `mcp login/logout`, `/mcp`, rappel local, magasin d'identifiants | CC mcp, cli-reference; Codex cli (mcp login, logout), config (`mcp_oauth_*`); Fork cmd mcp (auth, logout) | Flux OAuth des serveurs HTTP et SSE, jetons 0600 | 2 | à faire |
 | `/mcp` : liste, `reconnect`, `enable`, `disable` | CC commands, mcp; Codex slash (`/mcp`) | Panneau MCP et sous-commandes sans ouvrir le panneau | 3 | à faire |
-| Reconnexion automatique (3 essais), serveur coupé exprès reste coupé | CC mcp; Fork seam `mcp-reconnect` | Reconnexion à 2 s, 10 s et 30 s | 2 | à faire |
-| Recherche d'outils MCP : aucun outil dans le préfixe, ajout sans invalider le cache | CC mcp (tool search); Codex features (`tool_search`, `mcp_tool_list_changed`); Fork seam `deferred-tools` | Outils différés ; un serveur de 50 outils n'ajoute rien au préfixe | 2 | à faire |
-| Limite de sortie MCP à 25 000 tokens, fichier au-delà de 50 000 caractères | CC mcp, tools-reference; Codex config (`tool_output_token_limit`) | Mêmes seuils avec consigne actionnable | 2 | à faire |
+| Reconnexion automatique (3 essais), serveur coupé exprès reste coupé | CC mcp; Fork seam `mcp-reconnect` | Reconnexion à 2 s, 10 s et 30 s | 2 | fait |
+| Recherche d'outils MCP : aucun outil dans le préfixe, ajout sans invalider le cache | CC mcp (tool search); Codex features (`tool_search`, `mcp_tool_list_changed`); Fork seam `deferred-tools` | Outils MCP envoyés à chaque requête avec `defer_loading: true`, après les outils non différés, sans `cache_control` : l'API les exclut du préfixe, un serveur de 50 outils n'ajoute rien au préfixe et `ToolSearch` les charge par `tool_reference` (le schéma est appliqué, y compris en mode strict). Reste `list_changed` | 2 | fait |
+| Limite de sortie MCP à 25 000 tokens, fichier au-delà de 50 000 caractères | CC mcp, tools-reference; Codex config (`tool_output_token_limit`) | Mêmes seuils avec consigne actionnable | 2 | fait |
 | Ressources MCP (`@serveur:ressource`), prompts MCP, élicitation, `list_changed` | CC mcp; Codex features (`tool_call_mcp_elicitation`, `mcp_tool_list_changed`) | Ressources mentionnables, prompts en commandes, formulaires d'élicitation | 3 | à faire |
 | MCP géré : `managed-mcp.json`, listes d'autorisation et de refus | CC managed-mcp, mcp; Codex config (`mcp_enterprise_managed_auth`) | Niveau managé des serveurs MCP lu sous `/etc/tmrw/` | 3 | à faire |
 | `claude mcp serve` : exposer l'outil comme serveur MCP | CC mcp, cli-reference | `tmrw mcp serve` expose les outils du noyau à un autre client | 6 | à faire |
 | Démarrage paresseux des serveurs stdio, délai de grâce, partage de connexion | Codex features (`mcp_lazy_stdio_startup`, `mcp_connection_sharing`), config (`mcp_optional_startup_grace_ms`) | Serveurs lancés à la première utilisation, `WaitForMcpServers` en `-p` | 2 | à faire |
-| Variables d'environnement dans les configs, `headersHelper`, `MCP_TIMEOUT` | CC mcp, env-vars | Expansion `${VAR}` et en-têtes dynamiques par aide externe | 2 | à faire |
+| Variables d'environnement dans les configs, `headersHelper`, `MCP_TIMEOUT` | CC mcp, env-vars | Expansion `${VAR}` et en-têtes dynamiques par aide externe | 2 | fait |
 | Garde d'injection en option sur les sorties MCP | Fork seam `guard-plugin` | Détection par Jev, activable par option de config | 4 | à faire |
 | Débogage d'un serveur MCP | Fork cmd mcp (debug) | `tmrw mcp debug <nom>` | 2 | à faire |
 | Navigateur et computer use par MCP (chrome-devtools, playwright, wayland ; Obscura candidat) | CC chrome, computer-use; Codex config (`browser_use`, `computer_use`), features (`in_app_browser`, `computer_use`) | Configurés comme MCP avec `--chrome` et `/chrome` qui les branchent | 7 | à faire |

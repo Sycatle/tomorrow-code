@@ -1,0 +1,13 @@
+//! MCP client (ADR 0005, 0007): servers declared as in Claude Code, joined over stdio, streamable
+//! HTTP or legacy SSE, with their tools exposed as deferred `mcp__<server>__<tool>` tools.
+
+mod config;
+mod connect;
+mod manage;
+mod manager;
+mod output;
+mod sse;
+
+pub use config::{Paths, Scope};
+pub use manage::{Command, Kind, run};
+pub use manager::{Manager, McpTool, Settings, Status};

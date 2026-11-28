@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use tmrw_provider::{
-    ContentBlock, ErrorKind, Message, Provider, Request, Role, StopReason, StreamEvent, Usage,
+    ContentBlock, ErrorKind, Message, Provider, Request, Role, StopReason, StreamEvent,
+    ToolContent, Usage,
 };
 use tmrw_tools::{CALLER, Caller, Finished, ToolRegistry};
 use tokio::sync::mpsc;
@@ -227,7 +228,7 @@ impl Session {
                 let result = self.run_tool(&name, input).await;
                 let (content, is_error) = match result {
                     Ok(content) => (content, false),
-                    Err(content) => (content, true),
+                    Err(content) => (content.into(), true),
                 };
                 self.emit(Event::ToolResult {
                     session_id: self.id.clone(),
@@ -263,7 +264,7 @@ impl Session {
             self.emit(Event::BackgroundResult {
                 session_id: self.id.clone(),
                 id: item.id.clone(),
-                content: item.outcome.clone().unwrap_or_else(|error| error),
+                content: item.outcome.clone().unwrap_or_else(|error| error).into(),
                 is_error: item.outcome.is_err(),
             })
             .await?;
@@ -274,7 +275,7 @@ impl Session {
         Ok(blocks)
     }
 
-    async fn run_tool(&self, name: &str, input: serde_json::Value) -> Result<String, String> {
+    async fn run_tool(&self, name: &str, input: serde_json::Value) -> Result<ToolContent, String> {
         let allowed = self
             .config
             .allowed_tools
@@ -294,7 +295,7 @@ impl Session {
             model: self.config.model.clone(),
             depth: self.depth,
         };
-        CALLER.scope(caller, tool.call(input)).await
+        CALLER.scope(caller, tool.call_content(input)).await
     }
 
     async fn emit(&self, event: Event) -> Result<(), Closed> {

@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -12,6 +12,9 @@ use tmrw_provider::{
     ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role, StopReason,
     StreamEvent, Usage,
 };
+
+#[path = "../../tmrw-mcp/tests/support/mod.rs"]
+mod support;
 
 type Script = Vec<Result<StreamEvent, ProviderError>>;
 
@@ -148,6 +151,11 @@ impl Sandbox {
                 cwd: self.work(),
                 journal: self.dir.path().join("data").join("journal.db"),
                 stdin: stdin.map(str::to_string),
+                // No `~/.claude.json` of the developer leaks into the run.
+                vars: HashMap::from([(
+                    "HOME".to_string(),
+                    self.dir.path().join("home").display().to_string(),
+                )]),
             },
             provider.clone(),
             &mut out,
@@ -1030,7 +1038,7 @@ fn tool_names(request: &Request) -> Vec<&str> {
 
 fn last_tool_result(request: &Request) -> String {
     match request.messages.last().unwrap().content.last().unwrap() {
-        ContentBlock::ToolResult { content, .. } => content.clone(),
+        ContentBlock::ToolResult { content, .. } => content.text(),
         other => panic!("{other:?}"),
     }
 }
@@ -1180,4 +1188,270 @@ async fn an_api_error_in_a_subagent_is_a_tool_error_and_the_run_exits_zero() {
             .starts_with("Agent terminated early due to an API error (Overloaded)")
     );
     assert_eq!(lines.last().unwrap()["result"], "The agent failed.");
+}
+
+// --- MCP ---------------------------------------------------------------------------------------
+
+fn declare_http_server(sandbox: &Sandbox, url: &str) {
+    std::fs::write(
+        sandbox.work().join(".mcp.json"),
+        json!({ "mcpServers": { "fake": { "type": "http", "url": format!("{url}/mcp") } } })
+            .to_string(),
+    )
+    .unwrap();
+}
+
+fn tool_results(request: &Request) -> Vec<(String, bool)> {
+    request
+        .messages
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult {
+                content, is_error, ..
+            } => Some((content.text(), *is_error)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search() {
+    let server = support::HttpServer::start(45).await;
+    let sandbox = Sandbox::new();
+    declare_http_server(&sandbox, &server.url);
+    let provider = Scripted::new(vec![
+        tool_reply(
+            "toolu_1",
+            "ToolSearch",
+            json!({ "query": "select:mcp__fake__echo" }),
+        ),
+        tool_reply("toolu_2", "mcp__fake__echo", json!({ "text": "hi" })),
+        text_reply("done"),
+    ]);
+
+    let outcome = sandbox
+        .run(&["go", "--allowedTools", "mcp__fake__echo"], &provider)
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 3);
+
+    // The request lists the 10 tools that are not deferred, ToolSearch the last of them, then the
+    // 50 MCP tools, all marked `defer_loading`.
+    let tools = &requests[0].tools;
+    let (open, deferred) = tools.split_at(10);
+    assert_eq!(
+        open.last().map(|tool| tool.name.as_str()),
+        Some("ToolSearch")
+    );
+    assert!(open.iter().all(|tool| !tool.defer_loading));
+    assert_eq!(deferred.len(), 50);
+    assert!(
+        deferred
+            .iter()
+            .all(|tool| tool.defer_loading && tool.name.starts_with("mcp__fake__")),
+        "{:?}",
+        tool_names(&requests[0])
+    );
+
+    // Loading a tool changes neither the tools, nor the system prompt, nor the earlier messages:
+    // what the provider caches is byte for byte the same on every turn.
+    let bytes = |request: &Request| {
+        (
+            serde_json::to_string(&request.tools).unwrap(),
+            request.system.clone(),
+        )
+    };
+    assert_eq!(bytes(&requests[0]), bytes(&requests[1]));
+    assert_eq!(bytes(&requests[1]), bytes(&requests[2]));
+    assert!(
+        requests[0]
+            .system
+            .contains("MCP servers are connected: fake")
+    );
+    assert!(!requests[0].system.contains("filler_"));
+    for pair in requests.windows(2) {
+        let before = serde_json::to_string(&pair[0].messages).unwrap();
+        let after = serde_json::to_string(&pair[1].messages).unwrap();
+        assert!(
+            after.starts_with(before.trim_end_matches(']')),
+            "the history is append-only"
+        );
+    }
+
+    // ToolSearch answers with a reference, which the API expands into the schema.
+    let found = requests[2]
+        .messages
+        .iter()
+        .flat_map(|message| &message.content)
+        .find_map(|block| match block {
+            ContentBlock::ToolResult { content, .. } => {
+                Some(serde_json::to_value(content).unwrap())
+            }
+            _ => None,
+        });
+    assert_eq!(
+        found,
+        Some(json!([{ "type": "tool_reference", "tool_name": "mcp__fake__echo" }]))
+    );
+    assert_eq!(
+        tool_results(&requests[2])[1],
+        ("echo: hi".to_string(), false)
+    );
+}
+
+#[tokio::test]
+async fn subagents_inherit_the_deferred_mcp_tools_unless_their_tools_leave_them_out() {
+    let server = support::HttpServer::start(0).await;
+    let sandbox = Sandbox::new();
+    declare_http_server(&sandbox, &server.url);
+    std::fs::create_dir_all(sandbox.work().join(".claude/agents")).unwrap();
+    std::fs::write(
+        sandbox.work().join(".claude/agents/reader.md"),
+        "---\nname: reader\ndescription: Reads\ntools: Read\n---\nYou read.\n",
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![
+        task_call("toolu_1", "general-purpose", "use the server"),
+        tool_reply(
+            "toolu_2",
+            "ToolSearch",
+            json!({ "query": "select:mcp__fake__echo" }),
+        ),
+        tool_reply("toolu_3", "mcp__fake__echo", json!({ "text": "hi" })),
+        text_reply("echoed"),
+        task_call("toolu_4", "reader", "just read"),
+        text_reply("read"),
+        text_reply("done"),
+    ]);
+
+    let outcome = sandbox
+        .run(&["go", "--allowedTools", "mcp__fake"], &provider)
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    let inherited = tool_names(&requests[1]);
+    assert!(inherited.contains(&"ToolSearch"), "{inherited:?}");
+    assert!(
+        requests[1]
+            .tools
+            .iter()
+            .any(|tool| tool.defer_loading && tool.name == "mcp__fake__echo")
+    );
+    assert_eq!(last_tool_result(&requests[3]), "echo: hi");
+    assert_eq!(tool_names(&requests[5]), ["Read"]);
+}
+
+#[tokio::test]
+async fn an_mcp_tool_goes_through_the_policy_like_any_other() {
+    let server = support::HttpServer::start(0).await;
+    let sandbox = Sandbox::new();
+    declare_http_server(&sandbox, &server.url);
+    let script = || {
+        Scripted::new(vec![
+            tool_reply("toolu_1", "mcp__fake__echo", json!({ "text": "hi" })),
+            text_reply("done"),
+        ])
+    };
+
+    let refused = script();
+    let outcome = sandbox
+        .run(&["go", "--output-format", "json"], &refused)
+        .await;
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let (content, is_error) = tool_results(&refused.requests()[1]).remove(0);
+    assert!(
+        is_error && content.starts_with("Permission denied:"),
+        "{content}"
+    );
+    let result = &outcome.lines()[0];
+    assert_eq!(
+        result["permission_denials"][0]["tool_name"],
+        "mcp__fake__echo"
+    );
+
+    let denied = script();
+    let outcome = sandbox
+        .run(
+            &[
+                "go",
+                "--allowedTools",
+                "mcp__fake",
+                "--disallowedTools",
+                "mcp__fake__echo",
+            ],
+            &denied,
+        )
+        .await;
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert!(tool_results(&denied.requests()[1])[0].1);
+
+    let allowed = script();
+    sandbox
+        .run(&["go", "--allowedTools", "mcp__fake"], &allowed)
+        .await;
+    assert_eq!(
+        tool_results(&allowed.requests()[1])[0],
+        ("echo: hi".to_string(), false)
+    );
+}
+
+#[tokio::test]
+async fn without_mcp_servers_the_request_has_no_tool_search() {
+    let server = support::HttpServer::start(0).await;
+    let sandbox = Sandbox::new();
+    declare_http_server(&sandbox, &server.url);
+
+    let strict = Scripted::new(vec![text_reply("ok")]);
+    sandbox.run(&["go", "--strict-mcp-config"], &strict).await;
+    assert!(!tool_names(&strict.requests()[0]).contains(&"ToolSearch"));
+    assert!(!strict.requests()[0].system.contains("MCP"));
+
+    let configured = Scripted::new(vec![text_reply("ok")]);
+    sandbox.run(&["go"], &configured).await;
+    assert!(tool_names(&configured.requests()[0]).contains(&"ToolSearch"));
+}
+
+#[tokio::test]
+async fn a_server_that_fails_is_reported_and_the_run_goes_on() {
+    let sandbox = Sandbox::new();
+    std::fs::write(
+        sandbox.work().join(".mcp.json"),
+        json!({ "mcpServers": { "ghost": { "command": "/nonexistent/tmrw-server" } } }).to_string(),
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![text_reply("ok")]);
+
+    let outcome = sandbox.run(&["go"], &provider).await;
+
+    assert_eq!(outcome.code, 0);
+    assert!(
+        outcome
+            .err
+            .contains("Warning: MCP server ghost failed to connect"),
+        "{}",
+        outcome.err
+    );
+    assert!(!tool_names(&provider.requests()[0]).contains(&"ToolSearch"));
+}
+
+#[tokio::test]
+async fn an_unreadable_mcp_config_exits_one_before_calling_the_model() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![text_reply("ok")]);
+
+    let outcome = sandbox
+        .run(&["go", "--mcp-config", "/nonexistent/mcp.json"], &provider)
+        .await;
+
+    assert_eq!(outcome.code, 1);
+    assert!(
+        outcome.err.starts_with("Error: Invalid MCP configuration"),
+        "{}",
+        outcome.err
+    );
+    assert!(provider.requests().is_empty());
 }

@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "FSL-1.1-ALv2"
 repository = "https://github.com/Sycatle/tomorrow-code"
 publish = false
@@ -23,6 +23,7 @@ htmd = "0.6.1"
 ignore = "0.4.35"
 libc = "0.2.191"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
+rmcp = { version = "3.12.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 seccompiler = "0.5.0"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -34,6 +35,7 @@ tempfile = "3.27.0"
 thiserror = "2.0.21"
 tmrw-config = { path = "crates/tmrw-config" }
 tmrw-core = { path = "crates/tmrw-core" }
+tmrw-mcp = { path = "crates/tmrw-mcp" }
 tmrw-policy = { path = "crates/tmrw-policy" }
 tmrw-provider = { path = "crates/tmrw-provider" }
 tmrw-sandbox = { path = "crates/tmrw-sandbox" }

@@ -70,6 +70,14 @@ pub struct Cli {
     /// Required by `--output-format stream-json`, as in Claude Code
     #[arg(long)]
     pub verbose: bool,
+
+    /// MCP servers to load: JSON files or JSON strings
+    #[arg(long, num_args = 1.., value_name = "CONFIGS")]
+    pub mcp_config: Vec<String>,
+
+    /// Use only the MCP servers of --mcp-config
+    #[arg(long)]
+    pub strict_mcp_config: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -82,6 +90,122 @@ pub enum Command {
     },
     /// Run tmrw and `claude -p` on the bench corpus and report cost, cache and perf
     Bench(Box<crate::bench::Args>),
+    /// Configure and inspect MCP servers
+    #[command(subcommand)]
+    Mcp(McpCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum McpCommand {
+    /// Add a stdio, HTTP or SSE server: `mcp add <name> <command> [args...]`, or with
+    /// `--transport http|sse`, `mcp add <name> <url>`
+    Add {
+        name: String,
+        /// The command of a stdio server, the URL of an HTTP or SSE one
+        command_or_url: String,
+        /// Arguments of the command; put them after `--`
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+        #[arg(short, long, value_enum, default_value_t)]
+        scope: McpScope,
+        #[arg(short, long, value_enum, default_value_t)]
+        transport: McpTransport,
+        /// Environment variable of a stdio server, `KEY=value`; repeat for several
+        #[arg(short, long, value_name = "KEY=value")]
+        env: Vec<String>,
+        /// Header of an HTTP or SSE server, `"Name: value"`; repeat for several
+        #[arg(short = 'H', long, value_name = "HEADER")]
+        header: Vec<String>,
+    },
+    /// Add a server from its JSON configuration
+    AddJson {
+        name: String,
+        json: String,
+        #[arg(short, long, value_enum, default_value_t)]
+        scope: McpScope,
+    },
+    /// List the servers and check their health
+    List,
+    /// Show one server
+    Get { name: String },
+    /// Remove a server
+    Remove {
+        name: String,
+        /// Needed when the name exists in several scopes
+        #[arg(short, long, value_enum)]
+        scope: Option<McpScope>,
+    },
+}
+
+impl McpCommand {
+    pub fn into_command(self) -> tmrw_mcp::Command {
+        match self {
+            Self::Add {
+                name,
+                command_or_url,
+                args,
+                scope,
+                transport,
+                env,
+                header,
+            } => tmrw_mcp::Command::Add {
+                name,
+                command_or_url,
+                args,
+                scope: scope.into(),
+                kind: transport.into(),
+                env,
+                headers: header,
+            },
+            Self::AddJson { name, json, scope } => tmrw_mcp::Command::AddJson {
+                name,
+                json,
+                scope: scope.into(),
+            },
+            Self::List => tmrw_mcp::Command::List,
+            Self::Get { name } => tmrw_mcp::Command::Get { name },
+            Self::Remove { name, scope } => tmrw_mcp::Command::Remove {
+                name,
+                scope: scope.map(Into::into),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum McpScope {
+    #[default]
+    Local,
+    Project,
+    User,
+}
+
+impl From<McpScope> for tmrw_mcp::Scope {
+    fn from(scope: McpScope) -> Self {
+        match scope {
+            McpScope::Local => Self::Local,
+            McpScope::Project => Self::Project,
+            McpScope::User => Self::User,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum McpTransport {
+    #[default]
+    Stdio,
+    Sse,
+    Http,
+}
+
+impl From<McpTransport> for tmrw_mcp::Kind {
+    fn from(transport: McpTransport) -> Self {
+        match transport {
+            McpTransport::Stdio => Self::Stdio,
+            McpTransport::Sse => Self::Sse,
+            McpTransport::Http => Self::Http,
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum)]

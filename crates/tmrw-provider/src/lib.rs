@@ -65,10 +65,67 @@ pub enum ContentBlock {
     },
     ToolResult {
         tool_use_id: String,
-        content: String,
+        content: ToolContent,
         #[serde(default)]
         is_error: bool,
     },
+}
+
+/// What a `tool_result` holds. Text is a plain string, as the journal has always stored it; blocks
+/// are the array form of the API, used for the `tool_reference` blocks of a client-side tool search.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ToolContent {
+    Text(String),
+    Blocks(Vec<ResultBlock>),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ResultBlock {
+    Text {
+        text: String,
+    },
+    /// Makes the API expand the deferred tool of that name, in this request and in the later ones.
+    ToolReference {
+        tool_name: String,
+    },
+}
+
+impl ToolContent {
+    /// The text of the content: the string itself, or the text blocks and the `tool_reference`
+    /// names, one per line.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Blocks(blocks) => blocks
+                .iter()
+                .map(|block| match block {
+                    ResultBlock::Text { text } => text.as_str(),
+                    ResultBlock::ToolReference { tool_name } => tool_name.as_str(),
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+    }
+}
+
+impl From<String> for ToolContent {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+
+impl From<&str> for ToolContent {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_string())
+    }
+}
+
+impl PartialEq<&str> for ToolContent {
+    fn eq(&self, other: &&str) -> bool {
+        matches!(self, Self::Text(text) if text == other)
+    }
 }
 
 /// Tool names and schemas are Claude Code's (ADR 0005).
@@ -77,6 +134,10 @@ pub struct ToolSpec {
     pub name: String,
     pub description: String,
     pub input_schema: Value,
+    /// Sent with `defer_loading: true`: the API keeps the tool out of the cached prefix until a
+    /// `tool_reference` names it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub defer_loading: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

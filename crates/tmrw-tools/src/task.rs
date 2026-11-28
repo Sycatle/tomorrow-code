@@ -629,6 +629,7 @@ struct Input {
 impl Tool for Task {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
+            defer_loading: false,
             name: "Task".into(),
             description: self.description(),
             input_schema: json!({

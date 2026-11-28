@@ -20,9 +20,13 @@ serde_json.workspace = true
 tempfile.workspace = true
 tmrw-config.workspace = true
 tmrw-core.workspace = true
+tmrw-mcp.workspace = true
 tmrw-policy.workspace = true
 tmrw-provider.workspace = true
 tmrw-sandbox.workspace = true
 tmrw-store.workspace = true
 tmrw-tools.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "net"] }

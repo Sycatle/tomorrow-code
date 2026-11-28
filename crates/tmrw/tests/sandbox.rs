@@ -125,6 +125,11 @@ impl Project {
                 cwd: self.work(),
                 journal: self.dir.path().join("data").join("journal.db"),
                 stdin: None,
+                // No `~/.claude.json` of the developer leaks into the run.
+                vars: std::collections::HashMap::from([(
+                    "HOME".to_string(),
+                    self.dir.path().join("home").display().to_string(),
+                )]),
             },
             provider,
             &mut out,

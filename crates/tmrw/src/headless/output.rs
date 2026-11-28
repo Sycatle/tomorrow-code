@@ -3,7 +3,7 @@
 //! prices of the main model; a model without a known price reports 0.
 
 use serde_json::{Value, json};
-use tmrw_provider::{ContentBlock, ErrorKind, StopReason, Usage};
+use tmrw_provider::{ContentBlock, ErrorKind, StopReason, ToolContent, Usage};
 
 pub fn init(
     session_id: &str,
@@ -75,7 +75,7 @@ fn usage_json(usage: &Usage) -> Value {
     })
 }
 
-pub fn user(session_id: &str, tool_use_id: &str, content: &str, is_error: bool) -> Value {
+pub fn user(session_id: &str, tool_use_id: &str, content: &ToolContent, is_error: bool) -> Value {
     json!({
         "type": "user",
         "message": {

@@ -305,10 +305,12 @@ fn prepare(request: &Request, oauth: bool) -> Prepared {
         body["tools"] = json!(request.tools);
     }
 
-    if let Some(last) = body["tools"]
-        .as_array_mut()
-        .and_then(|tools| tools.last_mut())
-    {
+    // A deferred tool cannot carry `cache_control`: the breakpoint sits on the last tool that is not.
+    if let Some(last) = body["tools"].as_array_mut().and_then(|tools| {
+        tools
+            .iter_mut()
+            .rfind(|tool| tool.get("defer_loading").is_none())
+    }) {
         last["cache_control"] = cache_control(PREFIX_TTL);
     }
     if moved_system && let Some(index) = first_user {

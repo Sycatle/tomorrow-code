@@ -4,6 +4,12 @@
 //! provider and a temporary journal.
 //!
 //! Differences from `claude -p` in this tranche:
+//! - MCP: servers come from `.mcp.json`, `~/.claude.json`, `--mcp-config` and
+//!   `--strict-mcp-config`, and their tools are deferred (`tmrw-mcp`): they are sent in
+//!   `tools` with `defer_loading`, the model loads them with `ToolSearch` (a `tool_result` of
+//!   `tool_reference` blocks), and the policy sees them as `mcp__srv__tool`. Subagents inherit
+//!   them unless their `tools` list leaves them out.
+//!   Servers of a project `.mcp.json` are used without an approval step, and OAuth is not supported.
 //! - Permissions: `tmrw-policy` evaluates the `permissions` of `~/.claude/settings.json`,
 //!   `.claude/settings.json` and `.claude/settings.local.json`, `--allowedTools`,
 //!   `--disallowedTools` and `--permission-mode` (deny, then ask, then allow). A call that would
@@ -38,6 +44,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 use tmrw_core::{AgentConfig, Command, Event, SessionId, spawn};
+use tmrw_mcp::{Manager, Settings, Status};
 use tmrw_provider::Provider;
 use tmrw_store::Journal;
 
@@ -54,6 +61,8 @@ pub struct Env {
     pub journal: PathBuf,
     /// The prompt piped on stdin, when the prompt is not an argument.
     pub stdin: Option<String>,
+    /// The environment variables: `${VAR}` in MCP configs, `MCP_TIMEOUT`, `HOME`.
+    pub vars: HashMap<String, String>,
 }
 
 /// Runs one prompt and returns the exit code: 0 on success, 1 on any error, as `claude -p`.
@@ -64,8 +73,15 @@ pub async fn run(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> i32 {
+    let mut mcp = None;
     // A write failure means nobody reads the output (closed pipe): stop with the error code.
-    run_inner(cli, env, provider, out, err).await.unwrap_or(1)
+    let code = run_inner(cli, env, provider, out, err, &mut mcp)
+        .await
+        .unwrap_or(1);
+    if let Some(manager) = mcp {
+        manager.shutdown().await;
+    }
+    code
 }
 
 async fn run_inner(
@@ -74,6 +90,7 @@ async fn run_inner(
     provider: Arc<dyn Provider>,
     out: &mut impl Write,
     err: &mut impl Write,
+    mcp: &mut Option<Manager>,
 ) -> io::Result<i32> {
     let started = Instant::now();
     let cwd = env.cwd.to_string_lossy().into_owned();
@@ -104,7 +121,33 @@ async fn run_inner(
         Ok(bash) => bash,
         Err(message) => return fail(err, &message),
     };
-    let tools = subagents::registry(&env.cwd, &env.journal, &provider, &permissions, bash);
+    let mut settings = Settings::new(env.cwd.clone(), env.vars);
+    settings.config = cli.mcp_config.clone();
+    settings.strict = cli.strict_mcp_config;
+    let manager = match Manager::start(settings).await {
+        Ok(manager) => mcp.insert(manager),
+        Err(message) => return fail(err, &message),
+    };
+    for warning in &manager.warnings {
+        writeln!(err, "Warning: {warning}")?;
+    }
+    for (name, _, status) in manager.servers() {
+        if let Status::Failed(why) = status {
+            writeln!(err, "Warning: MCP server {name} failed to connect: {why}")?;
+        }
+    }
+    let tools = subagents::registry(
+        &env.cwd,
+        &env.journal,
+        &provider,
+        &permissions,
+        bash,
+        manager.tools(),
+    );
+    let system = manager.note().map_or_else(
+        || system_prompt(cli, &cwd),
+        |note| format!("{}\n\n{note}", system_prompt(cli, &cwd)),
+    );
     let tool_names = tools
         .specs()
         .into_iter()
@@ -116,7 +159,7 @@ async fn run_inner(
         provider: recorder.clone(),
         tools,
         model: model.clone(),
-        system: system_prompt(cli, &cwd),
+        system,
         allowed_tools: None,
     });
     let id = SessionId(session_id.clone());
@@ -191,7 +234,7 @@ async fn run_inner(
                 is_error,
                 ..
             } => {
-                if is_error && content.starts_with(DENIED_PREFIX) {
+                if is_error && content.text().starts_with(DENIED_PREFIX) {
                     let (name, input) = tool_calls.get(&id).cloned().unwrap_or_default();
                     denials.push(json!({
                         "tool_name": name,

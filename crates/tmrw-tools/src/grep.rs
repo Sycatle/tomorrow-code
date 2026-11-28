@@ -59,6 +59,7 @@ enum OutputMode {
 impl Tool for Grep {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
+            defer_loading: false,
             name: "Grep".into(),
             description: "A search tool built on ripgrep-style regex matching. Respects \
                 .gitignore. Supports full regex syntax. Filter files with the glob or type \

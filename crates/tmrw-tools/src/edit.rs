@@ -31,6 +31,7 @@ struct Input {
 impl Tool for Edit {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
+            defer_loading: false,
             name: "Edit".into(),
             description: "Performs an exact string replacement in a file. You must Read the \
                 file in this session before editing it, and the edit fails if the file changed \

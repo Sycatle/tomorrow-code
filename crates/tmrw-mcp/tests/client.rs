@@ -1,0 +1,465 @@
+mod support;
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use support::HttpServer;
+use tmrw_mcp::{Manager, Scope, Settings, Status};
+use tmrw_tools::Tool;
+
+const FAKE: &str = env!("CARGO_BIN_EXE_tmrw-fake-mcp");
+
+struct Project {
+    dir: tempfile::TempDir,
+}
+
+impl Project {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("work")).unwrap();
+        std::fs::create_dir(dir.path().join("home")).unwrap();
+        Self { dir }
+    }
+
+    fn cwd(&self) -> std::path::PathBuf {
+        self.dir.path().join("work")
+    }
+
+    fn home(&self) -> std::path::PathBuf {
+        self.dir.path().join("home")
+    }
+
+    fn write(&self, file: &Path, value: Value) {
+        std::fs::write(file, value.to_string()).unwrap();
+    }
+
+    fn settings(&self, vars: &[(&str, &str)]) -> Settings {
+        let mut env = HashMap::from([("HOME".to_string(), self.home().display().to_string())]);
+        env.extend(vars.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        let mut settings = Settings::new(self.cwd(), env);
+        settings.reconnect_delays = vec![
+            Duration::from_millis(50),
+            Duration::from_millis(100),
+            Duration::from_millis(150),
+        ];
+        settings
+    }
+
+    fn mcp_json(&self, servers: Value) {
+        self.write(
+            &self.cwd().join(".mcp.json"),
+            json!({ "mcpServers": servers }),
+        );
+    }
+}
+
+fn stdio(env: Value) -> Value {
+    json!({ "type": "stdio", "command": FAKE, "args": [], "env": env })
+}
+
+async fn call(manager: &Manager, tool: &str, input: Value) -> Result<String, String> {
+    let tools = manager.tools();
+    let tool = tools
+        .iter()
+        .find(|candidate| candidate.spec().name == tool)
+        .unwrap_or_else(|| panic!("no tool {tool}"));
+    tool.call(input).await
+}
+
+#[tokio::test]
+async fn a_stdio_server_is_joined_and_its_tools_are_named_mcp_server_tool() {
+    let project = Project::new();
+    project.mcp_json(json!({ "fake": stdio(json!({})) }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+
+    assert_eq!(manager.status("fake"), Some(Status::Connected));
+    let names = manager
+        .tools()
+        .iter()
+        .map(|tool| tool.spec().name)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            "mcp__fake__big",
+            "mcp__fake__crash",
+            "mcp__fake__echo",
+            "mcp__fake__fail",
+            "mcp__fake__pid"
+        ]
+    );
+    assert_eq!(
+        call(&manager, "mcp__fake__echo", json!({ "text": "hi" })).await,
+        Ok("echo: hi".into())
+    );
+    assert_eq!(
+        call(&manager, "mcp__fake__fail", json!({})).await,
+        Err("nope".into())
+    );
+    assert!(manager.note().unwrap().contains("fake"));
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_server_with_fifty_tools_lists_them_all() {
+    let project = Project::new();
+    project.mcp_json(json!({ "big": stdio(json!({ "FAKE_MCP_TOOLS": "45" })) }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+    assert_eq!(manager.tools().len(), 50);
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn scopes_merge_with_local_over_project_over_user() {
+    let project = Project::new();
+    let cwd = project.cwd().display().to_string();
+    project.write(
+        &project.home().join(".claude.json"),
+        json!({
+            "mcpServers": {
+                "shared": stdio(json!({ "FAKE_MCP_TOOLS": "1" })),
+                "only-user": stdio(json!({})),
+            },
+            "projects": {
+                cwd: { "mcpServers": {
+                    "shared": stdio(json!({ "FAKE_MCP_TOOLS": "3" })),
+                    "only-local": stdio(json!({})),
+                } },
+                "/somewhere/else": { "mcpServers": { "other-project": stdio(json!({})) } },
+            },
+        }),
+    );
+    project.mcp_json(json!({
+        "only-project": stdio(json!({})),
+        "only-user": stdio(json!({ "FAKE_MCP_TOOLS": "2" })),
+    }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+
+    let servers = manager
+        .servers()
+        .into_iter()
+        .map(|(name, scope, status)| (name, scope.name(), status))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        servers,
+        [
+            ("only-local".to_string(), "local", Status::Connected),
+            ("only-project".to_string(), "project", Status::Connected),
+            ("only-user".to_string(), "project", Status::Connected),
+            ("shared".to_string(), "local", Status::Connected),
+        ]
+    );
+    let shared = manager
+        .tools()
+        .iter()
+        .filter(|tool| tool.spec().name.starts_with("mcp__shared__"))
+        .count();
+    assert_eq!(shared, 5 + 3);
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn mcp_config_adds_servers_and_strict_drops_the_others() {
+    let project = Project::new();
+    project.mcp_json(json!({ "from-file": stdio(json!({})) }));
+    let config_file = project.dir.path().join("extra.json");
+    project.write(
+        &config_file,
+        json!({ "mcpServers": { "from-path": stdio(json!({})) } }),
+    );
+    let inline = json!({ "mcpServers": { "inline": stdio(json!({})) } }).to_string();
+
+    let mut settings = project.settings(&[]);
+    settings.config = vec![config_file.display().to_string(), inline.clone()];
+    let manager = Manager::start(settings).await.unwrap();
+    let names = |manager: &Manager| {
+        manager
+            .servers()
+            .into_iter()
+            .map(|(name, scope, _)| (name, scope))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(&manager),
+        [
+            ("from-file".to_string(), Scope::Project),
+            ("from-path".to_string(), Scope::Dynamic),
+            ("inline".to_string(), Scope::Dynamic),
+        ]
+    );
+    manager.shutdown().await;
+
+    let mut strict = project.settings(&[]);
+    strict.config = vec![inline];
+    strict.strict = true;
+    let manager = Manager::start(strict).await.unwrap();
+    assert_eq!(names(&manager), [("inline".to_string(), Scope::Dynamic)]);
+    manager.shutdown().await;
+
+    let mut broken = project.settings(&[]);
+    broken.config = vec![
+        project
+            .dir
+            .path()
+            .join("missing.json")
+            .display()
+            .to_string(),
+    ];
+    let error = Manager::start(broken).await.err().unwrap();
+    assert!(error.starts_with("Invalid MCP configuration"), "{error}");
+}
+
+#[tokio::test]
+async fn variables_are_expanded_with_defaults_and_a_missing_one_fails_only_its_server() {
+    let project = Project::new();
+    project.mcp_json(json!({
+        "expanded": {
+            "command": "${FAKE_BIN}",
+            "args": ["${ARG:-ignored}"],
+            "env": { "FAKE_MCP_TOOLS": "${COUNT:-2}" },
+        },
+        "broken": { "command": "${NOT_SET}" },
+    }));
+    let manager = Manager::start(project.settings(&[("FAKE_BIN", FAKE)]))
+        .await
+        .unwrap();
+    assert_eq!(manager.status("expanded"), Some(Status::Connected));
+    assert_eq!(manager.tools().len(), 7);
+    assert_eq!(
+        manager.status("broken"),
+        Some(Status::Failed(
+            "Missing environment variables: NOT_SET".into()
+        ))
+    );
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn mcp_timeout_bounds_a_server_that_never_answers() {
+    let project = Project::new();
+    project.mcp_json(json!({ "mute": { "command": "sleep", "args": ["30"] } }));
+    let started = Instant::now();
+    let manager = Manager::start(project.settings(&[("MCP_TIMEOUT", "300")]))
+        .await
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let Some(Status::Failed(why)) = manager.status("mute") else {
+        panic!("the server should have failed");
+    };
+    assert!(why.contains("timed out after 300 ms"), "{why}");
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_command_that_cannot_start_says_so() {
+    let project = Project::new();
+    project.mcp_json(json!({ "ghost": { "command": "/nonexistent/tmrw-server" } }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+    let Some(Status::Failed(why)) = manager.status("ghost") else {
+        panic!("the server should have failed");
+    };
+    assert!(
+        why.contains("cannot start `/nonexistent/tmrw-server`"),
+        "{why}"
+    );
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn streamable_http_and_legacy_sse_servers_are_joined_with_their_headers() {
+    let server = HttpServer::start(0).await;
+    let project = Project::new();
+    project.mcp_json(json!({
+        "web": {
+            "type": "http",
+            "url": format!("{}/mcp", server.url),
+            "headers": { "Authorization": "Bearer ${API_TOKEN}" },
+        },
+        "legacy": {
+            "type": "sse",
+            "url": format!("{}/sse", server.url),
+            "headers": { "X-Team": "${TEAM:-blue}" },
+        },
+    }));
+    let manager = Manager::start(project.settings(&[("API_TOKEN", "s3cret")]))
+        .await
+        .unwrap();
+    assert_eq!(manager.status("web"), Some(Status::Connected));
+    assert_eq!(manager.status("legacy"), Some(Status::Connected));
+
+    assert_eq!(
+        call(&manager, "mcp__web__echo", json!({ "text": "http" })).await,
+        Ok("echo: http".into())
+    );
+    assert_eq!(
+        call(&manager, "mcp__legacy__echo", json!({ "text": "sse" })).await,
+        Ok("echo: sse".into())
+    );
+    let requests = server.requests();
+    let carries = |path: &str, name: &str, value: &str| {
+        let on_path = requests
+            .iter()
+            .filter(|request| request.path.starts_with(path))
+            .collect::<Vec<_>>();
+        !on_path.is_empty()
+            && on_path
+                .iter()
+                .all(|request| request.headers.get(name).map(String::as_str) == Some(value))
+    };
+    assert!(carries("/mcp", "authorization", "Bearer s3cret"));
+    assert!(carries("/sse", "x-team", "blue"));
+    assert!(carries("/messages", "x-team", "blue"));
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn headers_helper_output_is_added_to_the_headers() {
+    let server = HttpServer::start(0).await;
+    let project = Project::new();
+    project.mcp_json(json!({
+        "web": {
+            "type": "http",
+            "url": format!("{}/mcp", server.url),
+            "headersHelper": "echo '{\"X-Dynamic\": \"'$CLAUDE_CODE_MCP_SERVER_NAME'\"}'",
+        },
+    }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+    assert_eq!(manager.status("web"), Some(Status::Connected));
+    let sent = server.requests();
+    assert!(
+        sent.iter()
+            .any(|request| request.headers.get("x-dynamic").map(String::as_str) == Some("web"))
+    );
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn output_is_cut_into_a_file_beyond_the_limits() {
+    let project = Project::new();
+    project.mcp_json(json!({ "fake": stdio(json!({})) }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+
+    // 120 000 characters is 30 000 tokens, over both limits.
+    let big = call(&manager, "mcp__fake__big", json!({ "size": 120_000 }))
+        .await
+        .unwrap();
+    assert!(big.len() < 3_000, "{}", big.len());
+    assert!(big.contains("about 30000 tokens"), "{big}");
+    let path = big
+        .split("saved in ")
+        .nth(1)
+        .and_then(|rest| rest.split(". Read it").next())
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap().len(), 120_000);
+    assert!(big.contains("narrower arguments"));
+
+    // 60 000 characters is 15 000 tokens: still over the 50 000 characters limit.
+    let medium = call(&manager, "mcp__fake__big", json!({ "size": 60_000 }))
+        .await
+        .unwrap();
+    assert!(medium.contains("saved in "), "{medium}");
+
+    let small = call(&manager, "mcp__fake__big", json!({ "size": 10_000 }))
+        .await
+        .unwrap();
+    assert_eq!(small.len(), 10_000);
+    manager.shutdown().await;
+}
+
+fn starts(log: &Path) -> usize {
+    std::fs::read_to_string(log).map_or(0, |text| text.lines().count())
+}
+
+async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("never happened: {what}");
+}
+
+#[tokio::test]
+async fn a_stdio_server_that_dies_is_reconnected() {
+    let project = Project::new();
+    let log = project.dir.path().join("starts.log");
+    project.mcp_json(json!({
+        "fake": stdio(json!({ "FAKE_MCP_LOG": log.display().to_string() })),
+    }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+    let before = call(&manager, "mcp__fake__pid", json!({})).await.unwrap();
+
+    call(&manager, "mcp__fake__crash", json!({})).await.unwrap();
+    eventually("the server comes back", || {
+        manager.status("fake") == Some(Status::Connected) && starts(&log) == 2
+    })
+    .await;
+    let after = call(&manager, "mcp__fake__pid", json!({})).await.unwrap();
+    assert_ne!(before, after);
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn three_attempts_follow_the_delays_then_the_server_stays_failed() {
+    let project = Project::new();
+    let log = project.dir.path().join("starts.log");
+    project.mcp_json(json!({
+        "fake": stdio(json!({
+            "FAKE_MCP_LOG": log.display().to_string(),
+            "FAKE_MCP_ONCE": "1",
+        })),
+    }));
+    let mut settings = project.settings(&[]);
+    settings.reconnect_delays = vec![
+        Duration::from_millis(200),
+        Duration::from_millis(400),
+        Duration::from_millis(600),
+    ];
+    let manager = Manager::start(settings).await.unwrap();
+
+    let crashed = Instant::now();
+    call(&manager, "mcp__fake__crash", json!({})).await.unwrap();
+    eventually("the attempts run out", || {
+        matches!(manager.status("fake"), Some(Status::Failed(_)))
+    })
+    .await;
+    assert!(
+        crashed.elapsed() >= Duration::from_millis(1_200),
+        "{:?}",
+        crashed.elapsed()
+    );
+    // The first start, then three attempts.
+    assert_eq!(starts(&log), 4);
+    let Some(Status::Failed(why)) = manager.status("fake") else {
+        unreachable!()
+    };
+    assert!(why.contains("3 attempts"), "{why}");
+    assert!(why.contains("refusing to start twice"), "{why}");
+    let refused = call(&manager, "mcp__fake__echo", json!({}))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("is not connected"), "{refused}");
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_server_cut_on_purpose_stays_cut() {
+    let project = Project::new();
+    let log = project.dir.path().join("starts.log");
+    project.mcp_json(json!({
+        "fake": stdio(json!({ "FAKE_MCP_LOG": log.display().to_string() })),
+    }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+    manager.disable("fake");
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(manager.status("fake"), Some(Status::Disabled));
+    assert_eq!(starts(&log), 1);
+    let refused = call(&manager, "mcp__fake__echo", json!({}))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("disabled"), "{refused}");
+    manager.shutdown().await;
+}

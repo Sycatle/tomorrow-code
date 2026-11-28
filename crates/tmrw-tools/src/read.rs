@@ -33,6 +33,7 @@ struct Input {
 impl Tool for Read {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
+            defer_loading: false,
             name: "Read".into(),
             description: "Reads a file from the local filesystem. file_path must be absolute. \
                 Output is numbered like `cat -n`. Reads up to 2000 lines from the start by \

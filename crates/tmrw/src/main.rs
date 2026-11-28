@@ -25,6 +25,21 @@ async fn main() -> ExitCode {
     match cli.command {
         Some(Command::Login { api_key }) => login(api_key).await,
         Some(Command::Bench(args)) => tmrw::bench::run(*args),
+        Some(Command::Mcp(command)) => {
+            let settings = tmrw_mcp::Settings::new(
+                std::env::current_dir().unwrap_or_default(),
+                std::env::vars().collect(),
+            );
+            let code = tmrw_mcp::run(
+                command.into_command(),
+                settings,
+                &mut io::stdout(),
+                &mut io::stderr(),
+            )
+            .await
+            .unwrap_or(1);
+            ExitCode::from(code as u8)
+        }
         None if cli.print => {
             let stdin = match cli.prompt {
                 None if !io::stdin().is_terminal() => {
@@ -37,6 +52,7 @@ async fn main() -> ExitCode {
                 cwd: std::env::current_dir().unwrap_or_default(),
                 journal: tmrw_config::journal_path(),
                 stdin,
+                vars: std::env::vars().collect(),
             };
             let code = headless::run(
                 &cli,
