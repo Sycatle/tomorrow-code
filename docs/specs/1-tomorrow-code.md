@@ -36,7 +36,7 @@ sollicite que pour l'important et mesure tout. Il reste compatible avec Claude C
 prouver sur un banc tiré de tes propres dépôts.
 
 **Règle de parité :** `tmrw` offre au minimum toutes les fonctionnalités de Claude Code (2.1.332), de
-Codex (0.172) et du fork syacode. Une matrice de parité les liste, à partir des 87 seams du fork
+Codex (0.172) et du fork syacode. Une matrice de parité les liste, à partir des 88 seams du fork
 (`docs/fork/seams.md`), de son backlog et de l'inventaire Claude Code et Codex. Chaque ligne y reçoit
 un équivalent `tmrw` et une tranche, ou un remplacement explicitement meilleur, justifié dans la
 matrice. La bascule n'a lieu qu'à 100 %.

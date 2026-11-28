@@ -354,6 +354,18 @@ cas de conflit, ce journal fait foi, et une décision plus bas remplace une déc
   desktop, l'API HTTP et le SDK, ainsi que les intégrations. La bascule a lieu à 100 % de la matrice.
   Cette décision remplace l'ordre en 6 étapes ci-dessus.
 
+## Périmètre de la parité (2026-11-27, revue de la matrice)
+
+- **Services hébergés sans équivalent local** (Claude Design, Slides, Artifacts hébergés, Claude dans
+  Excel, Figma et Teams, apps ChatGPT, comptes et facturation des éditeurs) : section « hors
+  périmètre » de `docs/parity.md`, exclue du comptage des 100 %. La règle de parité vaut pour le
+  harness, pas pour les services cloud d'un éditeur.
+- **Cosmétique :** spinner et astuces sont gardés (tranche 3, ils font découvrir les fonctions). Pets,
+  radio et stickers sont hors périmètre.
+- **Statut `remplacé` :** il ne laisse rien à construire hors d'une autre ligne `à faire`. Un
+  remplacement qui reste à livrer (Router natif, partage par le client web, revue profonde sur le
+  daemon) est `à faire`.
+
 ## Facturation Claude (2026-11-27)
 
 - **Abonnement d'abord, jamais la facturation API par défaut :** le provider Anthropic utilise l'OAuth
