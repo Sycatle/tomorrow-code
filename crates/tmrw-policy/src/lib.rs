@@ -14,6 +14,7 @@ mod bash;
 mod matching;
 mod path;
 mod rule;
+mod sandbox;
 mod units;
 mod web;
 
@@ -23,6 +24,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 pub use rule::{Behavior, Source, split_entries};
+pub use sandbox::{Run, SandboxSettings};
 
 use rule::Rule;
 
@@ -58,6 +60,9 @@ pub struct Policy {
     /// The working directory and the additional directories, as given and with symlinks resolved.
     directories: Vec<PathBuf>,
     rules: Vec<Rule>,
+    sandbox: SandboxSettings,
+    /// Set by whoever builds the sandbox: the settings turn it on, this says it can run.
+    sandbox_available: bool,
     /// A settings file that cannot be read or parsed: nothing runs rather than run unguarded.
     broken: Option<String>,
 }
@@ -70,6 +75,8 @@ impl Policy {
             home: home.map(Path::to_path_buf),
             directories: Vec::new(),
             rules: Vec::new(),
+            sandbox: SandboxSettings::default(),
+            sandbox_available: false,
             broken: None,
         };
         policy.add_directory(cwd);
@@ -106,6 +113,10 @@ impl Policy {
         json: &str,
     ) -> Result<(), String> {
         let settings = serde_json::from_str::<Value>(json).map_err(|error| error.to_string())?;
+        if let Some(block) = settings.get("sandbox") {
+            self.sandbox
+                .merge(source, anchor, self.home.as_deref(), block)?;
+        }
         let Some(permissions) = settings.get("permissions") else {
             return Ok(());
         };
@@ -204,8 +215,11 @@ impl Policy {
                 };
             }
         }
+        if tool == "Bash" && self.escape_requested(input) {
+            return self.escape_decision();
+        }
         for unit in &units {
-            if self.allowed_by_rule(unit, input) {
+            if self.allowed_by_rule(unit, input) || self.auto_allowed(tool, input, unit) {
                 continue;
             }
             if let Some(reason) = self.needs_approval(tool, unit) {

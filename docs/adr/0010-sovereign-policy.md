@@ -61,3 +61,28 @@ Faits connus :
   demande l'autorisation des namespaces utilisateur).
 - tree-sitter-bash ajoute du C compilé, limité à une seule grammaire.
 - Les évolutions de srt et de la sémantique des permissions de Claude Code sont à suivre.
+
+## Sandbox livré (#26)
+
+- **Crates :** `tmrw-sandbox` ne dépend pas de la politique (il reçoit un `Gate` : hôte et port,
+  autoriser ou refuser). `tmrw-policy` lit le bloc `sandbox` et décide ; `tmrw` relie les deux
+  (`PolicyGate` : une question devient un refus en headless).
+- **bwrap :** `--unshare-user/pid/ipc/net`, racine en lecture seule, racines inscriptibles (dossier de
+  travail, dossiers ajoutés, `allowWrite`, `/tmp`), puis `denyRead`, `denyWrite` et chemins protégés
+  (`.git/hooks`, `.git/config`, `.claude`, `.tmrw`, `.env*`) remontés en lecture seule. Un chemin
+  protégé absent reçoit un `/dev/null` en lecture seule, retiré après la commande.
+- **Réseau :** un proxy HTTP (URL absolue, CONNECT) et SOCKS5 sur un socket Unix de l'hôte. Dans le
+  sandbox, le binaire `tmrw` se relance en assistant (`__tmrw-sandbox-init`) : il relaie
+  `127.0.0.1:3128` et `:1080` vers ce socket, installe le filtre seccomp puis exécute la commande.
+  Un hôte refusé remonte comme refus de permission ; un nom qui ne résout que vers des adresses
+  locales est refusé.
+- **seccomp (seccompiler, Rust pur) :** `socket(AF_UNIX)` et `AF_VSOCK`, `ptrace`, `process_vm_*`,
+  `io_uring_*`, la famille mount, et sans `allowNestedUserNamespaces` `unshare`, `setns`, `clone`
+  avec `CLONE_NEW*` (`clone3` répond ENOSYS).
+- **Disponibilité :** `Sandbox::new` exécute une sonde réelle. Sans bwrap ou sans namespaces, le
+  sandbox est indisponible : `failIfUnavailable` arrête, sinon avertissement et Bash sans sandbox.
+- **Échappement :** `dangerouslyDisableSandbox` n'existe que si le sandbox est actif et passe par la
+  permission `sandbox_escape`, toujours demandée, y compris en `bypassPermissions`.
+- **Reste à faire :** conversion du bloc du fork, fusion des règles `Edit` et `Read` dans
+  `allowWrite` et `denyRead`, inspection SNI, proxy amont, commande `/sandbox`, génériques dans les
+  chemins, macOS.

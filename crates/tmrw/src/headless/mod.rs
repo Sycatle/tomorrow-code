@@ -100,7 +100,11 @@ async fn run_inner(
         cli.permission_mode
     };
     let permissions = Permissions::new(mode, &cli.allowed_tools, &cli.disallowed_tools, &env.cwd);
-    let tools = subagents::registry(&env.cwd, &env.journal, &provider, &permissions);
+    let bash = match permissions.bash(env.cwd.clone(), err) {
+        Ok(bash) => bash,
+        Err(message) => return fail(err, &message),
+    };
+    let tools = subagents::registry(&env.cwd, &env.journal, &provider, &permissions, bash);
     let tool_names = tools
         .specs()
         .into_iter()

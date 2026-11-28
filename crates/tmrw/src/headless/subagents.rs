@@ -26,12 +26,14 @@ pub fn registry(
     journal: &Path,
     provider: &Arc<dyn Provider>,
     permissions: &Permissions,
+    bash: Bash,
 ) -> ToolRegistry {
     let host = Arc::new(Host {
         cwd: cwd.to_path_buf(),
         journal: journal.to_path_buf(),
         provider: provider.clone(),
         permissions: permissions.clone(),
+        bash,
     });
     let background = Background::new();
     let runner = Subagents::new(host.clone(), background.clone());
@@ -52,6 +54,8 @@ struct Host {
     journal: PathBuf,
     provider: Arc<dyn Provider>,
     permissions: Permissions,
+    /// Built once from the permissions, so that subagents run in the parent's sandbox.
+    bash: Bash,
 }
 
 impl SubagentHost for Host {
@@ -61,7 +65,7 @@ impl SubagentHost for Host {
         tools.register(Guarded::new(Read::new(files.clone()), &self.permissions));
         tools.register(Guarded::new(Grep::new(self.cwd.clone()), &self.permissions));
         tools.register(Guarded::new(Glob::new(self.cwd.clone()), &self.permissions));
-        tools.register(Guarded::new(Bash::new(self.cwd.clone()), &self.permissions));
+        tools.register(Guarded::new(self.bash.clone(), &self.permissions));
         tools.register(Guarded::new(Edit::new(files.clone()), &self.permissions));
         tools.register(Guarded::new(
             tmrw_tools::Write::new(files),

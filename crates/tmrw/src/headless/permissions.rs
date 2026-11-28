@@ -1,13 +1,16 @@
 //! Tool permissions for a headless run: nobody can answer a prompt, so a tool is either allowed
 //! up front or refused, as in `claude -p`.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use serde_json::Value;
-use tmrw_policy::{Behavior, Decision, Mode, Policy};
+use tmrw_policy::{Behavior, Decision, Mode, Policy, Run};
 use tmrw_provider::ToolSpec;
-use tmrw_tools::Tool;
+use tmrw_sandbox::{Gate, Sandbox, Verdict};
+use tmrw_tools::{Bash, Tool};
 
 use crate::cli::PermissionMode;
 
@@ -20,6 +23,41 @@ pub const DENIED_PREFIX: &str = "Permission denied:";
 #[derive(Debug, Clone)]
 pub struct Permissions {
     policy: Policy,
+    sandbox: SandboxState,
+}
+
+/// What the `sandbox` settings came to on this machine.
+#[derive(Clone)]
+enum SandboxState {
+    Off,
+    On(Arc<Sandbox>),
+    Unavailable(String),
+}
+
+impl std::fmt::Debug for SandboxState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Off => f.write_str("Off"),
+            Self::On(_) => f.write_str("On"),
+            Self::Unavailable(reason) => f.debug_tuple("Unavailable").field(reason).finish(),
+        }
+    }
+}
+
+/// The proxy asks the policy about each host. Nobody can answer a prompt in a headless run, so a
+/// host that needs one is refused, and the refusal reaches the model with the command's output.
+struct PolicyGate(Policy);
+
+impl Gate for PolicyGate {
+    fn check(&self, host: &str, port: u16) -> Verdict {
+        match self.0.network(host, port) {
+            Decision::Allow => Verdict::Allow,
+            Decision::Deny(reason) => Verdict::Deny(reason),
+            Decision::Ask(reason) => {
+                Verdict::Deny(format!("{reason}, and headless mode cannot ask for it"))
+            }
+        }
+    }
 }
 
 impl Permissions {
@@ -39,16 +77,69 @@ impl Permissions {
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from)
             .or_else(|| home.as_ref().map(|home| home.join(".claude")));
-        if let Some(config_dir) = config_dir {
-            policy.load_settings(&config_dir);
+        if let Some(config_dir) = &config_dir {
+            policy.load_settings(config_dir);
         }
-        Self::with_flags(policy, allowed, disallowed)
+        let mut permissions = Self::with_flags(policy, allowed, disallowed);
+        permissions.start_sandbox(cwd, home.as_deref(), config_dir.as_deref());
+        permissions
     }
 
     fn with_flags(mut policy: Policy, allowed: &[String], disallowed: &[String]) -> Self {
         policy.add_rules(Behavior::Allow, allowed);
         policy.add_rules(Behavior::Deny, disallowed);
-        Self { policy }
+        Self {
+            policy,
+            sandbox: SandboxState::Off,
+        }
+    }
+
+    /// Builds the sandbox the settings ask for, if this machine can run it.
+    fn start_sandbox(&mut self, cwd: &Path, home: Option<&Path>, config_dir: Option<&Path>) {
+        let settings = self.policy.sandbox();
+        if !settings.enabled {
+            return;
+        }
+        let config = tmrw_sandbox::Config {
+            cwd: cwd.to_path_buf(),
+            write_roots: self.policy.working_directories().to_vec(),
+            allow_write: settings.allow_write.clone(),
+            deny_write: settings.deny_write.clone(),
+            deny_read: settings.deny_read.clone(),
+            allow_read: settings.allow_read.clone(),
+            protected: tmrw_sandbox::protected_paths(cwd, home, config_dir),
+            filesystem: !settings.filesystem_disabled,
+            allow_unix_sockets: settings.allow_all_unix_sockets,
+            allow_nested_userns: settings.allow_nested_user_namespaces,
+            gate: Arc::new(PolicyGate(self.policy.clone())),
+        };
+        self.sandbox = match Sandbox::new(config) {
+            Ok(sandbox) => SandboxState::On(Arc::new(sandbox)),
+            Err(unavailable) => SandboxState::Unavailable(unavailable.0),
+        };
+        self.policy
+            .set_sandbox_available(matches!(self.sandbox, SandboxState::On(_)));
+    }
+
+    /// The Bash tool, in the sandbox when the settings ask for it. Without a working sandbox it
+    /// runs unsandboxed with a warning, unless `failIfUnavailable` says to stop.
+    pub fn bash(&self, cwd: PathBuf, err: &mut impl Write) -> Result<Bash, String> {
+        match &self.sandbox {
+            SandboxState::Off => Ok(Bash::new(cwd)),
+            SandboxState::On(sandbox) => Ok(Bash::sandboxed(cwd, sandbox.clone())),
+            SandboxState::Unavailable(reason) if self.policy.sandbox().fail_if_unavailable => {
+                Err(format!(
+                    "sandbox.failIfUnavailable is set and the sandbox is unavailable: {reason}"
+                ))
+            }
+            SandboxState::Unavailable(reason) => {
+                let _ = writeln!(
+                    err,
+                    "Warning: the sandbox is unavailable ({reason}); Bash commands run without it"
+                );
+                Ok(Bash::new(cwd))
+            }
+        }
     }
 
     /// `Ok` lets the call run; `Err` is the content of the refusing `tool_result`. Nobody can
@@ -57,11 +148,31 @@ impl Permissions {
         match self.policy.check(tool, input) {
             Decision::Allow => Ok(()),
             Decision::Deny(reason) => Err(format!("{DENIED_PREFIX} {reason}.")),
+            Decision::Ask(reason) if reason.contains("sandbox_escape") => Err(format!(
+                "{DENIED_PREFIX} {reason}, and headless mode cannot ask. No flag grants \
+                 sandbox_escape: run the command without dangerouslyDisableSandbox."
+            )),
             Decision::Ask(reason) => Err(format!(
                 "{DENIED_PREFIX} {reason}, and headless mode cannot ask. \
                  Allow it with --allowedTools or --permission-mode bypassPermissions."
             )),
         }
+    }
+}
+
+impl Permissions {
+    /// [`Permissions::check`], then the input the tool runs with: Bash gets
+    /// `dangerouslyDisableSandbox` set from the policy, so that an excluded command leaves the
+    /// sandbox and a request the settings do not allow is ignored.
+    fn admit(&self, tool: &str, mut input: Value) -> Result<Value, String> {
+        self.check(tool, &input)?;
+        if tool == "Bash"
+            && self.policy.sandbox_active()
+            && let Some(fields) = input.as_object().map(|_| self.policy.bash_run(&input))
+        {
+            input["dangerouslyDisableSandbox"] = Value::Bool(fields == Run::Unsandboxed);
+        }
+        Ok(input)
     }
 }
 
@@ -97,8 +208,21 @@ impl Tool for Guarded {
     }
 
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
-        match self.permissions.check(&self.inner.spec().name, &input) {
-            Ok(()) => self.inner.call(input),
+        let name = self.inner.spec().name;
+        match self.permissions.admit(&name, input) {
+            Ok(input) if name == "Bash" => {
+                let call = self.inner.call(input);
+                // A command the sandbox kept off the network is a refused request: a denial.
+                Box::pin(async move {
+                    match call.await {
+                        Err(text) if text.contains(tmrw_sandbox::NETWORK_REFUSED) => {
+                            Err(format!("{DENIED_PREFIX} {text}"))
+                        }
+                        other => other,
+                    }
+                })
+            }
+            Ok(input) => self.inner.call(input),
             Err(refusal) => Box::pin(async move { Err(refusal) }),
         }
     }

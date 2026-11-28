@@ -21,8 +21,10 @@ grep-regex = "0.1.15"
 grep-searcher = "0.1.18"
 htmd = "0.6.1"
 ignore = "0.4.35"
+libc = "0.2.191"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+seccompiler = "0.5.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 similar = "2.7.0"
@@ -34,6 +36,7 @@ tmrw-config = { path = "crates/tmrw-config" }
 tmrw-core = { path = "crates/tmrw-core" }
 tmrw-policy = { path = "crates/tmrw-policy" }
 tmrw-provider = { path = "crates/tmrw-provider" }
+tmrw-sandbox = { path = "crates/tmrw-sandbox" }
 tmrw-store = { path = "crates/tmrw-store" }
 tmrw-tools = { path = "crates/tmrw-tools" }
 tokio = "1.54.1"

@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -7,6 +8,7 @@ use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
+use tmrw_sandbox::Sandbox;
 use tokio::process::Command;
 
 use crate::{Tool, parse_input};
@@ -16,13 +18,24 @@ const MAX_TIMEOUT_MS: u64 = 600_000;
 const MAX_OUTPUT_CHARS: usize = 30_000;
 const PREVIEW_CHARS: usize = 3_000;
 
+#[derive(Clone)]
 pub struct Bash {
     cwd: PathBuf,
+    sandbox: Option<Arc<Sandbox>>,
 }
 
 impl Bash {
     pub fn new(cwd: PathBuf) -> Self {
-        Self { cwd }
+        Self { cwd, sandbox: None }
+    }
+
+    /// Commands run in the sandbox, unless a call sets `dangerouslyDisableSandbox`. The caller
+    /// decides, with the permissions, which calls may.
+    pub fn sandboxed(cwd: PathBuf, sandbox: Arc<Sandbox>) -> Self {
+        Self {
+            cwd,
+            sandbox: Some(sandbox),
+        }
     }
 }
 
@@ -30,11 +43,13 @@ impl Bash {
 struct Input {
     command: String,
     timeout: Option<u64>,
+    #[serde(rename = "dangerouslyDisableSandbox")]
+    dangerously_disable_sandbox: Option<bool>,
 }
 
 impl Tool for Bash {
     fn spec(&self) -> ToolSpec {
-        ToolSpec {
+        let mut spec = ToolSpec {
             name: "Bash".into(),
             description: "Executes a bash command in the session's working directory and \
                 returns its combined stdout and stderr. Commands time out after 120000 ms by \
@@ -61,7 +76,15 @@ impl Tool for Bash {
                 "additionalProperties": false,
                 "$schema": "http://json-schema.org/draft-07/schema#"
             }),
+        };
+        if self.sandbox.is_some() {
+            spec.input_schema["properties"]["dangerouslyDisableSandbox"] = json!({
+                "type": "boolean",
+                "description": "Set this to true to dangerously override sandbox mode and run \
+                    commands without sandboxing. It needs the sandbox_escape permission."
+            });
         }
+        spec
     }
 
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
@@ -72,34 +95,75 @@ impl Tool for Bash {
                 .unwrap_or(DEFAULT_TIMEOUT_MS)
                 .min(MAX_TIMEOUT_MS);
             // Merging stderr into stdout inside the shell keeps both streams in emission order.
-            let child = Command::new("bash")
-                .arg("-c")
-                .arg(format!("exec 2>&1; {}", input.command))
+            let script = format!("exec 2>&1; {}", input.command);
+            let sandbox = self
+                .sandbox
+                .as_ref()
+                .filter(|_| input.dangerously_disable_sandbox != Some(true));
+            let (mut command, run) = match sandbox {
+                Some(sandbox) => {
+                    let (command, run) = sandbox
+                        .wrap(&script)
+                        .await
+                        .map_err(|err| format!("Failed to start the sandbox: {err}"))?;
+                    (command, Some(run))
+                }
+                None => {
+                    let mut command = Command::new("bash");
+                    command.arg("-c").arg(&script);
+                    (command, None)
+                }
+            };
+            let child = command
                 .current_dir(&self.cwd)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .kill_on_drop(true)
-                .spawn()
-                .map_err(|err| format!("Failed to start bash: {err}"))?;
-
-            let output =
-                tokio::time::timeout(Duration::from_millis(timeout), child.wait_with_output())
-                    .await
-                    .map_err(|_| format!("Command timed out after {timeout} ms and was killed"))?
-                    .map_err(|err| format!("Failed to run command: {err}"))?;
+                .spawn();
+            let output = match child {
+                Ok(child) => {
+                    tokio::time::timeout(Duration::from_millis(timeout), child.wait_with_output())
+                        .await
+                }
+                Err(err) => {
+                    finish(sandbox, run);
+                    return Err(format!("Failed to start bash: {err}"));
+                }
+            };
+            let blocked = finish(sandbox, run);
+            let output = output
+                .map_err(|_| format!("Command timed out after {timeout} ms and was killed"))?
+                .map_err(|err| format!("Failed to run command: {err}"))?;
 
             // stderr is only non-empty when bash fails to parse the command before the redirect.
             let raw = [output.stdout, output.stderr].concat();
-            let text =
+            let mut text =
                 limit_output(String::from_utf8_lossy(&strip_ansi_escapes::strip(raw)).into_owned())
                     .await;
+            if !blocked.is_empty() {
+                text = format!("{text}\n{}", tmrw_sandbox::blocked_note(&blocked));
+            }
             match output.status.code() {
+                // curl and friends exit 0 on the proxy's 403, but the command did not get what it
+                // asked for: report it as refused.
+                Some(0) if !blocked.is_empty() => Err(text),
                 Some(0) => Ok(text),
                 Some(code) => Err(format!("Exit code {code}\n{text}")),
                 None => Err(format!("Command terminated by a signal\n{text}")),
             }
         })
+    }
+}
+
+/// The connections the proxy refused while the command ran; cleans up after the sandbox.
+fn finish(
+    sandbox: Option<&Arc<Sandbox>>,
+    run: Option<tmrw_sandbox::Run>,
+) -> Vec<tmrw_sandbox::Blocked> {
+    match (sandbox, run) {
+        (Some(sandbox), Some(run)) => sandbox.finish(run),
+        _ => Vec::new(),
     }
 }
 

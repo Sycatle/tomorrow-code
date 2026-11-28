@@ -9,6 +9,10 @@ use tmrw_provider::AnthropicProvider;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
+    // The sandbox runs this binary inside itself, as its helper.
+    if let Some(code) = tmrw_sandbox::run_helper() {
+        return ExitCode::from(code);
+    }
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
