@@ -34,6 +34,7 @@ tmrw-provider = { path = "crates/tmrw-provider" }
 tmrw-store = { path = "crates/tmrw-store" }
 tmrw-tools = { path = "crates/tmrw-tools" }
 tokio = "1.54.1"
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

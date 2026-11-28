@@ -4,8 +4,8 @@ use common::{FAR, Reply, TempDir, TestServer, collect, config, request, write_cl
 use futures::StreamExt;
 use serde_json::{Value, json};
 use tmrw_provider::{
-    AnthropicProvider, ContentBlock, ErrorKind, Message, Provider, Role, Secret, StopReason,
-    StreamEvent, Usage,
+    AnthropicProvider, ContentBlock, ErrorKind, Message, Provider, Request, Role, Secret,
+    StopReason, StreamEvent, ToolSpec, Usage,
 };
 
 const TOOLS_SSE: &str = include_str!("fixtures/message_tools.sse");
@@ -231,7 +231,7 @@ async fn opted_in_api_key_is_used_and_a_login_replaces_it() {
     assert_eq!(sent[0].headers["x-api-key"], "sk-ant-api03-OPT-IN");
     assert!(!sent[0].headers.contains_key("authorization"));
     let body: Value = serde_json::from_str(&sent[0].body).unwrap();
-    assert_eq!(body["system"], "Be brief.");
+    assert_eq!(body["system"][0]["text"], "Be brief.");
     assert_eq!(sent[1].headers["authorization"], "Bearer tmrw-access");
     assert!(!sent[1].headers.contains_key("x-api-key"));
 }
@@ -383,4 +383,222 @@ async fn tools_are_sent_in_the_anthropic_shape() {
     let body: Value = serde_json::from_str(&server.requests()[0].body).unwrap();
     assert_eq!(body["tools"][0]["name"], "get_weather");
     assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
+}
+
+fn tool(name: &str, schema: Value) -> ToolSpec {
+    ToolSpec {
+        name: name.into(),
+        description: format!("{name} tool"),
+        input_schema: schema,
+    }
+}
+
+/// A conversation as the core resends it: the same history, one assistant and one user message
+/// longer at each turn.
+fn conversation(turns: usize) -> Request {
+    let mut req = request();
+    req.tools = vec![
+        tool(
+            "Read",
+            json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+        ),
+        tool(
+            "Grep",
+            json!({"type": "object", "properties": {"pattern": {"type": "string"}}}),
+        ),
+    ];
+    for turn in 0..turns {
+        req.messages.push(Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::Thinking {
+                    thinking: format!("thought {turn}"),
+                    signature: "sig".into(),
+                },
+                ContentBlock::ToolUse {
+                    id: format!("toolu_{turn}"),
+                    name: "Read".into(),
+                    input: json!({"path": "a.rs", "limit": turn}),
+                },
+            ],
+        });
+        req.messages.push(Message {
+            role: Role::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: format!("toolu_{turn}"),
+                content: "fn main() {}".into(),
+                is_error: false,
+            }],
+        });
+    }
+    req
+}
+
+async fn sent_bodies(
+    provider: &AnthropicProvider,
+    server: &TestServer,
+    requests: Vec<Request>,
+) -> Vec<String> {
+    for req in requests {
+        let _: Vec<_> = provider.stream(req).collect().await;
+    }
+    server
+        .requests()
+        .into_iter()
+        .map(|sent| sent.body)
+        .collect()
+}
+
+/// Every `cache_control` in the body with its path, in document order.
+fn breakpoints(value: &Value, path: String, found: &mut Vec<(String, Value)>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(control) = map.get("cache_control") {
+                found.push((path.clone(), control.clone()));
+            }
+            for (key, child) in map {
+                breakpoints(child, format!("{path}/{key}"), found);
+            }
+        }
+        Value::Array(items) => {
+            for (index, child) in items.iter().enumerate() {
+                breakpoints(child, format!("{path}/{index}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn breakpoints_of(body: &str) -> Vec<(String, Value)> {
+    let mut found = Vec::new();
+    breakpoints(
+        &serde_json::from_str(body).unwrap(),
+        String::new(),
+        &mut found,
+    );
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+#[tokio::test]
+async fn prefix_is_identical_byte_for_byte_between_two_turns() {
+    let (server, _dir, provider) =
+        with_fork_login(vec![Reply::sse(TOOLS_SSE), Reply::sse(TOOLS_SSE)]).await;
+
+    let bodies = sent_bodies(&provider, &server, vec![conversation(1), conversation(2)]).await;
+
+    // Keys are sorted, so `system` and `tools` close the body: that tail is the cached prefix.
+    let prefix = |body: &String| body[body.find(r#""system":"#).unwrap()..].to_owned();
+    assert_eq!(prefix(&bodies[0]), prefix(&bodies[1]));
+    // The moved system prompt and the first user message are part of it too.
+    let head = |body: &String| {
+        let body: Value = serde_json::from_str(body).unwrap();
+        serde_json::to_string(&body["messages"][0]).unwrap()
+    };
+    assert_eq!(head(&bodies[0]), head(&bodies[1]));
+    assert_ne!(bodies[0], bodies[1]);
+}
+
+#[tokio::test]
+async fn serialization_does_not_depend_on_key_insertion_order() {
+    let (server, _dir, provider) =
+        with_fork_login(vec![Reply::sse(TOOLS_SSE), Reply::sse(TOOLS_SSE)]).await;
+    let schema = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
+    let mut first = request();
+    first.tools = vec![tool(
+        "Read",
+        schema(
+            r#"{"type":"object","required":["path"],"properties":{"path":{"type":"string","description":"p"}}}"#,
+        ),
+    )];
+    let mut second = request();
+    second.tools = vec![tool(
+        "Read",
+        schema(
+            r#"{"properties":{"path":{"description":"p","type":"string"}},"required":["path"],"type":"object"}"#,
+        ),
+    )];
+
+    let bodies = sent_bodies(&provider, &server, vec![first, second]).await;
+
+    assert_eq!(bodies[0], bodies[1]);
+}
+
+#[tokio::test]
+async fn oauth_breakpoints_cover_tools_moved_system_and_last_block() {
+    let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
+
+    let bodies = sent_bodies(&provider, &server, vec![conversation(2)]).await;
+
+    let one_hour = json!({"type": "ephemeral", "ttl": "1h"});
+    let five_min = json!({"type": "ephemeral", "ttl": "5m"});
+    assert_eq!(
+        breakpoints_of(&bodies[0]),
+        vec![
+            // The moved system prompt, so the point covers tools, `system` and that block.
+            ("/messages/0/content/0".to_owned(), one_hour.clone()),
+            ("/messages/4/content/0".to_owned(), five_min),
+            ("/tools/1".to_owned(), one_hour),
+        ]
+    );
+    let body: Value = serde_json::from_str(&bodies[0]).unwrap();
+    assert_eq!(body["messages"][0]["content"][0]["text"], "Be brief.\n\n");
+    assert_eq!(body["messages"][4]["content"][0]["type"], "tool_result");
+}
+
+#[tokio::test]
+async fn the_tail_point_skips_thinking_blocks() {
+    let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
+    let mut req = conversation(1);
+    req.messages.truncate(1);
+    req.messages.push(Message {
+        role: Role::Assistant,
+        content: vec![
+            ContentBlock::Text {
+                text: "done".into(),
+            },
+            ContentBlock::Thinking {
+                thinking: "hm".into(),
+                signature: "sig".into(),
+            },
+        ],
+    });
+
+    let bodies = sent_bodies(&provider, &server, vec![req]).await;
+
+    let paths: Vec<_> = breakpoints_of(&bodies[0])
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(
+        paths,
+        ["/messages/0/content/0", "/messages/1/content/0", "/tools/1"]
+    );
+}
+
+#[tokio::test]
+async fn api_key_requests_cache_the_system_as_a_block() {
+    let server = TestServer::start(vec![Reply::sse(TOOLS_SSE)]).await;
+    let dir = TempDir::new();
+    let config = config(&server, &dir);
+    config
+        .tmrw_auth
+        .save_api_key(&Secret::new("sk-ant-api03-OPT-IN"))
+        .unwrap();
+    let provider = AnthropicProvider::with_config(config);
+
+    let bodies = sent_bodies(&provider, &server, vec![conversation(1)]).await;
+
+    let one_hour = json!({"type": "ephemeral", "ttl": "1h"});
+    assert_eq!(
+        breakpoints_of(&bodies[0]),
+        vec![
+            (
+                "/messages/2/content/0".to_owned(),
+                json!({"type": "ephemeral", "ttl": "5m"})
+            ),
+            ("/system/0".to_owned(), one_hour.clone()),
+            ("/tools/1".to_owned(), one_hour),
+        ]
+    );
 }
