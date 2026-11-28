@@ -430,3 +430,34 @@ async fn sessions_run_independently() {
             .all(|request| request.messages.len() == 1)
     );
 }
+
+#[tokio::test]
+async fn resume_starts_the_session_with_the_given_history() {
+    let provider = ScriptedProvider::new(vec![text_reply("again", 1, 1)]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Harness::start(provider.clone(), dir.path(), None);
+    let history = vec![
+        Message {
+            role: Role::User,
+            content: vec![ContentBlock::Text { text: "one".into() }],
+        },
+        Message {
+            role: Role::Assistant,
+            content: vec![ContentBlock::Text { text: "two".into() }],
+        },
+    ];
+
+    core.commands
+        .send(Command::Resume {
+            session_id: sid(),
+            history: history.clone(),
+        })
+        .await
+        .unwrap();
+    core.prompt("three").await;
+    core.turn().await;
+
+    let sent = &provider.requests()[0].messages;
+    assert_eq!(sent[..2], history);
+    assert_eq!(sent.len(), 3);
+}

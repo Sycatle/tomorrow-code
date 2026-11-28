@@ -1,0 +1,404 @@
+//! `tmrw -p`: the headless mode, compatible with `claude -p` (ADR 0005).
+//!
+//! `run` takes its provider and its environment as arguments, so tests drive it with a scripted
+//! provider and a temporary journal.
+//!
+//! Differences from `claude -p` in this tranche:
+//! - Permissions: `default`, `plan`, `dontAsk`, `manual` and `auto` allow Read, Grep and Glob and
+//!   refuse every other tool unless `--allowedTools` allows it; the refusal is an error
+//!   `tool_result` listed in `permission_denials`, and the run still exits 0. `acceptEdits` and
+//!   `bypassPermissions` allow every tool (Claude Code's `acceptEdits` still refuses Bash).
+//!   `--disallowedTools` wins over everything. Rule specifiers are evaluated for Bash only
+//!   (`Bash(git log:*)`, `Bash(npm run *)`), and an allow rule never matches a command that
+//!   chains or substitutes others; an unevaluable deny rule denies the whole tool.
+//! - The prompt is read from stdin only when no prompt argument is given.
+//! - `--input-format stream-json` is refused; only `text` is supported.
+//! - `total_cost_usd` and `costUSD` are 0 (no price list); `apiKeySource` is `none`;
+//!   `slash_commands`, `skills`, `plugins`, `agents` and `mcp_servers` are empty; `usage` holds
+//!   the four token counters only; `timestamp`, `tool_use_result` and `tool_result_meta` are
+//!   not printed; `rate_limit_event` and `thinking_tokens` lines are never emitted.
+//! - `--model` is sent as is: Claude Code aliases such as `sonnet` are not expanded.
+//! - Error results use `error_during_execution`, `terminal_reason: "error"` and an HTTP-like
+//!   `api_error_status` per error kind; Claude Code's exact values for them are not recorded.
+
+mod output;
+mod permissions;
+mod recorder;
+
+use std::collections::HashMap;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use serde_json::{Value, json};
+use tmrw_core::{AgentConfig, Command, Event, SessionId, spawn};
+use tmrw_provider::Provider;
+use tmrw_store::Journal;
+use tmrw_tools::{Bash, Glob, Grep, Read, ToolRegistry};
+
+use crate::cli::{Cli, InputFormat, OutputFormat, PermissionMode};
+use output::Outcome;
+use permissions::{DENIED_PREFIX, Guarded, Permissions};
+use recorder::{MAX_TURNS, Recorder};
+
+const DEFAULT_SYSTEM: &str = "You are Tomorrow Code, a coding agent running in a terminal. \
+Use the tools to read and search the code and to run commands, then answer concisely.";
+
+pub struct Env {
+    pub cwd: PathBuf,
+    pub journal: PathBuf,
+    /// The prompt piped on stdin, when the prompt is not an argument.
+    pub stdin: Option<String>,
+}
+
+/// Runs one prompt and returns the exit code: 0 on success, 1 on any error, as `claude -p`.
+pub async fn run(
+    cli: &Cli,
+    env: Env,
+    provider: Arc<dyn Provider>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> i32 {
+    // A write failure means nobody reads the output (closed pipe): stop with the error code.
+    run_inner(cli, env, provider, out, err).await.unwrap_or(1)
+}
+
+async fn run_inner(
+    cli: &Cli,
+    env: Env,
+    provider: Arc<dyn Provider>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<i32> {
+    let started = Instant::now();
+    let cwd = env.cwd.to_string_lossy().into_owned();
+    let prompt = match check_args(cli, &env) {
+        Ok(prompt) => prompt,
+        Err(message) => return fail(err, &message),
+    };
+    let journal = match Journal::open(&env.journal) {
+        Ok(journal) => journal,
+        Err(error) => return fail(err, &format!("cannot open the journal: {error}")),
+    };
+    let (session_id, history) = match resolve_session(cli, &journal, &cwd) {
+        Ok(session) => session,
+        Err(message) => return fail(err, &message),
+    };
+    if let Err(error) = journal.open_session(&session_id, &cwd) {
+        return fail(err, &format!("cannot write the journal: {error}"));
+    }
+
+    let model = cli.model.clone().unwrap_or_else(tmrw_config::default_model);
+    let mode = if cli.dangerously_skip_permissions {
+        PermissionMode::BypassPermissions
+    } else {
+        cli.permission_mode
+    };
+    let permissions = Permissions::new(mode, &cli.allowed_tools, &cli.disallowed_tools);
+    let mut tools = ToolRegistry::new();
+    tools.register(Guarded::new(Read, &permissions));
+    tools.register(Guarded::new(Grep::new(env.cwd.clone()), &permissions));
+    tools.register(Guarded::new(Glob::new(env.cwd.clone()), &permissions));
+    tools.register(Guarded::new(Bash::new(env.cwd.clone()), &permissions));
+    let tool_names = tools
+        .specs()
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect::<Vec<_>>();
+
+    let recorder = Recorder::new(provider, history.len(), cli.max_turns);
+    let (commands, mut events) = spawn(AgentConfig {
+        provider: recorder.clone(),
+        tools,
+        model: model.clone(),
+        system: system_prompt(cli, &cwd),
+        allowed_tools: None,
+    });
+    let id = SessionId(session_id.clone());
+    if !history.is_empty() {
+        let resume = Command::Resume {
+            session_id: id.clone(),
+            history,
+        };
+        if commands.send(resume).await.is_err() {
+            return fail(err, "the agent stopped before the run started");
+        }
+    }
+    let prompt = Command::Prompt {
+        session_id: id,
+        text: prompt,
+    };
+    if commands.send(prompt).await.is_err() {
+        return fail(err, "the agent stopped before the run started");
+    }
+    // The core stops by itself once this turn ends and no command can follow.
+    drop(commands);
+
+    let format = cli.output_format;
+    if format == OutputFormat::StreamJson {
+        let init = output::init(&session_id, &cwd, tool_names, &model, mode.name());
+        emit(out, &init)?;
+    }
+    let mut journal_failed = false;
+    let mut text = String::new();
+    let mut line_open = false;
+    let mut tool_calls = HashMap::<String, (String, Value)>::new();
+    let mut denials = Vec::new();
+    // How the turn ended: the error kind and message, or `None` for success.
+    let mut failure = None;
+    let mut finished = false;
+    while let Some(event) = events.recv().await {
+        match event {
+            Event::TextDelta { text: delta, .. } => {
+                if format == OutputFormat::Text {
+                    write!(out, "{delta}")?;
+                    out.flush()?;
+                    line_open = !delta.ends_with('\n');
+                }
+                text.push_str(&delta);
+            }
+            Event::ThinkingDelta { .. } => {}
+            Event::ToolCall {
+                id, name, input, ..
+            } => {
+                if format == OutputFormat::StreamJson {
+                    print_assistant(out, &recorder, Some(&id), &session_id, &model)?;
+                }
+                if line_open {
+                    writeln!(out)?;
+                    line_open = false;
+                }
+                tool_calls.insert(id, (name, input));
+                // Text before a tool call is commentary, not the answer.
+                text.clear();
+            }
+            Event::ToolResult {
+                id,
+                content,
+                is_error,
+                ..
+            } => {
+                if is_error && content.starts_with(DENIED_PREFIX) {
+                    let (name, input) = tool_calls.get(&id).cloned().unwrap_or_default();
+                    denials.push(json!({
+                        "tool_name": name,
+                        "tool_use_id": id,
+                        "tool_input": input,
+                    }));
+                }
+                if format == OutputFormat::StreamJson {
+                    emit(out, &output::user(&session_id, &id, &content, is_error))?;
+                }
+            }
+            Event::TurnEnd { .. } => {
+                if format == OutputFormat::StreamJson {
+                    print_assistant(out, &recorder, None, &session_id, &model)?;
+                }
+                finished = true;
+            }
+            Event::Error { kind, message, .. } => {
+                failure = Some((Some(kind), message));
+                finished = true;
+            }
+            Event::Interrupted { .. } => {
+                failure = Some((None, "the run was interrupted".into()));
+                finished = true;
+            }
+        }
+        if !journal_failed && let Err(error) = append(&journal, &session_id, &recorder) {
+            writeln!(err, "Warning: the journal stopped recording: {error}")?;
+            journal_failed = true;
+        }
+        if finished {
+            break;
+        }
+    }
+    if !finished {
+        failure = Some((None, "the agent stopped without finishing the turn".into()));
+    }
+
+    let stats = recorder.stats();
+    let max_turns = failure
+        .as_ref()
+        .is_some_and(|(_, message)| message == MAX_TURNS);
+    let (subtype, terminal_reason, api_error_status) = match &failure {
+        None => ("success", "completed", None),
+        Some(_) if max_turns => ("error_max_turns", "max_turns", None),
+        Some((kind, _)) => (
+            "error_during_execution",
+            "error",
+            kind.and_then(output::api_error_status),
+        ),
+    };
+    let outcome = Outcome {
+        session_id,
+        model,
+        is_error: failure.is_some(),
+        subtype,
+        terminal_reason,
+        result: failure.is_none().then_some(text),
+        errors: match (&failure, cli.max_turns) {
+            (None, _) => Vec::new(),
+            (Some(_), Some(max)) if max_turns => {
+                vec![format!("Reached maximum number of turns ({max})")]
+            }
+            (Some((_, message)), _) => vec![message.clone()],
+        },
+        stop_reason: stats.stop_reason,
+        api_error_status,
+        // Claude Code counts the turn it refused to start.
+        num_turns: stats.calls + u32::from(max_turns),
+        duration_ms: started.elapsed().as_millis(),
+        duration_api_ms: stats.api_time.as_millis(),
+        usage: stats.usage,
+        permission_denials: denials,
+    };
+    match format {
+        OutputFormat::Text => {
+            if line_open {
+                writeln!(out)?;
+            }
+            if let Some(message) = outcome.errors.first() {
+                writeln!(err, "Error: {message}")?;
+            }
+        }
+        OutputFormat::Json | OutputFormat::StreamJson => emit(out, &output::result(&outcome))?,
+    }
+    Ok(i32::from(outcome.is_error))
+}
+
+/// Validates the options and returns the prompt.
+fn check_args(cli: &Cli, env: &Env) -> Result<String, String> {
+    if cli.input_format == InputFormat::StreamJson {
+        return Err("--input-format=stream-json is not supported by tmrw yet".into());
+    }
+    if cli.output_format == OutputFormat::StreamJson && !cli.verbose {
+        return Err("When using --print, --output-format=stream-json requires --verbose".into());
+    }
+    if let Some(id) = &cli.session_id {
+        if !is_uuid(id) {
+            return Err("Invalid session ID. Must be a valid UUID.".into());
+        }
+        if cli.resume.is_some() || cli.continue_session {
+            return Err(
+                "--session-id can only be used with --continue or --resume if --fork-session \
+                 is also specified."
+                    .into(),
+            );
+        }
+    }
+    cli.prompt
+        .clone()
+        .or_else(|| env.stdin.clone())
+        .filter(|prompt| !prompt.trim().is_empty())
+        .ok_or_else(|| {
+            "Input must be provided either through stdin or as a prompt argument when using --print"
+                .into()
+        })
+}
+
+/// The session id and the history to start from. Resuming keeps the session id, as Claude Code.
+fn resolve_session(
+    cli: &Cli,
+    journal: &Journal,
+    cwd: &str,
+) -> Result<(String, Vec<tmrw_provider::Message>), String> {
+    let store_error = |error: tmrw_store::Error| format!("cannot read the journal: {error}");
+    let id = if let Some(id) = &cli.resume {
+        if !journal.has_session(id).map_err(store_error)? {
+            return Err(format!("No conversation found with session ID: {id}"));
+        }
+        id.clone()
+    } else if cli.continue_session {
+        journal
+            .latest_session(cwd)
+            .map_err(store_error)?
+            .ok_or("No conversation found to continue")?
+    } else {
+        let id = cli.session_id.clone().unwrap_or_else(uuid);
+        if journal.has_session(&id).map_err(store_error)? {
+            return Err(format!("Session ID {id} is already in use."));
+        }
+        return Ok((id, Vec::new()));
+    };
+    let history = journal.messages(&id).map_err(store_error)?;
+    Ok((id, history))
+}
+
+fn system_prompt(cli: &Cli, cwd: &str) -> String {
+    let base = cli
+        .system_prompt
+        .clone()
+        .unwrap_or_else(|| format!("{DEFAULT_SYSTEM}\n\nWorking directory: {cwd}"));
+    match &cli.append_system_prompt {
+        Some(extra) => format!("{base}\n\n{extra}"),
+        None => base,
+    }
+}
+
+fn append(
+    journal: &Journal,
+    session_id: &str,
+    recorder: &Recorder,
+) -> Result<(), tmrw_store::Error> {
+    recorder
+        .take_unjournaled()
+        .iter()
+        .try_for_each(|message| journal.append(session_id, message))
+}
+
+/// Prints the assistant messages completed since the last call, one line per content block.
+fn print_assistant(
+    out: &mut impl Write,
+    recorder: &Recorder,
+    until: Option<&str>,
+    session_id: &str,
+    model: &str,
+) -> io::Result<()> {
+    for (message, usage) in recorder.take_unprinted(until) {
+        let message_id = format!("msg_{}", &uuid().replace('-', "")[..24]);
+        for block in &message.content {
+            emit(
+                out,
+                &output::assistant(session_id, model, &message_id, block, &usage),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn emit(out: &mut impl Write, value: &Value) -> io::Result<()> {
+    writeln!(out, "{value}")?;
+    out.flush()
+}
+
+fn fail(err: &mut impl Write, message: &str) -> io::Result<i32> {
+    writeln!(err, "Error: {message}")?;
+    Ok(1)
+}
+
+fn is_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.char_indices().all(|(at, ch)| match at {
+            8 | 13 | 18 | 23 => ch == '-',
+            _ => ch.is_ascii_hexdigit(),
+        })
+}
+
+/// A random version 4 UUID, for session ids and the `uuid` of each output line.
+pub(crate) fn uuid() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("the system provides randomness");
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = bytes.map(|byte| format!("{byte:02x}")).concat();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
+}

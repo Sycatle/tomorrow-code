@@ -1,36 +1,75 @@
-//! CLI, headless, daemon, ACP, channels, remote and teleport, HTTP API and light web, bench,
-//! update (ADR 0002, 0011, 0013).
-
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::process::ExitCode;
+use std::sync::Arc;
+
+use clap::Parser;
+use tmrw::cli::{Cli, Command};
+use tmrw::headless::{self, Env};
+use tmrw_provider::AnthropicProvider;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    if args.next().as_deref() != Some("login") {
-        println!("tmrw {}", env!("CARGO_PKG_VERSION"));
-        return ExitCode::SUCCESS;
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            // Claude Code exits 1 on a usage error where clap exits 2; help and version stay 0.
+            let code = u8::from(error.use_stderr());
+            let _ = error.print();
+            return ExitCode::from(code);
+        }
+    };
+    match cli.command {
+        Some(Command::Login { api_key }) => login(api_key).await,
+        None if cli.print => {
+            let stdin = match cli.prompt {
+                None if !io::stdin().is_terminal() => {
+                    let mut input = String::new();
+                    io::stdin().read_to_string(&mut input).ok().map(|_| input)
+                }
+                _ => None,
+            };
+            let env = Env {
+                cwd: std::env::current_dir().unwrap_or_default(),
+                journal: tmrw_config::journal_path(),
+                stdin,
+            };
+            let code = headless::run(
+                &cli,
+                env,
+                Arc::new(AnthropicProvider::new()),
+                &mut io::stdout(),
+                &mut io::stderr(),
+            )
+            .await;
+            ExitCode::from(code as u8)
+        }
+        None => {
+            println!("tmrw {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
     }
-    let result = match args.next().as_deref() {
+}
+
+async fn login(api_key: bool) -> ExitCode {
+    let result = if api_key {
         // Explicit opt-in to per-token API billing; the key is read from stdin.
-        Some("--api-key") => tmrw_provider::login_api_key(|| {
+        tmrw_provider::login_api_key(|| {
             eprint!("Anthropic API key: ");
             io::stderr().flush()?;
             let mut key = String::new();
             io::stdin().read_line(&mut key)?;
             Ok(key)
-        }),
-        _ => {
-            tmrw_provider::login(|url| {
-                println!("Open this URL in your browser and authorize access:\n\n{url}\n");
-                print!("Paste the code shown by the browser: ");
-                io::stdout().flush()?;
-                let mut code = String::new();
-                io::stdin().read_line(&mut code)?;
-                Ok(code)
-            })
-            .await
-        }
+        })
+    } else {
+        tmrw_provider::login(|url| {
+            println!("Open this URL in your browser and authorize access:\n\n{url}\n");
+            print!("Paste the code shown by the browser: ");
+            io::stdout().flush()?;
+            let mut code = String::new();
+            io::stdin().read_line(&mut code)?;
+            Ok(code)
+        })
+        .await
     };
     match result {
         Ok(()) => {

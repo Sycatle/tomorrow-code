@@ -1,0 +1,152 @@
+//! Wraps the provider to see what `tmrw-core` keeps private: the exact messages of the
+//! conversation (for the journal and the `assistant` lines) and the number of model calls
+//! (for `--max-turns`).
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use futures::StreamExt;
+use futures::stream::{self, BoxStream};
+use tmrw_provider::{
+    ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, StopReason, StreamEvent,
+    Usage,
+};
+
+/// Message of the error that `--max-turns` raises in place of the next model call. The core ends
+/// the turn with it, leaving the history valid, and the run loop turns it into `error_max_turns`.
+pub const MAX_TURNS: &str = "Reached the maximum number of turns";
+
+pub struct Recorder {
+    inner: Arc<dyn Provider>,
+    max_turns: Option<u32>,
+    state: Arc<Mutex<State>>,
+}
+
+#[derive(Default)]
+struct State {
+    /// How many messages of the conversation were already recorded.
+    seen: usize,
+    calls: u32,
+    api_time: Duration,
+    usage: Usage,
+    stop_reason: Option<StopReason>,
+    /// Messages not yet written to the journal.
+    unjournaled: Vec<Message>,
+    /// Complete assistant messages not yet printed.
+    unprinted: Vec<(Message, Usage)>,
+}
+
+/// What the run cost so far, summed over its model calls.
+pub struct Stats {
+    pub calls: u32,
+    pub api_time: Duration,
+    pub usage: Usage,
+    pub stop_reason: Option<StopReason>,
+}
+
+impl Recorder {
+    /// `history` is the length of the messages the core starts with, which are already journaled.
+    pub fn new(inner: Arc<dyn Provider>, history: usize, max_turns: Option<u32>) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            max_turns,
+            state: Arc::new(Mutex::new(State {
+                seen: history,
+                ..State::default()
+            })),
+        })
+    }
+
+    pub fn take_unjournaled(&self) -> Vec<Message> {
+        std::mem::take(&mut self.state.lock().unwrap().unjournaled)
+    }
+
+    /// The completed assistant messages up to the one holding the `tool_use` `until`, or all of
+    /// them for `None`. The core runs ahead of its consumer, so a message belongs to the event
+    /// being handled only by its tool call id, not by when it was recorded.
+    pub fn take_unprinted(&self, until: Option<&str>) -> Vec<(Message, Usage)> {
+        let mut state = self.state.lock().unwrap();
+        let Some(id) = until else {
+            return std::mem::take(&mut state.unprinted);
+        };
+        let holds = |message: &Message| {
+            message
+                .content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::ToolUse { id: block_id, .. } if block_id == id))
+        };
+        match state
+            .unprinted
+            .iter()
+            .position(|(message, _)| holds(message))
+        {
+            Some(at) => state.unprinted.drain(..=at).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    pub fn stats(&self) -> Stats {
+        let state = self.state.lock().unwrap();
+        Stats {
+            calls: state.calls,
+            api_time: state.api_time,
+            usage: state.usage,
+            stop_reason: state.stop_reason.clone(),
+        }
+    }
+}
+
+impl Provider for Recorder {
+    fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
+        {
+            let mut state = self.state.lock().unwrap();
+            let seen = state.seen;
+            state.unjournaled.extend(
+                request.messages[seen.min(request.messages.len())..]
+                    .iter()
+                    .cloned(),
+            );
+            state.seen = request.messages.len();
+            if self.max_turns.is_some_and(|max| state.calls >= max) {
+                return stream::once(async {
+                    Err(ProviderError {
+                        kind: ErrorKind::InvalidRequest,
+                        message: MAX_TURNS.into(),
+                    })
+                })
+                .boxed();
+            }
+            state.calls += 1;
+        }
+        let started = Instant::now();
+        let state = self.state.clone();
+        self.inner
+            .stream(request)
+            .inspect(move |item| {
+                if let Ok(StreamEvent::MessageDone {
+                    message,
+                    usage,
+                    stop_reason,
+                }) = item
+                {
+                    let mut state = state.lock().unwrap();
+                    state.api_time += started.elapsed();
+                    state.usage = add(state.usage, *usage);
+                    state.stop_reason = Some(stop_reason.clone());
+                    state.unjournaled.push(message.clone());
+                    state.unprinted.push((message.clone(), *usage));
+                    state.seen += 1;
+                }
+            })
+            .boxed()
+    }
+}
+
+fn add(a: Usage, b: Usage) -> Usage {
+    Usage {
+        input_tokens: a.input_tokens + b.input_tokens,
+        output_tokens: a.output_tokens + b.output_tokens,
+        cache_read_input_tokens: a.cache_read_input_tokens + b.cache_read_input_tokens,
+        cache_creation_input_tokens: a.cache_creation_input_tokens + b.cache_creation_input_tokens,
+    }
+}

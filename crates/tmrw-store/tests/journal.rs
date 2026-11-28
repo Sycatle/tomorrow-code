@@ -1,0 +1,122 @@
+use serde_json::json;
+use tmrw_provider::{ContentBlock, Message, Role};
+use tmrw_store::Journal;
+
+fn user(text: &str) -> Message {
+    Message {
+        role: Role::User,
+        content: vec![ContentBlock::Text { text: text.into() }],
+    }
+}
+
+fn open(dir: &tempfile::TempDir) -> Journal {
+    Journal::open(dir.path().join("nested").join("journal.db")).unwrap()
+}
+
+#[test]
+fn messages_round_trip_in_order_with_every_block_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    journal.open_session("s1", "/work").unwrap();
+    let assistant = Message {
+        role: Role::Assistant,
+        content: vec![
+            ContentBlock::Thinking {
+                thinking: "hm".into(),
+                signature: "sig".into(),
+            },
+            ContentBlock::Text { text: "ok".into() },
+            ContentBlock::ToolUse {
+                id: "t1".into(),
+                name: "Read".into(),
+                input: json!({ "file_path": "a" }),
+            },
+        ],
+    };
+    let result = Message {
+        role: Role::User,
+        content: vec![ContentBlock::ToolResult {
+            tool_use_id: "t1".into(),
+            content: "data".into(),
+            is_error: true,
+        }],
+    };
+    let all = [user("hi"), assistant, result];
+    for message in &all {
+        journal.append("s1", message).unwrap();
+    }
+
+    assert_eq!(journal.messages("s1").unwrap(), all);
+    assert!(journal.messages("other").unwrap().is_empty());
+}
+
+#[test]
+fn reopening_the_file_keeps_the_history() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let journal = open(&dir);
+        journal.open_session("s1", "/work").unwrap();
+        journal.append("s1", &user("hi")).unwrap();
+    }
+    let journal = open(&dir);
+    assert!(journal.has_session("s1").unwrap());
+    assert!(!journal.has_session("s2").unwrap());
+    assert_eq!(journal.messages("s1").unwrap(), [user("hi")]);
+}
+
+#[test]
+fn latest_session_is_the_one_of_the_cwd_with_the_newest_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    for (id, cwd) in [("a", "/work"), ("b", "/work"), ("c", "/elsewhere")] {
+        journal.open_session(id, cwd).unwrap();
+    }
+    journal.append("a", &user("1")).unwrap();
+    journal.append("b", &user("2")).unwrap();
+    journal.append("c", &user("3")).unwrap();
+    assert_eq!(
+        journal.latest_session("/work").unwrap().as_deref(),
+        Some("b")
+    );
+
+    journal.append("a", &user("4")).unwrap();
+    assert_eq!(
+        journal.latest_session("/work").unwrap().as_deref(),
+        Some("a")
+    );
+    assert_eq!(journal.latest_session("/nowhere").unwrap(), None);
+}
+
+#[test]
+fn the_journal_refuses_updates_and_deletes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    journal.open_session("s1", "/work").unwrap();
+    journal.append("s1", &user("hi")).unwrap();
+
+    let raw = rusqlite_connection(&path);
+    assert!(
+        raw.execute("UPDATE messages SET role = 'user'", [])
+            .is_err()
+    );
+    assert!(raw.execute("DELETE FROM messages", []).is_err());
+    assert!(raw.execute("DELETE FROM sessions", []).is_err());
+    assert_eq!(journal.messages("s1").unwrap(), [user("hi")]);
+}
+
+fn rusqlite_connection(path: &std::path::Path) -> rusqlite::Connection {
+    rusqlite::Connection::open(path).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_journal_is_private_to_the_user() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nested").join("journal.db");
+    Journal::open(&path).unwrap();
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&path), 0o600);
+    assert_eq!(mode(path.parent().unwrap()), 0o700);
+}

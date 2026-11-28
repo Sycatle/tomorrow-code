@@ -32,7 +32,9 @@ pub fn spawn(config: AgentConfig) -> (mpsc::Sender<Command>, mpsc::Receiver<Even
     tokio::spawn(async move {
         let mut sessions = HashMap::<SessionId, mpsc::Sender<Command>>::new();
         while let Some(command) = command_rx.recv().await {
-            let (Command::Prompt { session_id, .. } | Command::Interrupt { session_id }) = &command;
+            let (Command::Resume { session_id, .. }
+            | Command::Prompt { session_id, .. }
+            | Command::Interrupt { session_id }) = &command;
             let session_id = session_id.clone();
             if !sessions.contains_key(&session_id) {
                 if matches!(command, Command::Interrupt { .. }) {
@@ -44,11 +46,17 @@ pub fn spawn(config: AgentConfig) -> (mpsc::Sender<Command>, mpsc::Receiver<Even
                         id: session_id.clone(),
                         config: config.clone(),
                         events: event_tx.clone(),
-                        history: Vec::new(),
+                        history: match &command {
+                            Command::Resume { history, .. } => history.clone(),
+                            _ => Vec::new(),
+                        },
                     },
                     rx,
                 ));
                 sessions.insert(session_id.clone(), tx);
+                if matches!(command, Command::Resume { .. }) {
+                    continue;
+                }
             }
             if sessions[&session_id].send(command).await.is_err() {
                 sessions.remove(&session_id);
@@ -77,7 +85,7 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
             None if !commands_open => return,
             None => match commands.recv().await {
                 Some(Command::Prompt { text, .. }) => text,
-                Some(Command::Interrupt { .. }) => continue,
+                Some(Command::Interrupt { .. } | Command::Resume { .. }) => continue,
                 None => return,
             },
         };
@@ -96,6 +104,7 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
                     command = commands.recv(), if commands_open => match command {
                         Some(Command::Prompt { text, .. }) => queued.push_back(text),
                         Some(Command::Interrupt { .. }) => break None,
+                        Some(Command::Resume { .. }) => {}
                         None => commands_open = false,
                     },
                 }

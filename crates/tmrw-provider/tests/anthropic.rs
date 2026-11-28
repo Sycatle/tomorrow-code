@@ -103,7 +103,7 @@ async fn oauth_request_carries_the_claude_code_identity() {
     );
     assert_eq!(body["system"].as_array().unwrap().len(), 2);
     // The caller's system prompt moves to the first user message.
-    assert_eq!(body["messages"][0]["content"][0]["text"], "Be brief.");
+    assert_eq!(body["messages"][0]["content"][0]["text"], "Be brief.\n\n");
     assert_eq!(
         body["messages"][0]["content"][1]["text"],
         "Weather in Paris?"

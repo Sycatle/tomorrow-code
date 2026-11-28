@@ -247,13 +247,15 @@ fn body(request: &Request, oauth: bool) -> Value {
         let billing = billing_header(&messages);
         // The subscription endpoint rejects third-party text in `system` next to the Claude Code
         // identity, so the caller's system prompt travels at the head of the first user message.
+        // Adjacent text blocks reach the model glued together: without the blank line, a prompt
+        // ending in a path runs into the user's first word.
         if !request.system.is_empty()
             && let Some(first) = messages.iter_mut().find(|m| m.role == Role::User)
         {
             first.content.insert(
                 0,
                 ContentBlock::Text {
-                    text: request.system.clone(),
+                    text: format!("{}\n\n", request.system),
                 },
             );
         }
