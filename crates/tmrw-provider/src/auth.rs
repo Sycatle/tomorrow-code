@@ -95,6 +95,7 @@ pub(crate) struct TokenFile {
 }
 
 impl TokenFile {
+    /// An entry-layout file: the fork's `auth.json` or one of tmrw's own.
     pub(crate) fn fork(path: &Path) -> Self {
         Self {
             path: path.into(),
@@ -154,28 +155,45 @@ impl TokenFile {
     /// `<file>.lock` because the file itself is replaced by rename. Callers re-read the tokens
     /// once they hold it: another process may have refreshed in the meantime.
     pub(crate) async fn lock(&self) -> Result<FileLock, ProviderError> {
-        let mut name = self.path.file_name().unwrap_or_default().to_owned();
-        name.push(".lock");
-        let path = self.path.with_file_name(name);
-        let fail =
-            |error: io::Error| auth_error(format!("cannot lock {}: {error}", path.display()));
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(fail)?;
-        let deadline = Instant::now() + LOCK_TIMEOUT;
-        loop {
-            // Polling keeps the task off a blocking `flock`.
-            match FileExt::try_lock(&file) {
-                Ok(()) => return Ok(FileLock { _file: file }),
-                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-                Err(error) => return Err(fail(error.into())),
+        lock_beside(&self.path).await
+    }
+
+    /// The non-secret subscription fields Claude Code keeps next to its tokens, when they are
+    /// there: `subscriptionType` and `rateLimitTier`.
+    pub(crate) fn subscription(&self) -> Option<String> {
+        let root = read_json(&self.path).ok()??;
+        let entry = &root[self.layout.object()];
+        let text = |name: &str| entry[name].as_str().filter(|value| !value.is_empty());
+        match (text("subscriptionType"), text("rateLimitTier")) {
+            (Some(kind), Some(tier)) => Some(format!("{kind} ({tier})")),
+            (Some(value), None) | (None, Some(value)) => Some(value.to_owned()),
+            (None, None) => None,
+        }
+    }
+}
+
+/// Takes the `<path>.lock` inter-process lock, waiting up to [`LOCK_TIMEOUT`].
+pub(crate) async fn lock_beside(path: &Path) -> Result<FileLock, ProviderError> {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".lock");
+    let path = path.with_file_name(name);
+    let fail = |error: io::Error| auth_error(format!("cannot lock {}: {error}", path.display()));
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(fail)?;
+    let deadline = Instant::now() + LOCK_TIMEOUT;
+    loop {
+        // Polling keeps the task off a blocking `flock`.
+        match FileExt::try_lock(&file) {
+            Ok(()) => return Ok(FileLock { _file: file }),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
+            Err(error) => return Err(fail(error.into())),
         }
     }
 }
@@ -244,6 +262,20 @@ impl AuthStore {
             return Err(auth_error("the API key is empty"));
         }
         self.replace_entry(json!({ "type": "api", "key": key }))
+    }
+
+    /// Drops the `anthropic` entry, and the file when nothing else is left in it.
+    pub fn remove(&self) -> Result<(), ProviderError> {
+        let Some(Value::Object(mut root)) = read_json(self.path())? else {
+            return Ok(());
+        };
+        root.remove(PROVIDER_KEY);
+        if root.is_empty() {
+            return std::fs::remove_file(self.path()).map_err(|error| {
+                auth_error(format!("cannot remove {}: {error}", self.path().display()))
+            });
+        }
+        write_atomic(self.path(), &Value::Object(root), 0o600)
     }
 
     /// Keeps the other entries of the file.
@@ -428,7 +460,7 @@ fn random_token() -> Result<String, ProviderError> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-fn data_dir() -> PathBuf {
+pub(crate) fn data_dir() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .filter(|value| !value.is_empty())
         .map_or_else(|| home_dir().join(".local").join("share"), PathBuf::from)
@@ -446,7 +478,7 @@ fn millis(value: &Value) -> Option<u64> {
 }
 
 /// A missing file is `None`; an unreadable or malformed one is an error.
-fn read_json(path: &Path) -> Result<Option<Value>, ProviderError> {
+pub(crate) fn read_json(path: &Path) -> Result<Option<Value>, ProviderError> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -463,7 +495,7 @@ fn read_json(path: &Path) -> Result<Option<Value>, ProviderError> {
 }
 
 /// Writes a sibling temp file with `mode` from creation, then renames it over `path`.
-fn write_atomic(path: &Path, content: &Value, mode: u32) -> Result<(), ProviderError> {
+pub(crate) fn write_atomic(path: &Path, content: &Value, mode: u32) -> Result<(), ProviderError> {
     let fail = |error: io::Error| auth_error(format!("cannot write {}: {error}", path.display()));
     let bytes = serde_json::to_vec_pretty(content).map_err(|error| fail(error.into()))?;
     if let Some(dir) = path.parent() {

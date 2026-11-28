@@ -1,11 +1,13 @@
 //! Native Anthropic Messages client: SSE streaming, OAuth subscription auth, API-key fallback.
 
+use crate::accounts::{Account, AccountPlan, Method};
 use crate::auth::{self, AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential, TokenFile};
+use crate::quota::{self, Exhausted, Quota};
 use crate::secret::Secret;
 use crate::sse::{Decoder, SseParser, WireError};
 use crate::{
-    ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role, StreamEvent,
-    ToolSpec, Usage,
+    AccountSwitch, ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role,
+    StreamEvent, ToolSpec, Usage,
 };
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
@@ -15,6 +17,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -42,9 +45,10 @@ const UNAUTHORIZED_CLIENT_MARKERS: [&str; 4] = [
     "oauth authentication is currently not supported",
 ];
 
-/// Where the Claude subscription login is looked up, in order: tmrw's own auth file (a login or
-/// an opted-in API key), the fork's `auth.json`, then Claude Code's `.credentials.json`.
-/// `ANTHROPIC_API_KEY` is deliberately never read.
+/// Where the Claude subscription login is looked up. With `accounts`, the named accounts of the
+/// registry, the selected one first and the failover order after it. Without, in order: tmrw's own
+/// auth file (a login or an opted-in API key), the fork's `auth.json`, then Claude Code's
+/// `.credentials.json`. `ANTHROPIC_API_KEY` is deliberately never read.
 #[derive(Debug, Clone)]
 pub struct AnthropicConfig {
     pub base_url: String,
@@ -52,6 +56,7 @@ pub struct AnthropicConfig {
     pub tmrw_auth: AuthStore,
     pub fork_auth_path: PathBuf,
     pub claude_credentials_path: PathBuf,
+    pub accounts: Option<AccountPlan>,
 }
 
 impl Default for AnthropicConfig {
@@ -69,6 +74,7 @@ impl Default for AnthropicConfig {
             tmrw_auth: AuthStore::new(AuthStore::default_path()),
             fork_auth_path: auth::fork_auth_path(),
             claude_credentials_path: auth::claude_credentials_path(),
+            accounts: None,
         }
     }
 }
@@ -83,6 +89,10 @@ struct Inner {
     config: AnthropicConfig,
     http: reqwest::Client,
     cache: CacheTracker,
+    /// The index in the account chain that served the last request: the next one starts there,
+    /// so an exhausted account is not asked again on every turn (and the cache stays warm).
+    active: AtomicUsize,
+    switches: Mutex<Vec<AccountSwitch>>,
 }
 
 enum Credential {
@@ -105,6 +115,8 @@ impl AnthropicProvider {
                 config,
                 http,
                 cache: CacheTracker::default(),
+                active: AtomicUsize::new(0),
+                switches: Mutex::default(),
             }),
         }
     }
@@ -129,25 +141,111 @@ impl Provider for AnthropicProvider {
         })
         .boxed()
     }
+
+    fn take_account_switches(&self) -> Vec<AccountSwitch> {
+        std::mem::take(
+            &mut *self
+                .inner
+                .switches
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+}
+
+/// A failed request: the error to report, and the exhausted window when the response says the
+/// subscription ran out.
+struct Failure {
+    error: ProviderError,
+    exhausted: Option<Exhausted>,
 }
 
 impl Inner {
     async fn open(&self, request: &Request) -> Result<(reqwest::Response, Turn), ProviderError> {
-        let credential = self.credential().await?;
-        self.send(request, &credential).await.map_err(|error| {
-            if error.kind != ErrorKind::UnauthorizedClient || !matches!(credential, Credential::OAuth(_))
-            {
-                return error;
+        let Some(plan) = &self.config.accounts else {
+            let credential = self.credential().await?;
+            return self
+                .send(request, &credential, None)
+                .await
+                .map_err(|failure| refused(failure.error, &credential));
+        };
+        self.open_with_accounts(request, plan).await
+    }
+
+    /// Tries the accounts of the chain from the one that served last. A request moves to the
+    /// next account only when the response says a subscription window is exhausted; any other
+    /// failure, a transient 429 included, is returned as it is. The chain holds an API-key
+    /// account only when the user opted into it.
+    async fn open_with_accounts(
+        &self,
+        request: &Request,
+        plan: &AccountPlan,
+    ) -> Result<(reqwest::Response, Turn), ProviderError> {
+        let chain = &plan.chain;
+        let start = self.active.load(Ordering::Relaxed) % chain.len();
+        let mut hits = Vec::new();
+        for step in 0..chain.len() {
+            let index = (start + step) % chain.len();
+            let account = &chain[index];
+            let credential = self
+                .account_credential(account)
+                .await
+                .map_err(|error| in_account(account, error))?;
+            let failure = match self.send(request, &credential, Some((plan, account))).await {
+                Ok(opened) => {
+                    self.active.store(index, Ordering::Relaxed);
+                    return Ok(opened);
+                }
+                Err(failure) => failure,
+            };
+            let Some(hit) = failure.exhausted else {
+                return Err(in_account(account, refused(failure.error, &credential)));
+            };
+            let reason = describe(&hit);
+            if step + 1 < chain.len() {
+                let next = &chain[(index + 1) % chain.len()];
+                self.switches
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(AccountSwitch {
+                        provider: account.provider.clone(),
+                        from: account.name.clone(),
+                        to: next.name.clone(),
+                        reason: reason.clone(),
+                    });
             }
-            // No silent switch to API billing: the user decides.
-            ProviderError {
-                kind: error.kind,
-                message: format!(
-                    "Anthropic refused the Claude subscription for this client ({}). Run `tmrw login` to sign in again, or opt into API-key billing with `tmrw login --api-key`.",
-                    error.message
-                ),
-            }
+            hits.push(format!("{}: {reason}", account.name));
+        }
+        Err(ProviderError {
+            kind: ErrorKind::QuotaExhausted,
+            message: format!(
+                "every account of the Claude subscription is out of quota ({})",
+                hits.join("; ")
+            ),
         })
+    }
+
+    async fn account_credential(&self, account: &Account) -> Result<Credential, ProviderError> {
+        match account.method {
+            Method::ApiKey => match AuthStore::new(&account.path).load()? {
+                Some(StoredCredential::ApiKey(key)) => Ok(Credential::ApiKey(key)),
+                _ => Err(auth::auth_error(format!(
+                    "the API key is gone: run `tmrw login --account {} --api-key`",
+                    account.name
+                ))),
+            },
+            Method::Oauth => {
+                let file = account.token_file();
+                let tokens = file.read()?.ok_or_else(|| {
+                    auth::auth_error(format!(
+                        "no Claude login in {}: run `tmrw login --account {}`",
+                        account.path.display(),
+                        account.name
+                    ))
+                })?;
+                self.fresh_access(&file, tokens).await
+            }
+        }
     }
 
     async fn credential(&self) -> Result<Credential, ProviderError> {
@@ -197,12 +295,16 @@ impl Inner {
         Ok(Credential::OAuth(renewed.access))
     }
 
+    /// Sends the request. With an account, the quota the response reports is stored for it,
+    /// whether the request went through or not.
     async fn send(
         &self,
         request: &Request,
         credential: &Credential,
-    ) -> Result<(reqwest::Response, Turn), ProviderError> {
-        let prepared = prepare(request, matches!(credential, Credential::OAuth(_)));
+        account: Option<(&AccountPlan, &Account)>,
+    ) -> Result<(reqwest::Response, Turn), Failure> {
+        let oauth = matches!(credential, Credential::OAuth(_));
+        let prepared = prepare(request, oauth);
         let response = self
             .http
             .post(format!("{}/v1/messages", self.config.base_url))
@@ -210,12 +312,24 @@ impl Inner {
             .body(prepared.body)
             .send()
             .await
-            .map_err(network_error)?;
+            .map_err(|error| failed(network_error(error)))?;
         let status = response.status();
+        let quota = Quota::from_headers(response.headers(), auth::now_ms());
+        if let (Some((plan, account)), Some(quota)) = (account, &quota)
+            && let Err(error) = plan
+                .registry
+                .record_quota(&account.provider, &account.name, quota.clone())
+                .await
+        {
+            tracing::warn!(account = %account.name, "cannot store the quota: {}", error.message);
+        }
         if status.is_success() {
             return Ok((response, prepared.turn));
         }
-        let text = response.text().await.map_err(network_error)?;
+        let text = response
+            .text()
+            .await
+            .map_err(|error| failed(network_error(error)))?;
         let error = serde_json::from_str::<Value>(&text)
             .ok()
             .and_then(|body| serde_json::from_value::<WireError>(body["error"].clone()).ok())
@@ -223,7 +337,56 @@ impl Inner {
                 kind: String::new(),
                 message: text.chars().take(300).collect(),
             });
-        Err(map_api_error(Some(status.as_u16()), &error))
+        let exhausted = quota::exhausted(status.as_u16(), oauth, quota.as_ref(), &error);
+        let mut mapped = map_api_error(Some(status.as_u16()), &error);
+        if exhausted.is_some() {
+            mapped.kind = ErrorKind::QuotaExhausted;
+        }
+        Err(Failure {
+            error: mapped,
+            exhausted,
+        })
+    }
+}
+
+fn failed(error: ProviderError) -> Failure {
+    Failure {
+        error,
+        exhausted: None,
+    }
+}
+
+/// The subscription refusal that points at the API-key opt-in; any other error as it is.
+fn refused(error: ProviderError, credential: &Credential) -> ProviderError {
+    if error.kind != ErrorKind::UnauthorizedClient || !matches!(credential, Credential::OAuth(_)) {
+        return error;
+    }
+    // No silent switch to API billing: the user decides.
+    ProviderError {
+        kind: error.kind,
+        message: format!(
+            "Anthropic refused the Claude subscription for this client ({}). Run `tmrw login` to sign in again, or opt into API-key billing with `tmrw login --api-key`.",
+            error.message
+        ),
+    }
+}
+
+fn in_account(account: &Account, error: ProviderError) -> ProviderError {
+    ProviderError {
+        kind: error.kind,
+        message: format!("account '{}': {}", account.name, error.message),
+    }
+}
+
+/// `five_hour window exhausted, resets in 2h14`.
+fn describe(hit: &Exhausted) -> String {
+    match hit.reset {
+        Some(reset) => format!(
+            "{} window exhausted, resets {}",
+            hit.window,
+            quota::reset_in(reset, auth::now_ms())
+        ),
+        None => format!("{} window exhausted", hit.window),
     }
 }
 

@@ -1,5 +1,5 @@
 use serde_json::json;
-use tmrw_provider::{ContentBlock, Message, Role};
+use tmrw_provider::{AccountSwitch, ContentBlock, Message, Role};
 use tmrw_store::Journal;
 
 fn user(text: &str) -> Message {
@@ -158,4 +158,86 @@ fn a_version_1_journal_gains_the_parent_column() {
     journal.open_child_session("child", "old", "/work").unwrap();
     assert_eq!(journal.children("old").unwrap(), ["child"]);
     assert!(journal.has_session("old").unwrap());
+}
+
+#[test]
+fn a_session_remembers_its_account_and_the_switches_made_during_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    journal
+        .open_session_as("s1", "/work", Some("ultra"))
+        .unwrap();
+    journal.open_session("s2", "/work").unwrap();
+    let switch = AccountSwitch {
+        provider: "anthropic".into(),
+        from: "ultra".into(),
+        to: "max".into(),
+        reason: "five_hour window exhausted, resets in 2h14".into(),
+    };
+    journal.record_account_switch("s1", &switch).unwrap();
+
+    assert_eq!(
+        journal.session_account("s1").unwrap().as_deref(),
+        Some("ultra")
+    );
+    assert_eq!(journal.session_account("s2").unwrap(), None);
+    assert_eq!(journal.session_account("missing").unwrap(), None);
+    assert_eq!(journal.account_switches("s1").unwrap(), [switch]);
+    assert!(journal.account_switches("s2").unwrap().is_empty());
+    // Reopening the session does not rewrite where it started.
+    journal.open_session_as("s1", "/work", Some("max")).unwrap();
+    assert_eq!(
+        journal.session_account("s1").unwrap().as_deref(),
+        Some("ultra")
+    );
+}
+
+#[test]
+fn account_switches_are_append_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    journal.open_session("s1", "/work").unwrap();
+    journal
+        .record_account_switch(
+            "s1",
+            &AccountSwitch {
+                provider: "anthropic".into(),
+                from: "a".into(),
+                to: "b".into(),
+                reason: "r".into(),
+            },
+        )
+        .unwrap();
+    drop(journal);
+
+    let raw = rusqlite_connection(&dir.path().join("nested").join("journal.db"));
+    assert!(
+        raw.execute("UPDATE account_switches SET reason = 'x'", [])
+            .is_err()
+    );
+    assert!(raw.execute("DELETE FROM account_switches", []).is_err());
+}
+
+#[test]
+fn a_version_2_journal_gains_the_account_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    {
+        let raw = rusqlite_connection(&path);
+        raw.execute_batch(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT NOT NULL, created_at INTEGER NOT NULL, parent_id TEXT);
+             INSERT INTO sessions VALUES ('old', '/work', 1, NULL);
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+    }
+    let journal = Journal::open(&path).unwrap();
+    journal
+        .open_session_as("new", "/work", Some("max"))
+        .unwrap();
+    assert_eq!(journal.session_account("old").unwrap(), None);
+    assert_eq!(
+        journal.session_account("new").unwrap().as_deref(),
+        Some("max")
+    );
 }

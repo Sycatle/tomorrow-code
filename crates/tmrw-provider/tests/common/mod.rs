@@ -18,6 +18,7 @@ pub struct Reply {
     pub status: u16,
     pub content_type: &'static str,
     pub body: String,
+    pub headers: Vec<(String, String)>,
 }
 
 impl Reply {
@@ -26,6 +27,7 @@ impl Reply {
             status: 200,
             content_type: "text/event-stream",
             body: body.into(),
+            headers: Vec::new(),
         }
     }
 
@@ -34,7 +36,16 @@ impl Reply {
             status,
             content_type: "application/json",
             body: body.into(),
+            headers: Vec::new(),
         }
+    }
+
+    pub fn with_headers(mut self, headers: &[(&str, &str)]) -> Self {
+        self.headers = headers
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        self
     }
 
     pub fn api_error(status: u16, kind: &str, message: &str) -> Self {
@@ -82,8 +93,13 @@ impl TestServer {
                         500,
                         r#"{"error":{"type":"api_error","message":"no reply queued"}}"#,
                     ));
+                    let extra: String = reply
+                        .headers
+                        .iter()
+                        .map(|(name, value)| format!("{name}: {value}\r\n"))
+                        .collect();
                     let head = format!(
-                        "HTTP/1.1 {} X\r\ncontent-type: {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                        "HTTP/1.1 {} X\r\ncontent-type: {}\r\ncontent-length: {}\r\n{extra}connection: close\r\n\r\n",
                         reply.status,
                         reply.content_type,
                         reply.body.len()
@@ -179,6 +195,7 @@ pub fn config(server: &TestServer, dir: &TempDir) -> AnthropicConfig {
         tmrw_auth: AuthStore::new(dir.join("tmrw/auth.json")),
         fork_auth_path: dir.join("fork/auth.json"),
         claude_credentials_path: dir.join("claude/.credentials.json"),
+        accounts: None,
     }
 }
 

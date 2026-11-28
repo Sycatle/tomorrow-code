@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use tmrw_provider::{ContentBlock, Message, Role};
+use tmrw_provider::{AccountSwitch, ContentBlock, Message, Role};
 
 pub use repair::{INTERRUPTED, repair};
 
@@ -25,7 +25,9 @@ pub enum Error {
 
 /// Rows are only ever inserted: triggers abort any `UPDATE` or `DELETE`. The schema version is
 /// `user_version`; a migration adds tables or columns and never rewrites rows. Version 2 adds
-/// `sessions.parent_id`, the session that launched a subagent.
+/// `sessions.parent_id`, the session that launched a subagent. Version 3 adds `sessions.account`,
+/// the account the session started on, and `account_switches`, the moves to another account of
+/// the same provider when a subscription window ran out.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -40,6 +42,20 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_by_session ON messages(session_id, seq);
+CREATE TABLE IF NOT EXISTS account_switches (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    provider TEXT NOT NULL,
+    from_account TEXT NOT NULL,
+    to_account TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS account_switches_by_session ON account_switches(session_id, seq);
+CREATE TRIGGER IF NOT EXISTS account_switches_no_update BEFORE UPDATE ON account_switches
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS account_switches_no_delete BEFORE DELETE ON account_switches
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS sessions_no_update BEFORE UPDATE ON sessions
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS sessions_no_delete BEFORE DELETE ON sessions
@@ -72,11 +88,66 @@ impl Journal {
 
     /// Records a session once; opening a known id again changes nothing.
     pub fn open_session(&self, id: &str, cwd: &str) -> Result<(), Error> {
+        self.open_session_as(id, cwd, None)
+    }
+
+    /// Like [`Journal::open_session`], with the name of the account the session starts on.
+    pub fn open_session_as(&self, id: &str, cwd: &str, account: Option<&str>) -> Result<(), Error> {
         self.conn.execute(
-            "INSERT OR IGNORE INTO sessions (id, cwd, created_at) VALUES (?1, ?2, ?3)",
-            params![id, cwd, now_ms()],
+            "INSERT OR IGNORE INTO sessions (id, cwd, created_at, account) VALUES (?1, ?2, ?3, ?4)",
+            params![id, cwd, now_ms(), account],
         )?;
         Ok(())
+    }
+
+    /// The account the session started on, when it recorded one.
+    pub fn session_account(&self, id: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .conn
+            .query_row("SELECT account FROM sessions WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .flatten())
+    }
+
+    /// Records a move to another account, with the reason. The new account has no prompt cache
+    /// of this conversation: its next call reads the whole prefix again.
+    pub fn record_account_switch(
+        &self,
+        session_id: &str,
+        switch: &AccountSwitch,
+    ) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT INTO account_switches (session_id, provider, from_account, to_account, reason, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                session_id,
+                switch.provider,
+                switch.from,
+                switch.to,
+                switch.reason,
+                now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The account switches of a session, oldest first.
+    pub fn account_switches(&self, session_id: &str) -> Result<Vec<AccountSwitch>, Error> {
+        let mut statement = self.conn.prepare(
+            "SELECT provider, from_account, to_account, reason FROM account_switches
+             WHERE session_id = ?1 ORDER BY seq",
+        )?;
+        let rows = statement.query_map([session_id], |row| {
+            Ok(AccountSwitch {
+                provider: row.get(0)?,
+                from: row.get(1)?,
+                to: row.get(2)?,
+                reason: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Records the session of a subagent under the session that launched it.
@@ -171,6 +242,15 @@ fn migrate(conn: &Connection) -> Result<(), Error> {
             conn.execute("ALTER TABLE sessions ADD COLUMN parent_id TEXT", [])?;
         }
         conn.pragma_update(None, "user_version", 2)?;
+    }
+    if version < 3 {
+        let has_account = conn
+            .prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'account'")?
+            .exists([])?;
+        if !has_account {
+            conn.execute("ALTER TABLE sessions ADD COLUMN account TEXT", [])?;
+        }
+        conn.pragma_update(None, "user_version", 3)?;
     }
     Ok(())
 }

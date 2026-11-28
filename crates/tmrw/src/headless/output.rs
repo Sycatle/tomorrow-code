@@ -11,8 +11,9 @@ pub fn init(
     tools: Vec<String>,
     model: &str,
     permission_mode: &str,
+    account: Option<&str>,
 ) -> Value {
-    json!({
+    let mut line = json!({
         "type": "system",
         "subtype": "init",
         "cwd": cwd,
@@ -29,7 +30,12 @@ pub fn init(
         "skills": [],
         "plugins": [],
         "uuid": crate::headless::uuid(),
-    })
+    });
+    // Not a Claude Code field, so only a run that uses a named account carries it (ADR 0016).
+    if let Some(account) = account {
+        line["account"] = json!(account);
+    }
+    line
 }
 
 /// Claude Code prints one `assistant` line per content block, all sharing the message id.
@@ -161,7 +167,7 @@ pub fn api_error_status(kind: ErrorKind) -> Option<u16> {
     match kind {
         ErrorKind::Auth => Some(401),
         ErrorKind::UnauthorizedClient => Some(403),
-        ErrorKind::RateLimited => Some(429),
+        ErrorKind::RateLimited | ErrorKind::QuotaExhausted => Some(429),
         ErrorKind::Overloaded => Some(529),
         ErrorKind::InvalidRequest => Some(400),
         ErrorKind::Server => Some(500),

@@ -1,6 +1,7 @@
 //! CLI, headless, daemon, ACP, channels, remote and teleport, HTTP API and light web, bench,
 //! update (ADR 0002, 0011, 0013).
 
+pub mod accounts;
 pub mod bench;
 pub mod cli;
 pub mod headless;

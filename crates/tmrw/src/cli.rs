@@ -1,4 +1,5 @@
 use clap::{Parser, Subcommand, ValueEnum};
+use std::path::PathBuf;
 
 /// The options of `claude -p` that tmrw honors, with Claude Code's names (ADR 0005).
 #[derive(Debug, Default, Parser)]
@@ -55,6 +56,10 @@ pub struct Cli {
     #[arg(long)]
     pub model: Option<String>,
 
+    /// The named account to use first (see `tmrw auth list`); the failover order still applies
+    #[arg(long, value_name = "NAME")]
+    pub account: Option<String>,
+
     /// Replace the default system prompt
     #[arg(long)]
     pub system_prompt: Option<String>,
@@ -87,12 +92,74 @@ pub enum Command {
         /// Opt into per-token API billing; the key is read from stdin
         #[arg(long)]
         api_key: bool,
+        #[arg(long, value_enum, default_value_t)]
+        provider: LoginProvider,
+        /// Keep this login as a named account instead of tmrw's single login
+        #[arg(long, value_name = "NAME")]
+        account: Option<String>,
     },
+    /// List, inspect, import, order and remove the named accounts
+    #[command(subcommand)]
+    Auth(AuthCommand),
     /// Run tmrw and `claude -p` on the bench corpus and report cost, cache and perf
     Bench(Box<crate::bench::Args>),
     /// Configure and inspect MCP servers
     #[command(subcommand)]
     Mcp(McpCommand),
+}
+
+#[derive(Debug, Clone, Copy, Default, ValueEnum)]
+pub enum LoginProvider {
+    #[default]
+    Anthropic,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ImportSource {
+    /// tmrw's own login, from before accounts existed
+    Tmrw,
+    /// The `anthropic` entry of the fork's `auth.json`
+    Fork,
+    /// A Claude Code `.credentials.json`, from `~/.claude` or any `CLAUDE_CONFIG_DIR`
+    ClaudeCode,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AuthCommand {
+    /// The accounts, which one is the default, the failover order and the quota last seen
+    List,
+    /// One account in detail, or all of them
+    Status {
+        #[arg(long, value_name = "NAME")]
+        account: Option<String>,
+    },
+    /// Forget an account; the tokens of a tmrw login are deleted, those of an import are not
+    Logout {
+        #[arg(long, value_name = "NAME")]
+        account: Option<String>,
+    },
+    /// Register existing logins as accounts; their tokens stay where they are. Without
+    /// `--source`, every store found in its default place
+    Import {
+        #[arg(long, value_enum)]
+        source: Option<ImportSource>,
+        /// The store: a file, or a Claude Code config directory such as `~/.config/syacode-claude`
+        #[arg(long, requires = "source")]
+        path: Option<PathBuf>,
+        /// The name of the account; defaults to the one of the source
+        #[arg(long, value_name = "NAME", requires = "source")]
+        account: Option<String>,
+    },
+    /// The account used when nothing else chooses one
+    Default { name: String },
+    /// The order in which a request moves on when an account's quota window is exhausted
+    Failover {
+        #[arg(required = true, value_name = "NAME")]
+        names: Vec<String>,
+        /// Let the order include API-key accounts, which bill per token
+        #[arg(long)]
+        allow_api_key: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

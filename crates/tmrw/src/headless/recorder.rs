@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
 use tmrw_provider::{
-    ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, StopReason, StreamEvent,
-    Usage,
+    AccountSwitch, ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, StopReason,
+    StreamEvent, Usage,
 };
 use tmrw_store::Journal;
 
@@ -121,6 +121,20 @@ impl Recorder {
                 ..State::default()
             })),
         })
+    }
+
+    /// Writes an account switch under the session. A failure is reported like any journal error.
+    pub fn record_account_switch(&self, switch: &AccountSwitch) {
+        let mut state = self.state.lock().unwrap();
+        if state.journal_error.is_some() {
+            return;
+        }
+        let Some(sink) = &state.sink else { return };
+        let failure = sink
+            .journal
+            .record_account_switch(&sink.session_id, switch)
+            .err();
+        state.journal_error = failure.map(|error| error.to_string());
     }
 
     /// Why the journal stopped recording, once.

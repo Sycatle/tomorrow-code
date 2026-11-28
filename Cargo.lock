@@ -1988,6 +1988,10 @@ dependencies = [
 [[package]]
 name = "tmrw-config"
 version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "tmrw-context"

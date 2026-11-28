@@ -35,6 +35,10 @@
 //! - Subagents (`Task`): their messages are journaled under the session that launched them but
 //!   not printed, and `stream-json` carries no `parent_tool_use_id`; a background subagent's
 //!   report is announced by `Event::BackgroundResult` and the run waits for it before it ends.
+//! - Named accounts: `--account`, then `tmrw.jsonc`, then the provider's default account. The
+//!   account is in the `system/init` line (`account`) and in the journal; when its subscription
+//!   window is exhausted the request moves to the next account of the failover order, with a
+//!   warning on stderr and a journal row. `apiKeySource` stays `none`.
 //! - `--model` is sent as is: Claude Code aliases such as `sonnet` are not expanded.
 //! - Error results use `error_during_execution`, `terminal_reason: "error"` and an HTTP-like
 //!   `api_error_status` per error kind; Claude Code's exact values for them are not recorded.
@@ -72,6 +76,8 @@ pub struct Env {
     pub stdin: Option<String>,
     /// The environment variables: `${VAR}` in MCP configs, `MCP_TIMEOUT`, `HOME`.
     pub vars: HashMap<String, String>,
+    /// The account the run starts on, when the provider uses named accounts (ADR 0016).
+    pub account: Option<String>,
 }
 
 /// Runs one prompt and returns the exit code: 0 on success, 1 on any error, as `claude -p`.
@@ -121,7 +127,7 @@ async fn run_inner(
         Ok(session) => session,
         Err(message) => return fail(err, &message),
     };
-    if let Err(error) = journal.open_session(&session_id, &cwd) {
+    if let Err(error) = journal.open_session_as(&session_id, &cwd, env.account.as_deref()) {
         return fail(err, &format!("cannot write the journal: {error}"));
     }
 
@@ -183,6 +189,8 @@ async fn run_inner(
         .map(|spec| spec.name)
         .collect::<Vec<_>>();
 
+    // The recorder takes the provider; the loop below still asks it for account switches.
+    let accounts = provider.clone();
     let recorder = Recorder::journaled(
         provider,
         history.len(),
@@ -219,7 +227,14 @@ async fn run_inner(
 
     let format = cli.output_format;
     if format == OutputFormat::StreamJson {
-        let init = output::init(&session_id, &cwd, tool_names, &model, mode.name());
+        let init = output::init(
+            &session_id,
+            &cwd,
+            tool_names,
+            &model,
+            mode.name(),
+            env.account.as_deref(),
+        );
         emit(out, &init)?;
     }
     let mut text = String::new();
@@ -276,6 +291,14 @@ async fn run_inner(
                 failure = Some((None, "the run was interrupted".into()));
                 finished = true;
             }
+        }
+        for switch in accounts.take_account_switches() {
+            writeln!(
+                err,
+                "Warning: account '{}' of {}: {}; switching to '{}'. The prompt cache of this conversation is read again on the new account.",
+                switch.from, switch.provider, switch.reason, switch.to
+            )?;
+            recorder.record_account_switch(&switch);
         }
         if let Some(error) = recorder.take_journal_error() {
             writeln!(err, "Warning: the journal stopped recording: {error}")?;

@@ -157,6 +157,7 @@ impl Sandbox {
                     "HOME".to_string(),
                     self.dir.path().join("home").display().to_string(),
                 )]),
+                account: None,
             },
             provider.clone(),
             &mut out,

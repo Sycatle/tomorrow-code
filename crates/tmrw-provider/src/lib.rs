@@ -3,10 +3,19 @@
 //! This module fixes the contract shared by every provider and by `tmrw-core`: the request, the
 //! content blocks of the conversation, the streamed events and the typed errors.
 
+mod accounts;
 mod anthropic;
 mod auth;
+mod quota;
 mod secret;
 mod sse;
+
+pub use accounts::{
+    ANTHROPIC, Account, AccountPlan, AccountRegistry, Imported, LoggedOut, Method, Registry,
+    Source, TokenState, import, is_valid_name, login_account, login_account_api_key,
+    login_account_default, logout,
+};
+pub use quota::{Quota, Window};
 
 pub use anthropic::{AnthropicConfig, AnthropicProvider};
 pub use auth::{
@@ -23,6 +32,24 @@ use serde_json::Value;
 /// next turn; a provider never runs tools itself.
 pub trait Provider: Send + Sync {
     fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>>;
+
+    /// The account switches made since the last call, oldest first. A provider with no accounts
+    /// has none.
+    fn take_account_switches(&self) -> Vec<AccountSwitch> {
+        Vec::new()
+    }
+}
+
+/// A request that moved from one account of a provider to the next because the first one's
+/// subscription window was exhausted (ADR 0016). The new account starts without the prompt cache
+/// of the old one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSwitch {
+    pub provider: String,
+    pub from: String,
+    pub to: String,
+    /// For example `five_hour window exhausted, resets in 2h14`.
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -297,12 +324,15 @@ pub struct ProviderError {
 }
 
 /// `UnauthorizedClient` is the subscription block that triggers the API-key fallback (ADR 0004).
+/// `QuotaExhausted` is a subscription window (5 h or 7 d) that rejected the request, with no
+/// account left to move to; `RateLimited` is any other 429, which is transient.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorKind {
     Auth,
     UnauthorizedClient,
     RateLimited,
+    QuotaExhausted,
     Overloaded,
     InvalidRequest,
     Network,
