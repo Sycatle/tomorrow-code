@@ -601,3 +601,16 @@ l'ADR 0010.
 - **Audit :** chaque décision de sécurité est un événement du journal. Cela couvre la règle
   appliquée, le sandbox, le juge et sa raison, l'accord humain, le secret masqué et le contenu non
   fiable. Le cockpit a une vue « sécurité » et `tmrw audit` interroge ces événements.
+
+## Ordre de la suite (2026-11-29)
+
+- **Ordre des blocs :** performance (#54 à #62), puis sécurité, puis écosystème `.claude` (#34 à
+  #37), puis TUI. L'architecture est posée avant que hooks, plugins et TUI ne s'y branchent.
+- **#55, #56 et #57 en une seule PR :** isolation des sessions, journal en service et runtime
+  multi-thread touchent les mêmes fichiers du core. Une refonte unique évite le code intermédiaire
+  jetable ; le banc de #53 est passé à la fin, et le rapport détaille l'effet de chaque partie.
+- **Sécurité avant `.claude` :** hooks et plugins exécutent du code tiers. Le sandbox par défaut,
+  la confiance par projet et le reste de la section précédente existent avant qu'on les charge.
+- **Login Gemini CLI (#65) :** gardé et marqué expérimental. L'identifiant OAuth et la forme de
+  l'API Code Assist sont vérifiés dans le code source de Gemini CLI. Même position que pour
+  l'OAuth Claude vis-à-vis des conditions du fournisseur.
