@@ -7,13 +7,15 @@
 //! `claude --version`, model and turn limit; `tmrw` is always run.
 //!
 //! The perf targets (first input in 50 ms, 10 MiB) are measured on the `tmrw` binary and flagged
-//! when exceeded, without failing the run.
+//! when exceeded, without failing the run. The blocking version is the performance guard of the
+//! `tmrw-perf` crate (load bench, hot-path micro-benches, committed baseline): run
+//! `bench/perf.sh` before every merge. It reuses [`perf::measure`] for the first-input figures.
 
 mod cache;
 mod corpus;
 mod exec;
 mod harness;
-mod perf;
+pub mod perf;
 mod report;
 mod runner;
 

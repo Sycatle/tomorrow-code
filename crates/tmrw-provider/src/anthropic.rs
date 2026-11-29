@@ -422,8 +422,8 @@ fn headers(credential: &Credential) -> HeaderMap {
 }
 
 /// The serialized request and what the cache diagnostics need to know about it.
-struct Prepared {
-    body: String,
+pub(crate) struct Prepared {
+    pub(crate) body: String,
     turn: Turn,
 }
 
@@ -434,7 +434,7 @@ struct Prepared {
 /// tool and the end of the system region at 1 h, the last usable block of the conversation at
 /// 5 min. With OAuth the caller's system prompt travels in the first user message, so the system
 /// breakpoint sits on that moved block, which also covers the tools and the two `system` blocks.
-fn prepare(request: &Request, oauth: bool) -> Prepared {
+pub(crate) fn prepare(request: &Request, oauth: bool) -> Prepared {
     let mut messages = request.messages.clone();
     let first_user = messages.iter().position(|m| m.role == Role::User);
     let mut body = json!({

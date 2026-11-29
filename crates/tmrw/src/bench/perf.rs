@@ -1,3 +1,6 @@
+//! First-input time and anonymous memory of the `tmrw` binary, shown by `tmrw bench` and reused
+//! by the `tmrw-perf` guard (`bench/perf.sh`), which makes the targets block.
+
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -110,19 +113,14 @@ fn status_kib(pid: u32, field: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
-    fn script(dir: &std::path::Path, body: &str) -> String {
-        let path = dir.join("fake-tmrw");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path.to_string_lossy().into_owned()
-    }
-
+    // The tests start system binaries, never a script written on the spot: exec-ing a file
+    // another thread just closed fails with ETXTBSY when a concurrent fork still holds its write
+    // descriptor. `sh -p` reads its commands from the piped stdin, so it waits like `tmrw -p`;
+    // `false -p` exits at once.
     #[test]
     fn measures_a_process_waiting_on_stdin() {
-        let dir = tempfile::tempdir().unwrap();
-        let perf = measure(&script(dir.path(), "cat >/dev/null"), 3).unwrap();
+        let perf = measure("/bin/sh", 3).unwrap();
         assert_eq!(perf.runs, 3);
         assert!(perf.cold_start_ms > 0.0 && perf.median_start_ms > 0.0);
         assert!(perf.peak_rss_kib.is_some_and(|kib| kib > 0));
@@ -131,8 +129,7 @@ mod tests {
 
     #[test]
     fn a_process_that_exits_at_once_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(measure(&script(dir.path(), "exit 0"), 1).is_err());
+        assert!(measure("/bin/false", 1).is_err());
     }
 
     #[test]

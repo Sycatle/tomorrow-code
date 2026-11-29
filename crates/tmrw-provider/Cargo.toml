@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Exposes the hot paths the `tmrw-perf` micro-benches time. Not part of the API.
+bench = []
+
 [dependencies]
 base64.workspace = true
 fs4.workspace = true

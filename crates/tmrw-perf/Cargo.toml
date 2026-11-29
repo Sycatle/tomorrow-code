@@ -1,0 +1,32 @@
+[package]
+name = "tmrw-perf"
+description = "Load bench, hot-path micro-benches and the local performance guard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "hot_paths"
+harness = false
+
+[dependencies]
+clap.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tmrw.workspace = true
+tmrw-core.workspace = true
+tmrw-provider = { workspace = true, features = ["bench"] }
+tmrw-store.workspace = true
+tmrw-tools.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+
+[dev-dependencies]
+divan.workspace = true

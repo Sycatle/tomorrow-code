@@ -1,0 +1,169 @@
+{
+  "schema": 1,
+  "meta": {
+    "commit": "04a2e62",
+    "load_average": [
+      4.21,
+      4.84,
+      6.17
+    ],
+    "cpus": 16,
+    "sessions": 50,
+    "runs": 3
+  },
+  "first_input": {
+    "cold_start_ms": 1.626798,
+    "median_start_ms": 1.626798,
+    "private_kib": 1192,
+    "runs": 5
+  },
+  "load": [
+    {
+      "sessions": 50,
+      "turns": 0,
+      "history_kib": 0.001953125,
+      "values": {
+        "active_heap_kib_per_session": 7.01728515625,
+        "active_rss_kib_per_session": 21.12,
+        "first_response_ms_max": 1.737557,
+        "first_response_ms_p50": 1.719585,
+        "first_response_ms_p95": 1.736014,
+        "idle_heap_kib_per_session": 4.379921875,
+        "idle_rss_kib_per_session": 4.48,
+        "solo_first_response_ms": 0.133316,
+        "solo_turn_ms": 0.326601,
+        "turn_alloc_mib": 4.343015670776367,
+        "turn_allocs": 24494.0,
+        "turn_ms_max": 4.002114000000001,
+        "turn_ms_p50": 3.821076,
+        "turn_ms_p95": 3.996683,
+        "turn_peak_heap_mib": 0.3961915969848633
+      }
+    },
+    {
+      "sessions": 50,
+      "turns": 1000,
+      "history_kib": 4807.47265625,
+      "values": {
+        "active_heap_kib_per_session": 5734.59681640625,
+        "active_rss_kib_per_session": 6114.08,
+        "first_response_ms_max": 166.613329,
+        "first_response_ms_p50": 166.587188,
+        "first_response_ms_p95": 166.611388,
+        "idle_heap_kib_per_session": 5607.086953125,
+        "idle_rss_kib_per_session": 5972.0,
+        "solo_first_response_ms": 3.394478,
+        "solo_turn_ms": 6.65995,
+        "turn_alloc_mib": 557.4577159881592,
+        "turn_allocs": 1670093.0,
+        "turn_ms_max": 372.087734,
+        "turn_ms_p50": 348.922715,
+        "turn_ms_p95": 372.082046,
+        "turn_peak_heap_mib": 11.84505558013916
+      }
+    },
+    {
+      "sessions": 50,
+      "turns": 2500,
+      "history_kib": 12257.2890625,
+      "values": {
+        "active_heap_kib_per_session": 14561.67337890625,
+        "active_rss_kib_per_session": 15491.44,
+        "first_response_ms_max": 456.218526,
+        "first_response_ms_p50": 456.169099,
+        "first_response_ms_p95": 456.216549,
+        "idle_heap_kib_per_session": 14246.6797265625,
+        "idle_rss_kib_per_session": 15156.8,
+        "solo_first_response_ms": 10.084728,
+        "solo_turn_ms": 18.126837,
+        "turn_alloc_mib": 1410.1392784118652,
+        "turn_allocs": 4141280.0,
+        "turn_ms_max": 916.272245,
+        "turn_ms_p50": 855.7717110000001,
+        "turn_ms_p95": 916.263677,
+        "turn_peak_heap_mib": 29.2535343170166
+      }
+    },
+    {
+      "sessions": 50,
+      "turns": 5000,
+      "history_kib": 24086.8603515625,
+      "values": {
+        "active_heap_kib_per_session": 28694.13669921875,
+        "active_rss_kib_per_session": 30531.92,
+        "first_response_ms_max": 1013.601785,
+        "first_response_ms_p50": 1013.550847,
+        "first_response_ms_p95": 1013.599811,
+        "idle_heap_kib_per_session": 28066.645546875,
+        "idle_rss_kib_per_session": 29879.28,
+        "solo_first_response_ms": 20.039593,
+        "solo_turn_ms": 38.338837,
+        "turn_alloc_mib": 2774.6988067626953,
+        "turn_allocs": 8256479.0,
+        "turn_ms_max": 1969.240193,
+        "turn_ms_p50": 1836.84379,
+        "turn_ms_p95": 1969.232046,
+        "turn_peak_heap_mib": 57.70308589935303
+      }
+    },
+    {
+      "sessions": 50,
+      "turns": 10000,
+      "history_kib": 49229.70703125,
+      "values": {
+        "active_heap_kib_per_session": 58422.81427734375,
+        "active_rss_kib_per_session": 62114.16,
+        "first_response_ms_max": 2145.309263,
+        "first_response_ms_p50": 2145.268595,
+        "first_response_ms_p95": 2145.306967,
+        "idle_heap_kib_per_session": 57170.3262109375,
+        "idle_rss_kib_per_session": 60825.12,
+        "solo_first_response_ms": 38.730124999999994,
+        "solo_turn_ms": 77.277781,
+        "turn_alloc_mib": 5646.76215171814,
+        "turn_allocs": 16537068.0,
+        "turn_ms_max": 4179.0640889999995,
+        "turn_ms_p50": 3882.853193,
+        "turn_ms_p95": 4179.057869,
+        "turn_peak_heap_mib": 116.03172492980956
+      }
+    }
+  ],
+  "micro": [
+    {
+      "name": "prepare/100_turns",
+      "ns": 1649593.3636363635,
+      "allocs": 10056,
+      "bytes": 3921348
+    },
+    {
+      "name": "prepare/1000_turns",
+      "ns": 19752343.5,
+      "allocs": 93683,
+      "bytes": 34189608
+    },
+    {
+      "name": "journal/append_3kb",
+      "ns": 3923893.6,
+      "allocs": 6,
+      "bytes": 4096
+    },
+    {
+      "name": "sse/decode_stream",
+      "ns": 252003.07142857142,
+      "allocs": 2735,
+      "bytes": 273113
+    }
+  ],
+  "not_measurable": [
+    "Isolated per-session private memory (before #55): tmrw-core shares one ToolRegistry and one event channel across sessions, so per-session figures are the growth of the whole process divided by the session count, and one session cannot be run, cancelled or measured alone.",
+    "Per-session event channels and backpressure (before #55): all sessions emit into one 256-slot channel drained by the bench.",
+    "Multi-thread runtime and blocking I/O off the executor (before #57): the core runs on current_thread, so scheduling latency under 50 concurrent turns is the single-thread latency.",
+    "Journaling inside a turn (before #56): the core does not journal; journal append is micro-benched alone, with its per-append fsync, and not in the 50-session load.",
+    "Memory bounded by the projected context (before #58-#59): the whole history stays resident, so the 10,000-turn figures are the cost of unbounded history.",
+    "Interactive first input: only `tmrw -p` waiting on stdin is timed, not the TUI."
+  ],
+  "known_misses": {
+    "load.10000.active_rss_kib_per_session": "62 MB per session against 25 MB: the whole history stays resident (4 messages per turn, copied as typed values). Bounded by the projected context in #58 (shared pre-serialized history) and #59 (projection); drop this entry once the target is met."
+  }
+}

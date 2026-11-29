@@ -1,0 +1,18 @@
+//! Performance bench of `tmrw`: a load bench over the current core, micro-benches of the hot
+//! paths, and the local guard that compares both with the committed baseline.
+//!
+//! This crate is a development tool: nothing in `tmrw` depends on it, and its counting
+//! allocator is installed in its own binaries only. Run it through `bench/perf.sh`, which builds
+//! the release binaries first; `AGENTS.md` makes it a check before every merge.
+//!
+//! - [`workload`]: deterministic conversations, requests and SSE streams;
+//! - [`load`]: N sessions resumed with T turns of history, then one live turn each;
+//! - [`hot`]: request preparation, journal append and SSE decoding;
+//! - [`report`]: the JSON report, the targets, the tolerance and the comparison;
+//! - [`alloc`]: the counting allocator both benches read.
+
+pub mod alloc;
+pub mod hot;
+pub mod load;
+pub mod report;
+pub mod workload;

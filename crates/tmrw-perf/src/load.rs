@@ -1,0 +1,381 @@
+//! The load bench: N sessions of the current core, each resumed with a history of T turns, then
+//! one live turn on every session at once.
+//!
+//! It drives `tmrw_core::spawn` in-process on a `current_thread` runtime, like `tmrw` itself,
+//! with a scripted provider and the real tool registry. One *point* is one `(sessions, turns)`
+//! pair measured in a process of its own, so that the heap of a previous point does not blur
+//! `RssAnon`; `run_points` launches them and takes the median of several runs.
+//!
+//! Measured per point (all `values` of [`Point`]):
+//! - `idle_rss_kib_per_session`: `RssAnon` growth after the resumes, over the session count;
+//! - `idle_heap_kib_per_session`: the same from the allocator's live bytes (exact);
+//! - `active_rss_kib_per_session`, `active_heap_kib_per_session`: after the live turn;
+//! - `solo_first_response_ms`, `solo_turn_ms`: one prompt alone among the idle sessions, to its
+//!   first event and to `TurnEnd`: what a user waits for;
+//! - `first_response_ms_{p50,p95,max}`: all sessions prompted at once, prompt sent to first event
+//!   of the session (on one thread the sessions queue, so these are batch latencies);
+//! - `turn_ms_{p50,p95,max}`: prompt sent to `TurnEnd`;
+//! - `turn_allocs`, `turn_alloc_mib`, `turn_peak_heap_mib`: allocator counters over the live turns,
+//!   event draining of the bench included.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use futures::StreamExt;
+use futures::stream::BoxStream;
+use serde::{Deserialize, Serialize};
+use tmrw_core::{AgentConfig, Command, Event, SessionId, spawn};
+use tmrw_provider::{
+    ContentBlock, Message, Provider, ProviderError, Request, Role, StopReason, StreamEvent, Usage,
+};
+use tmrw_tools::ToolRegistry;
+
+use crate::{alloc, workload};
+
+/// One `(sessions, turns)` measurement.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Point {
+    /// Concurrent sessions.
+    pub sessions: usize,
+    /// Turns of history each session is resumed with.
+    pub turns: usize,
+    /// Size of one session's history as sent to the API, in KiB.
+    pub history_kib: f64,
+    /// See the module documentation.
+    pub values: BTreeMap<String, f64>,
+}
+
+/// Replays what a model does for the turn: reads a file, then answers in a few deltas. It keeps
+/// nothing of the requests it receives.
+struct Scripted {
+    file: String,
+}
+
+impl Provider for Scripted {
+    fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
+        let after_tool = request.messages.last().is_some_and(|message| {
+            message
+                .content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::ToolResult { .. }))
+        });
+        let usage = Usage {
+            input_tokens: 25,
+            output_tokens: 120,
+            ..Usage::default()
+        };
+        let events = if after_tool {
+            let reply = "The file is read and the change is in place. ".repeat(6);
+            let mut events: Vec<_> = reply
+                .as_bytes()
+                .chunks(40)
+                .map(|chunk| {
+                    Ok(StreamEvent::TextDelta {
+                        text: String::from_utf8_lossy(chunk).into_owned(),
+                    })
+                })
+                .collect();
+            events.push(Ok(StreamEvent::MessageDone {
+                message: Message {
+                    role: Role::Assistant,
+                    content: vec![ContentBlock::Text { text: reply }],
+                },
+                usage,
+                stop_reason: StopReason::EndTurn,
+            }));
+            events
+        } else {
+            let say = "I will read the file first.";
+            vec![
+                Ok(StreamEvent::TextDelta { text: say.into() }),
+                Ok(StreamEvent::MessageDone {
+                    message: Message {
+                        role: Role::Assistant,
+                        content: vec![
+                            ContentBlock::Text { text: say.into() },
+                            ContentBlock::ToolUse {
+                                id: "toolu_live".into(),
+                                name: "Read".into(),
+                                input: serde_json::json!({ "file_path": self.file }),
+                            },
+                        ],
+                    },
+                    usage,
+                    stop_reason: StopReason::ToolUse,
+                }),
+            ]
+        };
+        futures::stream::iter(events).boxed()
+    }
+}
+
+/// Measures one point in this process. Run it in a fresh process, with the counting allocator
+/// installed.
+///
+/// # Errors
+/// When the core reports an error or goes silent for 120 s.
+pub async fn run_point(sessions: usize, turns: usize) -> Result<Point, String> {
+    let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let file = dir.path().join("notes.txt");
+    std::fs::write(&file, workload::text(&mut workload::Rng::new(3), 5_000))
+        .map_err(|error| error.to_string())?;
+    let (commands, mut events) = spawn(AgentConfig {
+        provider: Arc::new(Scripted {
+            file: file.to_string_lossy().into_owned(),
+        }),
+        tools: ToolRegistry::core(dir.path()),
+        model: "claude-sonnet-4-5".into(),
+        system: workload::text(&mut workload::Rng::new(7), 8_000),
+        allowed_tools: None,
+        effort: None,
+    });
+    let ids: Vec<_> = (0..sessions)
+        .map(|index| SessionId(format!("session-{index:03}")))
+        .collect();
+    settle().await;
+    let start = Memory::now();
+
+    let history_kib = {
+        let template = workload::history(turns, 42);
+        for id in &ids {
+            let command = Command::Resume {
+                session_id: id.clone(),
+                history: template.clone(),
+            };
+            commands
+                .send(command)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        workload::wire_len(&template) as f64 / 1024.0
+    };
+    settle().await;
+    let idle = Memory::now();
+
+    // One prompt alone, the other sessions resident and idle: what a user waits for. On the
+    // single-threaded runtime the burst below cannot say it, since the sessions queue.
+    let solo = Instant::now();
+    let command = Command::Prompt {
+        session_id: ids[0].clone(),
+        text: PROMPT.into(),
+    };
+    commands
+        .send(command)
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut solo_first = None;
+    loop {
+        let event = next(&mut events).await?;
+        let at = solo.elapsed().as_secs_f64() * 1000.0;
+        match event {
+            Event::Error { message, .. } => return Err(format!("session error: {message}")),
+            Event::TextDelta { .. } | Event::ToolCall { .. } => {
+                solo_first.get_or_insert(at);
+            }
+            Event::TurnEnd { .. } => break,
+            _ => {}
+        }
+    }
+    let solo_turn = solo.elapsed().as_secs_f64() * 1000.0;
+
+    alloc::reset_peak();
+    let before = alloc::snapshot();
+    let started = Instant::now();
+    for id in &ids {
+        let command = Command::Prompt {
+            session_id: id.clone(),
+            text: "Read the notes and tell me what changed.".into(),
+        };
+        commands
+            .send(command)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    let mut first = vec![None; sessions];
+    let mut done = vec![None; sessions];
+    while done.iter().any(Option::is_none) {
+        let event = next(&mut events).await?;
+        let at = started.elapsed().as_secs_f64() * 1000.0;
+        let session = match &event {
+            Event::Error { message, .. } => return Err(format!("session error: {message}")),
+            Event::TextDelta { session_id, .. }
+            | Event::ToolCall { session_id, .. }
+            | Event::TurnEnd { session_id, .. } => session_id,
+            _ => continue,
+        };
+        let index = ids
+            .iter()
+            .position(|id| id == session)
+            .ok_or("an event of an unknown session")?;
+        first[index].get_or_insert(at);
+        if matches!(event, Event::TurnEnd { .. }) {
+            done[index] = Some(at);
+        }
+    }
+    let after = alloc::snapshot();
+    settle().await;
+    let active = Memory::now();
+
+    let per_session = |end: &Memory, field: fn(&Memory) -> f64| {
+        (field(end) - field(&start)) / sessions.max(1) as f64
+    };
+    let first: Vec<f64> = first.into_iter().flatten().collect();
+    let done: Vec<f64> = done.into_iter().flatten().collect();
+    let mut values = BTreeMap::new();
+    values.insert(
+        "idle_rss_kib_per_session".into(),
+        per_session(&idle, |memory| memory.rss_kib),
+    );
+    values.insert(
+        "idle_heap_kib_per_session".into(),
+        per_session(&idle, |memory| memory.heap_kib),
+    );
+    values.insert(
+        "active_rss_kib_per_session".into(),
+        per_session(&active, |memory| memory.rss_kib),
+    );
+    values.insert(
+        "active_heap_kib_per_session".into(),
+        per_session(&active, |memory| memory.heap_kib),
+    );
+    values.insert("solo_first_response_ms".into(), solo_first.unwrap_or(0.0));
+    values.insert("solo_turn_ms".into(), solo_turn);
+    for (name, series) in [("first_response_ms", &first), ("turn_ms", &done)] {
+        values.insert(format!("{name}_p50"), percentile(series, 50));
+        values.insert(format!("{name}_p95"), percentile(series, 95));
+        values.insert(format!("{name}_max"), percentile(series, 100));
+    }
+    values.insert("turn_allocs".into(), (after.allocs - before.allocs) as f64);
+    values.insert(
+        "turn_alloc_mib".into(),
+        (after.bytes - before.bytes) as f64 / 1_048_576.0,
+    );
+    values.insert(
+        "turn_peak_heap_mib".into(),
+        (after.peak - before.live) as f64 / 1_048_576.0,
+    );
+    Ok(Point {
+        sessions,
+        turns,
+        history_kib,
+        values,
+    })
+}
+
+const PROMPT: &str = "Read the notes and tell me what changed.";
+
+async fn next(events: &mut tokio::sync::mpsc::Receiver<Event>) -> Result<Event, String> {
+    tokio::time::timeout(Duration::from_secs(120), events.recv())
+        .await
+        .map_err(|_| "no event for 120 s".to_string())?
+        .ok_or_else(|| "the event channel closed".into())
+}
+
+/// Lets the core's tasks run until they have nothing left to do, so the memory read afterwards
+/// is the resting one.
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+/// Memory of this process at one instant.
+struct Memory {
+    /// `RssAnon`: anonymous resident memory, what a session costs that no other shares.
+    rss_kib: f64,
+    /// Live bytes of the counting allocator.
+    heap_kib: f64,
+}
+
+impl Memory {
+    fn now() -> Self {
+        Self {
+            rss_kib: rss_anon_kib().unwrap_or(0) as f64,
+            heap_kib: alloc::snapshot().live as f64 / 1024.0,
+        }
+    }
+}
+
+/// `RssAnon` of this process, in KiB. Linux only.
+pub fn rss_anon_kib() -> Option<u64> {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("RssAnon:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// The `p`th percentile (nearest rank) of a series; 0 when it is empty.
+pub fn percentile(series: &[f64], p: usize) -> f64 {
+    let mut sorted = series.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    match sorted.len() {
+        0 => 0.0,
+        len => sorted[(len * p).div_ceil(100).clamp(1, len) - 1],
+    }
+}
+
+/// The median of a series; 0 when it is empty.
+pub fn median(series: &[f64]) -> f64 {
+    percentile(series, 50)
+}
+
+/// Runs every `(turns)` point `runs` times, each in a fresh child process of this binary, and
+/// keeps the median of every value. `progress` receives a line per child.
+///
+/// # Errors
+/// When a child fails or prints something that is not a [`Point`].
+pub fn run_points(
+    sessions: usize,
+    turns: &[usize],
+    runs: usize,
+    progress: &mut dyn FnMut(String),
+) -> Result<Vec<Point>, String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    turns
+        .iter()
+        .map(|&turns| {
+            let samples = (0..runs.max(1))
+                .map(|run| {
+                    progress(format!(
+                        "load: {sessions} sessions x {turns} turns, run {}",
+                        run + 1
+                    ));
+                    let output = std::process::Command::new(&exe)
+                        .args([
+                            "point",
+                            "--sessions",
+                            &sessions.to_string(),
+                            "--turns",
+                            &turns.to_string(),
+                        ])
+                        .stderr(std::process::Stdio::inherit())
+                        .output()
+                        .map_err(|error| format!("cannot start {}: {error}", exe.display()))?;
+                    if !output.status.success() {
+                        return Err(format!(
+                            "point {sessions}x{turns} failed: {}",
+                            output.status
+                        ));
+                    }
+                    serde_json::from_slice::<Point>(&output.stdout)
+                        .map_err(|error| format!("point {sessions}x{turns}: {error}"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let values = samples[0]
+                .values
+                .keys()
+                .map(|key| {
+                    let series: Vec<f64> = samples.iter().map(|point| point.values[key]).collect();
+                    (key.clone(), median(&series))
+                })
+                .collect();
+            Ok(Point {
+                values,
+                ..samples[0].clone()
+            })
+        })
+        .collect()
+}

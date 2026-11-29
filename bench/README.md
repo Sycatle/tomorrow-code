@@ -84,3 +84,25 @@ Le rapport donne les tokens (entrée, sortie, lecture et écriture de cache), le
 Les résultats de `claude -p` sont mis en cache dans `$XDG_CACHE_HOME/tmrw/bench/claude/<version>__<modèle>__<tours>/<tâche>.json` (`--cache-dir`) ; `--refresh` les rejoue. `tmrw` n'est jamais mis en cache. Seules les exécutions terminées sont gardées.
 
 Perf de `tmrw` (sans bloquer, `--no-perf` pour l'omettre) : `tmrw -p` est lancé avec un stdin ouvert ; le temps jusqu'à ce qu'il attende sa première saisie (premier lancement, puis médiane de `--perf-runs`) et sa mémoire anonyme (`RssAnon`, ce que coûte une session de plus) sont comparés à 50 ms et 10 Mo ; le pic résident (`VmHWM`) est affiché pour information, car il compte les pages du binaire partagées par toutes les sessions. Mesurer un build release (`cargo run --release -p tmrw -- bench`) : un build debug gonfle les deux. Linux uniquement. C'est une mesure du processus seul, pas encore de l'interface interactive ni de plusieurs sessions concurrentes.
+
+## Garde de performance (avant fusion)
+
+`bench/perf.sh` (crate `tmrw-perf`) : la version bloquante des cibles de perf (décision du 28/11). Elle compile en release, puis mesure et compare à `bench/baseline/perf.json`.
+
+```sh
+bench/perf.sh                     # check : code de sortie 1 si cible dépassée ou régression
+bench/perf.sh run                 # mesure et affiche, sans comparer
+bench/perf.sh baseline            # réécrit bench/baseline/perf.json (à committer avec le lot qui change les chiffres)
+bench/perf.sh check --runs 5      # les options de `tmrw-perf check` : --sessions, --turns, --tolerance, --time-tolerance, --attempts, --json
+cargo bench -p tmrw-perf          # les micro-bancs sous divan, pour regarder (ne bloque pas)
+```
+
+**Banc de charge.** Le core actuel (`tmrw_core::spawn`, runtime `current_thread`) est piloté en processus avec un provider scripté et le vrai registre d'outils. Un point = 50 sessions reprises (`Command::Resume`) avec T tours d'historique, puis un prompt par session. Un tour = 4 messages (prompt, texte + `tool_use`, `tool_result` de 300 o à 28 ko, réponse), 4,9 ko en moyenne. Points : 0, 1 000, 2 500, 5 000 et 10 000 tours, chacun dans un processus propre, médiane de 3 exécutions. Mesures : `RssAnon` ajouté par session (repos puis après le tour), tas vivant de l'allocateur compteur (exact), latence de première réponse (un prompt seul, puis les 50 d'un coup), allocations du tour, et pour `tmrw -p` le temps jusqu'à la première saisie et sa mémoire anonyme.
+
+**Micro-bancs.** `prepare` de l'adaptateur Anthropic (100 et 1 000 tours), ajout au journal (3 ko, fsync compris), décodage d'un flux SSE de 300 événements. divan plutôt que criterion : cinq petites crates de plus (divan, condtype, divan-macros, regex-lite, terminal_size), contre les dizaines de criterion, et c'est une dépendance de développement.
+
+**Cibles** (échec si dépassées) : première saisie ≤ 50 ms, ≤ 10 Mo de mémoire privée au repos (`tmrw -p` et session à 0 tour), ≤ 25 Mo par session à 10 000 tours. Une cible que l'architecture actuelle rate est listée dans `known_misses` de la base avec sa raison, et ne bloque plus ; elle bloque dès qu'elle est atteinte puis perdue, et une régression de sa valeur bloque toujours.
+
+**Régression.** Plus de 5 % au-dessus de la base bloque. Les chiffres de mémoire et d'allocations sont déterministes : 5 %, sans retenue. Le temps est bruité : médiane de 3 exécutions pour la charge, meilleur de 21 lots pour les micro-bancs, et quand seuls des temps échouent la mesure est refaite (3 mesures au plus, la plus rapide de chaque valeur compte). Un écart de moins de 0,5 ms (temps de charge), 25 ns (micro-bancs) ou 16 Kio (mémoire) ne compte pas. La base dépend de la machine : la refaire après un changement de matériel. Le load average est affiché ; mesurer machine au repos.
+
+**Pas mesurable avant #55 et suivants** : voir `not_measurable` dans la base (mémoire privée de sessions réellement isolées, canal d'événements par session, runtime multi-thread, journal dans la boucle, mémoire bornée par la projection).

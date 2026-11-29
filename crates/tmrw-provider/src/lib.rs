@@ -8,6 +8,9 @@
 mod accounts;
 mod anthropic;
 mod auth;
+#[cfg(feature = "bench")]
+#[doc(hidden)]
+pub mod bench;
 mod compat;
 mod gemini;
 mod openai;
