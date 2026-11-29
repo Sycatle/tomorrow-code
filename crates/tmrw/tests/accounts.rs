@@ -105,6 +105,7 @@ impl Home {
             .current_dir(cwd)
             .env("HOME", self.path("home"))
             .env("XDG_DATA_HOME", self.path("data"))
+            .env("XDG_STATE_HOME", self.path("data"))
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CODEX_HOME")

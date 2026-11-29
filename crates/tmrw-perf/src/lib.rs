@@ -6,6 +6,7 @@
 //! the release binaries first; `AGENTS.md` makes it a check before every merge.
 //!
 //! - [`workload`]: deterministic conversations, requests and SSE streams;
+//! - [`instr`]: the retired user-space instruction counter the CPU gate is built on;
 //! - [`load`]: N sessions resumed with T turns of history, then one live turn each;
 //! - [`hot`]: request preparation, journal append and SSE decoding;
 //! - [`report`]: the JSON report, the targets, the tolerance and the comparison;
@@ -13,6 +14,7 @@
 
 pub mod alloc;
 pub mod hot;
+pub mod instr;
 pub mod load;
 pub mod report;
 pub mod workload;

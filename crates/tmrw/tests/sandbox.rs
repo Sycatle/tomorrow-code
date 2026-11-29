@@ -460,6 +460,7 @@ async fn an_unavailable_sandbox_warns_or_fails_by_failifunavailable() {
             .current_dir(project.work())
             .env("PATH", empty.path())
             .env("XDG_DATA_HOME", project.dir.path().join("data"))
+            .env("XDG_STATE_HOME", project.dir.path().join("data"))
             .args(["-p", "x"])
             .stdin(std::process::Stdio::null())
             .output()

@@ -69,6 +69,7 @@ fn once(bin: &str) -> Result<(f64, Memory), String> {
     let mut child = Command::new(bin)
         .arg("-p")
         .env("XDG_DATA_HOME", data.path())
+        .env("XDG_STATE_HOME", data.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

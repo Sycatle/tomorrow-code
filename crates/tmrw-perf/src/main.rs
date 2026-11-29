@@ -1,15 +1,17 @@
 //! `tmrw-perf`: measures, and guards, the performance of `tmrw`. Run it through
 //! `bench/perf.sh`; see the crate documentation for what is measured.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
+use serde::Deserialize;
 use tmrw::bench::perf;
 use tmrw_perf::alloc::Counting;
+use tmrw_perf::instr::Instructions;
 use tmrw_perf::report::{
-    self, FirstInput, Meta, Report, Status, Tolerance, compare, keep_best, render_rows,
-    render_summary,
+    FirstInput, Meta, Report, SCHEMA, Status, compare, render_rows, render_summary,
 };
 use tmrw_perf::{hot, load};
 
@@ -34,15 +36,9 @@ enum Command {
         /// The committed reference
         #[arg(long, default_value = "bench/baseline/perf.json")]
         baseline: PathBuf,
-        /// Allowed growth of memory and allocator figures, in percent
+        /// Allowed growth of retired instructions, memory and allocator figures, in percent
         #[arg(long, default_value_t = 5.0)]
         tolerance: f64,
-        /// Allowed growth of wall-clock figures, in percent
-        #[arg(long, default_value_t = 5.0)]
-        time_tolerance: f64,
-        /// Measurements allowed when only wall-clock figures fail: the fastest value of each counts
-        #[arg(long, default_value_t = 3)]
-        attempts: usize,
     },
     /// Measures and writes the baseline, keeping the `known_misses` of the previous one
     Baseline {
@@ -113,9 +109,7 @@ fn run(command: Command) -> Result<ExitCode, String> {
         }
         Command::Baseline { measure, baseline } => {
             let mut report = collect(&measure)?;
-            report.known_misses = read(&baseline)
-                .map(|old| old.known_misses)
-                .unwrap_or_default();
+            report.known_misses = read_known_misses(&baseline);
             write_report(&baseline, &report)?;
             print!("{}", render_summary(&report));
             println!("\nbaseline written to {}", baseline.display());
@@ -125,34 +119,19 @@ fn run(command: Command) -> Result<ExitCode, String> {
             measure,
             baseline,
             tolerance,
-            time_tolerance,
-            attempts,
         } => {
             let reference = read(&baseline)?;
-            let tolerance = Tolerance {
-                deterministic_pct: tolerance,
-                time_pct: time_tolerance,
-            };
+            if reference.schema != SCHEMA {
+                return Err(format!(
+                    "{} has schema {}, this build writes {SCHEMA}: refresh it with `bench/perf.sh baseline`",
+                    baseline.display(),
+                    reference.schema
+                ));
+            }
             let report = collect(&measure)?;
             write_json(&measure, &report)?;
             print!("{}", render_summary(&report));
-            let mut metrics = report.metrics();
-            let mut rows = compare(&metrics, &reference, tolerance);
-            let mut measured = 1;
-            // Noise only adds time: when nothing but wall-clock figures fails, measure again and
-            // keep the fastest value of each. Memory and allocator figures are never retried.
-            while measured < attempts.max(1)
-                && rows.iter().any(report::Row::fails)
-                && rows
-                    .iter()
-                    .filter(|row| row.fails())
-                    .all(|row| row.metric.unit.is_time())
-            {
-                measured += 1;
-                eprintln!("wall-clock figures regress: measuring again ({measured}/{attempts})");
-                keep_best(&mut metrics, &collect(&measure)?.metrics());
-                rows = compare(&metrics, &reference, tolerance);
-            }
+            let rows = compare(&report.metrics(), &reference, tolerance);
             println!("\n{}", render_rows(&rows));
             for (id, reason) in &reference.known_misses {
                 let met = rows.iter().any(|row| {
@@ -167,20 +146,18 @@ fn run(command: Command) -> Result<ExitCode, String> {
             let failed = rows.iter().filter(|row| row.fails()).count();
             let fresh = rows
                 .iter()
-                .filter(|row| row.status == Status::Improved && !row.metric.unit.is_time())
+                .filter(|row| row.status == Status::Improved)
                 .count();
             if fresh > 0 {
                 println!(
-                    "note: {fresh} memory or allocator metrics improved over the baseline; refresh it with `bench/perf.sh baseline`"
+                    "note: {fresh} instruction, memory or allocator metrics improved over the baseline; refresh it with `bench/perf.sh baseline`"
                 );
             }
             if failed > 0 {
-                println!(
-                    "FAILED: {failed} metrics missed a target or regressed ({measured} measurement(s))"
-                );
+                println!("FAILED: {failed} metrics missed a target or regressed");
                 return Ok(ExitCode::FAILURE);
             }
-            println!("OK: no target missed, no regression ({measured} measurement(s))");
+            println!("OK: no target missed, no regression");
             Ok(ExitCode::SUCCESS)
         }
     }
@@ -190,6 +167,8 @@ fn collect(measure: &Measure) -> Result<Report, String> {
     if cfg!(debug_assertions) {
         return Err("build with --release: a debug build measures nothing useful".into());
     }
+    // Fail early and clearly, before minutes of measurement, when the counter is unavailable.
+    Instructions::open()?;
     let tmrw_bin = match &measure.tmrw_bin {
         Some(bin) => bin.clone(),
         None => std::env::current_exe()
@@ -207,9 +186,9 @@ fn collect(measure: &Measure) -> Result<Report, String> {
         },
     )?;
     eprintln!("micro-benches");
-    let micro = hot::run_all();
+    let micro = hot::run_all()?;
     Ok(Report {
-        schema: 1,
+        schema: SCHEMA,
         meta: Meta {
             commit: git(&["describe", "--always", "--dirty"]),
             load_average: load_average(),
@@ -242,7 +221,26 @@ fn not_measurable() -> Vec<String> {
 fn read(path: &Path) -> Result<Report, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-    serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
+    serde_json::from_str(&text).map_err(|error| {
+        format!(
+            "{}: {error} (a baseline of an older schema: refresh it with `bench/perf.sh baseline`)",
+            path.display()
+        )
+    })
+}
+
+/// The waivers of an existing baseline, whatever its schema: a format change must not lose them.
+fn read_known_misses(path: &Path) -> BTreeMap<String, String> {
+    #[derive(Deserialize)]
+    struct Waivers {
+        #[serde(default)]
+        known_misses: BTreeMap<String, String>,
+    }
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Waivers>(&text).ok())
+        .map(|waivers| waivers.known_misses)
+        .unwrap_or_default()
 }
 
 fn write_json(measure: &Measure, report: &Report) -> Result<(), String> {

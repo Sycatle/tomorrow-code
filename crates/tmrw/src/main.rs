@@ -1,6 +1,7 @@
+use std::fs::OpenOptions;
 use std::io::{self, IsTerminal, Read, Write};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use clap::Parser;
 use tmrw::accounts;
@@ -10,6 +11,15 @@ use tmrw_provider::{
     AccountRegistry, AnthropicConfig, AnthropicProvider, COMPAT, CompatConfig, CompatProvider,
     GEMINI, GeminiConfig, GeminiProvider, OPENAI, OpenAiConfig, OpenAiProvider, Provider,
 };
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// Past this size at startup, `tmrw.log` becomes `tmrw.log.1`: two files at most.
+const LOG_LIMIT: u64 = 8 << 20;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -26,6 +36,7 @@ async fn main() -> ExitCode {
             return ExitCode::from(code);
         }
     };
+    init_logging();
     match cli.command {
         // The ChatGPT and Google sign-in flows are not implemented: such a login is imported from
         // Codex CLI or Gemini CLI, and an API key is stored in an account of its own.
@@ -164,6 +175,34 @@ async fn main() -> ExitCode {
 
 /// The provider of the named endpoints: the presets, overridden by those of `tmrw.jsonc`. `local`
 /// tells whether the endpoint of `model` is a local server.
+/// Sends `tracing` to `tmrw.log` in the state directory, never to the terminal, whose streams
+/// belong to the output. `TMRW_LOG` takes a target filter (`warn`, `tmrw_provider=debug`), `info`
+/// otherwise. A log that cannot be opened is skipped: it must never stop a run.
+fn init_logging() {
+    let filter = std::env::var("TMRW_LOG")
+        .ok()
+        .and_then(|spec| spec.parse::<Targets>().ok())
+        .unwrap_or_else(|| Targets::new().with_default(LevelFilter::INFO));
+    let dir = tmrw_config::state_dir();
+    let path = dir.join("tmrw.log");
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_LIMIT) {
+        let _ = std::fs::rename(&path, dir.join("tmrw.log.1"));
+    }
+    let Ok(file) = std::fs::create_dir_all(&dir)
+        .and_then(|()| OpenOptions::new().create(true).append(true).open(&path))
+    else {
+        return;
+    };
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(Mutex::new(file)),
+        )
+        .with(filter)
+        .init();
+}
+
 fn compat(cwd: &std::path::Path, model: &str) -> Result<(CompatProvider, bool), String> {
     let endpoints =
         tmrw_provider::endpoints(&tmrw_config::endpoints(cwd, &tmrw_config::config_dir())?)?;

@@ -12,6 +12,11 @@
 //! - `active_rss_kib_per_session`, `active_heap_kib_per_session`: after the live turn;
 //! - `solo_first_response_ms`, `solo_turn_ms`: one prompt alone among the idle sessions, to its
 //!   first event and to `TurnEnd`: what a user waits for;
+//! - `solo_turn_instr`, `turn_instr`: retired user-space instructions of the solo turn and of the
+//!   50-session turn phase (prompts sent to the last `TurnEnd`, event draining of the bench
+//!   included). The counter is opened before the core spawns, with `inherit`, so threads the
+//!   runtime starts later (blocking pool) are counted too; kernel time is not. These, not the
+//!   milliseconds, are what the guard compares: see [`crate::instr`];
 //! - `first_response_ms_{p50,p95,max}`: all sessions prompted at once, prompt sent to first event
 //!   of the session (on one thread the sessions queue, so these are batch latencies);
 //! - `turn_ms_{p50,p95,max}`: prompt sent to `TurnEnd`;
@@ -31,6 +36,7 @@ use tmrw_provider::{
 };
 use tmrw_tools::ToolRegistry;
 
+use crate::instr::Instructions;
 use crate::{alloc, workload};
 
 /// One `(sessions, turns)` measurement.
@@ -114,8 +120,11 @@ impl Provider for Scripted {
 /// installed.
 ///
 /// # Errors
-/// When the core reports an error or goes silent for 120 s.
+/// When the instruction counter is unavailable, or the core reports an error or goes silent for
+/// 120 s.
 pub async fn run_point(sessions: usize, turns: usize) -> Result<Point, String> {
+    // Before `spawn`: `inherit` only covers threads created after the counter.
+    let mut instructions = Instructions::open()?;
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let file = dir.path().join("notes.txt");
     std::fs::write(&file, workload::text(&mut workload::Rng::new(3), 5_000))
@@ -155,6 +164,7 @@ pub async fn run_point(sessions: usize, turns: usize) -> Result<Point, String> {
 
     // One prompt alone, the other sessions resident and idle: what a user waits for. On the
     // single-threaded runtime the burst below cannot say it, since the sessions queue.
+    instructions.start();
     let solo = Instant::now();
     let command = Command::Prompt {
         session_id: ids[0].clone(),
@@ -178,9 +188,11 @@ pub async fn run_point(sessions: usize, turns: usize) -> Result<Point, String> {
         }
     }
     let solo_turn = solo.elapsed().as_secs_f64() * 1000.0;
+    let solo_turn_instr = instructions.stop();
 
     alloc::reset_peak();
     let before = alloc::snapshot();
+    instructions.start();
     let started = Instant::now();
     for id in &ids {
         let command = Command::Prompt {
@@ -213,6 +225,7 @@ pub async fn run_point(sessions: usize, turns: usize) -> Result<Point, String> {
             done[index] = Some(at);
         }
     }
+    let turn_instr = instructions.stop();
     let after = alloc::snapshot();
     settle().await;
     let active = Memory::now();
@@ -241,6 +254,8 @@ pub async fn run_point(sessions: usize, turns: usize) -> Result<Point, String> {
     );
     values.insert("solo_first_response_ms".into(), solo_first.unwrap_or(0.0));
     values.insert("solo_turn_ms".into(), solo_turn);
+    values.insert("solo_turn_instr".into(), solo_turn_instr as f64);
+    values.insert("turn_instr".into(), turn_instr as f64);
     for (name, series) in [("first_response_ms", &first), ("turn_ms", &done)] {
         values.insert(format!("{name}_p50"), percentile(series, 50));
         values.insert(format!("{name}_p95"), percentile(series, 95));

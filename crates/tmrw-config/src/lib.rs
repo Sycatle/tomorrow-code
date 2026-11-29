@@ -25,6 +25,19 @@ pub fn data_dir() -> PathBuf {
         .join("tmrw")
 }
 
+/// `$XDG_STATE_HOME/tmrw`, or `~/.local/state/tmrw`: the log file.
+pub fn state_dir() -> PathBuf {
+    std::env::var_os("XDG_STATE_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join(".local")
+                .join("state")
+        })
+        .join("tmrw")
+}
+
 pub fn journal_path() -> PathBuf {
     data_dir().join("journal.db")
 }

@@ -5,6 +5,7 @@ fn tmrw(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_tmrw"))
         .args(args)
         .env("XDG_DATA_HOME", data.path())
+        .env("XDG_STATE_HOME", data.path())
         .stdin(Stdio::null())
         .output()
         .unwrap()

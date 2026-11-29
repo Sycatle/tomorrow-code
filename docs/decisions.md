@@ -540,6 +540,11 @@ remise à niveau passent avant l'écosystème `.claude` (#34 à #37).
 - **Garde de performance :** micro-bancs sur les chemins chauds, plus un banc de charge (50 sessions,
   10 000 tours, faux provider) qui mesure la mémoire, la latence et les allocations. Ils tournent
   en local avant chaque fusion ; une régression de plus de 5 % ou une cible dépassée bloque.
+- **Garde de performance, métriques stables (2026-11-29) :** le seuil de 5 % s'applique aux
+  instructions utilisateur retirées (`perf_event_open`, noyau exclu), à la mémoire et aux allocations ;
+  le temps mural est mesuré, affiché et gardé dans la base, mais ne bloque que contre sa cible absolue
+  (première saisie ≤ 50 ms), jamais sur sa croissance relative. Raison : le changement de fréquence du
+  CPU sur la machine de dev fait varier de plus de 3 fois des mesures de quelques ms entre deux runs.
 - **Lints :** dans `[workspace.lints]`, clippy pedantic et un choix de lints nursery en
   avertissement, `missing_docs` et `unwrap_used` (hors tests) interdits, `unsafe_code` interdit.
   Toute exception porte un `#[expect(..., reason = "...")]`. La dette se résorbe crate par crate,

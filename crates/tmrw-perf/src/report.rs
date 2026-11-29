@@ -1,10 +1,19 @@
 //! The perf report, its flattening into comparable metrics, and the comparison with the
 //! committed baseline (`bench/baseline/perf.json`).
 //!
-//! Every metric is "lower is better". A run fails when a metric misses its target, unless the
-//! baseline lists it in `known_misses` with a reason, or when it is more than the tolerance
-//! above the baseline (5 % by default) and also above the absolute floor of its unit, which keeps
-//! sub-millisecond jitter from blocking a merge.
+//! Every metric is "lower is better". Two classes:
+//!
+//! - gated: retired instructions, memory and allocator counters. They do not depend on the CPU
+//!   frequency, so a run fails when one is more than the tolerance (5 % by default) above the
+//!   baseline and also above the absolute floor of its unit, which keeps residual jitter from
+//!   blocking a merge;
+//! - wall-clock (`Ms`, `Ns`): measured, printed and kept in the baseline, but never gated on
+//!   growth. Frequency scaling moves a few milliseconds by several times between two runs on a
+//!   laptop, so they only fail on their absolute target, and a rise shows as
+//!   [`Status::Slower`], for information.
+//!
+//! A metric that misses its target fails, unless the baseline lists it in `known_misses` with a
+//! reason; a waived metric still fails when it regresses.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -23,6 +32,9 @@ pub const TARGET_IDLE_KIB: f64 = 10.0 * 1024.0;
 pub const TARGET_ACTIVE_KIB: f64 = 25.0 * 1024.0;
 /// The history length the active-memory target applies to.
 pub const TARGET_TURNS: usize = 10_000;
+
+/// Format version of the report; the committed baseline must match it.
+pub const SCHEMA: u32 = 2;
 
 /// A full measurement.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,10 +100,12 @@ impl From<&Perf> for FirstInput {
 /// How a metric is compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unit {
-    /// Wall-clock milliseconds: noisy, own tolerance.
+    /// Wall-clock milliseconds: frequency-dependent, compared with its target only.
     Ms,
-    /// Wall-clock nanoseconds: noisy, own tolerance.
+    /// Wall-clock nanoseconds: frequency-dependent, compared with its target only.
     Ns,
+    /// Retired user-space instructions: the stable CPU cost.
+    Instr,
     /// KiB of memory.
     Kib,
     /// Counts and sizes from the allocator: deterministic.
@@ -99,7 +113,7 @@ pub enum Unit {
 }
 
 impl Unit {
-    /// Whether the figure is wall-clock time, which noise inflates.
+    /// Whether the figure is wall-clock time, which CPU frequency scaling moves.
     pub fn is_time(self) -> bool {
         matches!(self, Self::Ms | Self::Ns)
     }
@@ -107,10 +121,12 @@ impl Unit {
     /// Smallest absolute increase worth failing on.
     fn floor(self) -> f64 {
         match self {
-            Self::Ms => 0.5,
+            // Only decides whether a rise is worth showing as `slower`.
+            Self::Ms => 1.0,
             Self::Ns => 25.0,
             Self::Kib => 16.0,
-            Self::Count => 0.0,
+            // Deterministic: no floor (spread of 6 runs, see `bench/README.md`).
+            Self::Instr | Self::Count => 0.0,
         }
     }
 }
@@ -168,9 +184,11 @@ impl Report {
                 ("active_heap_kib_per_session", Unit::Kib, None),
                 ("solo_first_response_ms", Unit::Ms, None),
                 ("solo_turn_ms", Unit::Ms, None),
+                ("solo_turn_instr", Unit::Instr, None),
                 ("first_response_ms_p50", Unit::Ms, None),
                 ("first_response_ms_p95", Unit::Ms, None),
                 ("turn_ms_p95", Unit::Ms, None),
+                ("turn_instr", Unit::Instr, None),
                 ("turn_allocs", Unit::Count, None),
                 ("turn_alloc_mib", Unit::Count, None),
                 ("turn_peak_heap_mib", Unit::Count, None),
@@ -182,6 +200,12 @@ impl Report {
         }
         for micro in &self.micro {
             push(format!("micro.{}.ns", micro.name), micro.ns, Unit::Ns, None);
+            push(
+                format!("micro.{}.instr", micro.name),
+                micro.instr as f64,
+                Unit::Instr,
+                None,
+            );
             push(
                 format!("micro.{}.allocs", micro.name),
                 micro.allocs as f64,
@@ -199,25 +223,6 @@ impl Report {
     }
 }
 
-/// Merges a second measurement into the first: noise only adds time, so a time metric keeps its
-/// smaller value; deterministic and memory metrics keep the first.
-pub fn keep_best(metrics: &mut [Metric], other: &[Metric]) {
-    for metric in metrics.iter_mut().filter(|metric| metric.unit.is_time()) {
-        if let Some(again) = other.iter().find(|again| again.id == metric.id) {
-            metric.value = metric.value.min(again.value);
-        }
-    }
-}
-
-/// Allowed growth over the baseline, in percent.
-#[derive(Debug, Clone, Copy)]
-pub struct Tolerance {
-    /// Memory, allocator counters.
-    pub deterministic_pct: f64,
-    /// Wall-clock time.
-    pub time_pct: f64,
-}
-
 /// What one metric looks like against its baseline and target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -227,11 +232,13 @@ pub enum Status {
     Waived,
     /// Target missed.
     Missed,
-    /// More than the tolerance above the baseline.
+    /// A gated metric more than the tolerance above the baseline.
     Regressed,
+    /// A wall-clock metric more than the tolerance above the baseline: information only.
+    Slower,
     /// Not in the baseline: nothing to compare to.
     New,
-    /// More than the tolerance below the baseline: refresh it.
+    /// A gated metric more than the tolerance below the baseline: refresh it.
     Improved,
 }
 
@@ -253,8 +260,9 @@ impl Row {
     }
 }
 
-/// Compares the metrics of a run with a baseline report.
-pub fn compare(current: &[Metric], baseline: &Report, tolerance: Tolerance) -> Vec<Row> {
+/// Compares the metrics of a run with a baseline report; `tolerance` is the allowed growth of
+/// the gated metrics, in percent.
+pub fn compare(current: &[Metric], baseline: &Report, tolerance: f64) -> Vec<Row> {
     let before = baseline.metrics();
     current
         .iter()
@@ -263,43 +271,35 @@ pub fn compare(current: &[Metric], baseline: &Report, tolerance: Tolerance) -> V
                 .iter()
                 .find(|base| base.id == metric.id)
                 .map(|base| base.value);
-            let allowed = if metric.unit.is_time() {
-                tolerance.time_pct
-            } else {
-                tolerance.deterministic_pct
-            };
+            let floor = metric.unit.floor();
+            let grew = base.is_some_and(|base| {
+                metric.value > base * (1.0 + tolerance / 100.0) && metric.value - base > floor
+            });
+            let shrank = base.is_some_and(|base| {
+                metric.value < base * (1.0 - tolerance / 100.0) && base - metric.value > floor
+            });
+            let gated = !metric.unit.is_time();
             let missed = metric.target.is_some_and(|target| metric.value > target);
-            let status = if missed && baseline.known_misses.contains_key(&metric.id) {
-                Status::Waived
-            } else if missed {
-                Status::Missed
-            } else {
-                match base {
-                    None => Status::New,
-                    Some(base)
-                        if metric.value > base * (1.0 + allowed / 100.0)
-                            && metric.value - base > metric.unit.floor() =>
-                    {
-                        Status::Regressed
-                    }
-                    Some(base)
-                        if metric.value < base * (1.0 - allowed / 100.0)
-                            && base - metric.value > metric.unit.floor() =>
-                    {
-                        Status::Improved
-                    }
-                    Some(_) => Status::Ok,
+            let waived = baseline.known_misses.contains_key(&metric.id);
+            let status = if missed {
+                match (waived, grew && gated) {
+                    (false, _) => Status::Missed,
+                    // A waiver does not hide growth.
+                    (true, true) => Status::Regressed,
+                    (true, false) => Status::Waived,
                 }
-            };
-            // A waived metric must still not regress against its own baseline.
-            let status = match (status, base) {
-                (Status::Waived, Some(base))
-                    if metric.value > base * (1.0 + allowed / 100.0)
-                        && metric.value - base > metric.unit.floor() =>
-                {
+            } else if base.is_none() {
+                Status::New
+            } else if grew {
+                if gated {
                     Status::Regressed
+                } else {
+                    Status::Slower
                 }
-                (status, _) => status,
+            } else if shrank && gated {
+                Status::Improved
+            } else {
+                Status::Ok
             };
             Row {
                 metric: metric.clone(),
@@ -317,7 +317,7 @@ pub fn render_rows(rows: &[Row]) -> String {
     sorted.sort_by_key(|row| match row.status {
         Status::Missed | Status::Regressed => 0,
         Status::Waived => 1,
-        Status::Improved | Status::New => 2,
+        Status::Improved | Status::New | Status::Slower => 2,
         Status::Ok => 3,
     });
     let _ = writeln!(
@@ -345,6 +345,7 @@ pub fn render_rows(rows: &[Row]) -> String {
                 Status::Waived => "WAIVED (known miss)",
                 Status::Missed => "MISSED",
                 Status::Regressed => "REGRESSED",
+                Status::Slower => "slower (wall-clock, info)",
                 Status::New => "new",
                 Status::Improved => "improved",
             }
@@ -395,14 +396,16 @@ pub fn render_summary(report: &Report) -> String {
     );
     let _ = writeln!(
         out,
-        "{:>7} {:>11} {:>11} {:>11} {:>10} {:>11} {:>11}",
+        "{:>7} {:>11} {:>11} {:>11} {:>10} {:>11} {:>11} {:>11} {:>11}",
         "turns",
         "history KiB",
         "idle KiB",
         "active KiB",
         "KiB/turn",
         "solo 1st ms",
-        "burst 1st p95"
+        "burst 1st p95",
+        "solo Minstr",
+        "burst Minstr"
     );
     let value = |point: &Point, name: &str| point.values.get(name).copied().unwrap_or(0.0);
     let widest = report
@@ -414,7 +417,7 @@ pub fn render_summary(report: &Report) -> String {
         let active = value(point, "active_rss_kib_per_session");
         let _ = writeln!(
             out,
-            "{:>7} {:>11.0} {:>11.0} {:>11.0} {:>10.2} {:>11.1} {:>11.1}  {}",
+            "{:>7} {:>11.0} {:>11.0} {:>11.0} {:>10.2} {:>11.1} {:>11.1} {:>11.1} {:>11.1}  {}",
             point.turns,
             point.history_kib,
             value(point, "idle_rss_kib_per_session"),
@@ -426,6 +429,8 @@ pub fn render_summary(report: &Report) -> String {
             },
             value(point, "solo_first_response_ms"),
             value(point, "first_response_ms_p95"),
+            value(point, "solo_turn_instr") / 1e6,
+            value(point, "turn_instr") / 1e6,
             "#".repeat((active / widest * 40.0).round() as usize)
         );
     }
@@ -433,8 +438,8 @@ pub fn render_summary(report: &Report) -> String {
     for micro in &report.micro {
         let _ = writeln!(
             out,
-            "{:<28} {:>12.0} ns {:>8} allocs {:>10} bytes",
-            micro.name, micro.ns, micro.allocs, micro.bytes
+            "{:<28} {:>12.0} ns {:>12} instr {:>8} allocs {:>10} bytes",
+            micro.name, micro.ns, micro.instr, micro.allocs, micro.bytes
         );
     }
     out
@@ -446,7 +451,7 @@ mod tests {
 
     fn report(value: f64) -> Report {
         Report {
-            schema: 1,
+            schema: SCHEMA,
             meta: Meta {
                 commit: "test".into(),
                 load_average: [0.0; 3],
@@ -464,6 +469,7 @@ mod tests {
             micro: vec![Micro {
                 name: "case".into(),
                 ns: value,
+                instr: value as u64,
                 allocs: value as u64,
                 bytes: 0,
             }],
@@ -472,10 +478,7 @@ mod tests {
         }
     }
 
-    const TOLERANCE: Tolerance = Tolerance {
-        deterministic_pct: 5.0,
-        time_pct: 5.0,
-    };
+    const TOLERANCE: f64 = 5.0;
 
     fn status(rows: &[Row], id: &str) -> Status {
         rows.iter()
@@ -485,15 +488,47 @@ mod tests {
     }
 
     #[test]
-    fn five_percent_and_the_floor_decide_a_regression() {
+    fn instructions_memory_and_allocations_are_gated_at_five_percent() {
         let baseline = report(1000.0);
         let rows = compare(&report(1049.0).metrics(), &baseline, TOLERANCE);
-        assert_eq!(status(&rows, "micro.case.allocs"), Status::Ok);
+        for id in [
+            "micro.case.instr",
+            "micro.case.allocs",
+            "first_input.private_kib",
+        ] {
+            assert_eq!(status(&rows, id), Status::Ok, "{id}");
+        }
         let rows = compare(&report(1060.0).metrics(), &baseline, TOLERANCE);
-        assert_eq!(status(&rows, "micro.case.allocs"), Status::Regressed);
-        assert_eq!(status(&rows, "micro.case.ns"), Status::Regressed);
-        // 10 ns more is 100 % of 10 ns but under the 25 ns floor: jitter, not a regression.
+        for id in [
+            "micro.case.instr",
+            "micro.case.allocs",
+            "first_input.private_kib",
+        ] {
+            assert_eq!(status(&rows, id), Status::Regressed, "{id}");
+        }
+        let rows = compare(&report(900.0).metrics(), &baseline, TOLERANCE);
+        assert_eq!(status(&rows, "micro.case.instr"), Status::Improved);
+        // 10 KiB more is 100 % of 10 KiB but under the 16 KiB floor: jitter, not a regression.
         let rows = compare(&report(20.0).metrics(), &report(10.0), TOLERANCE);
+        assert_eq!(status(&rows, "first_input.private_kib"), Status::Ok);
+    }
+
+    #[test]
+    fn wall_clock_never_fails_on_growth() {
+        let baseline = report(10.0);
+        let rows = compare(&report(40.0).metrics(), &baseline, TOLERANCE);
+        assert_eq!(status(&rows, "micro.case.ns"), Status::Slower);
+        assert_eq!(status(&rows, "first_input.median_start_ms"), Status::Slower);
+        // The instructions, memory and allocations of the same report are untouched by that rule.
+        assert_eq!(status(&rows, "micro.case.allocs"), Status::Regressed);
+        assert!(
+            !rows
+                .iter()
+                .filter(|row| row.metric.unit.is_time())
+                .any(Row::fails)
+        );
+        // Under the floor of its unit, a rise is not even shown.
+        let rows = compare(&report(20.0).metrics(), &baseline, TOLERANCE);
         assert_eq!(status(&rows, "micro.case.ns"), Status::Ok);
     }
 
@@ -504,26 +539,24 @@ mod tests {
         assert_eq!(status(&rows, "first_input.median_start_ms"), Status::Missed);
         assert!(rows.iter().any(Row::fails));
 
-        baseline
-            .known_misses
-            .insert("first_input.median_start_ms".into(), "known".into());
+        for id in ["first_input.median_start_ms", "first_input.private_kib"] {
+            baseline.known_misses.insert(id.into(), "known".into());
+        }
         let rows = compare(&report(60.0).metrics(), &baseline, TOLERANCE);
         assert_eq!(status(&rows, "first_input.median_start_ms"), Status::Waived);
-        // A waiver does not hide growth.
-        let rows = compare(&report(70.0).metrics(), &baseline, TOLERANCE);
-        assert_eq!(
-            status(&rows, "first_input.median_start_ms"),
-            Status::Regressed
-        );
-    }
-
-    #[test]
-    fn a_retry_keeps_the_fastest_time_and_the_first_deterministic_value() {
-        let mut first = report(100.0).metrics();
-        keep_best(&mut first, &report(80.0).metrics());
-        let value = |id: &str| first.iter().find(|metric| metric.id == id).map(|m| m.value);
-        assert_eq!(value("micro.case.ns"), Some(80.0));
-        assert_eq!(value("micro.case.allocs"), Some(100.0));
+        // A waiver does not hide growth of a gated metric.
+        let mut worse = report(60.0);
+        worse.first_input.as_mut().expect("first input").private_kib = Some(20_000);
+        baseline
+            .first_input
+            .as_mut()
+            .expect("first input")
+            .private_kib = Some(11_000);
+        let rows = compare(&worse.metrics(), &baseline, TOLERANCE);
+        assert_eq!(status(&rows, "first_input.private_kib"), Status::Regressed);
+        // A waived wall-clock miss stays waived: only its target counts.
+        let rows = compare(&report(90.0).metrics(), &baseline, TOLERANCE);
+        assert_eq!(status(&rows, "first_input.median_start_ms"), Status::Waived);
     }
 
     #[test]

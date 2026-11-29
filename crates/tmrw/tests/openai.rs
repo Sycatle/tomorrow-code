@@ -76,6 +76,7 @@ fn tmrw(
         .args(args)
         .current_dir(dir.path().join("work"))
         .env("XDG_DATA_HOME", dir.path().join("data"))
+        .env("XDG_STATE_HOME", dir.path().join("data"))
         .env("XDG_CONFIG_HOME", dir.path().join("config"))
         .env("HOME", dir.path().join("home"))
         .env("OPENAI_BASE_URL", &server.url)

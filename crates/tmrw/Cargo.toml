@@ -15,6 +15,7 @@ workspace = true
 clap.workspace = true
 futures.workspace = true
 getrandom.workspace = true
+mimalloc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -28,6 +29,7 @@ tmrw-sandbox.workspace = true
 tmrw-store.workspace = true
 tmrw-tools.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util", "net"] }

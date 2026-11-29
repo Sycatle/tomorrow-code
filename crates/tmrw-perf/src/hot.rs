@@ -4,7 +4,8 @@
 //! The workloads live here once; `cargo bench -p tmrw-perf` (divan) and the guard
 //! (`bench/perf.sh`) both run them. The guard times them itself rather than reading divan's
 //! output, which has no machine-readable form: noise is additive, so a case is timed in many
-//! batches and the fastest batch stands for it.
+//! batches and the fastest batch stands for it. The same batches count retired user-space
+//! instructions, the figure the guard gates CPU cost on (see [`crate::instr`]).
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -14,6 +15,7 @@ use tmrw_provider::{ContentBlock, Message, Request, Role, bench};
 use tmrw_store::Journal;
 
 use crate::alloc;
+use crate::instr::Instructions;
 use crate::workload;
 
 /// One timed case.
@@ -21,8 +23,10 @@ use crate::workload;
 pub struct Micro {
     /// `group/case`, stable: the baseline is keyed on it.
     pub name: String,
-    /// Nanoseconds per call in the fastest batch.
+    /// Nanoseconds per call in the fastest batch. Wall-clock: informative, frequency-dependent.
     pub ns: f64,
+    /// Retired user-space instructions per call in the batch that retired the fewest.
+    pub instr: u64,
     /// Allocation calls of one call. Deterministic.
     pub allocs: u64,
     /// Bytes requested by one call. Deterministic.
@@ -89,28 +93,38 @@ impl Default for JournalCase {
 }
 
 /// Times every case.
-pub fn run_all() -> Vec<Micro> {
+///
+/// # Errors
+/// When the instruction counter is unavailable.
+pub fn run_all() -> Result<Vec<Micro>, String> {
+    let mut instructions = Instructions::open()?;
     let mut out = Vec::new();
     for (turns, request) in requests() {
-        out.push(time(&format!("prepare/{turns}_turns"), || {
-            black_box(bench::prepare_body(black_box(&request), true));
-        }));
+        out.push(time(
+            &format!("prepare/{turns}_turns"),
+            &mut instructions,
+            || {
+                black_box(bench::prepare_body(black_box(&request), true));
+            },
+        ));
     }
     let journal = JournalCase::new();
-    out.push(time("journal/append_3kb", || journal.append()));
+    out.push(time("journal/append_3kb", &mut instructions, || {
+        journal.append();
+    }));
     let sse = workload::sse_stream();
-    out.push(time("sse/decode_stream", || {
+    out.push(time("sse/decode_stream", &mut instructions, || {
         black_box(bench::decode_stream(black_box(&sse), 1_400));
     }));
-    out
+    Ok(out)
 }
 
 const BATCHES: usize = 21;
 const BATCH_TARGET: Duration = Duration::from_millis(40);
 
 /// Times `call`: one call under the allocation counters, then `BATCHES` batches sized to last
-/// about 40 ms, keeping the fastest.
-pub fn time(name: &str, mut call: impl FnMut()) -> Micro {
+/// about 40 ms, keeping the fastest time and, separately, the fewest instructions per call.
+pub fn time(name: &str, instructions: &mut Instructions, mut call: impl FnMut()) -> Micro {
     call();
     let before = alloc::snapshot();
     call();
@@ -120,18 +134,28 @@ pub fn time(name: &str, mut call: impl FnMut()) -> Micro {
     call();
     let once = started.elapsed().max(Duration::from_nanos(1));
     let iterations = (BATCH_TARGET.as_nanos() / once.as_nanos()).clamp(1, 1_000_000) as u32;
-    let ns = (0..BATCHES)
+    let (ns, instr) = (0..BATCHES)
         .map(|_| {
+            // The counter starts before the clock and stops after it: its ioctls are not timed.
+            instructions.start();
             let started = Instant::now();
             for _ in 0..iterations {
                 call();
             }
-            started.elapsed().as_nanos() as f64 / f64::from(iterations)
+            let elapsed = started.elapsed();
+            let retired = instructions.stop();
+            (
+                elapsed.as_nanos() as f64 / f64::from(iterations),
+                retired / u64::from(iterations),
+            )
         })
-        .fold(f64::INFINITY, f64::min);
+        .fold((f64::INFINITY, u64::MAX), |best, batch| {
+            (best.0.min(batch.0), best.1.min(batch.1))
+        });
     Micro {
         name: name.into(),
         ns,
+        instr,
         allocs: after.allocs - before.allocs,
         bytes: after.bytes - before.bytes,
     }

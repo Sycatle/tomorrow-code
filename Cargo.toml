@@ -23,6 +23,10 @@ grep-searcher = "0.1.18"
 htmd = "0.6.1"
 ignore = "0.4.35"
 libc = "0.2.191"
+# Without `no_thp`, transparent huge pages commit 6 MB at startup (7 MB private at the first input
+# instead of 1.4 MB).
+mimalloc = { version = "0.1.52", default-features = false, features = ["no_thp"] }
+perf-event2 = "0.7.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 rmcp = { version = "3.12.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
@@ -46,8 +50,23 @@ tmrw-store = { path = "crates/tmrw-store" }
 tmrw-tools = { path = "crates/tmrw-tools" }
 tokio = "1.54.1"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+# `Targets` filters without the regex engine that `env-filter` pulls in.
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
 tree-sitter = "0.27.2"
 tree-sitter-bash = "0.25.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+# A session that panics must not take the others down: its task unwinds and the process lives on.
+panic = "unwind"
+
+# The shipped binary: fat LTO saves about 1 MB over `release` (19.2 MB against 20.1 MB) for a
+# build several times longer, too slow for the bench loop, which stays on `release`.
+[profile.dist]
+inherits = "release"
+lto = "fat"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

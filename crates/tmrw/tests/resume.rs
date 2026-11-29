@@ -203,6 +203,7 @@ impl Env {
             .args(args)
             .current_dir(self.work())
             .env("XDG_DATA_HOME", self.dir.path().join("data"))
+            .env("XDG_STATE_HOME", self.dir.path().join("data"))
             .env("HOME", self.dir.path().join("home"))
             .env("ANTHROPIC_BASE_URL", &self.server.url)
             .env_remove("CLAUDE_CONFIG_DIR")

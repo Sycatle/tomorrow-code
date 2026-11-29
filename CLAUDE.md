@@ -16,7 +16,9 @@ bench/perf.sh                                               # garde de perf, ava
 
 Banc de charge (50 sessions, jusqu'à 10 000 tours), micro-bancs des chemins chauds, comparaison à
 `bench/baseline/perf.json`. Code de sortie 1 si une cible est dépassée (première saisie ≤ 50 ms,
-≤ 10 Mo par session au repos, ≤ 25 Mo à 10 000 tours) ou si une mesure régresse de plus de 5 %.
+≤ 10 Mo par session au repos, ≤ 25 Mo à 10 000 tours) ou si les instructions retirées, la mémoire
+ou les allocations régressent de plus de 5 % (le temps mural ne bloque que sur sa cible). Il faut
+`kernel.perf_event_paranoid ≤ 2`.
 Machine au repos, un seul cargo à la fois. Un lot qui change les chiffres refait la base
 (`bench/perf.sh baseline`) et la committe. Détail : `bench/README.md`, section « Garde de performance ».
 
