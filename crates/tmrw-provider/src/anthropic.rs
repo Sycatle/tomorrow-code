@@ -2,7 +2,7 @@
 
 use crate::accounts::{Account, AccountPlan, Method};
 use crate::auth::{self, AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential, TokenFile};
-use crate::cache::{CacheMiss, CacheTracker, MissCause, Segments, Turn};
+use crate::cache::{CacheMiss, CacheTracker, MissCause, PREFIX_TTL, Segments, TURN_TTL, Turn};
 use crate::claude::ClaudeModel;
 use crate::quota::{self, Exhausted, Quota};
 use crate::secret::Secret;
@@ -34,10 +34,6 @@ const OAUTH_BETAS: &str = "claude-code-20250219,oauth-2025-04-20,interleaved-thi
 /// Adds `thinking.block_binding` to the request and `input_transformations` to the response.
 const BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 const BILLING_SALT: &str = "59cf53e54c78";
-/// Lifetime of the 1 h breakpoints (tools, system) and of the 5 min one (conversation tail),
-/// ADR 0007.
-const PREFIX_TTL: Duration = Duration::from_secs(3600);
-const TURN_TTL: Duration = Duration::from_secs(300);
 /// Refresh only when the token expires within this long before the access token expires.
 const REFRESH_MARGIN_MS: u64 = 60_000;
 /// Substrings of a 401/403 message that mean "this client may not use the subscription", as
@@ -532,6 +528,7 @@ pub(crate) fn prepare(request: &Request, oauth: bool) -> Prepared {
     let turn = Turn {
         key: turn_key(&request.model, first_user.map(|(_, message)| message)),
         segments: segments(&body, &rebuilt, head_at),
+        ttl: longest_ttl(&body, &rebuilt, head_at),
     };
     Prepared {
         body: assemble(body, messages, head_at, &tail, rebuilt),
@@ -722,22 +719,54 @@ fn turn_key(model: &str, first_user: Option<&SharedMessage>) -> [u8; 32] {
     key.finalize().into()
 }
 
-/// A hash of each segment up to the last 1 h breakpoint, which is what the 1 h points cache: the
-/// tools, then the system with the blocks of the first message up to that breakpoint when it was
-/// rebuilt for them (`head_at`).
-fn segments(body: &Value, rebuilt: &Rebuilt, head_at: Option<usize>) -> Segments {
-    let head = head_at
+/// The blocks of the first message that the 1 h breakpoints cover, when it was rebuilt for them
+/// (`head_at`).
+fn long_head(rebuilt: &Rebuilt, head_at: Option<usize>) -> Option<&[Value]> {
+    head_at
         .and_then(|index| rebuilt.get(index))
         .and_then(|first| first["content"].as_array())
         .map(|blocks| {
-            let long = |block: &Value| block["cache_control"]["ttl"] == "1h";
-            let end = blocks.iter().rposition(long).map_or(0, |last| last + 1);
+            let end = blocks.iter().rposition(is_long).map_or(0, |last| last + 1);
             &blocks[..end]
-        });
+        })
+}
+
+fn is_long(block: &Value) -> bool {
+    block["cache_control"]["ttl"] == "1h"
+}
+
+/// A hash of each segment up to the last 1 h breakpoint, which is what the 1 h points cache: the
+/// tools that are not deferred (the API keeps those out of the cached prefix, so a change of
+/// theirs is no miss), then the system with the blocks of the first message up to that breakpoint
+/// when it was rebuilt for them (`head_at`).
+fn segments(body: &Value, rebuilt: &Rebuilt, head_at: Option<usize>) -> Segments {
     let digest = |value: Value| -> [u8; 32] { Sha256::digest(canonical(value).to_string()).into() };
+    let tools = body["tools"].as_array().map(|tools| {
+        tools
+            .iter()
+            .filter(|tool| tool.get("defer_loading").is_none())
+            .collect::<Vec<_>>()
+    });
     Segments {
-        tools: digest(body["tools"].clone()),
-        system: digest(json!([body["system"], head])),
+        tools: digest(json!(tools)),
+        system: digest(json!([body["system"], long_head(rebuilt, head_at)])),
+    }
+}
+
+/// The lifetime of the longest entry the request writes: the hour when a breakpoint sits on its
+/// tools, its system or its frozen context, the 5 min of the conversation tail otherwise.
+fn longest_ttl(body: &Value, rebuilt: &Rebuilt, head_at: Option<usize>) -> Duration {
+    let in_tools = body["tools"]
+        .as_array()
+        .is_some_and(|tools| tools.iter().any(is_long));
+    let in_system = body["system"]
+        .as_array()
+        .is_some_and(|system| system.iter().any(is_long));
+    let in_head = long_head(rebuilt, head_at).is_some_and(|head| !head.is_empty());
+    if in_tools || in_system || in_head {
+        PREFIX_TTL
+    } else {
+        TURN_TTL
     }
 }
 
@@ -1047,6 +1076,37 @@ mod tests {
         }
         let bound = bind_thinking(&mut body, model);
         (body, bound)
+    }
+
+    #[test]
+    fn deferred_tools_are_not_part_of_the_hashed_tools() {
+        let body = |deferred: &[&str]| {
+            let mut tools =
+                vec![json!({ "name": "Read", "cache_control": cache_control(PREFIX_TTL) })];
+            tools.extend(
+                deferred
+                    .iter()
+                    .map(|name| json!({ "name": name, "defer_loading": true })),
+            );
+            json!({ "tools": tools, "system": [{ "type": "text", "text": "s" }] })
+        };
+        let rebuilt = Rebuilt::default();
+
+        let none = segments(&body(&[]), &rebuilt, None);
+        let some = segments(&body(&["mcp__a__one", "mcp__a__two"]), &rebuilt, None);
+
+        assert_eq!(none.tools, some.tools);
+    }
+
+    #[test]
+    fn the_lifetime_of_a_request_is_its_longest_breakpoint() {
+        let rebuilt = Rebuilt::default();
+        let long =
+            json!({ "tools": [{ "name": "Read", "cache_control": cache_control(PREFIX_TTL) }] });
+        let short = json!({ "tools": [{ "name": "Read" }], "system": [{ "type": "text" }] });
+
+        assert_eq!(longest_ttl(&long, &rebuilt, None), PREFIX_TTL);
+        assert_eq!(longest_ttl(&short, &rebuilt, None), TURN_TTL);
     }
 
     #[test]

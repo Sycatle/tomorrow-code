@@ -92,6 +92,12 @@ pub trait Journal: Send + Sync {
     }
     /// Records what the prompt cache did on a call to the model (ADR 0018).
     fn cache_turn(&self, session: &SessionId, turn: &CacheTurn) -> BoxFuture<'static, ()>;
+    /// Resolves once every row queued before the call is committed: the barrier before a read of
+    /// the journal that must see what the sessions did. A journal that commits at once is the
+    /// default.
+    fn flush(&self) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// A turn runs tools until the model stops asking for them; `TurnEnd` closes it with the usage

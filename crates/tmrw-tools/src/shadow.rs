@@ -9,9 +9,15 @@
 //! than a limit.
 
 use std::fmt;
+use std::fs::{DirBuilder, OpenOptions, Permissions};
 use std::io::Write as _;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use fs4::{FileExt, TryLockError};
 
 /// Why the shadow git could not do what was asked: git is missing, or refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,12 +89,31 @@ const MAX_FILE_SIZE: u64 = 2 * 1024 * 1024;
 /// Git reads it as `core.excludesFile`.
 const LARGE_FILES: &str = "tmrw-large-files";
 
+/// In the shadow `GIT_DIR`: the lock that the sessions and the processes of one project take
+/// while they use the shadow index.
+const LOCK: &str = "tmrw.lock";
+
+/// How long an operation waits for the lock of the project before it gives up.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Which global gitignore of the user the shadow git honours.
+#[derive(Debug, Clone, Default)]
+enum GlobalIgnore {
+    #[default]
+    None,
+    File(PathBuf),
+    /// The one git itself would read: `core.excludesFile`, else `$XDG_CONFIG_HOME/git/ignore`.
+    /// Looked up at the first snapshot, not at startup.
+    Git(OnceLock<Option<PathBuf>>),
+}
+
 /// The shadow repository of one project. Nothing is created until the first snapshot.
 #[derive(Debug, Clone)]
 pub struct ShadowRepo {
     git_dir: PathBuf,
     work_tree: PathBuf,
     max_file_size: u64,
+    global_ignore: GlobalIgnore,
 }
 
 impl ShadowRepo {
@@ -97,7 +122,24 @@ impl ShadowRepo {
             git_dir,
             work_tree,
             max_file_size: MAX_FILE_SIZE,
+            global_ignore: GlobalIgnore::None,
         }
+    }
+
+    /// Leaves out what the global gitignore of the user (`core.excludesFile`) leaves out, as git
+    /// would in the project. It is copied to the `info/exclude` of the shadow `GIT_DIR`, since the
+    /// configuration of the user is not read.
+    #[must_use]
+    pub fn with_user_global_ignore(mut self) -> Self {
+        self.global_ignore = GlobalIgnore::Git(OnceLock::new());
+        self
+    }
+
+    /// [`Self::with_user_global_ignore`] with a file of one's choice.
+    #[must_use]
+    pub fn with_global_ignore(mut self, file: PathBuf) -> Self {
+        self.global_ignore = GlobalIgnore::File(file);
+        self
     }
 
     /// The size, in bytes, above which a file stays out of the snapshots.
@@ -143,9 +185,15 @@ impl ShadowRepo {
     /// # Errors
     /// Git is missing, or cannot read the project or write its repository.
     pub fn snapshot(&self, reference: &str, message: &str) -> Result<(), ShadowError> {
-        self.ensure_init()?;
-        let tree = self.current_tree()?;
-        let commit = self.run(&["commit-tree", &tree, "-m", message], None)?;
+        self.locked(|| {
+            let tree = self.current_tree()?;
+            self.commit(&tree, reference, message)
+        })
+    }
+
+    /// Records `tree` as a commit under `reference`.
+    fn commit(&self, tree: &str, reference: &str, message: &str) -> Result<(), ShadowError> {
+        let commit = self.run(&["commit-tree", tree, "-m", message], None)?;
         self.run(&["update-ref", reference, text(&commit).trim()], None)?;
         Ok(())
     }
@@ -158,16 +206,18 @@ impl ShadowRepo {
         if !self.git_dir.join("HEAD").exists() {
             return Ok(Vec::new());
         }
-        let out = self.run(
-            &[
-                "for-each-ref",
-                "--sort=refname",
-                "--format=%(refname)",
-                prefix,
-            ],
-            None,
-        )?;
-        Ok(text(&out).lines().map(str::to_owned).collect())
+        self.locked(|| {
+            let out = self.run(
+                &[
+                    "for-each-ref",
+                    "--sort=refname",
+                    "--format=%(refname)",
+                    prefix,
+                ],
+                None,
+            )?;
+            Ok(text(&out).lines().map(str::to_owned).collect())
+        })
     }
 
     /// Drops `reference`.
@@ -175,46 +225,53 @@ impl ShadowRepo {
     /// # Errors
     /// Git cannot write the repository.
     pub fn forget(&self, reference: &str) -> Result<(), ShadowError> {
-        self.run(&["update-ref", "-d", reference], None).map(drop)
+        self.locked(|| self.run(&["update-ref", "-d", reference], None).map(drop))
     }
 
     /// Puts the files back as `reference` holds them: a file changed or deleted since comes back,
     /// a file created since goes. Returns the paths it touched. A file the snapshot left out
     /// (ignored) is left alone.
     ///
+    /// The files as they are now are recorded under `keep_as` first, whatever it held before, so
+    /// that what the restore takes away can be had back (`keep_as` may be `reference` itself).
+    ///
     /// # Errors
-    /// Git cannot read the repository, or a file cannot be put back.
-    pub fn restore(&self, reference: &str) -> Result<Vec<String>, ShadowError> {
-        let target = self.tree_of(reference)?;
-        let now = self.current_tree()?;
-        let mut created = Vec::new();
-        let mut back = Vec::new();
-        for change in self.changes(&target, &now)? {
-            match change.kind {
-                Kind::Added => created.push(change.path),
-                Kind::Other => back.push(change.path),
+    /// Git cannot read the repository, or a file cannot be put back. Nothing is put back when the
+    /// files as they are cannot be recorded.
+    pub fn restore(&self, reference: &str, keep_as: &str) -> Result<Vec<String>, ShadowError> {
+        self.locked(|| {
+            let target = self.tree_of(reference)?;
+            let now = self.current_tree()?;
+            self.commit(&now, keep_as, "tmrw snapshot before a restore")?;
+            let mut created = Vec::new();
+            let mut back = Vec::new();
+            for change in self.changes(&target, &now)? {
+                match change.kind {
+                    Kind::Added => created.push(change.path),
+                    Kind::Other => back.push(change.path),
+                }
             }
-        }
-        if !back.is_empty() {
-            let paths = back
-                .iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join("\0");
-            self.run(
-                &[
-                    "checkout",
-                    &target,
-                    "--pathspec-from-file=-",
-                    "--pathspec-file-nul",
-                ],
-                Some(paths.as_bytes()),
-            )?;
-        }
-        for path in &created {
-            self.remove(path)?;
-        }
-        Ok(back.into_iter().chain(created).collect())
+            if !back.is_empty() {
+                let paths = back
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join("\0");
+                self.run(
+                    &[
+                        "checkout",
+                        &target,
+                        "--pathspec-from-file=-",
+                        "--pathspec-file-nul",
+                    ],
+                    Some(paths.as_bytes()),
+                )?;
+            }
+            for path in &created {
+                self.remove(path)?;
+            }
+            Ok(back.into_iter().chain(created).collect())
+        })
     }
 
     /// What changed in the files since `reference`, as a unified diff; empty when nothing did.
@@ -222,21 +279,79 @@ impl ShadowRepo {
     /// # Errors
     /// Git cannot read the repository.
     pub fn diff_since(&self, reference: &str) -> Result<String, ShadowError> {
-        let target = self.tree_of(reference)?;
-        let now = self.current_tree()?;
-        let patch = self.run(
-            &[
-                "diff-tree",
-                "-p",
-                "-r",
-                "--no-color",
-                "--no-ext-diff",
-                &target,
-                &now,
-            ],
-            None,
-        )?;
-        Ok(text(&patch).into_owned())
+        self.locked(|| {
+            let target = self.tree_of(reference)?;
+            let now = self.current_tree()?;
+            let patch = self.run(
+                &[
+                    "diff-tree",
+                    "-p",
+                    "-r",
+                    "--no-color",
+                    "--no-ext-diff",
+                    &target,
+                    &now,
+                ],
+                None,
+            )?;
+            Ok(text(&patch).into_owned())
+        })
+    }
+
+    /// Runs `work` holding the lock of the project: the shadow index and the work tree are used
+    /// by one session, one process, at a time. Blocking: it belongs on a thread of its own.
+    fn locked<T>(&self, work: impl FnOnce() -> Result<T, ShadowError>) -> Result<T, ShadowError> {
+        self.private_dir()?;
+        let path = self.git_dir.join(LOCK);
+        let fail = |error: std::io::Error| {
+            ShadowError::new(format!("cannot lock {}: {error}", path.display()))
+        };
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(fail)?;
+        let deadline = Instant::now() + LOCK_TIMEOUT;
+        loop {
+            match FileExt::try_lock(&file) {
+                Ok(()) => break,
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(TryLockError::WouldBlock) => {
+                    return Err(ShadowError::new(
+                        "the shadow git of this project is in use by another session",
+                    ));
+                }
+                Err(error) => return Err(fail(error.into())),
+            }
+        }
+        // The lock goes with the file, once `work` is done.
+        work()
+    }
+
+    /// The shadow `GIT_DIR` and the directories above it that tmrw creates, for the user alone:
+    /// it holds a copy of the project.
+    fn private_dir(&self) -> Result<(), ShadowError> {
+        let fail = |error: std::io::Error| {
+            ShadowError::new(format!("cannot create the shadow git: {error}"))
+        };
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.git_dir)
+            .map_err(fail)?;
+        // One made before it was private.
+        let mode = std::fs::metadata(&self.git_dir)
+            .map_err(fail)?
+            .permissions()
+            .mode();
+        if mode & 0o077 != 0 {
+            std::fs::set_permissions(&self.git_dir, Permissions::from_mode(0o700)).map_err(fail)?;
+        }
+        Ok(())
     }
 
     fn tree_of(&self, reference: &str) -> Result<String, ShadowError> {
@@ -304,22 +419,71 @@ impl ShadowRepo {
 
     fn ensure_init(&self) -> Result<(), ShadowError> {
         if !self.git_dir.join("HEAD").exists() {
-            std::fs::create_dir_all(&self.git_dir).map_err(|error| {
-                ShadowError::new(format!("cannot create the shadow git: {error}"))
-            })?;
+            self.private_dir()?;
             self.run(&["init", "--quiet", "--template="], None)?;
         }
         self.write_excludes()
     }
 
-    /// Puts [`DEFAULT_EXCLUDES`] in the `info/exclude` of the shadow repository, also in one made
-    /// before they existed.
+    /// Puts what the snapshots leave out in the `info/exclude` of the shadow repository, also in
+    /// one made before it was so: [`DEFAULT_EXCLUDES`], then what the user's global gitignore and
+    /// the `info/exclude` of the project leave out, which git would honour in the project and
+    /// which the shadow git, with a configuration of its own, would not read.
     fn write_excludes(&self) -> Result<(), ShadowError> {
+        let mut wanted = DEFAULT_EXCLUDES.to_owned();
+        for (origin, file) in [
+            (
+                "the global gitignore of the user",
+                self.global_ignore_file(),
+            ),
+            (
+                "the info/exclude of the project",
+                self.project_exclude_file(),
+            ),
+        ] {
+            let Some(content) = file.and_then(|file| std::fs::read_to_string(file).ok()) else {
+                continue;
+            };
+            if content.trim().is_empty() {
+                continue;
+            }
+            wanted.push_str(&format!("# From {origin}:\n{content}"));
+            if !content.ends_with('\n') {
+                wanted.push('\n');
+            }
+        }
         let file = self.git_dir.join("info").join("exclude");
-        if std::fs::read_to_string(&file).is_ok_and(|current| current == DEFAULT_EXCLUDES) {
+        if std::fs::read_to_string(&file).is_ok_and(|current| current == wanted) {
             return Ok(());
         }
-        self.write(&file, DEFAULT_EXCLUDES)
+        self.write(&file, &wanted)
+    }
+
+    fn global_ignore_file(&self) -> Option<PathBuf> {
+        match &self.global_ignore {
+            GlobalIgnore::None => None,
+            GlobalIgnore::File(file) => Some(file.clone()),
+            GlobalIgnore::Git(found) => found.get_or_init(user_global_ignore).clone(),
+        }
+    }
+
+    /// The `info/exclude` of the project's own git, where `.git` is a directory or points to one
+    /// (a linked worktree keeps it in its common directory).
+    fn project_exclude_file(&self) -> Option<PathBuf> {
+        let dot_git = self.work_tree.join(".git");
+        let git_dir = if dot_git.is_dir() {
+            dot_git
+        } else {
+            let pointer = std::fs::read_to_string(&dot_git).ok()?;
+            let target = self
+                .work_tree
+                .join(pointer.trim().strip_prefix("gitdir:")?.trim());
+            match std::fs::read_to_string(target.join("commondir")) {
+                Ok(common) => target.join(common.trim()),
+                Err(_) => target,
+            }
+        };
+        Some(git_dir.join("info").join("exclude"))
     }
 
     /// Lists in `tmrw-large-files` the files the shadow index does not hold yet that are over the
@@ -415,6 +579,28 @@ impl ShadowRepo {
             )))
         }
     }
+}
+
+/// The global gitignore git reads for the user: `core.excludesFile`, else
+/// `$XDG_CONFIG_HOME/git/ignore` (`~/.config/git/ignore`).
+fn user_global_ignore() -> Option<PathBuf> {
+    let configured = Command::new("git")
+        .args(["config", "--global", "--type=path", "core.excludesFile"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| text(&output.stdout).trim().to_owned())
+        .filter(|path| !path.is_empty());
+    if let Some(path) = configured {
+        return Some(PathBuf::from(path));
+    }
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+    Some(config.join("git").join("ignore"))
 }
 
 fn text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {

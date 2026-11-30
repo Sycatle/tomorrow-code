@@ -11,10 +11,11 @@ use ratatui::backend::CrosstermBackend;
 use tmrw_core::{Command, Event};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc::{self, Receiver, Sender, UnboundedReceiver, UnboundedSender};
-use tokio::task::AbortHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 
 use crate::app::{App, Update};
 use crate::conversation::Level;
+use crate::host::{Opened, SessionHost, Switch};
 use crate::mentions;
 use crate::shell::{Shell, ShellOutput};
 use crate::statusline::{StatusCommand, Styled};
@@ -35,7 +36,7 @@ const TICK: Duration = Duration::from_millis(100);
 /// The terminal cannot be set up, drawn on or read.
 pub async fn run(
     mut app: App,
-    mut commands: Sender<Command>,
+    commands: Sender<Command>,
     mut events: Receiver<Event>,
     mut updates: UnboundedReceiver<Update>,
     initial: Option<String>,
@@ -45,7 +46,7 @@ pub async fn run(
         &mut app,
         guard.terminal(),
         EventStream::new(),
-        &mut commands,
+        &commands,
         &mut events,
         &mut updates,
         initial,
@@ -59,7 +60,7 @@ async fn drive<W: Write>(
     app: &mut App,
     terminal: &mut Terminal<CrosstermBackend<W>>,
     mut input: impl Stream<Item = io::Result<Input>> + Unpin,
-    commands: &mut Sender<Command>,
+    commands: &Sender<Command>,
     events: &mut Receiver<Event>,
     updates: &mut UnboundedReceiver<Update>,
     initial: Option<String>,
@@ -72,8 +73,13 @@ async fn drive<W: Write>(
     let (done, mut finished) = mpsc::unbounded_channel();
     // The task of the `!` command that runs, to drop when the user interrupts it.
     let mut shell_task: Option<AbortHandle> = None;
+    let (opened, mut arrivals) = mpsc::unbounded_channel::<(Switch, Result<Opened, String>)>();
+    let mut outbox = Outbox::to(commands.clone());
+    // While a session is being opened, what the user sends waits for the one that comes.
+    let mut opening = false;
+    let mut held = Vec::new();
     if let Some(command) = initial.and_then(|text| app.send(text)) {
-        agent_open = commands.send(command).await.is_ok();
+        outbox.push(command);
     }
     if let Some(job) = app.take_mentions() {
         start_mentions(job, done.clone());
@@ -116,6 +122,27 @@ async fn drive<W: Write>(
                 Finished::Status(text) => app.finish_status(text),
                 Finished::Mentions(text) => command = app.finish_mentions(text),
             },
+            Some((switch, result)) = arrivals.recv() => {
+                opening = false;
+                match result {
+                    Ok(next) => {
+                        // The session that ran ends when its sender is dropped.
+                        outbox.abandon();
+                        outbox = Outbox::to(next.commands);
+                        *events = next.events;
+                        agent_open = true;
+                        app.enter(&switch, next.header, &next.past);
+                    }
+                    Err(message) => app.switch_failed(&message),
+                }
+                for command in held.drain(..) {
+                    outbox.push(command);
+                }
+            }
+            _ = &mut outbox.task, if agent_open => {
+                agent_open = false;
+                app.agent_stopped();
+            }
             panics = terminal::background_panics() => {
                 for panic in panics {
                     app.notice(Level::Error, panic);
@@ -127,10 +154,12 @@ async fn drive<W: Write>(
         }
         if let Some(command) = command
             && agent_open
-            && commands.send(command).await.is_err()
         {
-            agent_open = false;
-            app.agent_stopped();
+            if opening {
+                held.push(command);
+            } else {
+                outbox.push(command);
+            }
         }
         if let Some((job, workspace)) = app.take_job() {
             start(job, workspace, done.clone());
@@ -149,19 +178,12 @@ async fn drive<W: Write>(
         if let Some((command, payload)) = app.take_status_request() {
             start_status(command, payload, done.clone());
         }
-        if let Some(switch) = app.take_switch()
+        if !opening
+            && let Some(switch) = app.take_switch()
             && let Some(host) = app.host()
         {
-            match host.open(switch.clone()).await {
-                Ok(opened) => {
-                    // The session that ran ends when its sender is dropped.
-                    *commands = opened.commands;
-                    *events = opened.events;
-                    agent_open = true;
-                    app.enter(&switch, opened.header, &opened.past);
-                }
-                Err(message) => app.switch_failed(&message),
-            }
+            opening = true;
+            open(switch, host.as_ref(), opened.clone());
         }
     }
 }
@@ -184,6 +206,52 @@ fn start_mentions(job: mentions::Job, done: UnboundedSender<Finished>) {
     tokio::spawn(async move {
         let prompt = work.await.unwrap_or(typed);
         let _ = done.send(Finished::Mentions(prompt));
+    });
+}
+
+/// What carries the commands to the session. A task of its own waits for the room in the channel
+/// of the session, so that one that does not read stops no key of the screen.
+struct Outbox {
+    queue: UnboundedSender<Command>,
+    task: JoinHandle<()>,
+}
+
+impl Outbox {
+    fn to(commands: Sender<Command>) -> Self {
+        let (queue, mut waiting) = mpsc::unbounded_channel();
+        let task = tokio::spawn(async move {
+            while let Some(command) = waiting.recv().await {
+                if commands.send(command).await.is_err() {
+                    return;
+                }
+            }
+        });
+        Self { queue, task }
+    }
+
+    /// Queues `command`: the task sends it in order. It is lost with a session that is gone, which
+    /// the task reports by ending.
+    fn push(&self, command: Command) {
+        let _ = self.queue.send(command);
+    }
+
+    /// Leaves the session it served: what it still held is dropped.
+    fn abandon(self) {
+        self.task.abort();
+    }
+}
+
+/// Opens the session `switch` leads to in a task, and sends the outcome to `arrivals`, so that
+/// the journal and the tools it builds do not stop the screen.
+fn open(
+    switch: Switch,
+    host: &dyn SessionHost,
+    arrivals: UnboundedSender<(Switch, Result<Opened, String>)>,
+) {
+    let opening = host.open(switch.clone());
+    tokio::spawn(async move {
+        // The screen is gone when nobody listens: nothing to tell.
+        let _ = arrivals.send((switch, opening.await));
     });
 }
 
@@ -270,7 +338,7 @@ mod tests {
         let _guard_hup = signal(SignalKind::hangup()).unwrap();
 
         for name in ["TERM", "HUP"] {
-            let (mut commands, _commands) = mpsc::channel(1);
+            let (commands, _commands) = mpsc::channel(1);
             let (_events_in, mut events) = mpsc::channel(1);
             let (_updates_in, mut updates) = mpsc::unbounded_channel();
             let mut app = app();
@@ -279,7 +347,7 @@ mod tests {
                 &mut app,
                 &mut terminal,
                 stream::pending(),
-                &mut commands,
+                &commands,
                 &mut events,
                 &mut updates,
                 None,
@@ -306,7 +374,7 @@ mod tests {
     async fn a_panic_of_another_task_shows_as_an_error_and_the_screen_stays() {
         let _one = ONE_LOOP.lock().await;
         terminal::pretend_active(true);
-        let (mut commands, _commands) = mpsc::channel(1);
+        let (commands, _commands) = mpsc::channel(1);
         let (_events_in, mut events) = mpsc::channel(1);
         let (_updates_in, mut updates) = mpsc::unbounded_channel();
         let (keys, input) = futures::channel::mpsc::unbounded();
@@ -316,7 +384,7 @@ mod tests {
             &mut app,
             &mut terminal,
             input,
-            &mut commands,
+            &commands,
             &mut events,
             &mut updates,
             None,
@@ -350,7 +418,7 @@ mod tests {
     #[tokio::test]
     async fn the_updates_of_the_host_reach_the_screen_while_the_user_types() {
         let _one = ONE_LOOP.lock().await;
-        let (mut commands, _commands) = mpsc::channel(1);
+        let (commands, _commands) = mpsc::channel(1);
         let (_events_in, mut events) = mpsc::channel(1);
         let (updates_in, mut updates) = mpsc::unbounded_channel();
         let (keys, input) = futures::channel::mpsc::unbounded();
@@ -360,7 +428,7 @@ mod tests {
             &mut app,
             &mut terminal,
             input,
-            &mut commands,
+            &commands,
             &mut events,
             &mut updates,
             None,
@@ -456,7 +524,7 @@ mod tests {
     async fn undo_runs_off_the_screens_thread_and_its_result_is_shown_when_it_arrives() {
         let _one = ONE_LOOP.lock().await;
         let (open, gate) = std::sync::mpsc::channel();
-        let (mut commands, _commands) = mpsc::channel(1);
+        let (commands, _commands) = mpsc::channel(1);
         let (_events_in, mut events) = mpsc::channel(1);
         let (updates_in, mut updates) = mpsc::unbounded_channel();
         let (keys, input) = futures::channel::mpsc::unbounded();
@@ -466,7 +534,7 @@ mod tests {
             &mut app,
             &mut terminal,
             input,
-            &mut commands,
+            &commands,
             &mut events,
             &mut updates,
             None,
@@ -504,10 +572,111 @@ mod tests {
         assert!(notices[1].contains("Restored 1 file(s)"), "{notices:?}");
     }
 
+    /// A host whose sessions never open.
+    struct Never;
+
+    impl std::fmt::Debug for Never {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Never")
+        }
+    }
+
+    impl SessionHost for Never {
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn sessions(&self) -> Result<Vec<crate::host::SessionEntry>, String> {
+            Ok(Vec::new())
+        }
+
+        fn open(
+            &self,
+            _switch: Switch,
+        ) -> futures::future::BoxFuture<'static, Result<Opened, String>> {
+            Box::pin(futures::future::pending())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_that_is_slow_to_open_does_not_stop_the_screen() {
+        let _one = ONE_LOOP.lock().await;
+        let (commands, _commands) = mpsc::channel(1);
+        let (_events_in, mut events) = mpsc::channel(1);
+        let (updates_in, mut updates) = mpsc::unbounded_channel();
+        let (keys, input) = futures::channel::mpsc::unbounded();
+        let mut app = app().with_host(Arc::new(Never));
+        let mut terminal = screen();
+        let run = drive(
+            &mut app,
+            &mut terminal,
+            input,
+            &commands,
+            &mut events,
+            &mut updates,
+            None,
+        );
+        let scene = async {
+            for key in typed("/clear") {
+                keys.unbounded_send(key).unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            updates_in
+                .send(Update::Notice(Level::Info, "still alive".into()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            keys.unbounded_send(ctrl_c()).unwrap();
+            keys.unbounded_send(ctrl_c()).unwrap();
+        };
+
+        let (outcome, ()) = tokio::join!(timeout(Duration::from_secs(10), run), scene);
+
+        assert!(matches!(outcome, Ok(Ok(()))), "{outcome:?}");
+        assert!(app.conversation().entries().iter().any(|entry| matches!(
+            entry,
+            Entry::Notice { text, .. } if text == "still alive"
+        )));
+    }
+
+    #[tokio::test]
+    async fn a_session_that_reads_nothing_does_not_stop_the_keys() {
+        let _one = ONE_LOOP.lock().await;
+        // Room for one command, and nobody takes it.
+        let (commands, _commands) = mpsc::channel(1);
+        let (_events_in, mut events) = mpsc::channel(1);
+        let (_updates_in, mut updates) = mpsc::unbounded_channel();
+        let (keys, input) = futures::channel::mpsc::unbounded();
+        let mut app = app();
+        let mut terminal = screen();
+        let run = drive(
+            &mut app,
+            &mut terminal,
+            input,
+            &commands,
+            &mut events,
+            &mut updates,
+            None,
+        );
+        let scene = async {
+            for key in typed("one") {
+                keys.unbounded_send(key).unwrap();
+            }
+            // A prompt is running: the first Ctrl-C interrupts it, the second quits.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            keys.unbounded_send(ctrl_c()).unwrap();
+            keys.unbounded_send(ctrl_c()).unwrap();
+            keys.unbounded_send(ctrl_c()).unwrap();
+        };
+
+        let (outcome, ()) = tokio::join!(timeout(Duration::from_secs(10), run), scene);
+
+        assert!(matches!(outcome, Ok(Ok(()))), "{outcome:?}");
+    }
+
     #[tokio::test]
     async fn clear_moves_the_loop_to_the_new_session_whose_channel_gets_the_next_prompt() {
         let _one = ONE_LOOP.lock().await;
-        let (mut commands, mut old_commands) = mpsc::channel(4);
+        let (commands, mut old_commands) = mpsc::channel(4);
         let (_old_events, mut events) = mpsc::channel(4);
         let (new_commands, mut new_commands_out) = mpsc::channel(4);
         let (_new_events, new_events) = mpsc::channel(4);
@@ -530,7 +699,7 @@ mod tests {
             &mut app,
             &mut terminal,
             input,
-            &mut commands,
+            &commands,
             &mut events,
             &mut updates,
             None,
@@ -539,6 +708,7 @@ mod tests {
             for key in typed("/clear").into_iter().chain(typed("hi")) {
                 keys.unbounded_send(key).unwrap();
             }
+            tokio::time::sleep(Duration::from_millis(200)).await;
             keys.unbounded_send(ctrl_c()).unwrap();
             keys.unbounded_send(ctrl_c()).unwrap();
         };

@@ -265,12 +265,8 @@ async fn launch_returns_at_once_and_the_tools_arrive_as_the_servers_answer() {
     let roster = manager.roster();
     assert_eq!(roster.pending(), 2);
     assert!(manager.tools().is_empty());
-    assert!(
-        manager
-            .note()
-            .unwrap()
-            .contains("being connected: fast, slow")
-    );
+    let note = manager.note().unwrap();
+    assert!(note.contains("declared: fast, slow"), "{note}");
 
     let mut changes = roster.changes();
     while roster.status("fast") != Some(Status::Connected) || roster.tools().is_empty() {
@@ -292,7 +288,7 @@ async fn launch_returns_at_once_and_the_tools_arrive_as_the_servers_answer() {
     };
     assert!(why.contains("timed out after 1500 ms"), "{why}");
     assert_eq!(roster.pending(), 0);
-    assert!(manager.note().unwrap().contains("are connected: fast"));
+    assert_eq!(manager.note().unwrap(), note);
     manager.shutdown().await;
 }
 

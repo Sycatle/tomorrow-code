@@ -224,7 +224,8 @@ impl Harness {
             .flatten()
             .map(|data| {
                 Arc::new(Checkpoints::new(
-                    ShadowRepo::for_project(&data.join("shadow"), &env.cwd),
+                    ShadowRepo::for_project(&data.join("shadow"), &env.cwd)
+                        .with_user_global_ignore(),
                     session_id.clone(),
                 ))
             });

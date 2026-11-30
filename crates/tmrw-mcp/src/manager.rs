@@ -83,6 +83,10 @@ pub struct ServerInfo {
 #[derive(Clone)]
 pub struct Roster {
     servers: Arc<BTreeMap<String, Arc<Server>>>,
+    /// The servers that were to connect at launch, sorted: what the system prompt names. It
+    /// never changes with their state, so the cached prefix stays the same from one client and
+    /// one resumption to the next.
+    announced: Arc<[String]>,
     /// The tools that have arrived, in the order they did.
     arrived: Arc<Mutex<Vec<McpTool>>>,
     /// The servers that have not answered yet.
@@ -137,6 +141,12 @@ impl Manager {
             servers.insert(name, server);
         }
         let roster = Roster {
+            announced: attempts
+                .iter()
+                .map(|(server, _)| server.name().to_owned())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect(),
             servers: Arc::new(servers),
             arrived: Arc::default(),
             pending: Arc::new(watch::channel(attempts.len()).0),
@@ -268,38 +278,18 @@ impl Roster {
     }
 
     /// What the system prompt tells the model about the deferred tools, or `None` without any.
-    /// Only server names: the prompt is part of the cached prefix and must not change with the
-    /// tools a server lists.
+    /// Only the names of the servers declared at launch, sorted, in a fixed wording: the prompt
+    /// is part of the cached prefix and must not change with the state of the connections nor
+    /// with the tools a server lists.
     pub fn note(&self) -> Option<String> {
-        let tools = self.arrived();
-        let mut connecting = false;
-        let names = self
-            .servers
-            .iter()
-            .filter(|(name, server)| {
-                let waiting = server.status() == Status::Connecting;
-                connecting |= waiting;
-                waiting
-                    || (server.status() == Status::Connected
-                        && tools.iter().any(|tool| tool.belongs_to(name)))
-            })
-            .map(|(name, _)| name.as_str())
-            .collect::<Vec<_>>();
-        if names.is_empty() {
-            None
-        } else if connecting {
-            Some(format!(
-                "MCP servers are being connected: {}. Their tools are deferred and appear as the \
-                 servers answer: you load one with ToolSearch before calling it.",
-                names.join(", ")
-            ))
-        } else {
-            Some(format!(
-                "MCP servers are connected: {}. Their tools are deferred: you load one with \
-                 ToolSearch before calling it.",
-                names.join(", ")
-            ))
+        if self.announced.is_empty() {
+            return None;
         }
+        Some(format!(
+            "MCP servers are declared: {}. Their tools are deferred and appear once the servers \
+             have answered: you load one with ToolSearch before calling it.",
+            self.announced.join(", ")
+        ))
     }
 
     /// The first answer of a server: it has connected or it has not, and it is not pending.

@@ -137,6 +137,39 @@ async fn an_unknown_output_a_bad_reference_and_a_missing_shelf_are_errors() {
 }
 
 #[tokio::test]
+async fn a_page_never_weighs_more_than_a_view_of_a_file() {
+    // A budget far over the cap of Read: the page keeps to the cap.
+    let text = "x".repeat(300_000);
+    let read = Read::new(FileState::default());
+    let out = on_shelf(
+        &text,
+        10_000_000,
+        read.call(json!({ "file_path": "output:7" })),
+    )
+    .await
+    .unwrap();
+    let bytes = bytes_of(&out);
+    assert!(
+        bytes.len() <= 99_600 && bytes.len() > 90_000,
+        "{}",
+        bytes.len()
+    );
+}
+
+#[tokio::test]
+async fn a_limit_of_zero_lines_is_refused() {
+    let read = Read::new(FileState::default());
+    let error = on_shelf(
+        "a\nb\n",
+        1_000,
+        read.call(json!({ "file_path": "output:7", "limit": 0 })),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("limit must be at least 1"), "{error}");
+}
+
+#[tokio::test]
 async fn grep_searches_an_output_by_its_reference() {
     let text = text();
     let grep = Grep::new(std::env::temp_dir());

@@ -62,6 +62,8 @@ enum Op {
         session: String,
         turn: CacheTurn,
     },
+    /// Writes nothing: resolves once what is queued before it is committed.
+    Barrier,
 }
 
 impl Writer {
@@ -197,6 +199,7 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
                 }
             }
             Op::CacheTurn { session, turn } => insert_cache_turn(&tx, session, turn)?,
+            Op::Barrier => {}
         }
     }
     tx.commit()?;
@@ -286,5 +289,9 @@ impl tmrw_core::Journal for Writer {
             session: session.0.clone(),
             turn: *turn,
         })
+    }
+
+    fn flush(&self) -> BoxFuture<'static, ()> {
+        self.send(Op::Barrier)
     }
 }

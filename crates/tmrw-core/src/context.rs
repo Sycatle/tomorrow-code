@@ -82,6 +82,12 @@ impl ContextBudget {
         })
     }
 
+    /// The tools of the session changed (a deferred one joined): the fixed bytes are measured
+    /// again when next needed.
+    pub(crate) fn specs_changed(&mut self) {
+        self.fixed_bytes = None;
+    }
+
     /// The bytes of a batch: what the conversation must gain before it is looked at again, and
     /// the least that masking must free.
     fn batch_bytes(&self) -> u64 {
@@ -394,6 +400,26 @@ mod tests {
             10_010,
             "the last count and the growth since"
         );
+    }
+
+    #[test]
+    fn the_fixed_bytes_are_measured_again_when_the_tools_change() {
+        let mut budget = budget();
+        let tool = ToolSpec {
+            name: "mcp__a__one".into(),
+            description: "x".repeat(4_000),
+            input_schema: serde_json::json!({ "type": "object" }),
+            defer_loading: true,
+        };
+        let before = budget.tokens(40_000, "", &[]);
+
+        assert_eq!(
+            budget.tokens(40_000, "", std::slice::from_ref(&tool)),
+            before,
+            "measured once"
+        );
+        budget.specs_changed();
+        assert!(budget.tokens(40_000, "", std::slice::from_ref(&tool)) > before);
     }
 
     #[test]

@@ -14,7 +14,7 @@ mod repair;
 
 use std::fmt;
 
-use tmrw_provider::{ContentBlock, Message, Recorded, Role, SharedMessage, Transcript};
+use tmrw_provider::{CacheTurn, ContentBlock, Message, Recorded, Role, SharedMessage, Transcript};
 
 use crate::{ContextEdit, JournaledEdit, SessionId};
 pub use repair::INTERRUPTED;
@@ -68,7 +68,11 @@ impl std::error::Error for HistoryError {
 /// The journal of a session, read and checked: what [`crate::Core::open`] starts from. A client
 /// reads it before it starts anything else, so that a journal it cannot read stops the run first.
 #[derive(Default)]
-pub struct ResumedHistory(History);
+pub struct ResumedHistory {
+    history: History,
+    /// What the prompt cache did on the calls the session made before it stopped.
+    cache_turns: Vec<CacheTurn>,
+}
 
 impl ResumedHistory {
     /// The history of `session` as it was when it stopped: its messages, and the context edits
@@ -83,11 +87,22 @@ impl ResumedHistory {
         journaled: Vec<JournaledMessage>,
         edits: Vec<JournaledEdit>,
     ) -> Result<Self, HistoryError> {
-        History::open(session, journaled, edits).map(Self)
+        History::open(session, journaled, edits).map(|history| Self {
+            history,
+            cache_turns: Vec::new(),
+        })
     }
 
-    pub(crate) fn into_history(self) -> History {
-        self.0
+    /// With the cache turns the journal holds of the session, so that its first call is not
+    /// taken for the first of the conversation.
+    #[must_use]
+    pub fn with_cache_turns(mut self, cache_turns: Vec<CacheTurn>) -> Self {
+        self.cache_turns = cache_turns;
+        self
+    }
+
+    pub(crate) fn into_parts(self) -> (History, Vec<CacheTurn>) {
+        (self.history, self.cache_turns)
     }
 }
 

@@ -162,6 +162,10 @@ impl SessionPlan {
         // Before anything is written: a journal that cannot be read leaves no trace.
         let history = ResumedHistory::replay(&SessionId(id.clone()), rows, edits)
             .map_err(|error| format!("cannot read the journal: {error}"))?;
+        let cache_turns = journal
+            .cache_turns(&id)
+            .map_err(|error| format!("cannot read the journal: {error}"))?;
+        let history = history.with_cache_turns(cache_turns);
         journal
             .open_session_as(&id, &cwd, account)
             .map_err(|error| format!("cannot write the journal: {error}"))?;

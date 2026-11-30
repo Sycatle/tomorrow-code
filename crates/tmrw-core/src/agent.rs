@@ -84,7 +84,7 @@ impl Core {
         id: SessionId,
         history: ResumedHistory,
     ) -> (mpsc::Sender<Command>, mpsc::Receiver<Event>) {
-        let history = history.into_history();
+        let (history, cache_turns) = history.into_parts();
         let (command_tx, command_rx) = mpsc::channel(CHANNEL_CAPACITY);
         let (event_tx, event_rx) = mpsc::channel(CHANNEL_CAPACITY);
         let config = &self.config;
@@ -114,7 +114,7 @@ impl Core {
             max_turns: config.max_turns,
             calls: 0,
             budget: ContextBudget::new(&config.model, capabilities.max_context),
-            cache: CacheLedger::new(&config.model, &capabilities),
+            cache: CacheLedger::resumed(&config.model, &capabilities, &cache_turns),
         };
         tokio::spawn(run_session(session, command_rx, desk));
         (command_tx, event_rx)
@@ -268,6 +268,7 @@ impl Session {
         if version != self.specs_version {
             self.specs_version = version;
             self.specs = self.tools.shared_specs();
+            self.budget.specs_changed();
         }
     }
 

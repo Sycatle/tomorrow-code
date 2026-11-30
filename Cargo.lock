@@ -3136,6 +3136,7 @@ dependencies = [
 name = "tmrw-tools"
 version = "0.0.0"
 dependencies = [
+ "fs4",
  "futures",
  "globset",
  "grep-regex",

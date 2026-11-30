@@ -108,6 +108,33 @@ impl CacheLedger {
         }
     }
 
+    /// The ledger of a session that goes on after a stop: the `turns` its journal holds are
+    /// counted, and the first call of this run is not the first of the conversation.
+    pub(crate) fn resumed(model: &str, capabilities: &Capabilities, turns: &[CacheTurn]) -> Self {
+        let mut ledger = Self::new(model, capabilities);
+        for turn in turns {
+            ledger.record(*turn);
+            ledger.total = ledger.total
+                + Usage {
+                    input_tokens: turn.input,
+                    cache_read_input_tokens: turn.read,
+                    cache_creation_input_tokens: turn.written,
+                    cache_creation_1h_input_tokens: turn.written_1h,
+                    ..Usage::default()
+                };
+        }
+        ledger
+    }
+
+    /// Counts `turn`, but for what it adds to `total`.
+    fn record(&mut self, turn: CacheTurn) {
+        self.turns += 1;
+        if let Some(cause) = turn.miss {
+            *self.misses.entry(cause).or_default() += 1;
+        }
+        self.last = Some(turn);
+    }
+
     /// The provider says why the call that is running missed.
     pub(crate) fn diagnosed(&mut self, miss: CacheMiss) {
         self.diagnosed = Some(miss);
@@ -148,17 +175,16 @@ impl CacheLedger {
                 MissCause::PrefixMismatch => miss.cause,
                 _ if switched => MissCause::AccountSwitched,
                 MissCause::FirstTurn | MissCause::Unknown if edited => MissCause::OwnEdit,
+                // The provider of this run has not seen the conversation: its cache may well be
+                // warm from the run before.
+                MissCause::FirstTurn if self.turns > 0 => MissCause::Unknown,
                 cause => cause,
             },
             ..miss
         });
         let turn = CacheTurn::new(usage, miss);
-        self.turns += 1;
-        if let Some(cause) = turn.miss {
-            *self.misses.entry(cause).or_default() += 1;
-        }
+        self.record(turn);
         self.total = self.total + cache_part(usage);
-        self.last = Some(turn);
         Some(turn)
     }
 
@@ -295,6 +321,34 @@ mod tests {
         assert_eq!(first.miss, Some(MissCause::FirstTurn));
         assert_eq!(hit.miss, None);
         assert_eq!(cold.miss, Some(MissCause::Unknown));
+    }
+
+    #[test]
+    fn a_resumed_ledger_counts_the_journal_and_its_first_call_is_not_a_first_turn() {
+        let capabilities = Capabilities {
+            cache: CacheMode::Breakpoints,
+            ..Capabilities::default()
+        };
+        let before = [
+            CacheTurn::new(&usage(10, 0, 900), Some(miss(MissCause::FirstTurn))),
+            CacheTurn::new(&usage(10, 900, 40), None),
+        ];
+        let mut ledger = CacheLedger::resumed("claude-sonnet-4-5", &capabilities, &before);
+
+        let summary = ledger.summary();
+        assert_eq!(summary.turns, 2);
+        assert_eq!(summary.misses, [(MissCause::FirstTurn, 1)]);
+        assert_eq!(
+            (summary.read, summary.written, summary.input),
+            (900, 940, 20)
+        );
+        assert_eq!(summary.last, Some(before[1]));
+
+        // What the provider of this run says, having seen nothing of the conversation.
+        ledger.diagnosed(miss(MissCause::FirstTurn));
+        let again = ledger.finish(&usage(10, 0, 900)).unwrap();
+        assert_eq!(again.miss, Some(MissCause::Unknown));
+        assert_eq!(ledger.summary().turns, 3);
     }
 
     #[test]

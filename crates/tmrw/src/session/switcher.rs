@@ -395,6 +395,9 @@ impl SessionHost for Switcher {
     fn open(&self, switch: Switch) -> BoxFuture<'static, Result<Opened, String>> {
         let inner = self.inner.clone();
         Box::pin(async move {
+            // The plan reads the journal on its own connection: what the sessions queued must be
+            // committed first, or a resume misses the last messages.
+            inner.template.journal.flush().await;
             let prepared = {
                 let inner = inner.clone();
                 tokio::task::spawn_blocking(move || inner.prepare(switch))

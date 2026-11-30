@@ -1636,7 +1636,7 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
     assert!(
         requests[0]
             .system
-            .contains("MCP servers are connected: fake")
+            .contains("MCP servers are declared: fake.")
     );
     assert!(!requests[0].system.contains("filler_"));
     for pair in requests.windows(2) {

@@ -727,3 +727,44 @@ fn messages_read_back_by_pages_keep_their_order() {
     assert_eq!(messages[0], row(&user("0")));
     assert_eq!(messages[1299], row(&user("1299")));
 }
+
+#[tokio::test]
+async fn a_flush_resolves_once_what_was_queued_before_it_is_committed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    journal.open_session("s1", "/work").unwrap();
+    let writer = Writer::start(&path).unwrap();
+    let id = SessionId("s1".into());
+
+    // Queued, and not awaited: a session cancelled while it waits for its commit.
+    for n in 0..200 {
+        drop(writer.append(&id, &user(&n.to_string())));
+    }
+    writer.flush().await;
+
+    assert_eq!(journal.messages("s1").unwrap().len(), 200);
+}
+
+#[test]
+fn processes_that_open_an_old_journal_together_migrate_it_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    {
+        let raw = rusqlite_connection(&path);
+        raw.execute_batch(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT NOT NULL, created_at INTEGER NOT NULL);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    }
+    let opened = (0..8)
+        .map(|_| {
+            let path = path.clone();
+            std::thread::spawn(move || Journal::open(&path).map(|_| ()))
+        })
+        .collect::<Vec<_>>();
+    for open in opened {
+        open.join().unwrap().unwrap();
+    }
+}

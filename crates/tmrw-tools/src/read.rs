@@ -199,7 +199,11 @@ async fn read_output(
 ) -> Result<String, String> {
     let (offset, limit) = line_window(offset, limit)?;
     let text = OutputShelf::text(id).await?;
-    let page = SHELF.try_with(OutputShelf::page_bytes).unwrap_or_default();
+    // What the session budgets for a page, and never more than a view of a file weighs.
+    let page = SHELF
+        .try_with(OutputShelf::page_bytes)
+        .unwrap_or_default()
+        .min(MAX_TOKENS * CHARS_PER_TOKEN - NOTICE_RESERVE);
     let start = offset.unwrap_or(1).max(1) - 1;
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
     let newlines = text.bytes().filter(|&byte| byte == b'\n').count();
@@ -270,6 +274,9 @@ fn line_window(
     limit: Option<&Value>,
 ) -> Result<(Option<usize>, Option<usize>), String> {
     let limit = limit.map(|value| line_number(value, "limit")).transpose()?;
+    if limit == Some(0) {
+        return Err("Invalid input for Read: limit must be at least 1 line".into());
+    }
     let Some(offset) = offset else {
         return Ok((None, limit));
     };

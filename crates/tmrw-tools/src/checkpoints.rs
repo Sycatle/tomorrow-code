@@ -19,10 +19,17 @@ use crate::{Failure, Tool};
 /// files ([`Checkpointed`]) takes the snapshot, whatever the number of tools that follow. The
 /// session is the one the screen shows: the host tells it with [`Self::follow`] when `/clear` or
 /// `/resume` opens another.
+///
+/// The state is only bookkeeping: it is never held while git runs, which the async side would
+/// wait for. What serializes the snapshot against the tools of the turn is [`Self::gate`], an
+/// async lock; what serializes the sessions and the processes of one project is the lock of the
+/// shadow repository.
 #[derive(Debug)]
 pub struct Checkpoints {
     repo: ShadowRepo,
     state: Mutex<State>,
+    /// Held while the snapshot of a turn is taken, so that the tools that follow wait for it.
+    gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Debug, Default)]
@@ -46,6 +53,7 @@ impl Checkpoints {
                 session: session.into(),
                 ..State::default()
             }),
+            gate: Arc::default(),
         }
     }
 
@@ -75,42 +83,74 @@ impl Checkpoints {
         !self.state().taken
     }
 
-    /// Takes the snapshot of the turn unless it has one. A failure is kept to be told by the next
-    /// [`Self::undo`] or diff: a tool never fails for it.
-    pub fn before_mutation(&self) {
-        let mut state = self.state();
-        if state.taken {
+    /// Takes the snapshot of the turn unless it has one, on a thread of its own: git over a big
+    /// project does not hold the runtime. The tools of the turn that come meanwhile wait for it
+    /// (the gate), and the snapshot goes on to its end if the one that asked is dropped.
+    pub async fn ensure_snapshot(self: &Arc<Self>) {
+        let gate = self.gate.clone().lock_owned().await;
+        if !self.pending() {
             return;
         }
-        state.taken = true;
-        let message = format!(
-            "tmrw snapshot\n\nsession: {}\nturn: {}",
-            state.session, state.turn
-        );
-        // Names sort by time, and two snapshots never share one.
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_millis())
-            .max(state.last_millis + 1);
-        state.last_millis = millis;
-        let reference = format!("{}{millis:020}", Self::prefix(&state));
-        state.failure = self.repo.snapshot(&reference, &message).err();
+        let checkpoints = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            checkpoints.before_mutation();
+            drop(gate);
+        })
+        .await;
+    }
+
+    /// Takes the snapshot of the turn unless it has one; blocking. A failure is kept to be told
+    /// by the next [`Self::undo`] or diff: a tool never fails for it.
+    pub fn before_mutation(&self) {
+        let (reference, message) = {
+            let mut state = self.state();
+            if state.taken {
+                return;
+            }
+            state.taken = true;
+            let message = format!(
+                "tmrw snapshot\n\nsession: {}\nturn: {}",
+                state.session, state.turn
+            );
+            // Names sort by time, and two snapshots never share one.
+            let millis = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_millis())
+                .max(state.last_millis + 1);
+            state.last_millis = millis;
+            (format!("{}{millis:020}", Self::prefix(&state)), message)
+        };
+        let failure = self.repo.snapshot(&reference, &message).err();
+        self.state().failure = failure;
     }
 
     /// Puts the files back as they were before the last turn that changed them, and forgets that
     /// snapshot: the next call goes one turn further back. Returns the paths it touched, `None`
-    /// when no turn changed files.
+    /// when no turn changed files. The files as they were before the undo are kept
+    /// ([`Self::redo`]).
     ///
     /// # Errors
     /// The shadow git cannot restore, or no snapshot could be taken.
     pub fn undo(&self) -> Result<Option<Vec<String>>, ShadowError> {
-        let state = self.state();
-        let Some(last) = self.references(&state)?.pop() else {
+        let Some(last) = self.references()?.pop() else {
             return Ok(None);
         };
-        let touched = self.repo.restore(&last)?;
+        let touched = self.repo.restore(&last, &self.undone_reference())?;
         self.repo.forget(&last)?;
         Ok(Some(touched))
+    }
+
+    /// Takes back the last [`Self::undo`] (or the last redo): the files go back as they were
+    /// before it, and what they are now is kept in their place. `None` when nothing was undone.
+    ///
+    /// # Errors
+    /// The shadow git cannot restore.
+    pub fn redo(&self) -> Result<Option<Vec<String>>, ShadowError> {
+        let undone = self.undone_reference();
+        if !self.repo.references(&undone)?.contains(&undone) {
+            return Ok(None);
+        }
+        self.repo.restore(&undone, &undone).map(Some)
     }
 
     /// What the last turn that changed files changed, as a unified diff. Empty when none did.
@@ -118,8 +158,7 @@ impl Checkpoints {
     /// # Errors
     /// The shadow git cannot be read, or no snapshot could be taken.
     pub fn diff_last_turn(&self) -> Result<String, ShadowError> {
-        let state = self.state();
-        match self.references(&state)?.pop() {
+        match self.references()?.pop() {
             Some(last) => self.repo.diff_since(&last),
             None => Ok(String::new()),
         }
@@ -130,8 +169,7 @@ impl Checkpoints {
     /// # Errors
     /// The shadow git cannot be read, or no snapshot could be taken.
     pub fn diff_session(&self) -> Result<String, ShadowError> {
-        let state = self.state();
-        match self.references(&state)?.first() {
+        match self.references()?.first() {
             Some(first) => self.repo.diff_since(first),
             None => Ok(String::new()),
         }
@@ -139,16 +177,25 @@ impl Checkpoints {
 
     /// The snapshots of the session, oldest first. When there is none and the last attempt
     /// failed, that failure.
-    fn references(&self, state: &State) -> Result<Vec<String>, ShadowError> {
-        let references = self.repo.references(&Self::prefix(state))?;
-        match (&state.failure, references.is_empty()) {
-            (Some(failure), true) => Err(failure.clone()),
+    fn references(&self) -> Result<Vec<String>, ShadowError> {
+        let (prefix, failure) = {
+            let state = self.state();
+            (Self::prefix(&state), state.failure.clone())
+        };
+        let references = self.repo.references(&prefix)?;
+        match (failure, references.is_empty()) {
+            (Some(failure), true) => Err(failure),
             _ => Ok(references),
         }
     }
 
     fn prefix(state: &State) -> String {
         format!("refs/tmrw/{}/", state.session)
+    }
+
+    /// Where the files as they were before the last undo are kept: one per session.
+    fn undone_reference(&self) -> String {
+        format!("refs/tmrw-undone/{}", self.state().session)
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -168,12 +215,8 @@ impl<T: Tool> Checkpointed<T> {
         Self { inner, checkpoints }
     }
 
-    /// Git runs on a thread of its own: the snapshot of a big project does not hold the runtime.
     async fn snapshot(&self) {
-        if self.checkpoints.pending() {
-            let checkpoints = self.checkpoints.clone();
-            let _ = tokio::task::spawn_blocking(move || checkpoints.before_mutation()).await;
-        }
+        self.checkpoints.ensure_snapshot().await;
     }
 }
 
@@ -519,6 +562,112 @@ mod tests {
         checkpoints.follow("a");
         assert_eq!(checkpoints.undo().unwrap().unwrap(), ["f.txt"]);
         assert_eq!(project.read("f.txt"), "v0");
+    }
+
+    #[test]
+    fn an_undo_can_be_taken_back_and_the_redo_too() {
+        let project = Project::new();
+        project.write("f.txt", "v0");
+        let checkpoints = project.checkpoints("s1");
+        assert_eq!(checkpoints.redo().unwrap(), None, "nothing undone yet");
+
+        checkpoints.begin_turn();
+        checkpoints.before_mutation();
+        project.write("f.txt", "v1");
+        project.write("new.txt", "n");
+        checkpoints.undo().unwrap();
+        assert_eq!(project.read("f.txt"), "v0");
+        assert!(!project.path("new.txt").exists());
+
+        let mut touched = checkpoints.redo().unwrap().unwrap();
+        touched.sort();
+        assert_eq!(touched, ["f.txt", "new.txt"]);
+        assert_eq!(project.read("f.txt"), "v1");
+        assert_eq!(project.read("new.txt"), "n");
+
+        // The state before the redo is kept in turn.
+        checkpoints.redo().unwrap().unwrap();
+        assert_eq!(project.read("f.txt"), "v0");
+    }
+
+    #[test]
+    fn the_shadow_repository_is_private_to_the_user() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let project = Project::new();
+        project.write("f.txt", "v0");
+        let checkpoints = project.checkpoints("s1");
+        checkpoints.begin_turn();
+        checkpoints.before_mutation();
+
+        let git_dir = std::fs::read_dir(project.shadow.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let mode = std::fs::metadata(&git_dir).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+
+        // One made before it was private is closed at the next use.
+        std::fs::set_permissions(&git_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        checkpoints.diff_session().unwrap();
+        let mode = std::fs::metadata(&git_dir).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+
+    #[test]
+    fn what_the_global_gitignore_and_the_projects_exclude_leave_out_is_left_out() {
+        let project = Project::new();
+        project.write("src.txt", "one");
+        project.write("scratch.tmp", "one");
+        project.write("local-notes.md", "one");
+        project.user_git();
+        std::fs::write(project.path(".git/info/exclude"), "local-notes.md").unwrap();
+        let global = project.shadow.path().join("global-ignore");
+        std::fs::write(&global, "*.tmp\n").unwrap();
+        let repo = ShadowRepo::for_project(project.shadow.path(), project.dir.path())
+            .with_global_ignore(global);
+        let checkpoints = Checkpoints::new(repo, "s1");
+
+        checkpoints.begin_turn();
+        checkpoints.before_mutation();
+        project.write("src.txt", "two");
+        project.write("scratch.tmp", "two");
+        project.write("local-notes.md", "two");
+        let diff = checkpoints.diff_last_turn().unwrap();
+        let touched = checkpoints.undo().unwrap().unwrap();
+
+        assert!(diff.contains("+two"), "{diff}");
+        assert_eq!(diff.matches("+two").count(), 1, "{diff}");
+        assert_eq!(touched, ["src.txt"]);
+        assert_eq!(project.read("scratch.tmp"), "two");
+        assert_eq!(project.read("local-notes.md"), "two");
+    }
+
+    #[test]
+    fn two_sessions_that_snapshot_at_once_do_not_trip_over_the_shadow_index() {
+        let project = Project::new();
+        for n in 0..40 {
+            project.write(&format!("dir/f{n}.txt"), "v");
+        }
+        let repo = ShadowRepo::for_project(project.shadow.path(), project.dir.path());
+        let threads = (0..4)
+            .map(|n| {
+                let checkpoints = Checkpoints::new(repo.clone(), format!("s{n}"));
+                std::thread::spawn(move || {
+                    for _ in 0..3 {
+                        checkpoints.begin_turn();
+                        checkpoints.before_mutation();
+                        assert!(checkpoints.diff_session().is_ok());
+                    }
+                    checkpoints.diff_session()
+                })
+            })
+            .collect::<Vec<_>>();
+        for thread in threads {
+            assert!(thread.join().unwrap().is_ok());
+        }
     }
 
     struct Touch;

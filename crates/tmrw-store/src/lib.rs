@@ -9,7 +9,7 @@ mod writer;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use tmrw_provider::{AccountSwitch, CacheTurn, MissCause, Role, SharedMessage};
 
 pub use tmrw_core::INTERRUPTED;
@@ -429,17 +429,21 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     if let Some(dir) = path.parent() {
         create_private_dir(dir)?;
     }
-    let conn = Connection::open(path)?;
+    let mut conn = Connection::open(path)?;
     restrict_file(path)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.execute_batch(SCHEMA)?;
-    migrate(&conn)?;
+    migrate(&mut conn)?;
     Ok(conn)
 }
 
-fn migrate(conn: &Connection) -> Result<(), Error> {
+/// In one transaction that takes the write lock first: a process that starts meanwhile waits
+/// for it, then reads the version the first one left, rather than adding a column twice.
+fn migrate(conn: &mut Connection) -> Result<(), Error> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let conn: &Connection = &tx;
     let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version < 2 {
         let has_parent = conn
@@ -476,6 +480,7 @@ fn migrate(conn: &Connection) -> Result<(), Error> {
         "CREATE INDEX IF NOT EXISTS sessions_by_cwd ON sessions(cwd, parent_id)",
         [],
     )?;
+    tx.commit()?;
     Ok(())
 }
 

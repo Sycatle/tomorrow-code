@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use crate::Usage;
 
 /// The lifetime of the entry that holds the tools and the system.
-const PREFIX_TTL: Duration = Duration::from_secs(3600);
+pub(crate) const PREFIX_TTL: Duration = Duration::from_secs(3600);
+/// The lifetime of the entry that ends the conversation.
+pub(crate) const TURN_TTL: Duration = Duration::from_secs(300);
 /// A conversation not heard of for this long is forgotten by the tracker.
 const RETENTION: Duration = Duration::from_secs(24 * 3600);
 /// The shortest prefix the API caches. Anthropic's is 512 tokens on the recent Claude models and
@@ -143,12 +145,17 @@ pub(crate) struct Segments {
 pub(crate) struct Turn {
     pub(crate) key: [u8; 32],
     pub(crate) segments: Segments,
+    /// The lifetime of the longest entry the call writes: [`PREFIX_TTL`] when the request has a
+    /// breakpoint on its prefix (tools, system, frozen context), [`TURN_TTL`] when the end of the
+    /// conversation is its only one. Past it, the call can read nothing.
+    pub(crate) ttl: Duration,
 }
 
 #[derive(Debug)]
 struct LastTurn {
     at: Instant,
     segments: Segments,
+    ttl: Duration,
 }
 
 #[derive(Debug, Default)]
@@ -174,6 +181,7 @@ impl CacheTracker {
             LastTurn {
                 at: now,
                 segments: turn.segments,
+                ttl: turn.ttl,
             },
         );
         let idle = previous
@@ -197,7 +205,7 @@ impl CacheTracker {
             MissCause::ToolsChanged
         } else if previous.segments.system != turn.segments.system {
             MissCause::SystemChanged
-        } else if idle > PREFIX_TTL {
+        } else if idle > previous.ttl {
             MissCause::TtlExpired
         } else if usage.cache_creation_input_tokens == 0
             && usage.context_tokens() < MIN_CACHEABLE_TOKENS
@@ -220,7 +228,7 @@ mod tests {
     /// included.
     #[derive(Default)]
     struct Simulator {
-        written: Option<(Segments, Instant)>,
+        written: Option<(Segments, Instant, Duration)>,
         /// Tokens of the conversation the entry covers.
         covered: u64,
     }
@@ -228,6 +236,8 @@ mod tests {
     /// What one simulated call is made of.
     struct Call {
         segments: Segments,
+        /// The longest lifetime of the entries it writes.
+        ttl: Duration,
         /// Tokens of the whole request.
         tokens: u64,
         /// Thinking blocks sent back on a prefix that is not the one they were signed on.
@@ -236,9 +246,8 @@ mod tests {
 
     impl Simulator {
         fn serve(&mut self, call: &Call, at: Instant) -> (Usage, usize) {
-            let live = self.written.filter(|(segments, written_at)| {
-                *segments == call.segments
-                    && at.saturating_duration_since(*written_at) <= PREFIX_TTL
+            let live = self.written.filter(|(segments, written_at, ttl)| {
+                *segments == call.segments && at.saturating_duration_since(*written_at) <= *ttl
             });
             let cacheable = call.tokens >= MIN_CACHEABLE_TOKENS;
             let (read, written) = match (live, cacheable) {
@@ -250,7 +259,7 @@ mod tests {
                 (None, false) => (0, 0),
             };
             if cacheable {
-                self.written = Some((call.segments, at));
+                self.written = Some((call.segments, at, call.ttl));
                 self.covered = call.tokens;
             }
             (
@@ -275,8 +284,17 @@ mod tests {
     fn call(tools: u8, system: u8, tokens: u64) -> Call {
         Call {
             segments: segments(tools, system),
+            ttl: PREFIX_TTL,
             tokens,
             stale_thinking: 0,
+        }
+    }
+
+    /// A call whose only breakpoint is the end of the conversation.
+    fn short(tools: u8, system: u8, tokens: u64) -> Call {
+        Call {
+            ttl: TURN_TTL,
+            ..call(tools, system, tokens)
         }
     }
 
@@ -294,6 +312,7 @@ mod tests {
                 let turn = Turn {
                     key: [1; 32],
                     segments: call.segments,
+                    ttl: call.ttl,
                 };
                 tracker
                     .observe(&turn, &usage, stale, at)
@@ -339,6 +358,18 @@ mod tests {
     }
 
     #[test]
+    fn each_breakpoint_expires_on_its_own_lifetime() {
+        // Only the end of the conversation is cached: it lives 5 min.
+        let causes = run(&[(0, short(1, 1, 5_000)), (6, short(1, 1, 5_400))]);
+        assert_eq!(causes[1], Some(MissCause::TtlExpired));
+        let causes = run(&[(0, short(1, 1, 5_000)), (5, short(1, 1, 5_400))]);
+        assert_eq!(causes[1], None);
+        // With a prefix breakpoint the entry lives the hour: 6 minutes is nothing.
+        let causes = run(&[(0, call(1, 1, 5_000)), (6, call(1, 1, 5_400))]);
+        assert_eq!(causes[1], None);
+    }
+
+    #[test]
     fn a_request_under_the_minimum_caches_nothing() {
         let causes = run(&[(0, call(1, 1, 300)), (1, call(1, 1, 400))]);
         assert_eq!(
@@ -363,6 +394,7 @@ mod tests {
         let turn = Turn {
             key: [1; 32],
             segments: segments(1, 1),
+            ttl: PREFIX_TTL,
         };
         let usage = |read, written| Usage {
             input_tokens: 40,
@@ -384,6 +416,7 @@ mod tests {
         let turn = Turn {
             key: [1; 32],
             segments: segments(1, 1),
+            ttl: PREFIX_TTL,
         };
         let usage = Usage {
             cache_creation_input_tokens: 5_000,
@@ -420,6 +453,7 @@ mod tests {
         let turn = |key| Turn {
             key: [key; 32],
             segments: segments(1, 1),
+            ttl: PREFIX_TTL,
         };
 
         tracker.observe(&turn(1), &usage, 0, now);

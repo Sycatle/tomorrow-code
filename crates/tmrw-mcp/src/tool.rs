@@ -48,10 +48,6 @@ impl McpTool {
     pub(crate) fn name(&self) -> &str {
         &self.spec.name
     }
-
-    pub(crate) fn belongs_to(&self, server: &str) -> bool {
-        self.server.name() == server
-    }
 }
 
 /// Claude Code keeps letters, digits, `_` and `-` in the names, and turns the rest into `_`.
