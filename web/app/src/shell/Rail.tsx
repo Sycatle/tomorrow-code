@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import { BUILD, GLOBAL, GLOBAL_ONLY_IN_PROJECT, NEW_SESSION, type Page, PILOT } from "../nav";
 import { href, path, project } from "../router";
 import { cycleTheme } from "../theme";
-import { setPaletteOpen } from "../ui";
+import { setNewProjectOpen, setPaletteOpen } from "../ui";
 import { ContextMenu } from "./ContextMenu";
 import { Icon } from "./Icon";
 import { Mark } from "./Mark";
@@ -89,7 +89,15 @@ export function Rail() {
                   </a>
                 )}
               </For>
-              <a class="add" href="#new-project" title={t("nav.new_project")}>
+              <a
+                class="add"
+                href="#new-project"
+                title={t("nav.new_project")}
+                onClick={(e) => {
+                  e.preventDefault();
+                  setNewProjectOpen(true);
+                }}
+              >
                 <Icon name="plus" />
                 <span class="txt">{t("nav.new_project")}</span>
               </a>

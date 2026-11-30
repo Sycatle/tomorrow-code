@@ -579,6 +579,10 @@ pub enum Command {
         project: String,
         message: String,
     },
+    AddProject {
+        host: String,
+        project: NewProject,
+    },
     SetSetting {
         scope: String,
         key: String,
@@ -1603,6 +1607,82 @@ pub struct TerminalInfo {
     pub session: Option<String>,
 }
 
+// ---------------------------------------------------------------------------
+// First launch and new project.
+// ---------------------------------------------------------------------------
+
+/// One thing the daemon found in a folder, shown as a checked or muted line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Detection {
+    pub ok: bool,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FoundFolder {
+    pub path: String,
+    pub detected: Vec<Detection>,
+}
+
+/// What the "New project" dialog offers on a host: its workspace folder, existing folders and repositories to clone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Discovery {
+    pub workspace: String,
+    pub folders: Vec<FoundFolder>,
+    pub repos: Vec<String>,
+}
+
+/// The three ways to add a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "source", rename_all = "snake_case")]
+#[ts(export)]
+pub enum NewProject {
+    Create {
+        name: String,
+        git: bool,
+        github: bool,
+        claude_md: bool,
+    },
+    Open {
+        path: String,
+    },
+    Clone {
+        repo: String,
+    },
+}
+
+/// The Claude Code account the daemon found and reuses as is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ImportedAccount {
+    pub name: String,
+    pub plan: String,
+    pub path: String,
+}
+
+/// Claude Code habits carried over at first launch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Habits {
+    pub skills: u32,
+    pub agents: u32,
+    pub mcp: u32,
+    pub claude_md: bool,
+    pub rules: bool,
+}
+
+/// What the welcome screen shows: the reused account and habits, and the repositories found next to the workspace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Welcome {
+    pub account: Option<ImportedAccount>,
+    pub habits: Option<Habits>,
+    pub found: Vec<String>,
+}
+
 /// Answer of the daemon to an `Intent`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "reply", rename_all = "snake_case")]
@@ -1640,6 +1720,20 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&delta).unwrap(),
             r#"{"seq":7,"change":{"op":"session_remove","id":"s1"}}"#
+        );
+    }
+
+    #[test]
+    fn add_project_wire_format_is_stable() {
+        let cmd = Command::AddProject {
+            host: "atlas".into(),
+            project: NewProject::Clone {
+                repo: "sycatle/dotfiles".into(),
+            },
+        };
+        assert_eq!(
+            serde_json::to_string(&cmd).unwrap(),
+            r#"{"cmd":"add_project","host":"atlas","project":{"source":"clone","repo":"sycatle/dotfiles"}}"#
         );
     }
 

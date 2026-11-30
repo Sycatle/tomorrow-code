@@ -1,5 +1,5 @@
 import { createMemo, createResource, createSignal, For, Show } from "solid-js";
-import { state } from "../../data";
+import { isEmpty, state } from "../../data";
 import { clock, dayClock, duration, longDay, plainDate } from "../../format";
 import type { Bilan } from "../../gen/Bilan";
 import type { BilanPeriod } from "../../gen/BilanPeriod";
@@ -11,6 +11,7 @@ import { Bold } from "../../rich";
 import { href, navigate, project } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
+import { EmptyBig } from "../shared/EmptyBig";
 import "./journal.css";
 
 const ST: Record<SessionState, string> = {
@@ -394,22 +395,35 @@ export default function Journal() {
       <header class="page-head">
         <div>
           <h1>{t("nav.journal")}</h1>
-          <p>{t("journal.sub")}</p>
+          <p>{isEmpty() ? t("onb.nothing") : t("journal.sub")}</p>
         </div>
       </header>
-      <div class="seg jtabs" role="tablist">
-        <button type="button" aria-pressed={tab() === "bilan"} onClick={() => setTab("bilan")}>
-          {t("journal.tab.bilan")}
-        </button>
-        <button type="button" aria-pressed={tab() === "sessions"} onClick={() => setTab("sessions")}>
-          {t("journal.tab.sessions")}
-        </button>
-      </div>
-      <Show when={tab() === "bilan"}>
-        <BilanView />
-      </Show>
-      <Show when={sessionsSeen()}>
-        <SessionsView />
+      <Show
+        when={!isEmpty()}
+        fallback={
+          <>
+            <EmptyBig
+              title={t("empty.journal")}
+              text={t("empty.journal_d")}
+              actions={[{ label: t("empty.journal_act"), run: () => navigate("/nouvelle") }]}
+            />
+          </>
+        }
+      >
+        <div class="seg jtabs" role="tablist">
+          <button type="button" aria-pressed={tab() === "bilan"} onClick={() => setTab("bilan")}>
+            {t("journal.tab.bilan")}
+          </button>
+          <button type="button" aria-pressed={tab() === "sessions"} onClick={() => setTab("sessions")}>
+            {t("journal.tab.sessions")}
+          </button>
+        </div>
+        <Show when={tab() === "bilan"}>
+          <BilanView />
+        </Show>
+        <Show when={sessionsSeen()}>
+          <SessionsView />
+        </Show>
       </Show>
     </main>
   );

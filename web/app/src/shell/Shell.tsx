@@ -15,7 +15,7 @@ import { ALL_PAGES } from "../nav";
 import View from "../pages/view/View";
 import { navigate, path } from "../router";
 import { cycleTheme } from "../theme";
-import { paletteOpen, setContextOpen, setMoreOpen, setPaletteOpen } from "../ui";
+import { newProjectOpen, paletteOpen, setContextOpen, setMoreOpen, setPaletteOpen } from "../ui";
 import { Banners } from "./Banners";
 import { setFavicon } from "./favicon";
 import { MoreSheet } from "./MoreSheet";
@@ -25,6 +25,9 @@ import { TabBar } from "./TabBar";
 import { Toasts } from "./Toasts";
 
 const Palette = lazy(() => import("./Palette"));
+const NewProject = lazy(() =>
+  Promise.all([loadStrings("onboarding"), import("./NewProject")]).then(([, m]) => m),
+);
 const Stub = lazy(() => import("../pages/Stub"));
 /** A lazy page: its code and its strings arrive together. */
 const page = (ns: Namespace | Namespace[], load: () => Promise<{ default: Component }>) =>
@@ -32,8 +35,8 @@ const page = (ns: Namespace | Namespace[], load: () => Promise<{ default: Compon
 const Sessions = page("sessions", () => import("../pages/sessions/Sessions"));
 const SessionPage = page("session", () => import("../pages/session/SessionPage"));
 const Tickets = page("tickets", () => import("../pages/tickets/Tickets"));
-const Capacite = page("capacity", () => import("../pages/capacite/Capacite"));
-const Journal = page("journal", () => import("../pages/journal/Journal"));
+const Capacite = page(["capacity", "onboarding"], () => import("../pages/capacite/Capacite"));
+const Journal = page(["journal", "onboarding"], () => import("../pages/journal/Journal"));
 const Prs = page("prs", () => import("../pages/prs/Prs"));
 const DeliveryPage = page("prs", () => import("../pages/delivery/Delivery"));
 const ExtensionsPage = page("extensions", () => import("../pages/extensions/Extensions"));
@@ -41,7 +44,7 @@ const Reglages = page(["settings", "extensions", "goals"], () => import("../page
 const Systeme = page(["system", "goals"], () => import("../pages/systeme/Systeme"));
 const Nouvelle = page("newSession", () => import("../pages/nouvelle/Nouvelle"));
 const Code = page("code", () => import("../pages/code/Code"));
-const Objectifs = page("goals", () => import("../pages/objectifs/Objectifs"));
+const Objectifs = page(["goals", "onboarding"], () => import("../pages/objectifs/Objectifs"));
 const Objectif = page("goals", () => import("../pages/objectif/Objectif"));
 
 const typing = (el: EventTarget | null) =>
@@ -163,6 +166,11 @@ export function Shell() {
       <MoreSheet />
       <Show when={paletteOpen()}>
         <Palette />
+      </Show>
+      <Show when={newProjectOpen()}>
+        <Suspense>
+          <NewProject />
+        </Suspense>
       </Show>
       <Toasts />
     </div>

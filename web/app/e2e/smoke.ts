@@ -124,6 +124,8 @@ try {
     ["/systeme", ".host", "Système"],
     ["/nouvelle", ".starter", "Nouvelle session"],
     ["/code?p=tomorrow-code", ".pg-code .tn", "Code"],
+    ["/?etat=vide", ".onb .ob-step", "Bienvenue"],
+    ["/objectifs?etat=vide", ".empty-big", "Objectifs vide"],
   ] as const) {
     await send("Page.navigate", { url: `http://127.0.0.1:5199${path}` }, sid);
     await sleep(1800);

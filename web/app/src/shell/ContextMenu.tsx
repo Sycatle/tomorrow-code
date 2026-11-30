@@ -4,7 +4,7 @@ import type { Project } from "../gen/Project";
 import type { Session } from "../gen/Session";
 import { t } from "../i18n";
 import { href, navigate, project } from "../router";
-import { contextOpen, setContextOpen } from "../ui";
+import { contextOpen, setContextOpen, setNewProjectOpen } from "../ui";
 import { Icon, Logo } from "./Icon";
 import { currentProject } from "./scope";
 
@@ -149,7 +149,13 @@ export function ContextMenu() {
           }}
         </For>
         <div class="ctx-foot">
-          <button type="button">
+          <button
+            type="button"
+            onClick={() => {
+              setContextOpen(false);
+              setNewProjectOpen(true);
+            }}
+          >
             <Icon name="plus" />
             {t("nav.new_project")}
           </button>

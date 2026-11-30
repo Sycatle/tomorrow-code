@@ -950,3 +950,13 @@ sont dans `web/mockups/archive/`.
   - « Rédiger » (message de commit par un agent) et « détacher » (terminal d'une session) attendent leurs commandes ;
   - le faux serveur ouvre un shell local par connexion et ignore le redimensionnement ; les terminaux d'agents y sont des shells ;
   - la recherche est une sous-chaîne, sans regex ni filtres.
+
+### État de W11 (2026-11-30)
+
+- **Fait :** Bienvenue (4 étapes, identique à la maquette : compte et habitudes repris, dépôts trouvés ajoutables d'un clic, « Autre… »),
+  fenêtre « Nouveau projet » (nouveau dossier, dossier existant avec ce que le daemon y détecte, clonage ; hôte au choix) ouverte depuis
+  le menu, le sélecteur de contexte et Bienvenue, états vides d'Objectifs, Capacité et Journal (une explication, une action).
+- **Contrat :** `GET /api/welcome` (`Welcome`), `GET /api/discover?host=` (`Discovery`), commande `AddProject(NewProject::{Create, Open, Clone})`
+  qui répond par un `ProjectUpsert`. Les chaînes vivent dans l'espace de noms `onboarding`, chargé avec la page qui s'en sert.
+- **Écarts :** l'état vide de Système (« un seul appareil ») et la dictée, les pièces jointes réelles et l'autocomplétion `@` et `/`
+  de la saisie restent à faire.

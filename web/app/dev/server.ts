@@ -20,6 +20,7 @@ import type { Snapshot } from "../src/gen/Snapshot.ts";
 import type { SystemReport } from "../src/gen/SystemReport.ts";
 import { applyDetailChange } from "../src/sessionState.ts";
 import { attachTerminals, files, git, readFile, saveFile, search, tree } from "./code.ts";
+import { DISCOVERY, projectFrom, WELCOME } from "./project.ts";
 import { extra, makeDecision, makeSession, type Scenario, snapshot } from "./scenarios.ts";
 import { detailFor, liveScript } from "./session.ts";
 import { setSetting, settingsDoc } from "./settings.ts";
@@ -290,6 +291,9 @@ const server = createServer(async (req, res) => {
     const p = url.searchParams.get("p") ?? "";
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify(p ? all.filter((x) => x.project === p) : all));
+  } else if (url.pathname === "/api/discover" || url.pathname === "/api/welcome") {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(url.pathname === "/api/welcome" ? WELCOME : DISCOVERY));
   } else if (url.pathname === "/api/tree") {
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify(tree(url.searchParams.get("dir") ?? "")));
@@ -376,6 +380,8 @@ const server = createServer(async (req, res) => {
       }
     }
     if (cmd.cmd === "save_file") saveFile(cmd.path, cmd.text);
+    if (cmd.cmd === "add_project")
+      emit({ op: "project_upsert", value: projectFrom(cmd.host, cmd.project, state.projects) });
     if (cmd.cmd === "revoke_device") revoked.add(cmd.name);
     if (cmd.cmd === "forget_host") forgotten.add(cmd.host);
     if (cmd.cmd === "set_setting") setSetting(cmd.scope, cmd.key, cmd.value);

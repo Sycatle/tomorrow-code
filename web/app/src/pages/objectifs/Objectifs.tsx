@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { send, state } from "../../data";
+import { isEmpty, send, state } from "../../data";
 import { DAY, nowSecs, plainDate, shortDate, startOfDay } from "../../format";
 import type { Autopilot } from "../../gen/Autopilot";
 import type { Health } from "../../gen/Health";
@@ -9,7 +9,8 @@ import { t } from "../../i18n";
 import { href, project, setProject } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { tip } from "../../tip";
-import { toast } from "../../ui";
+import { setNewProjectOpen, toast } from "../../ui";
+import { EmptyBig } from "../shared/EmptyBig";
 import { NoSource } from "../shared/NoSource";
 import "./objectifs.css";
 
@@ -254,93 +255,107 @@ export default function Objectifs() {
       <header class="page-head">
         <div>
           <h1>{t("nav.goals")}</h1>
-          <p>{t("goals.sub", { n: list().length, pace: rhythm() })}</p>
+          <p>{isEmpty() ? t("onb.nothing") : t("goals.sub", { n: list().length, pace: rhythm() })}</p>
         </div>
-        <div class="actions">
-          <div class="seg" role="group" aria-label={t("goals.view")}>
-            <button type="button" aria-pressed={view() === "cards"} onClick={() => setView("cards")}>
-              {t("goals.cards")}
-            </button>
-            <button type="button" aria-pressed={view() === "cal"} onClick={() => setView("cal")}>
-              {t("goals.calendar")}
-            </button>
-          </div>
-          <button class="btn" type="button" onClick={() => toast(t("goals.new_soon"), { ms: 2000 })}>
-            {t("goals.new")}
-          </button>
-        </div>
-      </header>
-
-      <div class="bar-f">
-        <div class="chips" role="group" aria-label={t("goals.project")}>
-          <button class="chip" type="button" aria-pressed={!project()} onClick={() => setProject("")}>
-            {t("ctx.all")}
-          </button>
-          <For each={state.projects}>
-            {(p) => (
-              <button
-                class="chip"
-                type="button"
-                aria-pressed={project() === p.id}
-                onClick={() => setProject(p.id)}
-              >
-                <span class={`pdot p${p.color}`} />
-                {p.id}
+        <Show when={!isEmpty()}>
+          <div class="actions">
+            <div class="seg" role="group" aria-label={t("goals.view")}>
+              <button type="button" aria-pressed={view() === "cards"} onClick={() => setView("cards")}>
+                {t("goals.cards")}
               </button>
-            )}
-          </For>
-        </div>
-        <span class="sp" />
-        <div class="chips" role="group" aria-label={t("goals.filter")}>
-          <button
-            class="chip"
-            type="button"
-            aria-pressed={filter() === "active"}
-            onClick={() => setFilter("active")}
-          >
-            {t("goals.active")}
-          </button>
-          <button
-            class="chip"
-            type="button"
-            aria-pressed={filter() === "all"}
-            onClick={() => setFilter("all")}
-          >
-            {t("goals.all")}
-          </button>
-        </div>
-      </div>
-
-      <Show
-        when={scoped()?.ticket_source !== "none"}
-        fallback={<NoSource project={scoped() as NonNullable<ReturnType<typeof scoped>>} />}
-      >
-        <p class="lede">
-          <Show when={n("at_risk") + n("blocked") > 0} fallback={<b class="sig-ok">{t("goals.all_ok")}</b>}>
-            <b class="sig-ok">{t("goals.n_ok", { n: n("on_track") })}</b>
-            <Show when={n("at_risk") > 0}>
-              , <b class="sig-warn">{t("goals.n_risk", { n: n("at_risk") })}</b>
-            </Show>
-            <Show when={n("blocked") > 0}>
-              , <b class="sig-bad">{t("goals.n_blocked", { n: n("blocked") })}</b>
-            </Show>
-            . {t("goals.worst_first")}
-          </Show>
-        </p>
-
-        <Show when={view() === "cards"} fallback={<Calendar list={list()} />}>
-          <div class="cards">
-            <For each={list()}>{(o) => <Card o={o} />}</For>
+              <button type="button" aria-pressed={view() === "cal"} onClick={() => setView("cal")}>
+                {t("goals.calendar")}
+              </button>
+            </div>
+            <button class="btn" type="button" onClick={() => toast(t("goals.new_soon"), { ms: 2000 })}>
+              {t("goals.new")}
+            </button>
           </div>
         </Show>
-        <Show when={!project() && withoutSource().length > 0}>
-          <p class="muted" style="margin-top:16px">
-            <button class="lnk" type="button" onClick={() => setProject(withoutSource()[0]?.id ?? "")}>
-              {withoutSource().length === 1
-                ? t("nosource.one_project")
-                : t("nosource.n_projects", { n: withoutSource().length })}
+      </header>
+      <Show
+        when={!isEmpty()}
+        fallback={
+          <>
+            <EmptyBig
+              title={t("empty.goals")}
+              text={t("empty.goals_d")}
+              actions={[{ label: t("empty.goals_act"), run: () => setNewProjectOpen(true) }]}
+            />
+          </>
+        }
+      >
+        <div class="bar-f">
+          <div class="chips" role="group" aria-label={t("goals.project")}>
+            <button class="chip" type="button" aria-pressed={!project()} onClick={() => setProject("")}>
+              {t("ctx.all")}
             </button>
+            <For each={state.projects}>
+              {(p) => (
+                <button
+                  class="chip"
+                  type="button"
+                  aria-pressed={project() === p.id}
+                  onClick={() => setProject(p.id)}
+                >
+                  <span class={`pdot p${p.color}`} />
+                  {p.id}
+                </button>
+              )}
+            </For>
+          </div>
+          <span class="sp" />
+          <div class="chips" role="group" aria-label={t("goals.filter")}>
+            <button
+              class="chip"
+              type="button"
+              aria-pressed={filter() === "active"}
+              onClick={() => setFilter("active")}
+            >
+              {t("goals.active")}
+            </button>
+            <button
+              class="chip"
+              type="button"
+              aria-pressed={filter() === "all"}
+              onClick={() => setFilter("all")}
+            >
+              {t("goals.all")}
+            </button>
+          </div>
+        </div>
+
+        <Show
+          when={scoped()?.ticket_source !== "none"}
+          fallback={<NoSource project={scoped() as NonNullable<ReturnType<typeof scoped>>} />}
+        >
+          <p class="lede">
+            <Show when={n("at_risk") + n("blocked") > 0} fallback={<b class="sig-ok">{t("goals.all_ok")}</b>}>
+              <b class="sig-ok">{t("goals.n_ok", { n: n("on_track") })}</b>
+              <Show when={n("at_risk") > 0}>
+                , <b class="sig-warn">{t("goals.n_risk", { n: n("at_risk") })}</b>
+              </Show>
+              <Show when={n("blocked") > 0}>
+                , <b class="sig-bad">{t("goals.n_blocked", { n: n("blocked") })}</b>
+              </Show>
+              . {t("goals.worst_first")}
+            </Show>
           </p>
+
+          <Show when={view() === "cards"} fallback={<Calendar list={list()} />}>
+            <div class="cards">
+              <For each={list()}>{(o) => <Card o={o} />}</For>
+            </div>
+          </Show>
+          <Show when={!project() && withoutSource().length > 0}>
+            <p class="muted" style="margin-top:16px">
+              <button class="lnk" type="button" onClick={() => setProject(withoutSource()[0]?.id ?? "")}>
+                {withoutSource().length === 1
+                  ? t("nosource.one_project")
+                  : t("nosource.n_projects", { n: withoutSource().length })}
+              </button>
+            </p>
+          </Show>
         </Show>
       </Show>
     </main>

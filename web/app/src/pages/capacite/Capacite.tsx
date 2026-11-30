@@ -1,15 +1,16 @@
 import { createMemo, createResource, createSignal, For, Show } from "solid-js";
-import { send, state } from "../../data";
+import { isEmpty, send, state } from "../../data";
 import { duration, remaining, shortDate, weekday, weekdayLong } from "../../format";
 import type { Account } from "../../gen/Account";
 import type { AccountReport } from "../../gen/AccountReport";
 import type { CapacityReport } from "../../gen/CapacityReport";
 import { locale, t } from "../../i18n";
 import { Bold } from "../../rich";
-import { href } from "../../router";
+import { href, navigate } from "../../router";
 import { Icon, ProviderLogo } from "../../shell/Icon";
 import { hideTip, showTip, tip } from "../../tip";
 import { toast } from "../../ui";
+import { EmptyBig } from "../shared/EmptyBig";
 import "./capacite.css";
 
 const W = 520;
@@ -333,7 +334,7 @@ export default function Capacite() {
       <header class="page-head">
         <div>
           <h1>{t("nav.capacity")}</h1>
-          <p>{t("cap.sub")}</p>
+          <p>{isEmpty() ? t("onb.nothing") : t("cap.sub")}</p>
         </div>
         <div class="actions">
           <a class="btn ghost" href={href("/reglages")}>
@@ -344,163 +345,177 @@ export default function Capacite() {
           </button>
         </div>
       </header>
-
-      <Show when={r()?.alert}>
-        {(al) => (
-          <div class="card alert">
-            <Icon name="alert" />
-            <span>
-              {t("cap.alert", {
-                name: alertAccount()?.name ?? al().account,
-                pct: al().pct,
-                n: al().sessions,
-                target: al().target,
-                thr: al().threshold,
-              })}
-            </span>
-            <button
-              class="btn sm"
-              type="button"
-              onClick={() => {
-                void send({ cmd: "switch_account", from: al().account, to: al().target });
-                toast(t("cap.switched", { n: al().sessions, target: al().target }), {
-                  undo: () => toast(t("tickets.undone")),
-                });
-              }}
-            >
-              {t("cap.switch_now")}
-            </button>
-          </div>
-        )}
-      </Show>
-
-      <Show when={r()}>
-        {(rep) => (
+      <Show
+        when={!isEmpty()}
+        fallback={
           <>
-            <p class="say">
-              {t("cap.say_pre")} <b>{rep().week_pct} %</b> {t("cap.say_mid")}{" "}
-              <b class="sig-warn">{rep().forecast_pct} %</b>
-              <Show when={rep().full_account}>
-                {" "}
-                {t("cap.say_full", {
-                  name: state.accounts.find((a) => a.id === rep().full_account)?.name ?? "",
-                  day: weekday(rep().full_at ?? 0),
+            <EmptyBig
+              title={t("empty.capacity")}
+              text={t("empty.capacity_d")}
+              actions={[{ label: t("empty.capacity_act"), run: () => navigate("/reglages") }]}
+            />
+          </>
+        }
+      >
+        <Show when={r()?.alert}>
+          {(al) => (
+            <div class="card alert">
+              <Icon name="alert" />
+              <span>
+                {t("cap.alert", {
+                  name: alertAccount()?.name ?? al().account,
+                  pct: al().pct,
+                  n: al().sessions,
+                  target: al().target,
+                  thr: al().threshold,
                 })}
-              </Show>
-            </p>
-            <div class="label">
-              {t("cap.accounts")} <span class="n">{state.accounts.length}</span>
+              </span>
+              <button
+                class="btn sm"
+                type="button"
+                onClick={() => {
+                  void send({ cmd: "switch_account", from: al().account, to: al().target });
+                  toast(t("cap.switched", { n: al().sessions, target: al().target }), {
+                    undo: () => toast(t("tickets.undone")),
+                  });
+                }}
+              >
+                {t("cap.switch_now")}
+              </button>
             </div>
-            <div class="accs">
-              <For each={state.accounts}>
-                {(a) => <AccountCard a={a} r={rep().accounts.find((x) => x.account === a.id)} now={now()} />}
-              </For>
-            </div>
+          )}
+        </Show>
 
-            <div class="section">
-              <div class="label">{t("cap.by_project")}</div>
-              <div class="card projs">
-                <For each={rep().projects}>
-                  {(p) => {
-                    const pr = () => state.projects.find((x) => x.id === p.project);
-                    return (
-                      <div class="pj">
-                        <span class="nm">
-                          <span class={`pdot p${pr()?.color ?? 0}`} />
-                          {p.project}
-                        </span>
-                        <span class="tr">
-                          <i style={{ width: `${p.pct}%`, background: `var(--p${pr()?.color ?? 0})` }} />
-                        </span>
-                        <span class="num">{p.pct} %</span>
-                        <small>{p.note}</small>
-                      </div>
-                    );
-                  }}
+        <Show when={r()}>
+          {(rep) => (
+            <>
+              <p class="say">
+                {t("cap.say_pre")} <b>{rep().week_pct} %</b> {t("cap.say_mid")}{" "}
+                <b class="sig-warn">{rep().forecast_pct} %</b>
+                <Show when={rep().full_account}>
+                  {" "}
+                  {t("cap.say_full", {
+                    name: state.accounts.find((a) => a.id === rep().full_account)?.name ?? "",
+                    day: weekday(rep().full_at ?? 0),
+                  })}
+                </Show>
+              </p>
+              <div class="label">
+                {t("cap.accounts")} <span class="n">{state.accounts.length}</span>
+              </div>
+              <div class="accs">
+                <For each={state.accounts}>
+                  {(a) => (
+                    <AccountCard a={a} r={rep().accounts.find((x) => x.account === a.id)} now={now()} />
+                  )}
                 </For>
               </div>
-            </div>
 
-            <div class="section">
-              <div class="label">{t("cap.last30")}</div>
-              <div class="charts">
-                <div class="card card-pad">
-                  <div class="chart-head">
-                    <b>{t("cap.load_day")}</b>
-                    <span class="num">{t("cap.avg", { n: avgLoad() })}</span>
-                  </div>
-                  <div class="legend" style="margin:-4px 0 8px">
-                    <For each={state.projects}>
-                      {(p) => (
-                        <span>
-                          <i style={{ background: `var(--p${p.color})` }} />
-                          {p.id}
-                        </span>
-                      )}
-                    </For>
-                  </div>
-                  <div class="chart">
-                    <LoadChart report={rep()} />
-                  </div>
+              <div class="section">
+                <div class="label">{t("cap.by_project")}</div>
+                <div class="card projs">
+                  <For each={rep().projects}>
+                    {(p) => {
+                      const pr = () => state.projects.find((x) => x.id === p.project);
+                      return (
+                        <div class="pj">
+                          <span class="nm">
+                            <span class={`pdot p${pr()?.color ?? 0}`} />
+                            {p.project}
+                          </span>
+                          <span class="tr">
+                            <i style={{ width: `${p.pct}%`, background: `var(--p${pr()?.color ?? 0})` }} />
+                          </span>
+                          <span class="num">{p.pct} %</span>
+                          <small>{p.note}</small>
+                        </div>
+                      );
+                    }}
+                  </For>
                 </div>
-                <div class="card card-pad">
-                  <div class="chart-head">
-                    <b>{t("cap.hit")}</b>
-                    <span class="num">{t("cap.avg_hit", { n: avgHit() })}</span>
+              </div>
+
+              <div class="section">
+                <div class="label">{t("cap.last30")}</div>
+                <div class="charts">
+                  <div class="card card-pad">
+                    <div class="chart-head">
+                      <b>{t("cap.load_day")}</b>
+                      <span class="num">{t("cap.avg", { n: avgLoad() })}</span>
+                    </div>
+                    <div class="legend" style="margin:-4px 0 8px">
+                      <For each={state.projects}>
+                        {(p) => (
+                          <span>
+                            <i style={{ background: `var(--p${p.color})` }} />
+                            {p.id}
+                          </span>
+                        )}
+                      </For>
+                    </div>
+                    <div class="chart">
+                      <LoadChart report={rep()} />
+                    </div>
                   </div>
-                  <div class="chart">
-                    <HitChart report={rep()} />
+                  <div class="card card-pad">
+                    <div class="chart-head">
+                      <b>{t("cap.hit")}</b>
+                      <span class="num">{t("cap.avg_hit", { n: avgHit() })}</span>
+                    </div>
+                    <div class="chart">
+                      <HitChart report={rep()} />
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
 
-            <div class="section">
-              <div class="label">{t("cap.top")}</div>
-              <div class="list tbl">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>{t("cap.th.session")}</th>
-                      <th class="col-hide">{t("cap.th.account")}</th>
-                      <th class="n">{t("cap.th.share")}</th>
-                      <th class="n col-hide">{t("cap.th.duration")}</th>
-                      <th class="n col-hide">{t("cap.th.cache")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <For each={rep().top}>
-                      {(s) => (
-                        <tr>
-                          <td>
-                            <a href={href(s.session ? `/session?s=${s.session}` : "/journal")}>{s.title}</a>
-                          </td>
-                          <td class="col-hide muted">
-                            {state.accounts.find((a) => a.id === s.account)?.name ?? s.account}
-                          </td>
-                          <td class="n">
-                            {s.share.kind === "percent" ? (
-                              t("cap.share_week_short", { n: s.share.pct })
-                            ) : (
-                              <>
-                                {money(s.share.cents)} ${" "}
-                                <span class="tag" style="margin-left:4px">
-                                  {t("cap.billed")}
-                                </span>
-                              </>
-                            )}
-                          </td>
-                          <td class="n col-hide">{duration(s.secs)}</td>
-                          <td class="n col-hide">{s.cache_pct} %</td>
-                        </tr>
-                      )}
-                    </For>
-                  </tbody>
-                </table>
+              <div class="section">
+                <div class="label">{t("cap.top")}</div>
+                <div class="list tbl">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{t("cap.th.session")}</th>
+                        <th class="col-hide">{t("cap.th.account")}</th>
+                        <th class="n">{t("cap.th.share")}</th>
+                        <th class="n col-hide">{t("cap.th.duration")}</th>
+                        <th class="n col-hide">{t("cap.th.cache")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <For each={rep().top}>
+                        {(s) => (
+                          <tr>
+                            <td>
+                              <a href={href(s.session ? `/session?s=${s.session}` : "/journal")}>{s.title}</a>
+                            </td>
+                            <td class="col-hide muted">
+                              {state.accounts.find((a) => a.id === s.account)?.name ?? s.account}
+                            </td>
+                            <td class="n">
+                              {s.share.kind === "percent" ? (
+                                t("cap.share_week_short", { n: s.share.pct })
+                              ) : (
+                                <>
+                                  {money(s.share.cents)} ${" "}
+                                  <span class="tag" style="margin-left:4px">
+                                    {t("cap.billed")}
+                                  </span>
+                                </>
+                              )}
+                            </td>
+                            <td class="n col-hide">{duration(s.secs)}</td>
+                            <td class="n col-hide">{s.cache_pct} %</td>
+                          </tr>
+                        )}
+                      </For>
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
-          </>
-        )}
+            </>
+          )}
+        </Show>
       </Show>
     </main>
   );

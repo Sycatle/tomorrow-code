@@ -1,6 +1,6 @@
-import { createMemo, lazy, Show } from "solid-js";
-import { state } from "../../data";
-import { t } from "../../i18n";
+import { createMemo, lazy, Show, Suspense } from "solid-js";
+import { isEmpty, state } from "../../data";
+import { loadStrings, t } from "../../i18n";
 import { Lazy } from "../../lazy";
 import { navigate, project } from "../../router";
 import { Icon } from "../../shell/Icon";
@@ -17,6 +17,7 @@ import { Work } from "./Work";
 import "./view.css";
 
 const Drawer = lazy(() => import("./Drawer"));
+const Welcome = lazy(() => Promise.all([loadStrings("onboarding"), import("./Welcome")]).then(([, m]) => m));
 
 export default function View() {
   const scoped = createMemo(() => state.projects.find((p) => p.id === project()));
@@ -46,27 +47,36 @@ export default function View() {
           <PilotSwitch />
         </div>
       </header>
-      <Composer />
-      <Kpis />
-      <div class="grid">
-        <div>
-          <Queue />
-          <Lazy height={300}>
-            <Work />
-          </Lazy>
+      <Show
+        when={!isEmpty()}
+        fallback={
+          <Suspense>
+            <Welcome />
+          </Suspense>
+        }
+      >
+        <Composer />
+        <Kpis />
+        <div class="grid">
+          <div>
+            <Queue />
+            <Lazy height={300}>
+              <Work />
+            </Lazy>
+          </div>
+          <aside>
+            <Lazy height={260}>
+              <Accounts />
+            </Lazy>
+            <Lazy height={320}>
+              <Feed />
+            </Lazy>
+          </aside>
         </div>
-        <aside>
-          <Lazy height={260}>
-            <Accounts />
-          </Lazy>
-          <Lazy height={320}>
-            <Feed />
-          </Lazy>
-        </aside>
-      </div>
-      <Bulk />
-      <Show when={openDecision()}>
-        <Drawer />
+        <Bulk />
+        <Show when={openDecision()}>
+          <Drawer />
+        </Show>
       </Show>
     </main>
   );
