@@ -3,7 +3,7 @@ import { send, state } from "../../data";
 import type { Extensions } from "../../gen/Extensions";
 import type { GitState } from "../../gen/GitState";
 import { t } from "../../i18n";
-import { href, navigate, project } from "../../router";
+import { href, navigate, param, project } from "../../router";
 import { Icon, Logo } from "../../shell/Icon";
 import { toast } from "../../ui";
 import { Center, ProgramIcon } from "./Center";
@@ -76,6 +76,8 @@ export default function Code() {
 
   onMount(() => {
     document.body.classList.add("compact-rail");
+    const file = param("file");
+    if (file) ws.openFile(file);
     const close = (e: MouseEvent) => {
       if (!(e.target as Element).closest(".menu-w")) setMenu(false);
     };

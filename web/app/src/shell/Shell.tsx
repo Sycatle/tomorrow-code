@@ -41,7 +41,7 @@ const Prs = page("prs", () => import("../pages/prs/Prs"));
 const DeliveryPage = page("prs", () => import("../pages/delivery/Delivery"));
 const ExtensionsPage = page("extensions", () => import("../pages/extensions/Extensions"));
 const Reglages = page(["settings", "extensions", "goals"], () => import("../pages/reglages/Reglages"));
-const Systeme = page(["system", "goals"], () => import("../pages/systeme/Systeme"));
+const Systeme = page(["system", "goals", "onboarding"], () => import("../pages/systeme/Systeme"));
 const Nouvelle = page("newSession", () => import("../pages/nouvelle/Nouvelle"));
 const Code = page("code", () => import("../pages/code/Code"));
 const Objectifs = page(["goals", "onboarding"], () => import("../pages/objectifs/Objectifs"));

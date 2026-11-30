@@ -31,6 +31,10 @@ export const fr = {
   "empty.journal_d":
     "Chaque session terminée y laisse son récit, ses preuves et son coût. Le bilan de la semaine se remplit tout seul.",
   "empty.journal_act": "Lancer une session",
+  "empty.system": "Un seul appareil",
+  "empty.system_d":
+    "Tu ne peux piloter cette machine que depuis elle-même. Appaire ton téléphone pour trancher les décisions en déplacement.",
+  "empty.system_act": "Appairer un appareil",
   "np.title": "Nouveau projet",
   "np.close": "Fermer",
   "np.new": "Nouveau dossier",
@@ -85,6 +89,10 @@ export const en: Record<keyof typeof fr, string> = {
   "empty.journal_d":
     "Every finished session leaves its story, its proof and its cost here. The weekly review fills itself.",
   "empty.journal_act": "Start a session",
+  "empty.system": "A single device",
+  "empty.system_d":
+    "You can only steer this machine from itself. Pair your phone to settle decisions on the move.",
+  "empty.system_act": "Pair a device",
   "np.title": "New project",
   "np.close": "Close",
   "np.new": "New folder",

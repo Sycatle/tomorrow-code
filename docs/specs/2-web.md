@@ -971,3 +971,12 @@ sont dans `web/mockups/archive/`.
 - **Chargement :** tout cela est un chunk (`assist`) chargé à la première utilisation ; le tiroir de pièces jointes, la barre d'écoute
   et la zone de dépôt aussi. Le bundler découpait solid-js en trois fichiers qui se compressent moins bien : un seul chunk
   `solid` (`vite.config.ts`). JS initial 39,7 Ko sur 40 : la marge est faible, le prochain ajout à la Vue doit être paresseux.
+
+### État de W13 (2026-11-30)
+
+- **Fait :** aperçu de fichier dans Session (feuille latérale en lecture seule, lignes touchées par la session marquées), ouvert depuis
+  « Fichiers modifiés » et depuis « ouvrir le fichier » d'une étape ; état vide de Système (« un seul appareil ») ; `/code?file=` ouvre
+  le fichier dans Code.
+- **Contrat :** `GET /api/preview?path=` renvoie `FilePreview` (fenêtre du fichier, lignes touchées). Le faux serveur lit le diff git ;
+  le daemon le calculera sur le worktree de la session.
+- **Reste hors maquettes :** le branchement au daemon (tranche 4), les comptes réels dans Réglages, le banc front dans la CI.

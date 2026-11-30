@@ -3,7 +3,7 @@ import type { BodyPart } from "../../gen/BodyPart";
 import type { DiffLine } from "../../gen/DiffLine";
 import type { Step } from "../../gen/Step";
 import { t } from "../../i18n";
-import { navigate } from "../../router";
+import { setPreviewPath } from "./previewState";
 import { Rich } from "./Rich";
 
 function Diff(props: { hunk: string; lines: DiffLine[] }) {
@@ -110,11 +110,7 @@ export function Part(props: { p: BodyPart }) {
         when={props.p.part === "open_file" ? (props.p as Extract<BodyPart, { part: "open_file" }>) : null}
       >
         {(x) => (
-          <button
-            class="raw-toggle"
-            type="button"
-            onClick={() => navigate(`/code?file=${encodeURIComponent(x().path)}`)}
-          >
+          <button class="raw-toggle" type="button" onClick={() => setPreviewPath(x().path)}>
             {t("session.open_file")}
           </button>
         )}

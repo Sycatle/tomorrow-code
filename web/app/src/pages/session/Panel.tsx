@@ -4,8 +4,8 @@ import type { Mate } from "../../gen/Mate";
 import type { SessionDetail } from "../../gen/SessionDetail";
 import type { SessionState } from "../../gen/SessionState";
 import { t } from "../../i18n";
-import { navigate } from "../../router";
 import { Icon } from "../../shell/Icon";
+import { setPreviewPath } from "./previewState";
 
 const ST: Record<SessionState, string> = {
   waiting: "att",
@@ -115,7 +115,7 @@ export function Panel(props: { d: SessionDetail; open: boolean; onClose: () => v
         <div class="files">
           <For each={props.d.files}>
             {(f) => (
-              <button type="button" onClick={() => navigate(`/code?file=${encodeURIComponent(f.path)}`)}>
+              <button type="button" onClick={() => setPreviewPath(f.path)}>
                 <code>{f.path}</code>
                 <Show when={f.added}>
                   <span class="plus">+{f.added}</span>

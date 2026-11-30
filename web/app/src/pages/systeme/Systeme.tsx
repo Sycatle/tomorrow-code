@@ -1,5 +1,5 @@
 import { createResource, createSignal, For, onCleanup, Show } from "solid-js";
-import { send, state } from "../../data";
+import { isEmpty, send, state } from "../../data";
 import { ago, clock, nowSecs } from "../../format";
 import type { AuditKind } from "../../gen/AuditKind";
 import type { HostReport } from "../../gen/HostReport";
@@ -11,6 +11,7 @@ import { href } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
 import { Rich } from "../session/Rich";
+import { EmptyBig } from "../shared/EmptyBig";
 import "./systeme.css";
 
 const KIND: Record<AuditKind, [string, string]> = {
@@ -159,6 +160,8 @@ function Host(props: { h: HostReport; mutate: () => void }) {
 export default function Systeme() {
   const [report, { refetch }] = createResource(load);
   const [adding, setAdding] = createSignal(false);
+  const [skip, setSkip] = createSignal(false);
+  const empty = () => isEmpty() && !skip();
   const [pair, setPair] = createSignal<Pairing | null>(null);
   const [ttl, setTtl] = createSignal(299);
   const [filter, setFilter] = createSignal("all");
@@ -189,213 +192,231 @@ export default function Systeme() {
       <header class="page-head">
         <div>
           <h1>{t("nav.system")}</h1>
-          <p>{t("sys.sub")}</p>
+          <p>{empty() ? t("onb.nothing") : t("sys.sub")}</p>
         </div>
       </header>
-
-      <Show when={report()}>
-        {(r) => (
-          <>
-            <section class="section" id="hotes">
-              <div class="label">
-                {t("sys.hosts")} <span class="n">{r().hosts.length}</span>
-                <span class="sp" />
-                <button
-                  class="btn sm"
-                  type="button"
-                  style="text-transform:none;letter-spacing:0"
-                  onClick={() => setAdding(!adding())}
-                >
-                  {t("sys.add_host")}
-                </button>
-              </div>
-              <div class="hosts">
-                <For each={r().hosts}>{(h) => <Host h={h} mutate={() => void refetch()} />}</For>
-              </div>
-              <Show when={adding()}>
-                <div class="card add-host">
-                  <b class="strong">{t("sys.add_machine")}</b>
-                  <ol>
-                    <li>
-                      {t("sys.add_1")} <code>curl -fsSL tmrw.sh | sh</code> {t("sys.add_then")}{" "}
-                      <code>tmrw daemon --join</code>.
-                    </li>
-                    <li>
-                      {t("sys.add_2")}{" "}
-                      <input
-                        class="input"
-                        inputmode="numeric"
-                        maxlength="6"
-                        placeholder="000000"
-                        style="width:110px;display:inline-block;height:28px;margin-left:4px;font-family:var(--mono)"
-                        ref={(el) => queueMicrotask(() => el.focus())}
-                        onInput={(e) => {
-                          if (e.currentTarget.value.length === 6) {
-                            void send({ cmd: "join_host", code: e.currentTarget.value });
-                            e.currentTarget.value = "";
-                            setAdding(false);
-                            toast(t("sys.joined"));
-                          }
-                        }}
-                      />
-                    </li>
-                    <li>{t("sys.add_3")}</li>
-                  </ol>
+      <Show
+        when={!empty()}
+        fallback={
+          <EmptyBig
+            title={t("empty.system")}
+            text={t("empty.system_d")}
+            actions={[
+              {
+                label: t("empty.system_act"),
+                run: () => {
+                  setSkip(true);
+                  void openPair();
+                },
+              },
+            ]}
+          />
+        }
+      >
+        <Show when={report()}>
+          {(r) => (
+            <>
+              <section class="section" id="hotes">
+                <div class="label">
+                  {t("sys.hosts")} <span class="n">{r().hosts.length}</span>
+                  <span class="sp" />
+                  <button
+                    class="btn sm"
+                    type="button"
+                    style="text-transform:none;letter-spacing:0"
+                    onClick={() => setAdding(!adding())}
+                  >
+                    {t("sys.add_host")}
+                  </button>
                 </div>
-              </Show>
-            </section>
+                <div class="hosts">
+                  <For each={r().hosts}>{(h) => <Host h={h} mutate={() => void refetch()} />}</For>
+                </div>
+                <Show when={adding()}>
+                  <div class="card add-host">
+                    <b class="strong">{t("sys.add_machine")}</b>
+                    <ol>
+                      <li>
+                        {t("sys.add_1")} <code>curl -fsSL tmrw.sh | sh</code> {t("sys.add_then")}{" "}
+                        <code>tmrw daemon --join</code>.
+                      </li>
+                      <li>
+                        {t("sys.add_2")}{" "}
+                        <input
+                          class="input"
+                          inputmode="numeric"
+                          maxlength="6"
+                          placeholder="000000"
+                          style="width:110px;display:inline-block;height:28px;margin-left:4px;font-family:var(--mono)"
+                          ref={(el) => queueMicrotask(() => el.focus())}
+                          onInput={(e) => {
+                            if (e.currentTarget.value.length === 6) {
+                              void send({ cmd: "join_host", code: e.currentTarget.value });
+                              e.currentTarget.value = "";
+                              setAdding(false);
+                              toast(t("sys.joined"));
+                            }
+                          }}
+                        />
+                      </li>
+                      <li>{t("sys.add_3")}</li>
+                    </ol>
+                  </div>
+                </Show>
+              </section>
 
-            <section class="section">
-              <div class="label" id="appareils">
-                {t("sys.devices")} <span class="n">{r().devices.length}</span>
-                <span class="sp" />
-                <button
-                  class="btn sm"
-                  type="button"
-                  style="text-transform:none;letter-spacing:0"
-                  onClick={() => void openPair()}
-                >
-                  {t("sys.pair")}
-                </button>
-              </div>
-              <div class="list">
-                <For each={r().devices}>
-                  {(d) => (
-                    <div class="item dev">
-                      <span class="ico">
-                        <Icon name={d.kind === "phone" ? "phone" : "laptop"} />
-                      </span>
-                      <span class="t">
-                        <b>{d.name}</b>
-                        <small>
-                          {d.detail} · {t("sys.seen", { when: d.current ? t("sys.now") : ago(d.seen) })}
-                        </small>
-                      </span>
-                      <span class="meta">
+              <section class="section">
+                <div class="label" id="appareils">
+                  {t("sys.devices")} <span class="n">{r().devices.length}</span>
+                  <span class="sp" />
+                  <button
+                    class="btn sm"
+                    type="button"
+                    style="text-transform:none;letter-spacing:0"
+                    onClick={() => void openPair()}
+                  >
+                    {t("sys.pair")}
+                  </button>
+                </div>
+                <div class="list">
+                  <For each={r().devices}>
+                    {(d) => (
+                      <div class="item dev">
+                        <span class="ico">
+                          <Icon name={d.kind === "phone" ? "phone" : "laptop"} />
+                        </span>
+                        <span class="t">
+                          <b>{d.name}</b>
+                          <small>
+                            {d.detail} · {t("sys.seen", { when: d.current ? t("sys.now") : ago(d.seen) })}
+                          </small>
+                        </span>
+                        <span class="meta">
+                          <Show
+                            when={d.current}
+                            fallback={
+                              <button
+                                class="btn sm danger"
+                                type="button"
+                                onClick={() => {
+                                  void send({ cmd: "revoke_device", name: d.name });
+                                  void refetch();
+                                  toast(t("sys.revoked", { name: d.name }), {
+                                    undo: () => toast(t("sys.restored")),
+                                  });
+                                }}
+                              >
+                                {t("sys.revoke")}
+                              </button>
+                            }
+                          >
+                            <span class="tag">{t("sys.this_device")}</span>
+                          </Show>
+                        </span>
+                      </div>
+                    )}
+                  </For>
+                </div>
+                <Show when={pair()}>
+                  {(p) => (
+                    <div class="card pair">
+                      <div class="qr" aria-label={t("sys.qr")} innerHTML={p().qr_svg} />
+                      <div>
+                        <h3>{t("sys.scan")}</h3>
+                        <p class="muted" style="margin:4px 0 0">
+                          {t("sys.pair_text")}{" "}
+                          <b class="num strong">
+                            {Math.floor(ttl() / 60)}:{String(Math.max(0, ttl() % 60)).padStart(2, "0")}
+                          </b>
+                          . {t("sys.pair_net")}
+                        </p>
+                        <ol>
+                          <li>{t("sys.pair_1")}</li>
+                          <li>{t("sys.pair_2")}</li>
+                          <li>{t("sys.pair_3")}</li>
+                        </ol>
+                        <p class="muted" style="margin:12px 0 0;font-size:var(--fs-xs)">
+                          {t("sys.pair_cli")} <code>tmrw web pair</code> {t("sys.pair_cli2")}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </Show>
+              </section>
+
+              <section class="section" id="maintenance">
+                <div class="label">{t("sys.maintenance")}</div>
+                <div class="list maint">
+                  <For each={r().maintenance}>
+                    {(m) => (
+                      <div class="row">
+                        <span>
+                          <b>{m.title}</b>
+                          <small>{m.detail}</small>
+                        </span>
                         <Show
-                          when={d.current}
+                          when={m.id === "retention"}
                           fallback={
                             <button
-                              class="btn sm danger"
+                              class={`btn sm ${m.id === "update" ? "" : "ghost"}`}
                               type="button"
                               onClick={() => {
-                                void send({ cmd: "revoke_device", name: d.name });
-                                void refetch();
-                                toast(t("sys.revoked", { name: d.name }), {
-                                  undo: () => toast(t("sys.restored")),
-                                });
+                                void send({ cmd: "run_maintenance", id: m.id });
+                                toast(t(`sys.m.${m.id}` as Key));
                               }}
                             >
-                              {t("sys.revoke")}
+                              {t(`sys.m.${m.id}_btn` as Key)}
                             </button>
                           }
                         >
-                          <span class="tag">{t("sys.this_device")}</span>
+                          <a class="btn sm ghost" href={href("/reglages")}>
+                            {t("goal.tune")}
+                          </a>
                         </Show>
-                      </span>
-                    </div>
-                  )}
-                </For>
-              </div>
-              <Show when={pair()}>
-                {(p) => (
-                  <div class="card pair">
-                    <div class="qr" aria-label={t("sys.qr")} innerHTML={p().qr_svg} />
-                    <div>
-                      <h3>{t("sys.scan")}</h3>
-                      <p class="muted" style="margin:4px 0 0">
-                        {t("sys.pair_text")}{" "}
-                        <b class="num strong">
-                          {Math.floor(ttl() / 60)}:{String(Math.max(0, ttl() % 60)).padStart(2, "0")}
-                        </b>
-                        . {t("sys.pair_net")}
-                      </p>
-                      <ol>
-                        <li>{t("sys.pair_1")}</li>
-                        <li>{t("sys.pair_2")}</li>
-                        <li>{t("sys.pair_3")}</li>
-                      </ol>
-                      <p class="muted" style="margin:12px 0 0;font-size:var(--fs-xs)">
-                        {t("sys.pair_cli")} <code>tmrw web pair</code> {t("sys.pair_cli2")}
-                      </p>
-                    </div>
-                  </div>
-                )}
-              </Show>
-            </section>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </section>
 
-            <section class="section" id="maintenance">
-              <div class="label">{t("sys.maintenance")}</div>
-              <div class="list maint">
-                <For each={r().maintenance}>
-                  {(m) => (
-                    <div class="row">
-                      <span>
-                        <b>{m.title}</b>
-                        <small>{m.detail}</small>
-                      </span>
-                      <Show
-                        when={m.id === "retention"}
-                        fallback={
-                          <button
-                            class={`btn sm ${m.id === "update" ? "" : "ghost"}`}
-                            type="button"
-                            onClick={() => {
-                              void send({ cmd: "run_maintenance", id: m.id });
-                              toast(t(`sys.m.${m.id}` as Key));
-                            }}
-                          >
-                            {t(`sys.m.${m.id}_btn` as Key)}
-                          </button>
-                        }
+              <section class="section" id="securite">
+                <div class="label">
+                  {t("sys.audit")}
+                  <span class="sp" />
+                  <code style="text-transform:none;letter-spacing:0">tmrw audit</code>
+                </div>
+                <div class="chips" style="margin-bottom:10px" role="group" aria-label={t("sys.filter")}>
+                  <For each={FILTERS}>
+                    {([k, key]) => (
+                      <button
+                        class="chip"
+                        type="button"
+                        aria-pressed={filter() === k}
+                        onClick={() => setFilter(k)}
                       >
-                        <a class="btn sm ghost" href={href("/reglages")}>
-                          {t("goal.tune")}
-                        </a>
-                      </Show>
-                    </div>
-                  )}
-                </For>
-              </div>
-            </section>
-
-            <section class="section" id="securite">
-              <div class="label">
-                {t("sys.audit")}
-                <span class="sp" />
-                <code style="text-transform:none;letter-spacing:0">tmrw audit</code>
-              </div>
-              <div class="chips" style="margin-bottom:10px" role="group" aria-label={t("sys.filter")}>
-                <For each={FILTERS}>
-                  {([k, key]) => (
-                    <button
-                      class="chip"
-                      type="button"
-                      aria-pressed={filter() === k}
-                      onClick={() => setFilter(k)}
-                    >
-                      {t(key)}
-                    </button>
-                  )}
-                </For>
-              </div>
-              <div class="list">
-                <For each={events()}>
-                  {(a) => (
-                    <div class="ev">
-                      <span class="t">{clock(a.at)}</span>
-                      <span class={`tag ${KIND[a.kind][0]}`}>{a.label}</span>
-                      <span class="txt">
-                        <Rich text={a.text} />
-                        <span class="s">{a.session}</span>
-                      </span>
-                    </div>
-                  )}
-                </For>
-              </div>
-            </section>
-          </>
-        )}
+                        {t(key)}
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <div class="list">
+                  <For each={events()}>
+                    {(a) => (
+                      <div class="ev">
+                        <span class="t">{clock(a.at)}</span>
+                        <span class={`tag ${KIND[a.kind][0]}`}>{a.label}</span>
+                        <span class="txt">
+                          <Rich text={a.text} />
+                          <span class="s">{a.session}</span>
+                        </span>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </section>
+            </>
+          )}
+        </Show>
       </Show>
     </main>
   );

@@ -1,4 +1,15 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+} from "solid-js";
 import { send } from "../../data";
 import type { SessionState } from "../../gen/SessionState";
 import { t } from "../../i18n";
@@ -9,6 +20,7 @@ import { toast } from "../../ui";
 import { Queued, SessionComposer, Team } from "./Dock";
 import { TurnView } from "./Feed";
 import { Panel } from "./Panel";
+import { previewPath, setPreviewPath } from "./previewState";
 import { createSessionDetail } from "./store";
 import "./session.css";
 
@@ -21,6 +33,7 @@ const ST: Record<SessionState, string> = {
   failed: "bad",
 };
 const PANEL_KEY = "tmrw-panel";
+const Preview = lazy(() => import("./Preview"));
 
 export default function SessionPage() {
   const session = createSessionDetail(() => param("s") ?? "");
@@ -91,113 +104,122 @@ export default function SessionPage() {
   };
 
   return (
-    <div class="pg-session" style="display:contents">
-      <Show
-        when={d()}
-        fallback={
-          <main class="page">
-            <Show
-              when={session.load() === "loading"}
-              fallback={
-                <div class="box">
-                  <div class="calm">
-                    <span>{session.load() === "missing" ? t("session.missing") : t("state.error")}</span>
+    <>
+      <div class="pg-session" style="display:contents">
+        <Show
+          when={d()}
+          fallback={
+            <main class="page">
+              <Show
+                when={session.load() === "loading"}
+                fallback={
+                  <div class="box">
+                    <div class="calm">
+                      <span>{session.load() === "missing" ? t("session.missing") : t("state.error")}</span>
+                    </div>
+                  </div>
+                }
+              >
+                <div class="box" style="min-height:64px" />
+                <div class="box" style="min-height:160px;margin-top:12px" />
+              </Show>
+            </main>
+          }
+        >
+          {(detail) => (
+            <div class="sess" classList={{ "with-panel": panelOpen() }}>
+              <div class="s-col">
+                <header class="s-head">
+                  <div class="s-title">
+                    <a class="btn ghost icon" href={href("/")} title={t("nav.view")}>
+                      <Icon name="left" />
+                    </a>
+                    <span class={`st ${ST[detail().head.state]}`} />
+                    <h1>{detail().head.title}</h1>
+                    <button class="btn" type="button" title={t("session.undo_title")} onClick={undoTurn}>
+                      <Icon name="undo" />
+                      <span class="txt-sm">{t("session.undo")}</span>
+                    </button>
+                    <button
+                      class="btn"
+                      type="button"
+                      title={t("session.stop_title")}
+                      disabled={detail().head.state !== "working"}
+                      onClick={interrupt}
+                    >
+                      <Icon name="stop" />
+                      <span class="txt-sm">{t("session.stop")}</span>
+                    </button>
+                    <button
+                      class="btn icon"
+                      type="button"
+                      title={t("session.panel_btn")}
+                      onClick={() => setPanel(!panelOpen())}
+                    >
+                      <Icon name="panel" />
+                    </button>
+                  </div>
+                  <div class="s-meta">
+                    <span class="tag mono">
+                      <Icon name="branch" />
+                      {detail().head.branch}
+                    </span>
+                    <span class="tag mono hide-m">{detail().head.project}</span>
+                    <Show when={detail().head.ticket}>
+                      <a class="tag mono hide-m" href={href("/tickets")} style="text-decoration:none">
+                        {detail().head.ticket}
+                      </a>
+                    </Show>
+                    <span class="sb">
+                      <span>
+                        {t("session.context_pct")} <b>{detail().head.context_pct} %</b>
+                      </span>
+                      <span>
+                        {t("session.cache_pct")} <b>{detail().head.cache_pct} %</b>
+                      </span>
+                      <span>
+                        {t("session.cost")} <b>{detail().head.cost}</b>
+                      </span>
+                    </span>
+                  </div>
+                </header>
+
+                <div class="feed" ref={feed} onScroll={onScroll}>
+                  <For each={detail().turns}>
+                    {(turn, i) => {
+                      const view = (
+                        <TurnView
+                          turn={turn}
+                          last={i() === detail().turns.length - 1}
+                          waiting={detail().waiting}
+                        />
+                      );
+                      // Older turns are built when scrolled to: a long session opens on its last turns.
+                      return i() < detail().turns.length - 2 ? <Lazy height={420}>{view}</Lazy> : view;
+                    }}
+                  </For>
+                </div>
+
+                <div class="dock">
+                  <div class="dock-in">
+                    <Team team={detail().team} />
+                    <Queued items={detail().queued} />
+                    <SessionComposer d={detail()} />
                   </div>
                 </div>
-              }
-            >
-              <div class="box" style="min-height:64px" />
-              <div class="box" style="min-height:160px;margin-top:12px" />
-            </Show>
-          </main>
-        }
-      >
-        {(detail) => (
-          <div class="sess" classList={{ "with-panel": panelOpen() }}>
-            <div class="s-col">
-              <header class="s-head">
-                <div class="s-title">
-                  <a class="btn ghost icon" href={href("/")} title={t("nav.view")}>
-                    <Icon name="left" />
-                  </a>
-                  <span class={`st ${ST[detail().head.state]}`} />
-                  <h1>{detail().head.title}</h1>
-                  <button class="btn" type="button" title={t("session.undo_title")} onClick={undoTurn}>
-                    <Icon name="undo" />
-                    <span class="txt-sm">{t("session.undo")}</span>
-                  </button>
-                  <button
-                    class="btn"
-                    type="button"
-                    title={t("session.stop_title")}
-                    disabled={detail().head.state !== "working"}
-                    onClick={interrupt}
-                  >
-                    <Icon name="stop" />
-                    <span class="txt-sm">{t("session.stop")}</span>
-                  </button>
-                  <button
-                    class="btn icon"
-                    type="button"
-                    title={t("session.panel_btn")}
-                    onClick={() => setPanel(!panelOpen())}
-                  >
-                    <Icon name="panel" />
-                  </button>
-                </div>
-                <div class="s-meta">
-                  <span class="tag mono">
-                    <Icon name="branch" />
-                    {detail().head.branch}
-                  </span>
-                  <span class="tag mono hide-m">{detail().head.project}</span>
-                  <Show when={detail().head.ticket}>
-                    <a class="tag mono hide-m" href={href("/tickets")} style="text-decoration:none">
-                      {detail().head.ticket}
-                    </a>
-                  </Show>
-                  <span class="sb">
-                    <span>
-                      {t("session.context_pct")} <b>{detail().head.context_pct} %</b>
-                    </span>
-                    <span>
-                      {t("session.cache_pct")} <b>{detail().head.cache_pct} %</b>
-                    </span>
-                    <span>
-                      {t("session.cost")} <b>{detail().head.cost}</b>
-                    </span>
-                  </span>
-                </div>
-              </header>
-
-              <div class="feed" ref={feed} onScroll={onScroll}>
-                <For each={detail().turns}>
-                  {(turn, i) => {
-                    const view = (
-                      <TurnView
-                        turn={turn}
-                        last={i() === detail().turns.length - 1}
-                        waiting={detail().waiting}
-                      />
-                    );
-                    // Older turns are built when scrolled to: a long session opens on its last turns.
-                    return i() < detail().turns.length - 2 ? <Lazy height={420}>{view}</Lazy> : view;
-                  }}
-                </For>
               </div>
-
-              <div class="dock">
-                <div class="dock-in">
-                  <Team team={detail().team} />
-                  <Queued items={detail().queued} />
-                  <SessionComposer d={detail()} />
-                </div>
-              </div>
+              <Panel d={detail()} open={panelOpen()} onClose={() => setPanel(false)} />
             </div>
-            <Panel d={detail()} open={panelOpen()} onClose={() => setPanel(false)} />
-          </div>
+          )}
+        </Show>
+      </div>
+      <Show when={previewPath()}>
+        {(path) => (
+          <Suspense>
+            <Preview path={path()} onClose={() => setPreviewPath(null)} />
+          </Suspense>
         )}
       </Show>
-    </div>
+    </>
   );
 }

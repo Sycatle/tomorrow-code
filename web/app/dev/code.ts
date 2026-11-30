@@ -7,6 +7,7 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
 import type { FileContent } from "../src/gen/FileContent.ts";
 import type { FileHits } from "../src/gen/FileHits.ts";
+import type { FilePreview } from "../src/gen/FilePreview.ts";
 import type { GitChange } from "../src/gen/GitChange.ts";
 import type { GitMark } from "../src/gen/GitMark.ts";
 import type { GitState } from "../src/gen/GitState.ts";
@@ -96,6 +97,23 @@ export function readFile(path: string): FileContent {
   if (statSync(full).size > 2_000_000)
     return { path, text: "// File too large to open here.", language: "text" };
   return { path, text: readFileSync(full, "utf8"), language: LANGUAGE[extname(full)] ?? "text" };
+}
+
+/** A window around what git says changed in the file; a file git sees unchanged gets a made-up window, for the design. */
+export function preview(path: string): FilePreview {
+  const lines = readFile(path).text.split("\n");
+  const changed: number[] = [];
+  try {
+    const out = execFileSync("git", ["diff", "-U0", "HEAD", "--", path], { cwd: ROOT, encoding: "utf8" });
+    for (const m of out.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm))
+      for (let i = 0; i < Math.max(1, Number(m[2] ?? 1)); i++) changed.push(Number(m[1]) + i);
+  } catch {
+    // not tracked: no marks
+  }
+  if (!changed.length) changed.push(...Array.from({ length: 9 }, (_, i) => 12 + i));
+  const start = Math.max(1, (changed[0] ?? 1) - 8);
+  const end = Math.min(lines.length, (changed[changed.length - 1] ?? start) + 8);
+  return { path, start, lines: lines.slice(start - 1, end), changed };
 }
 
 export function saveFile(path: string, text: string): void {

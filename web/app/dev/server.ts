@@ -19,7 +19,7 @@ import type { SessionDetail } from "../src/gen/SessionDetail.ts";
 import type { Snapshot } from "../src/gen/Snapshot.ts";
 import type { SystemReport } from "../src/gen/SystemReport.ts";
 import { applyDetailChange } from "../src/sessionState.ts";
-import { attachTerminals, files, git, readFile, saveFile, search, tree } from "./code.ts";
+import { attachTerminals, files, git, preview, readFile, saveFile, search, tree } from "./code.ts";
 import { DISCOVERY, projectFrom, WELCOME } from "./project.ts";
 import { extra, makeDecision, makeSession, type Scenario, snapshot } from "./scenarios.ts";
 import { detailFor, liveScript } from "./session.ts";
@@ -306,6 +306,14 @@ const server = createServer(async (req, res) => {
     try {
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify(readFile(url.searchParams.get("path") ?? "")));
+    } catch {
+      res.statusCode = 404;
+      res.end();
+    }
+  } else if (url.pathname === "/api/preview") {
+    try {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(preview(url.searchParams.get("path") ?? "")));
     } catch {
       res.statusCode = 404;
       res.end();

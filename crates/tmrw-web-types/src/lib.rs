@@ -1597,6 +1597,16 @@ pub struct GitState {
     pub worktrees: Vec<Worktree>,
 }
 
+/// A window of a file as a session changed it: the lines from `start`, and which of them the session touched (1-based).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FilePreview {
+    pub path: String,
+    pub start: u32,
+    pub lines: Vec<String>,
+    pub changed: Vec<u32>,
+}
+
 /// A persistent terminal served by the daemon: closing its tab hides it, it keeps running.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
