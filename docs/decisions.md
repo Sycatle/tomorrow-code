@@ -808,3 +808,6 @@ CodeMirror et de xterm.js, donc d'un bundler. Le binaire reste unique, le front 
     ≤ 0,1 ms ; tas 1,2 Mo.
   - Le rendu des deltas est équivalent, mais Leptos consomme 80 % du budget de 40 Ko avant la première
     fonctionnalité, et le WASM grossit avec l'application. Solid est confirmé.
+- File T'attend (même jour) : jamais de page qui s'allonge, « Tout voir » ouvre un cadre de 8 lignes à scroll interne
+  virtualisé (plein écran sur téléphone), puces de filtre, clavier `A` et `Maj-X`, pastille « n nouvelles ». Splash
+  inline et squelette de chargement. La Vue reprend le CSS et le DOM des maquettes (fidélité exigée).

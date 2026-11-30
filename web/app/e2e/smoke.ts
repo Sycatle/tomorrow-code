@@ -24,7 +24,7 @@ async function waitFor(url: string): Promise<void> {
   throw new Error(`${url} ne répond pas`);
 }
 
-run("node", ["dev/server.ts", "--scenario", values.scenario ?? "default", "--tick", "200"]);
+run("node", ["dev/server.ts", "--scenario", values.scenario ?? "default", "--tick", "0"]);
 run("pnpm", ["exec", "vite", "--host", "127.0.0.1", "--port", "5199", "--strictPort"]);
 run("obscura", ["serve", "--port", "9444", "--allow-private-network"]);
 
@@ -72,7 +72,25 @@ try {
   if (count < 1) throw new Error("aucune décision comptée dans le menu");
   await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))");
   await sleep(200);
-  if (!(await evaluate("!!document.querySelector('.palette')"))) throw new Error("la palette ne s'ouvre pas");
+  if (!(await evaluate("!document.querySelector('#palette')?.hidden")))
+    throw new Error("la palette ne s'ouvre pas");
+  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  const rows = Number(await evaluate("document.querySelectorAll('.qr').length"));
+  if (rows < 1) throw new Error("la file T'attend est vide");
+  await evaluate("document.querySelector('.qr .btn.primary')?.click()");
+  await sleep(450);
+  const after = Number(await evaluate("document.querySelectorAll('.qr').length"));
+  if (after !== rows - 1) throw new Error(`décision non retirée (${rows} -> ${after})`);
+  if (!(await evaluate("!!document.querySelector('#toast button')")))
+    throw new Error("pas de toast d'annulation");
+  await evaluate("document.querySelector('#toast button')?.click()");
+  await sleep(450);
+  if (Number(await evaluate("document.querySelectorAll('.qr').length")) !== rows)
+    throw new Error("annulation sans effet");
+  await evaluate("document.querySelector('.qr')?.click()");
+  await sleep(150);
+  if (!(await evaluate("!document.querySelector('.drawer-scrim')?.hidden")))
+    throw new Error("le tiroir ne s'ouvre pas");
   const manifest = await fetch("http://127.0.0.1:5199/manifest.webmanifest");
   if (!manifest.ok) throw new Error("manifest absent");
   console.log("ok");

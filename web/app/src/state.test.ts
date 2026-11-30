@@ -17,6 +17,7 @@ const decision = (id: string, impact: number): Decision => ({
   objective: null,
   project: null,
   outside_envelope: false,
+  detail: { kind: "permission", command: "", note: "" },
 });
 
 const empty = (): Snapshot => ({
@@ -27,6 +28,10 @@ const empty = (): Snapshot => ({
   sessions: [],
   objectives: [],
   accounts: [],
+  feed: [],
+  delivered: [],
+  periods: [],
+  settings: { autopilot: true, auto_switch: true },
 });
 
 describe("applyDelta", () => {

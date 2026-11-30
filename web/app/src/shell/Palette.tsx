@@ -3,15 +3,13 @@ import { state } from "../data";
 import { locale, setLocale, t } from "../i18n";
 import { ALL_PAGES } from "../nav";
 import { navigate } from "../router";
-import { cycleTheme } from "../theme";
+import { applyTheme, THEMES } from "../theme";
 import { paletteOpen, setPaletteOpen, toast } from "../ui";
-import { Icon } from "./Icon";
-import type { IconName } from "./icons";
 
 interface Entry {
   group: string;
   label: string;
-  icon: IconName;
+  hint: string;
   run: () => void;
 }
 
@@ -19,52 +17,65 @@ export function Palette() {
   const [query, setQuery] = createSignal("");
   const [index, setIndex] = createSignal(0);
   const close = () => setPaletteOpen(false);
+  let input: HTMLInputElement | undefined;
 
   const entries = createMemo<Entry[]>(() => [
-    ...ALL_PAGES.map((p) => ({
-      group: t("palette.pages"),
+    ...ALL_PAGES.filter((p) => p.id !== "new").map((p) => ({
+      group: t("palette.go"),
       label: t(p.label),
-      icon: p.icon,
+      hint: p.key ? `g ${p.key}` : "",
       run: () => navigate(p.path),
     })),
     ...state.projects.map((p) => ({
       group: t("palette.projects"),
       label: p.id,
-      icon: "folder" as const,
+      hint: p.path,
       run: () => navigate("/", { project: p.id }),
+    })),
+    { group: t("palette.actions"), label: t("nav.new_session"), hint: "n", run: () => navigate("/nouvelle") },
+    {
+      group: t("palette.actions"),
+      label: t("palette.pair"),
+      hint: t("palette.pair_hint"),
+      run: () => navigate("/systeme"),
+    },
+    ...THEMES.map((th) => ({
+      group: t("palette.actions"),
+      label: t("palette.theme", { name: t(`theme.${th}` as const) }),
+      hint: "",
+      run: () => applyTheme(th),
     })),
     {
       group: t("palette.actions"),
-      label: t("nav.new_session"),
-      icon: "plus",
-      run: () => navigate("/nouvelle"),
-    },
-    { group: t("palette.actions"), label: t("nav.theme"), icon: "contrast", run: cycleTheme },
-    {
-      group: t("palette.actions"),
-      label: `${t("nav.language")} · ${locale() === "fr" ? "English" : "Français"}`,
-      icon: "more",
+      label: t("palette.language", { name: locale() === "fr" ? "English" : "Français" }),
+      hint: "",
       run: () => void setLocale(locale() === "fr" ? "en" : "fr"),
     },
-    ...state.sessions.slice(0, 200).map((s) => ({
+    ...state.sessions.map((s) => ({
       group: t("palette.sessions"),
       label: s.title,
-      icon: "layers" as const,
+      hint: s.status,
       run: () => navigate(`/sessions?s=${s.id}`),
     })),
     ...state.accounts.map((a) => ({
       group: t("palette.accounts"),
       label: t("palette.switch_to", { name: a.name }),
-      icon: "gauge" as const,
+      hint: `${a.provider} · ${a.plan}`,
       run: () => toast(t("palette.switched", { name: a.name })),
     })),
   ]);
   const results = createMemo(() => {
     const q = query().trim().toLowerCase();
-    return (q ? entries().filter((e) => e.label.toLowerCase().includes(q)) : entries().slice(0, 14)).slice(
-      0,
-      40,
-    );
+    return q
+      ? entries().filter((e) => `${e.label} ${e.hint} ${e.group}`.toLowerCase().includes(q))
+      : entries();
+  });
+  createEffect(() => {
+    if (paletteOpen()) {
+      setQuery("");
+      setIndex(0);
+      queueMicrotask(() => input?.focus());
+    }
   });
   createEffect(() => {
     results();
@@ -77,13 +88,9 @@ export function Palette() {
   };
   const onKey = (ev: KeyboardEvent) => {
     const n = results().length;
-    if (ev.key === "Escape") close();
-    else if (ev.key === "ArrowDown") {
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
       ev.preventDefault();
-      setIndex((i) => (i + 1) % Math.max(n, 1));
-    } else if (ev.key === "ArrowUp") {
-      ev.preventDefault();
-      setIndex((i) => (i - 1 + n) % Math.max(n, 1));
+      setIndex((i) => (i + (ev.key === "ArrowDown" ? 1 : -1) + n) % Math.max(n, 1));
     } else if (ev.key === "Enter") {
       const e = results()[index()];
       if (e) choose(e);
@@ -91,47 +98,57 @@ export function Palette() {
   };
 
   return (
-    <Show when={paletteOpen()}>
-      <div class="scrim" onClick={close}>
-        <div
-          class="palette"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => e.stopPropagation()}
+    <div
+      class="scrim"
+      id="palette"
+      hidden={!paletteOpen()}
+      onClick={(e) => e.target === e.currentTarget && close()}
+    >
+      <div class="palette" role="dialog" aria-label={t("palette.aria")}>
+        <input
+          ref={input}
+          type="text"
+          placeholder={t("palette.placeholder")}
+          aria-label={t("nav.search")}
+          value={query()}
+          onInput={(e) => setQuery(e.currentTarget.value)}
           onKeyDown={onKey}
-        >
-          <input
-            type="text"
-            placeholder={t("palette.placeholder")}
-            value={query()}
-            onInput={(e) => setQuery(e.currentTarget.value)}
-            ref={(el) => queueMicrotask(() => el.focus())}
-            aria-label={t("nav.search")}
-          />
-          <div class="results" role="listbox">
-            <For each={results()} fallback={<div class="ctx-empty">{t("palette.empty")}</div>}>
+        />
+        <ul role="listbox">
+          <Show when={paletteOpen()}>
+            <For each={results()} fallback={<li class="empty">{t("palette.empty")}</li>}>
               {(e, i) => (
                 <>
                   <Show when={i() === 0 || results()[i() - 1]?.group !== e.group}>
-                    <div class="nav-grp">{e.group}</div>
+                    <li class="grp">{e.group}</li>
                   </Show>
-                  <button
-                    type="button"
+                  <li
+                    class="opt"
                     role="option"
                     aria-selected={index() === i()}
-                    classList={{ on: index() === i() }}
                     onMouseMove={() => setIndex(i())}
                     onClick={() => choose(e)}
                   >
-                    <Icon name={e.icon} />
                     {e.label}
-                  </button>
+                    <small>{e.hint}</small>
+                  </li>
                 </>
               )}
             </For>
-          </div>
+          </Show>
+        </ul>
+        <div class="foot">
+          <span>
+            <kbd>↑</kbd> <kbd>↓</kbd> {t("palette.nav")}
+          </span>
+          <span>
+            <kbd>↵</kbd> {t("palette.open")}
+          </span>
+          <span>
+            <kbd>Échap</kbd> {t("palette.close")}
+          </span>
         </div>
       </div>
-    </Show>
+    </div>
   );
 }

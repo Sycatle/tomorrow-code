@@ -1,0 +1,61 @@
+import { createMemo, Show } from "solid-js";
+import { state } from "../../data";
+import { t } from "../../i18n";
+import { navigate, project } from "../../router";
+import { Icon } from "../../shell/Icon";
+import { Composer } from "./Composer";
+import { Drawer } from "./Drawer";
+import { Kpis } from "./Kpis";
+import { PeriodMenu } from "./PeriodMenu";
+import { PilotSwitch } from "./PilotSwitch";
+import { labels, summary } from "./period";
+import { Bulk, Queue } from "./Queue";
+import { Accounts, Feed } from "./Side";
+import { Work } from "./Work";
+import "./view.css";
+
+export default function View() {
+  const scoped = createMemo(() => state.projects.find((p) => p.id === project()));
+  const sub = () => (summary() ? labels(summary() as NonNullable<ReturnType<typeof summary>>) : null);
+  return (
+    <main class="page">
+      <header class="page-head">
+        <div>
+          <h1>{sub()?.title ?? t("per.today.title")}</h1>
+          <p class="head-sub">
+            <span>{sub()?.sub ?? ""}</span>
+            <Show when={scoped()}>
+              {(p) => (
+                <span class="scope">
+                  <span class={`pdot p${p().color}`} />
+                  {p().id}
+                  <button type="button" title={t("ctx.all")} onClick={() => navigate("/", { project: "" })}>
+                    <Icon name="x" />
+                  </button>
+                </span>
+              )}
+            </Show>
+          </p>
+        </div>
+        <div class="actions">
+          <PeriodMenu />
+          <PilotSwitch />
+        </div>
+      </header>
+      <Composer />
+      <Kpis />
+      <div class="grid">
+        <div>
+          <Queue />
+          <Work />
+        </div>
+        <aside>
+          <Accounts />
+          <Feed />
+        </aside>
+      </div>
+      <Bulk />
+      <Drawer />
+    </main>
+  );
+}

@@ -1,8 +1,8 @@
 import { working } from "../data";
 import { href } from "../router";
 
-/** "Horizon": a t whose bar is the horizon, with a sun that rises (teal) while an agent works. */
-export function Logo() {
+/** Logo "Horizon": a t whose bar is the horizon, a sun that rises (teal) while an agent works. */
+export function Mark() {
   return (
     <a class="logo" classList={{ busy: working() > 0 }} href={href("/")} title="tmrw">
       <svg class="sym" viewBox="0 0 32 32" aria-hidden="true">

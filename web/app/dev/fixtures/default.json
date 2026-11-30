@@ -1,0 +1,701 @@
+{
+  "seq": 1,
+  "hosts": [
+    {
+      "id": "atlas",
+      "name": "atlas",
+      "detail": "cette machine",
+      "online": true
+    },
+    {
+      "id": "vps",
+      "name": "build-host",
+      "detail": "Tailscale · 34 ms",
+      "online": true
+    },
+    {
+      "id": "lab",
+      "name": "lab-arm",
+      "detail": "hors ligne depuis 2 j",
+      "online": false
+    }
+  ],
+  "projects": [
+    {
+      "id": "tomorrow-code",
+      "host": "atlas",
+      "path": "~/Workspace/tomorrow-code",
+      "github": true,
+      "color": 1,
+      "branch": "shared-history",
+      "mode": null,
+      "autonomy": "autonomous",
+      "tickets": 31,
+      "pull_requests": 3,
+      "extensions": 4,
+      "ahead": 2
+    },
+    {
+      "id": "sycode-v1",
+      "host": "atlas",
+      "path": "~/Workspace/sycode-v1",
+      "github": true,
+      "color": 2,
+      "branch": "main",
+      "mode": null,
+      "autonomy": "cautious",
+      "tickets": 6,
+      "pull_requests": 1,
+      "extensions": 2,
+      "ahead": 0
+    },
+    {
+      "id": "lowpoly-engine",
+      "host": "vps",
+      "path": "~/lowpoly-labs/engine",
+      "github": false,
+      "color": 3,
+      "branch": "dev",
+      "mode": "night",
+      "autonomy": "balanced",
+      "tickets": 9,
+      "pull_requests": 0,
+      "extensions": 1,
+      "ahead": 0
+    }
+  ],
+  "decisions": [
+    {
+      "id": "isolation",
+      "kind": "delivery",
+      "title": "PR #93 prête à fusionner",
+      "context": "Isolation des sessions · 412 tests verts, garde de perf verte",
+      "impact": 1000,
+      "impact_label": "débloque 2 tickets",
+      "signal": "good",
+      "estimate_secs": 120,
+      "created_at": -840,
+      "action": "Fusionner",
+      "objective": "perf",
+      "project": "tomorrow-code",
+      "outside_envelope": false,
+      "detail": {
+        "kind": "delivery",
+        "proofs": [
+          {
+            "label": "412 tests verts",
+            "secs": 161
+          },
+          {
+            "label": "clippy et fmt sans avertissement",
+            "secs": 38
+          },
+          {
+            "label": "Garde de perf : instructions −4,8 %",
+            "secs": 420
+          },
+          {
+            "label": "Revue ADR 0017 : aucun écart",
+            "secs": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "router",
+      "kind": "scoping",
+      "title": "3 questions avant de démarrer",
+      "context": "Router natif · options recommandées présélectionnées",
+      "impact": 999,
+      "impact_label": "bloque un objectif",
+      "signal": "bad",
+      "estimate_secs": 180,
+      "created_at": -360,
+      "action": "Répondre",
+      "objective": "t4",
+      "project": "tomorrow-code",
+      "outside_envelope": false,
+      "detail": {
+        "kind": "scoping",
+        "questions": [
+          {
+            "text": "Quel signal déclenche une montée de modèle ?",
+            "options": ["Échec d'outil ou de test", "Score du petit modèle", "Les deux"]
+          },
+          {
+            "text": "Quand autoriser le changement de modèle ?",
+            "options": ["Aux frontières de tâche", "À chaque pas"]
+          },
+          {
+            "text": "Lancer d'abord en mode shadow ?",
+            "options": ["Oui, une semaine", "Non"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "budget",
+      "kind": "budget",
+      "title": "perso à 87 % de sa fenêtre 5 h",
+      "context": "3 sessions dessus · plein dans 25 min",
+      "impact": 998,
+      "impact_label": "brûle du quota",
+      "signal": "warn",
+      "estimate_secs": 10,
+      "created_at": -1260,
+      "action": "Basculer sur pro",
+      "objective": null,
+      "project": null,
+      "outside_envelope": false,
+      "detail": {
+        "kind": "budget",
+        "accounts": ["perso", "pro"]
+      }
+    },
+    {
+      "id": "derive",
+      "kind": "drift",
+      "title": "Tranche 2 finira 4 jours après sa cible",
+      "context": "prévue le 14 déc pour le 10 déc · le rythme a baissé",
+      "impact": 997,
+      "impact_label": "échéance en risque",
+      "signal": "warn",
+      "estimate_secs": 60,
+      "created_at": -3120,
+      "action": "Voir les leviers",
+      "objective": "t2",
+      "project": "tomorrow-code",
+      "outside_envelope": false,
+      "detail": {
+        "kind": "drift",
+        "levers": [
+          {
+            "label": "Mettre gemini sur les tests",
+            "note": "libère pro pour le code · quota gemini à 31 %",
+            "result": "fin le 11 déc"
+          },
+          {
+            "label": "4 sessions en parallèle au lieu de 3",
+            "note": "+8 % de la semaine de pro",
+            "result": "fin le 12 déc"
+          },
+          {
+            "label": "Repousser la cible",
+            "note": "aucun coût",
+            "result": "cible au 14 déc"
+          }
+        ]
+      }
+    },
+    {
+      "id": "trust",
+      "kind": "trust",
+      "title": "Fusionner seul les PR vertes de tomorrow-code ?",
+      "context": "Tu as accepté 12 fusions vertes d'affilée sans retouche",
+      "impact": 996,
+      "impact_label": "−6 décisions par semaine",
+      "signal": "good",
+      "estimate_secs": 10,
+      "created_at": -3600,
+      "action": "Oui, fusionner seul",
+      "objective": null,
+      "project": "tomorrow-code",
+      "outside_envelope": false,
+      "detail": {
+        "kind": "trust",
+        "streak": [true, true, true, true, true, true, true, true, true, true, true, true],
+        "points": [
+          "Toutes avec tests, clippy et garde de perf verts",
+          "Aucune retouche ni revert après fusion"
+        ],
+        "note": "Seulement les PR vertes et sans nouvelle dépendance. Réversible à tout moment dans Réglages."
+      }
+    },
+    {
+      "id": "bench",
+      "kind": "permission",
+      "title": "Lancer bench/perf.sh baseline",
+      "context": "Banc de charge 50 sessions · fige la base de perf",
+      "impact": 995,
+      "impact_label": "hors enveloppe",
+      "signal": "good",
+      "estimate_secs": 30,
+      "created_at": -120,
+      "action": "Autoriser",
+      "objective": "perf",
+      "project": "tomorrow-code",
+      "outside_envelope": true,
+      "detail": {
+        "kind": "permission",
+        "command": "bench/perf.sh baseline",
+        "note": "Refaire la base de perf te revient toujours sur ce projet."
+      }
+    }
+  ],
+  "sessions": [
+    {
+      "id": "bench",
+      "title": "Banc de charge 50 sessions",
+      "project": "tomorrow-code",
+      "branch": "perf/load-50",
+      "state": "waiting",
+      "status": "attend ta décision · permission",
+      "account": "perso",
+      "started_at": -2280,
+      "objective": "perf",
+      "ticket": "#62",
+      "segments": [
+        {
+          "from": -5520,
+          "to": -4800,
+          "kind": "wait"
+        },
+        {
+          "from": -4800,
+          "to": -120,
+          "kind": "run"
+        },
+        {
+          "from": -120,
+          "to": null,
+          "kind": "attention"
+        }
+      ]
+    },
+    {
+      "id": "router",
+      "title": "Router natif : choix du modèle par pas",
+      "project": "tomorrow-code",
+      "branch": "feat/router",
+      "state": "waiting",
+      "status": "3 questions de cadrage",
+      "account": "pro",
+      "started_at": -360,
+      "objective": "t4",
+      "ticket": "#71",
+      "segments": [
+        {
+          "from": -720,
+          "to": -360,
+          "kind": "run"
+        },
+        {
+          "from": -360,
+          "to": null,
+          "kind": "attention"
+        }
+      ]
+    },
+    {
+      "id": "isolation",
+      "title": "Isolation des sessions et journal en service",
+      "project": "tomorrow-code",
+      "branch": "shared-history",
+      "state": "waiting",
+      "status": "livraison à valider · PR #93",
+      "account": "perso",
+      "started_at": -8040,
+      "objective": "perf",
+      "ticket": "#55",
+      "segments": [
+        {
+          "from": -8880,
+          "to": -840,
+          "kind": "run"
+        },
+        {
+          "from": -840,
+          "to": null,
+          "kind": "attention"
+        }
+      ]
+    },
+    {
+      "id": "sse",
+      "title": "Corrige le parseur SSE Gemini",
+      "project": "tomorrow-code",
+      "branch": "fix/gemini-sse",
+      "state": "working",
+      "status": "lance les tests de tmrw-provider",
+      "account": "perso",
+      "started_at": -720,
+      "objective": "t2",
+      "ticket": "#88",
+      "segments": [
+        {
+          "from": -720,
+          "to": null,
+          "kind": "run"
+        }
+      ]
+    },
+    {
+      "id": "ctx",
+      "title": "Borne du contexte par session",
+      "project": "tomorrow-code",
+      "branch": "feat/context-bound",
+      "state": "working",
+      "status": "lit crates/tmrw-context (14 fichiers)",
+      "account": "pro",
+      "started_at": -240,
+      "objective": "t2",
+      "ticket": "#59",
+      "segments": [
+        {
+          "from": -240,
+          "to": null,
+          "kind": "run"
+        }
+      ]
+    },
+    {
+      "id": "claudemd",
+      "title": "CLAUDE.md dans le préfixe de cache",
+      "project": "tomorrow-code",
+      "branch": "feat/claude-md-prefix",
+      "state": "working",
+      "status": "écrit les tests d'intégration",
+      "account": "openai",
+      "started_at": -1260,
+      "objective": "t2",
+      "ticket": "#79",
+      "segments": [
+        {
+          "from": -1260,
+          "to": null,
+          "kind": "run"
+        }
+      ]
+    },
+    {
+      "id": "hooks",
+      "title": "Hooks PreToolUse (délégué à Codex)",
+      "project": "tomorrow-code",
+      "branch": "feat/hooks-pre",
+      "state": "working",
+      "status": "exécutant ACP codex · modifie tmrw-policy",
+      "account": "openai",
+      "started_at": -2820,
+      "objective": "t6",
+      "ticket": "#84",
+      "segments": [
+        {
+          "from": -2820,
+          "to": null,
+          "kind": "run"
+        }
+      ]
+    },
+    {
+      "id": "webfetch",
+      "title": "Limite de taille WebFetch",
+      "project": "tomorrow-code",
+      "branch": "fix/webfetch-cap",
+      "state": "paused",
+      "status": "en pause · fenêtre 5 h de perso à 87 %",
+      "account": "perso",
+      "started_at": -540,
+      "objective": "t2",
+      "ticket": "#86",
+      "segments": [
+        {
+          "from": -2520,
+          "to": -1980,
+          "kind": "run"
+        },
+        {
+          "from": -1980,
+          "to": null,
+          "kind": "pause"
+        }
+      ]
+    },
+    {
+      "id": "landing",
+      "title": "Page tarifs : passer en centimes partout",
+      "project": "sycode-v1",
+      "branch": "fix/cents",
+      "state": "queued",
+      "status": "en file · démarre après Router natif",
+      "account": "pro",
+      "started_at": 0,
+      "objective": "cents",
+      "ticket": null,
+      "segments": [
+        {
+          "from": -360,
+          "to": null,
+          "kind": "wait"
+        }
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "id": "perf",
+      "project": "tomorrow-code",
+      "name": "Bloc performance (#54 à #62)",
+      "done": 6,
+      "total": 9,
+      "health": "on_track",
+      "due": 518400,
+      "forecast": 345600,
+      "autopilot": "auto",
+      "agents": 2,
+      "reason": null,
+      "source": "milestone"
+    },
+    {
+      "id": "t2",
+      "project": "tomorrow-code",
+      "name": "Tranche 2 : journal, outils, contexte et cache",
+      "done": 14,
+      "total": 22,
+      "health": "at_risk",
+      "due": 950400,
+      "forecast": 1296000,
+      "autopilot": "auto",
+      "agents": 3,
+      "reason": null,
+      "source": "milestone"
+    },
+    {
+      "id": "t4",
+      "project": "tomorrow-code",
+      "name": "Tranche 4 : daemon, cockpit, inbox, Router",
+      "done": 2,
+      "total": 17,
+      "health": "blocked",
+      "due": 1814400,
+      "forecast": null,
+      "autopilot": "manual",
+      "agents": 0,
+      "reason": "3 questions de cadrage sur le Router",
+      "source": "milestone"
+    },
+    {
+      "id": "t6",
+      "project": "tomorrow-code",
+      "name": "Tranche 6 : exécutants ACP, canaux, remote",
+      "done": 1,
+      "total": 12,
+      "health": "on_track",
+      "due": null,
+      "forecast": 4060800,
+      "autopilot": "night",
+      "agents": 1,
+      "reason": null,
+      "source": "milestone"
+    },
+    {
+      "id": "cents",
+      "project": "sycode-v1",
+      "name": "Tarifs en centimes partout",
+      "done": 1,
+      "total": 3,
+      "health": "on_track",
+      "due": 604800,
+      "forecast": 259200,
+      "autopilot": "auto",
+      "agents": 0,
+      "reason": null,
+      "source": "milestone"
+    },
+    {
+      "id": "t7",
+      "project": "tomorrow-code",
+      "name": "Tranche 7 : parité et bascule",
+      "done": 0,
+      "total": 9,
+      "health": "on_track",
+      "due": null,
+      "forecast": null,
+      "autopilot": "manual",
+      "agents": 0,
+      "reason": null,
+      "source": "milestone"
+    }
+  ],
+  "accounts": [
+    {
+      "id": "perso",
+      "name": "perso",
+      "provider": "Anthropic",
+      "plan": "Max 20×",
+      "usage": {
+        "kind": "subscription",
+        "window_5h": 87,
+        "window_5h_resets_at": 2460,
+        "window_7d": 58,
+        "window_7d_resets_at": 259200
+      }
+    },
+    {
+      "id": "pro",
+      "name": "pro",
+      "provider": "Anthropic",
+      "plan": "Max 5×",
+      "usage": {
+        "kind": "subscription",
+        "window_5h": 23,
+        "window_5h_resets_at": 2460,
+        "window_7d": 31,
+        "window_7d_resets_at": 259200
+      }
+    },
+    {
+      "id": "openai",
+      "name": "openai-api",
+      "provider": "OpenAI",
+      "plan": "Clé API",
+      "usage": {
+        "kind": "api",
+        "spent_cents": 1840,
+        "budget_cents": 5000
+      }
+    },
+    {
+      "id": "gemini",
+      "name": "gemini",
+      "provider": "Google",
+      "plan": "Gemini CLI · expérimental",
+      "usage": {
+        "kind": "daily",
+        "used": 312,
+        "limit": 1000
+      }
+    }
+  ],
+  "feed": [
+    {
+      "id": "f0",
+      "at": -840,
+      "kind": "waiting",
+      "objective": "perf",
+      "text": "PR #93 soumise : Isolation des sessions"
+    },
+    {
+      "id": "f1",
+      "at": -3120,
+      "kind": "warn",
+      "objective": "t2",
+      "text": "Prévision repoussée au 14 déc, rythme en baisse"
+    },
+    {
+      "id": "f2",
+      "at": -11520,
+      "kind": "ok",
+      "objective": "t2",
+      "text": "#91 livré : Journal SQLite en service"
+    },
+    {
+      "id": "f3",
+      "at": -15060,
+      "kind": "waiting",
+      "objective": "t4",
+      "text": "#71 en attente de 3 réponses de cadrage"
+    },
+    {
+      "id": "f4",
+      "at": -16020,
+      "kind": "bad",
+      "objective": "perf",
+      "text": "Échec clippy sur la mesure du hit, relancé seul"
+    },
+    {
+      "id": "f5",
+      "at": -44280,
+      "kind": "ok",
+      "objective": "t6",
+      "text": "Pilote de nuit : #84 avancé de 3 étapes"
+    },
+    {
+      "id": "f6",
+      "at": -22800,
+      "kind": "ok",
+      "objective": "perf",
+      "text": "#77 livré : Garde de performance"
+    }
+  ],
+  "delivered": [
+    {
+      "id": "t91",
+      "title": "Journal SQLite en service",
+      "at": -11520,
+      "project": "tomorrow-code",
+      "repaired": false
+    },
+    {
+      "id": "t77",
+      "title": "Garde de performance par instructions",
+      "at": -22800,
+      "project": "tomorrow-code",
+      "repaired": false
+    },
+    {
+      "id": "t88",
+      "title": "Parseur SSE Gemini",
+      "at": -16020,
+      "project": "tomorrow-code",
+      "repaired": true
+    }
+  ],
+  "periods": [
+    {
+      "id": "today",
+      "from": -52320,
+      "to": 0,
+      "delivered": 3,
+      "repaired": 1,
+      "quota_pct": 41,
+      "agent_secs": 21600,
+      "delivered_trend": [1, 2, 0, 3, 1, 2, 2, 1, 0, 2, 3, 1, 2, 3],
+      "agents_trend": [2, 3, 3, 4, 2, 5, 4, 3, 4, 4, 5, 3, 4],
+      "quota_trend": [12, 18, 22, 25, 29, 33, 41],
+      "feed_len": 6
+    },
+    {
+      "id": "since_visit",
+      "from": -67200,
+      "to": 0,
+      "delivered": 4,
+      "repaired": 2,
+      "quota_pct": 9,
+      "agent_secs": 22800,
+      "delivered_trend": [0, 1, 1, 0, 2, 1, 1, 3],
+      "agents_trend": [2, 3, 3, 4, 2, 5, 4, 3, 4, 4, 5, 3, 4],
+      "quota_trend": [12, 18, 22, 25, 29, 33, 41],
+      "feed_len": 7
+    },
+    {
+      "id": "week",
+      "from": -518400,
+      "to": 0,
+      "delivered": 14,
+      "repaired": 6,
+      "quota_pct": 41,
+      "agent_secs": 108000,
+      "delivered_trend": [9, 11, 8, 12, 10, 9, 14],
+      "agents_trend": [2, 3, 3, 4, 2, 5, 4, 3, 4, 4, 5, 3, 4],
+      "quota_trend": [12, 18, 22, 25, 29, 33, 41],
+      "feed_len": 7
+    },
+    {
+      "id": "month",
+      "from": -2505600,
+      "to": 0,
+      "delivered": 47,
+      "repaired": 19,
+      "quota_pct": 52,
+      "agent_secs": 396000,
+      "delivered_trend": [28, 31, 35, 31, 40, 44, 47],
+      "agents_trend": [2, 3, 3, 4, 2, 5, 4, 3, 4, 4, 5, 3, 4],
+      "quota_trend": [12, 18, 22, 25, 29, 33, 52],
+      "feed_len": 7
+    }
+  ],
+  "settings": {
+    "autopilot": true,
+    "auto_switch": true
+  }
+}

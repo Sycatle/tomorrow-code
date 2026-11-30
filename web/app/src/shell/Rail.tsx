@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, type JSX, Show } from "solid-js";
 import { state } from "../data";
 import { t } from "../i18n";
 import { BUILD, GLOBAL, GLOBAL_ONLY_IN_PROJECT, NEW_SESSION, type Page, PILOT } from "../nav";
@@ -7,49 +7,56 @@ import { cycleTheme } from "../theme";
 import { setPaletteOpen } from "../ui";
 import { ContextMenu } from "./ContextMenu";
 import { Icon } from "./Icon";
-import { Logo } from "./Logo";
+import { Mark } from "./Mark";
 import { currentProject, inScopeCounts } from "./scope";
 
 const current = (page: Page) => (path() === page.path ? "page" : undefined);
 
-function Link(props: { page: Page; right?: () => unknown }) {
+function Link(props: { page: Page; label?: string; to?: string; right?: JSX.Element }) {
+  const label = () => props.label ?? t(props.page.label);
   return (
-    <a href={href(props.page.path)} aria-current={current(props.page)} title={t(props.page.label)}>
+    <a href={props.to ?? href(props.page.path)} aria-current={current(props.page)} title={label()}>
       <Icon name={props.page.icon} />
-      <span class="txt">{t(props.page.label)}</span>
-      {props.right?.() as never}
+      <span class="txt">{label()}</span>
+      {props.right}
     </a>
   );
 }
 
+const nn = (n: number | string): JSX.Element => (n ? <span class="nn">{n}</span> : null);
+
 export function Rail() {
-  const counts = inScopeCounts;
-  const right = (page: Page) => {
-    switch (page.id) {
-      case "view":
-        return () => <span class="count">{counts.waiting() || ""}</span>;
-      case "goals":
-        return () => <span class="nn">{counts.goals()}</span>;
-      case "sessions":
-        return () => (
-          <Show when={counts.working() > 0}>
-            <span class="rn">{counts.working()}</span>
-          </Show>
-        );
-      default:
-        return undefined;
-    }
+  const projectTag = (id: string) => {
+    const p = state.projects.find((x) => x.id === id);
+    if (!p) return null;
+    if (p.mode === "night") return t("tag.night");
+    return p.autonomy === "cautious" ? t("tag.cautious") : null;
   };
+  const runs = (id: string) => state.sessions.filter((s) => s.project === id && s.state === "working").length;
+  const waits = (id: string) =>
+    state.sessions.filter((s) => s.project === id && s.state === "waiting").length;
+  const tickets = () =>
+    currentProject() ? currentProject()?.tickets : state.projects.reduce((n, p) => n + p.tickets, 0);
 
   return (
-    <aside class="rail">
+    <nav class="rail" aria-label={t("nav.main_aria")}>
       <div class="brand">
-        <Logo />
+        <Mark />
       </div>
       <ContextMenu />
-      <nav class="nav">
+      <div class="nav">
         <div class="nav-grp">{t("nav.pilot")}</div>
-        <For each={PILOT}>{(p) => <Link page={p} right={right(p)} />}</For>
+        <Link page={PILOT[0] as Page} right={<span class="count">{inScopeCounts.waiting() || ""}</span>} />
+        <Link page={PILOT[1] as Page} right={nn(inScopeCounts.goals())} />
+        <Link page={PILOT[2] as Page} right={nn(tickets() ?? 0)} />
+        <Link
+          page={PILOT[3] as Page}
+          right={
+            <Show when={inScopeCounts.working() > 0}>
+              <span class="rn">{inScopeCounts.working()}</span>
+            </Show>
+          }
+        />
         <Show
           when={currentProject()}
           fallback={
@@ -60,29 +67,43 @@ export function Rail() {
                   <a class="proj" href={href("/", p.id)} title={p.id}>
                     <span class={`pdot p${p.color}`} />
                     <span class="txt">{p.id}</span>
-                    <Show when={state.decisions.some((d) => d.project === p.id)}>
-                      <span class="pa" />
+                    <Show when={waits(p.id) > 0}>
+                      <span class="pa" title={t("ctx.waiting_n", { n: waits(p.id) })} />
+                    </Show>
+                    <Show
+                      when={runs(p.id) > 0}
+                      fallback={
+                        <Show when={projectTag(p.id)}>
+                          <span class="tg">{projectTag(p.id)}</span>
+                        </Show>
+                      }
+                    >
+                      <span class="pr">{runs(p.id)}</span>
                     </Show>
                   </a>
                 )}
               </For>
+              <a class="add" href="#new-project" title={t("nav.new_project")}>
+                <Icon name="plus" />
+                <span class="txt">{t("nav.new_project")}</span>
+              </a>
             </>
           }
         >
-          <div class="nav-grp">{t("nav.build")}</div>
-          <For each={BUILD}>{(p) => <Link page={p} />}</For>
-          <div class="nav-grp">{t("nav.project")}</div>
-          <a href={href("/journal")} aria-current={path() === "/journal" ? "page" : undefined}>
-            <Icon name="history" />
-            <span class="txt">{t("nav.project_journal")}</span>
-          </a>
-          <a href={href("/reglages")} aria-current={path() === "/reglages" ? "page" : undefined}>
-            <Icon name="settings" />
-            <span class="txt">{t("nav.project_settings")}</span>
-          </a>
+          {(p) => (
+            <>
+              <div class="nav-grp">{t("nav.build")}</div>
+              <Link page={BUILD[0] as Page} right={nn(p().ahead ? `↑${p().ahead}` : "")} />
+              <Link page={BUILD[1] as Page} right={nn(p().pull_requests)} />
+              <Link page={BUILD[2] as Page} right={nn(p().extensions)} />
+              <div class="nav-grp">{t("nav.project")}</div>
+              <Link page={GLOBAL[1] as Page} label={t("nav.project_journal")} />
+              <Link page={GLOBAL[2] as Page} label={t("nav.project_settings")} />
+            </>
+          )}
         </Show>
-      </nav>
-      <div class="rail-sys nav">
+      </div>
+      <div class="rail-sys">
         <Show when={project()}>
           <div class="nav-grp">{t("nav.global")}</div>
         </Show>
@@ -99,9 +120,9 @@ export function Rail() {
           <button
             class="btn"
             type="button"
-            title="Ctrl-K"
-            onClick={() => setPaletteOpen(true)}
+            title={t("nav.palette_title")}
             style="flex:1"
+            onClick={() => setPaletteOpen(true)}
           >
             <Icon name="search" />
             <span class="txt">{t("nav.search")}</span>
@@ -112,6 +133,6 @@ export function Rail() {
           </button>
         </div>
       </div>
-    </aside>
+    </nav>
   );
 }

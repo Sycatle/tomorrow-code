@@ -2,6 +2,7 @@ import { batch, createMemo, createRoot, createSignal } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
 import type { Command } from "./gen/Command";
 import type { Delta } from "./gen/Delta";
+import type { Reply } from "./gen/Reply";
 import type { Snapshot } from "./gen/Snapshot";
 import { param } from "./router";
 import { applyDelta } from "./state";
@@ -16,6 +17,10 @@ const empty = (): Snapshot => ({
   sessions: [],
   objectives: [],
   accounts: [],
+  feed: [],
+  delivered: [],
+  periods: [],
+  settings: { autopilot: true, auto_switch: true },
 });
 
 export const [state, setState] = createStore<Snapshot>(empty());
@@ -56,7 +61,8 @@ async function resync(): Promise<void> {
     if (!res.ok) throw new Error(String(res.status));
     const snapshot: Snapshot = await res.json();
     batch(() => {
-      setState(reconcile(snapshot, { key: "id" }));
+      if (state.seq === 0) setState(snapshot);
+      else setState(reconcile(snapshot, { key: "id" }));
       setLoad("ready");
     });
   } catch {
@@ -106,6 +112,20 @@ export function watchVisibility(): void {
       if (!source) void start();
     }
   });
+}
+
+/** Sends an intent and returns the daemon's reply; null when the daemon did not answer. */
+export async function ask(command: Command): Promise<Reply | null> {
+  try {
+    const res = await fetch("/commands", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(command),
+    });
+    return res.ok ? ((await res.json()) as Reply) : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function send(command: Command): Promise<boolean> {

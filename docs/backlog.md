@@ -73,7 +73,7 @@ Fusion automatique quand fmt, clippy, tests, `bench/perf.sh` et la relecture ADR
 - Banc contre `claude -p` (#87), puis parité des tranches 1-2 (`docs/parity.md`).
 - Client web, d'après `docs/specs/2-web.md` (§ 13) : en parallèle du core, front sur contrat `ts-rs` et faux
   serveur ; `tmrw-web` (axum) branché avec le daemon (tranche 4).
-  - W0 contrat et outillage (fait : `tmrw-web-types`, `web/app`, faux serveur, e2e Obscura), W1 squelette (+ PWA, budgets, banc front : fait), W2 Vue, puis les autres pages.
+  - W0 contrat et outillage (fait : `tmrw-web-types`, `web/app`, faux serveur, e2e Obscura), W1 squelette (+ PWA, budgets, banc front : fait), W2 Vue (fait : fidèle aux maquettes, splash et squelette, file virtualisée), puis les autres pages.
 
 ## Fait
 

@@ -1,7 +1,8 @@
-import { createEffect, lazy, onCleanup, onMount, Suspense } from "solid-js";
-import { loadState, waiting, working } from "../data";
+import { createEffect, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
+import { loadState, online, waiting, working } from "../data";
 import { t } from "../i18n";
 import { ALL_PAGES } from "../nav";
+import View from "../pages/view/View";
 import { navigate, path } from "../router";
 import { cycleTheme } from "../theme";
 import { setContextOpen, setMoreOpen, setPaletteOpen } from "../ui";
@@ -33,7 +34,7 @@ function useShortcuts() {
       return;
     }
     if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (chord && Date.now() - chord < 1000) {
+    if (chord && Date.now() - chord < 800) {
       chord = 0;
       const page = ALL_PAGES.find((p) => p.key === e.key);
       if (page) {
@@ -46,7 +47,7 @@ function useShortcuts() {
     else if (e.key === "n") {
       e.preventDefault();
       navigate("/nouvelle");
-    } else if (e.key === "t" && e.shiftKey) cycleTheme();
+    }
   };
   onMount(() => document.addEventListener("keydown", onKey));
   onCleanup(() => document.removeEventListener("keydown", onKey));
@@ -64,35 +65,32 @@ function useIndicators() {
     else void nav.clearAppBadge?.();
   });
   createEffect(() => setFavicon(working() > 0));
+  // Skeleton loading: the real layout stays, its blocks turn into shimmering placeholders until the first snapshot.
+  createEffect(() => {
+    document.body.classList.toggle("etat-chargement", loadState() === "loading");
+    document.body.classList.toggle("etat-erreur", loadState() === "error");
+    document.body.classList.toggle("offline", loadState() === "ready" && !online());
+  });
 }
 
 export function Shell() {
   useShortcuts();
   useIndicators();
   return (
-    <div class="app" classList={{ loading: loadState() === "loading" }}>
+    <div class="app">
       <Rail />
-      <main class="main" classList={{ offline: loadState() === "error" }}>
+      <div class="main">
         <Banners />
-        <Suspense
-          fallback={
-            <div class="page">
-              <div class="skeleton">
-                <i />
-                <i />
-                <i />
-              </div>
-            </div>
-          }
-        >
-          <Stub />
+        <Suspense fallback={<main class="page" />}>
+          <Show when={path() === "/"} fallback={<Stub />}>
+            <View />
+          </Show>
         </Suspense>
-      </main>
-      <TabBar />
+        <TabBar />
+      </div>
       <MoreSheet />
       <Palette />
       <Toasts />
-      <span class="sr">{path()}</span>
     </div>
   );
 }

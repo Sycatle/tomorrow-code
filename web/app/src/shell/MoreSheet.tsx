@@ -16,9 +16,9 @@ export function MoreSheet() {
   return (
     <Show when={moreOpen()}>
       <div class="scrim" onClick={close} />
-      <div class="sheet" role="dialog" aria-modal="true" aria-label={t("nav.more")}>
+      <div class="more-sheet" role="dialog" aria-modal="true" aria-label={t("nav.more")}>
         <button
-          class="sheet-search"
+          class="more-search"
           type="button"
           onClick={() => {
             close();

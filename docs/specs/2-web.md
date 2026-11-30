@@ -72,7 +72,7 @@ foi, et l'écart va dans « Écarts connus » (§ 10) jusqu'à correction.
       tunnel TLS, à documenter dans Système > Appareils.
     - Pas de Web Push (§ 6.4, aucun service tiers) : titre, favicon, ntfy, e-mail, plus le badge d'icône.
   - **Légèreté, priorité absolue** (resserre la sobriété ci-dessus, bloquant au build dès le lot W0) :
-    - la Vue charge ≤ 40 Ko de JS et ≤ 10 Ko de CSS compressés ; seul Solid est en dépendance runtime,
+    - la Vue charge ≤ 40 Ko de JS et ≤ 14 Ko de CSS compressés (coque et Vue ; les autres pages chargent le leur) ; seul Solid est en dépendance runtime,
       routeur maison, icônes Lucide inline ;
     - HTML et CSS critique inline, JS différé, découpage par route, deux polices au premier écran ;
     - premier rendu utile ≤ 300 ms en local, ≤ 1 s sur téléphone ; aucune tâche longue > 50 ms ;
@@ -326,9 +326,18 @@ Environ 90 % des visites passent par elle.
   - Clavier : `J` `K` pour parcourir, `↵` ouvre, `X` sélectionne. La sélection multiple ouvre une barre
     d'actions groupées : accepter la proposition, plus tard.
   - **Sous forte charge :**
-    - la file montre les 7 décisions à plus fort impact ;
+    - la file montre les 7 décisions à plus fort impact (5 sur téléphone) ;
     - le reste est regroupé en lots par type, tranchables d'un coup (« Autoriser les 9 ») ;
-    - quand une permission revient pareille 5 fois, tmrw propose d'en faire une règle.
+    - quand une permission revient pareille 5 fois, tmrw propose d'en faire une règle ;
+    - la page ne s'allonge jamais : « Tout voir » ouvre le reste dans un cadre de 8 lignes à scroll interne et
+      **virtualisé** (36 ou 200 décisions ne coûtent que quelques lignes de DOM) ; sur téléphone, pas de scroll
+      imbriqué, « Tout voir » ouvre la « file complète » en plein écran ;
+    - au-delà de 7 décisions, des puces filtrent (Tout, Livraisons, Permissions, Questions, Hors enveloppe, avec
+      compteurs) ;
+    - clavier : `J` `K` font défiler la ligne en vue, `A` accepte la proposition (jamais une livraison : la
+      fusion passe par `↵`), `X` sélectionne, `Maj-X` sélectionne la plage ;
+    - une décision qui arrive pendant la lecture (pointeur sur la file, ligne active ou sélection en cours) attend
+      dans une pastille « n nouvelles » au lieu de pousser les lignes.
 - **Tiroir de décision** (plein écran sur téléphone) : le contenu dépend du type.
   - Livraison : preuves et avertissement d'irréversibilité.
   - Cadrage : questions à choix, la recommandée présélectionnée.
@@ -832,4 +841,22 @@ sont dans `web/mockups/archive/`.
   en-têtes du flux SSE dès l'ouverture (un commentaire `: open`), sinon `onopen` ne se déclenche pas.
 - **Reste hors de W1 :** e2e Obscura et banc dans la CI (installation d'Obscura à fiabiliser), ouverture de la modale
   « Nouveau projet », terminaux et éditeur.
+
+### État de W2 (2026-11-30)
+
+- **Fidélité :** les maquettes font foi. Le CSS de `style.css` et celui de la Vue sont repris tels quels et le DOM
+  reproduit les classes des maquettes ; comparaison à 1440 px et 390 px, thèmes clair et sombre.
+- **Fait :** la Vue (période, pilote auto, saisie unique avec pastilles, suggestions et carte de réponse,
+  indicateurs avec sparklines, T'attend avec lots, tiroir par type, barre d'actions groupées, Travail avec couloirs
+  de 2 h, Comptes, Fil), coque identique aux maquettes (rail, projets avec compteurs et étiquettes, palette,
+  toast unique avec jauge), « Renvoyer… » avec consigne (§ 5.10).
+- **Chargement :** splash inline peint avant tout script (symbole Horizon, soleil sarcelle qui monte), retiré au
+  montage ; puis squelette : les blocs réels de la page deviennent des lignes qui pulsent jusqu'au premier
+  instantané (`body.etat-chargement`, comme `?etat=chargement`).
+- **Banc** (charge : 36 décisions, 50 sessions, flux à 50 ms) : JS 35 Ko et CSS 10,6 Ko brotli, FCP 60 ms, LCP
+  100 ms, tas 2,9 Mo, 1 059 nœuds DOM, aucune tâche longue. Les polices du premier écran sont préchargées (sans
+  cela, le LCP attendait le changement de police).
+- **Contrat :** détail des décisions (`Detail`), résumés de période, segments de session, `Reply` à une saisie.
+- **Hors W2 :** autocomplétion `@` et `/` de la saisie (il faut les extensions dans l'instantané), dictée, modale
+  « Nouveau projet », pièces jointes réelles (les noms seuls s'affichent), pages autres que la Vue.
 

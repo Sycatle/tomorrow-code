@@ -13,18 +13,20 @@ export function Banners() {
   return (
     <>
       <Show when={loadState() === "error"}>
-        <div class="banner" role="alert">
+        <div class="banner err" role="alert">
           <Icon name="alert" />
           <span>{t("state.error")}</span>
+          <span style="margin-left:auto" />
           <button class="btn sm" type="button" onClick={() => void start()}>
             {t("state.retry")}
           </button>
         </div>
       </Show>
-      <Show when={loadState() !== "loading" && loadState() !== "error" && !online()}>
+      <Show when={loadState() === "ready" && !online()}>
         <div class="banner" role="status">
           <Icon name="wifioff" />
           <span>{t("state.offline")}</span>
+          <span style="margin-left:auto" />
           <button class="btn sm" type="button" onClick={() => void start()}>
             {t("state.retry")}
           </button>

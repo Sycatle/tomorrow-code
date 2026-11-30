@@ -1,0 +1,55 @@
+import { locale } from "./i18n";
+
+const MIN = 60;
+const HOUR = 3600;
+const DAY = 86400;
+
+export const nowSecs = (): number => Math.floor(Date.now() / 1000);
+
+/** "14 min", "10 s": the estimated time of a decision. */
+export const estimate = (secs: number): string =>
+  secs < MIN ? `${secs} s` : `${Math.round(secs / MIN)} min`;
+
+/** "il y a 14 min" without the prefix: the caller adds it in its language. */
+export function age(ts: number, now = nowSecs()): string {
+  const d = Math.max(0, now - ts);
+  if (d < MIN) return "";
+  if (d < HOUR) return `${Math.round(d / MIN)} min`;
+  if (d < DAY) return `${Math.round(d / HOUR)} h`;
+  return `${Math.round(d / DAY)} j`;
+}
+
+/** "38 min", "2 h 14", "—". */
+export function duration(secs: number): string {
+  if (secs <= 0) return "—";
+  const m = Math.round(secs / MIN);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  const rest = m % 60;
+  return rest ? `${h} h ${String(rest).padStart(2, "0")}` : `${h} h`;
+}
+
+const fmt = (opts: Intl.DateTimeFormatOptions) => (ts: number) =>
+  new Intl.DateTimeFormat(locale(), opts).format(ts * 1000);
+
+export const shortDate = (ts: number): string => fmt({ day: "numeric", month: "short" })(ts);
+/** "14 déc": the short date without the abbreviation dot, as used inside sentences. */
+export const plainDate = (ts: number): string => shortDate(ts).replace(/\.$/, "");
+export const longDay = (ts: number): string => fmt({ weekday: "long", day: "numeric", month: "long" })(ts);
+export const clock = (ts: number): string => fmt({ hour: "2-digit", minute: "2-digit", hour12: false })(ts);
+export const weekday = (ts: number): string => fmt({ weekday: "short" })(ts);
+
+/** "yesterday 19:40" in the active language. */
+export function dayClock(ts: number, now = nowSecs()): string {
+  const days = Math.round((startOfDay(ts) - startOfDay(now)) / DAY);
+  const rel = new Intl.RelativeTimeFormat(locale(), { numeric: "auto" }).format(days, "day");
+  return `${rel} ${clock(ts)}`;
+}
+
+export function startOfDay(ts: number): number {
+  const d = new Date(ts * 1000);
+  d.setHours(0, 0, 0, 0);
+  return Math.floor(d.getTime() / 1000);
+}
+
+export { DAY, HOUR, MIN };

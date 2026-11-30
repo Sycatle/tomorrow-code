@@ -37,6 +37,16 @@ export function applyChange(state: Snapshot, change: Change): void {
     case "account_upsert":
       upsert(state.accounts, change.value);
       break;
+    case "feed_add":
+      state.feed.unshift(change.value);
+      if (state.feed.length > 200) state.feed.length = 200;
+      break;
+    case "delivered_add":
+      state.delivered.unshift(change.value);
+      break;
+    case "settings_set":
+      state.settings = change.value;
+      break;
   }
 }
 

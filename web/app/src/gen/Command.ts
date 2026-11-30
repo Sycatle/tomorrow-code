@@ -4,4 +4,4 @@ import type { Autopilot } from "./Autopilot";
 /**
  * Body of `POST /commands`.
  */
-export type Command = { "cmd": "resolve_decision", id: string, choice: string | null, note: string | null, } | { "cmd": "set_autopilot", objective: string, mode: Autopilot, } | { "cmd": "switch_account", from: string, to: string, };
+export type Command = { "cmd": "resolve_decision", id: string, choice: string | null, note: string | null, } | { "cmd": "set_autopilot", objective: string, mode: Autopilot, } | { "cmd": "switch_account", from: string, to: string, } | { "cmd": "snooze_decision", id: string, } | { "cmd": "intent", text: string, project: string | null, } | { "cmd": "set_autopilot_global", enabled: boolean, } | { "cmd": "set_auto_switch", enabled: boolean, };

@@ -11,14 +11,31 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="preload" href="/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/inter-500.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/inter-600.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/jetbrains-mono-400.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/jetbrains-mono-500.woff2" as="font" type="font/woff2" crossorigin />
     <script>
       try {
         var t = localStorage.getItem("tmrw.theme");
         if (t && t !== "system") document.documentElement.setAttribute("data-theme", t);
       } catch (_) {}
     </script>
+    <style>
+      /* Splash: painted before any script, removed once the shell is mounted. */
+      #splash { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: #09090b; color: #fafafa; transition: opacity 150ms; }
+      #splash.out { opacity: 0; pointer-events: none; }
+      #splash svg { width: 56px; height: 56px; }
+      #splash .sun { fill: #2dd4bf; transform-box: fill-box; transform-origin: 50% 100%; animation: splash-rise 1.6s ease-in-out infinite; }
+      @keyframes splash-rise { 0%, 100% { transform: translateY(1.5px); } 50% { transform: translateY(-2px); } }
+      @media (prefers-color-scheme: light) { html:not([data-theme]) #splash { background: #fafafa; color: #09090b; } }
+      html[data-theme="light"] #splash { background: #fafafa; color: #09090b; }
+      @media (prefers-reduced-motion: reduce) { #splash .sun { animation: none; } }
+    </style>
   </head>
   <body>
+    <div id="splash" aria-hidden="true">
+      <svg viewBox="0 0 32 32"><path d="M13 5v17a4 4 0 0 0 4 4h4" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" /><path d="M5 13h22" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" /><path class="sun" d="M20 13a4.5 4.5 0 0 1 9 0z" /></svg>
+    </div>
     <div id="app"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

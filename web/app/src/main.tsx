@@ -15,5 +15,8 @@ if (root) {
   await initLocale();
   render(() => <Shell />, root);
   void start();
+  const splash = document.getElementById("splash");
+  splash?.classList.add("out");
+  setTimeout(() => splash?.remove(), 200);
   if (import.meta.env.PROD && "serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js");
 }

@@ -1,26 +1,24 @@
 import { Show } from "solid-js";
 import { t } from "../i18n";
-import { NEW_SESSION, PILOT } from "../nav";
+import { NEW_SESSION } from "../nav";
 import { href, path } from "../router";
-import { moreOpen, setMoreOpen } from "../ui";
+import { setMoreOpen } from "../ui";
 import { Icon } from "./Icon";
 import { inScopeCounts } from "./scope";
 
 const cur = (p: string) => (path() === p ? "page" : undefined);
 
 export function TabBar() {
-  const view = PILOT[0];
-  const sessions = PILOT[3];
   return (
-    <nav class="tabbar" aria-label="Navigation">
+    <nav class="tabbar" aria-label={t("nav.tabs_aria")}>
       <a class="tab" href={href("/")} aria-current={cur("/")}>
-        <Icon name={view?.icon ?? "dash"} />
+        <Icon name="dash" />
         {t("nav.view")}
         <Show when={inScopeCounts.waiting() > 0}>
           <span class="count">{inScopeCounts.waiting()}</span>
         </Show>
       </a>
-      <a class="tab" href={href(sessions?.path ?? "/sessions")} aria-current={cur("/sessions")}>
+      <a class="tab" href={href("/sessions")} aria-current={cur("/sessions")}>
         <Icon name="layers" />
         {t("nav.sessions")}
       </a>
@@ -34,7 +32,12 @@ export function TabBar() {
         <Icon name="history" />
         {t("nav.journal")}
       </a>
-      <button class="tab" type="button" aria-expanded={moreOpen()} onClick={() => setMoreOpen(true)}>
+      <button
+        class="tab"
+        type="button"
+        style="border:0;background:none;font:inherit;font-size:11px"
+        onClick={() => setMoreOpen(true)}
+      >
         <Icon name="more" />
         {t("nav.more")}
       </button>

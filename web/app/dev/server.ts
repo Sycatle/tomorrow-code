@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import type { Change } from "../src/gen/Change.ts";
 import type { Command } from "../src/gen/Command.ts";
 import type { Delta } from "../src/gen/Delta.ts";
+import type { Reply } from "../src/gen/Reply.ts";
 import type { Snapshot } from "../src/gen/Snapshot.ts";
 import { makeDecision, makeSession, type Scenario, snapshot } from "./scenarios.ts";
 
@@ -56,6 +57,15 @@ function applyLocal(change: Change): void {
     case "account_upsert":
       upsert(state.accounts, change.value);
       break;
+    case "feed_add":
+      state.feed.unshift(change.value);
+      break;
+    case "delivered_add":
+      state.delivered.unshift(change.value);
+      break;
+    case "settings_set":
+      state.settings = change.value;
+      break;
   }
 }
 
@@ -70,6 +80,19 @@ if (tick > 0) {
     } else if (r < 0.9) emit({ op: "decision_upsert", value: makeDecision(next++) });
     else emit({ op: "session_upsert", value: makeSession(next++) });
   }, tick);
+}
+
+const QUESTION = /^(o[uù] en est|qu.est-ce|combien|co[uû]t|montre|pause|where|what|how)/i;
+
+function reply(text: string, project: string | null): Reply {
+  if (QUESTION.test(text.trim()))
+    return {
+      reply: "answer",
+      text: `Réponse simulée à : ${text}`,
+      actions: [{ label: "Ouvrir", primary: true, command: null }],
+    };
+  if (!project) return { reply: "ask_project" };
+  return { reply: "started", session: "s-new" };
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -91,7 +114,16 @@ createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     const cmd = JSON.parse(body) as Command;
-    if (cmd.cmd === "resolve_decision") emit({ op: "decision_remove", id: cmd.id });
+    if (cmd.cmd === "resolve_decision" || cmd.cmd === "snooze_decision")
+      emit({ op: "decision_remove", id: cmd.id });
+    else if (cmd.cmd === "set_autopilot_global")
+      emit({ op: "settings_set", value: { ...state.settings, autopilot: cmd.enabled } });
+    else if (cmd.cmd === "set_auto_switch")
+      emit({ op: "settings_set", value: { ...state.settings, auto_switch: cmd.enabled } });
+    else if (cmd.cmd === "set_autopilot") {
+      const o = state.objectives.find((x) => x.id === cmd.objective);
+      if (o) emit({ op: "objective_upsert", value: { ...o, autopilot: cmd.mode } });
+    }
     res.statusCode = 204;
     res.end();
   } else if (url.pathname === "/__dev/drop") {

@@ -49,6 +49,63 @@ pub struct Decision {
     pub objective: Option<String>,
     pub project: Option<String>,
     pub outside_envelope: bool,
+    pub detail: Detail,
+}
+
+/// What the drawer shows, by kind of decision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export)]
+pub enum Detail {
+    Delivery {
+        proofs: Vec<Proof>,
+    },
+    Scoping {
+        questions: Vec<Question>,
+    },
+    Budget {
+        accounts: Vec<String>,
+    },
+    Drift {
+        levers: Vec<Lever>,
+    },
+    Trust {
+        streak: Vec<bool>,
+        points: Vec<String>,
+        note: String,
+    },
+    Question {
+        question: Question,
+    },
+    Permission {
+        command: String,
+        note: String,
+    },
+}
+
+/// A verified proof of a delivery; `secs` is how long the check took.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Proof {
+    pub label: String,
+    pub secs: Option<u32>,
+}
+
+/// A question with its choices; the first choice is the recommended one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Question {
+    pub text: String,
+    pub options: Vec<String>,
+}
+
+/// A lever against a drift, from the least to the most expensive.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Lever {
+    pub label: String,
+    pub note: String,
+    pub result: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -76,6 +133,28 @@ pub struct Session {
     pub started_at: Timestamp,
     pub objective: Option<String>,
     pub ticket: Option<String>,
+    /// Activity of the last two hours, for the time lane.
+    pub segments: Vec<Segment>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SegmentKind {
+    Run,
+    Wait,
+    Pause,
+    /// The session waits for the human.
+    Attention,
+}
+
+/// A stretch of a session lane; `to` is empty while it goes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Segment {
+    pub from: Timestamp,
+    pub to: Option<Timestamp>,
+    pub kind: SegmentKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -110,6 +189,16 @@ pub struct Objective {
     pub autopilot: Autopilot,
     pub agents: u32,
     pub reason: Option<String>,
+    pub source: Source,
+}
+
+/// Where the tickets of an objective live.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum Source {
+    Milestone,
+    BacklogFile,
 }
 
 /// What an account can still carry, by kind of account.
@@ -163,6 +252,89 @@ pub struct Project {
     pub color: u8,
     pub branch: String,
     pub mode: Option<Autopilot>,
+    pub autonomy: Autonomy,
+    pub tickets: u32,
+    pub pull_requests: u32,
+    pub extensions: u32,
+    /// Commits ahead of the remote.
+    pub ahead: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum Autonomy {
+    Cautious,
+    Balanced,
+    Autonomous,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum FeedKind {
+    Waiting,
+    Warn,
+    Ok,
+    Bad,
+}
+
+/// One dated event of the feed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FeedItem {
+    pub id: String,
+    pub at: Timestamp,
+    pub kind: FeedKind,
+    pub objective: Option<String>,
+    pub text: String,
+}
+
+/// A delivered ticket; `repaired` marks a failure the agents fixed on their own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Delivered {
+    pub id: String,
+    pub title: String,
+    pub at: Timestamp,
+    pub project: String,
+    pub repaired: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PeriodId {
+    Today,
+    SinceVisit,
+    Week,
+    Month,
+}
+
+/// Numbers of the Vue for one period; the daemon computes them, the client only formats.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PeriodSummary {
+    pub id: PeriodId,
+    pub from: Timestamp,
+    pub to: Timestamp,
+    pub delivered: u32,
+    pub repaired: u32,
+    /// Share of the weekly quota used (or consumed during the absence for `SinceVisit`), in percent.
+    pub quota_pct: u32,
+    pub agent_secs: u64,
+    pub delivered_trend: Vec<u32>,
+    pub agents_trend: Vec<u32>,
+    pub quota_trend: Vec<u32>,
+    pub feed_len: u32,
+}
+
+/// Global switches of the Vue.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Settings {
+    pub autopilot: bool,
+    pub auto_switch: bool,
 }
 
 /// State of the Vue at `seq`; deltas then continue from `seq + 1`.
@@ -176,6 +348,10 @@ pub struct Snapshot {
     pub sessions: Vec<Session>,
     pub objectives: Vec<Objective>,
     pub accounts: Vec<Account>,
+    pub feed: Vec<FeedItem>,
+    pub delivered: Vec<Delivered>,
+    pub periods: Vec<PeriodSummary>,
+    pub settings: Settings,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -188,6 +364,9 @@ pub enum Change {
     SessionRemove { id: String },
     ObjectiveUpsert { value: Objective },
     AccountUpsert { value: Account },
+    FeedAdd { value: FeedItem },
+    DeliveredAdd { value: Delivered },
+    SettingsSet { value: Settings },
 }
 
 /// One server-sent event: numbered, so a client resumes with `since=seq` or `Last-Event-ID`.
@@ -216,6 +395,44 @@ pub enum Command {
         from: String,
         to: String,
     },
+    SnoozeDecision {
+        id: String,
+    },
+    /// Free text of the single input: the daemon answers in place or starts a session.
+    Intent {
+        text: String,
+        project: Option<String>,
+    },
+    SetAutopilotGlobal {
+        enabled: bool,
+    },
+    SetAutoSwitch {
+        enabled: bool,
+    },
+}
+
+/// Answer of the daemon to an `Intent`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "reply", rename_all = "snake_case")]
+#[ts(export)]
+pub enum Reply {
+    /// A question or a known command: answered in place, nothing is started.
+    Answer {
+        text: String,
+        actions: Vec<ReplyAction>,
+    },
+    Started {
+        session: String,
+    },
+    AskProject,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReplyAction {
+    pub label: String,
+    pub primary: bool,
+    pub command: Option<Command>,
 }
 
 #[cfg(test)]

@@ -1,29 +1,28 @@
-import { For, Show } from "solid-js";
+import { Show } from "solid-js";
 import { t } from "../i18n";
-import { dismiss, toasts, UNDO_MS } from "../ui";
+import { toastNow } from "../ui";
 
 export function Toasts() {
   return (
-    <div class="toasts" role="status" aria-live="polite">
-      <For each={toasts()}>
+    <div class="toast" id="toast" role="status" hidden={!toastNow()}>
+      <Show when={toastNow()}>
         {(item) => (
-          <div class="toast">
-            <span>{item.message}</span>
-            <Show when={item.undo}>
-              <button
-                type="button"
-                onClick={() => {
-                  item.undo?.();
-                  dismiss(item.id);
-                }}
-              >
+          <>
+            <span>{item().message}</span>
+            <Show when={item().undo}>
+              <span class="bar">
+                <i
+                  style={{ width: "100%", "transition-duration": `${item().ms}ms` }}
+                  ref={(el) => requestAnimationFrame(() => (el.style.width = "0%"))}
+                />
+              </span>
+              <button type="button" onClick={() => item().undo?.()}>
                 {t("toast.undo")}
               </button>
             </Show>
-            <i class="gauge" style={{ "animation-duration": `${UNDO_MS}ms` }} />
-          </div>
+          </>
         )}
-      </For>
+      </Show>
     </div>
   );
 }

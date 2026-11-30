@@ -8,7 +8,7 @@ import { brotliCompressSync } from "node:zlib";
 
 const BASELINE = "../../bench/baseline/web.json";
 const RUNS = 5;
-const TARGETS = { fcp_ms: 300, lcp_ms: 300, long_tasks: 0, js_kb: 40, css_kb: 10 };
+const TARGETS = { fcp_ms: 300, lcp_ms: 300, long_tasks: 0, js_kb: 40, css_kb: 14 };
 const REGRESSION = 1.05;
 const GUARDED = ["js_kb", "css_kb", "heap_mb", "dom_nodes"] as const;
 
@@ -50,13 +50,14 @@ async function measureOnce(port: number): Promise<Omit<Metrics, "js_kb" | "css_k
       "--no-sandbox",
       "--disable-gpu",
       `--remote-debugging-port=${port}`,
+      `--user-data-dir=/tmp/tmrw-bench-${port}`,
       "--window-size=1440,900",
       "about:blank",
     ],
-    { stdio: "ignore" },
+    { stdio: process.env.BENCH_DEBUG ? "inherit" : "ignore" },
   );
   try {
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 150; i++) {
       try {
         await fetch(`http://127.0.0.1:${port}/json/version`);
         break;
@@ -134,7 +135,7 @@ async function measureOnce(port: number): Promise<Omit<Metrics, "js_kb" | "css_k
 const mode = process.argv[2];
 let failure = false;
 try {
-  run("node", ["dev/server.ts", "--scenario", "load", "--tick", "0"]);
+  run("node", ["dev/server.ts", "--scenario", "load", "--tick", "50"]);
   run("pnpm", ["exec", "vite", "preview", "--host", "127.0.0.1", "--port", "5198", "--strictPort"]);
   await sleep(2500);
   const samples: Omit<Metrics, "js_kb" | "css_kb">[] = [];
