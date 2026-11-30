@@ -62,6 +62,7 @@ mod tests {
             session_id: "s".into(),
             permission_mode: "default".into(),
             cwd: "/".into(),
+            effort: None,
         })
     }
 

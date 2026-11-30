@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use tmrw_config::{Lang, Report, SettingsStore};
 use tmrw_core::{Answer, Command, Event};
-use tmrw_provider::{ImageSource, Message, Usage};
+use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
 use crate::cache::LineCache;
 use crate::composer::Composer;
@@ -93,6 +93,8 @@ pub struct Header {
     pub session_id: String,
     pub permission_mode: String,
     pub cwd: String,
+    /// The reasoning effort of the session, when the model takes one.
+    pub effort: Option<Effort>,
 }
 
 #[derive(Debug)]
@@ -545,6 +547,17 @@ impl App {
         self.asked = Some(command);
     }
 
+    /// The session reasons with `effort` from its next call on: the screen shows it, and the core
+    /// is asked to change it.
+    pub(crate) fn set_effort(&mut self, effort: Effort) {
+        self.header.effort = Some(effort);
+        self.ask(Command::Effort { effort });
+        self.notice(
+            Level::Info,
+            format!("Effort: {}, from the next call on.", effort.as_str()),
+        );
+    }
+
     /// Has the model told `note` with the next prompt.
     pub(crate) fn tell_model(&mut self, note: String) {
         self.notes.push(note);
@@ -726,7 +739,11 @@ impl App {
                 self.dialog.push(id.clone(), question.clone())
             }
             Event::Context { report, .. } => {
-                self.show(Pager::new("Context", &ContextPage(report).to_string()));
+                let page = ContextPage {
+                    report,
+                    model: &self.header.model,
+                };
+                self.show(Pager::new("Context", &page.to_string()));
             }
             _ => {}
         }
@@ -764,12 +781,12 @@ impl App {
         {
             return self.answer(action);
         }
-        if self.greet(&action)
-            || self.configure(&action)
-            || self.page(&action)
-            || self.choose(&action)
-        {
+        if self.greet(&action) || self.configure(&action) || self.page(&action) {
             return None;
+        }
+        // Choosing in a list can ask something of the core.
+        if self.choose(&action) {
+            return self.asked.take();
         }
         if self.navigate(&action) {
             return None;
@@ -1015,6 +1032,7 @@ impl App {
                 match choice {
                     Some(Picked::Model(name)) => self.request(Switch::Model(name)),
                     Some(Picked::Session(id)) => self.request(Switch::Resume(id)),
+                    Some(Picked::Effort(effort)) => self.set_effort(effort),
                     None => {}
                 }
             }
@@ -1143,6 +1161,7 @@ mod tests {
             session_id: "0123456789abcdef".into(),
             permission_mode: "default".into(),
             cwd: "/work".into(),
+            effort: None,
         })
     }
 
@@ -1558,6 +1577,7 @@ mod tests {
             session_id: "s".into(),
             permission_mode: "default".into(),
             cwd: dir.path().to_string_lossy().into_owned(),
+            effort: None,
         });
 
         // The files are read away from the screen: the prompt waits for them.
@@ -1722,6 +1742,7 @@ mod tests {
             session_id: "s".into(),
             permission_mode: "default".into(),
             cwd: dir.path().to_string_lossy().into_owned(),
+            effort: None,
         });
         type_text(&mut app, "see ");
 
@@ -1765,6 +1786,7 @@ mod tests {
             session_id: "s".into(),
             permission_mode: "default".into(),
             cwd: dir.path().to_string_lossy().into_owned(),
+            effort: None,
         });
         type_text(&mut app, "@a.txt ");
         app.apply(Action::Paste("shot.png".into()));

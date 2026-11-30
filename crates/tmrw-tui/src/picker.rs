@@ -1,5 +1,7 @@
 //! A list the user chooses from, over the conversation: the models of `/model`, the sessions of
-//! `/resume`. Typing narrows it, the arrows move in it, Enter chooses and Esc leaves.
+//! `/resume`, the levels of `/effort`. Typing narrows it, the arrows move in it, Enter chooses and Esc leaves.
+
+use tmrw_provider::Effort;
 
 use crate::fuzzy::{self, Query};
 
@@ -8,6 +10,7 @@ use crate::fuzzy::{self, Query};
 pub(crate) enum Choice {
     Model(String),
     Session(String),
+    Effort(Effort),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,6 +193,7 @@ mod tests {
     fn chosen(picker: &Picker) -> Option<String> {
         match picker.chosen()? {
             Choice::Model(name) | Choice::Session(name) => Some(name.clone()),
+            Choice::Effort(effort) => Some(effort.as_str().to_owned()),
         }
     }
 

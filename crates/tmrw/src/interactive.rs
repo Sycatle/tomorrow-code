@@ -179,6 +179,7 @@ fn opening_screen(info: &SessionInfo, past: &[Message], warnings: Vec<String>) -
         session_id: info.id.clone(),
         permission_mode: info.permission_mode.name().to_owned(),
         cwd: info.cwd.clone(),
+        effort: info.effort,
     });
     if !past.is_empty() {
         app.replay(past);

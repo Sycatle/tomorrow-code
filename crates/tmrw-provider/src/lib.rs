@@ -218,6 +218,16 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// The efforts a user can choose for `model`, lowest first: none when the model takes no
+    /// effort. The adapters that go beyond `high` for some models say so.
+    fn efforts(&self, model: &str) -> Vec<Effort> {
+        if self.capabilities(model).effort {
+            vec![Effort::Low, Effort::Medium, Effort::High]
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Has the provider compact the conversation of `request` on its own side, in a call of its
     /// own. Only an adapter whose [`Capabilities::server_compaction`] holds answers; the error of
     /// the others is an `InvalidRequest`, the one a refusal of the endpoint is too, and the caller

@@ -4,6 +4,7 @@
 //! under the input and `/help` read it from there.
 
 use tmrw_core::{Autocompact as Setting, Command};
+use tmrw_provider::Effort as Reasoning;
 
 use crate::app::App;
 use crate::conversation::Level;
@@ -28,6 +29,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Help,
     &Clear,
     &Model,
+    &Effort,
     &Resume,
     &Cost,
     &Status,
@@ -296,6 +298,66 @@ impl SlashCommand for Model {
     }
 }
 
+/// `/effort` chooses how hard the model reasons among the levels the model has; `/effort high`
+/// goes straight to one. The change is asked of the core, which keeps the prefix of the request
+/// where the model allows it.
+struct Effort;
+
+impl SlashCommand for Effort {
+    fn name(&self) -> &'static str {
+        "effort"
+    }
+
+    fn summary(&self) -> &'static str {
+        "choose how hard the model reasons (low, medium, high...)"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        let Some(host) = app.host() else {
+            app.notice(Level::Warning, "/effort is not available in this session.");
+            return;
+        };
+        let model = app.header().model.clone();
+        let levels = host.efforts(&model);
+        if levels.is_empty() {
+            app.notice(
+                Level::Info,
+                format!("{model} has no reasoning effort to choose."),
+            );
+            return;
+        }
+        let names = levels
+            .iter()
+            .map(|level| level.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if args.is_empty() {
+            let current = app.header().effort;
+            let items = levels
+                .into_iter()
+                .map(|level| {
+                    let item = Item::new(Choice::Effort(level), level.as_str(), "");
+                    if current == Some(level) {
+                        item.current()
+                    } else {
+                        item
+                    }
+                })
+                .collect();
+            app.pick(Picker::new("Effort for the next calls", items));
+            return;
+        }
+        match args.parse::<Reasoning>() {
+            Ok(level) if levels.contains(&level) => app.set_effort(level),
+            Ok(level) => app.notice(
+                Level::Error,
+                format!("{model} has no {} effort: use {names}.", level.as_str()),
+            ),
+            Err(_) => app.notice(Level::Error, format!("Usage: /effort [{names}]")),
+        }
+    }
+}
+
 /// `/resume` opens one of the sessions of the project; `/resume id` goes straight to it.
 struct Resume;
 
@@ -407,8 +469,9 @@ impl SlashCommand for Status {
     fn run(&self, app: &mut App, _args: &str) {
         let header = app.header();
         let text = format!(
-            "Model: {}\nSession: {}\nPermissions: {}\nDirectory: {}\nTurn: {}",
+            "Model: {}\nEffort: {}\nSession: {}\nPermissions: {}\nDirectory: {}\nTurn: {}",
             header.model,
+            header.effort.map_or("model default", Reasoning::as_str),
             header.session_id,
             header.permission_mode,
             header.cwd,
@@ -593,6 +656,7 @@ mod tests {
             session_id: "s".into(),
             permission_mode: "default".into(),
             cwd: "/".into(),
+            effort: None,
         })
         .with_workspace(workspace.clone())
     }
@@ -931,6 +995,7 @@ mod tests {
             session_id: "s".into(),
             permission_mode: "default".into(),
             cwd: "/".into(),
+            effort: None,
         });
 
         submit(&mut app, "/undo");
@@ -973,11 +1038,16 @@ mod tests {
     struct FakeHost {
         models: Vec<String>,
         sessions: Vec<SessionEntry>,
+        efforts: Vec<Reasoning>,
     }
 
     impl SessionHost for FakeHost {
         fn models(&self) -> Vec<String> {
             self.models.clone()
+        }
+
+        fn efforts(&self, _model: &str) -> Vec<Reasoning> {
+            self.efforts.clone()
         }
 
         fn sessions(&self) -> Result<Vec<SessionEntry>, String> {
@@ -990,7 +1060,12 @@ mod tests {
     }
 
     fn hosted(models: &[&str], sessions: &[(&str, &str)]) -> App {
+        hosted_with(models, sessions, &[Reasoning::Low, Reasoning::Medium])
+    }
+
+    fn hosted_with(models: &[&str], sessions: &[(&str, &str)], efforts: &[Reasoning]) -> App {
         let host = FakeHost {
+            efforts: efforts.to_vec(),
             models: models.iter().map(|name| (*name).to_owned()).collect(),
             sessions: sessions
                 .iter()
@@ -1006,6 +1081,7 @@ mod tests {
             session_id: "current".into(),
             permission_mode: "default".into(),
             cwd: "/".into(),
+            effort: None,
         })
         .with_host(Arc::new(host))
     }
@@ -1171,6 +1247,67 @@ mod tests {
         assert_eq!(age(5 * 60_000, 0), "5 min ago");
         assert_eq!(age(2 * 86_400_000, 0), "2 d ago");
         assert_eq!(age(0, 5_000), "just now", "a clock that went back");
+    }
+
+    #[test]
+    fn effort_lists_the_levels_of_the_model_and_choosing_one_asks_the_core() {
+        let mut app = hosted(&[], &[]);
+        submit(&mut app, "/effort medium");
+        submit(&mut app, "/status");
+        assert!(last_notice(&app).contains("Effort: medium"));
+
+        assert_eq!(submit(&mut app, "/effort"), None);
+
+        let picker = app.picker().expect("the selector is open");
+        assert_eq!(picker.len(), 2, "what the model has, nothing above");
+        assert_eq!(
+            picker.chosen(),
+            Some(&Choice::Effort(Reasoning::Medium)),
+            "on the current one"
+        );
+        app.apply(Action::Up);
+        let asked = app.apply(Action::Submit);
+
+        assert_eq!(
+            asked,
+            Some(Command::Effort {
+                effort: Reasoning::Low
+            })
+        );
+        assert!(app.picker().is_none());
+        assert_eq!(app.header().effort, Some(Reasoning::Low));
+    }
+
+    #[test]
+    fn an_effort_given_to_the_command_is_asked_at_once_when_the_model_has_it() {
+        let mut app = hosted(&[], &[]);
+
+        assert_eq!(
+            submit(&mut app, "/effort medium"),
+            Some(Command::Effort {
+                effort: Reasoning::Medium
+            })
+        );
+        assert_eq!(app.header().effort, Some(Reasoning::Medium));
+
+        assert_eq!(submit(&mut app, "/effort max"), None);
+        assert!(last_notice(&app).contains("no max effort: use low, medium"));
+        assert_eq!(submit(&mut app, "/effort loud"), None);
+        assert!(last_notice(&app).contains("Usage: /effort [low, medium]"));
+        assert_eq!(app.header().effort, Some(Reasoning::Medium), "unchanged");
+    }
+
+    #[test]
+    fn effort_says_when_the_model_or_the_host_has_none() {
+        let mut none = hosted_with(&[], &[], &[]);
+        assert_eq!(submit(&mut none, "/effort"), None);
+        assert!(last_notice(&none).contains("m has no reasoning effort"));
+        assert!(none.picker().is_none());
+
+        let fake = Arc::new(Fake::default());
+        let mut alone = app(&fake);
+        submit(&mut alone, "/effort high");
+        assert!(last_notice(&alone).contains("not available"));
     }
 
     #[test]

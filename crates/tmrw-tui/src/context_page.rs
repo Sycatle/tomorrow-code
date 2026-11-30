@@ -4,8 +4,21 @@ use std::fmt;
 
 use tmrw_core::{Action, Autocompact, Candidate, ContextReport, Decision};
 
-/// A [`ContextReport`] as the pager shows it.
-pub(crate) struct ContextPage<'a>(pub(crate) &'a ContextReport);
+/// A [`ContextReport`] as the pager shows it, for the session on `model`: the lifetimes of the
+/// cache entries are the ones of its provider.
+pub(crate) struct ContextPage<'a> {
+    pub(crate) report: &'a ContextReport,
+    pub(crate) model: &'a str,
+}
+
+/// A lifetime in seconds: `30 min`, `12 h`.
+fn lifetime(secs: u64) -> String {
+    if secs >= 3_600 && secs.is_multiple_of(3_600) {
+        format!("{} h", secs / 3_600)
+    } else {
+        format!("{} min", secs / 60)
+    }
+}
 
 /// `1234567` as `1 234 567`.
 fn grouped(tokens: u64) -> String {
@@ -35,7 +48,8 @@ impl fmt::Display for ContextPage<'_> {
             quality,
             autocompact,
             decisions,
-        } = self.0;
+        } = self.report;
+        let model = self.model;
         let estimated = parts.total();
         writeln!(f, "Window: {} tokens", grouped(*window))?;
         writeln!(
@@ -99,8 +113,8 @@ impl fmt::Display for ContextPage<'_> {
                 grouped(last.written),
                 grouped(last.input)
             )?;
-            if let Some(ttl) = last.ttl_secs() {
-                writeln!(f, "  Entry written for: {} min", ttl / 60)?;
+            if let Some(ttl) = last.ttl_secs_on(model) {
+                writeln!(f, "  Entry written for: {}", lifetime(ttl))?;
             }
         }
         match cache.saved_usd {
@@ -234,9 +248,34 @@ mod tests {
         }
     }
 
+    fn page_of(report: &ContextReport) -> String {
+        ContextPage {
+            report,
+            model: "claude-sonnet-4-5",
+        }
+        .to_string()
+    }
+
+    #[test]
+    fn the_lifetime_of_the_entry_is_the_one_of_the_provider_of_the_model() {
+        let mut report = report();
+        let write = |report: &mut ContextReport, written_1h| {
+            if let Some(last) = report.cache.last.as_mut() {
+                last.written_1h = written_1h;
+            }
+        };
+        let page = |report: &ContextReport, model| ContextPage { report, model }.to_string();
+
+        assert!(page(&report, "gpt-6-luna").contains("Entry written for: 30 min"));
+        write(&mut report, 4_000);
+        assert!(page(&report, "gpt-6-luna").contains("Entry written for: 12 h"));
+        assert!(page(&report, "claude-sonnet-4-5").contains("Entry written for: 1 h"));
+        assert!(!page(&report, "gemini-2.5-pro").contains("Entry written for"));
+    }
+
     #[test]
     fn the_page_gives_the_parts_the_rate_and_the_cost_avoided() {
-        let page = ContextPage(&report()).to_string();
+        let page = page_of(&report());
 
         assert!(page.contains("Window: 200 000 tokens"), "{page}");
         assert!(page.contains("50 000 tokens counted"), "{page}");
@@ -263,11 +302,10 @@ mod tests {
 
     #[test]
     fn autocompact_off_says_that_only_the_ceiling_compacts() {
-        let page = ContextPage(&ContextReport {
+        let page = page_of(&ContextReport {
             autocompact: Autocompact::Off,
             ..ContextReport::default()
-        })
-        .to_string();
+        });
 
         assert!(
             page.contains("Autocompact: off (only the ceiling"),
@@ -278,11 +316,10 @@ mod tests {
 
     #[test]
     fn a_session_without_a_call_says_so_instead_of_a_rate() {
-        let page = ContextPage(&ContextReport {
+        let page = page_of(&ContextReport {
             window: 1_000,
             ..ContextReport::default()
-        })
-        .to_string();
+        });
 
         assert!(page.contains("Last call: none yet"), "{page}");
         assert!(page.contains("Read from the cache: n/a"), "{page}");
@@ -296,7 +333,7 @@ mod tests {
         let mut report = report();
         report.cache.saved_usd = Some(-0.01);
 
-        let page = ContextPage(&report).to_string();
+        let page = page_of(&report);
 
         assert!(
             page.contains("none yet, the writes cost $0.0100 more"),

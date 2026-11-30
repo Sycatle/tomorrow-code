@@ -545,9 +545,13 @@ fn draw_input(
 fn status_line(app: &App, width: usize) -> Line<'static> {
     let theme = app.theme();
     let header = app.header();
+    let model = match header.effort {
+        Some(effort) => format!("{} · {}", header.model, effort.as_str()),
+        None => header.model.clone(),
+    };
     let mut left = format!(
         "{} · {} · {}",
-        header.model,
+        model,
         header.permission_mode,
         header.session_id.chars().take(8).collect::<String>()
     );
@@ -668,6 +672,7 @@ mod tests {
             session_id: "0123456789abcdef".into(),
             permission_mode: "default".into(),
             cwd: "/work".into(),
+            effort: None,
         })
     }
 
@@ -1210,6 +1215,20 @@ mod tests {
         assert!(screen.contains("… 5 more rows"), "{screen}");
         assert!(
             !screen.contains(&format!("line {COMMAND_ROWS}")),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn the_effort_of_the_session_shows_beside_the_model() {
+        let mut app = app();
+        assert!(screen(&mut app, 80, 8).contains("claude-sonnet-4-5 · default"));
+
+        app.set_effort(tmrw_provider::Effort::XHigh);
+
+        let screen = screen(&mut app, 80, 8);
+        assert!(
+            screen.contains("claude-sonnet-4-5 · xhigh · default"),
             "{screen}"
         );
     }

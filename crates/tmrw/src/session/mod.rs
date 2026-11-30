@@ -26,7 +26,7 @@ use tmrw_config::AutocompactSetting;
 use tmrw_context::{Autocompact, Instructions, PriceOverride};
 use tmrw_core::{Command, ContextPolicy, Event, SessionId, ToolOutputBudget};
 use tmrw_mcp::Settings;
-use tmrw_provider::Provider;
+use tmrw_provider::{Effort, Provider};
 use tmrw_store::Writer;
 use tmrw_tools::{Checkpoints, ExtensionRoots, ShadowRepo};
 use tmrw_tui::{SessionHost, Shell, Workspace};
@@ -76,6 +76,8 @@ pub struct SessionInfo {
     pub id: String,
     pub cwd: String,
     pub model: String,
+    /// The reasoning effort the session starts with, when the model takes one.
+    pub effort: Option<Effort>,
     pub permission_mode: PermissionMode,
     pub account: Option<String>,
     /// The names of the tools the main conversation is given.
@@ -304,6 +306,7 @@ impl Harness {
         let info = SessionInfo {
             id: session_id,
             cwd,
+            effort: switcher.effort(&model),
             model,
             permission_mode: mode,
             account: env.account,

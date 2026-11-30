@@ -238,6 +238,23 @@ impl Provider for OpenAiProvider {
         effort_update(model, effort)
     }
 
+    fn efforts(&self, model: &str) -> Vec<Effort> {
+        if !self.capabilities(model).effort {
+            return Vec::new();
+        }
+        let highest = highest_effort(model);
+        [
+            Effort::Low,
+            Effort::Medium,
+            Effort::High,
+            Effort::XHigh,
+            Effort::Max,
+        ]
+        .into_iter()
+        .filter(|effort| *effort <= highest)
+        .collect()
+    }
+
     fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
         let inner = self.inner.clone();
         stream::once(async move {
@@ -1051,14 +1068,18 @@ fn reads_images(model: &str) -> bool {
 /// gpt-5 and its Codex and mini variants stop at `high`; `xhigh` came with gpt-5.2 and
 /// gpt-5.1-codex-max; `max` with gpt-5.6 and gpt-6.
 fn wire_effort(model: &str, effort: Effort) -> &'static str {
+    effort.min(highest_effort(model)).as_str()
+}
+
+/// The highest effort `model` has.
+fn highest_effort(model: &str) -> Effort {
     let model = model.to_ascii_lowercase();
-    let highest = match gpt_version(&model) {
+    match gpt_version(&model) {
         Some(version) if version >= (5, 6) => Effort::Max,
         Some(version) if version >= (5, 2) => Effort::XHigh,
         _ if model.contains("codex-max") => Effort::XHigh,
         _ => Effort::High,
-    };
-    effort.min(highest).as_str()
+    }
 }
 
 /// The `(major, minor)` of a `gpt-<major>[.<minor>]…` model: `gpt-5.6-terra` is `(5, 6)`,
@@ -1508,6 +1529,18 @@ mod tests {
         assert_eq!(wire_effort("gpt-5.6-terra", Effort::Max), "max");
         assert_eq!(wire_effort("gpt-6-luna", Effort::Low), "low");
         assert_eq!(wire_effort("o3", Effort::XHigh), "high");
+    }
+
+    #[test]
+    fn the_efforts_offered_stop_at_the_highest_the_model_has() {
+        let provider = OpenAiProvider::with_config(OpenAiConfig::default());
+        let up_to = |model: &str| provider.efforts(model).last().copied();
+
+        assert_eq!(up_to("gpt-5"), Some(Effort::High));
+        assert_eq!(up_to("gpt-5.5"), Some(Effort::XHigh));
+        assert_eq!(up_to("gpt-6-luna"), Some(Effort::Max));
+        assert_eq!(provider.efforts("gpt-6-luna")[0], Effort::Low);
+        assert!(provider.efforts("gpt-4.1").is_empty());
     }
 
     #[test]

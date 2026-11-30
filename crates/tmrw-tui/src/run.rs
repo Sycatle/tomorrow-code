@@ -310,6 +310,7 @@ mod tests {
             session_id: "s".into(),
             permission_mode: "default".into(),
             cwd: "/work".into(),
+            effort: None,
         })
     }
 
@@ -686,6 +687,7 @@ mod tests {
                 session_id: "fresh".into(),
                 permission_mode: "default".into(),
                 cwd: "/work".into(),
+                effort: None,
             },
             past: Vec::new(),
             commands: new_commands,

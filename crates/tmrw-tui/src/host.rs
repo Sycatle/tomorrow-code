@@ -6,7 +6,7 @@ use std::fmt;
 
 use futures::future::BoxFuture;
 use tmrw_core::{Command, Event};
-use tmrw_provider::Message;
+use tmrw_provider::{Effort, Message};
 use tokio::sync::mpsc::{Receiver, Sender};
 
 use crate::app::Header;
@@ -50,6 +50,12 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
     /// # Errors
     /// A message for the user.
     fn sessions(&self) -> Result<Vec<SessionEntry>, String>;
+
+    /// The efforts the user can choose for `model`, lowest first; none when the model takes no
+    /// effort or the host does not know.
+    fn efforts(&self, _model: &str) -> Vec<Effort> {
+        Vec::new()
+    }
 
     /// The tokens `model` can hold in a request, when the host knows it: the status line shows
     /// how much of it the conversation uses.

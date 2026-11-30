@@ -259,6 +259,11 @@ impl Switcher {
     pub(super) fn core(&self, model: &str) -> Core {
         self.inner.template.core(model)
     }
+
+    /// The effort a session on `model` starts with.
+    pub(super) fn effort(&self, model: &str) -> Option<Effort> {
+        self.inner.template.framing.effort(model)
+    }
 }
 
 impl fmt::Debug for Switcher {
@@ -382,6 +387,10 @@ impl SessionHost for Switcher {
             .collect()
     }
 
+    fn efforts(&self, model: &str) -> Vec<Effort> {
+        self.inner.template.provider.efforts(model)
+    }
+
     fn context_window(&self, model: &str) -> Option<u64> {
         Some(self.inner.template.provider.capabilities(model).max_context)
     }
@@ -428,6 +437,7 @@ impl SessionHost for Switcher {
             };
             Ok(Opened {
                 header: Header {
+                    effort: inner.template.framing.effort(&model),
                     model,
                     session_id: id,
                     permission_mode: inner.permission_mode.clone(),
