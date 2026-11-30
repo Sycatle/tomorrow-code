@@ -10,9 +10,9 @@ use tmrw_context::{EditFormat, Profile, ToolSet};
 use tmrw_core::{Child, Journal, SubagentHost, Subagents, ToolFactory};
 use tmrw_provider::{Capabilities, Effort, Provider};
 use tmrw_tools::{
-    ApplyPatch, Bash, DeferredTools, Edit, FileState, Glob, Grep, NotebookEdit, Read, Shells,
-    Skill, SkillDef, SubagentRun, Task, TaskStop, TodoList, TodoWrite, Tool, ToolRegistry,
-    WebFetch, WebSearch, load_agents, load_skills,
+    ApplyPatch, Bash, Checkpointed, Checkpoints, DeferredTools, Edit, FileState, Glob, Grep,
+    NotebookEdit, Read, Shells, Skill, SkillDef, SubagentRun, Task, TaskStop, TodoList, TodoWrite,
+    Tool, ToolRegistry, WebFetch, WebSearch, load_agents, load_skills,
 };
 
 use super::permissions::{Guarded, Permissions};
@@ -30,16 +30,24 @@ pub struct Target {
     pub context: Option<String>,
 }
 
+/// What the session keeps of its work: the journal that records its messages, and the snapshots
+/// of the files that its tools change.
+pub struct Recording {
+    pub journal: Option<Arc<dyn Journal>>,
+    pub checkpoints: Option<Arc<Checkpoints>>,
+}
+
 /// The tools of the main conversation (a small local model gets only the core ones), `Task` then `ToolSearch` last, and the deferred `mcp` tools
 /// after them. Subagents get the same tools, in the same order, from [`Host::tools`], so that one
 /// with all of them reads the parent's cached prefix; the `mcp` tools they inherit are deferred too,
 /// and read from the same set as the main conversation: one that joins it later is theirs too.
 /// `config_dir` is where the user's skills live. The commands that Bash starts in the background
-/// run in the `services`' shells.
+/// run in the `services`' shells. The tools that change files take the session's snapshot before
+/// their first call of a turn, the subagents' too: they work within the turn of their parent.
 pub fn registry(
     cwd: &Path,
     config_dir: Option<&Path>,
-    journal: Option<Arc<dyn Journal>>,
+    recording: Recording,
     target: Target,
     permissions: &Permissions,
     bash: Bash,
@@ -61,8 +69,9 @@ pub fn registry(
         shells: shells.clone(),
         skills: load_skills(cwd, config_dir),
         deferred: services.deferred(),
+        checkpoints: recording.checkpoints,
     });
-    let runner = Subagents::new(host.clone(), background.clone(), journal);
+    let runner = Subagents::new(host.clone(), background.clone(), recording.journal);
     let agents = load_agents(cwd, config_dir);
     let task: Arc<dyn Tool> = Arc::new(Guarded::new(
         Task::new(background.clone(), runner.clone(), agents),
@@ -98,6 +107,22 @@ struct Host {
     shells: Arc<Shells>,
     skills: Vec<SkillDef>,
     deferred: DeferredTools,
+    checkpoints: Option<Arc<Checkpoints>>,
+}
+
+impl Host {
+    /// `tool` changes files: it is guarded by the permissions and, when the session keeps
+    /// snapshots, takes one before its first call of a turn. The permissions come first, so that
+    /// a refused call takes none.
+    fn changing(&self, tool: impl Tool + 'static) -> Guarded {
+        match &self.checkpoints {
+            Some(checkpoints) => Guarded::new(
+                Checkpointed::new(tool, checkpoints.clone()),
+                &self.permissions,
+            ),
+            None => Guarded::new(tool, &self.permissions),
+        }
+    }
 }
 
 impl SubagentHost for Host {
@@ -107,19 +132,15 @@ impl SubagentHost for Host {
         tools.register(Guarded::new(Read::new(files.clone()), &self.permissions));
         tools.register(Guarded::new(Grep::new(self.cwd.clone()), &self.permissions));
         tools.register(Guarded::new(Glob::new(self.cwd.clone()), &self.permissions));
-        tools.register(Guarded::new(self.bash.clone(), &self.permissions));
+        tools.register(self.changing(self.bash.clone()));
         match self.profile.edit_format() {
             EditFormat::EditWrite => {
-                tools.register(Guarded::new(Edit::new(files.clone()), &self.permissions));
-                tools.register(Guarded::new(
-                    tmrw_tools::Write::new(files.clone()),
-                    &self.permissions,
-                ));
+                tools.register(self.changing(Edit::new(files.clone())));
+                tools.register(self.changing(tmrw_tools::Write::new(files.clone())));
             }
-            EditFormat::ApplyPatch => tools.register(Guarded::new(
-                ApplyPatch::new(files.clone(), self.cwd.clone()),
-                &self.permissions,
-            )),
+            EditFormat::ApplyPatch => {
+                tools.register(self.changing(ApplyPatch::new(files.clone(), self.cwd.clone())));
+            }
         }
         // A small model picks the wrong tool among many: it gets these six and nothing else, no
         // subagents and no MCP tools.
@@ -145,7 +166,7 @@ impl SubagentHost for Host {
         {
             tools.register(WebSearch::new(self.permissions.blocked_search_domains()));
         }
-        tools.register(Guarded::new(NotebookEdit::new(files), &self.permissions));
+        tools.register(self.changing(NotebookEdit::new(files)));
         tools.register(Guarded::new(
             TaskStop::new(self.shells.clone()),
             &self.permissions,

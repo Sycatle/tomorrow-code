@@ -9,12 +9,16 @@ mod cache;
 mod composer;
 mod controller;
 mod conversation;
+mod pager;
 mod run;
+mod slash;
 mod terminal;
 mod view;
 mod viewport;
+mod workspace;
 mod wrap;
 
 pub use app::{Action, App, Header, Hint, Update};
 pub use conversation::Level;
 pub use run::run;
+pub use workspace::{DiffScope, Undo, Workspace};

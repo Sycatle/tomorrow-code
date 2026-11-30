@@ -6,6 +6,7 @@
 
 mod apply_patch;
 mod bash;
+mod checkpoints;
 mod deferred;
 mod edit;
 mod files;
@@ -13,6 +14,7 @@ mod glob;
 mod grep;
 mod notebook;
 mod read;
+mod shadow;
 mod shell;
 mod skill;
 mod task;
@@ -33,6 +35,7 @@ use tmrw_provider::{ToolContent, ToolSpec};
 
 pub use apply_patch::ApplyPatch;
 pub use bash::Bash;
+pub use checkpoints::{Checkpointed, Checkpoints};
 pub use deferred::DeferredTools;
 pub use edit::Edit;
 pub use files::FileState;
@@ -40,6 +43,7 @@ pub use glob::Glob;
 pub use grep::Grep;
 pub use notebook::NotebookEdit;
 pub use read::Read;
+pub use shadow::{ShadowError, ShadowRepo};
 pub use shell::{Shells, TaskStop};
 pub use skill::{Skill, SkillDef, load_skills};
 pub use task::{

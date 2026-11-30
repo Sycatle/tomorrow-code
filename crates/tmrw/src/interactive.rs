@@ -59,7 +59,10 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
             return 1;
         }
     };
-    let app = opening_screen(&info, &past, warnings);
+    let mut app = opening_screen(&info, &past, warnings);
+    if let Some(workspace) = harness.workspace() {
+        app = app.with_workspace(workspace);
+    }
     let (updates, news) = mpsc::unbounded_channel();
     let reporter = tokio::spawn(report(progress, preflight, updates));
     let result = tmrw_tui::run(app, commands, events, news, cli.prompt.clone()).await;

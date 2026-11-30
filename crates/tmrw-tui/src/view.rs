@@ -30,7 +30,11 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     ])
     .areas(area);
 
-    draw_conversation(app, frame, conversation);
+    if app.pager().is_some() {
+        draw_pager(app, frame, conversation);
+    } else {
+        draw_conversation(app, frame, conversation);
+    }
     draw_input(frame, input, input_lines, cursor);
     frame.render_widget(
         Paragraph::new(status_line(app, status.width as usize)),
@@ -73,6 +77,41 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
         shown.extend_from_slice(&lines[from..to]);
     }
     frame.render_widget(Paragraph::new(shown), area);
+}
+
+/// The text of `/diff` over the conversation: a title row, then the lines, cut at the width.
+/// A diff is coloured by what its lines are: added, removed, a hunk, a file.
+fn draw_pager(app: &mut App, frame: &mut Frame, area: Rect) {
+    let Some(pager) = app.pager_mut() else {
+        return;
+    };
+    let width = area.width as usize;
+    let title = wrap::truncate(
+        &format!(
+            "{} · ↑↓ PgUp PgDn scroll · q or Esc closes",
+            clean(pager.title())
+        ),
+        width,
+    );
+    let mut rows = vec![Line::from(Span::styled(
+        title,
+        Style::new().add_modifier(Modifier::BOLD),
+    ))];
+    let height = (area.height as usize).saturating_sub(1);
+    rows.extend(pager.fit(height).iter().map(|line| {
+        let style = match line.as_bytes() {
+            [b'+', b'+', b'+', ..] | [b'-', b'-', b'-', ..] => {
+                Style::new().add_modifier(Modifier::BOLD)
+            }
+            [b'+', ..] => Style::new().fg(Color::Green),
+            [b'-', ..] => Style::new().fg(Color::Red),
+            [b'@', b'@', ..] => Style::new().fg(Color::Cyan),
+            [b'd', b'i', b'f', b'f', ..] => Style::new().add_modifier(Modifier::BOLD),
+            _ => Style::new(),
+        };
+        Line::from(Span::styled(wrap::truncate(&clean(line), width), style))
+    }));
+    frame.render_widget(Paragraph::new(rows), area);
 }
 
 fn welcome(app: &App) -> Vec<Line<'static>> {
@@ -493,6 +532,29 @@ mod tests {
         app.apply(Action::ScrollUp(10_000));
         let start = screen(&mut app, 40, 10);
         assert!(start.contains("line 0"), "{start}");
+    }
+
+    #[test]
+    fn a_pager_replaces_the_conversation_and_scrolls() {
+        let mut app = app();
+        app.on_event(&text("the conversation"));
+        let patch: Vec<String> = (0..40).map(|n| format!("+added {n}")).collect();
+        app.show(crate::pager::Pager::new("Changes", &patch.join("\n")));
+
+        let top = screen(&mut app, 60, 12);
+        assert!(top.starts_with("Changes · "), "{top}");
+        assert!(top.contains("+added 0\n"), "{top}");
+        assert!(!top.contains("the conversation"), "{top}");
+
+        app.apply(Action::PageDown);
+        let next = screen(&mut app, 60, 12);
+        assert!(
+            !next.contains("+added 0\n") && next.contains("+added 11"),
+            "{next}"
+        );
+
+        app.apply(Action::Interrupt);
+        assert!(screen(&mut app, 60, 12).contains("the conversation"));
     }
 
     #[test]

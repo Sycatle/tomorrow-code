@@ -11,6 +11,7 @@ mod permissions;
 mod plan;
 mod services;
 mod subagents;
+mod workspace;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -21,6 +22,8 @@ use tmrw_core::{AgentConfig, Command, Core, Event, SessionId};
 use tmrw_mcp::Settings;
 use tmrw_provider::Provider;
 use tmrw_store::Writer;
+use tmrw_tools::{Checkpoints, ShadowRepo};
+use tmrw_tui::Workspace;
 use tokio::sync::{mpsc, watch};
 
 use crate::cli::{Cli, PermissionMode};
@@ -28,6 +31,8 @@ pub use permissions::Audience;
 use permissions::Permissions;
 pub use plan::SessionPlan;
 pub use services::{Progress, Services, Startup};
+use subagents::Recording;
+use workspace::SnapshotWorkspace;
 
 const DEFAULT_SYSTEM: &str = "You are Tomorrow Code, a coding agent running in a terminal. \
 Use the tools to read and search the code and to run commands, then answer concisely.";
@@ -93,6 +98,8 @@ pub struct StartFailure {
 pub struct Harness {
     writer: Writer,
     services: Services,
+    /// The snapshots of the project, kept for the terminal client only.
+    checkpoints: Option<Arc<Checkpoints>>,
 }
 
 impl Harness {
@@ -181,10 +188,24 @@ impl Harness {
             (None, false) => Profile::of(&model),
         };
         let context = instructions.render();
+        // Snapshots are for `/undo` and `/diff`, which only the terminal client has. They live
+        // beside the journal, one shadow git per project.
+        let checkpoints = (audience == Audience::Terminal)
+            .then(|| env.journal.parent())
+            .flatten()
+            .map(|data| {
+                Arc::new(Checkpoints::new(
+                    ShadowRepo::for_project(&data.join("shadow"), &env.cwd),
+                    session_id.clone(),
+                ))
+            });
         let tools = subagents::registry(
             &env.cwd,
             config_dir.as_deref(),
-            Some(Arc::new(writer.clone())),
+            Recording {
+                journal: Some(Arc::new(writer.clone())),
+                checkpoints: checkpoints.clone(),
+            },
             subagents::Target {
                 provider: provider.clone(),
                 model: model.clone(),
@@ -226,12 +247,22 @@ impl Harness {
         };
         let progress = services.progress();
         Ok(Started {
-            harness: Self { writer, services },
+            harness: Self {
+                writer,
+                services,
+                checkpoints,
+            },
             connection: Connection { commands, events },
             info,
             warnings: Vec::new(),
             progress,
         })
+    }
+
+    /// What `/undo` and `/diff` act on, when the session keeps snapshots of the files.
+    pub fn workspace(&self) -> Option<Arc<dyn Workspace>> {
+        let checkpoints = self.checkpoints.clone()?;
+        Some(Arc::new(SnapshotWorkspace::new(checkpoints)))
     }
 
     /// The error that stopped the journal from recording, once.

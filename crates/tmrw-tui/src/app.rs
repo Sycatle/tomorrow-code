@@ -1,6 +1,7 @@
 //! The state of the screen and what the user can do to it. It knows neither the terminal nor the
 //! keyboard: the controller turns keys into [`Action`]s, the view draws what this holds.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tmrw_core::{Command, Event};
@@ -9,7 +10,10 @@ use tmrw_provider::{Message, Usage};
 use crate::cache::LineCache;
 use crate::composer::Composer;
 use crate::conversation::{Conversation, Level};
+use crate::pager::Pager;
+use crate::slash::{self, Dispatch};
 use crate::viewport::Viewport;
+use crate::workspace::Workspace;
 
 /// What the user asks for. One per key; see [`crate::controller`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +88,13 @@ pub struct App {
     quit: bool,
     /// Counts the ticks of the spinner.
     frame: usize,
+    /// What keeps the project's snapshots, when the host has one.
+    workspace: Option<Arc<dyn Workspace>>,
+    /// A text over the conversation (`/diff`), until the user closes it.
+    pager: Option<Pager>,
+    /// What the model must hear with the next prompt: it is added to the prompt, and the history
+    /// that was sent is not touched.
+    notes: Vec<String>,
 }
 
 impl App {
@@ -102,7 +113,39 @@ impl App {
             stopped: false,
             quit: false,
             frame: 0,
+            workspace: None,
+            pager: None,
+            notes: Vec::new(),
         }
+    }
+
+    /// Gives `/undo` and `/diff` the project's files to work on.
+    #[must_use]
+    pub fn with_workspace(mut self, workspace: Arc<dyn Workspace>) -> Self {
+        self.workspace = Some(workspace);
+        self
+    }
+
+    pub(crate) fn workspace(&self) -> Option<Arc<dyn Workspace>> {
+        self.workspace.clone()
+    }
+
+    pub(crate) fn pager(&self) -> Option<&Pager> {
+        self.pager.as_ref()
+    }
+
+    pub(crate) fn pager_mut(&mut self) -> Option<&mut Pager> {
+        self.pager.as_mut()
+    }
+
+    /// Puts `pager` over the conversation.
+    pub(crate) fn show(&mut self, pager: Pager) {
+        self.pager = Some(pager);
+    }
+
+    /// Has the model told `note` with the next prompt.
+    pub(crate) fn tell_model(&mut self, note: String) {
+        self.notes.push(note);
     }
 
     pub fn header(&self) -> &Header {
@@ -191,6 +234,15 @@ impl App {
         self.conversation.say(text.clone());
         self.turn_started = Some(Instant::now());
         self.viewport.follow();
+        if let Some(workspace) = &self.workspace {
+            workspace.begin_turn();
+        }
+        let text = if self.notes.is_empty() {
+            text
+        } else {
+            let notes = self.notes.drain(..).map(|note| format!("[tmrw] {note}"));
+            format!("{}\n\n{text}", notes.collect::<Vec<_>>().join("\n"))
+        };
         Some(Command::Prompt { text })
     }
 
@@ -227,6 +279,9 @@ impl App {
     /// Does what the user asked. Returns the command for the core, if the action needs one.
     pub fn apply(&mut self, action: Action) -> Option<Command> {
         let hint = self.hint.take();
+        if self.page(&action) {
+            return None;
+        }
         match action {
             Action::Insert(ch) => self.composer.insert(ch),
             Action::Paste(text) => self.composer.paste(&text),
@@ -254,9 +309,38 @@ impl App {
         None
     }
 
+    /// While a text is over the conversation, the keys scroll it or close it. Quitting stays
+    /// available. Returns whether the pager took `action`.
+    fn page(&mut self, action: &Action) -> bool {
+        let Some(pager) = self.pager.as_mut() else {
+            return false;
+        };
+        match action {
+            Action::Quit | Action::EndOfInput => return false,
+            Action::ScrollUp(lines) => pager.scroll_up(*lines),
+            Action::ScrollDown(lines) => pager.scroll_down(*lines),
+            Action::Up => pager.scroll_up(1),
+            Action::Down => pager.scroll_down(1),
+            Action::PageUp => pager.page_up(),
+            Action::PageDown => pager.page_down(),
+            Action::Interrupt | Action::Submit | Action::Insert('q') => self.pager = None,
+            _ => {}
+        }
+        true
+    }
+
     fn submit(&mut self) -> Option<Command> {
         if self.composer.continue_line() || self.composer.is_empty() {
             return None;
+        }
+        let line = self.composer.text();
+        match slash::dispatch(self, &line) {
+            Dispatch::Prompt => {}
+            Dispatch::Ran => {
+                self.composer.take();
+                return None;
+            }
+            Dispatch::Unknown => return None,
         }
         if self.stopped {
             return None;
