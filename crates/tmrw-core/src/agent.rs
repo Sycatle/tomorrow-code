@@ -192,6 +192,7 @@ enum Queued {
     Context,
     Autocompact(Autocompact),
     Pin(String),
+    Effort(Effort),
 }
 
 impl Queued {
@@ -204,6 +205,7 @@ impl Queued {
             Command::Context => Some(Queued::Context),
             Command::Autocompact { setting } => Some(Queued::Autocompact(setting)),
             Command::Pin { text } => Some(Queued::Pin(text)),
+            Command::Effort { effort } => Some(Queued::Effort(effort)),
             Command::Interrupt | Command::Permission { .. } => None,
         }
     }
@@ -298,6 +300,10 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
                     session_id: session.id.clone(),
                     change: ContextChange::Pinned { text },
                 }))
+            }
+            Queued::Effort(effort) => {
+                session.set_effort(effort).await;
+                continue;
             }
         };
 
@@ -517,6 +523,23 @@ impl Session {
         let shared = self.history.record(message);
         if let Some(journal) = &self.journal {
             journal.append(&self.id, &shared).await;
+        }
+    }
+
+    /// `Command::Effort`. A conversation that has begun and whose model has an item for it takes
+    /// the new effort as a message of its history, where the provider reads it, and the effort of
+    /// the requests stays the one the conversation began with: the prefix does not change, and
+    /// the cache entries behind it live on. Otherwise the requests carry the new effort.
+    pub(crate) async fn set_effort(&mut self, effort: Effort) {
+        match self.provider.effort_update(&self.model, effort) {
+            Some(update) if !self.history.is_empty() => {
+                self.record(Message {
+                    role: Role::User,
+                    content: vec![update],
+                })
+                .await;
+            }
+            _ => self.effort = Some(effort),
         }
     }
 

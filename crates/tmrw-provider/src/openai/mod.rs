@@ -7,7 +7,8 @@
 //! Three things the endpoint may refuse ride on a request and are given up on the first refusal,
 //! the request going again without them: the server compaction (`context_management`, the
 //! `compaction_trigger` item and `/responses/compact`), and the explicit cache
-//! (`prompt_cache_options` and the breakpoint on the last content block of the conversation),
+//! (`prompt_cache_options` and the breakpoints on the system, on the end of the previous request
+//! and on the end of the conversation),
 //! which only the models from gpt-5.6 on take. The reasoning items, the compaction items and the
 //! `configuration_update` items (gpt-6 and later) are carried back as the API wrote them.
 
@@ -24,7 +25,7 @@ use crate::shared::{Body, Fragment, Plain, WireFormat, joined};
 use crate::sse::SseParser;
 use crate::{
     AccountSwitch, CacheMode, Capabilities, Compacted, Compaction, ContentBlock, Effort, ErrorKind,
-    Message, Provider, ProviderError, Request, Role, StreamEvent, ToolSpec,
+    Message, Provider, ProviderError, Request, Role, StreamEvent, ToolSpec, Transcript,
 };
 use bytes::Bytes;
 use futures::StreamExt;
@@ -99,9 +100,10 @@ pub enum CacheTtl {
     Long,
 }
 
-/// The explicit cache of the Responses API (`prompt_cache_options.mode`): the end of the
-/// conversation is the breakpoint of each request, which writes the cache up to there. The
-/// API keeps at most four writes.
+/// The explicit cache of the Responses API (`prompt_cache_options.mode`): a request carries
+/// three breakpoints, each of which writes the cache up to there: the system, the end of the
+/// previous request, which the request reads back, and the end of the conversation. The API
+/// keeps at most four writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExplicitCache {
     pub ttl: CacheTtl,
@@ -232,6 +234,10 @@ impl Default for OpenAiProvider {
 }
 
 impl Provider for OpenAiProvider {
+    fn effort_update(&self, model: &str, effort: Effort) -> Option<ContentBlock> {
+        effort_update(model, effort)
+    }
+
     fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
         let inner = self.inner.clone();
         stream::once(async move {
@@ -709,7 +715,10 @@ impl Inner {
     fn compact_body(&self, request: &Request) -> Body {
         let top = json!({ "model": request.model });
         let input = request.messages.prefix(
-            &Plain(Responses { updates: false }),
+            &Plain(Responses {
+                updates: false,
+                blocks: false,
+            }),
             None,
             request.messages.len(),
         );
@@ -725,16 +734,30 @@ impl Inner {
             .filter(|tool| !tool.defer_loading || request.messages.references(&tool.name))
             .map(function_tool)
             .collect();
+        let explicit = self.config.explicit_cache.filter(|_| extras.cache_options);
+        // The system goes in the input, as a message of the developer, where a breakpoint can
+        // hold it (`instructions` cannot) or where the model would put `instructions` after the
+        // input, out of any cache. A subscription keeps a stand-in: the Codex backend refuses an
+        // empty `instructions`.
+        let developer = Developer::of(
+            &request.system,
+            explicit.is_some() || appends_instructions_after_input(&request.model),
+        );
         let mut body = json!({
             "model": request.model,
-            "instructions": match request.system.is_empty() {
-                true => FALLBACK_INSTRUCTIONS,
-                false => &request.system,
-            },
             "stream": true,
             "store": false,
             "parallel_tool_calls": true,
         });
+        let instructions = match (&developer, subscription) {
+            (Some(_), false) => None,
+            (Some(_), true) => Some(FALLBACK_INSTRUCTIONS),
+            (None, _) if request.system.is_empty() => Some(FALLBACK_INSTRUCTIONS),
+            (None, _) => Some(&*request.system),
+        };
+        if let Some(instructions) = instructions {
+            body["instructions"] = instructions.into();
+        }
         if !tools.is_empty() {
             body["tools"] = tools.into();
             body["tool_choice"] = "auto".into();
@@ -752,7 +775,6 @@ impl Inner {
         if let (Compaction::Threshold(at), true) = (request.compaction, extras.compaction) {
             body["context_management"] = json!([{ "type": "compaction", "compact_threshold": at }]);
         }
-        let explicit = self.config.explicit_cache.filter(|_| extras.cache_options);
         if let Some(cache) = explicit {
             body["prompt_cache_options"] = cache.options(request.prewarm);
         }
@@ -777,28 +799,113 @@ impl Inner {
                 body["prompt_cache_retention"] = retention.into();
             }
         }
-        // The breakpoint is the end of the conversation: the last message goes apart, to mark
-        // its last block, and the messages before it keep the bytes they already are.
+        // The explicit cache reads at the breakpoints of the incoming request, so each request
+        // carries the end of the previous one too: the messages marked go apart, and the ones
+        // before the first keep the bytes they already are, as the previous request left them.
         let wire = Responses {
             updates: takes_configuration_updates(&request.model),
+            blocks: explicit.is_some(),
         };
         let end = request.messages.len();
-        let marked = explicit
-            .and(request.messages.last())
-            .map(|last| breakpoint(items(&last.message(), wire.updates)));
-        let head = request
-            .messages
-            .prefix(&Plain(wire), None, end - usize::from(marked.is_some()));
+        let marks = explicit.and_then(|_| Breakpoints::of(&request.messages, wire));
+        let head_end = match &marks {
+            None => end,
+            Some(marks) => marks.head_end(end),
+        };
+        let head = request.messages.prefix(&Plain(wire), None, head_end);
         let trigger = request.compaction == Compaction::Trigger && extras.compaction;
         Body::new(body, "input", |body| {
+            if let Some(developer) = &developer {
+                body.item([developer.bytes(explicit.is_some())]);
+            }
             body.runs(&head.runs);
-            if let Some(last) = marked {
-                body.item([Bytes::from(joined(last))]);
+            if let Some(marks) = marks {
+                marks.write(body, &request.messages, wire);
             }
             if trigger {
                 body.item([Bytes::from_static(COMPACTION_TRIGGER.as_bytes())]);
             }
         })
+    }
+}
+
+/// The system of a request as a message of the developer, the first of the input.
+struct Developer<'a> {
+    system: &'a str,
+}
+
+impl<'a> Developer<'a> {
+    /// The message for `system`, when it is wanted in the input and there is one.
+    fn of(system: &'a str, wanted: bool) -> Option<Self> {
+        (wanted && !system.is_empty()).then_some(Self { system })
+    }
+
+    /// The message as JSON; with `marked`, a breakpoint ends it, which makes the tools and the
+    /// system the first thing the explicit cache reads and writes.
+    fn bytes(&self, marked: bool) -> Bytes {
+        let mut block = json!({ "type": "input_text", "text": self.system });
+        if marked {
+            block["prompt_cache_breakpoint"] = breakpoint_mark();
+        }
+        let item = json!({ "type": "message", "role": "developer", "content": [block] });
+        Bytes::from(joined(vec![item]))
+    }
+}
+
+/// The breakpoints of an explicit-cache request in its conversation, besides the one of the
+/// system: the end of the previous request, and the end of this one. The API reads the cache at
+/// the first two and the latest 50 breakpoints of the incoming request and writes at up to four,
+/// so a request marks the end of the one before it (which that one wrote) to read what it left,
+/// and its own end to write what the next one reads.
+struct Breakpoints {
+    /// The message that ended the previous request, the user message before the last answer of
+    /// the model, with its index and its items marked; `None` when it has none to mark.
+    previous: Option<(usize, Vec<Value>)>,
+    /// The items of the last message, marked.
+    last: Vec<Value>,
+}
+
+impl Breakpoints {
+    /// The breakpoints of `messages`; `None` for a conversation with no message.
+    fn of(messages: &Transcript, wire: Responses) -> Option<Self> {
+        let end = messages.len();
+        let last = messages.last()?;
+        Some(Self {
+            previous: Self::previous(messages, end, wire),
+            last: breakpoint(wire.items(&last.message())),
+        })
+    }
+
+    fn previous(messages: &Transcript, end: usize, wire: Responses) -> Option<(usize, Vec<Value>)> {
+        let (answer, _) = messages
+            .rfind(|at, message| at + 1 < end && matches!(message.role(), Role::Assistant))?;
+        let at = answer.checked_sub(1)?;
+        let message = messages.range(at, answer).into_iter().next()?;
+        if !matches!(message.role(), Role::User) {
+            return None;
+        }
+        let mut items = wire.items(&message.message());
+        place(&mut items).then_some((at, items))
+    }
+
+    /// Where the messages that go as they were end: before the first one marked.
+    fn head_end(&self, end: usize) -> usize {
+        self.previous.as_ref().map_or(end - 1, |(at, _)| *at)
+    }
+
+    /// Adds the marked messages and what lies between them to `body`, after the head.
+    ///
+    /// The messages between the two cost one translation each, kept by the messages themselves
+    /// (the answer of the model, and what it holds): they are not worth an anchor of the prefix
+    /// cache, whose start would change with each request.
+    fn write(self, body: &mut Body, messages: &Transcript, wire: Responses) {
+        if let Some((at, previous)) = self.previous {
+            body.item([Bytes::from(joined(previous))]);
+            for message in messages.range(at + 1, messages.len() - 1) {
+                body.item([message.wire(&wire).plain()]);
+            }
+        }
+        body.item([Bytes::from(joined(self.last))]);
     }
 }
 
@@ -812,12 +919,13 @@ fn breakpoint_mark() -> Value {
 /// text. Reasoning items, calls and the messages of the model have none; the search goes back to
 /// the item before them.
 fn breakpoint(mut items: Vec<Value>) -> Vec<Value> {
-    for item in items.iter_mut().rev() {
-        if mark(item) {
-            break;
-        }
-    }
+    place(&mut items);
     items
+}
+
+/// Puts the breakpoint on the last item of `items` that takes one; whether there was one.
+fn place(items: &mut [Value]) -> bool {
+    items.iter_mut().rev().any(mark)
 }
 
 /// Puts the breakpoint on the last block of `item` when the API takes it there.
@@ -840,9 +948,7 @@ fn mark(item: &mut Value) -> bool {
             }
         }
         Some("function_call_output") => {
-            if let Some(text) = item["output"].as_str() {
-                item["output"] = json!([{ "type": "input_text", "text": text }]);
-            }
+            as_blocks(item);
             match item["output"]
                 .as_array_mut()
                 .and_then(|blocks| blocks.last_mut())
@@ -970,6 +1076,14 @@ fn takes_explicit_cache(model: &str) -> bool {
     gpt_version(model).is_some_and(|version| version >= (5, 6))
 }
 
+/// The models that append the top-level `instructions` after the `input`, beyond any breakpoint,
+/// and bill them uncached on every request: gpt-6.2 and later. The API documents the first
+/// developer message of the `input` as the place of instructions that are reused
+/// (developers.openai.com/api/docs/guides/prompt-caching).
+fn appends_instructions_after_input(model: &str) -> bool {
+    gpt_version(model).is_some_and(|version| version >= (6, 2))
+}
+
 /// The models that take `configuration_update` items (the effort and the output format changed
 /// without touching the prefix): gpt-6 and later.
 fn takes_configuration_updates(model: &str) -> bool {
@@ -1081,17 +1195,42 @@ struct Responses {
     /// The `configuration_update` items go out: the model takes them (gpt-6 and later), and the
     /// request is not the one of `/responses/compact`, which rejects them.
     updates: bool,
+    /// The output of a tool call goes as blocks, the form a breakpoint can end: the explicit cache
+    /// marks a result without changing a byte of it, so the one it marked in a request is the same
+    /// in the next, where it is no longer marked.
+    blocks: bool,
+}
+
+impl Responses {
+    /// What `message` writes: its items, the outputs of tool calls as blocks when `blocks`.
+    fn items(&self, message: &Message) -> Vec<Value> {
+        let mut items = items(message, self.updates);
+        if self.blocks {
+            items.iter_mut().for_each(as_blocks);
+        }
+        items
+    }
 }
 
 impl WireFormat for Responses {
-    type Variant = bool;
+    type Variant = (bool, bool);
 
-    fn variant(&self) -> bool {
-        self.updates
+    fn variant(&self) -> (bool, bool) {
+        (self.updates, self.blocks)
     }
 
     fn translate(&self, message: &Message) -> Fragment {
-        joined(items(message, self.updates)).into()
+        joined(self.items(message)).into()
+    }
+}
+
+/// The output of a tool call written as a list of blocks, which a breakpoint can end, in place
+/// of the text it is by default.
+fn as_blocks(item: &mut Value) {
+    if item["type"] == "function_call_output"
+        && let Some(text) = item["output"].as_str()
+    {
+        item["output"] = json!([{ "type": "input_text", "text": text }]);
     }
 }
 
@@ -1469,7 +1608,7 @@ mod tests {
     }
 
     #[test]
-    fn the_explicit_cache_marks_the_last_block_of_the_conversation() {
+    fn the_explicit_cache_marks_the_system_the_previous_end_and_the_end_of_the_conversation() {
         let cache = ExplicitCache {
             ttl: CacheTtl::Standard,
         };
@@ -1478,22 +1617,107 @@ mod tests {
         let body = sent(&provider(Some(cache)), &request);
 
         assert_eq!(body["prompt_cache_options"], json!({ "mode": "explicit" }));
+        // The system leads the input as a developer message that a breakpoint can end; the
+        // conversation follows, marked after the first message (the end of the previous request)
+        // and after the last one.
         let input = body["input"].as_array().unwrap();
-        assert_eq!(
-            input[2]["content"][0]["prompt_cache_breakpoint"],
-            json!({ "mode": "explicit" })
+        assert_eq!(input.len(), 4);
+        assert!(body.get("instructions").is_none());
+        assert_eq!(input[0]["role"], "developer");
+        assert_eq!(input[0]["content"][0]["text"], "Be brief.");
+        let mark = json!({ "mode": "explicit" });
+        for at in [0, 1, 3] {
+            assert_eq!(input[at]["content"][0]["prompt_cache_breakpoint"], mark);
+            assert!(input[at].get("prompt_cache_breakpoint").is_none());
+        }
+        assert!(
+            input[2]["content"][0]
+                .get("prompt_cache_breakpoint")
+                .is_none()
         );
-        assert!(input[2].get("prompt_cache_breakpoint").is_none());
-        assert_eq!(&input[..2], &plain["input"].as_array().unwrap()[..2]);
-        let mut last = input[2].clone();
-        last["content"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("prompt_cache_breakpoint");
-        assert_eq!(last, plain["input"][2], "only the breakpoint is added");
+        for (at, was) in [(1, 0), (2, 1), (3, 2)] {
+            let mut item = input[at].clone();
+            if let Some(block) = item["content"][0].as_object_mut() {
+                block.remove("prompt_cache_breakpoint");
+            }
+            assert_eq!(item, plain["input"][was], "only the breakpoint is added");
+        }
+        assert_eq!(plain["instructions"], "Be brief.");
         assert!(
             body.get("prompt_cache_retention").is_none(),
             "a model with the options has no use of the retention"
+        );
+    }
+
+    #[test]
+    fn a_subscription_keeps_a_stand_in_for_the_instructions_the_codex_backend_wants() {
+        let cache = ExplicitCache {
+            ttl: CacheTtl::Standard,
+        };
+        let request = explicit(asking(Compaction::Off));
+
+        let provider = provider(Some(cache));
+        let extras = provider.inner.extras(&request, Endpoint::Responses);
+
+        let body: Value =
+            serde_json::from_str(&provider.inner.body(&request, true, extras).text()).unwrap();
+
+        assert_eq!(body["instructions"], FALLBACK_INSTRUCTIONS);
+        assert_eq!(body["input"][0]["content"][0]["text"], "Be brief.");
+    }
+
+    #[test]
+    fn the_models_that_append_the_instructions_get_them_in_the_input() {
+        for (model, in_input) in [
+            ("gpt-5.6-terra", false),
+            ("gpt-6.1-sol", false),
+            ("gpt-6.2-sol", true),
+            ("gpt-6.3-sol", true),
+            ("gpt-7-sol", true),
+            ("gpt-5.5", false),
+            ("o3", false),
+        ] {
+            assert_eq!(appends_instructions_after_input(model), in_input, "{model}");
+        }
+        let request = Request {
+            model: "gpt-6.2-sol".into(),
+            ..asking(Compaction::Off)
+        };
+
+        let body = sent(&provider(None), &request);
+
+        assert!(body.get("instructions").is_none());
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input.len(), 4);
+        assert_eq!(input[0]["role"], "developer");
+        assert!(
+            !body.to_string().contains("prompt_cache_breakpoint"),
+            "no explicit cache, no breakpoint"
+        );
+        let empty = Request {
+            system: "".into(),
+            ..request
+        };
+        let body = sent(&provider(None), &empty);
+        assert_eq!(body["instructions"], FALLBACK_INSTRUCTIONS);
+        assert_eq!(body["input"].as_array().map(Vec::len), Some(3));
+    }
+
+    #[test]
+    fn a_first_request_has_no_previous_end_to_mark() {
+        let cache = ExplicitCache {
+            ttl: CacheTtl::Standard,
+        };
+        let mut request = explicit(asking(Compaction::Off));
+        request.messages = vec![request.messages.last().unwrap().clone()].into();
+
+        let body = sent(&provider(Some(cache)), &request);
+
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input.len(), 2);
+        assert_eq!(
+            body.to_string().matches("prompt_cache_breakpoint").count(),
+            2
         );
     }
 
@@ -1516,7 +1740,7 @@ mod tests {
 
         let body = sent(&provider(Some(cache)), &request);
 
-        let output = &body["input"][0]["output"];
+        let output = &body["input"][1]["output"];
         assert_eq!(
             output,
             &json!([{
@@ -1592,10 +1816,10 @@ mod tests {
 
         let input = body["input"].as_array().unwrap();
         assert_eq!(
-            input[2]["content"][0]["prompt_cache_breakpoint"],
+            input[3]["content"][0]["prompt_cache_breakpoint"],
             json!({ "mode": "explicit" })
         );
-        assert_eq!(input[3], json!({ "type": "compaction_trigger" }));
+        assert_eq!(input[4], json!({ "type": "compaction_trigger" }));
     }
 
     #[test]

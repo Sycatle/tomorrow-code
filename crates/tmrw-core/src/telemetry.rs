@@ -107,6 +107,9 @@ pub(crate) struct CacheLedger {
     edited: Option<Option<u64>>,
     /// When the last counted call ended: the cache entry it left lives from then.
     last_at: Option<Instant>,
+    /// When the entry the calls of this run left goes cold, by the lifetimes of the provider
+    /// (`CacheTurn::lives_secs_on`); `None` before a call wrote or read one.
+    expires: Option<Instant>,
     /// The conversation had a past before this run, whose cache entry is long gone if this run has
     /// made no call.
     past: bool,
@@ -132,6 +135,7 @@ impl CacheLedger {
             switched: false,
             edited: None,
             last_at: None,
+            expires: None,
             past: false,
             turns: 0,
             misses: BTreeMap::new(),
@@ -212,7 +216,10 @@ impl CacheLedger {
         if usage.context_tokens() == 0 {
             return None;
         }
-        self.last_at = Some(Instant::now());
+        let now = Instant::now();
+        let expired = self.expires.is_some_and(|at| now >= at);
+        let idle_secs = self.last_at.map(|at| now.duration_since(at).as_secs());
+        self.last_at = Some(now);
         // A provider that says nothing still tells a call that read nothing, and a request
         // under the floor of its cache could not have been cached at all.
         let silent = self.cached && usage.cache_read_input_tokens == 0;
@@ -227,10 +234,13 @@ impl CacheLedger {
                 idle_secs: None,
             })
         });
-        let miss = miss.map(|miss| CacheMiss {
-            cause: match miss.cause {
+        let miss = miss.map(|miss| {
+            let cause = match miss.cause {
                 MissCause::PrefixMismatch | MissCause::BelowMinimum => miss.cause,
                 _ if switched => MissCause::AccountSwitched,
+                // A provider that says nothing: the lifetime of the entry its last call left
+                // explains a call that came after it.
+                MissCause::FirstTurn | MissCause::Unknown if expired => MissCause::TtlExpired,
                 MissCause::FirstTurn | MissCause::Unknown | MissCause::MessagesChanged
                     if edited.is_some() =>
                 {
@@ -240,10 +250,19 @@ impl CacheLedger {
                 // warm from the run before.
                 MissCause::FirstTurn if self.turns > 0 => MissCause::Unknown,
                 cause => cause,
-            },
-            ..miss
+            };
+            CacheMiss {
+                cause,
+                idle_secs: miss
+                    .idle_secs
+                    .or(idle_secs.filter(|_| cause == MissCause::TtlExpired)),
+            }
         });
         let turn = CacheTurn::new(usage, miss).short_by(self.last.as_ref(), self.step);
+        if let Some(secs) = turn.lives_secs_on(&self.model) {
+            let until = now + Duration::from_secs(secs);
+            self.expires = Some(self.expires.map_or(until, |at| at.max(until)));
+        }
         self.record(turn);
         self.total = self.total + cache_part(usage);
         Some(turn)
@@ -387,6 +406,59 @@ mod tests {
         assert_eq!(first.miss, Some(MissCause::FirstTurn));
         assert_eq!(hit.miss, None);
         assert_eq!(cold.miss, Some(MissCause::Unknown));
+    }
+
+    #[test]
+    fn a_silent_provider_call_after_the_entry_lifetime_is_a_ttl_expiry() {
+        let ago = |secs| Instant::now().checked_sub(Duration::from_secs(secs));
+        // OpenAI keeps an entry 30 min, 12 h when asked; Anthropic 5 min, 1 h.
+        for (model, alive, over) in [
+            ("gpt-5.6-terra", 1_700, 1_900),
+            ("claude-haiku-4-5", 200, 400),
+        ] {
+            let capabilities = Capabilities {
+                cache: CacheMode::Keyed,
+                ..Capabilities::default()
+            };
+            let mut ledger = CacheLedger::new(model, &capabilities);
+            ledger.finish(&usage(10, 0, 900));
+            assert!(ledger.expires.is_some(), "{model}: the write sets a term");
+            ledger.finish(&usage(10, 900, 0));
+
+            // The entry is still alive: the miss stays what the ledger cannot explain.
+            ledger.last_at = ago(alive);
+            ledger.expires = Instant::now().checked_add(Duration::from_secs(60));
+            let early = ledger.finish(&usage(10, 0, 900)).unwrap();
+            assert_eq!(early.miss, Some(MissCause::Unknown), "{model}");
+
+            ledger.last_at = ago(over);
+            ledger.expires = ago(1);
+            let late = ledger.finish(&usage(10, 0, 900)).unwrap();
+            assert_eq!(late.miss, Some(MissCause::TtlExpired), "{model}");
+            assert_eq!(late.idle_secs, Some(over), "{model}");
+        }
+    }
+
+    #[test]
+    fn an_entry_written_for_12_hours_outlives_the_short_lifetime() {
+        let mut ledger = CacheLedger::new(
+            "gpt-6.2-sol",
+            &Capabilities {
+                cache: CacheMode::Keyed,
+                ..Capabilities::default()
+            },
+        );
+        ledger.finish(&Usage {
+            cache_creation_input_tokens: 900,
+            cache_creation_1h_input_tokens: 900,
+            ..usage(10, 0, 900)
+        });
+        let long = ledger.expires.unwrap();
+        // A read grants at least the short lifetime, never less than what the entry had.
+        ledger.finish(&usage(10, 900, 0));
+
+        assert_eq!(ledger.expires, Some(long));
+        assert!(long > Instant::now() + Duration::from_secs(12 * 3600 - 60));
     }
 
     #[test]

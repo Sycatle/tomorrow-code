@@ -260,14 +260,49 @@ impl CacheTurn {
         (total > 0).then(|| self.read as f64 / total as f64)
     }
 
-    /// The lifetime in seconds of the entry this call wrote, the longest one when it wrote both:
-    /// Anthropic's 1 h and 5 min. `None` when it wrote nothing.
+    /// The lifetime in seconds of the entry this call wrote on Anthropic, the longest one when it
+    /// wrote both: 1 h and 5 min. `None` when it wrote nothing. For another provider, see
+    /// [`CacheTurn::ttl_secs_on`].
     pub fn ttl_secs(&self) -> Option<u64> {
+        self.ttl_within(ANTHROPIC_LIFETIMES)
+    }
+
+    /// The lifetime in seconds of the entry this call wrote on the provider of `model`, the
+    /// longest one when it wrote both: OpenAI's 12 h and 30 min, Anthropic's 1 h and 5 min.
+    /// `None` when it wrote nothing, or when the provider has no such lifetimes.
+    pub fn ttl_secs_on(&self, model: &str) -> Option<u64> {
+        self.ttl_within(lifetimes(model)?)
+    }
+
+    /// How long the conversation stays cached after this call, in seconds: the lifetime of what
+    /// it wrote, or, for a call that wrote nothing but read, the short one, which a read grants
+    /// at least. `None` when it did neither or the provider has no such lifetimes.
+    pub fn lives_secs_on(&self, model: &str) -> Option<u64> {
+        let lifetimes = lifetimes(model)?;
+        self.ttl_within(lifetimes)
+            .or_else(|| (self.read > 0).then_some(lifetimes.0))
+    }
+
+    fn ttl_within(&self, (short, long): (u64, u64)) -> Option<u64> {
         match (self.written_1h, self.written) {
             (_, 0) => None,
-            (0, _) => Some(300),
-            _ => Some(3600),
+            (0, _) => Some(short),
+            _ => Some(long),
         }
+    }
+}
+
+/// The short and the long lifetime, in seconds, of an Anthropic cache entry.
+const ANTHROPIC_LIFETIMES: (u64, u64) = (300, 3600);
+
+/// The short and the long lifetime, in seconds, of the cache entries of the provider that serves
+/// `model` (`prompt_cache_options.ttl` of OpenAI: 30 min, 12 h; Anthropic's `cache_control.ttl`:
+/// 5 min, 1 h). `None` for a provider that does not announce any.
+fn lifetimes(model: &str) -> Option<(u64, u64)> {
+    match crate::route(model) {
+        crate::OPENAI => Some((1800, 43200)),
+        crate::ANTHROPIC => Some(ANTHROPIC_LIFETIMES),
+        _ => None,
     }
 }
 
@@ -871,6 +906,47 @@ mod tests {
         assert_eq!(long.ttl_secs(), Some(3600));
         assert_eq!(CacheTurn::new(&Usage::default(), None).hit_rate(), None);
         assert_eq!(CacheTurn::new(&Usage::default(), None).ttl_secs(), None);
+    }
+
+    #[test]
+    fn the_lifetime_of_an_entry_is_the_one_of_the_provider_that_wrote_it() {
+        let short = CacheTurn::new(
+            &Usage {
+                cache_creation_input_tokens: 100,
+                ..Usage::default()
+            },
+            None,
+        );
+        let long = CacheTurn {
+            written_1h: 100,
+            ..short
+        };
+        for (model, short_ttl, long_ttl) in [
+            ("claude-sonnet-4-5", 300, 3600),
+            ("gpt-5.6-terra", 1800, 43_200),
+        ] {
+            assert_eq!(short.ttl_secs_on(model), Some(short_ttl), "{model}");
+            assert_eq!(long.ttl_secs_on(model), Some(long_ttl), "{model}");
+        }
+        assert_eq!(short.ttl_secs_on("gemini-2.5-pro"), None);
+        assert_eq!(short.ttl_secs_on("ollama/qwen3"), None);
+    }
+
+    #[test]
+    fn a_call_that_only_read_keeps_the_entry_for_the_short_lifetime() {
+        let read = CacheTurn::new(
+            &Usage {
+                cache_read_input_tokens: 900,
+                ..Usage::default()
+            },
+            None,
+        );
+        assert_eq!(read.ttl_secs_on("gpt-6.2-sol"), None);
+        assert_eq!(read.lives_secs_on("gpt-6.2-sol"), Some(1800));
+        assert_eq!(read.lives_secs_on("claude-haiku-4-5"), Some(300));
+        assert_eq!(read.lives_secs_on("gemini-2.5-pro"), None);
+        let nothing = CacheTurn::new(&Usage::default(), None);
+        assert_eq!(nothing.lives_secs_on("gpt-6.2-sol"), None);
     }
 
     fn turn_of(read: u64, input: u64) -> CacheTurn {

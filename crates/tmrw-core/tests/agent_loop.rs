@@ -1455,3 +1455,74 @@ async fn an_image_weighs_its_tokens_in_the_context_and_not_its_base64() {
     // 5 MB of base64 is about 7 million characters: the image counts for far less.
     assert!(report.parts.history < 100_000, "{:?}", report.parts);
 }
+
+/// A scripted provider whose model takes the effort as an item of the conversation.
+struct Updating(Arc<ScriptedProvider>);
+
+impl Provider for Updating {
+    fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
+        self.0.stream(request)
+    }
+
+    fn effort_update(&self, _: &str, effort: Effort) -> Option<ContentBlock> {
+        tmrw_provider::effort_update("gpt-6-luna", effort)
+    }
+}
+
+/// On a model with an item for it, a new effort joins the conversation and the requests keep
+/// the effort they had, so that their prefix does not change.
+#[tokio::test]
+async fn a_new_effort_joins_the_conversation_of_a_model_that_takes_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripted = ScriptedProvider::new(vec![text_reply("one", 1, 1), text_reply("two", 1, 1)]);
+    let mut core = Harness::open(config(Arc::new(Updating(scripted.clone())), dir.path()));
+
+    core.prompt("a").await;
+    core.turn().await;
+    core.commands
+        .send(Command::Effort {
+            effort: Effort::High,
+        })
+        .await
+        .unwrap();
+    core.prompt("b").await;
+    core.turn().await;
+
+    let requests = scripted.requests();
+    assert_eq!(requests[1].effort, None);
+    let updates = sent(&requests[1])
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter(|block| block.is_configuration_update())
+        .count();
+    assert_eq!(updates, 1);
+}
+
+/// Without such an item, the requests carry the new effort.
+#[tokio::test]
+async fn a_new_effort_goes_with_the_requests_of_a_model_without_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripted = ScriptedProvider::new(vec![text_reply("one", 1, 1), text_reply("two", 1, 1)]);
+    let mut core = Harness::start(scripted.clone(), dir.path(), None);
+
+    core.prompt("a").await;
+    core.turn().await;
+    core.commands
+        .send(Command::Effort {
+            effort: Effort::High,
+        })
+        .await
+        .unwrap();
+    core.prompt("b").await;
+    core.turn().await;
+
+    let requests = scripted.requests();
+    assert_eq!(requests[0].effort, None);
+    assert_eq!(requests[1].effort, Some(Effort::High));
+    assert!(
+        sent(&requests[1])
+            .iter()
+            .flat_map(|message| &message.content)
+            .all(|block| !block.is_configuration_update())
+    );
+}

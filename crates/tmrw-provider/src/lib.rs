@@ -210,6 +210,14 @@ pub trait Provider: Send + Sync {
         Capabilities::default()
     }
 
+    /// The block that has the effort of a conversation on `model` become `effort` from where it
+    /// stands in the history, which leaves the prefix of the request, and the cache entries
+    /// behind it, as they are. `None` when the model has no such item: its effort can only change
+    /// with the request, and the prefix with it.
+    fn effort_update(&self, _model: &str, _effort: Effort) -> Option<ContentBlock> {
+        None
+    }
+
     /// Has the provider compact the conversation of `request` on its own side, in a call of its
     /// own. Only an adapter whose [`Capabilities::server_compaction`] holds answers; the error of
     /// the others is an `InvalidRequest`, the one a refusal of the endpoint is too, and the caller
@@ -696,6 +704,11 @@ fn claude_prices(model: &str) -> Option<(f64, f64, f64)> {
 }
 
 /// Only models whose prices are known: a newer one reports no cost rather than a wrong one.
+///
+/// The gpt-5.6 and gpt-6 families are the Standard rates for a prompt of 272K tokens or less, from
+/// the official price page (developers.openai.com/api/docs/pricing), read on 2026-11-30. A longer
+/// prompt is billed more, which the usage sum cannot tell. The page says the promotional price of
+/// gpt-5.6-sol runs until 2026-11-30: its figure is the one the page listed that day.
 fn gpt_prices(model: &str) -> Option<(f64, f64, f64)> {
     let model = model.to_ascii_lowercase();
     // A dated snapshot costs what its family does: `gpt-5-2025-08-07` ends in `-YYYY-MM-DD`.
@@ -718,6 +731,16 @@ fn gpt_prices(model: &str) -> Option<(f64, f64, f64)> {
         "gpt-5-mini" | "gpt-5.1-codex-mini" => (0.25, 2.0, 0.1),
         "gpt-5-nano" => (0.05, 0.4, 0.1),
         "gpt-5.2" | "gpt-5.2-codex" => (1.75, 14.0, 0.1),
+        "gpt-5.6-sol" => (4.0, 20.0, 0.1),
+        "gpt-5.6-terra" => (2.0, 12.0, 0.1),
+        "gpt-5.6-luna" => (0.2, 1.2, 0.1),
+        "gpt-6-astra" => (10.0, 50.0, 0.1),
+        "gpt-6-sol" => (2.0, 10.0, 0.1),
+        "gpt-6-luna" => (0.1, 0.5, 0.1),
+        "gpt-6.1-sol" => (2.0, 10.0, 0.05),
+        "gpt-6.1-terra" => (1.0, 5.0, 0.05),
+        "gpt-6.2-astra" => (8.0, 40.0, 0.05),
+        "gpt-6.2-sol" => (2.0, 10.0, 0.05),
         "gpt-4.1" => (2.0, 8.0, 0.25),
         "gpt-4.1-mini" => (0.4, 1.6, 0.25),
         "gpt-4.1-nano" => (0.1, 0.4, 0.25),
@@ -979,9 +1002,16 @@ mod tests {
         expect("gpt-5-2025-08-07", 1.25 * 1.1 + 10.0);
         expect("gpt-5.2-codex", 1.75 * 1.1 + 14.0);
         expect("gpt-4.1", 2.0 * 1.25 + 8.0);
+        // The gpt-5.6 and gpt-6 families, Standard, short context (price page of 2026-11-30).
+        expect("gpt-5.6-terra", 2.0 * 1.1 + 12.0);
+        expect("gpt-6-luna", 0.1 * 1.1 + 0.5);
+        expect("gpt-6-astra", 10.0 * 1.1 + 50.0);
+        expect("gpt-6.1-terra", 1.0 * 1.05 + 5.0);
+        expect("gpt-6.2-sol", 2.0 * 1.05 + 10.0);
+        expect("gpt-6.2-astra-2026-11-01", 8.0 * 1.05 + 40.0);
         // A model whose price is not known reports none rather than a wrong one.
-        assert_eq!(usage.cost_usd("gpt-5.6-terra"), None);
-        assert_eq!(usage.cost_usd("gpt-6-luna"), None);
+        assert_eq!(usage.cost_usd("gpt-6.3-sol"), None);
+        assert_eq!(usage.cost_usd("gpt-6.2-astra-law"), None);
     }
 
     #[test]

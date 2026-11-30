@@ -16,7 +16,7 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tmrw_provider::{
-    AccountSwitch, CacheTurn, ErrorKind, ImageSource, Message, SharedMessage, StopReason,
+    AccountSwitch, CacheTurn, Effort, ErrorKind, ImageSource, Message, SharedMessage, StopReason,
     ToolContent, Usage,
 };
 pub use tmrw_tools::{Answer, Question};
@@ -64,6 +64,15 @@ pub enum Command {
     /// answered with [`Event::ContextChanged`].
     Pin {
         text: String,
+    },
+    /// Changes the reasoning effort of the session from its next call on. Where the model has an
+    /// item for it ([`tmrw_provider::Provider::effort_update`], OpenAI from gpt-6), the change is
+    /// written into the conversation and the effort of the requests stays what it was, so the
+    /// prefix and its cache entries are kept; elsewhere it is the effort of the requests that
+    /// changes. Queued like a prompt, journaled with the conversation when it is written there,
+    /// and answered with nothing.
+    Effort {
+        effort: Effort,
     },
     /// Asks how the context of the session divides and what the prompt cache did: answered with
     /// [`Event::Context`]. Queued like a prompt, and cheap: it changes nothing.
