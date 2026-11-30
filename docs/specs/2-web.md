@@ -78,7 +78,7 @@ foi, et l'écart va dans « Écarts connus » (§ 10) jusqu'à correction.
     - premier rendu utile ≤ 300 ms en local, ≤ 1 s sur téléphone ; aucune tâche longue > 50 ms ;
     - animations en `transform` et `opacity` seulement ;
     - assets brotli embarqués, `immutable` sur les fichiers hachés, ETag sur le shell ;
-    - `size-limit` dans `pnpm check` ; banc front (LCP, TBT, tas à 50 sessions, latence de frappe)
+    - `scripts/budget.ts` dans `pnpm check` ; banc front (LCP, TBT, tas à 50 sessions, latence de frappe)
       comparé à une base dans `bench/baseline/`, régression > 5 % bloquante.
   - **Calendrier :** après la TUI quotidienne, avec le daemon (tranche 4), branché sur les vrais
     événements dès le premier jour. Les maquettes restent la référence d'interface d'ici là.
@@ -801,7 +801,7 @@ sont dans `web/mockups/archive/`.
   onglet caché : reprise par `Last-Event-ID`, sinon nouvel instantané.
 - **Faux serveur :** Node/TS dans `web/app/dev`, données reprises de `data.js`, scénarios rejouables (50
   sessions, 36 décisions, hors ligne, erreur, latence et coupures injectées). Remplacé par `tmrw-web`.
-- **Outillage :** pnpm, Biome (lint et format), Vitest, `size-limit`. Pas de Playwright : tests e2e et
+- **Outillage :** pnpm, Biome (lint et format), Vitest, `scripts/budget.ts`. Pas de Playwright : tests e2e et
   latences avec Obscura (CDP). Spike W0 (Obscura 0.2.7) : il exécute l'app Solid, les flux SSE, le proxy Vite,
   la mise en page (`getBoundingClientRect`), les styles calculés et les captures. Il ne fournit ni entrées
   `paint` (pas de FCP ni de LCP), ni `PerformanceObserver` au-delà de `mark` et `measure`, et son
@@ -811,8 +811,25 @@ sont dans `web/mockups/archive/`.
 - **i18n :** dès W1, fonction `t()` typée sur les clés (≈ 1 Ko), catalogues FR et EN chargés par langue.
 - **Code :** CSS écrit à la main, jetons de `style.css`, CSS critique inline et le reste par route ; état par
   signaux et stores Solid, sans bibliothèque d'état.
-- **Livraison :** une PR par lot (W0, W1, W2), job CI séparé filtré sur `web/**` (`pnpm check`, `size-limit`,
+- **Livraison :** une PR par lot (W0, W1, W2), job CI séparé filtré sur `web/**` (`pnpm check`,
   e2e) ; `bench/perf.sh` Rust inchangé. Les maquettes, la spec et les décisions partent d'abord dans une PR docs.
 - **Fidélité aux maquettes :** comparaison visuelle manuelle en fin de lot (subagent `browser`), à 1440, 1024
   et 390 px, dans les deux thèmes. Pas de tests de capture.
+
+### État de W1 (2026-11-30)
+
+- **Fait :** routeur (`?p=`, liens interceptés), menu 224 px, rail 60 px, barre d'onglets et feuille « Plus »,
+  sélecteur de contexte, palette `Ctrl-K`, raccourcis `g` + lettre, `n`, thèmes (système, sombre, clair,
+  contraste), états chargement / vide / erreur / hors ligne (`?etat=`), toasts d'annulation, i18n EN/FR,
+  PWA (manifest, icônes, service worker), titre, badge d'icône et favicon vivants, polices réduites aux glyphes
+  utilisés (Inter ≈ 16 Ko, JetBrains Mono ≈ 9 Ko). Les pages sont des gabarits (titre et question de la page).
+- **Banc front** (`pnpm bench`, base dans `bench/baseline/web.json`) : build servi par `vite preview`, faux daemon en
+  charge, Chrome headless, médiane de 5 chargements à chaud. Un Chrome neuf retarde sa première image d'environ
+  300 ms, sans rapport avec l'app : le premier chargement sert d'échauffement. Mesuré : JS 17,5 Ko et CSS 3,6 Ko
+  (brotli), FCP 144 ms, LCP 176 ms, tas 1,1 Mo, 165 nœuds DOM, aucune tâche longue. Cibles : § 1 ; base : +5 %
+  maximum sur taille, tas et nœuds.
+- **Contraintes pour `tmrw-web` :** servir `index.html` pour tout chemin inconnu (routage côté client) et vider les
+  en-têtes du flux SSE dès l'ouverture (un commentaire `: open`), sinon `onopen` ne se déclenche pas.
+- **Reste hors de W1 :** e2e Obscura et banc dans la CI (installation d'Obscura à fiabiliser), ouverture de la modale
+  « Nouveau projet », terminaux et éditeur.
 

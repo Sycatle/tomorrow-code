@@ -1,10 +1,45 @@
-import { defineConfig } from "vite";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { defineConfig, type Plugin } from "vite";
 import solid from "vite-plugin-solid";
 
 const DEV_SERVER = "http://127.0.0.1:8787";
 
+function walk(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    return statSync(full).isDirectory() ? walk(full) : [full];
+  });
+}
+
+/** Writes `sw.js`: the template with the list of built files to precache and a version hashed from them. */
+function serviceWorker(): Plugin {
+  let outDir = "dist";
+  return {
+    name: "tmrw-service-worker",
+    apply: "build",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    closeBundle() {
+      const files = walk(outDir).filter((f) => !f.endsWith(".map") && !f.endsWith("sw.js"));
+      const hash = createHash("sha256");
+      for (const f of files.sort()) hash.update(f).update(readFileSync(f));
+      const urls = ["/", ...files.map((f) => `/${relative(outDir, f)}`).filter((u) => u !== "/index.html")];
+      const template = readFileSync("sw/sw.template.js", "utf8");
+      writeFileSync(
+        join(outDir, "sw.js"),
+        template
+          .replace("__VERSION__", hash.digest("hex").slice(0, 12))
+          .replaceAll("__PRECACHE__", JSON.stringify(urls)),
+      );
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [solid()],
+  plugins: [solid(), serviceWorker()],
   build: { target: "es2022", cssCodeSplit: true, assetsInlineLimit: 0 },
   server: { proxy: { "/snapshot": DEV_SERVER, "/events": DEV_SERVER, "/commands": DEV_SERVER } },
   test: { environment: "node" },

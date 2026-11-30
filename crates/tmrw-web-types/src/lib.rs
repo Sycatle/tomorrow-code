@@ -143,11 +143,35 @@ pub struct Account {
     pub usage: Usage,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Host {
+    pub id: String,
+    pub name: String,
+    pub detail: String,
+    pub online: bool,
+}
+
+/// A project is a folder on a host, with or without GitHub. `color` indexes the three identity colors.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Project {
+    pub id: String,
+    pub host: String,
+    pub path: String,
+    pub github: bool,
+    pub color: u8,
+    pub branch: String,
+    pub mode: Option<Autopilot>,
+}
+
 /// State of the Vue at `seq`; deltas then continue from `seq + 1`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Snapshot {
     pub seq: u64,
+    pub hosts: Vec<Host>,
+    pub projects: Vec<Project>,
     pub decisions: Vec<Decision>,
     pub sessions: Vec<Session>,
     pub objectives: Vec<Objective>,

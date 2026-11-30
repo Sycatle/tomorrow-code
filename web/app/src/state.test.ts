@@ -19,7 +19,15 @@ const decision = (id: string, impact: number): Decision => ({
   outside_envelope: false,
 });
 
-const empty = (): Snapshot => ({ seq: 1, decisions: [], sessions: [], objectives: [], accounts: [] });
+const empty = (): Snapshot => ({
+  seq: 1,
+  hosts: [],
+  projects: [],
+  decisions: [],
+  sessions: [],
+  objectives: [],
+  accounts: [],
+});
 
 describe("applyDelta", () => {
   it("orders decisions by impact", () => {

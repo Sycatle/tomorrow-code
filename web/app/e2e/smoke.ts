@@ -62,13 +62,19 @@ try {
   await send("Page.enable", {}, sid);
   await send("Page.navigate", { url: "http://127.0.0.1:5199/" }, sid);
   await sleep(2500);
-  const text = (
-    await send("Runtime.evaluate", { expression: "document.body.innerText", returnByValue: true }, sid)
-  ).result?.result?.value;
-  console.log(String(text));
-  if (!/en ligne/.test(String(text))) throw new Error("le front n'est pas en ligne");
-  if (!/seq (\d+)/.test(String(text)) || Number(/seq (\d+)/.exec(String(text))?.[1]) < 3)
-    throw new Error("aucun delta reçu");
+  const evaluate = async (expression: string) =>
+    (await send("Runtime.evaluate", { expression, returnByValue: true }, sid)).result?.result?.value;
+  const rail = String(await evaluate("document.querySelector('.rail')?.innerText ?? ''"));
+  console.log(rail.replaceAll("\n", " | "));
+  if (!/Overview/.test(rail)) throw new Error("menu absent");
+  if (await evaluate("!!document.querySelector('.banner')")) throw new Error("bandeau hors ligne affiché");
+  const count = Number(await evaluate("document.querySelector('.nav .count')?.textContent ?? 0"));
+  if (count < 1) throw new Error("aucune décision comptée dans le menu");
+  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))");
+  await sleep(200);
+  if (!(await evaluate("!!document.querySelector('.palette')"))) throw new Error("la palette ne s'ouvre pas");
+  const manifest = await fetch("http://127.0.0.1:5199/manifest.webmanifest");
+  if (!manifest.ok) throw new Error("manifest absent");
   console.log("ok");
 } catch (e) {
   failure = e;

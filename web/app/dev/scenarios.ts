@@ -1,7 +1,9 @@
 import type { Account } from "../src/gen/Account.ts";
 import type { Decision } from "../src/gen/Decision.ts";
 import type { DecisionKind } from "../src/gen/DecisionKind.ts";
+import type { Host } from "../src/gen/Host.ts";
 import type { Objective } from "../src/gen/Objective.ts";
+import type { Project } from "../src/gen/Project.ts";
 import type { Session } from "../src/gen/Session.ts";
 import type { SessionState } from "../src/gen/SessionState.ts";
 import type { Snapshot } from "../src/gen/Snapshot.ts";
@@ -12,6 +14,42 @@ const NOW = Math.floor(Date.now() / 1000);
 const KINDS: DecisionKind[] = ["delivery", "scoping", "budget", "drift", "trust", "permission", "question"];
 const STATES: SessionState[] = ["waiting", "working", "working", "queued", "paused", "done"];
 const PROJECTS = ["tomorrow-code", "sycode-v1", "lowpoly-engine"];
+
+const hosts = (): Host[] => [
+  { id: "atlas", name: "atlas", detail: "cette machine", online: true },
+  { id: "vps", name: "build-host", detail: "Tailscale · 34 ms", online: true },
+  { id: "lab", name: "lab-arm", detail: "hors ligne depuis 2 j", online: false },
+];
+
+const projects = (): Project[] => [
+  {
+    id: "tomorrow-code",
+    host: "atlas",
+    path: "~/Workspace/tomorrow-code",
+    github: true,
+    color: 1,
+    branch: "main",
+    mode: null,
+  },
+  {
+    id: "sycode-v1",
+    host: "atlas",
+    path: "~/Workspace/sycode-v1",
+    github: true,
+    color: 2,
+    branch: "main",
+    mode: null,
+  },
+  {
+    id: "lowpoly-engine",
+    host: "vps",
+    path: "~/lowpoly-labs/engine",
+    github: false,
+    color: 3,
+    branch: "dev",
+    mode: "night",
+  },
+];
 
 export const accounts = (): Account[] => [
   {
@@ -105,10 +143,21 @@ const objective = (i: number): Objective => ({
 });
 
 export function snapshot(scenario: Scenario, seq: number): Snapshot {
-  if (scenario === "empty") return { seq, decisions: [], sessions: [], objectives: [], accounts: accounts() };
+  if (scenario === "empty")
+    return {
+      seq,
+      hosts: hosts(),
+      projects: [],
+      decisions: [],
+      sessions: [],
+      objectives: [],
+      accounts: accounts(),
+    };
   const [d, s] = scenario === "load" ? [36, 50] : [4, 9];
   return {
     seq,
+    hosts: hosts(),
+    projects: projects(),
     decisions: Array.from({ length: d }, (_, i) => makeDecision(i)),
     sessions: Array.from({ length: s }, (_, i) => makeSession(i)),
     objectives: Array.from({ length: 5 }, (_, i) => objective(i)),
