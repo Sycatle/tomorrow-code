@@ -5,19 +5,25 @@
       "id": "atlas",
       "name": "atlas",
       "detail": "cette machine",
-      "online": true
+      "online": true,
+      "slots": 8,
+      "cpu_pct": 46
     },
     {
       "id": "vps",
       "name": "build-host",
-      "detail": "Tailscale · 34 ms",
-      "online": true
+      "detail": "Tailscale \u00b7 34 ms",
+      "online": true,
+      "slots": 4,
+      "cpu_pct": 12
     },
     {
       "id": "lab",
       "name": "lab-arm",
       "detail": "hors ligne depuis 2 j",
-      "online": false
+      "online": false,
+      "slots": 2,
+      "cpu_pct": 0
     }
   ],
   "projects": [
@@ -33,7 +39,8 @@
       "tickets": 31,
       "pull_requests": 3,
       "extensions": 4,
-      "ahead": 2
+      "ahead": 2,
+      "slots": 3
     },
     {
       "id": "sycode-v1",
@@ -47,7 +54,8 @@
       "tickets": 6,
       "pull_requests": 1,
       "extensions": 2,
-      "ahead": 0
+      "ahead": 0,
+      "slots": 1
     },
     {
       "id": "lowpoly-engine",
@@ -61,17 +69,18 @@
       "tickets": 9,
       "pull_requests": 0,
       "extensions": 1,
-      "ahead": 0
+      "ahead": 0,
+      "slots": 2
     }
   ],
   "decisions": [
     {
       "id": "isolation",
       "kind": "delivery",
-      "title": "PR #93 prête à fusionner",
-      "context": "Isolation des sessions · 412 tests verts, garde de perf verte",
+      "title": "PR #93 pr\u00eate \u00e0 fusionner",
+      "context": "Isolation des sessions \u00b7 412 tests verts, garde de perf verte",
       "impact": 1000,
-      "impact_label": "débloque 2 tickets",
+      "impact_label": "d\u00e9bloque 2 tickets",
       "signal": "good",
       "estimate_secs": 120,
       "created_at": -840,
@@ -91,11 +100,11 @@
             "secs": 38
           },
           {
-            "label": "Garde de perf : instructions −4,8 %",
+            "label": "Garde de perf : instructions \u22124,8 %",
             "secs": 420
           },
           {
-            "label": "Revue ADR 0017 : aucun écart",
+            "label": "Revue ADR 0017 : aucun \u00e9cart",
             "secs": null
           }
         ]
@@ -104,14 +113,14 @@
     {
       "id": "router",
       "kind": "scoping",
-      "title": "3 questions avant de démarrer",
-      "context": "Router natif · options recommandées présélectionnées",
+      "title": "3 questions avant de d\u00e9marrer",
+      "context": "Router natif \u00b7 options recommand\u00e9es pr\u00e9s\u00e9lectionn\u00e9es",
       "impact": 999,
       "impact_label": "bloque un objectif",
       "signal": "bad",
       "estimate_secs": 180,
       "created_at": -360,
-      "action": "Répondre",
+      "action": "R\u00e9pondre",
       "objective": "t4",
       "project": "tomorrow-code",
       "outside_envelope": false,
@@ -119,12 +128,12 @@
         "kind": "scoping",
         "questions": [
           {
-            "text": "Quel signal déclenche une montée de modèle ?",
-            "options": ["Échec d'outil ou de test", "Score du petit modèle", "Les deux"]
+            "text": "Quel signal d\u00e9clenche une mont\u00e9e de mod\u00e8le ?",
+            "options": ["\u00c9chec d'outil ou de test", "Score du petit mod\u00e8le", "Les deux"]
           },
           {
-            "text": "Quand autoriser le changement de modèle ?",
-            "options": ["Aux frontières de tâche", "À chaque pas"]
+            "text": "Quand autoriser le changement de mod\u00e8le ?",
+            "options": ["Aux fronti\u00e8res de t\u00e2che", "\u00c0 chaque pas"]
           },
           {
             "text": "Lancer d'abord en mode shadow ?",
@@ -136,10 +145,10 @@
     {
       "id": "budget",
       "kind": "budget",
-      "title": "perso à 87 % de sa fenêtre 5 h",
-      "context": "3 sessions dessus · plein dans 25 min",
+      "title": "perso \u00e0 87 % de sa fen\u00eatre 5 h",
+      "context": "3 sessions dessus \u00b7 plein dans 25 min",
       "impact": 998,
-      "impact_label": "brûle du quota",
+      "impact_label": "br\u00fble du quota",
       "signal": "warn",
       "estimate_secs": 10,
       "created_at": -1260,
@@ -155,10 +164,10 @@
     {
       "id": "derive",
       "kind": "drift",
-      "title": "Tranche 2 finira 4 jours après sa cible",
-      "context": "prévue le 14 déc pour le 10 déc · le rythme a baissé",
+      "title": "Tranche 2 finira 4 jours apr\u00e8s sa cible",
+      "context": "pr\u00e9vue le 14 d\u00e9c pour le 10 d\u00e9c \u00b7 le rythme a baiss\u00e9",
       "impact": 997,
-      "impact_label": "échéance en risque",
+      "impact_label": "\u00e9ch\u00e9ance en risque",
       "signal": "warn",
       "estimate_secs": 60,
       "created_at": -3120,
@@ -171,18 +180,18 @@
         "levers": [
           {
             "label": "Mettre gemini sur les tests",
-            "note": "libère pro pour le code · quota gemini à 31 %",
-            "result": "fin le 11 déc"
+            "note": "lib\u00e8re pro pour le code \u00b7 quota gemini \u00e0 31 %",
+            "result": "fin le 11 d\u00e9c"
           },
           {
-            "label": "4 sessions en parallèle au lieu de 3",
+            "label": "4 sessions en parall\u00e8le au lieu de 3",
             "note": "+8 % de la semaine de pro",
-            "result": "fin le 12 déc"
+            "result": "fin le 12 d\u00e9c"
           },
           {
             "label": "Repousser la cible",
-            "note": "aucun coût",
-            "result": "cible au 14 déc"
+            "note": "aucun co\u00fbt",
+            "result": "cible au 14 d\u00e9c"
           }
         ]
       }
@@ -191,9 +200,9 @@
       "id": "trust",
       "kind": "trust",
       "title": "Fusionner seul les PR vertes de tomorrow-code ?",
-      "context": "Tu as accepté 12 fusions vertes d'affilée sans retouche",
+      "context": "Tu as accept\u00e9 12 fusions vertes d'affil\u00e9e sans retouche",
       "impact": 996,
-      "impact_label": "−6 décisions par semaine",
+      "impact_label": "\u22126 d\u00e9cisions par semaine",
       "signal": "good",
       "estimate_secs": 10,
       "created_at": -3600,
@@ -206,16 +215,16 @@
         "streak": [true, true, true, true, true, true, true, true, true, true, true, true],
         "points": [
           "Toutes avec tests, clippy et garde de perf verts",
-          "Aucune retouche ni revert après fusion"
+          "Aucune retouche ni revert apr\u00e8s fusion"
         ],
-        "note": "Seulement les PR vertes et sans nouvelle dépendance. Réversible à tout moment dans Réglages."
+        "note": "Seulement les PR vertes et sans nouvelle d\u00e9pendance. R\u00e9versible \u00e0 tout moment dans R\u00e9glages."
       }
     },
     {
       "id": "bench",
       "kind": "permission",
       "title": "Lancer bench/perf.sh baseline",
-      "context": "Banc de charge 50 sessions · fige la base de perf",
+      "context": "Banc de charge 50 sessions \u00b7 fige la base de perf",
       "impact": 995,
       "impact_label": "hors enveloppe",
       "signal": "good",
@@ -239,7 +248,7 @@
       "project": "tomorrow-code",
       "branch": "perf/load-50",
       "state": "waiting",
-      "status": "attend ta décision · permission",
+      "status": "attend ta d\u00e9cision \u00b7 permission",
       "account": "perso",
       "started_at": -2280,
       "objective": "perf",
@@ -260,11 +269,12 @@
           "to": null,
           "kind": "attention"
         }
-      ]
+      ],
+      "ended_at": null
     },
     {
       "id": "router",
-      "title": "Router natif : choix du modèle par pas",
+      "title": "Router natif : choix du mod\u00e8le par pas",
       "project": "tomorrow-code",
       "branch": "feat/router",
       "state": "waiting",
@@ -284,7 +294,8 @@
           "to": null,
           "kind": "attention"
         }
-      ]
+      ],
+      "ended_at": null
     },
     {
       "id": "isolation",
@@ -292,7 +303,7 @@
       "project": "tomorrow-code",
       "branch": "shared-history",
       "state": "waiting",
-      "status": "livraison à valider · PR #93",
+      "status": "livraison \u00e0 valider \u00b7 PR #93",
       "account": "perso",
       "started_at": -8040,
       "objective": "perf",
@@ -308,7 +319,8 @@
           "to": null,
           "kind": "attention"
         }
-      ]
+      ],
+      "ended_at": null
     },
     {
       "id": "sse",
@@ -327,7 +339,8 @@
           "to": null,
           "kind": "run"
         }
-      ]
+      ],
+      "ended_at": null
     },
     {
       "id": "ctx",
@@ -346,15 +359,16 @@
           "to": null,
           "kind": "run"
         }
-      ]
+      ],
+      "ended_at": null
     },
     {
       "id": "claudemd",
-      "title": "CLAUDE.md dans le préfixe de cache",
+      "title": "CLAUDE.md dans le pr\u00e9fixe de cache",
       "project": "tomorrow-code",
       "branch": "feat/claude-md-prefix",
       "state": "working",
-      "status": "écrit les tests d'intégration",
+      "status": "\u00e9crit les tests d'int\u00e9gration",
       "account": "openai",
       "started_at": -1260,
       "objective": "t2",
@@ -365,15 +379,16 @@
           "to": null,
           "kind": "run"
         }
-      ]
+      ],
+      "ended_at": null
     },
     {
       "id": "hooks",
-      "title": "Hooks PreToolUse (délégué à Codex)",
+      "title": "Hooks PreToolUse (d\u00e9l\u00e9gu\u00e9 \u00e0 Codex)",
       "project": "tomorrow-code",
       "branch": "feat/hooks-pre",
       "state": "working",
-      "status": "exécutant ACP codex · modifie tmrw-policy",
+      "status": "ex\u00e9cutant ACP codex \u00b7 modifie tmrw-policy",
       "account": "openai",
       "started_at": -2820,
       "objective": "t6",
@@ -384,7 +399,8 @@
           "to": null,
           "kind": "run"
         }
-      ]
+      ],
+      "ended_at": null
     },
     {
       "id": "webfetch",
@@ -392,7 +408,7 @@
       "project": "tomorrow-code",
       "branch": "fix/webfetch-cap",
       "state": "paused",
-      "status": "en pause · fenêtre 5 h de perso à 87 %",
+      "status": "en pause \u00b7 fen\u00eatre 5 h de perso \u00e0 87 %",
       "account": "perso",
       "started_at": -540,
       "objective": "t2",
@@ -408,7 +424,8 @@
           "to": null,
           "kind": "pause"
         }
-      ]
+      ],
+      "ended_at": null
     },
     {
       "id": "landing",
@@ -416,7 +433,7 @@
       "project": "sycode-v1",
       "branch": "fix/cents",
       "state": "queued",
-      "status": "en file · démarre après Router natif",
+      "status": "en file \u00b7 d\u00e9marre apr\u00e8s Router natif",
       "account": "pro",
       "started_at": 0,
       "objective": "cents",
@@ -427,14 +444,85 @@
           "to": null,
           "kind": "wait"
         }
-      ]
+      ],
+      "ended_at": null
+    },
+    {
+      "id": "q1",
+      "title": "Banc comparatif contre Claude Code",
+      "project": "tomorrow-code",
+      "branch": "\u2014",
+      "state": "queued",
+      "status": "en file \u00b7 d\u00e9marre vers 15:10",
+      "account": "pro",
+      "started_at": 0,
+      "ended_at": null,
+      "objective": "t2",
+      "ticket": "#87",
+      "segments": []
+    },
+    {
+      "id": "q2",
+      "title": "R\u00e8gles .claude/rules dans le pr\u00e9fixe",
+      "project": "tomorrow-code",
+      "branch": "\u2014",
+      "state": "queued",
+      "status": "en file \u00b7 apr\u00e8s #79",
+      "account": "pro",
+      "started_at": 0,
+      "ended_at": null,
+      "objective": "t2",
+      "ticket": "#80",
+      "segments": []
+    },
+    {
+      "id": "q3",
+      "title": "Import glTF : normales invers\u00e9es",
+      "project": "lowpoly-engine",
+      "branch": "\u2014",
+      "state": "queued",
+      "status": "cette nuit \u00b7 cr\u00e9neau 1 h\u20137 h",
+      "account": "openai",
+      "started_at": 0,
+      "ended_at": null,
+      "objective": null,
+      "ticket": "#41",
+      "segments": []
+    },
+    {
+      "id": "d1",
+      "title": "Journal SQLite en service",
+      "project": "tomorrow-code",
+      "branch": "feat/journal",
+      "state": "done",
+      "status": "livr\u00e9e \u00b7 PR #91 fusionn\u00e9e",
+      "account": "perso",
+      "started_at": -10860,
+      "ended_at": -7200,
+      "objective": "perf",
+      "ticket": "#91",
+      "segments": []
+    },
+    {
+      "id": "d2",
+      "title": "Router natif : mesure du taux de hit",
+      "project": "tomorrow-code",
+      "branch": "feat/router-hit",
+      "state": "failed",
+      "status": "\u00e9chec \u00b7 clippy, 2 avertissements",
+      "account": "pro",
+      "started_at": -18000,
+      "ended_at": -16920,
+      "objective": "t4",
+      "ticket": "#71",
+      "segments": []
     }
   ],
   "objectives": [
     {
       "id": "perf",
       "project": "tomorrow-code",
-      "name": "Bloc performance (#54 à #62)",
+      "name": "Bloc performance (#54 \u00e0 #62)",
       "done": 6,
       "total": 9,
       "health": "on_track",
@@ -476,7 +564,7 @@
     {
       "id": "t6",
       "project": "tomorrow-code",
-      "name": "Tranche 6 : exécutants ACP, canaux, remote",
+      "name": "Tranche 6 : ex\u00e9cutants ACP, canaux, remote",
       "done": 1,
       "total": 12,
       "health": "on_track",
@@ -504,7 +592,7 @@
     {
       "id": "t7",
       "project": "tomorrow-code",
-      "name": "Tranche 7 : parité et bascule",
+      "name": "Tranche 7 : parit\u00e9 et bascule",
       "done": 0,
       "total": 9,
       "health": "on_track",
@@ -521,7 +609,7 @@
       "id": "perso",
       "name": "perso",
       "provider": "Anthropic",
-      "plan": "Max 20×",
+      "plan": "Max 20\u00d7",
       "usage": {
         "kind": "subscription",
         "window_5h": 87,
@@ -534,7 +622,7 @@
       "id": "pro",
       "name": "pro",
       "provider": "Anthropic",
-      "plan": "Max 5×",
+      "plan": "Max 5\u00d7",
       "usage": {
         "kind": "subscription",
         "window_5h": 23,
@@ -547,7 +635,7 @@
       "id": "openai",
       "name": "openai-api",
       "provider": "OpenAI",
-      "plan": "Clé API",
+      "plan": "Cl\u00e9 API",
       "usage": {
         "kind": "api",
         "spent_cents": 1840,
@@ -558,7 +646,7 @@
       "id": "gemini",
       "name": "gemini",
       "provider": "Google",
-      "plan": "Gemini CLI · expérimental",
+      "plan": "Gemini CLI \u00b7 exp\u00e9rimental",
       "usage": {
         "kind": "daily",
         "used": 312,
@@ -579,42 +667,42 @@
       "at": -3120,
       "kind": "warn",
       "objective": "t2",
-      "text": "Prévision repoussée au 14 déc, rythme en baisse"
+      "text": "Pr\u00e9vision repouss\u00e9e au 14 d\u00e9c, rythme en baisse"
     },
     {
       "id": "f2",
       "at": -11520,
       "kind": "ok",
       "objective": "t2",
-      "text": "#91 livré : Journal SQLite en service"
+      "text": "#91 livr\u00e9 : Journal SQLite en service"
     },
     {
       "id": "f3",
       "at": -15060,
       "kind": "waiting",
       "objective": "t4",
-      "text": "#71 en attente de 3 réponses de cadrage"
+      "text": "#71 en attente de 3 r\u00e9ponses de cadrage"
     },
     {
       "id": "f4",
       "at": -16020,
       "kind": "bad",
       "objective": "perf",
-      "text": "Échec clippy sur la mesure du hit, relancé seul"
+      "text": "\u00c9chec clippy sur la mesure du hit, relanc\u00e9 seul"
     },
     {
       "id": "f5",
       "at": -44280,
       "kind": "ok",
       "objective": "t6",
-      "text": "Pilote de nuit : #84 avancé de 3 étapes"
+      "text": "Pilote de nuit : #84 avanc\u00e9 de 3 \u00e9tapes"
     },
     {
       "id": "f6",
       "at": -22800,
       "kind": "ok",
       "objective": "perf",
-      "text": "#77 livré : Garde de performance"
+      "text": "#77 livr\u00e9 : Garde de performance"
     }
   ],
   "delivered": [

@@ -110,7 +110,7 @@ function Goal(props: { o: Objective }) {
       </a>
       <For each={sessions()}>
         {(s) => (
-          <a class="ob-s" href={href(`/sessions?s=${s.id}`)}>
+          <a class="ob-s" href={href(`/session?s=${s.id}`)}>
             <span class={`st ${ST[s.state]}`} />
             <span class="tx">
               {s.title}

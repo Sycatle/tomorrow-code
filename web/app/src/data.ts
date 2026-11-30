@@ -57,7 +57,7 @@ let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
 
 async function resync(): Promise<void> {
   try {
-    const res = await fetch("/snapshot");
+    const res = await fetch("/api/snapshot");
     if (!res.ok) throw new Error(String(res.status));
     const snapshot: Snapshot = await res.json();
     batch(() => {
@@ -73,7 +73,7 @@ async function resync(): Promise<void> {
 
 function openStream(): void {
   source?.close();
-  source = new EventSource(`/events?since=${state.seq}`);
+  source = new EventSource(`/api/events?since=${state.seq}`);
   source.onopen = () => setConnected(true);
   source.onerror = () => setConnected(false);
   source.onmessage = (e) => {
@@ -117,7 +117,7 @@ export function watchVisibility(): void {
 /** Sends an intent and returns the daemon's reply; null when the daemon did not answer. */
 export async function ask(command: Command): Promise<Reply | null> {
   try {
-    const res = await fetch("/commands", {
+    const res = await fetch("/api/commands", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(command),
@@ -130,7 +130,7 @@ export async function ask(command: Command): Promise<Reply | null> {
 
 export async function send(command: Command): Promise<boolean> {
   try {
-    const res = await fetch("/commands", {
+    const res = await fetch("/api/commands", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(command),

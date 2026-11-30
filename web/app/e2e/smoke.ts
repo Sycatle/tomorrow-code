@@ -31,7 +31,7 @@ run("obscura", ["serve", "--port", "9444", "--allow-private-network"]);
 let failure: unknown;
 try {
   await Promise.all([
-    waitFor("http://127.0.0.1:8787/snapshot"),
+    waitFor("http://127.0.0.1:8787/api/snapshot"),
     waitFor("http://127.0.0.1:5199/"),
     waitFor("http://127.0.0.1:9444/json/version"),
   ]);
@@ -91,6 +91,20 @@ try {
   await sleep(150);
   if (!(await evaluate("!document.querySelector('.drawer-scrim')?.hidden")))
     throw new Error("le tiroir ne s'ouvre pas");
+  // Sessions page and the live session page.
+  await send("Page.navigate", { url: "http://127.0.0.1:5199/sessions" }, sid);
+  await sleep(1500);
+  if (Number(await evaluate("document.querySelectorAll('.ses').length")) < 5)
+    throw new Error("la liste des sessions est vide");
+  await send("Page.navigate", { url: "http://127.0.0.1:5199/session?s=sse" }, sid);
+  await sleep(2500);
+  if (Number(await evaluate("document.querySelectorAll('.turn').length")) < 2)
+    throw new Error("la session n'affiche pas ses tours");
+  if (!(await evaluate("!!document.querySelector('details.z')")))
+    throw new Error("aucune étape dans le récit");
+  // The live turn (deltas over SSE) is checked in Chrome: Obscura 0.2.7 opens an EventSource but never delivers its messages.
+  if (!(await evaluate("document.querySelectorAll('.recap').length >= 1")))
+    throw new Error("le premier tour n'a pas de bilan");
   const manifest = await fetch("http://127.0.0.1:5199/manifest.webmanifest");
   if (!manifest.ok) throw new Error("manifest absent");
   console.log("ok");

@@ -1,4 +1,4 @@
-import { createEffect, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
+import { createEffect, lazy, Match, onCleanup, onMount, Suspense, Switch } from "solid-js";
 import { loadState, online, waiting, working } from "../data";
 import { t } from "../i18n";
 import { ALL_PAGES } from "../nav";
@@ -15,6 +15,8 @@ import { TabBar } from "./TabBar";
 import { Toasts } from "./Toasts";
 
 const Stub = lazy(() => import("../pages/Stub"));
+const Sessions = lazy(() => import("../pages/sessions/Sessions"));
+const SessionPage = lazy(() => import("../pages/session/SessionPage"));
 
 const typing = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
@@ -82,9 +84,17 @@ export function Shell() {
       <div class="main">
         <Banners />
         <Suspense fallback={<main class="page" />}>
-          <Show when={path() === "/"} fallback={<Stub />}>
-            <View />
-          </Show>
+          <Switch fallback={<Stub />}>
+            <Match when={path() === "/"}>
+              <View />
+            </Match>
+            <Match when={path() === "/sessions"}>
+              <Sessions />
+            </Match>
+            <Match when={path() === "/session"}>
+              <SessionPage />
+            </Match>
+          </Switch>
         </Suspense>
         <TabBar />
       </div>

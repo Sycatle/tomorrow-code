@@ -5,9 +5,14 @@ import { parseArgs } from "node:util";
 import type { Change } from "../src/gen/Change.ts";
 import type { Command } from "../src/gen/Command.ts";
 import type { Delta } from "../src/gen/Delta.ts";
+import type { DetailChange } from "../src/gen/DetailChange.ts";
+import type { DetailDelta } from "../src/gen/DetailDelta.ts";
 import type { Reply } from "../src/gen/Reply.ts";
+import type { SessionDetail } from "../src/gen/SessionDetail.ts";
 import type { Snapshot } from "../src/gen/Snapshot.ts";
+import { applyDetailChange } from "../src/sessionState.ts";
 import { makeDecision, makeSession, type Scenario, snapshot } from "./scenarios.ts";
+import { detailFor, liveScript } from "./session.ts";
 
 const { values } = parseArgs({
   options: {
@@ -95,28 +100,102 @@ function reply(text: string, project: string | null): Reply {
   return { reply: "started", session: "s-new" };
 }
 
+// Session detail: one numbered stream per session. The main session ("sse") plays a live turn.
+interface DetailStream {
+  detail: SessionDetail;
+  log: DetailDelta[];
+  clients: Set<ServerResponse>;
+}
+const details = new Map<string, DetailStream>();
+
+function detailStream(id: string): DetailStream | undefined {
+  let d = details.get(id);
+  if (d) return d;
+  const session = state.sessions.find((x) => x.id === id);
+  if (!session) return undefined;
+  d = { detail: detailFor(session), log: [], clients: new Set() };
+  details.set(id, d);
+  if (id === "sse") {
+    for (const { at, change } of liveScript()) {
+      setTimeout(() => {
+        const stream = d as DetailStream;
+        const delta: DetailDelta = { seq: stream.detail.seq + 1, change };
+        applyDetailChange(stream.detail, change);
+        stream.detail.seq = delta.seq;
+        stream.log.push(delta);
+        for (const c of stream.clients) c.write(`id: ${delta.seq}\ndata: ${JSON.stringify(delta)}\n\n`);
+      }, at);
+    }
+  }
+  return d;
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 createServer(async (req, res) => {
   if (latency) await sleep(latency);
   const url = new URL(req.url ?? "/", "http://x");
-  if (url.pathname === "/snapshot") {
+  if (url.pathname === "/api/snapshot") {
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify(state));
-  } else if (url.pathname === "/events") {
+  } else if (url.pathname === "/api/session") {
+    const stream = detailStream(url.searchParams.get("id") ?? "");
+    if (!stream) {
+      res.statusCode = 404;
+      res.end();
+      return;
+    }
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(stream.detail));
+  } else if (url.pathname === "/api/session/events") {
+    const stream = detailStream(url.searchParams.get("id") ?? "");
+    if (!stream) {
+      res.statusCode = 404;
+      res.end();
+      return;
+    }
+    const since = Number(url.searchParams.get("since") ?? stream.detail.seq);
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    res.flushHeaders();
+    for (const d of stream.log) if (d.seq > since) res.write(`id: ${d.seq}\ndata: ${JSON.stringify(d)}\n\n`);
+    stream.clients.add(res);
+    req.on("close", () => stream.clients.delete(res));
+  } else if (url.pathname === "/api/events") {
     const since = Number(url.searchParams.get("since") ?? req.headers["last-event-id"] ?? state.seq);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-    res.write(": open\n\n");
+    res.flushHeaders();
     for (const d of log) if (d.seq > since) res.write(`id: ${d.seq}\ndata: ${JSON.stringify(d)}\n\n`);
     clients.add(res);
     req.on("close", () => clients.delete(res));
-  } else if (url.pathname === "/commands" && req.method === "POST") {
+  } else if (url.pathname === "/api/commands" && req.method === "POST") {
     let body = "";
     for await (const chunk of req) body += chunk;
     const cmd = JSON.parse(body) as Command;
+    if (cmd.cmd === "message") {
+      const stream = detailStream(cmd.id);
+      if (stream && cmd.mode === "queue") {
+        const change: DetailChange = { op: "queued_set", queued: [...stream.detail.queued, cmd.text] };
+        const delta: DetailDelta = { seq: stream.detail.seq + 1, change };
+        applyDetailChange(stream.detail, change);
+        stream.detail.seq = delta.seq;
+        stream.log.push(delta);
+        for (const c of stream.clients) c.write(`id: ${delta.seq}\ndata: ${JSON.stringify(delta)}\n\n`);
+      }
+    }
     if (cmd.cmd === "resolve_decision" || cmd.cmd === "snooze_decision")
       emit({ op: "decision_remove", id: cmd.id });
-    else if (cmd.cmd === "set_autopilot_global")
+    else if (["pause_session", "resume_session", "start_now", "retry", "move_up"].includes(cmd.cmd)) {
+      const id = (cmd as { id: string }).id;
+      const x = state.sessions.find((v) => v.id === id);
+      const next = {
+        pause_session: "paused",
+        resume_session: "working",
+        start_now: "working",
+        retry: "working",
+      } as const;
+      if (x && cmd.cmd !== "move_up")
+        emit({ op: "session_upsert", value: { ...x, state: next[cmd.cmd as keyof typeof next] } });
+    } else if (cmd.cmd === "set_autopilot_global")
       emit({ op: "settings_set", value: { ...state.settings, autopilot: cmd.enabled } });
     else if (cmd.cmd === "set_auto_switch")
       emit({ op: "settings_set", value: { ...state.settings, auto_switch: cmd.enabled } });
@@ -126,7 +205,7 @@ createServer(async (req, res) => {
     }
     res.statusCode = 204;
     res.end();
-  } else if (url.pathname === "/__dev/drop") {
+  } else if (url.pathname === "/api/__dev/drop") {
     for (const c of clients) c.end();
     res.end("dropped");
   } else {

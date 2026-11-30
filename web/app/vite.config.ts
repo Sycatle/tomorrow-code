@@ -41,6 +41,6 @@ function serviceWorker(): Plugin {
 export default defineConfig({
   plugins: [solid(), serviceWorker()],
   build: { target: "es2022", cssCodeSplit: true, assetsInlineLimit: 0 },
-  server: { proxy: { "/snapshot": DEV_SERVER, "/events": DEV_SERVER, "/commands": DEV_SERVER } },
+  server: { proxy: { "/api": DEV_SERVER } },
   test: { environment: "node" },
 });

@@ -10,7 +10,9 @@ import { Icon } from "./Icon";
 import { Mark } from "./Mark";
 import { currentProject, inScopeCounts } from "./scope";
 
-const current = (page: Page) => (path() === page.path ? "page" : undefined);
+/** Detail pages light up the entry of their parent (spec 4.2). */
+const PARENT: Record<string, string> = { "/session": "/sessions" };
+const current = (page: Page) => ((PARENT[path()] ?? path()) === page.path ? "page" : undefined);
 
 function Link(props: { page: Page; label?: string; to?: string; right?: JSX.Element }) {
   const label = () => props.label ?? t(props.page.label);

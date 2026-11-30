@@ -131,6 +131,8 @@ pub struct Session {
     pub status: String,
     pub account: String,
     pub started_at: Timestamp,
+    /// Set once the session is done or failed.
+    pub ended_at: Option<Timestamp>,
     pub objective: Option<String>,
     pub ticket: Option<String>,
     /// Activity of the last two hours, for the time lane.
@@ -239,6 +241,9 @@ pub struct Host {
     pub name: String,
     pub detail: String,
     pub online: bool,
+    /// Agent slots of the machine, and its processor load in percent.
+    pub slots: u32,
+    pub cpu_pct: u32,
 }
 
 /// A project is a folder on a host, with or without GitHub. `color` indexes the three identity colors.
@@ -253,6 +258,8 @@ pub struct Project {
     pub branch: String,
     pub mode: Option<Autopilot>,
     pub autonomy: Autonomy,
+    /// Agent slots of the project.
+    pub slots: u32,
     pub tickets: u32,
     pub pull_requests: u32,
     pub extensions: u32,
@@ -398,6 +405,49 @@ pub enum Command {
     SnoozeDecision {
         id: String,
     },
+    PauseSession {
+        id: String,
+    },
+    ResumeSession {
+        id: String,
+    },
+    /// Moves a queued session one place up.
+    MoveUp {
+        id: String,
+    },
+    /// Starts a queued session beyond the cap, once, by hand.
+    StartNow {
+        id: String,
+    },
+    Retry {
+        id: String,
+    },
+    /// Stops the current step of a session.
+    Interrupt {
+        id: String,
+    },
+    /// Cancels the last turn and restores the files.
+    UndoTurn {
+        id: String,
+    },
+    /// A message to a session: steers it, queues it, or opens a new turn when it is idle.
+    Message {
+        id: String,
+        text: String,
+        mode: SendMode,
+    },
+    SetModel {
+        id: String,
+        model: String,
+    },
+    SetSessionAccount {
+        id: String,
+        account: String,
+    },
+    SetPermission {
+        id: String,
+        mode: PermissionMode,
+    },
     /// Free text of the single input: the daemon answers in place or starts a session.
     Intent {
         text: String,
@@ -409,6 +459,313 @@ pub enum Command {
     SetAutoSwitch {
         enabled: bool,
     },
+}
+
+// ---------------------------------------------------------------------------
+// Session page: detail of one session, with its own numbered stream.
+// ---------------------------------------------------------------------------
+
+/// Text with `code` spans between backticks.
+pub type Rich = String;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum StepKind {
+    Reasoning,
+    Grep,
+    Read,
+    Edit,
+    Bash,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum StepStatus {
+    Running,
+    Done,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum DiffKind {
+    Context,
+    Added,
+    Removed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DiffLine {
+    pub kind: DiffKind,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TermKind {
+    Plain,
+    Ok,
+    Dim,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TermLine {
+    pub kind: TermKind,
+    pub text: String,
+}
+
+/// What a step shows once opened.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "part", rename_all = "snake_case")]
+#[ts(export)]
+pub enum BodyPart {
+    Text {
+        text: Rich,
+    },
+    /// Raw payload behind a "show raw" toggle.
+    Raw {
+        text: String,
+    },
+    Diff {
+        hunk: String,
+        lines: Vec<DiffLine>,
+    },
+    Terminal {
+        lines: Vec<TermLine>,
+    },
+    OpenFile {
+        path: String,
+    },
+}
+
+/// One step of an agent turn: reasoning, a search, a read, an edit, a command.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Step {
+    pub id: String,
+    pub kind: StepKind,
+    pub title: Rich,
+    /// Short result on the right ("9 résultats", "14 s").
+    pub summary: Option<String>,
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+    pub status: StepStatus,
+    pub body: Vec<BodyPart>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "block", rename_all = "snake_case")]
+#[ts(export)]
+pub enum Block {
+    /// What the agent says it is about to do.
+    Intent {
+        text: Rich,
+    },
+    Text {
+        text: Rich,
+    },
+    Step {
+        step: Step,
+    },
+}
+
+/// Closing summary of a turn: what changed, what is proven, time and cost.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Recap {
+    pub files: u32,
+    pub tests: Option<String>,
+    pub secs: u32,
+    pub cost: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UserMessage {
+    pub text: Rich,
+    pub at: Timestamp,
+    pub attachments: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Turn {
+    pub id: String,
+    pub user: UserMessage,
+    pub blocks: Vec<Block>,
+    pub recap: Option<Recap>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Mate {
+    pub id: String,
+    pub name: String,
+    pub what: String,
+    pub state: SessionState,
+    /// Elapsed or remaining time, when known.
+    pub time: Option<String>,
+    /// Tree line: model and role, and the parent for nested agents.
+    pub role: String,
+    pub parent: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Todo {
+    pub text: String,
+    pub state: SessionState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ChangedFile {
+    pub path: String,
+    pub added: u32,
+    pub removed: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ContextGroup {
+    pub name: String,
+    /// Color class 0..=3.
+    pub class: u8,
+    /// Item name and size in thousands of tokens.
+    pub items: Vec<ContextItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ContextItem {
+    pub name: String,
+    pub k: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ContextMap {
+    pub total_k: u32,
+    pub free_k: u32,
+    pub compaction_k: u32,
+    pub groups: Vec<ContextGroup>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PermissionMode {
+    Ask,
+    Auto,
+    Plan,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SendMode {
+    /// Taken into account at the next safe point.
+    Steer,
+    /// Sent when the turn ends.
+    Queue,
+}
+
+/// What the session is doing between two visible steps ("reads your request", 12 s).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Waiting {
+    pub what: String,
+    pub since: Timestamp,
+}
+
+/// The header and the settings of a session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SessionHead {
+    pub id: String,
+    pub title: String,
+    pub state: SessionState,
+    pub branch: String,
+    pub project: String,
+    pub ticket: Option<String>,
+    pub context_pct: u8,
+    pub cache_pct: u8,
+    pub cost: String,
+    pub model: String,
+    pub account: String,
+    pub permission: PermissionMode,
+    pub worktree: String,
+    pub journal: String,
+    pub host: String,
+}
+
+/// Full state of one session at `seq`; its deltas continue from `seq + 1`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SessionDetail {
+    pub seq: u64,
+    pub head: SessionHead,
+    pub turns: Vec<Turn>,
+    pub team: Vec<Mate>,
+    pub todos: Vec<Todo>,
+    pub files: Vec<ChangedFile>,
+    pub context: ContextMap,
+    pub queued: Vec<String>,
+    pub waiting: Option<Waiting>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "op", rename_all = "snake_case")]
+#[ts(export)]
+pub enum DetailChange {
+    TurnAdd {
+        turn: Turn,
+    },
+    /// Replaces the block at `index` of a turn, or appends it when `index` is the length.
+    BlockSet {
+        turn: String,
+        index: u32,
+        block: Block,
+    },
+    RecapSet {
+        turn: String,
+        recap: Recap,
+    },
+    HeadSet {
+        head: SessionHead,
+    },
+    TeamSet {
+        team: Vec<Mate>,
+    },
+    TodosSet {
+        todos: Vec<Todo>,
+    },
+    FilesSet {
+        files: Vec<ChangedFile>,
+    },
+    ContextSet {
+        context: ContextMap,
+    },
+    QueuedSet {
+        queued: Vec<String>,
+    },
+    WaitingSet {
+        waiting: Option<Waiting>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DetailDelta {
+    pub seq: u64,
+    pub change: DetailChange,
 }
 
 /// Answer of the daemon to an `Intent`.

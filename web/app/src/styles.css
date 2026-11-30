@@ -3219,3 +3219,10 @@ body.compact-rail .rail-foot .btn {
     font-weight: 500;
   }
 }
+
+/* Alertes (hors ligne, erreur du daemon) : toujours visibles, même page défilée. */
+.banner {
+  position: sticky;
+  top: 0;
+  z-index: 45;
+}

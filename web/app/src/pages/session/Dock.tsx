@@ -1,0 +1,248 @@
+import { createMemo, createSignal, For, Show } from "solid-js";
+import { send, state } from "../../data";
+import type { Mate } from "../../gen/Mate";
+import type { PermissionMode } from "../../gen/PermissionMode";
+import type { SendMode } from "../../gen/SendMode";
+import type { SessionDetail } from "../../gen/SessionDetail";
+import type { SessionState } from "../../gen/SessionState";
+import { t } from "../../i18n";
+import { Icon, ProviderLogo } from "../../shell/Icon";
+import type { IconName } from "../../shell/icons";
+import { toast } from "../../ui";
+
+const ST: Record<SessionState, string> = {
+  waiting: "att",
+  working: "run",
+  queued: "wait",
+  paused: "pause",
+  done: "ok",
+  failed: "bad",
+};
+
+export function Team(props: { team: Mate[] }) {
+  const [open, setOpen] = createSignal(false);
+  const mates = () => props.team.filter((m) => m.parent !== null);
+  const summary = createMemo(() => {
+    const c = (s: SessionState) => mates().filter((m) => m.state === s).length;
+    return [
+      [c("working"), t("session.team.run")],
+      [c("done"), t("session.team.done")],
+      [c("queued"), t("session.team.wait")],
+    ]
+      .filter(([n]) => (n as number) > 0)
+      .map(([n, l]) => `${n} ${l}`)
+      .join(" · ");
+  });
+  return (
+    <Show when={mates().length > 0}>
+      <div class="team" classList={{ open: open() }}>
+        <button class="head" type="button" aria-expanded={open()} onClick={() => setOpen(!open())}>
+          <span class="label">
+            {t("session.team")} <span class="n">{mates().length}</span>
+          </span>
+          <span class="team-sum">{summary()}</span>
+          <Icon name="down" />
+        </button>
+        <For each={mates()}>
+          {(m) => (
+            <div class="mate">
+              <span class={`st ${ST[m.state]}`} />
+              <span class="who">{m.name}</span>
+              <span class="what">{m.what}</span>
+              <span class="num muted">{m.time ?? "—"}</span>
+            </div>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+interface Option {
+  label: string;
+  note?: string;
+  value: string;
+  logo?: string;
+}
+
+/** Pill with a small popover, as in the mockup's input component. */
+function Pill(props: {
+  icon: IconName;
+  title: string;
+  options: Option[];
+  value: string;
+  onPick: (o: Option) => void;
+}) {
+  const [open, setOpen] = createSignal(false);
+  const current = () => props.options.find((o) => o.value === props.value) ?? props.options[0];
+  return (
+    <span style="position:relative;display:inline-flex">
+      <button class="pill" type="button" title={props.title} onClick={() => setOpen(!open())}>
+        <Show when={current()?.logo} fallback={<Icon name={props.icon} />}>
+          <ProviderLogo provider={current()?.logo ?? ""} />
+        </Show>
+        <span>{current()?.label}</span>
+        <Icon name="down" class="chev" />
+      </button>
+      <div class="cmp-pop" role="listbox" hidden={!open()} style="left:0;bottom:calc(100% + 6px);top:auto">
+        <For each={props.options}>
+          {(o) => (
+            <div
+              class="opt"
+              role="option"
+              aria-selected={o.value === props.value}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setOpen(false);
+                props.onPick(o);
+              }}
+            >
+              <Show when={o.logo}>
+                <ProviderLogo provider={o.logo ?? ""} />
+              </Show>
+              <span class="l">{o.label}</span>
+              <Show when={o.note}>
+                <small>{o.note}</small>
+              </Show>
+              <Show when={o.value === props.value}>
+                <Icon name="check" class="ck" />
+              </Show>
+            </div>
+          )}
+        </For>
+      </div>
+    </span>
+  );
+}
+
+const MODELS = ["opus-5.5 · high", "opus-5.5 · medium", "sonnet-5.5 · high", "gpt-5.3-codex · high"];
+
+export function SessionComposer(props: { d: SessionDetail }) {
+  const [text, setText] = createSignal("");
+  const [mode, setMode] = createSignal<SendMode>("steer");
+  let field: HTMLTextAreaElement | undefined;
+  const id = () => props.d.head.id;
+
+  const models = (): Option[] => MODELS.map((m) => ({ label: m, value: m }));
+  const accounts = (): Option[] =>
+    state.accounts.map((a) => ({
+      label: a.name,
+      value: a.id,
+      logo: a.provider,
+      note:
+        a.usage.kind === "subscription"
+          ? `${a.usage.window_5h} % ${t("session.of5h")}`
+          : a.usage.kind === "api"
+            ? `${(a.usage.spent_cents / 100).toFixed(2)} $`
+            : `${a.usage.used}/${a.usage.limit}`,
+    }));
+  const perms = (): Option[] => [
+    { label: t("session.perm.ask"), note: t("session.perm.ask_note"), value: "ask" },
+    { label: t("session.perm.auto"), note: t("session.perm.auto_note"), value: "auto" },
+    { label: t("session.perm.plan"), note: t("session.perm.plan_note"), value: "plan" },
+  ];
+
+  const submit = () => {
+    const value = text().trim();
+    if (!value) return field?.focus();
+    void send({ cmd: "message", id: id(), text: value, mode: mode() });
+    setText("");
+    if (field) field.style.height = "";
+    toast(mode() === "queue" ? t("session.sent_queue") : t("session.sent_steer"));
+  };
+
+  return (
+    <form
+      class="cmp below"
+      novalidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <textarea
+        ref={field}
+        rows="2"
+        placeholder={t("session.placeholder")}
+        aria-label={t("cmp.aria")}
+        value={text()}
+        onInput={(e) => {
+          setText(e.currentTarget.value);
+          e.currentTarget.style.height = "auto";
+          e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 240)}px`;
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            submit();
+          }
+        }}
+      />
+      <div class="cmp-bar">
+        <button class="ib" type="button" title={t("cmp.attach")} disabled>
+          <Icon name="clip" />
+        </button>
+        <Pill
+          icon="bot"
+          title={t("session.pill.model")}
+          options={models()}
+          value={props.d.head.model}
+          onPick={(o) => {
+            void send({ cmd: "set_model", id: id(), model: o.value });
+            toast(t("session.t.model", { model: o.label }));
+          }}
+        />
+        <Pill
+          icon="user"
+          title={t("cmp.pill.account")}
+          options={accounts()}
+          value={props.d.head.account}
+          onPick={(o) => {
+            void send({ cmd: "set_session_account", id: id(), account: o.value });
+            toast(t("session.t.account", { name: o.label }));
+          }}
+        />
+        <Pill
+          icon="lock"
+          title={t("session.pill.perm")}
+          options={perms()}
+          value={props.d.head.permission}
+          onPick={(o) => {
+            void send({ cmd: "set_permission", id: id(), mode: o.value as PermissionMode });
+            toast(t("session.t.perm", { name: o.label }), { ms: 1800 });
+          }}
+        />
+        <span class="sp" />
+        <div class="seg sm" role="group" aria-label={t("session.send_mode")}>
+          <button type="button" aria-pressed={mode() === "steer"} onClick={() => setMode("steer")}>
+            {t("session.mode.steer")}
+          </button>
+          <button type="button" aria-pressed={mode() === "queue"} onClick={() => setMode("queue")}>
+            {t("session.mode.queue")}
+          </button>
+        </div>
+        <button class="ib" type="button" title={t("cmp.mic")} disabled>
+          <Icon name="mic" />
+        </button>
+        <button class="btn primary icon send" type="submit" title={t("cmp.send")}>
+          <Icon name="up" />
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function Queued(props: { items: string[] }) {
+  return (
+    <div class="queued">
+      <For each={props.items}>
+        {(s) => (
+          <span class="tag">
+            <Icon name="right" />
+            {s.length > 48 ? `${s.slice(0, 48)}…` : s}
+          </span>
+        )}
+      </For>
+    </div>
+  );
+}

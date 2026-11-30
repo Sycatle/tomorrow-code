@@ -19,6 +19,13 @@ export function age(ts: number, now = nowSecs()): string {
   return `${Math.round(d / DAY)} j`;
 }
 
+/** "3 min 12 s", "41 s": a duration down to the second. */
+export function exact(secs: number): string {
+  const m = Math.floor(secs / MIN);
+  const rest = secs % MIN;
+  return m ? `${m} min ${rest} s` : `${rest} s`;
+}
+
 /** "38 min", "2 h 14", "—". */
 export function duration(secs: number): string {
   if (secs <= 0) return "—";

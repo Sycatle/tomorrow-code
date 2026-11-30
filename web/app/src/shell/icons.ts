@@ -56,6 +56,10 @@ export const ICONS = {
   play: '<polygon points="6 3 20 12 6 21 6 3"/>',
   pause: '<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>',
   left: '<path d="m15 18-6-6 6-6"/>',
+  stop: '<rect width="14" height="14" x="5" y="5" rx="1"/>',
+  panel: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>',
+  branch:
+    '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
 } as const;
 
 export type IconName = keyof typeof ICONS;

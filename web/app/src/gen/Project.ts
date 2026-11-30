@@ -5,7 +5,11 @@ import type { Autopilot } from "./Autopilot";
 /**
  * A project is a folder on a host, with or without GitHub. `color` indexes the three identity colors.
  */
-export type Project = { id: string, host: string, path: string, github: boolean, color: number, branch: string, mode: Autopilot | null, autonomy: Autonomy, tickets: number, pull_requests: number, extensions: number, 
+export type Project = { id: string, host: string, path: string, github: boolean, color: number, branch: string, mode: Autopilot | null, autonomy: Autonomy, 
+/**
+ * Agent slots of the project.
+ */
+slots: number, tickets: number, pull_requests: number, extensions: number, 
 /**
  * Commits ahead of the remote.
  */

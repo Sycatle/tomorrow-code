@@ -205,7 +205,7 @@ export function Composer() {
     if (!reply) return toast(t("composer.error"));
     if (reply.reply === "started") {
       toast(t("composer.started"));
-      navigate(`/sessions?s=${reply.session}`);
+      navigate(`/session?s=${reply.session}`);
     } else setAnswer({ text: value, reply, original: value });
   };
   const submit = (value: string) => {

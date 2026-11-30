@@ -18,7 +18,11 @@ export function TabBar() {
           <span class="count">{inScopeCounts.waiting()}</span>
         </Show>
       </a>
-      <a class="tab" href={href("/sessions")} aria-current={cur("/sessions")}>
+      <a
+        class="tab"
+        href={href("/sessions")}
+        aria-current={path() === "/sessions" || path() === "/session" ? "page" : undefined}
+      >
         <Icon name="layers" />
         {t("nav.sessions")}
       </a>

@@ -1,0 +1,417 @@
+.pg-session .sess {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100vh;
+}
+.pg-session .sess.with-panel {
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+.pg-session .s-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 100vh;
+}
+
+.pg-session .s-head {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+  padding: 10px 24px;
+}
+.pg-session .s-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.pg-session .s-title h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+.pg-session .s-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  align-items: center;
+}
+.pg-session .s-meta .sb {
+  display: inline-flex;
+  gap: 14px;
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.pg-session .s-meta .sb b {
+  color: var(--text);
+  font-weight: 500;
+  font-family: var(--mono);
+}
+
+.pg-session .feed {
+  flex: 1;
+  width: 100%;
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 24px 24px 24px;
+}
+.pg-session .turn + .turn {
+  margin-top: 30px;
+}
+.pg-session .you {
+  margin-left: auto;
+  max-width: 85%;
+  width: fit-content;
+  padding: 10px 14px;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--surface-2);
+  color: var(--strong);
+  border: 1px solid var(--border);
+  white-space: pre-wrap;
+}
+.pg-session .you-meta {
+  text-align: right;
+  color: var(--faint);
+  font-size: var(--fs-xs);
+  margin: 4px 2px 16px;
+}
+.pg-session .agent > p {
+  margin: 10px 0;
+  color: var(--text);
+  line-height: 1.6;
+}
+.pg-session .agent > p.intent {
+  color: var(--strong);
+  font-weight: 500;
+  margin-top: 0;
+}
+.pg-session .agent .z:last-of-type {
+  border-bottom: 1px solid var(--border);
+}
+.pg-session .steer {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin: 10px 0;
+  padding: 6px 10px;
+  border-left: 2px solid var(--strong);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  background: var(--lift);
+}
+.pg-session .recap {
+  margin-top: 14px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: var(--fs-sm);
+  background: var(--surface);
+}
+.pg-session .recap b {
+  color: var(--strong);
+  font-weight: 600;
+}
+.pg-session .waiting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.pg-session .waiting b {
+  color: var(--text);
+  font-weight: 500;
+}
+.pg-session .interrupted {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+.pg-session .askbox {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.pg-session .askbox span {
+  flex: 1 1 240px;
+}
+.pg-session .fade-in {
+  animation: fadein 0.25s ease-out;
+}
+@keyframes fadein {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pg-session .fade-in {
+    animation: none;
+  }
+}
+
+.pg-session .dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  background: linear-gradient(to bottom, transparent, var(--bg) 22px);
+  padding: 22px 24px 16px;
+}
+.pg-session .dock-in {
+  max-width: 800px;
+  margin: 0 auto;
+}
+.pg-session .team {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+.pg-session .team[hidden] {
+  display: none;
+}
+.pg-session .team .head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.pg-session .team .head .label {
+  margin: 0;
+}
+.pg-session button.head {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.pg-session .team:not(.open) .head {
+  border-bottom: 0;
+}
+.pg-session .team:not(.open) .mate {
+  display: none;
+}
+.pg-session .team-sum {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pg-session .team .head .i {
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+  transition: transform var(--t);
+}
+.pg-session .team.open .head .i {
+  transform: rotate(180deg);
+}
+.pg-session .with-panel .team {
+  display: none;
+}
+.pg-session .team .mate {
+  display: grid;
+  grid-template-columns: 16px 64px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 12px;
+  font-size: var(--fs-sm);
+}
+.pg-session .team .mate .who {
+  font-family: var(--mono);
+  color: var(--strong);
+  font-size: var(--fs-xs);
+}
+.pg-session .team .mate .what {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pg-session .queued {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.pg-session .panel {
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow: auto;
+  padding: 14px 16px 32px;
+}
+.pg-session .panel[hidden] {
+  display: none;
+}
+.pg-session .panel .ph {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.pg-session .panel .ph b {
+  color: var(--strong);
+  font-weight: 600;
+}
+.pg-session .panel section + section {
+  margin-top: 22px;
+}
+.pg-session .panel section[hidden] {
+  display: none;
+}
+.pg-session .todo {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: var(--fs-sm);
+  padding: 3px 0;
+}
+.pg-session .todo.done {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--faint);
+}
+.pg-session .todo.now {
+  color: var(--strong);
+  font-weight: 500;
+}
+.pg-session .files button {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  font-size: var(--fs-sm);
+}
+.pg-session .files button code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.pg-session .files button:hover code {
+  color: var(--strong);
+  text-decoration: underline;
+}
+.pg-session .kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.pg-session .kv span:nth-child(even) {
+  color: var(--text);
+  font-family: var(--mono);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1280px) {
+  .pg-session .sess.with-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pg-session .panel {
+    position: fixed;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: min(360px, 100vw);
+    z-index: 45;
+    height: auto;
+    box-shadow: -16px 0 40px rgba(0, 0, 0, 0.3);
+  }
+}
+@media (max-width: 900px) {
+  .pg-session .s-meta .sb {
+    margin-left: 0;
+    width: 100%;
+  }
+}
+@media (max-width: 640px) {
+  body[data-page="session"] .tabbar {
+    display: none;
+  }
+  .pg-session .s-head {
+    padding: 10px 16px;
+  }
+  .pg-session .s-meta .tag.hide-m {
+    display: none;
+  }
+  .pg-session .feed {
+    padding: 16px;
+  }
+  .pg-session .dock {
+    padding: 14px 10px calc(10px + env(safe-area-inset-bottom));
+  }
+  .pg-session .you {
+    max-width: 92%;
+  }
+  .pg-session .team .mate {
+    grid-template-columns: 16px 56px minmax(0, 1fr);
+  }
+  .pg-session .team .mate .num {
+    display: none;
+  }
+  .pg-session .s-title .txt-sm {
+    display: none;
+  }
+  .pg-session .panel {
+    width: 100vw;
+  }
+  .pg-session .dock .pill span,
+  .pg-session .dock .pill .chev,
+  .pg-session .dock [data-mic] {
+    display: none;
+  }
+  .pg-session .dock .cmp-bar {
+    flex-wrap: nowrap;
+  }
+  .pg-session .dock .seg.sm button {
+    white-space: nowrap;
+  }
+}

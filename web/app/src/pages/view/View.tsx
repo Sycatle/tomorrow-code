@@ -18,7 +18,7 @@ export default function View() {
   const scoped = createMemo(() => state.projects.find((p) => p.id === project()));
   const sub = () => (summary() ? labels(summary() as NonNullable<ReturnType<typeof summary>>) : null);
   return (
-    <main class="page">
+    <main class="page pg-view">
       <header class="page-head">
         <div>
           <h1>{sub()?.title ?? t("per.today.title")}</h1>

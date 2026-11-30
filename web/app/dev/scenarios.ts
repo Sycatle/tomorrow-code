@@ -17,6 +17,7 @@ function rebase(s: Snapshot, now: number): Snapshot {
   for (const d of out.decisions) d.created_at += now;
   for (const x of out.sessions) {
     x.started_at += now;
+    x.ended_at = add(now, x.ended_at);
     for (const g of x.segments) {
       g.from += now;
       g.to = add(now, g.to);

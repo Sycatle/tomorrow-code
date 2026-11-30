@@ -1,0 +1,98 @@
+import { createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
+import { clock, exact, nowSecs } from "../../format";
+import type { Block } from "../../gen/Block";
+import type { Recap } from "../../gen/Recap";
+import type { Turn } from "../../gen/Turn";
+import type { Waiting } from "../../gen/Waiting";
+import { t } from "../../i18n";
+import { Icon } from "../../shell/Icon";
+import { Rich } from "./Rich";
+import { StepView } from "./Step";
+
+function BlockView(props: { b: Block }) {
+  return (
+    <Switch>
+      <Match when={props.b.block === "intent" ? (props.b as Extract<Block, { block: "intent" }>) : null}>
+        {(x) => (
+          <p class="intent">
+            <Rich text={x().text} />
+          </p>
+        )}
+      </Match>
+      <Match when={props.b.block === "text" ? (props.b as Extract<Block, { block: "text" }>) : null}>
+        {(x) => (
+          <p>
+            <Rich text={x().text} />
+          </p>
+        )}
+      </Match>
+      <Match when={props.b.block === "step" ? (props.b as Extract<Block, { block: "step" }>) : null}>
+        {(x) => <StepView step={x().step} />}
+      </Match>
+    </Switch>
+  );
+}
+
+function RecapView(props: { r: Recap }) {
+  return (
+    <div class="recap">
+      <b>{t("session.recap")}</b>
+      <span>{t("session.recap_files", { n: props.r.files })}</span>
+      <Show when={props.r.tests}>
+        <span class="ok">{props.r.tests}</span>
+      </Show>
+      <span class="num">{exact(props.r.secs)}</span>
+      <span class="num muted">{props.r.cost}</span>
+    </div>
+  );
+}
+
+function WaitingView(props: { w: Waiting }) {
+  const [now, setNow] = createSignal(nowSecs());
+  onMount(() => {
+    const timer = setInterval(() => setNow(nowSecs()), 1000);
+    onCleanup(() => clearInterval(timer));
+  });
+  return (
+    <div class="waiting">
+      <span class="st run" />
+      <span>
+        <b>{props.w.what}</b> · <span class="num">{Math.max(0, now() - props.w.since)} s</span>
+      </span>
+    </div>
+  );
+}
+
+export function TurnView(props: { turn: Turn; last: boolean; waiting: Waiting | null }) {
+  return (
+    <div class="turn">
+      <div class="you">
+        <Rich text={props.turn.user.text} />
+        <Show when={props.turn.user.attachments.length > 0}>
+          <div class="files">
+            <For each={props.turn.user.attachments}>
+              {(name) => (
+                <span class="atch">
+                  <span class="att-ico">
+                    <Icon name="file" />
+                  </span>
+                  <span class="att-name">
+                    <b>{name}</b>
+                  </span>
+                </span>
+              )}
+            </For>
+          </div>
+        </Show>
+      </div>
+      <div class="you-meta">
+        {t("session.you")} · {clock(props.turn.user.at)}
+      </div>
+      <div class="agent">
+        <For each={props.turn.blocks}>{(b) => <BlockView b={b} />}</For>
+        <Show when={props.turn.recap}>{(r) => <RecapView r={r()} />}</Show>
+      </div>
+      <Show when={props.last && props.waiting}>{(w) => <WaitingView w={w()} />}</Show>
+    </div>
+  );
+}

@@ -25,17 +25,22 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== location.origin) return;
   // Streams and commands are never cached.
-  if (url.pathname === "/events" || url.pathname === "/commands") return;
+  if (
+    url.pathname === "/api/events" ||
+    url.pathname === "/api/session/events" ||
+    url.pathname === "/api/commands"
+  )
+    return;
   // Last snapshot: network first, kept for the offline state.
-  if (url.pathname === "/snapshot") {
+  if (url.pathname === "/api/snapshot" || url.pathname === "/api/session") {
     event.respondWith(
       fetch(request)
         .then((res) => {
           const copy = res.clone();
-          void caches.open(DATA).then((c) => c.put("/snapshot", copy));
+          void caches.open(DATA).then((c) => c.put(request.url, copy));
           return res;
         })
-        .catch(() => caches.match("/snapshot").then((hit) => hit ?? Response.error())),
+        .catch(() => caches.match(request.url).then((hit) => hit ?? Response.error())),
     );
     return;
   }

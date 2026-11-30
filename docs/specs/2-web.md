@@ -805,7 +805,7 @@ sont dans `web/mockups/archive/`.
 - **Contrat :** crate `tmrw-web-types`, projection propre au web (décisions, objectifs, comptes, sessions),
   que le daemon alimentera depuis les `Event` du core. Types TS générés par `ts-rs` et committés : le front
   n'exige pas cargo.
-- **Protocole :** `GET /snapshot?p=…` renvoie l'état de la page et un `seq` ; `SSE /events?since=seq` envoie des
+- **Protocole :** `GET /api/snapshot?p=…` renvoie l'état de la page et un `seq` ; `SSE /api/events?since=seq` envoie des
   deltas JSON compacts `{seq, topic, op}`, un flux par client, filtré par contexte côté serveur. Coupure ou
   onglet caché : reprise par `Last-Event-ID`, sinon nouvel instantané.
 - **Faux serveur :** Node/TS dans `web/app/dev`, données reprises de `data.js`, scénarios rejouables (50
@@ -859,4 +859,21 @@ sont dans `web/mockups/archive/`.
 - **Contrat :** détail des décisions (`Detail`), résumés de période, segments de session, `Reply` à une saisie.
 - **Hors W2 :** autocomplétion `@` et `/` de la saisie (il faut les extensions dans l'instantané), dictée, modale
   « Nouveau projet », pièces jointes réelles (les noms seuls s'affichent), pages autres que la Vue.
+
+### État de W3 (2026-11-30)
+
+- **Fait :** Sessions (places par projet et par hôte, groupes, filtres, actions au survol avec annulation) et Session
+  (en-tête, récit par tours avec étapes dépliables, diffs unifiés ou côte à côte, terminaux, bilans, équipe, saisie
+  avec modèle, compte, permissions et envoi « Réorienter » ou « En file », panneau avec todos, arbre d'équipe,
+  fichiers, carte du contexte et détails).
+- **API sous `/api` :** les routes du client (`/session`, `/sessions`…) et celles du daemon ne se mélangent plus :
+  `GET /api/snapshot`, `SSE /api/events`, `POST /api/commands`, et pour une session `GET /api/session?id=` puis
+  `SSE /api/session/events?id=&since=` (flux numéroté à part, mêmes règles de reprise).
+- **CSS par page :** le CSS de chaque page est préfixé d'une classe de page (`.pg-view`, `.pg-sessions`,
+  `.pg-session`) pour que les noms des maquettes (`.feed`, `.acc`…) ne se heurtent pas.
+- **Alertes sticky :** la bannière hors ligne et celle d'erreur du daemon restent collées en haut de l'écran.
+- **Obscura 0.2.7 :** un `EventSource` s'ouvre (`readyState` à 1) mais ne délivre aucun message d'un flux
+  `text/event-stream` qui reste ouvert, alors que Chrome les reçoit. Le tour en direct est donc vérifié dans Chrome ;
+  l'e2e Obscura contrôle le récit et le premier bilan. Piste d'issue amont.
+- **Hors W3 :** aperçu de fichier (renvoie vers Code), saisie avec pièces jointes et dictée, `@` et `/`.
 

@@ -55,7 +55,7 @@ export function Palette() {
       group: t("palette.sessions"),
       label: s.title,
       hint: s.status,
-      run: () => navigate(`/sessions?s=${s.id}`),
+      run: () => navigate(`/session?s=${s.id}`),
     })),
     ...state.accounts.map((a) => ({
       group: t("palette.accounts"),

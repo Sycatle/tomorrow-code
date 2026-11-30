@@ -2,7 +2,11 @@
 import type { Segment } from "./Segment";
 import type { SessionState } from "./SessionState";
 
-export type Session = { id: string, title: string, project: string, branch: string, state: SessionState, status: string, account: string, started_at: number, objective: string | null, ticket: string | null, 
+export type Session = { id: string, title: string, project: string, branch: string, state: SessionState, status: string, account: string, started_at: number, 
+/**
+ * Set once the session is done or failed.
+ */
+ended_at: number | null, objective: string | null, ticket: string | null, 
 /**
  * Activity of the last two hours, for the time lane.
  */
