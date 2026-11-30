@@ -14,8 +14,8 @@ import {
 } from "../../decisions";
 import { estimate } from "../../format";
 import type { Decision } from "../../gen/Decision";
+import type { Key } from "../../i18n";
 import { t } from "../../i18n";
-import type { Key } from "../../i18n/fr";
 import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
 import { openDecision, setOpenDecision } from "./Drawer";

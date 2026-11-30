@@ -7,11 +7,12 @@ import type { Command } from "../src/gen/Command.ts";
 import type { Delta } from "../src/gen/Delta.ts";
 import type { DetailChange } from "../src/gen/DetailChange.ts";
 import type { DetailDelta } from "../src/gen/DetailDelta.ts";
+import type { ObjectiveDetail } from "../src/gen/ObjectiveDetail.ts";
 import type { Reply } from "../src/gen/Reply.ts";
 import type { SessionDetail } from "../src/gen/SessionDetail.ts";
 import type { Snapshot } from "../src/gen/Snapshot.ts";
 import { applyDetailChange } from "../src/sessionState.ts";
-import { makeDecision, makeSession, type Scenario, snapshot } from "./scenarios.ts";
+import { extra, makeDecision, makeSession, type Scenario, snapshot } from "./scenarios.ts";
 import { detailFor, liveScript } from "./session.ts";
 
 const { values } = parseArgs({
@@ -67,6 +68,9 @@ function applyLocal(change: Change): void {
       break;
     case "delivered_add":
       state.delivered.unshift(change.value);
+      break;
+    case "project_upsert":
+      upsert(state.projects, change.value);
       break;
     case "settings_set":
       state.settings = change.value;
@@ -138,6 +142,26 @@ createServer(async (req, res) => {
   if (url.pathname === "/api/snapshot") {
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify(state));
+  } else if (url.pathname === "/api/objective") {
+    const o = state.objectives.find((x) => x.id === url.searchParams.get("id"));
+    if (!o) {
+      res.statusCode = 404;
+      res.end();
+      return;
+    }
+    const tickets = extra.tickets.filter((t) => t.objective === o.id);
+    const detail: ObjectiveDetail = {
+      objective: o,
+      levers: o.health === "at_risk" ? (extra.levers[o.id] ?? []) : [],
+      tickets,
+      more_done: Math.max(0, o.done - tickets.filter((t) => t.state === "done").length),
+      feed: state.feed.filter((f) => f.objective === o.id),
+    };
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(detail));
+  } else if (url.pathname === "/api/tickets") {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(extra.tickets));
   } else if (url.pathname === "/api/session") {
     const stream = detailStream(url.searchParams.get("id") ?? "");
     if (!stream) {
@@ -181,6 +205,14 @@ createServer(async (req, res) => {
         stream.log.push(delta);
         for (const c of stream.clients) c.write(`id: ${delta.seq}\ndata: ${JSON.stringify(delta)}\n\n`);
       }
+    }
+    if (cmd.cmd === "connect_source") {
+      const p = state.projects.find((x) => x.id === cmd.project);
+      if (p)
+        emit({
+          op: "project_upsert",
+          value: { ...p, ticket_source: cmd.source, tickets: cmd.source === "none" ? 0 : 6 },
+        });
     }
     if (cmd.cmd === "resolve_decision" || cmd.cmd === "snooze_decision")
       emit({ op: "decision_remove", id: cmd.id });

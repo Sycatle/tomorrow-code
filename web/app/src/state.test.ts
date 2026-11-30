@@ -31,6 +31,7 @@ const empty = (): Snapshot => ({
   feed: [],
   delivered: [],
   periods: [],
+  capacity: [],
   settings: { autopilot: true, auto_switch: true },
 });
 

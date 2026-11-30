@@ -1,9 +1,9 @@
 {
-  "js_kb": 36.72,
-  "css_kb": 10.7,
-  "fcp_ms": 60,
-  "lcp_ms": 108,
-  "long_tasks": 0,
-  "heap_mb": 3.05,
-  "dom_nodes": 1127
+  "js_kb": 36.6,
+  "css_kb": 10.73,
+  "fcp_ms": 80,
+  "lcp_ms": 128,
+  "long_tasks": 1,
+  "heap_mb": 2.89,
+  "dom_nodes": 1162
 }

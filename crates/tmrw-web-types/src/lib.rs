@@ -192,6 +192,63 @@ pub struct Objective {
     pub agents: u32,
     pub reason: Option<String>,
     pub source: Source,
+    pub started_at: Timestamp,
+    /// Tickets closed per day over the last 14 days, oldest first.
+    pub pace: Vec<u32>,
+    /// The cheapest lever, shown on the card of an objective at risk.
+    pub lever: Option<String>,
+    pub envelope: Envelope,
+}
+
+/// What the agents may do alone on an objective, as inherited or modified here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Envelope {
+    pub max_agents: u32,
+    pub accounts: String,
+    pub autonomy: Autonomy,
+    pub always_mine: Vec<String>,
+    /// Keys of the settings modified at this scope (`max_agents`, `accounts`, `slot`).
+    pub modified: Vec<String>,
+    /// What the daemon learned from accepted decisions.
+    pub learned: Option<String>,
+}
+
+/// A ticket, read from where the project keeps them (GitHub, a backlog file).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Ticket {
+    pub id: String,
+    pub title: String,
+    pub objective: Option<String>,
+    pub project: String,
+    /// `Waiting` for a decision, `Working`, `Paused`, `Queued` (to do) or `Done`.
+    pub state: SessionState,
+    pub session: Option<String>,
+    /// Where it lives: "issue #59", "PR #93", "docs/backlog.md".
+    pub source: String,
+    pub assignee: Option<String>,
+}
+
+/// One day of the account capacity, past (consumed) or planned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CapacityDay {
+    pub day: Timestamp,
+    pub pct: u32,
+    pub planned: bool,
+}
+
+/// The page of one objective: levers, tickets and feed, fetched by id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ObjectiveDetail {
+    pub objective: Objective,
+    pub levers: Vec<Lever>,
+    pub tickets: Vec<Ticket>,
+    /// Delivered tickets not listed above.
+    pub more_done: u32,
+    pub feed: Vec<FeedItem>,
 }
 
 /// Where the tickets of an objective live.
@@ -258,6 +315,10 @@ pub struct Project {
     pub branch: String,
     pub mode: Option<Autopilot>,
     pub autonomy: Autonomy,
+    /// Where the tickets of the project live; `None` when it has no source.
+    pub ticket_source: TicketSource,
+    /// A backlog file found in the repository, offered as a source when there is none.
+    pub backlog_file: Option<String>,
     /// Agent slots of the project.
     pub slots: u32,
     pub tickets: u32,
@@ -265,6 +326,17 @@ pub struct Project {
     pub extensions: u32,
     /// Commits ahead of the remote.
     pub ahead: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TicketSource {
+    None,
+    BacklogFile,
+    GithubIssues,
+    GithubProjects,
+    Linear,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -358,6 +430,7 @@ pub struct Snapshot {
     pub feed: Vec<FeedItem>,
     pub delivered: Vec<Delivered>,
     pub periods: Vec<PeriodSummary>,
+    pub capacity: Vec<CapacityDay>,
     pub settings: Settings,
 }
 
@@ -374,6 +447,7 @@ pub enum Change {
     FeedAdd { value: FeedItem },
     DeliveredAdd { value: Delivered },
     SettingsSet { value: Settings },
+    ProjectUpsert { value: Project },
 }
 
 /// One server-sent event: numbered, so a client resumes with `since=seq` or `Last-Event-ID`.
@@ -397,6 +471,15 @@ pub enum Command {
     SetAutopilot {
         objective: String,
         mode: Autopilot,
+    },
+    ApplyLever {
+        objective: String,
+        lever: u32,
+    },
+    /// Connects (or creates, for a backlog file) the source of tickets of a project.
+    ConnectSource {
+        project: String,
+        source: TicketSource,
     },
     SwitchAccount {
         from: String,

@@ -25,6 +25,10 @@ export function navigate(to: string, opts: { project?: string | null; replace?: 
   window.scrollTo(0, 0);
 }
 
+/** Changes the project in scope without leaving the page. */
+export const setProject = (p: string): void =>
+  navigate(location.pathname + location.search.replace(/[?&]p=[^&]*/, ""), { project: p, replace: true });
+
 /** `href` of an internal link that keeps the context. */
 export function href(to: string, p: string = project()): string {
   const next = new URL(to, location.origin);

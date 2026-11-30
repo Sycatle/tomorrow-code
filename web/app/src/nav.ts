@@ -1,4 +1,4 @@
-import type { Key } from "./i18n/fr";
+import type { Key } from "./i18n";
 import type { IconName } from "./shell/icons";
 
 export type PageId =

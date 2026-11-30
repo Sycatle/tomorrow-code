@@ -155,8 +155,16 @@ L'utilisateur manipule **projet, travail, décision**. Le reste reste visible au
     modèle, plus de parallélisme, repousser la cible.
 - **Découpage :** libre. Chacun s'organise comme il veut (skills, à la main, agent). tmrw lit le
   résultat et n'entre pas en conflit avec les skills de l'utilisateur.
+- **Sans source de tickets :** un projet peut n'en avoir aucune (ni fichier de backlog, ni GitHub, ni Linear).
+  Il fonctionne alors par sessions manuelles, avec le niveau d'autonomie complet (§ 3.5). Objectifs et Tickets
+  restent visibles, avec un état vide qui propose de connecter une source : lire `docs/backlog.md` s'il existe,
+  en créer un dans le dépôt, connecter GitHub ou Linear. tmrw ne fabrique jamais de tickets à la place de
+  l'utilisateur. À l'ajout d'un projet, il détecte la source (backlog, milestones, Projects).
 
 ### 3.4 Enveloppe et pilote automatique
+
+Le pilote automatique et l'enveloppe par objectif **exigent une source de tickets** et au moins un objectif : ils
+enchaînent des tickets. L'autonomie (§ 3.5), elle, règle les permissions de toute session, avec ou sans ticket.
 
 - **Enveloppe :** ce que les agents peuvent faire seuls sur un projet ou un objectif.
   - Autonomie, et ce qui revient toujours à l'humain.
@@ -170,6 +178,10 @@ L'utilisateur manipule **projet, travail, décision**. Le reste reste visible au
   - Un interrupteur global met tout en pause ; les sessions finissent leur pas.
 
 ### 3.5 Autonomie
+
+Elle ne dépend ni des objectifs ni des tickets : on la règle par projet, puis par session, que le projet ait une source
+de tickets ou non. Sans ticket, une livraison est une branche ou une PR dont les preuves viennent des règles du projet
+(tests, CI), pas d'un critère de ticket.
 
 - **Trois niveaux, avec ce vocabulaire partout :**
   - **Prudent :** chaque action risquée est demandée.
@@ -850,30 +862,18 @@ sont dans `web/mockups/archive/`.
   indicateurs avec sparklines, T'attend avec lots, tiroir par type, barre d'actions groupées, Travail avec couloirs
   de 2 h, Comptes, Fil), coque identique aux maquettes (rail, projets avec compteurs et étiquettes, palette,
   toast unique avec jauge), « Renvoyer… » avec consigne (§ 5.10).
-- **Chargement :** splash inline peint avant tout script (symbole Horizon, soleil sarcelle qui monte), retiré au
-  montage ; puis squelette : les blocs réels de la page deviennent des lignes qui pulsent jusqu'au premier
-  instantané (`body.etat-chargement`, comme `?etat=chargement`).
-- **Banc** (charge : 36 décisions, 50 sessions, flux à 50 ms) : JS 35 Ko et CSS 10,6 Ko brotli, FCP 60 ms, LCP
-  100 ms, tas 2,9 Mo, 1 059 nœuds DOM, aucune tâche longue. Les polices du premier écran sont préchargées (sans
-  cela, le LCP attendait le changement de police).
-- **Contrat :** détail des décisions (`Detail`), résumés de période, segments de session, `Reply` à une saisie.
-- **Hors W2 :** autocomplétion `@` et `/` de la saisie (il faut les extensions dans l'instantané), dictée, modale
-  « Nouveau projet », pièces jointes réelles (les noms seuls s'affichent), pages autres que la Vue.
 
-### État de W3 (2026-11-30)
+### État de W4 (2026-11-30)
 
-- **Fait :** Sessions (places par projet et par hôte, groupes, filtres, actions au survol avec annulation) et Session
-  (en-tête, récit par tours avec étapes dépliables, diffs unifiés ou côte à côte, terminaux, bilans, équipe, saisie
-  avec modèle, compte, permissions et envoi « Réorienter » ou « En file », panneau avec todos, arbre d'équipe,
-  fichiers, carte du contexte et détails).
-- **API sous `/api` :** les routes du client (`/session`, `/sessions`…) et celles du daemon ne se mélangent plus :
-  `GET /api/snapshot`, `SSE /api/events`, `POST /api/commands`, et pour une session `GET /api/session?id=` puis
-  `SSE /api/session/events?id=&since=` (flux numéroté à part, mêmes règles de reprise).
-- **CSS par page :** le CSS de chaque page est préfixé d'une classe de page (`.pg-view`, `.pg-sessions`,
-  `.pg-session`) pour que les noms des maquettes (`.feed`, `.acc`…) ne se heurtent pas.
-- **Alertes sticky :** la bannière hors ligne et celle d'erreur du daemon restent collées en haut de l'écran.
-- **Obscura 0.2.7 :** un `EventSource` s'ouvre (`readyState` à 1) mais ne délivre aucun message d'un flux
-  `text/event-stream` qui reste ouvert, alors que Chrome les reçoit. Le tour en direct est donc vérifié dans Chrome ;
-  l'e2e Obscura contrôle le récit et le premier bilan. Piste d'issue amont.
-- **Hors W3 :** aperçu de fichier (renvoie vers Code), saisie avec pièces jointes et dictée, `@` et `/`.
+- **Fait :** Objectifs (cartes avec progression, prévision hachurée et raison en une ligne, interrupteur de pilote ; calendrier
+  avec un couloir par objectif et la capacité des comptes par jour ; infobulles) et Objectif (phrase de synthèse chiffrée,
+  leviers, rythme sur 14 jours, tickets par statut, règles « hérité de » / « modifié ici » avec « Appris », fil).
+  `GET /api/objective?id=` porte le détail ; la liste vient de l'instantané.
+- **Sources de tickets (§ 3.3 à 3.5) :** `Project.ticket_source` et `backlog_file` ; un projet sans source affiche un état vide
+  qui propose de lire le backlog, d'en créer un ou de connecter GitHub ou Linear (`ConnectSource`). La vue globale agrège les
+  projets qui ont une source et signale les autres.
+- **Chaînes par page :** le français et l'anglais d'une page vivent dans `pages/*/strings.ts` et arrivent avec elle ; le noyau
+  ne garde que la coque et la Vue. Le premier écran ne porte plus le texte des autres pages (JS initial 36,6 Ko).
+- **Disque :** la machine de dev était pleine à 100 % pendant ce lot (des dossiers `/tmp/atd-*` de 2 à 3 Go) : le banc
+  et `cargo` échouent dans ce cas.
 

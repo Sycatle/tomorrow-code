@@ -4,10 +4,12 @@ import { initLocale } from "./i18n";
 import { interceptLinks } from "./router";
 import { Shell } from "./shell/Shell";
 import { applyTheme, theme } from "./theme";
+import { installTips } from "./tip";
 import "./styles.css";
 
 applyTheme(theme());
 interceptLinks();
+installTips();
 watchVisibility();
 
 const root = document.getElementById("app");

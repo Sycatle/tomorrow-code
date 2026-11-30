@@ -811,3 +811,14 @@ CodeMirror et de xterm.js, donc d'un bundler. Le binaire reste unique, le front 
 - File T'attend (même jour) : jamais de page qui s'allonge, « Tout voir » ouvre un cadre de 8 lignes à scroll interne
   virtualisé (plein écran sur téléphone), puces de filtre, clavier `A` et `Maj-X`, pastille « n nouvelles ». Splash
   inline et squelette de chargement. La Vue reprend le CSS et le DOM des maquettes (fidélité exigée).
+
+### Autonomie et sources de tickets (2026-11-30)
+
+- **Deux notions séparées :** « Autonomie » (permissions des sessions, toujours disponible) et « Pilote auto »
+  (enchaîne les tickets, exige une source de tickets et un objectif). Réglages : la section Autonomie est toujours
+  là ; Pilote automatique et enveloppe par objectif n'apparaissent qu'avec une source, sinon une ligne explique et
+  propose « Connecter ».
+- **Projet sans source :** Objectifs et Tickets restent dans le menu avec un état vide (lire `docs/backlog.md`,
+  en créer un, connecter GitHub ou Linear). tmrw ne crée pas de tickets de lui-même.
+- **Vue globale :** agrège les projets qui ont une source et étiquette les autres (« 2 projets sans source de
+  tickets », cliquable). Ces projets gardent Sessions, T'attend et Comptes.

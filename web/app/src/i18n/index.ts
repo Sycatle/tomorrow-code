@@ -1,8 +1,28 @@
 import { createSignal } from "solid-js";
 import { en } from "./en";
-import type { Key } from "./fr";
+import type { CoreKey } from "./fr";
 
 export type Locale = "en" | "fr";
+
+type GoalsKey = keyof typeof import("../pages/objectifs/strings").fr;
+type SessionsKey = keyof typeof import("../pages/sessions/strings").fr;
+type SessionKey = keyof typeof import("../pages/session/strings").fr;
+/** Every key of the interface: the core ones and those of the pages, which load with their page. */
+export type Key = CoreKey | GoalsKey | SessionsKey | SessionKey;
+
+type Dict = Record<string, string>;
+interface Strings {
+  fr: Dict;
+  en: Dict;
+}
+
+/** Page strings, split from the core so the first screen does not carry the other pages' text. */
+const NAMESPACES: Record<string, () => Promise<Strings>> = {
+  goals: () => import("../pages/objectifs/strings"),
+  sessions: () => import("../pages/sessions/strings"),
+  session: () => import("../pages/session/strings"),
+};
+export type Namespace = keyof typeof NAMESPACES;
 
 const STORAGE = "tmrw.locale";
 const initial = (): Locale => {
@@ -12,21 +32,37 @@ const initial = (): Locale => {
 };
 
 const [locale, setLocaleSignal] = createSignal<Locale>("en");
-const [dict, setDict] = createSignal<Record<Key, string>>(en);
+const [dict, setDict] = createSignal<Dict>(en);
+const loaded = new Map<string, Strings>();
+let core: Dict = en;
+
+const merge = (lang: Locale): Dict => {
+  const out: Dict = { ...core };
+  for (const s of loaded.values()) Object.assign(out, s[lang]);
+  return out;
+};
 
 /** English is bundled; French is a separate chunk, loaded only for French users. */
 export async function setLocale(next: Locale): Promise<void> {
-  if (next === "fr") setDict((await import("./fr")).fr);
-  else setDict(en);
+  core = next === "fr" ? (await import("./fr")).fr : en;
   setLocaleSignal(next);
+  setDict(merge(next));
   document.documentElement.lang = next;
   localStorage.setItem(STORAGE, next);
+}
+
+/** Loads the strings of a page; the page renders only once they are there. */
+export async function loadStrings(ns: Namespace): Promise<void> {
+  const load = NAMESPACES[ns];
+  if (!load || loaded.has(ns)) return;
+  loaded.set(ns, await load());
+  setDict(merge(locale()));
 }
 
 export const initLocale = (): Promise<void> => setLocale(initial());
 export { locale };
 
 export function t(key: Key, vars?: Record<string, string | number>): string {
-  const text = dict()[key];
+  const text = dict()[key] ?? key;
   return vars ? text.replace(/\{(\w+)\}/g, (_, name: string) => String(vars[name] ?? "")) : text;
 }

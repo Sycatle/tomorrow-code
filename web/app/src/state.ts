@@ -44,6 +44,9 @@ export function applyChange(state: Snapshot, change: Change): void {
     case "delivered_add":
       state.delivered.unshift(change.value);
       break;
+    case "project_upsert":
+      upsert(state.projects, change.value);
+      break;
     case "settings_set":
       state.settings = change.value;
       break;

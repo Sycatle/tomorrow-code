@@ -11,7 +11,7 @@ import { Mark } from "./Mark";
 import { currentProject, inScopeCounts } from "./scope";
 
 /** Detail pages light up the entry of their parent (spec 4.2). */
-const PARENT: Record<string, string> = { "/session": "/sessions" };
+const PARENT: Record<string, string> = { "/session": "/sessions", "/objectif": "/objectifs" };
 const current = (page: Page) => ((PARENT[path()] ?? path()) === page.path ? "page" : undefined);
 
 function Link(props: { page: Page; label?: string; to?: string; right?: JSX.Element }) {

@@ -1,6 +1,6 @@
-import { createEffect, lazy, Match, onCleanup, onMount, Suspense, Switch } from "solid-js";
+import { type Component, createEffect, lazy, Match, onCleanup, onMount, Suspense, Switch } from "solid-js";
 import { loadState, online, waiting, working } from "../data";
-import { t } from "../i18n";
+import { loadStrings, type Namespace, t } from "../i18n";
 import { ALL_PAGES } from "../nav";
 import View from "../pages/view/View";
 import { navigate, path } from "../router";
@@ -15,8 +15,13 @@ import { TabBar } from "./TabBar";
 import { Toasts } from "./Toasts";
 
 const Stub = lazy(() => import("../pages/Stub"));
-const Sessions = lazy(() => import("../pages/sessions/Sessions"));
-const SessionPage = lazy(() => import("../pages/session/SessionPage"));
+/** A lazy page: its code and its strings arrive together. */
+const page = (ns: Namespace, load: () => Promise<{ default: Component }>) =>
+  lazy(() => Promise.all([loadStrings(ns), load()]).then(([, m]) => m));
+const Sessions = page("sessions", () => import("../pages/sessions/Sessions"));
+const SessionPage = page("session", () => import("../pages/session/SessionPage"));
+const Objectifs = page("goals", () => import("../pages/objectifs/Objectifs"));
+const Objectif = page("goals", () => import("../pages/objectif/Objectif"));
 
 const typing = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
@@ -93,6 +98,12 @@ export function Shell() {
             </Match>
             <Match when={path() === "/session"}>
               <SessionPage />
+            </Match>
+            <Match when={path() === "/objectifs"}>
+              <Objectifs />
+            </Match>
+            <Match when={path() === "/objectif"}>
+              <Objectif />
             </Match>
           </Switch>
         </Suspense>

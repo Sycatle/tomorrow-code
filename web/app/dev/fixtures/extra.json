@@ -1,0 +1,143 @@
+{
+  "tickets": [
+    {
+      "id": "#55",
+      "title": "Isolation des sessions",
+      "objective": "perf",
+      "project": "tomorrow-code",
+      "state": "waiting",
+      "session": "isolation",
+      "source": "PR #93",
+      "assignee": "perso"
+    },
+    {
+      "id": "#59",
+      "title": "Borne du contexte par session",
+      "objective": "t2",
+      "project": "tomorrow-code",
+      "state": "working",
+      "session": "ctx",
+      "source": "issue #59",
+      "assignee": "pro"
+    },
+    {
+      "id": "#62",
+      "title": "Banc de charge 50 sessions",
+      "objective": "perf",
+      "project": "tomorrow-code",
+      "state": "waiting",
+      "session": "bench",
+      "source": "issue #62",
+      "assignee": "perso"
+    },
+    {
+      "id": "#71",
+      "title": "Router natif",
+      "objective": "t4",
+      "project": "tomorrow-code",
+      "state": "waiting",
+      "session": "router",
+      "source": "issue #71",
+      "assignee": "pro"
+    },
+    {
+      "id": "#79",
+      "title": "CLAUDE.md dans le préfixe",
+      "objective": "t2",
+      "project": "tomorrow-code",
+      "state": "working",
+      "session": "claudemd",
+      "source": "issue #79",
+      "assignee": "openai"
+    },
+    {
+      "id": "#84",
+      "title": "Hooks PreToolUse",
+      "objective": "t6",
+      "project": "tomorrow-code",
+      "state": "working",
+      "session": "hooks",
+      "source": "issue #84",
+      "assignee": "openai"
+    },
+    {
+      "id": "#86",
+      "title": "Limite de taille WebFetch",
+      "objective": "t2",
+      "project": "tomorrow-code",
+      "state": "paused",
+      "session": "webfetch",
+      "source": "issue #86",
+      "assignee": "perso"
+    },
+    {
+      "id": "#87",
+      "title": "Banc comparatif contre Claude Code",
+      "objective": "t2",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #87",
+      "assignee": null
+    },
+    {
+      "id": "#88",
+      "title": "Parseur SSE Gemini : blocs thought coupés",
+      "objective": "t2",
+      "project": "tomorrow-code",
+      "state": "working",
+      "session": "sse",
+      "source": "issue #88",
+      "assignee": "perso"
+    },
+    {
+      "id": "#91",
+      "title": "Journal SQLite en service",
+      "objective": "perf",
+      "project": "tomorrow-code",
+      "state": "done",
+      "session": "journal",
+      "source": "PR #91",
+      "assignee": null
+    },
+    {
+      "id": "#80",
+      "title": "Règles .claude/rules dans le préfixe",
+      "objective": "t2",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #80",
+      "assignee": null
+    },
+    {
+      "id": "#90",
+      "title": "Compaction pilotée par le cache",
+      "objective": "t2",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #90",
+      "assignee": null
+    }
+  ],
+  "levers": {
+    "t2": [
+      {
+        "label": "Mettre gemini sur les tests",
+        "note": "libère pro pour le code · quota gemini à 31 %",
+        "result": "fin 11 déc"
+      },
+      {
+        "label": "4 sessions en parallèle au lieu de 3",
+        "note": "+8 % de la semaine de pro",
+        "result": "fin 12 déc"
+      },
+      {
+        "label": "Repousser la cible",
+        "note": "aucun coût",
+        "result": "fin 14 déc"
+      }
+    ]
+  }
+}

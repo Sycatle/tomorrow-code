@@ -6,8 +6,8 @@ import type { Health } from "../../gen/Health";
 import type { Objective } from "../../gen/Objective";
 import type { SegmentKind } from "../../gen/SegmentKind";
 import type { SessionState } from "../../gen/SessionState";
+import type { Key } from "../../i18n";
 import { t } from "../../i18n";
-import type { Key } from "../../i18n/fr";
 import { href } from "../../router";
 import { Icon, Logo } from "../../shell/Icon";
 import { inScope } from "../../shell/scope";
@@ -57,7 +57,7 @@ function Goal(props: { o: Objective }) {
   const x = (ts: number) => Math.max(0, ((ts - (nowSecs() - LANE)) / LANE) * 100);
   return (
     <div class={`ob ${HEALTH_CLASS[o().health]}`}>
-      <a class="ob-h" href={href(`/objectifs?o=${o().id}`)}>
+      <a class="ob-h" href={href(`/objectif?o=${o().id}`)}>
         <span class="nm">
           <b>{o().name}</b>
           <small>

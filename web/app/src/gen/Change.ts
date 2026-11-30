@@ -4,7 +4,8 @@ import type { Decision } from "./Decision";
 import type { Delivered } from "./Delivered";
 import type { FeedItem } from "./FeedItem";
 import type { Objective } from "./Objective";
+import type { Project } from "./Project";
 import type { Session } from "./Session";
 import type { Settings } from "./Settings";
 
-export type Change = { "op": "decision_upsert", value: Decision, } | { "op": "decision_remove", id: string, } | { "op": "session_upsert", value: Session, } | { "op": "session_remove", id: string, } | { "op": "objective_upsert", value: Objective, } | { "op": "account_upsert", value: Account, } | { "op": "feed_add", value: FeedItem, } | { "op": "delivered_add", value: Delivered, } | { "op": "settings_set", value: Settings, };
+export type Change = { "op": "decision_upsert", value: Decision, } | { "op": "decision_remove", id: string, } | { "op": "session_upsert", value: Session, } | { "op": "session_remove", id: string, } | { "op": "objective_upsert", value: Objective, } | { "op": "account_upsert", value: Account, } | { "op": "feed_add", value: FeedItem, } | { "op": "delivered_add", value: Delivered, } | { "op": "settings_set", value: Settings, } | { "op": "project_upsert", value: Project, };

@@ -96,6 +96,14 @@ try {
   await sleep(1500);
   if (Number(await evaluate("document.querySelectorAll('.ses').length")) < 5)
     throw new Error("la liste des sessions est vide");
+  await send("Page.navigate", { url: "http://127.0.0.1:5199/objectifs" }, sid);
+  await sleep(1500);
+  if (Number(await evaluate("document.querySelectorAll('.oc').length")) < 3)
+    throw new Error("la liste des objectifs est vide");
+  await send("Page.navigate", { url: "http://127.0.0.1:5199/objectif?o=t2" }, sid);
+  await sleep(1500);
+  if (Number(await evaluate("document.querySelectorAll('.tk').length")) < 3)
+    throw new Error("l'objectif n'affiche pas ses tickets");
   await send("Page.navigate", { url: "http://127.0.0.1:5199/session?s=sse" }, sid);
   await sleep(2500);
   if (Number(await evaluate("document.querySelectorAll('.turn').length")) < 2)

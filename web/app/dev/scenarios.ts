@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import type { Decision } from "../src/gen/Decision.ts";
+import type { Lever } from "../src/gen/Lever.ts";
 import type { Session } from "../src/gen/Session.ts";
 import type { Snapshot } from "../src/gen/Snapshot.ts";
+import type { Ticket } from "../src/gen/Ticket.ts";
 
 export type Scenario = "default" | "load" | "empty";
 
@@ -24,6 +26,7 @@ function rebase(s: Snapshot, now: number): Snapshot {
     }
   }
   for (const o of out.objectives) {
+    o.started_at += now;
     o.due += now;
     o.forecast = add(now, o.forecast);
   }
@@ -33,6 +36,7 @@ function rebase(s: Snapshot, now: number): Snapshot {
       a.usage.window_7d_resets_at += now;
     }
   }
+  for (const c of out.capacity) c.day += now;
   for (const f of out.feed) f.at += now;
   for (const d of out.delivered) d.at += now;
   for (const p of out.periods) {
@@ -43,6 +47,12 @@ function rebase(s: Snapshot, now: number): Snapshot {
 }
 
 const now = () => Math.floor(Date.now() / 1000);
+
+/** Tickets and levers of the objective pages (fixture, not part of the snapshot). */
+export const extra = JSON.parse(readFileSync(new URL("./fixtures/extra.json", import.meta.url), "utf8")) as {
+  tickets: Ticket[];
+  levers: Record<string, Lever[]>;
+};
 
 /** A decision or session of the stream, derived from the fixture ones. */
 export function makeDecision(i: number): Decision {
