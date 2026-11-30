@@ -1,0 +1,337 @@
+{
+  "number": 93,
+  "title": "Isolation des sessions et journal en service",
+  "project": "tomorrow-code",
+  "branch": "shared-history",
+  "ticket": "#55",
+  "objective": "perf",
+  "autonomy": "autonomous",
+  "secs": 8040,
+  "waiting_since": -840,
+  "merged": false,
+  "changes": [
+    "Chaque session tourne dans sa propre tâche avec son état ; plus aucun verrou global sur l'agent.",
+    "Le journal SQLite est servi par un acteur unique : écritures groupées, lectures concurrentes.",
+    "Le runtime passe en multi-thread ; les tests qui supposaient l'ordre d'exécution sont réécrits."
+  ],
+  "proofs": [
+    {
+      "label": "412 tests verts sur le workspace",
+      "summary": "2 min 41",
+      "open": false,
+      "body": [
+        {
+          "part": "text",
+          "text": "Dont 17 nouveaux : isolation entre sessions, reprise après crash du writer, 50 sessions concurrentes."
+        },
+        {
+          "part": "raw",
+          "text": "cargo test --workspace --no-fail-fast -- --test-threads=4\ntest result: ok. 412 passed; 0 failed; 3 ignored"
+        }
+      ]
+    },
+    {
+      "label": "clippy et fmt sans avertissement",
+      "summary": "38 s",
+      "open": false,
+      "body": [
+        {
+          "part": "text",
+          "text": "`cargo clippy --workspace --all-targets -- -D warnings`"
+        }
+      ]
+    },
+    {
+      "label": "Garde de performance `bench/perf.sh`",
+      "summary": "7 min",
+      "open": true,
+      "body": [
+        {
+          "part": "perf",
+          "rows": [
+            {
+              "label": "Première saisie",
+              "base": "38 ms",
+              "now": "31 ms",
+              "delta": "−18 %",
+              "target": "≤ 50 ms",
+              "good": true
+            },
+            {
+              "label": "Mémoire au repos",
+              "base": "7,9 Mo",
+              "now": "7,8 Mo",
+              "delta": "−1,2 %",
+              "target": "≤ 10 Mo",
+              "good": true
+            },
+            {
+              "label": "Mémoire à 10 000 tours",
+              "base": "21,3 Mo",
+              "now": "20,1 Mo",
+              "delta": "−5,6 %",
+              "target": "≤ 25 Mo",
+              "good": true
+            },
+            {
+              "label": "Instructions retirées",
+              "base": "1,84 G",
+              "now": "1,75 G",
+              "delta": "−4,8 %",
+              "target": "+5 % max",
+              "good": true
+            },
+            {
+              "label": "Allocations",
+              "base": "412 k",
+              "now": "414 k",
+              "delta": "+0,5 %",
+              "target": "+5 % max",
+              "good": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "Revue ADR 0017 par l'agent de revue",
+      "summary": "aucun écart",
+      "open": false,
+      "body": [
+        {
+          "part": "text",
+          "text": "Encapsulation respectée : le journal n'expose plus que `JournalHandle`. Une remarque mineure acceptée (nom de méthode)."
+        }
+      ]
+    }
+  ],
+  "files": [
+    {
+      "path": "crates/tmrw-core/src/agent.rs",
+      "added": 212,
+      "removed": 148,
+      "hunk": "@@ -40,7 +40,9 @@",
+      "lines": [
+        {
+          "kind": "removed",
+          "text": "-    let journal = Arc::new(Mutex::new(Journal::open(path)?));"
+        },
+        {
+          "kind": "added",
+          "text": "+    let journal = JournalService::spawn(path)?;"
+        },
+        {
+          "kind": "added",
+          "text": "+    let handle = journal.handle();"
+        },
+        {
+          "kind": "context",
+          "text": "     for session in sessions {"
+        }
+      ]
+    },
+    {
+      "path": "crates/tmrw-core/src/history.rs",
+      "added": 186,
+      "removed": 0,
+      "hunk": "@@ -40,7 +40,9 @@",
+      "lines": [
+        {
+          "kind": "removed",
+          "text": "-    let journal = Arc::new(Mutex::new(Journal::open(path)?));"
+        },
+        {
+          "kind": "added",
+          "text": "+    let journal = JournalService::spawn(path)?;"
+        },
+        {
+          "kind": "added",
+          "text": "+    let handle = journal.handle();"
+        },
+        {
+          "kind": "context",
+          "text": "     for session in sessions {"
+        }
+      ]
+    },
+    {
+      "path": "crates/tmrw-core/src/subagent.rs",
+      "added": 64,
+      "removed": 41,
+      "hunk": "@@ -40,7 +40,9 @@",
+      "lines": [
+        {
+          "kind": "removed",
+          "text": "-    let journal = Arc::new(Mutex::new(Journal::open(path)?));"
+        },
+        {
+          "kind": "added",
+          "text": "+    let journal = JournalService::spawn(path)?;"
+        },
+        {
+          "kind": "added",
+          "text": "+    let handle = journal.handle();"
+        },
+        {
+          "kind": "context",
+          "text": "     for session in sessions {"
+        }
+      ]
+    },
+    {
+      "path": "crates/tmrw-store/src/writer.rs",
+      "added": 233,
+      "removed": 97,
+      "hunk": "@@ -40,7 +40,9 @@",
+      "lines": [
+        {
+          "kind": "removed",
+          "text": "-    let journal = Arc::new(Mutex::new(Journal::open(path)?));"
+        },
+        {
+          "kind": "added",
+          "text": "+    let journal = JournalService::spawn(path)?;"
+        },
+        {
+          "kind": "added",
+          "text": "+    let handle = journal.handle();"
+        },
+        {
+          "kind": "context",
+          "text": "     for session in sessions {"
+        }
+      ]
+    },
+    {
+      "path": "crates/tmrw-store/src/lib.rs",
+      "added": 58,
+      "removed": 30,
+      "hunk": "@@ -40,7 +40,9 @@",
+      "lines": [
+        {
+          "kind": "removed",
+          "text": "-    let journal = Arc::new(Mutex::new(Journal::open(path)?));"
+        },
+        {
+          "kind": "added",
+          "text": "+    let journal = JournalService::spawn(path)?;"
+        },
+        {
+          "kind": "added",
+          "text": "+    let handle = journal.handle();"
+        },
+        {
+          "kind": "context",
+          "text": "     for session in sessions {"
+        }
+      ]
+    },
+    {
+      "path": "crates/tmrw/src/headless/mod.rs",
+      "added": 41,
+      "removed": 22,
+      "hunk": "@@ -40,7 +40,9 @@",
+      "lines": [
+        {
+          "kind": "removed",
+          "text": "-    let journal = Arc::new(Mutex::new(Journal::open(path)?));"
+        },
+        {
+          "kind": "added",
+          "text": "+    let journal = JournalService::spawn(path)?;"
+        },
+        {
+          "kind": "added",
+          "text": "+    let handle = journal.handle();"
+        },
+        {
+          "kind": "context",
+          "text": "     for session in sessions {"
+        }
+      ]
+    },
+    {
+      "path": "crates/tmrw-core/tests/agent_loop.rs",
+      "added": 120,
+      "removed": 64,
+      "hunk": "@@ -40,7 +40,9 @@",
+      "lines": [
+        {
+          "kind": "removed",
+          "text": "-    let journal = Arc::new(Mutex::new(Journal::open(path)?));"
+        },
+        {
+          "kind": "added",
+          "text": "+    let journal = JournalService::spawn(path)?;"
+        },
+        {
+          "kind": "added",
+          "text": "+    let handle = journal.handle();"
+        },
+        {
+          "kind": "context",
+          "text": "     for session in sessions {"
+        }
+      ]
+    }
+  ],
+  "files_total": 31,
+  "added": 1284,
+  "removed": 611,
+  "account": "perso",
+  "quota": "11 % de 5 h",
+  "equiv_cents": 690,
+  "cache_pct": 93,
+  "subagents": 4,
+  "retries": 1,
+  "timeline": [
+    {
+      "at": -8880,
+      "text": "Intention reçue",
+      "key": true,
+      "bad": false
+    },
+    {
+      "at": -8760,
+      "text": "4 questions tranchées",
+      "key": false,
+      "bad": false
+    },
+    {
+      "at": -7260,
+      "text": "Isolation des sessions",
+      "key": false,
+      "bad": false
+    },
+    {
+      "at": -4800,
+      "text": "Journal en acteur",
+      "key": false,
+      "bad": false
+    },
+    {
+      "at": -3120,
+      "text": "Tests instables · relance",
+      "key": false,
+      "bad": true
+    },
+    {
+      "at": -2040,
+      "text": "Runtime multi-thread",
+      "key": false,
+      "bad": false
+    },
+    {
+      "at": -1260,
+      "text": "Preuves réunies",
+      "key": false,
+      "bad": false
+    },
+    {
+      "at": -840,
+      "text": "Livraison soumise",
+      "key": true,
+      "bad": false
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+.pg-extensions .sugg {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 14px;
+  margin-bottom: 18px;
+  border-radius: 10px;
+  background: var(--run-bg);
+  font-size: var(--fs-sm);
+}
+.pg-extensions .sugg .i {
+  color: var(--run);
+}
+.pg-extensions .sugg small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.pg-extensions .sec + .sec {
+  margin-top: 24px;
+}
+.pg-extensions .sec-h {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 2px 8px;
+}
+.pg-extensions .sec-h b {
+  color: var(--strong);
+  font-weight: 600;
+}
+.pg-extensions .sec-h small {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.pg-extensions .xr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 170px 90px 44px;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 14px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.pg-extensions .xr:first-child {
+  border-top: 0;
+}
+.pg-extensions .xr.off {
+  opacity: 0.55;
+}
+.pg-extensions .xr .nm {
+  min-width: 0;
+}
+.pg-extensions .xr .nm b {
+  font: 500 var(--fs-sm) var(--mono);
+  color: var(--strong);
+}
+.pg-extensions .xr .nm small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pg-extensions .xr .src {
+  font: var(--fs-xs) var(--mono);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pg-extensions .xr .src a {
+  color: inherit;
+}
+.pg-extensions .xr .use {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+}
+.pg-extensions .xr .use b {
+  color: var(--text);
+  font-weight: 500;
+}
+.pg-extensions .xr .tg {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 10.5px;
+  color: var(--faint);
+  font-family: var(--sans);
+}
+.pg-extensions .xr .tg.repo {
+  color: var(--run);
+  border-color: color-mix(in srgb, var(--run) 40%, var(--border));
+}
+.pg-extensions .sw-btn {
+  justify-self: end;
+}
+@media (max-width: 760px) {
+  .pg-extensions .xr {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  .pg-extensions .xr .src,
+  .pg-extensions .xr .use {
+    display: none;
+  }
+}

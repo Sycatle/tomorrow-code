@@ -1,0 +1,143 @@
+.pg-prs .auto {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 18px;
+  border-radius: 10px;
+  background: var(--ok-bg);
+  font-size: var(--fs-sm);
+}
+.pg-prs .auto .i {
+  color: var(--ok);
+}
+.pg-prs .auto span {
+  flex: 1;
+}
+.pg-prs .grp-h {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 22px 2px 8px;
+}
+.pg-prs .grp-h b {
+  color: var(--strong);
+  font-weight: 600;
+}
+.pg-prs .grp-h small {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.pg-prs .grp-h:first-of-type {
+  margin-top: 0;
+}
+.pg-prs .pr {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+}
+.pg-prs .pr:first-child {
+  border-top: 0;
+}
+.pg-prs .pr > .i {
+  margin-top: 2px;
+  color: var(--ok);
+}
+.pg-prs .pr.draft > .i {
+  color: var(--muted);
+}
+.pg-prs .pr.red > .i {
+  color: var(--bad);
+}
+.pg-prs .pr .tx b {
+  color: var(--strong);
+  font-weight: 500;
+}
+.pg-prs .pr .tx b a {
+  color: inherit;
+  text-decoration: none;
+}
+.pg-prs .pr .tx b a:hover {
+  text-decoration: underline;
+}
+.pg-prs .pr .tx small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  margin-top: 3px;
+}
+.pg-prs .pr .tx small .pdot {
+  display: inline-block;
+  margin-right: 4px;
+  vertical-align: 1px;
+}
+.pg-prs .checks {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pg-prs .ck {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.pg-prs .ck::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.pg-prs .ck.ok::before {
+  background: var(--ok);
+}
+.pg-prs .ck.bad {
+  border-color: color-mix(in srgb, var(--bad) 40%, var(--border));
+}
+.pg-prs .ck.bad::before {
+  background: var(--bad);
+}
+.pg-prs .ck.run::before {
+  background: var(--run);
+  animation: beat 2s infinite;
+}
+.pg-prs .pr .acts {
+  grid-row: 1 / 3;
+  grid-column: 3;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.pg-prs .pr .diff {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: var(--fs-xs) var(--mono);
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .pg-prs .pr {
+    grid-template-columns: 18px minmax(0, 1fr);
+  }
+  .pg-prs .pr .acts {
+    grid-row: auto;
+    grid-column: 2;
+  }
+}
+.pg-prs .pr .diff > span {
+  display: inline;
+  padding: 0;
+  white-space: nowrap;
+}

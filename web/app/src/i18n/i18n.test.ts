@@ -1,17 +1,26 @@
 import { describe, expect, it } from "vitest";
 import * as capacity from "../pages/capacite/strings";
+import * as extensions from "../pages/extensions/strings";
 import * as journal from "../pages/journal/strings";
 import * as goals from "../pages/objectifs/strings";
+import * as prs from "../pages/prs/strings";
 import * as session from "../pages/session/strings";
 import * as sessions from "../pages/sessions/strings";
 import * as tickets from "../pages/tickets/strings";
 import { en } from "./en";
 import { fr } from "./fr";
 
-const catalogs = { core: { fr, en }, goals, sessions, session, tickets, capacity, journal } as Record<
-  string,
-  { fr: Record<string, string>; en: Record<string, string> }
->;
+const catalogs = {
+  core: { fr, en },
+  goals,
+  sessions,
+  session,
+  tickets,
+  capacity,
+  journal,
+  prs,
+  extensions,
+} as Record<string, { fr: Record<string, string>; en: Record<string, string> }>;
 
 describe.each(Object.entries(catalogs))("catalogue %s", (_, c) => {
   it("English and French define the same keys", () => {
@@ -28,7 +37,7 @@ describe.each(Object.entries(catalogs))("catalogue %s", (_, c) => {
 describe("namespaces", () => {
   it("never share a key with the core", () => {
     const core = new Set(Object.keys(fr));
-    for (const ns of [goals, sessions, session, tickets, capacity, journal])
+    for (const ns of [goals, sessions, session, tickets, capacity, journal, prs, extensions])
       for (const k of Object.keys(ns.fr)) expect(core.has(k), k).toBe(false);
   });
 });

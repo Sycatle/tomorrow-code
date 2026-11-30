@@ -492,6 +492,18 @@ pub enum Command {
     SyncTickets {
         project: Option<String>,
     },
+    MergePr {
+        number: u32,
+    },
+    /// Sends the failure diagnosis back to the agent of a blocked pull request.
+    RetryPr {
+        number: u32,
+    },
+    SetExtension {
+        name: String,
+        project: Option<String>,
+        enabled: bool,
+    },
     /// Hands a ticket to an agent: it is queued and starts when a slot frees up.
     GiveToAgent {
         ticket: String,
@@ -1062,6 +1074,167 @@ pub struct JournalHit {
 pub struct History {
     pub days: Vec<HistoryDay>,
     pub hits: Vec<JournalHit>,
+}
+
+// ---------------------------------------------------------------------------
+// Pull requests, delivery and extensions.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PrState {
+    /// All green: merging is up to the human.
+    Ready,
+    /// Waits for the human's review (cautious projects).
+    Review,
+    Blocked,
+    Draft,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum CheckState {
+    Ok,
+    Bad,
+    Running,
+    Todo,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Check {
+    pub state: CheckState,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PullRequest {
+    pub number: u32,
+    pub title: String,
+    pub project: String,
+    pub branch: String,
+    pub author: String,
+    pub ticket: Option<String>,
+    pub added: u32,
+    pub removed: u32,
+    pub created_at: Timestamp,
+    pub state: PrState,
+    pub checks: Vec<Check>,
+    pub session: Option<String>,
+}
+
+/// A project where green pull requests merge on their own, since `since`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AutoMerge {
+    pub project: String,
+    pub since: Timestamp,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PullRequests {
+    pub items: Vec<PullRequest>,
+    pub auto_merge: Vec<AutoMerge>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DeliveryProof {
+    pub label: Rich,
+    /// Short result on the right ("2 min 41", "aucun écart").
+    pub summary: String,
+    pub open: bool,
+    pub body: Vec<BodyPart>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FileChange {
+    pub path: String,
+    pub added: u32,
+    pub removed: u32,
+    pub hunk: String,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TimelineEvent {
+    pub at: Timestamp,
+    pub text: String,
+    pub key: bool,
+    pub bad: bool,
+}
+
+/// The page of a delivery: can I merge without reading line by line?
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Delivery {
+    pub number: u32,
+    pub title: String,
+    pub project: String,
+    pub branch: String,
+    pub ticket: Option<String>,
+    pub objective: Option<String>,
+    pub autonomy: Autonomy,
+    pub secs: u32,
+    pub waiting_since: Option<Timestamp>,
+    pub merged: bool,
+    pub changes: Vec<String>,
+    pub proofs: Vec<DeliveryProof>,
+    pub files: Vec<FileChange>,
+    pub files_total: u32,
+    pub added: u32,
+    pub removed: u32,
+    pub account: String,
+    pub quota: String,
+    pub equiv_cents: u64,
+    pub cache_pct: u32,
+    pub subagents: u32,
+    pub retries: u32,
+    pub timeline: Vec<TimelineEvent>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ExtensionKind {
+    Skill,
+    Agent,
+    Mcp,
+    Hook,
+    Instruction,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Extension {
+    pub kind: ExtensionKind,
+    pub name: String,
+    /// `user`, `plugin:<name>` or a project id.
+    pub scope: String,
+    pub model: Option<String>,
+    pub description: String,
+    pub uses_7d: Option<u32>,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExtensionSuggestion {
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Extensions {
+    pub items: Vec<Extension>,
+    pub suggestion: Option<ExtensionSuggestion>,
 }
 
 /// Answer of the daemon to an `Intent`.

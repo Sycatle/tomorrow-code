@@ -6,10 +6,13 @@ import { parseArgs } from "node:util";
 import type { CapacityReport } from "../src/gen/CapacityReport.ts";
 import type { Change } from "../src/gen/Change.ts";
 import type { Command } from "../src/gen/Command.ts";
+import type { Delivery } from "../src/gen/Delivery.ts";
 import type { Delta } from "../src/gen/Delta.ts";
 import type { DetailChange } from "../src/gen/DetailChange.ts";
 import type { DetailDelta } from "../src/gen/DetailDelta.ts";
+import type { Extensions } from "../src/gen/Extensions.ts";
 import type { ObjectiveDetail } from "../src/gen/ObjectiveDetail.ts";
+import type { PullRequests } from "../src/gen/PullRequests.ts";
 import type { Reply } from "../src/gen/Reply.ts";
 import type { SessionDetail } from "../src/gen/SessionDetail.ts";
 import type { Snapshot } from "../src/gen/Snapshot.ts";
@@ -205,6 +208,35 @@ createServer(async (req, res) => {
         : [];
       res.end(JSON.stringify({ days, hits }));
     }
+  } else if (url.pathname === "/api/prs") {
+    const prs = JSON.parse(
+      readFileSync(new URL("./fixtures/prs.json", import.meta.url), "utf8"),
+    ) as PullRequests;
+    const t = Math.floor(Date.now() / 1000);
+    prs.items = prs.items.map((p) => ({ ...p, created_at: t + p.created_at }));
+    prs.auto_merge = prs.auto_merge.map((a) => ({ ...a, since: t + a.since }));
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(prs));
+  } else if (url.pathname === "/api/delivery") {
+    const del = JSON.parse(
+      readFileSync(new URL("./fixtures/delivery.json", import.meta.url), "utf8"),
+    ) as Delivery;
+    const t = Math.floor(Date.now() / 1000);
+    del.waiting_since = del.waiting_since === null ? null : t + del.waiting_since;
+    del.timeline = del.timeline.map((e) => ({ ...e, at: t + e.at }));
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(del));
+  } else if (url.pathname === "/api/extensions") {
+    const raw = JSON.parse(
+      readFileSync(new URL("./fixtures/extensions.json", import.meta.url), "utf8"),
+    ) as Extensions & { off: Record<string, string[]> };
+    const p = url.searchParams.get("p") ?? "";
+    const mine = (x: { scope: string }) =>
+      x.scope === "user" || x.scope.startsWith("plugin:") || (p !== "" && x.scope === p);
+    const off = new Set(raw.off[p] ?? []);
+    const items = raw.items.filter(mine).map((x) => ({ ...x, enabled: !off.has(x.name) }));
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ items, suggestion: p === "tomorrow-code" ? raw.suggestion : null }));
   } else if (url.pathname === "/api/capacity") {
     const report = JSON.parse(
       readFileSync(new URL("./fixtures/capacity.json", import.meta.url), "utf8"),

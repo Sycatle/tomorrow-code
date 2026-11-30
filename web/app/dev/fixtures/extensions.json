@@ -1,0 +1,264 @@
+{
+  "items": [
+    {
+      "kind": "skill",
+      "name": "ship",
+      "scope": "user",
+      "model": null,
+      "description": "Commits atomiques, push, PR vers dev",
+      "uses_7d": 9,
+      "enabled": true
+    },
+    {
+      "kind": "skill",
+      "name": "pr",
+      "scope": "user",
+      "model": null,
+      "description": "Push la branche et ouvre la PR",
+      "uses_7d": 14,
+      "enabled": true
+    },
+    {
+      "kind": "skill",
+      "name": "land",
+      "scope": "user",
+      "model": null,
+      "description": "Attend la CI et fusionne si verte",
+      "uses_7d": 6,
+      "enabled": true
+    },
+    {
+      "kind": "skill",
+      "name": "commit",
+      "scope": "plugin:commit",
+      "model": null,
+      "description": "Commit atomique, message conventionnel",
+      "uses_7d": 31,
+      "enabled": true
+    },
+    {
+      "kind": "skill",
+      "name": "perf-guard",
+      "scope": "tomorrow-code",
+      "model": null,
+      "description": "Lance bench/perf.sh et compare à la base",
+      "uses_7d": 12,
+      "enabled": true
+    },
+    {
+      "kind": "skill",
+      "name": "adr-review",
+      "scope": "tomorrow-code",
+      "model": null,
+      "description": "Confronte le diff à l'ADR 0017",
+      "uses_7d": 8,
+      "enabled": true
+    },
+    {
+      "kind": "skill",
+      "name": "cerveau",
+      "scope": "sycode-v1",
+      "model": null,
+      "description": "Seconde mémoire : stratégie, décisions, résultats",
+      "uses_7d": 4,
+      "enabled": true
+    },
+    {
+      "kind": "skill",
+      "name": "studio-workflow",
+      "scope": "lowpoly-engine",
+      "model": null,
+      "description": "Kanban, issue avant travail, PR liées",
+      "uses_7d": 7,
+      "enabled": true
+    },
+    {
+      "kind": "agent",
+      "name": "haiku-exec",
+      "scope": "user",
+      "model": "haiku",
+      "description": "Exécution répétitive : nettoyage git, vérifs",
+      "uses_7d": 22,
+      "enabled": true
+    },
+    {
+      "kind": "agent",
+      "name": "sonnet-impl",
+      "scope": "user",
+      "model": "sonnet",
+      "description": "Conflits de merge, implémentation avec jugement",
+      "uses_7d": 5,
+      "enabled": true
+    },
+    {
+      "kind": "agent",
+      "name": "browser",
+      "scope": "user",
+      "model": "sonnet",
+      "description": "Pilote Chrome au-delà de 3 appels",
+      "uses_7d": 3,
+      "enabled": true
+    },
+    {
+      "kind": "agent",
+      "name": "adr-reviewer",
+      "scope": "tomorrow-code",
+      "model": "opus",
+      "description": "Revue de conception avant PR",
+      "uses_7d": 8,
+      "enabled": true
+    },
+    {
+      "kind": "agent",
+      "name": "rust-perf",
+      "scope": "tomorrow-code",
+      "model": "opus",
+      "description": "Profilage et allocations",
+      "uses_7d": 2,
+      "enabled": true
+    },
+    {
+      "kind": "agent",
+      "name": "stripe-check",
+      "scope": "sycode-v1",
+      "model": "sonnet",
+      "description": "Vérifie montants en centimes et webhooks",
+      "uses_7d": 4,
+      "enabled": true
+    },
+    {
+      "kind": "mcp",
+      "name": "github",
+      "scope": "user",
+      "model": null,
+      "description": "38 outils",
+      "uses_7d": 58,
+      "enabled": true
+    },
+    {
+      "kind": "mcp",
+      "name": "chrome-devtools",
+      "scope": "user",
+      "model": null,
+      "description": "26 outils",
+      "uses_7d": 6,
+      "enabled": true
+    },
+    {
+      "kind": "mcp",
+      "name": "supabase",
+      "scope": "sycode-v1",
+      "model": null,
+      "description": "21 outils",
+      "uses_7d": 11,
+      "enabled": true
+    },
+    {
+      "kind": "mcp",
+      "name": "stripe",
+      "scope": "sycode-v1",
+      "model": null,
+      "description": "17 outils",
+      "uses_7d": 9,
+      "enabled": true
+    },
+    {
+      "kind": "hook",
+      "name": "PostToolUse · cargo fmt",
+      "scope": "tomorrow-code",
+      "model": null,
+      "description": "Formate après chaque Edit sur un .rs",
+      "uses_7d": null,
+      "enabled": true
+    },
+    {
+      "kind": "hook",
+      "name": "Stop · bench/perf.sh",
+      "scope": "tomorrow-code",
+      "model": null,
+      "description": "Garde de perf avant de rendre la main (désactivée la nuit)",
+      "uses_7d": null,
+      "enabled": true
+    },
+    {
+      "kind": "hook",
+      "name": "PreToolUse · secrets",
+      "scope": "sycode-v1",
+      "model": null,
+      "description": "Refuse d'écrire une clé Stripe en clair",
+      "uses_7d": null,
+      "enabled": true
+    },
+    {
+      "kind": "instruction",
+      "name": "~/.claude/CLAUDE.md",
+      "scope": "user",
+      "model": null,
+      "description": "Préférences globales · 72 lignes",
+      "uses_7d": null,
+      "enabled": true
+    },
+    {
+      "kind": "instruction",
+      "name": "rules/nextjs.md",
+      "scope": "user",
+      "model": null,
+      "description": "Server Components par défaut",
+      "uses_7d": null,
+      "enabled": true
+    },
+    {
+      "kind": "instruction",
+      "name": "rules/stripe.md",
+      "scope": "user",
+      "model": null,
+      "description": "Montants en centimes",
+      "uses_7d": null,
+      "enabled": true
+    },
+    {
+      "kind": "instruction",
+      "name": "rules/supabase.md",
+      "scope": "user",
+      "model": null,
+      "description": "RLS sur toutes les tables",
+      "uses_7d": null,
+      "enabled": true
+    },
+    {
+      "kind": "instruction",
+      "name": "CLAUDE.md",
+      "scope": "tomorrow-code",
+      "model": null,
+      "description": "Commandes, carte du code, pièges · 48 lignes",
+      "uses_7d": null,
+      "enabled": true
+    },
+    {
+      "kind": "instruction",
+      "name": ".claude/rules/rust.md",
+      "scope": "tomorrow-code",
+      "model": null,
+      "description": "Pas d'unwrap hors tests",
+      "uses_7d": null,
+      "enabled": true
+    },
+    {
+      "kind": "instruction",
+      "name": "CLAUDE.md",
+      "scope": "sycode-v1",
+      "model": null,
+      "description": "Conventions du projet · 31 lignes",
+      "uses_7d": null,
+      "enabled": true
+    }
+  ],
+  "suggestion": {
+    "title": "Tes sessions lancent clippy puis fmt après presque chaque modification.",
+    "detail": "En faire un hook PostToolUse évite deux appels d'outil par tour (environ 4 % de quota par semaine)."
+  },
+  "off": {
+    "tomorrow-code": ["supabase", "stripe", "stripe-check"],
+    "sycode-v1": ["rust-perf"]
+  }
+}

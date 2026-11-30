@@ -904,3 +904,12 @@ sont dans `web/mockups/archive/`.
 - **Écarts voulus :** les durées de réinitialisation sont calculées (« 0 h 41 »), la phrase de dérive du Bilan vient des données et
   le seuil de bascule affiché est 85 % (la maquette disait 90 %, cf. § 10).
 
+### État de W7 (2026-11-30)
+
+- **Fait :** Pull requests (groupes prêtes, relecture, bloquées, en cours ; contrôles en pastilles ; bandeau de fusion accordée),
+  Livraison (bandeau de décision, ce qui a changé, preuves dépliables dont le tableau de la garde de perf, fichiers, coût et
+  déroulé) et Extensions (skills, agents, MCP, hooks, instructions par contexte, interrupteur par projet avec annulation,
+  suggestion de hook).
+- **Routes :** `GET /api/prs`, `GET /api/delivery?pr=`, `GET /api/extensions?p=`.
+- **Interrupteur :** `.sw-btn` et `.sw` passent dans le CSS commun.
+

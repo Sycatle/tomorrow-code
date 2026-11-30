@@ -76,7 +76,7 @@ function Raw(props: { text: string }) {
   );
 }
 
-function Part(props: { p: BodyPart }) {
+export function Part(props: { p: BodyPart }) {
   return (
     <Switch>
       <Match when={props.p.part === "text" ? (props.p as Extract<BodyPart, { part: "text" }>) : null}>

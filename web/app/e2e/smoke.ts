@@ -117,6 +117,9 @@ try {
     ["/tickets", ".tr", "Tickets"],
     ["/capacite", ".acc .gauge", "Capacité"],
     ["/journal", ".b-kpi", "Journal"],
+    ["/pull-requests", ".pr", "Pull requests"],
+    ["/livraison?pr=93", ".decide", "Livraison"],
+    ["/extensions", ".xr", "Extensions"],
   ] as const) {
     await send("Page.navigate", { url: `http://127.0.0.1:5199${path}` }, sid);
     await sleep(1800);

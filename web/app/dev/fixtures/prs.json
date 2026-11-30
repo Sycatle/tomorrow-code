@@ -1,0 +1,118 @@
+{
+  "items": [
+    {
+      "number": 93,
+      "title": "Isolation des sessions et journal en service",
+      "project": "tomorrow-code",
+      "branch": "shared-history",
+      "author": "agent · Isolation des sessions",
+      "ticket": "#55",
+      "added": 1284,
+      "removed": 611,
+      "created_at": -840,
+      "state": "ready",
+      "checks": [
+        {
+          "state": "ok",
+          "label": "CI 412 tests"
+        },
+        {
+          "state": "ok",
+          "label": "clippy, fmt"
+        },
+        {
+          "state": "ok",
+          "label": "garde de perf"
+        },
+        {
+          "state": "ok",
+          "label": "revue ADR 0017"
+        }
+      ],
+      "session": "isolation"
+    },
+    {
+      "number": 94,
+      "title": "Borne du contexte par session",
+      "project": "tomorrow-code",
+      "branch": "feat/ctx-bound",
+      "author": "agent · au travail",
+      "ticket": "#59",
+      "added": 18,
+      "removed": 4,
+      "created_at": -240,
+      "state": "draft",
+      "checks": [
+        {
+          "state": "running",
+          "label": "CI en cours"
+        },
+        {
+          "state": "todo",
+          "label": "revue à venir"
+        }
+      ],
+      "session": "ctx"
+    },
+    {
+      "number": 92,
+      "title": "Hooks PreToolUse (délégué à Codex)",
+      "project": "tomorrow-code",
+      "branch": "feat/hooks",
+      "author": "agent · codex",
+      "ticket": "#84",
+      "added": 402,
+      "removed": 37,
+      "created_at": -3600,
+      "state": "blocked",
+      "checks": [
+        {
+          "state": "bad",
+          "label": "clippy : 2 avertissements"
+        },
+        {
+          "state": "ok",
+          "label": "tests"
+        },
+        {
+          "state": "todo",
+          "label": "garde de perf"
+        }
+      ],
+      "session": "hooks"
+    },
+    {
+      "number": 12,
+      "title": "Récapitulatif du devis en centimes",
+      "project": "sycode-v1",
+      "branch": "feat/devis-recap",
+      "author": "agent · sonnet",
+      "ticket": "#12",
+      "added": 96,
+      "removed": 12,
+      "created_at": -10800,
+      "state": "review",
+      "checks": [
+        {
+          "state": "ok",
+          "label": "CI"
+        },
+        {
+          "state": "ok",
+          "label": "Stripe : montants entiers"
+        },
+        {
+          "state": "todo",
+          "label": "ta relecture"
+        }
+      ],
+      "session": null
+    }
+  ],
+  "auto_merge": [
+    {
+      "project": "tomorrow-code",
+      "since": -86400
+    }
+  ]
+}

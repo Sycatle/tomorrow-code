@@ -9,9 +9,20 @@ type SessionsKey = keyof typeof import("../pages/sessions/strings").fr;
 type SessionKey = keyof typeof import("../pages/session/strings").fr;
 type CapKey = keyof typeof import("../pages/capacite/strings").fr;
 type JournalKey = keyof typeof import("../pages/journal/strings").fr;
+type PrsKey = keyof typeof import("../pages/prs/strings").fr;
+type ExtKey = keyof typeof import("../pages/extensions/strings").fr;
 type TicketsKey = keyof typeof import("../pages/tickets/strings").fr;
 /** Every key of the interface: the core ones and those of the pages, which load with their page. */
-export type Key = CoreKey | GoalsKey | SessionsKey | SessionKey | TicketsKey | CapKey | JournalKey;
+export type Key =
+  | CoreKey
+  | GoalsKey
+  | SessionsKey
+  | SessionKey
+  | TicketsKey
+  | CapKey
+  | JournalKey
+  | PrsKey
+  | ExtKey;
 
 type Dict = Record<string, string>;
 interface Strings {
@@ -26,6 +37,8 @@ const NAMESPACES: Record<string, () => Promise<Strings>> = {
   session: () => import("../pages/session/strings"),
   tickets: () => import("../pages/tickets/strings"),
   journal: () => import("../pages/journal/strings"),
+  prs: () => import("../pages/prs/strings"),
+  extensions: () => import("../pages/extensions/strings"),
   capacity: () => import("../pages/capacite/strings"),
 };
 export type Namespace = keyof typeof NAMESPACES;

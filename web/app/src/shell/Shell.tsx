@@ -23,6 +23,9 @@ const SessionPage = page("session", () => import("../pages/session/SessionPage")
 const Tickets = page("tickets", () => import("../pages/tickets/Tickets"));
 const Capacite = page("capacity", () => import("../pages/capacite/Capacite"));
 const Journal = page("journal", () => import("../pages/journal/Journal"));
+const Prs = page("prs", () => import("../pages/prs/Prs"));
+const DeliveryPage = page("prs", () => import("../pages/delivery/Delivery"));
+const ExtensionsPage = page("extensions", () => import("../pages/extensions/Extensions"));
 const Objectifs = page("goals", () => import("../pages/objectifs/Objectifs"));
 const Objectif = page("goals", () => import("../pages/objectif/Objectif"));
 
@@ -110,6 +113,15 @@ export function Shell() {
             </Match>
             <Match when={path() === "/journal"}>
               <Journal />
+            </Match>
+            <Match when={path() === "/pull-requests"}>
+              <Prs />
+            </Match>
+            <Match when={path() === "/livraison"}>
+              <DeliveryPage />
+            </Match>
+            <Match when={path() === "/extensions"}>
+              <ExtensionsPage />
             </Match>
             <Match when={path() === "/objectifs"}>
               <Objectifs />
