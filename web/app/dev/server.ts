@@ -156,14 +156,14 @@ createServer(async (req, res) => {
     }
     const since = Number(url.searchParams.get("since") ?? stream.detail.seq);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-    res.flushHeaders();
+    res.write(": open\n\n");
     for (const d of stream.log) if (d.seq > since) res.write(`id: ${d.seq}\ndata: ${JSON.stringify(d)}\n\n`);
     stream.clients.add(res);
     req.on("close", () => stream.clients.delete(res));
   } else if (url.pathname === "/api/events") {
     const since = Number(url.searchParams.get("since") ?? req.headers["last-event-id"] ?? state.seq);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-    res.flushHeaders();
+    res.write(": open\n\n");
     for (const d of log) if (d.seq > since) res.write(`id: ${d.seq}\ndata: ${JSON.stringify(d)}\n\n`);
     clients.add(res);
     req.on("close", () => clients.delete(res));
