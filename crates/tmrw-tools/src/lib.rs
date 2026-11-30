@@ -5,6 +5,7 @@
 //! per session.
 
 mod apply_patch;
+mod approval;
 mod bash;
 mod checkpoints;
 mod deferred;
@@ -34,6 +35,7 @@ use serde_json::Value;
 use tmrw_provider::{ToolContent, ToolSpec};
 
 pub use apply_patch::ApplyPatch;
+pub use approval::{APPROVER, Answer, Approver, OnBehalfOf, Question, ask_user, current_approver};
 pub use bash::Bash;
 pub use checkpoints::{Checkpointed, Checkpoints};
 pub use deferred::DeferredTools;

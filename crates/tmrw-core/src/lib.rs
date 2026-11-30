@@ -5,6 +5,7 @@
 mod agent;
 mod ansi;
 mod context;
+mod desk;
 mod edit;
 mod history;
 mod subagent;
@@ -15,6 +16,7 @@ use serde_json::Value;
 use tmrw_provider::{
     AccountSwitch, ErrorKind, Message, SharedMessage, StopReason, ToolContent, Usage,
 };
+pub use tmrw_tools::{Answer, Question};
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
@@ -39,6 +41,12 @@ pub enum Command {
         instructions: Option<String>,
     },
     Interrupt,
+    /// The answer to an [`Event::PermissionRequest`]. One that names no pending request (already
+    /// answered, or the turn was interrupted) is ignored.
+    Permission {
+        id: String,
+        answer: Answer,
+    },
 }
 
 /// Where the core writes each message the moment it exists (ADR 0003): the prompt and the tool
@@ -106,6 +114,14 @@ pub enum Event {
         id: String,
         content: ToolContent,
         is_error: bool,
+    },
+    /// A call waits for a person: the tool, the subagent that makes it and the rule that would
+    /// allow it for good. The call resumes on `Command::Permission` with the same `id`. Only a
+    /// host that can ask sees it: `-p` refuses what would ask.
+    PermissionRequest {
+        session_id: SessionId,
+        id: String,
+        question: Question,
     },
     /// The request moved to another account of the provider; the journal has it too.
     AccountSwitch {

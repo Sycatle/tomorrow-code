@@ -4,13 +4,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tmrw_core::{Command, Event};
+use tmrw_core::{Answer, Command, Event};
 use tmrw_provider::{Message, Usage};
 
 use crate::cache::LineCache;
 use crate::composer::Composer;
 use crate::conversation::{Conversation, Level};
 use crate::pager::Pager;
+use crate::permission::{Choice, Decision, Dialog, PermissionControl};
 use crate::slash::{self, Dispatch};
 use crate::viewport::Viewport;
 use crate::workspace::Workspace;
@@ -30,8 +31,10 @@ pub enum Action {
     Down,
     LineStart,
     LineEnd,
-    /// Escape: cuts the turn that runs.
+    /// Escape: cuts the turn that runs; with a permission question open, answers no.
     Interrupt,
+    /// Shift+Tab: the next permission mode.
+    CycleMode,
     /// Ctrl+C: quits when pressed twice in a row.
     Quit,
     /// Ctrl+D: quits on an empty input.
@@ -83,6 +86,10 @@ pub struct App {
     totals: Usage,
     cost: Option<f64>,
     hint: Option<Hint>,
+    /// The questions of the core about calls that need the user's approval.
+    dialog: Dialog,
+    /// What the host does with the permissions; without it nothing is saved and the mode stays.
+    control: Option<Arc<dyn PermissionControl>>,
     /// The agent is gone: nothing more can be sent.
     stopped: bool,
     quit: bool,
@@ -95,6 +102,12 @@ pub struct App {
     /// What the model must hear with the next prompt: it is added to the prompt, and the history
     /// that was sent is not touched.
     notes: Vec<String>,
+}
+
+impl std::fmt::Debug for dyn PermissionControl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PermissionControl")
+    }
 }
 
 impl App {
@@ -110,6 +123,8 @@ impl App {
             totals: Usage::default(),
             cost: Some(0.0),
             hint: None,
+            dialog: Dialog::new(false),
+            control: None,
             stopped: false,
             quit: false,
             frame: 0,
@@ -148,8 +163,21 @@ impl App {
         self.notes.push(note);
     }
 
+    /// Lets the user save the rule of a question and change the permission mode.
+    #[must_use]
+    pub fn with_control(mut self, control: Arc<dyn PermissionControl>) -> Self {
+        self.control = Some(control);
+        self.dialog = Dialog::new(true);
+        self
+    }
+
     pub fn header(&self) -> &Header {
         &self.header
+    }
+
+    /// The permission questions waiting for the user.
+    pub fn dialog(&self) -> &Dialog {
+        &self.dialog
     }
 
     pub fn conversation(&self) -> &Conversation {
@@ -257,8 +285,15 @@ impl App {
                     .zip(usage.cost_usd(&self.header.model))
                     .map(|(sum, turn)| sum + turn);
                 self.turn_started = None;
+                self.dialog.clear();
             }
-            Event::Interrupted { .. } | Event::Error { .. } => self.turn_started = None,
+            Event::Interrupted { .. } | Event::Error { .. } => {
+                self.turn_started = None;
+                self.dialog.clear();
+            }
+            Event::PermissionRequest { id, question, .. } => {
+                self.dialog.push(id.clone(), question.clone())
+            }
             _ => {}
         }
         self.conversation.apply(event, elapsed);
@@ -269,6 +304,7 @@ impl App {
         if !self.stopped {
             self.stopped = true;
             self.turn_started = None;
+            self.dialog.clear();
             self.conversation.notice(
                 Level::Error,
                 "The agent stopped. Press Ctrl+C twice to quit.",
@@ -279,6 +315,21 @@ impl App {
     /// Does what the user asked. Returns the command for the core, if the action needs one.
     pub fn apply(&mut self, action: Action) -> Option<Command> {
         let hint = self.hint.take();
+        // A question of the core comes before everything else the user could be doing.
+        if self.dialog.is_open()
+            && !matches!(
+                action,
+                Action::Quit
+                    | Action::EndOfInput
+                    | Action::CycleMode
+                    | Action::ScrollUp(_)
+                    | Action::ScrollDown(_)
+                    | Action::PageUp
+                    | Action::PageDown
+            )
+        {
+            return self.answer(action);
+        }
         if self.page(&action) {
             return None;
         }
@@ -297,6 +348,11 @@ impl App {
             Action::LineEnd => self.composer.line_end(),
             Action::Interrupt if self.is_running() => return Some(Command::Interrupt),
             Action::Interrupt => {}
+            Action::CycleMode => {
+                if let Some(control) = &self.control {
+                    self.header.permission_mode = control.cycle_mode();
+                }
+            }
             Action::Quit if hint == Some(Hint::QuitArmed) => self.quit = true,
             Action::Quit => self.hint = Some(Hint::QuitArmed),
             Action::EndOfInput if self.composer.is_empty() => self.quit = true,
@@ -329,6 +385,72 @@ impl App {
         true
     }
 
+    /// What the user does while a permission question is open: the keys go to the dialog, not to
+    /// the input.
+    fn answer(&mut self, action: Action) -> Option<Command> {
+        let decision = match action {
+            Action::Insert(ch) => match ch.to_digit(10).and_then(|n| usize::try_from(n).ok()) {
+                Some(number) if self.dialog.instruction().is_none() => self.dialog.pick(number),
+                _ => {
+                    self.dialog.insert(ch.encode_utf8(&mut [0; 4]));
+                    None
+                }
+            },
+            Action::Paste(text) => {
+                self.dialog.insert(&text);
+                None
+            }
+            Action::Backspace => {
+                self.dialog.backspace();
+                None
+            }
+            Action::Up => {
+                self.dialog.up();
+                None
+            }
+            Action::Down => {
+                self.dialog.down();
+                None
+            }
+            Action::Submit => self.dialog.confirm(),
+            Action::Interrupt => self.dialog.refuse(),
+            _ => None,
+        };
+        decision.and_then(|decision| self.resolve(decision))
+    }
+
+    /// Turns what the user decided into the answer for the core.
+    fn resolve(&mut self, decision: Decision) -> Option<Command> {
+        let Decision {
+            id,
+            choice,
+            rule,
+            instruction,
+        } = decision;
+        let answer = match choice {
+            Choice::Yes => Answer::Allow,
+            Choice::Always => {
+                self.remember(rule);
+                Answer::Allow
+            }
+            Choice::No => Answer::Deny { instruction },
+        };
+        Some(Command::Permission { id, answer })
+    }
+
+    fn remember(&mut self, rule: Option<String>) {
+        let (Some(control), Some(rule)) = (&self.control, rule) else {
+            return;
+        };
+        match control.remember(&rule) {
+            Ok(()) => self.notice(Level::Info, format!("Allowed from now on: {rule}")),
+            Err(error) => self.notice(
+                Level::Warning,
+                format!("Allowed for this session only, {rule} was not saved: {error}"),
+            ),
+        }
+    }
+
     fn submit(&mut self) -> Option<Command> {
         if self.composer.continue_line() || self.composer.is_empty() {
             return None;
@@ -356,10 +478,13 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use tmrw_core::SessionId;
+    use std::sync::Mutex;
+
+    use tmrw_core::{Question, SessionId};
     use tmrw_provider::StopReason;
 
     use super::*;
+    use crate::conversation::Entry;
 
     fn app() -> App {
         App::new(Header {
@@ -502,6 +627,211 @@ mod tests {
         app.apply(Action::Delete);
         app.apply(Action::EndOfInput);
         assert!(app.should_quit());
+    }
+
+    #[derive(Default)]
+    struct Fake {
+        saved: Mutex<Vec<String>>,
+        fails: bool,
+    }
+
+    impl PermissionControl for Fake {
+        fn remember(&self, rule: &str) -> Result<(), String> {
+            self.saved.lock().unwrap().push(rule.to_owned());
+            if self.fails {
+                Err("read-only".into())
+            } else {
+                Ok(())
+            }
+        }
+
+        fn cycle_mode(&self) -> String {
+            "acceptEdits".into()
+        }
+    }
+
+    fn request(id: &str, rule: Option<&str>) -> Event {
+        Event::PermissionRequest {
+            session_id: SessionId("s".into()),
+            id: id.into(),
+            question: Question {
+                tool: "Bash".into(),
+                summary: "cargo test".into(),
+                reason: "needs approval".into(),
+                rule: rule.map(str::to_owned),
+                agent: None,
+            },
+        }
+    }
+
+    fn asking(control: Arc<Fake>) -> App {
+        let mut app = app().with_control(control);
+        type_text(&mut app, "go");
+        app.apply(Action::Submit);
+        app.on_event(&request("perm-1", Some("Bash(cargo test:*)")));
+        app
+    }
+
+    #[test]
+    fn a_request_opens_the_dialog_and_the_keys_stop_reaching_the_input() {
+        let mut app = asking(Arc::new(Fake::default()));
+        assert!(app.dialog().is_open());
+
+        app.apply(Action::Insert('x'));
+        app.apply(Action::Left);
+
+        assert!(app.composer().is_empty());
+        assert!(app.dialog().is_open());
+    }
+
+    #[test]
+    fn yes_allows_the_call() {
+        let mut app = asking(Arc::new(Fake::default()));
+
+        let command = app.apply(Action::Submit);
+
+        assert_eq!(
+            command,
+            Some(Command::Permission {
+                id: "perm-1".into(),
+                answer: Answer::Allow
+            })
+        );
+        assert!(!app.dialog().is_open());
+    }
+
+    #[test]
+    fn the_questions_wait_in_line_and_say_so() {
+        let mut app = asking(Arc::new(Fake::default()));
+        app.on_event(&request("perm-2", None));
+        assert_eq!(app.dialog().position(), (1, 2));
+
+        app.apply(Action::Insert('1'));
+
+        assert_eq!(app.dialog().position(), (1, 1));
+        assert_eq!(app.dialog().question().unwrap().rule, None);
+    }
+
+    #[test]
+    fn escape_answers_no_without_an_instruction() {
+        let mut app = asking(Arc::new(Fake::default()));
+
+        let command = app.apply(Action::Interrupt);
+
+        assert_eq!(
+            command,
+            Some(Command::Permission {
+                id: "perm-1".into(),
+                answer: Answer::Deny { instruction: None }
+            })
+        );
+    }
+
+    #[test]
+    fn no_carries_what_the_user_typed() {
+        let mut app = asking(Arc::new(Fake::default()));
+
+        assert_eq!(app.apply(Action::Insert('3')), None);
+        app.apply(Action::Paste("run it with --lib".into()));
+        let command = app.apply(Action::Submit);
+
+        assert_eq!(
+            command,
+            Some(Command::Permission {
+                id: "perm-1".into(),
+                answer: Answer::Deny {
+                    instruction: Some("run it with --lib".into())
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn always_saves_the_rule_then_allows() {
+        let control = Arc::new(Fake::default());
+        let mut app = asking(control.clone());
+
+        let command = app.apply(Action::Insert('2'));
+
+        assert_eq!(
+            command,
+            Some(Command::Permission {
+                id: "perm-1".into(),
+                answer: Answer::Allow
+            })
+        );
+        assert_eq!(*control.saved.lock().unwrap(), ["Bash(cargo test:*)"]);
+        assert_eq!(
+            app.conversation().entries().len(),
+            2,
+            "the prompt and the notice"
+        );
+    }
+
+    #[test]
+    fn a_rule_that_cannot_be_saved_still_allows_the_call_and_warns() {
+        let control = Arc::new(Fake {
+            fails: true,
+            ..Fake::default()
+        });
+        let mut app = asking(control);
+
+        let command = app.apply(Action::Insert('2'));
+
+        assert!(matches!(
+            command,
+            Some(Command::Permission {
+                answer: Answer::Allow,
+                ..
+            })
+        ));
+        assert!(app.conversation().entries().iter().any(|entry| matches!(
+            entry,
+            Entry::Notice {
+                level: Level::Warning,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn without_a_host_control_there_is_no_always_choice() {
+        let mut app = app();
+        type_text(&mut app, "go");
+        app.apply(Action::Submit);
+        app.on_event(&request("perm-1", Some("Bash(cargo test:*)")));
+
+        assert_eq!(app.dialog().choices(), [Choice::Yes, Choice::No]);
+    }
+
+    #[test]
+    fn the_end_of_the_turn_drops_the_questions_left() {
+        let mut app = asking(Arc::new(Fake::default()));
+
+        app.on_event(&turn_end());
+
+        assert!(!app.dialog().is_open());
+    }
+
+    #[test]
+    fn shift_tab_shows_the_next_mode_and_does_nothing_without_a_host() {
+        let mut app = app();
+        app.apply(Action::CycleMode);
+        assert_eq!(app.header().permission_mode, "default");
+
+        let mut app = app.with_control(Arc::new(Fake::default()));
+        app.apply(Action::CycleMode);
+        assert_eq!(app.header().permission_mode, "acceptEdits");
+    }
+
+    #[test]
+    fn the_mode_changes_even_while_a_question_is_open() {
+        let mut app = asking(Arc::new(Fake::default()));
+
+        app.apply(Action::CycleMode);
+
+        assert_eq!(app.header().permission_mode, "acceptEdits");
+        assert!(app.dialog().is_open());
     }
 
     #[test]

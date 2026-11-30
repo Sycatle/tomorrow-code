@@ -2,8 +2,9 @@
 //!
 //! The session is wired by the same [`Harness`] as `tmrw -p`; this module only gives the screen
 //! its header and its first lines (the resumed past, the warnings, the instructions loaded) and
-//! hands the channels to `tmrw-tui`. A permission that would ask is refused as in `-p`, and the
-//! refusal shows in the conversation.
+//! hands the channels to `tmrw-tui`. A permission that would ask is put to the user in a dialog;
+//! what the user allows for good goes to the project's `.claude/settings.local.json`. A call the
+//! sandbox cannot confine is still refused, and the refusal shows in the conversation.
 //!
 //! The screen does not wait for what is slow. The MCP servers connect in the background
 //! ([`Startup::Immediate`]) and the status line says which ones are still connecting; a server
@@ -13,14 +14,27 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use tmrw_provider::{Message, Provider};
-use tmrw_tui::{App, Header, Level, Update};
+use tmrw_tui::{App, Header, Level, PermissionControl, Update};
 use tokio::sync::{mpsc, watch};
 
 use crate::cli::Cli;
 use crate::session::{
-    Audience, Connection, Env, Harness, Preflight, Progress, SessionInfo, SessionPlan, Started,
-    Startup,
+    Audience, Connection, Env, Harness, Permissions, Preflight, Progress, SessionInfo, SessionPlan,
+    Started, Startup,
 };
+
+/// What the dialog and Shift+Tab do to the permissions of the running session.
+struct Controls(Permissions);
+
+impl PermissionControl for Controls {
+    fn remember(&self, rule: &str) -> Result<(), String> {
+        self.0.remember(rule)
+    }
+
+    fn cycle_mode(&self) -> String {
+        self.0.cycle_mode().name().to_owned()
+    }
+}
 
 /// Runs the terminal client until the user quits and returns the exit code. `preflight` is what
 /// the provider can tell about the model once it has been asked: it is awaited beside the screen.
@@ -59,7 +73,8 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
             return 1;
         }
     };
-    let mut app = opening_screen(&info, &past, warnings);
+    let mut app = opening_screen(&info, &past, warnings)
+        .with_control(Arc::new(Controls(harness.permissions())));
     if let Some(workspace) = harness.workspace() {
         app = app.with_workspace(workspace);
     }

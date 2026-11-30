@@ -10,6 +10,7 @@ mod composer;
 mod controller;
 mod conversation;
 mod pager;
+mod permission;
 mod run;
 mod slash;
 mod terminal;
@@ -20,5 +21,6 @@ mod wrap;
 
 pub use app::{Action, App, Header, Hint, Update};
 pub use conversation::Level;
+pub use permission::{Choice, Decision, Dialog, PermissionControl};
 pub use run::run;
 pub use workspace::{DiffScope, Undo, Workspace};

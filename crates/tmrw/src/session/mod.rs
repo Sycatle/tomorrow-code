@@ -9,6 +9,7 @@
 
 mod permissions;
 mod plan;
+mod rules;
 mod services;
 mod subagents;
 mod workspace;
@@ -27,8 +28,7 @@ use tmrw_tui::Workspace;
 use tokio::sync::{mpsc, watch};
 
 use crate::cli::{Cli, PermissionMode};
-pub use permissions::Audience;
-use permissions::Permissions;
+pub use permissions::{Audience, Permissions};
 pub use plan::SessionPlan;
 pub use services::{Progress, Services, Startup};
 use subagents::Recording;
@@ -100,6 +100,7 @@ pub struct Harness {
     services: Services,
     /// The snapshots of the project, kept for the terminal client only.
     checkpoints: Option<Arc<Checkpoints>>,
+    permissions: Permissions,
 }
 
 impl Harness {
@@ -251,6 +252,7 @@ impl Harness {
                 writer,
                 services,
                 checkpoints,
+                permissions,
             },
             connection: Connection { commands, events },
             info,
@@ -263,6 +265,11 @@ impl Harness {
     pub fn workspace(&self) -> Option<Arc<dyn Workspace>> {
         let checkpoints = self.checkpoints.clone()?;
         Some(Arc::new(SnapshotWorkspace::new(checkpoints)))
+    }
+
+    /// The permissions of the session, to change while it runs: the rules and the mode.
+    pub fn permissions(&self) -> Permissions {
+        self.permissions.clone()
     }
 
     /// The error that stopped the journal from recording, once.

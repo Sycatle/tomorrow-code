@@ -12,6 +12,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Hint};
 use crate::conversation::{Entry, Level, ToolCall, ToolState, TurnSummary};
+use crate::permission::Choice;
 use crate::wrap;
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -21,8 +22,19 @@ const MAX_INPUT_ROWS: usize = 8;
 
 pub fn render(app: &mut App, frame: &mut Frame) {
     let area = frame.area();
-    let (input_lines, cursor) = input_rows(app, area.width.saturating_sub(2) as usize);
-    let input_height = input_lines.len().clamp(1, MAX_INPUT_ROWS) as u16 + 2;
+    let width = area.width.saturating_sub(2) as usize;
+    let (input_lines, cursor, max_rows) = if app.dialog().is_open() {
+        let (rows, cursor) = dialog_rows(app, width);
+        (
+            rows,
+            cursor,
+            (area.height as usize).saturating_sub(4).max(1),
+        )
+    } else {
+        let (rows, cursor) = input_rows(app, width);
+        (rows, Some(cursor), MAX_INPUT_ROWS)
+    };
+    let input_height = input_lines.len().clamp(1, max_rows) as u16 + 2;
     let [conversation, input, status] = Layout::vertical([
         Constraint::Min(1),
         Constraint::Length(input_height),
@@ -127,6 +139,7 @@ fn welcome(app: &App) -> Vec<Line<'static>> {
         dim(
             "  Enter sends · Shift+Enter or Alt+Enter adds a line · Esc interrupts · Ctrl+C twice quits",
         ),
+        dim("  Shift+Tab changes the permission mode: default, acceptEdits, plan"),
     ]
 }
 
@@ -248,20 +261,92 @@ fn input_rows(app: &App, width: usize) -> (Vec<Line<'static>>, (usize, usize)) {
     (rows, cursor)
 }
 
-fn draw_input(frame: &mut Frame, area: Rect, rows: Vec<Line<'static>>, cursor: (usize, usize)) {
+/// The rows of the permission question in front, and where the cursor is when the user types what
+/// to do instead. A box too short for it keeps the end: the choices matter most.
+fn dialog_rows(app: &App, width: usize) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
+    let dialog = app.dialog();
+    let Some(question) = dialog.question() else {
+        return (Vec::new(), None);
+    };
+    let (place, total) = dialog.position();
+    let mut title = question.tool.clone();
+    if let Some(agent) = &question.agent {
+        title.push_str(&format!(" · asked by the {agent} agent"));
+    }
+    if total > 1 {
+        title.push_str(&format!(" · {place} of {total}"));
+    }
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let mut rows = vec![Line::from(Span::styled(
+        wrap::truncate(&clean(&title), width.max(1)),
+        bold.fg(Color::Yellow),
+    ))];
+    rows.extend(
+        wrap::words(&clean(&question.summary), width.saturating_sub(2).max(1))
+            .into_iter()
+            .take(3)
+            .map(|text| Line::from(format!("  {text}"))),
+    );
+    rows.push(dim(wrap::truncate(
+        &format!("  {}", clean(&question.reason)),
+        width.max(1),
+    )));
+    for (at, choice) in dialog.choices().into_iter().enumerate() {
+        let label = match choice {
+            Choice::Yes => "Yes".to_owned(),
+            Choice::Always => format!(
+                "Yes, and don't ask again for {}",
+                clean(question.rule.as_deref().unwrap_or_default())
+            ),
+            Choice::No => "No, and tell tmrw what to do differently".to_owned(),
+        };
+        let selected = at == dialog.selected();
+        let (mark, style) = if selected {
+            ("❯", Style::new().fg(Color::Cyan))
+        } else {
+            (" ", Style::new())
+        };
+        rows.push(Line::from(Span::styled(
+            wrap::truncate(&format!("{mark} {}. {label}", at + 1), width.max(1)),
+            style,
+        )));
+    }
+    let mut cursor = None;
+    if let Some(instruction) = dialog.instruction() {
+        let lead = "  Tell tmrw what to do instead: ";
+        let tail = wrap::truncate(instruction, width.saturating_sub(lead.width() + 1).max(1));
+        cursor = Some((rows.len(), lead.width() + tail.width()));
+        rows.push(Line::from(format!("{lead}{tail}")));
+        rows.push(dim("  Enter sends · Esc refuses without a word"));
+    } else {
+        rows.push(dim("  ↑/↓ choose · Enter confirms · Esc says no"));
+    }
+    (rows, cursor)
+}
+
+fn draw_input(
+    frame: &mut Frame,
+    area: Rect,
+    rows: Vec<Line<'static>>,
+    cursor: Option<(usize, usize)>,
+) {
     let visible = area.height.saturating_sub(2) as usize;
-    // Keep the cursor row on screen when the input is taller than its box.
-    let first = (cursor.0 + 1).saturating_sub(visible.max(1));
+    // Keep the cursor row on screen when the input is taller than its box; without a cursor, the
+    // end of the rows.
+    let anchor = cursor.map_or(rows.len().saturating_sub(1), |(row, _)| row);
+    let first = (anchor + 1).saturating_sub(visible.max(1));
     let shown: Vec<Line> = rows.into_iter().skip(first).collect();
     let block = Block::new()
         .borders(Borders::TOP | Borders::BOTTOM)
         .border_style(Style::new().fg(Color::DarkGray));
     let inner = block.inner(area);
     frame.render_widget(Paragraph::new(shown).block(block), area);
-    frame.set_cursor_position(Position::new(
-        inner.x + (cursor.1 as u16).min(inner.width.saturating_sub(1)),
-        inner.y + (cursor.0 - first) as u16,
-    ));
+    if let Some((row, col)) = cursor {
+        frame.set_cursor_position(Position::new(
+            inner.x + (col as u16).min(inner.width.saturating_sub(1)),
+            inner.y + (row - first) as u16,
+        ));
+    }
 }
 
 fn status_line(app: &App, width: usize) -> Line<'static> {
@@ -274,10 +359,15 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
     );
     if let Some(elapsed) = app.elapsed() {
         let spinner = SPINNER[app.frame() % SPINNER.len()];
-        left = format!(
-            "{spinner} working {}s · Esc to interrupt",
-            elapsed.as_secs()
-        );
+        let mode = &header.permission_mode;
+        left = if app.dialog().is_open() {
+            format!("{spinner} waiting for your answer · Esc says no · {mode}")
+        } else {
+            format!(
+                "{spinner} working {}s · Esc to interrupt · {mode}",
+                elapsed.as_secs()
+            )
+        };
     } else if let Some(status) = app.status() {
         left = format!("{left} · {status}");
     }
@@ -345,13 +435,16 @@ fn clean(line: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use tmrw_core::{Event, SessionId};
+    use tmrw_core::{Event, Question, SessionId};
     use tmrw_provider::{ContentBlock, Message, Role, StopReason, ToolContent};
 
     use super::*;
     use crate::app::{Action, Header, Update};
+    use crate::permission::PermissionControl;
 
     fn app() -> App {
         App::new(Header {
@@ -612,6 +705,121 @@ mod tests {
         assert!(screen.contains("earlier answer"), "{screen}");
     }
 
+    fn request(id: &str, agent: Option<&str>) -> Event {
+        Event::PermissionRequest {
+            session_id: session(),
+            id: id.into(),
+            question: Question {
+                tool: "Bash".into(),
+                summary: "cargo test --lib".into(),
+                reason: "Bash commands need approval".into(),
+                rule: Some("Bash(cargo test:*)".into()),
+                agent: agent.map(str::to_owned),
+            },
+        }
+    }
+
+    struct Modes;
+
+    impl PermissionControl for Modes {
+        fn remember(&self, _rule: &str) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn cycle_mode(&self) -> String {
+            "plan".into()
+        }
+    }
+
+    fn asking() -> App {
+        let mut app = app().with_control(Arc::new(Modes));
+        app.send("go".into());
+        app.on_event(&request("perm-1", None));
+        app
+    }
+
+    #[test]
+    fn a_question_replaces_the_input_with_the_call_and_the_three_choices() {
+        let mut app = asking();
+
+        let screen = screen(&mut app, 80, 16);
+
+        assert!(screen.contains("Bash"), "{screen}");
+        assert!(screen.contains("  cargo test --lib"), "{screen}");
+        assert!(screen.contains("Bash commands need approval"), "{screen}");
+        assert!(screen.contains("❯ 1. Yes"), "{screen}");
+        assert!(
+            screen.contains("  2. Yes, and don't ask again for Bash(cargo test:*)"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("  3. No, and tell tmrw what to do differently"),
+            "{screen}"
+        );
+        assert!(
+            !screen.contains(" of "),
+            "one question has no count: {screen}"
+        );
+        assert!(screen.contains("waiting for your answer"), "{screen}");
+    }
+
+    #[test]
+    fn the_queue_and_the_asking_agent_show_in_the_title() {
+        let mut app = asking();
+        app.on_event(&request("perm-2", Some("Explore")));
+
+        let first = screen(&mut app, 80, 16);
+        app.apply(Action::Submit);
+        let second = screen(&mut app, 80, 16);
+
+        assert!(first.contains("Bash · 1 of 2"), "{first}");
+        assert!(
+            second.contains("Bash · asked by the Explore agent"),
+            "{second}"
+        );
+        assert!(!second.contains(" of "), "{second}");
+    }
+
+    #[test]
+    fn the_selection_moves_and_the_instruction_field_opens_on_no() {
+        let mut app = asking();
+        app.apply(Action::Down);
+        assert!(screen(&mut app, 80, 16).contains("❯ 2. Yes, and don't"));
+
+        app.apply(Action::Insert('3'));
+        app.apply(Action::Paste("use --lib".into()));
+        let screen = screen(&mut app, 80, 16);
+
+        assert!(
+            screen.contains("Tell tmrw what to do instead: use --lib"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn the_status_shows_the_mode_while_a_turn_runs() {
+        let mut app = app().with_control(Arc::new(Modes));
+        app.send("go".into());
+        app.apply(Action::CycleMode);
+
+        let screen = screen(&mut app, 100, 10);
+
+        assert!(
+            screen.contains("working 0s · Esc to interrupt · plan"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn a_dialog_in_a_short_terminal_keeps_the_choices() {
+        let mut app = asking();
+
+        let screen = screen(&mut app, 60, 8);
+
+        assert!(screen.contains("1. Yes"), "{screen}");
+        assert!(screen.contains("3. No, and tell"), "{screen}");
+    }
+
     #[test]
     fn a_terminal_without_room_draws_without_panicking() {
         let mut app = app();
@@ -620,6 +828,10 @@ mod tests {
 
         for (width, height) in [(0, 0), (1, 1), (3, 2), (80, 3)] {
             screen(&mut app, width, height);
+        }
+        let mut asking = asking();
+        for (width, height) in [(0, 0), (1, 1), (3, 2), (80, 3)] {
+            screen(&mut asking, width, height);
         }
     }
 

@@ -7,7 +7,10 @@
 use std::sync::{Arc, OnceLock, Weak};
 
 use tmrw_provider::{ANTHROPIC, Effort, ErrorKind, Provider, route};
-use tmrw_tools::{Background, MAX_DEPTH, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry};
+use tmrw_tools::{
+    Background, MAX_DEPTH, OnBehalfOf, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry,
+    current_approver,
+};
 use tokio::sync::mpsc;
 
 use crate::agent::Session;
@@ -103,9 +106,14 @@ impl SubagentRunner for Subagents {
         let (events, mut sink) = mpsc::channel(1);
         let tools = self.registry(&run, depth, capabilities.deferred_tools);
         let specs_version = tools.deferred_version();
+        // `start` runs inside the call of `Task`: the approver in scope is the parent's, and a
+        // background subagent keeps it after that call is over.
+        let approver = current_approver()
+            .map(|parent| Arc::new(OnBehalfOf::new(parent, run.agent.name.clone())) as _);
         let mut session = Session {
             id: SessionId(id.clone()),
             events,
+            approver,
             history: History::default(),
             depth,
             specs: tools.shared_specs(),

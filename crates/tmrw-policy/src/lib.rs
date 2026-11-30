@@ -67,6 +67,11 @@ impl Policy {
         }
     }
 
+    /// Changes what a call may do when no rule decides, from the next check on.
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+    }
+
     pub fn add_directory(&mut self, directory: &Path) {
         self.workspace.add_directory(directory);
     }

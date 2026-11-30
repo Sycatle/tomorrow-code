@@ -14,7 +14,7 @@ use tmrw_provider::{
     AccountSwitch, ContentBlock, Effort, ErrorKind, Message, Provider, ProviderError, Request,
     Role, SharedMessage, StopReason, StreamEvent, ToolSpec, Usage,
 };
-use tmrw_tools::{Tool, ToolRegistry};
+use tmrw_tools::{Answer, Question, Tool, ToolRegistry, ask_user};
 use tokio::sync::mpsc;
 
 type Script = Vec<Result<StreamEvent, ProviderError>>;
@@ -759,6 +759,186 @@ async fn concurrent_tools_of_a_message_run_together_and_answer_in_order() {
             "call t1", "call t2", "call t3", "t1=1", "t2=2", "t3=3", "call t4", "t4=4"
         ]
     );
+}
+
+/// A tool that asks the user before it does anything, as the permission guard of a host does.
+struct Ask;
+
+impl Tool for Ask {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            defer_loading: false,
+            name: "Ask".into(),
+            description: String::new(),
+            input_schema: json!({ "type": "object" }),
+        }
+    }
+
+    fn call(&self, _input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async {
+            let question = Question {
+                tool: "Ask".into(),
+                summary: "rm -rf build".into(),
+                reason: "needs approval".into(),
+                rule: Some("Ask".into()),
+                agent: None,
+            };
+            match ask_user(question).await {
+                Some(Answer::Allow) => Ok("allowed".into()),
+                Some(Answer::Deny { instruction }) => Err(format!("denied: {instruction:?}")),
+                None => Err("nobody to ask".into()),
+            }
+        })
+    }
+}
+
+fn asking_core(provider: Arc<ScriptedProvider>, dir: &std::path::Path) -> Harness {
+    Harness::open(AgentConfig {
+        tools: Arc::new(|| {
+            let mut tools = ToolRegistry::new();
+            tools.register(Ask);
+            tools
+        }),
+        ..config(provider, dir)
+    })
+}
+
+fn ask_script() -> Vec<Script> {
+    vec![
+        tool_reply("t1", "Ask", json!({}), usage(1, 1)),
+        text_reply("done", 1, 1),
+    ]
+}
+
+impl Harness {
+    /// The permission request the session is waiting on: its id and what it asks.
+    async fn request(&mut self) -> (String, Question) {
+        loop {
+            match self.next().await {
+                Event::PermissionRequest { id, question, .. } => return (id, question),
+                event @ (Event::TurnEnd { .. } | Event::Error { .. }) => {
+                    panic!("the turn ended without a question: {event:?}")
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn reply(&self, id: &str, answer: Answer) {
+        self.commands
+            .send(Command::Permission {
+                id: id.into(),
+                answer,
+            })
+            .await
+            .unwrap();
+    }
+}
+
+fn result_of(events: &[Event]) -> (String, bool) {
+    events
+        .iter()
+        .find_map(|event| match event {
+            Event::ToolResult {
+                content, is_error, ..
+            } => Some((content.text(), *is_error)),
+            _ => None,
+        })
+        .expect("the call has a result")
+}
+
+#[tokio::test]
+async fn a_tool_that_asks_waits_for_the_answer_and_runs_on_allow() {
+    let provider = ScriptedProvider::new(ask_script());
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = asking_core(provider, dir.path());
+
+    core.prompt("go").await;
+    let (id, question) = core.request().await;
+    assert_eq!(id, "perm-1");
+    assert_eq!(question.summary, "rm -rf build");
+    assert_eq!(question.agent, None);
+    core.reply(&id, Answer::Allow).await;
+
+    let events = core.turn().await;
+    assert_eq!(result_of(&events), ("allowed".into(), false));
+    assert!(matches!(events.last(), Some(Event::TurnEnd { .. })));
+}
+
+#[tokio::test]
+async fn a_refusal_reaches_the_tool_with_what_the_user_said() {
+    let provider = ScriptedProvider::new(ask_script());
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = asking_core(provider, dir.path());
+
+    core.prompt("go").await;
+    let (id, _) = core.request().await;
+    core.reply(
+        &id,
+        Answer::Deny {
+            instruction: Some("use ls".into()),
+        },
+    )
+    .await;
+
+    let events = core.turn().await;
+    assert_eq!(
+        result_of(&events),
+        ("denied: Some(\"use ls\")".into(), true)
+    );
+}
+
+#[tokio::test]
+async fn an_answer_for_another_id_changes_nothing() {
+    let provider = ScriptedProvider::new(ask_script());
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = asking_core(provider, dir.path());
+
+    core.prompt("go").await;
+    let (id, _) = core.request().await;
+    core.reply("perm-99", Answer::Allow).await;
+    core.reply(&id, Answer::Deny { instruction: None }).await;
+
+    let events = core.turn().await;
+    assert_eq!(result_of(&events), ("denied: None".into(), true));
+}
+
+#[tokio::test]
+async fn an_interrupt_ends_a_turn_that_waits_for_an_answer_and_a_late_answer_is_ignored() {
+    let provider = ScriptedProvider::new(vec![
+        tool_reply("t1", "Ask", json!({}), usage(1, 1)),
+        text_reply("again", 1, 1),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = asking_core(provider, dir.path());
+
+    core.prompt("go").await;
+    let (id, _) = core.request().await;
+    core.interrupt().await;
+    assert!(matches!(
+        core.turn().await.last(),
+        Some(Event::Interrupted { .. })
+    ));
+
+    core.reply(&id, Answer::Allow).await;
+    core.prompt("again").await;
+    assert!(matches!(
+        core.turn().await.last(),
+        Some(Event::TurnEnd { .. })
+    ));
+}
+
+#[tokio::test]
+async fn a_tool_without_anyone_to_ask_is_told_so() {
+    let question = Question {
+        tool: "Ask".into(),
+        summary: String::new(),
+        reason: String::new(),
+        rule: None,
+        agent: None,
+    };
+
+    assert_eq!(ask_user(question).await, None);
 }
 
 #[tokio::test]

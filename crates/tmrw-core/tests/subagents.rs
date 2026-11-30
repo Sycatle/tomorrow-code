@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
+use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
 use serde_json::{Value, json};
 use tmrw_core::{
@@ -10,10 +11,11 @@ use tmrw_core::{
 };
 use tmrw_provider::{
     ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role, SharedMessage,
-    StopReason, StreamEvent, Usage,
+    StopReason, StreamEvent, ToolSpec, Usage,
 };
 use tmrw_tools::{
-    Background, CALLER, Caller, SubagentRun, Task, Tool, ToolRegistry, builtin_agents,
+    Answer, Background, CALLER, Caller, Question, SubagentRun, Task, Tool, ToolRegistry, ask_user,
+    builtin_agents,
 };
 use tokio::sync::mpsc;
 
@@ -118,12 +120,45 @@ fn tool_names(request: &Request) -> Vec<&str> {
         .collect()
 }
 
+/// A `Bash` that asks the user before it answers, as the permission guard of a host does.
+struct AskingBash;
+
+impl Tool for AskingBash {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            defer_loading: false,
+            name: "Bash".into(),
+            description: String::new(),
+            input_schema: json!({ "type": "object" }),
+        }
+    }
+
+    fn call(&self, _input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async {
+            let question = Question {
+                tool: "Bash".into(),
+                summary: "ls".into(),
+                reason: "needs approval".into(),
+                rule: None,
+                agent: None,
+            };
+            match ask_user(question).await {
+                Some(Answer::Allow) => Ok("allowed".into()),
+                Some(Answer::Deny { .. }) => Err("refused".into()),
+                None => Err("nobody to ask".into()),
+            }
+        })
+    }
+}
+
 struct TestHost {
     cwd: std::path::PathBuf,
     provider: Arc<Router>,
     opened: AtomicUsize,
     parents: Mutex<Vec<String>>,
     context: Option<String>,
+    /// The `Bash` of the subagents asks the user.
+    asking: bool,
 }
 
 impl SubagentHost for TestHost {
@@ -132,7 +167,12 @@ impl SubagentHost for TestHost {
     }
 
     fn tools(&self) -> ToolRegistry {
-        ToolRegistry::core(&self.cwd)
+        let mut tools = ToolRegistry::core(&self.cwd);
+        if self.asking {
+            tools.retain(|name| name != "Bash");
+            tools.register(AskingBash);
+        }
+        tools
     }
 
     fn provider(&self) -> Arc<dyn Provider> {
@@ -170,12 +210,27 @@ impl Core {
         dir: &std::path::Path,
         context: Option<&str>,
     ) -> Self {
+        Self::build(provider, dir, context, false)
+    }
+
+    /// The `Bash` of the subagents asks the user before it answers.
+    fn start_asking(provider: Arc<Router>, dir: &std::path::Path) -> Self {
+        Self::build(provider, dir, None, true)
+    }
+
+    fn build(
+        provider: Arc<Router>,
+        dir: &std::path::Path,
+        context: Option<&str>,
+        asking: bool,
+    ) -> Self {
         let host = Arc::new(TestHost {
             cwd: dir.to_path_buf(),
             provider: provider.clone(),
             opened: AtomicUsize::new(0),
             parents: Mutex::default(),
             context: context.map(str::to_owned),
+            asking,
         });
         let background = Background::new();
         let runner = Subagents::new(host.clone(), background.clone(), None);
@@ -324,6 +379,82 @@ async fn a_subagent_runs_in_a_context_of_its_own_and_only_its_report_comes_back(
             is_error: false,
         }]
     );
+}
+
+#[tokio::test]
+async fn a_subagent_asks_through_the_channel_of_the_conversation_with_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = Router::new(|request| {
+        let parent = &*request.system == "parent system";
+        Some(match (parent, request.messages.len()) {
+            (true, 1) => tool_call("toolu_1", "Task", task_input("Explore", "list it")),
+            (true, _) => text("All listed."),
+            (false, 1) => tool_call("toolu_2", "Bash", json!({})),
+            (false, _) => text("listed"),
+        })
+    });
+    let mut core = Core::start_asking(router.clone(), dir.path());
+
+    core.prompt("go").await;
+    let (id, question) = loop {
+        match core.next().await {
+            Event::PermissionRequest { id, question, .. } => break (id, question),
+            Event::TurnEnd { .. } | Event::Error { .. } => panic!("no question came"),
+            _ => {}
+        }
+    };
+    assert_eq!(question.tool, "Bash");
+    assert_eq!(question.agent.as_deref(), Some("Explore"));
+    core.commands
+        .send(Command::Permission {
+            id,
+            answer: Answer::Allow,
+        })
+        .await
+        .unwrap();
+
+    let events = core.turn().await;
+    assert_eq!(results(&events), [("listed".to_string(), false)]);
+    let second = &router.of("child system")[1];
+    assert!(
+        texts(second).iter().any(|text| text == "allowed"),
+        "the subagent's call ran on the answer: {:?}",
+        texts(second)
+    );
+}
+
+#[tokio::test]
+async fn a_subagent_refused_by_the_user_gets_an_error_result_and_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = Router::new(|request| {
+        let parent = &*request.system == "parent system";
+        Some(match (parent, request.messages.len()) {
+            (true, 1) => tool_call("toolu_1", "Task", task_input("Explore", "list it")),
+            (true, _) => text("All listed."),
+            (false, 1) => tool_call("toolu_2", "Bash", json!({})),
+            (false, _) => text("could not list"),
+        })
+    });
+    let mut core = Core::start_asking(router.clone(), dir.path());
+
+    core.prompt("go").await;
+    let id = loop {
+        if let Event::PermissionRequest { id, .. } = core.next().await {
+            break id;
+        }
+    };
+    core.commands
+        .send(Command::Permission {
+            id,
+            answer: Answer::Deny { instruction: None },
+        })
+        .await
+        .unwrap();
+
+    let events = core.turn().await;
+    assert_eq!(results(&events), [("could not list".to_string(), false)]);
+    let second = &router.of("child system")[1];
+    assert!(texts(second).iter().any(|text| text == "refused"));
 }
 
 #[tokio::test]

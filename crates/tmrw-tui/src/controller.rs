@@ -44,6 +44,8 @@ fn key_action(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('e') if control => Action::LineEnd,
         KeyCode::Char(ch) if !control && !alt => Action::Insert(ch),
         KeyCode::Esc => Action::Interrupt,
+        KeyCode::BackTab => Action::CycleMode,
+        KeyCode::Tab if shift => Action::CycleMode,
         KeyCode::Backspace => Action::Backspace,
         KeyCode::Delete => Action::Delete,
         KeyCode::Left => Action::Left,
@@ -179,6 +181,19 @@ mod tests {
             action(&key(KeyCode::Char('x'), KeyModifiers::CONTROL)),
             None
         );
+    }
+
+    #[test]
+    fn shift_tab_cycles_the_mode_and_a_plain_tab_does_nothing() {
+        assert_eq!(
+            action(&key(KeyCode::BackTab, KeyModifiers::SHIFT)),
+            Some(Action::CycleMode)
+        );
+        assert_eq!(
+            action(&key(KeyCode::Tab, KeyModifiers::SHIFT)),
+            Some(Action::CycleMode)
+        );
+        assert_eq!(action(&plain(KeyCode::Tab)), None);
     }
 
     #[test]

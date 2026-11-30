@@ -1,26 +1,27 @@
-//! Tool permissions of a session: nobody can answer a prompt yet, so a tool is either allowed
-//! up front or refused, as in `claude -p`.
+//! Tool permissions of a session: a tool is allowed up front, refused, or, for a client that can
+//! ask, put to the person (`tmrw -p` has nobody to ask and refuses, as `claude -p` does).
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use futures::future::BoxFuture;
 use serde_json::Value;
 use tmrw_policy::{
-    AskKind, Behavior, Confinement, DENIED_PREFIX, Decision, Mode, NetworkPolicy, Policy,
+    Ask, AskKind, Behavior, Confinement, DENIED_PREFIX, Decision, Mode, NetworkPolicy, Policy,
 };
 use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::{Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
-use tmrw_tools::{Bash, Failure, Tool};
+use tmrw_tools::{Answer, Bash, Failure, Question, Tool, ask_user};
 
+use super::rules::{LocalSettings, rule_for, summarize};
 use crate::cli::PermissionMode;
 
-/// Where a call that would ask goes unanswered: it tells the model, and the person reading, why.
+/// Who a call that would ask can turn to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Audience {
-    /// `tmrw -p`: nobody is there.
+    /// `tmrw -p`: nobody is there, the call is refused and the model is told why.
     Headless,
-    /// The terminal client, whose approval dialog is not built yet.
+    /// The terminal client: a person answers through its dialog.
     Terminal,
 }
 
@@ -32,16 +33,30 @@ impl Audience {
             Self::Terminal => "tmrw cannot ask for approval yet",
         }
     }
+
+    fn can_ask(self) -> bool {
+        self == Self::Terminal
+    }
+}
+
+/// What changes while the session runs: the policy and the mode it was built from.
+#[derive(Debug)]
+struct Live {
+    policy: Policy,
+    mode: PermissionMode,
 }
 
 /// The rules of `~/.claude/settings.json`, `.claude/settings.json` and
 /// `.claude/settings.local.json`, `--allowedTools`, `--disallowedTools` and the permission mode,
-/// evaluated by `tmrw-policy` (ADR 0010).
+/// evaluated by `tmrw-policy` (ADR 0010). The clones share the rules and the mode: what a person
+/// allows or switches applies to every tool at once.
 #[derive(Debug, Clone)]
 pub struct Permissions {
-    policy: Policy,
+    live: Arc<RwLock<Live>>,
     sandbox: SandboxState,
     audience: Audience,
+    cwd: PathBuf,
+    local: LocalSettings,
 }
 
 /// What the `sandbox` settings came to on this machine.
@@ -62,8 +77,9 @@ impl std::fmt::Debug for SandboxState {
     }
 }
 
-/// The proxy asks the policy about each host. Nobody can answer a prompt yet, so a host that needs
-/// one is refused, and the refusal reaches the model with the command's output.
+/// The proxy asks the policy about each host. A host that needs a prompt is refused, whoever is
+/// there: the dialog covers tool calls, not the network yet. The refusal reaches the model with the
+/// command's output.
 struct PolicyGate(NetworkPolicy, Audience);
 
 impl Gate for PolicyGate {
@@ -101,29 +117,75 @@ impl Permissions {
         }
         // The output files of background commands: the model reads them with `Read`.
         policy.add_read_directory(&tmrw_tools::scratch_dir());
-        let mut permissions = Self::with_flags(policy, allowed, disallowed, audience);
+        let mut permissions = Self::with_flags(policy, mode, allowed, disallowed, audience, cwd);
         permissions.start_sandbox(cwd, home.as_deref(), config_dir.as_deref());
         permissions
     }
 
     fn with_flags(
         mut policy: Policy,
+        mode: PermissionMode,
         allowed: &[String],
         disallowed: &[String],
         audience: Audience,
+        cwd: &Path,
     ) -> Self {
         policy.add_rules(Behavior::Allow, allowed);
         policy.add_rules(Behavior::Deny, disallowed);
         Self {
-            policy,
+            live: Arc::new(RwLock::new(Live { policy, mode })),
             sandbox: SandboxState::Off,
             audience,
+            cwd: cwd.to_path_buf(),
+            local: LocalSettings::of(cwd),
         }
+    }
+
+    fn read(&self) -> RwLockReadGuard<'_, Live> {
+        self.live
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, Live> {
+        self.live
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Allows `rule` from now on: for the running session at once, and for the next ones through
+    /// the `.claude/settings.local.json` of the project.
+    ///
+    /// # Errors
+    /// The file cannot be updated; the session keeps the rule all the same.
+    pub fn remember(&self, rule: &str) -> Result<(), String> {
+        self.write()
+            .policy
+            .add_rules(Behavior::Allow, &[rule.to_owned()]);
+        self.local.allow(rule)
+    }
+
+    /// Moves to the next mode of Shift+Tab: `default`, `acceptEdits`, `plan`, and back. Any other
+    /// mode goes back to `default`.
+    pub fn cycle_mode(&self) -> PermissionMode {
+        let mut live = self.write();
+        live.mode = match live.mode {
+            PermissionMode::Default | PermissionMode::Manual | PermissionMode::Auto => {
+                PermissionMode::AcceptEdits
+            }
+            PermissionMode::AcceptEdits => PermissionMode::Plan,
+            PermissionMode::Plan | PermissionMode::DontAsk | PermissionMode::BypassPermissions => {
+                PermissionMode::Default
+            }
+        };
+        let mode = live.mode;
+        live.policy.set_mode(policy_mode(mode));
+        mode
     }
 
     /// Builds the sandbox the settings ask for, if this machine can run it.
     fn start_sandbox(&mut self, cwd: &Path, home: Option<&Path>, config_dir: Option<&Path>) {
-        if !self.policy.sandbox().enabled() {
+        if !self.read().policy.sandbox().enabled() {
             return;
         }
         self.sandbox = match self
@@ -134,8 +196,8 @@ impl Permissions {
             Ok(sandbox) => SandboxState::On(Arc::new(sandbox)),
             Err(unavailable) => SandboxState::Unavailable(unavailable.0),
         };
-        self.policy
-            .set_sandbox_available(matches!(self.sandbox, SandboxState::On(_)));
+        let available = matches!(self.sandbox, SandboxState::On(_));
+        self.write().policy.set_sandbox_available(available);
     }
 
     /// A rule that is not an absolute path is skipped and the rest of the sandbox stays in force:
@@ -147,11 +209,12 @@ impl Permissions {
         home: Option<&Path>,
         config_dir: Option<&Path>,
     ) -> Result<tmrw_sandbox::Config, NotAbsolute> {
-        let settings = self.policy.sandbox();
+        let live = self.read();
+        let settings = live.policy.sandbox();
         let filesystem = settings.filesystem();
-        let gate = Arc::new(PolicyGate(self.policy.network_policy(), self.audience));
+        let gate = Arc::new(PolicyGate(live.policy.network_policy(), self.audience));
         Ok(tmrw_sandbox::Config::new(cwd.to_path_buf(), gate)?
-            .write_roots(&absolute_rules(self.policy.working_directories()))?
+            .write_roots(&absolute_rules(live.policy.working_directories()))?
             .allow_write(&absolute_rules(filesystem.allow_write()))?
             .deny_write(&absolute_rules(filesystem.deny_write()))?
             .deny_read(&absolute_rules(filesystem.deny_read()))?
@@ -171,7 +234,9 @@ impl Permissions {
         match &self.sandbox {
             SandboxState::Off => Ok(Bash::new(cwd)),
             SandboxState::On(sandbox) => Ok(Bash::sandboxed(cwd, sandbox.clone())),
-            SandboxState::Unavailable(reason) if self.policy.sandbox().fail_if_unavailable() => {
+            SandboxState::Unavailable(reason)
+                if self.read().policy.sandbox().fail_if_unavailable() =>
+            {
                 Err(format!(
                     "sandbox.failIfUnavailable is set and the sandbox is unavailable: {reason}"
                 ))
@@ -187,41 +252,90 @@ impl Permissions {
 
     /// The hosts `WebSearch` leaves out of its results.
     pub fn blocked_search_domains(&self) -> Vec<String> {
-        self.policy.blocked_search_domains()
+        self.read().policy.blocked_search_domains()
     }
 
-    /// `Ok` lets the call run; `Err` is the content of the refusing `tool_result`. Nobody can
-    /// answer a prompt yet, so what would ask is refused as well.
+    /// `Ok` lets the call run; `Err` is the content of the refusing `tool_result`. What would ask
+    /// is refused here: [`Permissions::admit`] is the one that puts it to a person.
     pub fn check(&self, tool: &str, input: &Value) -> Result<(), String> {
-        let cannot_ask = self.audience.cannot_ask();
-        match self.policy.check(tool, input) {
+        match self.read().policy.check(tool, input) {
             Decision::Allow => Ok(()),
             Decision::Deny(reason) => Err(format!("{DENIED_PREFIX} {reason}.")),
-            Decision::Ask(ask) if ask.kind() == AskKind::SandboxEscape => Err(format!(
+            Decision::Ask(ask) => Err(self.unanswered(&ask)),
+        }
+    }
+
+    /// The refusal of a call that would ask and has nobody to ask.
+    fn unanswered(&self, ask: &Ask) -> String {
+        let cannot_ask = self.audience.cannot_ask();
+        if ask.kind() == AskKind::SandboxEscape {
+            format!(
                 "{DENIED_PREFIX} {ask}, and {cannot_ask}. No flag grants \
                  sandbox_escape: run the command without dangerouslyDisableSandbox."
-            )),
-            Decision::Ask(ask) => Err(format!(
+            )
+        } else {
+            format!(
                 "{DENIED_PREFIX} {ask}, and {cannot_ask}. \
                  Allow it with --allowedTools or --permission-mode bypassPermissions."
-            )),
+            )
         }
     }
 }
 
 impl Permissions {
-    /// [`Permissions::check`], then the input the tool runs with: Bash gets
-    /// `dangerouslyDisableSandbox` set from the policy, so that an excluded command leaves the
-    /// sandbox and a request the settings do not allow is ignored.
-    fn admit(&self, tool: &str, mut input: Value) -> Result<Value, String> {
-        self.check(tool, &input)?;
+    /// What the policy decides, then, for a call that would ask, what the person answers: the
+    /// input the tool runs with. Bash gets `dangerouslyDisableSandbox` set from the policy, so
+    /// that an excluded command leaves the sandbox and a request the settings do not allow is
+    /// ignored.
+    async fn admit(&self, tool: &str, mut input: Value) -> Result<Value, String> {
+        // The decision is taken before the wait: the lock is never held across it.
+        let decision = self.read().policy.check(tool, &input);
+        match decision {
+            Decision::Allow => {}
+            Decision::Deny(reason) => return Err(format!("{DENIED_PREFIX} {reason}.")),
+            Decision::Ask(ask) => self.consult(tool, &input, &ask).await?,
+        }
+        let live = self.read();
         if tool == "Bash"
-            && self.policy.sandbox_active()
-            && let Some(fields) = input.as_object().map(|_| self.policy.bash_run(&input))
+            && live.policy.sandbox_active()
+            && let Some(fields) = input.as_object().map(|_| live.policy.bash_run(&input))
         {
             input["dangerouslyDisableSandbox"] = Value::Bool(fields == Confinement::Unsandboxed);
         }
         Ok(input)
+    }
+
+    /// Puts a call that would ask to the person, when there is one. A run outside the sandbox
+    /// is never put to them: no answer grants it.
+    async fn consult(&self, tool: &str, input: &Value, ask: &Ask) -> Result<(), String> {
+        if !self.audience.can_ask() || ask.kind() == AskKind::SandboxEscape {
+            return Err(self.unanswered(ask));
+        }
+        let question = Question {
+            tool: tool.to_owned(),
+            summary: summarize(tool, input),
+            reason: ask.reason().to_owned(),
+            rule: rule_for(tool, input, &self.cwd),
+            agent: None,
+        };
+        match ask_user(question).await {
+            None => Err(self.unanswered(ask)),
+            Some(Answer::Allow) => Ok(()),
+            Some(Answer::Deny { instruction }) => Err(declined(tool, instruction.as_deref())),
+        }
+    }
+}
+
+/// What the model reads when the person says no.
+fn declined(tool: &str, instruction: Option<&str>) -> String {
+    match instruction.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(text) => format!(
+            "{DENIED_PREFIX} the user declined this {tool} call and said what to do instead: {text}"
+        ),
+        None => format!(
+            "{DENIED_PREFIX} the user declined this {tool} call. Do not repeat it as it is: \
+             try another approach or ask the user what to do."
+        ),
     }
 }
 
@@ -271,31 +385,29 @@ impl Tool for Guarded {
 
     /// A refusal is a [`Failure::denied`]: the event says so, and nobody reads the text for it.
     fn call_content(&self, input: Value) -> BoxFuture<'_, Result<ToolContent, Failure>> {
-        let name = self.inner.spec().name;
-        match self.permissions.admit(&name, input) {
-            Ok(input) => {
-                let call = self.inner.call_content(input);
-                Box::pin(async move {
-                    match call.await {
-                        // A command the sandbox kept off the network is a refused request.
-                        Err(failure)
-                            if name == "Bash"
-                                && failure
-                                    .content()
-                                    .text()
-                                    .contains(tmrw_sandbox::NETWORK_REFUSED) =>
-                        {
-                            Err(Failure::denied(format!(
-                                "{DENIED_PREFIX} {}",
-                                failure.content().text()
-                            )))
-                        }
-                        other => other,
-                    }
-                })
+        Box::pin(async move {
+            let name = self.inner.spec().name;
+            let input = match self.permissions.admit(&name, input).await {
+                Ok(input) => input,
+                Err(refusal) => return Err(Failure::denied(refusal)),
+            };
+            match self.inner.call_content(input).await {
+                // A command the sandbox kept off the network is a refused request.
+                Err(failure)
+                    if name == "Bash"
+                        && failure
+                            .content()
+                            .text()
+                            .contains(tmrw_sandbox::NETWORK_REFUSED) =>
+                {
+                    Err(Failure::denied(format!(
+                        "{DENIED_PREFIX} {}",
+                        failure.content().text()
+                    )))
+                }
+                other => other,
             }
-            Err(refusal) => Box::pin(async move { Err(Failure::denied(refusal)) }),
-        }
+        })
     }
 }
 
@@ -310,7 +422,10 @@ fn absolute_rules(paths: &[PathBuf]) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use serde_json::json;
+    use tmrw_tools::{APPROVER, Approver};
 
     use super::*;
 
@@ -320,7 +435,14 @@ mod tests {
     fn permissions(mode: PermissionMode, allow: &[&str], deny: &[&str]) -> Permissions {
         let owned = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let policy = Policy::new(policy_mode(mode), Path::new(CWD), None);
-        Permissions::with_flags(policy, &owned(allow), &owned(deny), Audience::Headless)
+        Permissions::with_flags(
+            policy,
+            mode,
+            &owned(allow),
+            &owned(deny),
+            Audience::Headless,
+            Path::new(CWD),
+        )
     }
 
     fn bash(command: &str) -> Value {
@@ -456,21 +578,30 @@ mod tests {
                 &settings.to_string(),
             )
             .unwrap();
-        Permissions::with_flags(policy, &[], &[], Audience::Headless)
+        Permissions::with_flags(
+            policy,
+            PermissionMode::Default,
+            &[],
+            &[],
+            Audience::Headless,
+            Path::new(CWD),
+        )
     }
 
     #[test]
     fn a_relative_sandbox_rule_is_skipped_and_the_configuration_stays_valid() {
         let p = with_relative_rules();
-        let settings = p.policy.sandbox();
-        let filesystem = settings.filesystem();
-        assert!(
-            filesystem
-                .allow_write()
-                .iter()
-                .any(|path| path.is_relative())
-        );
-        assert!(filesystem.deny_read().iter().all(|path| path.is_relative()));
+        {
+            let live = p.read();
+            let filesystem = live.policy.sandbox().filesystem();
+            assert!(
+                filesystem
+                    .allow_write()
+                    .iter()
+                    .any(|path| path.is_relative())
+            );
+            assert!(filesystem.deny_read().iter().all(|path| path.is_relative()));
+        }
         assert!(
             p.sandbox_config(Path::new(CWD), None, None).is_ok(),
             "a relative rule must not refuse the configuration"
@@ -491,5 +622,142 @@ mod tests {
         if let SandboxState::Unavailable(reason) = &p.sandbox {
             assert!(!reason.contains("invalid sandbox rule"), "{reason}");
         }
+    }
+
+    /// Answers every question the same way and keeps them.
+    struct Person {
+        answer: Answer,
+        asked: Mutex<Vec<Question>>,
+    }
+
+    impl Person {
+        fn new(answer: Answer) -> Arc<Self> {
+            Arc::new(Self {
+                answer,
+                asked: Mutex::default(),
+            })
+        }
+    }
+
+    impl Approver for Person {
+        fn ask(&self, question: Question) -> BoxFuture<'static, Answer> {
+            self.asked.lock().unwrap().push(question);
+            let answer = self.answer.clone();
+            Box::pin(async move { answer })
+        }
+    }
+
+    fn at_terminal(dir: &Path, mode: PermissionMode) -> Permissions {
+        let policy = Policy::new(policy_mode(mode), dir, None);
+        Permissions::with_flags(policy, mode, &[], &[], Audience::Terminal, dir)
+    }
+
+    async fn admit_with(
+        person: &Arc<Person>,
+        permissions: &Permissions,
+        tool: &str,
+        input: Value,
+    ) -> Result<Value, String> {
+        APPROVER
+            .scope(person.clone(), permissions.admit(tool, input))
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_call_that_would_ask_goes_to_the_person_who_allows_or_refuses_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::Default);
+
+        let yes = Person::new(Answer::Allow);
+        let input = bash("git log --oneline");
+        assert_eq!(
+            admit_with(&yes, &p, "Bash", input.clone()).await,
+            Ok(input.clone())
+        );
+        let asked = yes.asked.lock().unwrap().remove(0);
+        assert_eq!(asked.tool, "Bash");
+        assert_eq!(asked.summary, "git log --oneline");
+        assert_eq!(asked.rule.as_deref(), Some("Bash(git log:*)"));
+        assert_eq!(asked.agent, None);
+
+        let no = Person::new(Answer::Deny {
+            instruction: Some("use git show".into()),
+        });
+        let refusal = admit_with(&no, &p, "Bash", input).await.unwrap_err();
+        assert!(refusal.starts_with(DENIED_PREFIX), "{refusal}");
+        assert!(refusal.contains("use git show"), "{refusal}");
+    }
+
+    #[tokio::test]
+    async fn what_the_policy_allows_or_denies_is_not_put_to_the_person() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::Default);
+        let person = Person::new(Answer::Allow);
+
+        let read = json!({ "file_path": "a.txt" });
+        assert!(admit_with(&person, &p, "Read", read).await.is_ok());
+        p.write()
+            .policy
+            .add_rules(Behavior::Deny, &["Bash(rm:*)".to_owned()]);
+        assert!(admit_with(&person, &p, "Bash", bash("rm x")).await.is_err());
+        assert!(person.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn without_an_approver_or_in_headless_mode_a_call_that_would_ask_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::Default);
+        let refusal = p.admit("Bash", bash("ls")).await.unwrap_err();
+        assert!(refusal.contains("cannot ask"), "{refusal}");
+
+        let policy = Policy::new(Mode::Default, dir.path(), None);
+        let headless = Permissions::with_flags(
+            policy,
+            PermissionMode::Default,
+            &[],
+            &[],
+            Audience::Headless,
+            dir.path(),
+        );
+        let person = Person::new(Answer::Allow);
+        assert!(
+            admit_with(&person, &headless, "Bash", bash("ls"))
+                .await
+                .is_err()
+        );
+        assert!(person.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_remembered_rule_applies_at_once_and_is_saved_in_the_local_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::Default);
+        assert!(p.check("Bash", &bash("git log")).is_err());
+
+        p.remember("Bash(git log:*)").unwrap();
+
+        assert!(p.check("Bash", &bash("git log -3")).is_ok());
+        assert!(p.check("Bash", &bash("git push")).is_err());
+        let saved = std::fs::read_to_string(dir.path().join(".claude/settings.local.json"));
+        let saved: Value = serde_json::from_str(&saved.unwrap()).unwrap();
+        assert_eq!(saved["permissions"]["allow"], json!(["Bash(git log:*)"]));
+    }
+
+    #[test]
+    fn shift_tab_goes_round_default_accept_edits_plan_and_acts_on_the_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::Default);
+        let edit = json!({ "file_path": "a" });
+        assert!(p.check("Edit", &edit).is_err());
+
+        assert_eq!(p.cycle_mode(), PermissionMode::AcceptEdits);
+        assert!(p.check("Edit", &edit).is_ok());
+        assert_eq!(p.cycle_mode(), PermissionMode::Plan);
+        assert!(p.check("Edit", &edit).is_err());
+        assert_eq!(p.cycle_mode(), PermissionMode::Default);
+
+        let bypass = at_terminal(dir.path(), PermissionMode::BypassPermissions);
+        assert_eq!(bypass.cycle_mode(), PermissionMode::Default);
+        assert!(bypass.check("Bash", &bash("ls")).is_err());
     }
 }

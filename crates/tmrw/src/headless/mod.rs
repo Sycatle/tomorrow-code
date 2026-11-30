@@ -197,6 +197,8 @@ async fn drive(
         match event {
             Event::TextDelta { text: delta, .. } => text.push_str(&delta),
             Event::ThinkingDelta { .. } => {}
+            // The headless run has no one to ask: the permissions refuse before they would.
+            Event::PermissionRequest { .. } => {}
             // What the model said before the result is not the answer.
             Event::BackgroundResult { .. } => text.clear(),
             Event::AssistantMessage {

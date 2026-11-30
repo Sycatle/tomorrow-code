@@ -13,7 +13,7 @@ use tmrw::cli::Cli;
 use tmrw::session::{
     Audience, Connection, Env, Harness, Progress, SessionInfo, SessionPlan, Started, Startup,
 };
-use tmrw_core::{Command, Event};
+use tmrw_core::{Answer, Command, Event};
 use tmrw_provider::{
     CacheMode, Capabilities, ContentBlock, Message, Provider, ProviderError, Request, Role,
     StopReason, StreamEvent, Usage,
@@ -411,9 +411,54 @@ async fn the_plan_gives_the_id_and_the_past_before_anything_starts() {
     assert_eq!(plan.past().len(), 2);
 }
 
-#[tokio::test]
-async fn a_call_that_would_ask_is_refused_in_plain_view_and_does_not_run() {
-    let sandbox = Sandbox::new();
+/// What a turn that asks for a write shows: the questions put to the user and the result of the call.
+struct Asked {
+    questions: Vec<tmrw_core::Question>,
+    /// `(text, is_error, denied)` of the first tool result.
+    result: (String, bool, bool),
+}
+
+/// Sends the prompt, answers every permission question with `reply`, and runs the turn to its end.
+async fn say_and_reply(connection: &mut Connection, text: &str, reply: &Answer) -> Asked {
+    connection
+        .commands
+        .send(Command::Prompt { text: text.into() })
+        .await
+        .unwrap();
+    let mut questions = Vec::new();
+    let mut result = None;
+    loop {
+        match next(connection).await {
+            Event::PermissionRequest { id, question, .. } => {
+                questions.push(question);
+                connection
+                    .commands
+                    .send(Command::Permission {
+                        id,
+                        answer: reply.clone(),
+                    })
+                    .await
+                    .unwrap();
+            }
+            Event::ToolResult {
+                content,
+                is_error,
+                denied,
+                ..
+            } => {
+                result.get_or_insert((content.text(), is_error, denied));
+            }
+            Event::TurnEnd { .. } | Event::Interrupted { .. } => break,
+            _ => {}
+        }
+    }
+    Asked {
+        questions,
+        result: result.expect("the call has a result"),
+    }
+}
+
+fn write_marker(sandbox: &Sandbox) -> (std::path::PathBuf, Arc<Scripted>) {
     let marker = sandbox.work().join("marker");
     let provider = Scripted::new(vec![
         tool_use(
@@ -421,8 +466,15 @@ async fn a_call_that_would_ask_is_refused_in_plain_view_and_does_not_run() {
             "Write",
             json!({"file_path": marker.display().to_string(), "content": "x"}),
         ),
-        answer("I could not write it."),
+        answer("Done."),
     ]);
+    (marker, provider)
+}
+
+#[tokio::test]
+async fn a_call_that_would_ask_waits_for_the_user_and_runs_when_allowed() {
+    let sandbox = Sandbox::new();
+    let (marker, provider) = write_marker(&sandbox);
     let Live {
         harness,
         mut connection,
@@ -432,8 +484,98 @@ async fn a_call_that_would_ask_is_refused_in_plain_view_and_does_not_run() {
         .await
         .unwrap();
 
+    let asked = say_and_reply(&mut connection, "write the marker", &Answer::Allow).await;
+
+    assert_eq!(asked.questions.len(), 1);
+    assert_eq!(asked.questions[0].tool, "Write");
+    assert_eq!(asked.questions[0].agent, None);
+    assert!(!asked.result.1 && !asked.result.2, "{:?}", asked.result);
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "x");
+    drop(connection);
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_call_the_user_refuses_does_not_run_and_the_model_gets_the_instruction() {
+    let sandbox = Sandbox::new();
+    let (marker, provider) = write_marker(&sandbox);
+    let Live {
+        harness,
+        mut connection,
+        ..
+    } = sandbox
+        .start(&[], Audience::Terminal, &provider)
+        .await
+        .unwrap();
+    let no = Answer::Deny {
+        instruction: Some("print it instead".into()),
+    };
+
+    let asked = say_and_reply(&mut connection, "write the marker", &no).await;
+
+    assert!(asked.result.1, "{:?}", asked.result);
+    assert!(
+        asked.result.2,
+        "the event says the call was refused: {:?}",
+        asked.result
+    );
+    assert!(
+        asked.result.0.contains("print it instead"),
+        "{:?}",
+        asked.result
+    );
+    assert!(!marker.exists());
+    drop(connection);
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_rule_remembered_during_the_session_stops_the_questions_and_is_saved_in_the_project() {
+    let sandbox = Sandbox::new();
+    let (marker, provider) = write_marker(&sandbox);
+    let Live {
+        harness,
+        mut connection,
+        ..
+    } = sandbox
+        .start(&[], Audience::Terminal, &provider)
+        .await
+        .unwrap();
+    harness.permissions().remember("Write").unwrap();
+
+    let asked = say_and_reply(&mut connection, "write the marker", &Answer::Allow).await;
+
+    assert!(asked.questions.is_empty(), "{:?}", asked.questions);
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "x");
+    let saved =
+        std::fs::read_to_string(sandbox.work().join(".claude/settings.local.json")).unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved["permissions"]["allow"], json!(["Write"]));
+    drop(connection);
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_call_that_would_ask_is_refused_in_plain_view_when_nobody_can_answer() {
+    let sandbox = Sandbox::new();
+    let (marker, provider) = write_marker(&sandbox);
+    let Live {
+        harness,
+        mut connection,
+        ..
+    } = sandbox
+        .start(&[], Audience::Headless, &provider)
+        .await
+        .unwrap();
+
     let events = say(&mut connection, "write the marker").await;
 
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::PermissionRequest { .. })),
+        "nobody is asked"
+    );
     let refusal = events
         .iter()
         .find_map(|event| match event {
@@ -446,12 +588,8 @@ async fn a_call_that_would_ask_is_refused_in_plain_view_and_does_not_run() {
             _ => None,
         })
         .expect("the call has a result");
-    assert!(refusal.1, "{refusal:?}");
-    assert!(
-        refusal.2,
-        "the event says the call was refused: {refusal:?}"
-    );
-    assert!(refusal.0.contains("tmrw cannot ask for approval yet"));
+    assert!(refusal.1 && refusal.2, "{refusal:?}");
+    assert!(refusal.0.contains("cannot ask"), "{refusal:?}");
     assert!(!marker.exists());
     drop(connection);
     harness.shutdown().await;

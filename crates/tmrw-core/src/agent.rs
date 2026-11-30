@@ -8,10 +8,11 @@ use tmrw_provider::{
     AccountSwitch, ContentBlock, Effort, ErrorKind, Message, Provider, Request, Role, StopReason,
     StreamEvent, ToolContent, ToolSpec, Usage,
 };
-use tmrw_tools::{CALLER, Caller, Failure, Finished, ToolRegistry};
+use tmrw_tools::{APPROVER, Approver, CALLER, Caller, Failure, Finished, ToolRegistry};
 use tokio::sync::mpsc;
 
 use crate::context::ContextBudget;
+use crate::desk::Desk;
 use crate::history::History;
 use crate::{Command, CompactTrigger, Event, Journal, ResumedHistory, SessionId, ansi};
 
@@ -76,9 +77,11 @@ impl Core {
         let tools = (config.tools)();
         // Before the specs: a tool that joins in between is read at the first request.
         let specs_version = tools.deferred_version();
+        let desk = Desk::new(id.clone(), event_tx.clone());
         let session = Session {
             id,
             events: event_tx,
+            approver: Some(Arc::new(desk.clone())),
             frozen_head: history.opens_with_context(),
             history,
             depth: 0,
@@ -99,7 +102,7 @@ impl Core {
                 config.provider.capabilities(&config.model).max_context,
             ),
         };
-        tokio::spawn(run_session(session, command_rx));
+        tokio::spawn(run_session(session, command_rx, desk));
         (command_tx, event_rx)
     }
 }
@@ -107,6 +110,8 @@ impl Core {
 pub(crate) struct Session {
     pub(crate) id: SessionId,
     pub(crate) events: mpsc::Sender<Event>,
+    /// Who answers the questions of the tool calls; `None` when the session has nobody to ask.
+    pub(crate) approver: Option<Arc<dyn Approver>>,
     /// The conversation the requests send; the journal keeps the messages as they were produced.
     pub(crate) history: History,
     /// 0 for the main conversation, 1 for a subagent of it, and so on.
@@ -144,12 +149,14 @@ enum Queued {
 }
 
 /// Runs `work` until it ends, or until an `Interrupt` cancels it (`None`): dropping it cancels
-/// what it runs. What else arrives meanwhile is queued.
+/// what it runs. What else arrives meanwhile is queued; the answers to permission questions go
+/// to the `desk`.
 async fn until_interrupted<T>(
     work: impl Future<Output = T>,
     commands: &mut mpsc::Receiver<Command>,
     queued: &mut VecDeque<Queued>,
     commands_open: &mut bool,
+    desk: &Desk,
 ) -> Option<T> {
     tokio::pin!(work);
     loop {
@@ -161,13 +168,14 @@ async fn until_interrupted<T>(
                     queued.push_back(Queued::Compact(instructions));
                 }
                 Some(Command::Interrupt) => break None,
+                Some(Command::Permission { id, answer }) => desk.answer(&id, answer),
                 None => *commands_open = false,
             },
         }
     }
 }
 
-async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>) {
+async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>, desk: Desk) {
     let mut queued = VecDeque::new();
     let mut commands_open = true;
     loop {
@@ -178,6 +186,10 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
                 Some(Command::Prompt { text }) => Queued::Prompt(text),
                 Some(Command::Compact { instructions }) => Queued::Compact(instructions),
                 Some(Command::Interrupt) => continue,
+                Some(Command::Permission { id, answer }) => {
+                    desk.answer(&id, answer);
+                    continue;
+                }
                 None => return,
             },
         };
@@ -192,6 +204,7 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
                     &mut commands,
                     &mut queued,
                     &mut commands_open,
+                    &desk,
                 )
                 .await
             }
@@ -201,6 +214,7 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
                     &mut commands,
                     &mut queued,
                     &mut commands_open,
+                    &desk,
                 )
                 .await
             }
@@ -486,7 +500,11 @@ impl Session {
             model: self.model.clone(),
             depth: self.depth,
         };
-        CALLER.scope(caller, tool.call_content(input)).await
+        let call = CALLER.scope(caller, tool.call_content(input));
+        match &self.approver {
+            Some(approver) => APPROVER.scope(approver.clone(), call).await,
+            None => call.await,
+        }
     }
 
     /// The request moved to another account: the journal and the host are told.

@@ -239,6 +239,8 @@ impl Conversation {
                     "The conversation could not be compacted, going on with it as it is: {message}"
                 ),
             ),
+            // The dialog shows it, not the conversation.
+            Event::PermissionRequest { .. } => {}
             Event::Interrupted { .. } => {
                 self.close_turn();
                 self.notice(Level::Info, "Interrupted");
