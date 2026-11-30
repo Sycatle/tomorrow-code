@@ -2,6 +2,7 @@
 id: 0007
 title: Le contexte est une projection déterministe du journal, construite pour maximiser le cache et minimiser les tokens
 status: accepted
+amended_by: 0018
 spec: 1
 paths: ["crates/tmrw-context/**", "crates/tmrw-tools/**"]
 ---
