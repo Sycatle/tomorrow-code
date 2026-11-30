@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, OnceLock, Weak};
 
-use tmrw_provider::{ANTHROPIC, ContentBlock, Effort, ErrorKind, Message, Provider, Role, route};
+use tmrw_provider::{ANTHROPIC, Effort, ErrorKind, Provider, route};
 use tmrw_tools::{Background, MAX_DEPTH, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry};
 use tokio::sync::mpsc;
 
@@ -28,6 +28,12 @@ pub trait SubagentHost: Send + Sync {
     /// The effort the user asked for; subagents without one use the default of their model's
     /// family.
     fn effort(&self) -> Option<Effort> {
+        None
+    }
+
+    /// The project context every subagent opens with, as the main conversation does
+    /// ([`crate::AgentConfig::context`]); none by default.
+    fn context(&self) -> Option<String> {
         None
     }
 
@@ -76,7 +82,8 @@ impl Subagents {
         {
             tools.register_shared(task);
         }
-        tools.retain(|name| run.agent.allows(name));
+        let agent = run.agent.clone();
+        tools.retain(move |name| agent.allows(name));
         // After the filter: a subagent that keeps an MCP tool can always search for it.
         tools.enable_tool_search(deferred_tools);
         tools.set_background(self.background.clone());
@@ -94,12 +101,14 @@ impl SubagentRunner for Subagents {
         let id = child.id;
         let (events, mut sink) = mpsc::channel(1);
         let tools = self.registry(&run, depth, capabilities.deferred_tools);
+        let specs_version = tools.deferred_version();
         let mut session = Session {
             id: SessionId(id.clone()),
             events,
             history: History::default(),
             depth,
             specs: tools.shared_specs(),
+            specs_version,
             tools,
             provider,
             effort: self
@@ -108,6 +117,8 @@ impl SubagentRunner for Subagents {
                 .or(tmrw_context::Profile::of(&model).effort()),
             model,
             system: child.system.into(),
+            context: self.host.context(),
+            frozen_head: false,
             allowed_tools: None,
             journal: self.journal.clone(),
             max_turns: None,
@@ -121,12 +132,7 @@ impl SubagentRunner for Subagents {
             if let Some(journal) = &session.journal {
                 journal.open_child(&session.id, &parent).await;
             }
-            session
-                .record(Message {
-                    role: Role::User,
-                    content: vec![ContentBlock::Text { text: prompt }],
-                })
-                .await;
+            session.record_prompt(prompt).await;
             let outcome = session.run_turn().await;
             let text = session.history.last_text();
             match outcome {

@@ -1,0 +1,294 @@
+//! What `tmrw -p` and the terminal client share: the wiring of a session (provider, tools, system
+//! prompt, journal, subagents, MCP servers) and the way it ends. Each client then drives the core
+//! through the [`Connection`] it gets: the commands in, the events out.
+//!
+//! The wiring is in three parts. [`SessionPlan`] resolves which session starts and reads its past,
+//! and nothing else: a client can show the past at once. [`Services`] runs what lives beside the
+//! core (MCP servers, background commands), in the background when the client asks for it. The
+//! [`Harness`] assembles the core from them.
+
+mod permissions;
+mod plan;
+mod services;
+mod subagents;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use tmrw_context::{Family, Instructions, Profile};
+use tmrw_core::{AgentConfig, Command, Core, Event, SessionId};
+use tmrw_mcp::Settings;
+use tmrw_provider::Provider;
+use tmrw_store::Writer;
+use tokio::sync::{mpsc, watch};
+
+use crate::cli::{Cli, PermissionMode};
+pub use permissions::Audience;
+use permissions::Permissions;
+pub use plan::SessionPlan;
+pub use services::{Progress, Services, Startup};
+
+const DEFAULT_SYSTEM: &str = "You are Tomorrow Code, a coding agent running in a terminal. \
+Use the tools to read and search the code and to run commands, then answer concisely.";
+
+pub struct Env {
+    pub cwd: PathBuf,
+    pub journal: PathBuf,
+    /// The prompt piped on stdin, when the prompt is not an argument.
+    pub stdin: Option<String>,
+    /// The environment variables: `${VAR}` in MCP configs, `MCP_TIMEOUT`, `HOME`.
+    pub vars: HashMap<String, String>,
+    /// The account the run starts on, when the provider uses named accounts (ADR 0016).
+    pub account: Option<String>,
+    /// The model is served by a local server of the user's own, named in `tmrw.jsonc` or a
+    /// preset: it gets the profile of a small local model.
+    pub local: bool,
+}
+
+/// What the provider tells about the model once it is asked, as warnings. A client awaits it
+/// beside its work: the terminal shows the warnings when they come, `-p` before the prompt goes.
+pub type Preflight = futures::future::BoxFuture<'static, Vec<String>>;
+
+/// The two ends of a session's channels.
+pub struct Connection {
+    pub commands: mpsc::Sender<Command>,
+    pub events: mpsc::Receiver<Event>,
+}
+
+/// What a client shows of a session it started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionInfo {
+    pub id: String,
+    pub cwd: String,
+    pub model: String,
+    pub permission_mode: PermissionMode,
+    pub account: Option<String>,
+    /// The names of the tools the main conversation is given.
+    pub tool_names: Vec<String>,
+    /// The `CLAUDE.md` files the context message carries.
+    pub instructions: Vec<PathBuf>,
+}
+
+/// A session that started.
+pub struct Started {
+    pub harness: Harness,
+    pub connection: Connection,
+    pub info: SessionInfo,
+    /// What did not stop the session but the user should know.
+    pub warnings: Vec<String>,
+    /// How the MCP servers are doing, now and as they go on.
+    pub progress: watch::Receiver<Progress>,
+}
+
+/// A session that did not start, with the warnings it gave before.
+#[derive(Debug)]
+pub struct StartFailure {
+    pub message: String,
+    pub warnings: Vec<String>,
+}
+
+/// A started session: the journal, the services and the core, wired from the command line and the
+/// environment. [`Harness::shutdown`] ends what it started.
+pub struct Harness {
+    writer: Writer,
+    services: Services,
+}
+
+impl Harness {
+    /// Opens `plan` in the journal, loads the instructions, the settings and the skills, starts
+    /// the services and the core. A client that waits for nothing passes [`Startup::Immediate`]:
+    /// the MCP servers then connect while the session runs.
+    ///
+    /// # Errors
+    /// A message for the user: the journal, the MCP config or the sandbox cannot be used.
+    pub async fn start(
+        cli: &Cli,
+        env: Env,
+        plan: SessionPlan,
+        provider: Arc<dyn Provider>,
+        audience: Audience,
+        startup: Startup,
+    ) -> Result<Started, StartFailure> {
+        let mut warnings = Vec::new();
+        match Self::assemble(cli, env, plan, provider, audience, startup, &mut warnings).await {
+            Ok(mut started) => {
+                started.warnings = warnings;
+                Ok(started)
+            }
+            Err(message) => Err(StartFailure { message, warnings }),
+        }
+    }
+
+    async fn assemble(
+        cli: &Cli,
+        env: Env,
+        plan: SessionPlan,
+        provider: Arc<dyn Provider>,
+        audience: Audience,
+        startup: Startup,
+        warnings: &mut Vec<String>,
+    ) -> Result<Started, String> {
+        let cwd = env.cwd.to_string_lossy().into_owned();
+        let opened = plan.open(&env)?;
+        let session_id = opened.id;
+        let writer = opened.writer;
+
+        let model = cli.model_name();
+        let mode = if cli.dangerously_skip_permissions {
+            PermissionMode::BypassPermissions
+        } else {
+            cli.permission_mode
+        };
+        let permissions = Permissions::new(
+            mode,
+            &cli.allowed_tools,
+            &cli.disallowed_tools,
+            &env.cwd,
+            audience,
+        );
+        let bash = permissions.bash(env.cwd.clone(), warnings)?;
+        // Read from the run's variables, not the process's, so that a test has its own skills.
+        let home = env
+            .vars
+            .get("HOME")
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from);
+        let config_dir = env
+            .vars
+            .get("CLAUDE_CONFIG_DIR")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|home| home.join(".claude")));
+        let instructions = {
+            let (config_dir, home, cwd) = (config_dir.clone(), home.clone(), env.cwd.clone());
+            tokio::task::spawn_blocking(move || {
+                Instructions::load(config_dir.as_deref(), home.as_deref(), &cwd)
+            })
+            .await
+            .map_err(|error| format!("cannot read the instructions: {error}"))?
+        };
+        let mut settings = Settings::new(env.cwd.clone(), env.vars);
+        settings.config = cli.mcp_config.clone();
+        settings.strict = cli.strict_mcp_config;
+        let (services, mcp_warnings) = Services::start(settings, &permissions, startup).await?;
+        warnings.extend(mcp_warnings);
+        // `--provider` decides the family of a model whose name does not say; a model behind a local
+        // endpoint of the user's is a small local model, whatever the endpoint is called.
+        let profile = match (cli.provider, env.local) {
+            (Some(provider), _) => Family::served_by(provider.name()).profile(),
+            (None, true) => Family::Local.profile().behind_endpoint(),
+            (None, false) => Profile::of(&model),
+        };
+        let context = instructions.render();
+        let tools = subagents::registry(
+            &env.cwd,
+            config_dir.as_deref(),
+            Some(Arc::new(writer.clone())),
+            subagents::Target {
+                provider: provider.clone(),
+                model: model.clone(),
+                profile,
+                effort: cli.effort,
+                context: context.clone(),
+            },
+            &permissions,
+            bash,
+            &services,
+        );
+        let system = system_prompt(cli, &cwd, profile.system_layer(), services.note());
+        let tool_names = tools()
+            .specs()
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect::<Vec<_>>();
+
+        let core = Core::new(AgentConfig {
+            provider,
+            tools,
+            model: model.clone(),
+            system: system.into(),
+            context,
+            allowed_tools: None,
+            effort: cli.effort.or(profile.effort()),
+            journal: Some(Arc::new(writer.clone())),
+            max_turns: cli.max_turns,
+        });
+        let (commands, events) = core.open(SessionId(session_id.clone()), opened.history);
+        let info = SessionInfo {
+            id: session_id,
+            cwd,
+            model,
+            permission_mode: mode,
+            account: env.account,
+            tool_names,
+            instructions: instructions.paths().map(PathBuf::from).collect(),
+        };
+        let progress = services.progress();
+        Ok(Started {
+            harness: Self { writer, services },
+            connection: Connection { commands, events },
+            info,
+            warnings: Vec::new(),
+            progress,
+        })
+    }
+
+    /// The error that stopped the journal from recording, once.
+    pub fn journal_error(&self) -> Option<String> {
+        self.writer.take_error()
+    }
+
+    /// Ends what the session started: the commands left in the background (`claude -p` waits for
+    /// them; tmrw does not) and the MCP servers.
+    pub async fn shutdown(self) {
+        self.services.shutdown().await;
+    }
+}
+
+/// `layer` is the family's addition to the default prompt: a `--system-prompt` replaces both.
+/// The note on MCP servers follows, so that the prompt only changes with the servers, never within
+/// a session. The project instructions are not here: they open the conversation (ADR 0015).
+fn system_prompt(cli: &Cli, cwd: &str, layer: &str, mcp_note: Option<String>) -> String {
+    let mut system = cli.system_prompt.clone().unwrap_or_else(|| {
+        let layer = if layer.is_empty() {
+            String::new()
+        } else {
+            format!("\n\n{layer}")
+        };
+        format!("{DEFAULT_SYSTEM}{layer}\n\nWorking directory: {cwd}")
+    });
+    for part in [cli.append_system_prompt.clone(), mcp_note]
+        .into_iter()
+        .flatten()
+    {
+        system.push_str("\n\n");
+        system.push_str(&part);
+    }
+    system
+}
+
+pub(crate) fn is_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.char_indices().all(|(at, ch)| match at {
+            8 | 13 | 18 | 23 => ch == '-',
+            _ => ch.is_ascii_hexdigit(),
+        })
+}
+
+/// A random version 4 UUID, for session ids and the `uuid` of each output line.
+pub(crate) fn uuid() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("the system provides randomness");
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = bytes.map(|byte| format!("{byte:02x}")).concat();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
+}

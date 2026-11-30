@@ -8,7 +8,7 @@ use tmrw_provider::{
     ContentBlock, Effort, ErrorKind, Message, Provider, Request, Role, StopReason, StreamEvent,
     ToolContent, ToolSpec, Usage,
 };
-use tmrw_tools::{CALLER, Caller, Finished, ToolRegistry};
+use tmrw_tools::{CALLER, Caller, Failure, Finished, ToolRegistry};
 use tokio::sync::mpsc;
 
 use crate::history::History;
@@ -32,6 +32,10 @@ pub struct AgentConfig {
     pub tools: ToolFactory,
     pub model: String,
     pub system: Arc<str>,
+    /// The project context (`CLAUDE.md`), already framed: the first message of every new
+    /// conversation, ahead of its first prompt and journaled with it. A resumed conversation keeps
+    /// the one its journal holds, so the bytes of its prefix do not change (ADR 0015).
+    pub context: Option<String>,
     /// Tool names the model may run; `None` allows every registered tool.
     pub allowed_tools: Option<Vec<String>>,
     /// The reasoning effort of every request; the adapter maps it to what the model accepts.
@@ -69,16 +73,21 @@ impl Core {
         let (event_tx, event_rx) = mpsc::channel(CHANNEL_CAPACITY);
         let config = &self.config;
         let tools = (config.tools)();
+        // Before the specs: a tool that joins in between is read at the first request.
+        let specs_version = tools.deferred_version();
         let session = Session {
             id,
             events: event_tx,
+            frozen_head: history.opens_with_context(),
             history,
             depth: 0,
             specs: tools.shared_specs(),
+            specs_version,
             tools,
             provider: config.provider.clone(),
             model: config.model.clone(),
             system: config.system.clone(),
+            context: config.context.clone(),
             effort: config.effort,
             allowed_tools: config.allowed_tools.clone(),
             journal: config.journal.clone(),
@@ -100,9 +109,16 @@ pub(crate) struct Session {
     pub(crate) tools: ToolRegistry,
     /// The specs of `tools`, as the requests send them.
     pub(crate) specs: Arc<[ToolSpec]>,
+    /// The version of the deferred tools `specs` were read at: MCP tools that arrive later change
+    /// it, and the next request reads the specs again.
+    pub(crate) specs_version: u64,
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) model: String,
     pub(crate) system: Arc<str>,
+    /// What a conversation that is still empty opens with.
+    pub(crate) context: Option<String>,
+    /// The conversation opens with its context message.
+    pub(crate) frozen_head: bool,
     pub(crate) effort: Option<Effort>,
     pub(crate) allowed_tools: Option<Vec<String>>,
     pub(crate) journal: Option<Arc<dyn Journal>>,
@@ -127,12 +143,7 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
                 None => return,
             },
         };
-        session
-            .record(Message {
-                role: Role::User,
-                content: vec![ContentBlock::Text { text }],
-            })
-            .await;
+        session.record_prompt(text).await;
 
         let outcome = {
             // Dropping the turn cancels what it runs: the model call, the tools, the subagents
@@ -170,6 +181,16 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
 }
 
 impl Session {
+    /// Reads the specs again when a deferred tool joined since they were read. They go after the
+    /// cache breakpoint: the cached prefix does not change.
+    fn refresh_specs(&mut self) {
+        let version = self.tools.deferred_version();
+        if version != self.specs_version {
+            self.specs_version = version;
+            self.specs = self.tools.shared_specs();
+        }
+    }
+
     /// Runs provider calls and tools until the model stops asking for tools. Returns the event
     /// that closes the turn: `TurnEnd` or `Error`.
     pub(crate) async fn run_turn(&mut self) -> Result<Event, Closed> {
@@ -179,6 +200,7 @@ impl Session {
                 return Ok(self.error(ErrorKind::InvalidRequest, MAX_TURNS.into()));
             }
             self.calls += 1;
+            self.refresh_specs();
             let started = Instant::now();
             let mut stream = self.provider.stream(Request {
                 model: self.model.clone(),
@@ -189,6 +211,7 @@ impl Session {
                 effort: self.effort,
                 // One conversation is one cache key: its turns share their prefix.
                 cache_key: Some(self.id.0.clone()),
+                frozen_head: self.frozen_head,
             });
             let mut done = None;
             while let Some(item) = stream.next().await {
@@ -296,6 +319,26 @@ impl Session {
         }
     }
 
+    /// Records the prompt of a turn. The first prompt of a new conversation follows the context
+    /// message, which is written first, once; the history merges the two into one user message.
+    pub(crate) async fn record_prompt(&mut self, text: String) {
+        if self.history.is_empty()
+            && let Some(context) = self.context.clone()
+        {
+            self.record(Message {
+                role: Role::User,
+                content: vec![ContentBlock::Text { text: context }],
+            })
+            .await;
+            self.frozen_head = true;
+        }
+        self.record(Message {
+            role: Role::User,
+            content: vec![ContentBlock::Text { text }],
+        })
+        .await;
+    }
+
     /// Adds `message` to the history, writes its bytes to the journal as they are and waits until
     /// the journal holds it.
     pub(crate) async fn record(&mut self, message: Message) {
@@ -335,15 +378,19 @@ impl Session {
             while let Some((id, result)) = outcomes.next().await {
                 // One place for every tool, the MCP ones included: escape sequences never reach
                 // the model's context nor the events.
-                let (content, is_error) = match result {
-                    Ok(content) => (ansi::strip_content(content), false),
-                    Err(content) => (ansi::strip_content(content.into()), true),
+                let (content, is_error, denied) = match result {
+                    Ok(content) => (ansi::strip_content(content), false, false),
+                    Err(failure) => {
+                        let denied = failure.is_denied();
+                        (ansi::strip_content(failure.into_content()), true, denied)
+                    }
                 };
                 self.emit(Event::ToolResult {
                     session_id: self.id.clone(),
                     id: id.clone(),
                     content: content.clone(),
                     is_error,
+                    denied,
                 })
                 .await?;
                 results.push(ContentBlock::ToolResult {
@@ -379,19 +426,19 @@ impl Session {
         Ok(blocks)
     }
 
-    async fn run_tool(&self, name: &str, input: Value) -> Result<ToolContent, String> {
+    async fn run_tool(&self, name: &str, input: Value) -> Result<ToolContent, Failure> {
         let allowed = self
             .allowed_tools
             .as_ref()
             .is_none_or(|allowed| allowed.iter().any(|entry| entry == name));
         if !allowed {
-            return Err(format!(
+            return Err(Failure::error(format!(
                 "Tool {name} is not allowed in this session (allowedTools). \
                  Use one of the allowed tools or finish without it."
-            ));
+            )));
         }
         let Some(tool) = self.tools.get(name) else {
-            return Err(format!("Unknown tool: {name}"));
+            return Err(Failure::error(format!("Unknown tool: {name}")));
         };
         let caller = Caller {
             session: self.id.0.clone(),

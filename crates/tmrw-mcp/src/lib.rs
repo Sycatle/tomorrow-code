@@ -13,5 +13,5 @@ mod transport;
 
 pub use config::{Paths, Scope};
 pub use manage::{Command, Kind, run};
-pub use manager::{Manager, ServerInfo, Settings, Status};
+pub use manager::{Manager, Roster, ServerInfo, Settings, Status};
 pub use tool::McpTool;

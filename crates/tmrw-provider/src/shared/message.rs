@@ -1,7 +1,8 @@
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bytes::Bytes;
+use serde_json::{Value, json};
 
 use super::json::canonical;
 use super::wire::{Translation, WireCache, WireFormat};
@@ -23,6 +24,8 @@ struct Inner {
     index: Index,
     /// The message in the wire format of an adapter, made the first time it is sent.
     wire: WireCache,
+    /// The message as a JSON object, built the first time a body needs to change a block of it.
+    json: OnceLock<Value>,
 }
 
 /// What the typed blocks of a message tell, so that nobody searches the text for it.
@@ -185,7 +188,14 @@ impl SharedMessage {
             content: content.into_boxed_str(),
             index,
             wire: WireCache::default(),
+            json: OnceLock::new(),
         }))
+    }
+
+    /// The message as a JSON object (`role` and `content`), parsed once for as long as the message
+    /// lives. A body that must change a block of it works on a clone.
+    pub(crate) fn json(&self) -> &Value {
+        self.0.json.get_or_init(|| json!(self.message()))
     }
 
     pub fn role(&self) -> Role {
@@ -348,6 +358,22 @@ mod tests {
             "a text that looks like a call is not one"
         );
         assert!(plain.references().is_empty());
+    }
+
+    #[test]
+    fn the_json_form_is_the_message_and_is_made_once() {
+        let message = SharedMessage::new(&text(Role::User, "a"));
+
+        let json = message.json();
+
+        assert_eq!(
+            *json,
+            json!({"role": "user", "content": [{"type": "text", "text": "a"}]})
+        );
+        assert!(
+            std::ptr::eq(json, message.clone().json()),
+            "shared by clones"
+        );
     }
 
     #[test]

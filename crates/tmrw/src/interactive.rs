@@ -1,0 +1,194 @@
+//! `tmrw` with no `-p`: the full-screen terminal client.
+//!
+//! The session is wired by the same [`Harness`] as `tmrw -p`; this module only gives the screen
+//! its header and its first lines (the resumed past, the warnings, the instructions loaded) and
+//! hands the channels to `tmrw-tui`. A permission that would ask is refused as in `-p`, and the
+//! refusal shows in the conversation.
+//!
+//! The screen does not wait for what is slow. The MCP servers connect in the background
+//! ([`Startup::Immediate`]) and the status line says which ones are still connecting; a server
+//! that fails, and what the provider's preflight finds, come as notices when they are known.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use tmrw_provider::{Message, Provider};
+use tmrw_tui::{App, Header, Level, Update};
+use tokio::sync::{mpsc, watch};
+
+use crate::cli::Cli;
+use crate::session::{
+    Audience, Connection, Env, Harness, Preflight, Progress, SessionInfo, SessionPlan, Started,
+    Startup,
+};
+
+/// Runs the terminal client until the user quits and returns the exit code. `preflight` is what
+/// the provider can tell about the model once it has been asked: it is awaited beside the screen.
+pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Preflight) -> i32 {
+    let plan = match SessionPlan::resolve(cli, &env) {
+        Ok(plan) => plan,
+        Err(message) => {
+            eprintln!("Error: {message}");
+            return 1;
+        }
+    };
+    let past = plan.past();
+    let started = Harness::start(
+        cli,
+        env,
+        plan,
+        provider,
+        Audience::Terminal,
+        Startup::Immediate,
+    )
+    .await;
+    let Started {
+        harness,
+        connection: Connection { commands, events },
+        info,
+        warnings,
+        progress,
+    } = match started {
+        Ok(started) => started,
+        Err(failure) => {
+            failure
+                .warnings
+                .iter()
+                .for_each(|warning| eprintln!("Warning: {warning}"));
+            eprintln!("Error: {}", failure.message);
+            return 1;
+        }
+    };
+    let app = opening_screen(&info, &past, warnings);
+    let (updates, news) = mpsc::unbounded_channel();
+    let reporter = tokio::spawn(report(progress, preflight, updates));
+    let result = tmrw_tui::run(app, commands, events, news, cli.prompt.clone()).await;
+    reporter.abort();
+    if let Some(error) = harness.journal_error() {
+        eprintln!("Warning: the journal stopped recording: {error}");
+    }
+    harness.shutdown().await;
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("Error: the terminal failed: {error}");
+            1
+        }
+    }
+}
+
+fn opening_screen(info: &SessionInfo, past: &[Message], warnings: Vec<String>) -> App {
+    let mut app = App::new(Header {
+        model: info.model.clone(),
+        session_id: info.id.clone(),
+        permission_mode: info.permission_mode.name().to_owned(),
+        cwd: info.cwd.clone(),
+    });
+    if !past.is_empty() {
+        app.replay(past);
+        app.notice(Level::Info, format!("Resumed session {}", info.id));
+    }
+    for warning in warnings {
+        app.notice(Level::Warning, warning);
+    }
+    if !info.instructions.is_empty() {
+        let files: Vec<String> = info
+            .instructions
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        app.notice(Level::Info, format!("Instructions: {}", files.join(", ")));
+    }
+    app
+}
+
+/// Tells the screen what the background work finds, until the screen goes away.
+async fn report(
+    mut progress: watch::Receiver<Progress>,
+    preflight: Preflight,
+    updates: mpsc::UnboundedSender<Update>,
+) {
+    let warn = async {
+        for warning in preflight.await {
+            let _ = updates.send(Update::Notice(Level::Warning, warning));
+        }
+    };
+    let follow = async {
+        let mut told = HashSet::new();
+        loop {
+            let now = progress.borrow_and_update().clone();
+            let _ = updates.send(Update::Status(status(&now)));
+            for (name, why) in &now.failed {
+                if told.insert(name.clone()) {
+                    let text = format!("MCP server {name} failed to connect: {why}");
+                    let _ = updates.send(Update::Notice(Level::Warning, text));
+                }
+            }
+            if progress.changed().await.is_err() {
+                return;
+            }
+        }
+    };
+    tokio::join!(warn, follow);
+}
+
+/// What the status line says while servers connect.
+fn status(progress: &Progress) -> Option<String> {
+    (!progress.connecting.is_empty())
+        .then(|| format!("MCP: connecting {}", progress.connecting.join(", ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_status_names_the_servers_that_connect_and_goes_when_none_does() {
+        let mut progress = Progress::default();
+        assert_eq!(status(&progress), None);
+
+        progress.connecting = vec!["docs".into(), "git".into()];
+        assert_eq!(
+            status(&progress).as_deref(),
+            Some("MCP: connecting docs, git")
+        );
+
+        progress.connecting.clear();
+        progress.failed = vec![("docs".into(), "timeout".into())];
+        assert_eq!(
+            status(&progress),
+            None,
+            "a failure is a notice, not a status"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_server_is_told_once_and_the_preflight_is_awaited() {
+        let (sender, progress) = watch::channel(Progress {
+            connecting: vec!["docs".into()],
+            failed: Vec::new(),
+        });
+        let (updates, mut news) = mpsc::unbounded_channel();
+        let preflight: Preflight = Box::pin(async { vec!["no num_ctx".to_owned()] });
+        let reporter = tokio::spawn(report(progress, preflight, updates));
+
+        let failed = Progress {
+            connecting: Vec::new(),
+            failed: vec![("docs".into(), "timeout".into())],
+        };
+        sender.send(failed.clone()).unwrap();
+        // Same failure again, with the list changed in another way: it is not told twice.
+        sender.send_modify(|progress| progress.failed.push(("git".into(), "exit 1".into())));
+        drop(sender);
+        reporter.await.unwrap();
+
+        let mut notices = Vec::new();
+        while let Ok(update) = news.try_recv() {
+            if let Update::Notice(_, text) = update {
+                notices.push(text);
+            }
+        }
+        assert_eq!(notices.iter().filter(|n| n.contains("docs")).count(), 1);
+        assert!(notices.iter().any(|n| n == "no num_ctx"), "{notices:?}");
+    }
+}

@@ -8,6 +8,9 @@
 //! profile) and the cache breakpoints are placed by the adapters of `tmrw-provider`. Masking and
 //! compaction are not implemented yet.
 
+mod instructions;
+
+pub use instructions::{Instructions, MAX_IMPORT_DEPTH};
 use tmrw_provider::{ANTHROPIC, Effort, GEMINI, OPENAI, is_local_endpoint, route, split_endpoint};
 
 /// The small model `WebFetch` reads a page with on Anthropic.

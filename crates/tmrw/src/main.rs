@@ -7,6 +7,8 @@ use clap::Parser;
 use tmrw::accounts;
 use tmrw::cli::{Cli, Command, LoginProvider};
 use tmrw::headless::{self, Env};
+use tmrw::interactive;
+use tmrw::session::Preflight;
 use tmrw_provider::{
     AccountRegistry, AnthropicConfig, AnthropicProvider, COMPAT, CompatConfig, CompatProvider,
     GEMINI, GeminiConfig, GeminiProvider, OPENAI, OpenAiConfig, OpenAiProvider, Provider,
@@ -115,79 +117,95 @@ async fn run() -> ExitCode {
                 }
                 _ => None,
             };
-            let Some(dirs) = dirs() else {
-                return ExitCode::FAILURE;
-            };
-            let cwd = std::env::current_dir().unwrap_or_default();
-            let model = cli.model_name();
-            // The model decides the provider, unless `--provider` says otherwise.
-            let provider = cli
-                .provider
-                .map_or_else(|| tmrw_provider::route(&model), LoginProvider::name);
-            let mut local = false;
-            let (plan, provider): (_, Arc<dyn Provider>) = match provider {
-                COMPAT => {
-                    let compat = match compat(&cwd, dirs.config(), &model) {
-                        Ok((compat, is_local)) => {
-                            local = is_local;
-                            compat
-                        }
-                        Err(message) => {
-                            eprintln!("Error: {message}");
-                            return ExitCode::FAILURE;
-                        }
-                    };
-                    warn_about_ollama(&compat, &model).await;
-                    (None, Arc::new(compat))
-                }
-                name => {
-                    let plan = match accounts::plan(
-                        name,
-                        cli.account.as_deref(),
-                        &cwd,
-                        &accounts::Paths::from_env(&dirs),
-                    ) {
-                        Ok(plan) => plan,
-                        Err(message) => {
-                            eprintln!("Error: {message}");
-                            return ExitCode::FAILURE;
-                        }
-                    };
-                    let account = plan.as_ref().map(|plan| plan.chain[0].name.clone());
-                    let provider: Arc<dyn Provider> = match name {
-                        OPENAI => Arc::new(OpenAiProvider::with_config(OpenAiConfig {
-                            accounts: plan,
-                            ..OpenAiConfig::default()
-                        })),
-                        GEMINI => Arc::new(GeminiProvider::with_config(GeminiConfig {
-                            accounts: plan,
-                            ..GeminiConfig::default()
-                        })),
-                        _ => Arc::new(AnthropicProvider::with_config(AnthropicConfig {
-                            accounts: plan,
-                            ..AnthropicConfig::default()
-                        })),
-                    };
-                    (account, provider)
+            let (env, provider, preflight) = match wire(&cli, stdin) {
+                Ok(wired) => wired,
+                Err(message) => {
+                    eprintln!("Error: {message}");
+                    return ExitCode::FAILURE;
                 }
             };
-            let env = Env {
-                cwd,
-                journal: dirs.journal(),
-                stdin,
-                vars: std::env::vars().collect(),
-                account: plan,
-                local,
-            };
+            // `-p` has nothing to show before it, so it waits for the answer, as it always did.
+            for warning in preflight.await {
+                eprintln!("Warning: {warning}");
+            }
             let code =
                 headless::run(&cli, env, provider, &mut io::stdout(), &mut io::stderr()).await;
             ExitCode::from(code as u8)
         }
+        None if !io::stdin().is_terminal() || !io::stdout().is_terminal() => {
+            eprintln!(
+                "Error: the interactive mode needs a terminal. Use -p to run a prompt without one."
+            );
+            ExitCode::FAILURE
+        }
         None => {
-            println!("tmrw {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
+            let (env, provider, preflight) = match wire(&cli, None) {
+                Ok(wired) => wired,
+                Err(message) => {
+                    eprintln!("Error: {message}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            ExitCode::from(interactive::run(&cli, env, provider, preflight).await as u8)
         }
     }
+}
+
+/// The provider the model asks for, the environment of a session in this process, and what the
+/// provider has to say about the model once asked (which may take a while: no client waits for it
+/// unless it has nothing else to do).
+fn wire(cli: &Cli, stdin: Option<String>) -> Result<(Env, Arc<dyn Provider>, Preflight), String> {
+    let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let model = cli.model_name();
+    // The model decides the provider, unless `--provider` says otherwise.
+    let provider = cli
+        .provider
+        .map_or_else(|| tmrw_provider::route(&model), LoginProvider::name);
+    let mut local = false;
+    let mut preflight: Preflight = Box::pin(async { Vec::new() });
+    let (account, provider): (_, Arc<dyn Provider>) = match provider {
+        COMPAT => {
+            let (compat, is_local) = compat(&cwd, dirs.config(), &model)?;
+            local = is_local;
+            let compat = Arc::new(compat);
+            preflight = Box::pin(ollama_warnings(compat.clone(), model));
+            (None, compat)
+        }
+        name => {
+            let plan = accounts::plan(
+                name,
+                cli.account.as_deref(),
+                &cwd,
+                &accounts::Paths::from_env(&dirs),
+            )?;
+            let account = plan.as_ref().map(|plan| plan.chain[0].name.clone());
+            let provider: Arc<dyn Provider> = match name {
+                OPENAI => Arc::new(OpenAiProvider::with_config(OpenAiConfig {
+                    accounts: plan,
+                    ..OpenAiConfig::default()
+                })),
+                GEMINI => Arc::new(GeminiProvider::with_config(GeminiConfig {
+                    accounts: plan,
+                    ..GeminiConfig::default()
+                })),
+                _ => Arc::new(AnthropicProvider::with_config(AnthropicConfig {
+                    accounts: plan,
+                    ..AnthropicConfig::default()
+                })),
+            };
+            (account, provider)
+        }
+    };
+    let env = Env {
+        cwd,
+        journal: dirs.journal(),
+        stdin,
+        vars: std::env::vars().collect(),
+        account,
+        local,
+    };
+    Ok((env, provider, preflight))
 }
 
 /// The provider of the named endpoints: the presets, overridden by those of `tmrw.jsonc`. `local`
@@ -251,19 +269,23 @@ fn compat(
 
 /// What Ollama says about the model, when it answers: a model without tool support cannot work as
 /// an agent, and the default context of Ollama is much smaller than what the model holds.
-async fn warn_about_ollama(provider: &CompatProvider, model: &str) {
-    let Some(probed) = provider.probe(model).await else {
-        return;
+async fn ollama_warnings(provider: Arc<CompatProvider>, model: String) -> Vec<String> {
+    let Some(probed) = provider.probe(&model).await else {
+        return Vec::new();
     };
+    let mut warnings = Vec::new();
     if probed.tools == Some(false) {
-        eprintln!("Warning: {model} does not report tool support: it cannot call the tools.");
+        warnings.push(format!(
+            "{model} does not report tool support: it cannot call the tools."
+        ));
     }
     if !probed.num_ctx_set {
-        eprintln!(
-            "Warning: {model} sets no num_ctx: Ollama serves it with its default context \
+        warnings.push(format!(
+            "{model} sets no num_ctx: Ollama serves it with its default context \
              (4096 tokens unless OLLAMA_CONTEXT_LENGTH is set), which a coding session fills quickly."
-        );
+        ));
     }
+    warnings
 }
 
 async fn login(api_key: bool) -> ExitCode {

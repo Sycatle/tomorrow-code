@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use rmcp::RoleClient;
 use rmcp::service::{Peer, RunningServiceCancellationToken};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 use crate::config::Scope;
 use crate::connect::{Client, connect};
@@ -13,6 +13,8 @@ use crate::transport::ServerTransport;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
+    /// Not answered yet: the first connection is under way.
+    Connecting,
     Connected,
     /// The server died and is being brought back.
     Reconnecting,
@@ -22,9 +24,29 @@ pub enum Status {
     Disabled,
 }
 
+/// A count of what happened to the servers or their tools: whoever watches the servers waits on
+/// it. Cheap to clone.
+#[derive(Clone)]
+pub(crate) struct Changes(Arc<watch::Sender<u64>>);
+
+impl Changes {
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(watch::channel(0).0))
+    }
+
+    pub(crate) fn notify(&self) {
+        self.0.send_modify(|count| *count += 1);
+    }
+
+    pub(crate) fn subscribe(&self) -> watch::Receiver<u64> {
+        self.0.subscribe()
+    }
+}
+
 /// The connection of a server. Only a live one holds its peer and the means to close it, and
 /// `Disabled` is final: no transition leaves it.
 enum Link {
+    Connecting,
     Connected {
         peer: Peer<RoleClient>,
         cancel: RunningServiceCancellationToken,
@@ -44,6 +66,7 @@ impl Link {
 
     fn status(&self) -> Status {
         match self {
+            Self::Connecting => Status::Connecting,
             Self::Connected { .. } => Status::Connected,
             Self::Reconnecting => Status::Reconnecting,
             Self::Failed(why) => Status::Failed(why.clone()),
@@ -56,21 +79,34 @@ pub(crate) struct Server {
     name: String,
     scope: Scope,
     link: Mutex<Link>,
-    /// Wakes the supervisor out of its wait when the server is stopped.
+    /// Wakes the connection attempt or the supervisor out of its wait when the server is stopped.
     wake: Notify,
+    changes: Changes,
 }
 
 impl Server {
-    /// A server as it stands after its first attempt to connect.
-    pub(crate) fn new(name: String, scope: Scope, outcome: Result<&Client, String>) -> Self {
+    /// A server whose first attempt to connect is yet to come, or under way.
+    pub(crate) fn connecting(name: String, scope: Scope, changes: Changes) -> Self {
+        Self::with(name, scope, changes, Link::Connecting)
+    }
+
+    /// A server whose first attempt could not even start.
+    pub(crate) fn failed_at_start(
+        name: String,
+        scope: Scope,
+        changes: Changes,
+        why: String,
+    ) -> Self {
+        Self::with(name, scope, changes, Link::Failed(why))
+    }
+
+    fn with(name: String, scope: Scope, changes: Changes, link: Link) -> Self {
         Self {
             name,
             scope,
-            link: Mutex::new(match outcome {
-                Ok(client) => Link::live(client),
-                Err(why) => Link::Failed(why),
-            }),
+            link: Mutex::new(link),
             wake: Notify::new(),
+            changes,
         }
     }
 
@@ -90,6 +126,10 @@ impl Server {
     pub(crate) fn peer(&self) -> Result<Peer<RoleClient>, String> {
         match &*self.link() {
             Link::Connected { peer, .. } => Ok(peer.clone()),
+            Link::Connecting => Err(format!(
+                "MCP server {} is still connecting. Try again in a few seconds.",
+                self.name
+            )),
             Link::Reconnecting => Err(format!(
                 "MCP server {} died and is being reconnected. Try again in a few seconds.",
                 self.name
@@ -106,6 +146,12 @@ impl Server {
             cancel.cancel();
         }
         self.wake.notify_one();
+        self.changes.notify();
+    }
+
+    /// Resolves when the server is stopped, if nobody else took the wake-up.
+    pub(crate) async fn stopped(&self) {
+        self.wake.notified().await;
     }
 
     fn is_stopped(&self) -> bool {
@@ -113,13 +159,15 @@ impl Server {
     }
 
     /// Takes a live connection. A server stopped meanwhile closes it instead and returns `false`.
-    fn connected(&self, client: &Client) -> bool {
+    pub(crate) fn connected(&self, client: &Client) -> bool {
         let mut link = self.link();
         if matches!(*link, Link::Disabled) {
             client.cancellation_token().cancel();
             return false;
         }
         *link = Link::live(client);
+        drop(link);
+        self.changes.notify();
         true
     }
 
@@ -128,7 +176,7 @@ impl Server {
         self.leave(Link::Reconnecting)
     }
 
-    fn failed(&self, why: impl Into<String>) {
+    pub(crate) fn failed(&self, why: impl Into<String>) {
         self.leave(Link::Failed(why.into()));
     }
 
@@ -139,6 +187,8 @@ impl Server {
             return false;
         }
         *link = next;
+        drop(link);
+        self.changes.notify();
         true
     }
 
@@ -221,7 +271,12 @@ mod tests {
 
     #[test]
     fn a_stopped_server_stays_disabled() {
-        let server = Server::new("fake".into(), Scope::Project, Err("never started".into()));
+        let server = Server::failed_at_start(
+            "fake".into(),
+            Scope::Project,
+            Changes::new(),
+            "never started".into(),
+        );
         assert_eq!(server.status(), Status::Failed("never started".into()));
         assert_eq!(
             server.peer().unwrap_err(),

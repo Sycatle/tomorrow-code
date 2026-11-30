@@ -1,0 +1,280 @@
+//! The loop that joins the terminal, the app and the core: keys in, commands out, events drawn.
+
+use std::io::{self, Write};
+use std::time::Duration;
+
+use crossterm::event::{Event as Input, EventStream};
+use futures::{Stream, StreamExt};
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
+use tmrw_core::{Command, Event};
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::mpsc::{Receiver, Sender, UnboundedReceiver};
+
+use crate::app::{App, Update};
+use crate::conversation::Level;
+use crate::terminal::{self, TerminalGuard};
+use crate::{controller, view};
+
+/// How often the spinner and the clock of a running turn move.
+const TICK: Duration = Duration::from_millis(100);
+
+/// Runs `app` on the terminal until the user quits, or until the process is asked to end (SIGTERM,
+/// SIGHUP). `initial` is sent as the first prompt. `updates` is what the host learns after it
+/// handed the screen over: the servers that connect, a warning that came late.
+///
+/// The terminal is restored when this returns, on error too.
+///
+/// # Errors
+/// The terminal cannot be set up, drawn on or read.
+pub async fn run(
+    mut app: App,
+    commands: Sender<Command>,
+    mut events: Receiver<Event>,
+    mut updates: UnboundedReceiver<Update>,
+    initial: Option<String>,
+) -> io::Result<()> {
+    let mut guard = TerminalGuard::enter()?;
+    let result = terminal::owned(drive(
+        &mut app,
+        guard.terminal(),
+        EventStream::new(),
+        &commands,
+        &mut events,
+        &mut updates,
+        initial,
+    ))
+    .await;
+    guard.restore();
+    result
+}
+
+async fn drive<W: Write>(
+    app: &mut App,
+    terminal: &mut Terminal<CrosstermBackend<W>>,
+    mut input: impl Stream<Item = io::Result<Input>> + Unpin,
+    commands: &Sender<Command>,
+    events: &mut Receiver<Event>,
+    updates: &mut UnboundedReceiver<Update>,
+    initial: Option<String>,
+) -> io::Result<()> {
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut hangup = signal(SignalKind::hangup())?;
+    let mut ticks = tokio::time::interval(TICK);
+    let mut agent_open = true;
+    let mut host_open = true;
+    if let Some(command) = initial.and_then(|text| app.send(text)) {
+        agent_open = commands.send(command).await.is_ok();
+    }
+    loop {
+        terminal.draw(|frame| view::render(app, frame))?;
+        if app.should_quit() {
+            return Ok(());
+        }
+        let mut command = None;
+        tokio::select! {
+            key = input.next() => match key {
+                Some(Ok(event)) => command = controller::handle(app, &event),
+                Some(Err(error)) => return Err(error),
+                None => return Ok(()),
+            },
+            event = events.recv(), if agent_open => match event {
+                Some(event) => {
+                    app.on_event(&event);
+                    // What is already waiting is drawn with it: one frame for a burst of deltas.
+                    while let Ok(event) = events.try_recv() {
+                        app.on_event(&event);
+                    }
+                }
+                None => {
+                    agent_open = false;
+                    app.agent_stopped();
+                }
+            },
+            update = updates.recv(), if host_open => match update {
+                Some(update) => app.update(update),
+                None => host_open = false,
+            },
+            panics = terminal::background_panics() => {
+                for panic in panics {
+                    app.notice(Level::Error, panic);
+                }
+            }
+            _ = terminate.recv() => return Ok(()),
+            _ = hangup.recv() => return Ok(()),
+            _ = ticks.tick(), if app.is_running() => app.tick(),
+        }
+        if let Some(command) = command
+            && agent_open
+            && commands.send(command).await.is_err()
+        {
+            agent_open = false;
+            app.agent_stopped();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use futures::stream;
+    use ratatui::layout::Rect;
+    use ratatui::{TerminalOptions, Viewport};
+    use tokio::sync::{Mutex, mpsc};
+    use tokio::time::timeout;
+
+    use super::*;
+    use crate::app::Header;
+    use crate::conversation::Entry;
+
+    /// The signals and the panic hook belong to the whole process: one loop at a time.
+    static ONE_LOOP: Mutex<()> = Mutex::const_new(());
+
+    fn app() -> App {
+        App::new(Header {
+            model: "m".into(),
+            session_id: "s".into(),
+            permission_mode: "default".into(),
+            cwd: "/work".into(),
+        })
+    }
+
+    fn screen() -> Terminal<CrosstermBackend<io::Sink>> {
+        Terminal::with_options(
+            CrosstermBackend::new(io::sink()),
+            TerminalOptions {
+                viewport: Viewport::Fixed(Rect::new(0, 0, 80, 24)),
+            },
+        )
+        .unwrap()
+    }
+
+    fn ctrl_c() -> io::Result<Input> {
+        Ok(Input::Key(KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
+        )))
+    }
+
+    #[tokio::test]
+    async fn a_termination_signal_ends_the_loop_cleanly() {
+        let _one = ONE_LOOP.lock().await;
+        // A handler in place, so a signal sent before the loop has its own is not fatal.
+        let _guard = signal(SignalKind::terminate()).unwrap();
+        let _guard_hup = signal(SignalKind::hangup()).unwrap();
+
+        for name in ["TERM", "HUP"] {
+            let (commands, _commands) = mpsc::channel(1);
+            let (_events_in, mut events) = mpsc::channel(1);
+            let (_updates_in, mut updates) = mpsc::unbounded_channel();
+            let mut app = app();
+            let mut terminal = screen();
+            let run = drive(
+                &mut app,
+                &mut terminal,
+                stream::pending(),
+                &commands,
+                &mut events,
+                &mut updates,
+                None,
+            );
+            let sender = async {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    let _ = std::process::Command::new("sh")
+                        .args(["-c", &format!("kill -{name} {}", std::process::id())])
+                        .status();
+                }
+            };
+
+            let outcome = tokio::select! {
+                outcome = timeout(Duration::from_secs(10), run) => outcome,
+                () = sender => unreachable!(),
+            };
+
+            assert!(matches!(outcome, Ok(Ok(()))), "SIG{name}: {outcome:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_panic_of_another_task_shows_as_an_error_and_the_screen_stays() {
+        let _one = ONE_LOOP.lock().await;
+        terminal::pretend_active(true);
+        let (commands, _commands) = mpsc::channel(1);
+        let (_events_in, mut events) = mpsc::channel(1);
+        let (_updates_in, mut updates) = mpsc::unbounded_channel();
+        let (keys, input) = futures::channel::mpsc::unbounded();
+        let mut app = app();
+        let mut terminal = screen();
+        let run = drive(
+            &mut app,
+            &mut terminal,
+            input,
+            &commands,
+            &mut events,
+            &mut updates,
+            None,
+        );
+        let scene = async {
+            let outcome = std::thread::Builder::new()
+                .name("worker".into())
+                .spawn(|| panic!("boom"))
+                .unwrap()
+                .join();
+            assert!(outcome.is_err());
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            keys.unbounded_send(ctrl_c()).unwrap();
+            keys.unbounded_send(ctrl_c()).unwrap();
+        };
+
+        let (outcome, ()) = tokio::join!(timeout(Duration::from_secs(10), run), scene);
+        terminal::pretend_active(false);
+
+        assert!(matches!(outcome, Ok(Ok(()))), "{outcome:?}");
+        assert!(
+            app.conversation().entries().iter().any(|entry| matches!(
+                entry,
+                Entry::Notice { level: Level::Error, text } if text.contains("boom")
+            )),
+            "{:?}",
+            app.conversation().entries()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_updates_of_the_host_reach_the_screen_while_the_user_types() {
+        let _one = ONE_LOOP.lock().await;
+        let (commands, _commands) = mpsc::channel(1);
+        let (_events_in, mut events) = mpsc::channel(1);
+        let (updates_in, mut updates) = mpsc::unbounded_channel();
+        let (keys, input) = futures::channel::mpsc::unbounded();
+        let mut app = app();
+        let mut terminal = screen();
+        let run = drive(
+            &mut app,
+            &mut terminal,
+            input,
+            &commands,
+            &mut events,
+            &mut updates,
+            None,
+        );
+        let scene = async {
+            updates_in
+                .send(Update::Status(Some("MCP: connecting docs".into())))
+                .unwrap();
+            updates_in
+                .send(Update::Notice(Level::Warning, "docs failed".into()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            keys.unbounded_send(ctrl_c()).unwrap();
+            keys.unbounded_send(ctrl_c()).unwrap();
+        };
+
+        let (outcome, ()) = tokio::join!(timeout(Duration::from_secs(10), run), scene);
+
+        assert!(matches!(outcome, Ok(Ok(()))), "{outcome:?}");
+        assert_eq!(app.status(), Some("MCP: connecting docs"));
+        assert_eq!(app.conversation().entries().len(), 1);
+    }
+}

@@ -76,6 +76,9 @@ pub enum Event {
         id: String,
         content: ToolContent,
         is_error: bool,
+        /// A permission rule refused the call: an error that is the policy's, not the tool's.
+        /// Only an `is_error` result is denied.
+        denied: bool,
     },
     TurnEnd {
         session_id: SessionId,

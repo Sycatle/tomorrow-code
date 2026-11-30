@@ -813,3 +813,116 @@ async fn api_key_requests_cache_the_system_as_a_block() {
         ]
     );
 }
+
+/// `conversation(1)` whose first message opens with a frozen context block.
+fn with_frozen_context() -> Request {
+    let mut req = conversation(1);
+    let mut messages: Vec<SharedMessage> = req.messages.iter().cloned().collect();
+    messages[0] = Message {
+        role: Role::User,
+        content: vec![
+            ContentBlock::Text {
+                text: "<system-reminder>project</system-reminder>".into(),
+            },
+            ContentBlock::Text {
+                text: "Weather in Paris?".into(),
+            },
+        ],
+    }
+    .into();
+    req.messages = messages.into();
+    req.frozen_head = true;
+    req
+}
+
+#[tokio::test]
+async fn a_frozen_context_carries_a_1h_breakpoint_after_the_moved_system_prompt() {
+    let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
+
+    let bodies = sent_bodies(&provider, &server, vec![with_frozen_context()]).await;
+
+    let one_hour = json!({"type": "ephemeral", "ttl": "1h"});
+    assert_eq!(
+        breakpoints_of(&bodies[0]),
+        vec![
+            ("/messages/0/content/0".to_owned(), one_hour.clone()),
+            ("/messages/0/content/1".to_owned(), one_hour.clone()),
+            (
+                "/messages/2/content/0".to_owned(),
+                json!({"type": "ephemeral", "ttl": "5m"})
+            ),
+            ("/tools/1".to_owned(), one_hour),
+        ]
+    );
+    let body: Value = serde_json::from_str(&bodies[0]).unwrap();
+    assert_eq!(body["messages"][0]["content"][0]["text"], "Be brief.\n\n");
+    assert_eq!(
+        body["messages"][0]["content"][1]["text"],
+        "<system-reminder>project</system-reminder>"
+    );
+    assert!(
+        body["messages"][0]["content"][2]
+            .get("cache_control")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn an_api_key_request_puts_the_frozen_context_between_the_system_and_the_history() {
+    let server = TestServer::start(vec![Reply::sse(TOOLS_SSE), Reply::sse(TOOLS_SSE)]).await;
+    let dir = TempDir::new();
+    let config = config(&server, &dir);
+    config
+        .tmrw_auth
+        .save_api_key(&Secret::new("sk-ant-api03-OPT-IN"))
+        .unwrap();
+    let provider = AnthropicProvider::with_config(config);
+
+    let bodies = sent_bodies(
+        &provider,
+        &server,
+        vec![with_frozen_context(), {
+            let mut next = with_frozen_context();
+            next.messages.push(
+                Message {
+                    role: Role::Assistant,
+                    content: vec![ContentBlock::Text { text: "ok".into() }],
+                }
+                .into(),
+            );
+            next
+        }],
+    )
+    .await;
+
+    let one_hour = json!({"type": "ephemeral", "ttl": "1h"});
+    assert_eq!(
+        breakpoints_of(&bodies[0]),
+        vec![
+            ("/messages/0/content/0".to_owned(), one_hour.clone()),
+            (
+                "/messages/2/content/0".to_owned(),
+                json!({"type": "ephemeral", "ttl": "5m"})
+            ),
+            ("/system/0".to_owned(), one_hour.clone()),
+            ("/tools/1".to_owned(), one_hour),
+        ]
+    );
+    // The first message goes out with the same bytes at the next request.
+    let head = |body: &String| {
+        let body: Value = serde_json::from_str(body).unwrap();
+        serde_json::to_string(&body["messages"][0]).unwrap()
+    };
+    assert_eq!(head(&bodies[0]), head(&bodies[1]));
+}
+
+#[tokio::test]
+async fn a_request_without_a_frozen_context_has_no_extra_breakpoint() {
+    let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
+    let mut req = with_frozen_context();
+    req.frozen_head = false;
+
+    let bodies = sent_bodies(&provider, &server, vec![req]).await;
+
+    assert_eq!(breakpoints_of(&bodies[0]).len(), 3);
+}

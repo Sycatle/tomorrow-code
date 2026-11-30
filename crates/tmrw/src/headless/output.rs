@@ -29,7 +29,7 @@ pub fn init(
         "agents": [],
         "skills": [],
         "plugins": [],
-        "uuid": crate::headless::uuid(),
+        "uuid": crate::session::uuid(),
     });
     // Not a Claude Code field, so only a run that uses a named account carries it (ADR 0016).
     if let Some(account) = account {
@@ -60,7 +60,7 @@ pub fn assistant(
         },
         "parent_tool_use_id": null,
         "session_id": session_id,
-        "uuid": crate::headless::uuid(),
+        "uuid": crate::session::uuid(),
     })
 }
 
@@ -95,7 +95,7 @@ pub fn user(session_id: &str, tool_use_id: &str, content: &ToolContent, is_error
         },
         "parent_tool_use_id": null,
         "session_id": session_id,
-        "uuid": crate::headless::uuid(),
+        "uuid": crate::session::uuid(),
     })
 }
 
@@ -143,7 +143,7 @@ pub fn result(outcome: &Outcome) -> Value {
         },
         "permission_denials": outcome.permission_denials,
         "terminal_reason": outcome.terminal_reason,
-        "uuid": crate::headless::uuid(),
+        "uuid": crate::session::uuid(),
     });
     value["usage"]["server_tool_use"] = json!({
         "web_search_requests": outcome.usage.web_search_requests,

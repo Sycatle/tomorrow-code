@@ -115,6 +115,22 @@ impl History {
         }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether the first message opens with a project context message: the conversation started
+    /// with one, and a resume goes on with it. Reads the first message once, at the start.
+    pub(crate) fn opens_with_context(&self) -> bool {
+        self.0.first().is_some_and(|first| {
+            first.role() == Role::User
+                && matches!(
+                    first.message().content.first(),
+                    Some(ContentBlock::Text { text }) if tmrw_context::Instructions::is_context(text)
+                )
+        })
+    }
+
     /// The text of the last assistant message, its text blocks joined by newlines.
     pub(crate) fn last_text(&self) -> String {
         self.0

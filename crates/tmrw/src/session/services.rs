@@ -1,0 +1,183 @@
+//! What a session runs beside the core: the MCP servers, the background commands and the deferred
+//! tools the servers bring.
+
+use std::sync::Arc;
+
+use tmrw_mcp::{Manager, Roster, Settings, Status};
+use tmrw_tools::{Background, DeferredTools, Shells, Tool};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+use super::permissions::{Guarded, Permissions};
+
+/// Whether the session waits for its MCP servers before it starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Startup {
+    /// Until every server has answered or failed: the tools of the servers are there when the
+    /// core starts, and the system prompt says so.
+    Settled,
+    /// No wait: the servers connect in the background and their tools join the session as they
+    /// answer.
+    Immediate,
+}
+
+/// How the servers are doing, for a client that shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// The servers being connected, or brought back.
+    pub connecting: Vec<String>,
+    /// The servers that are not connected and will not be, with why.
+    pub failed: Vec<(String, String)>,
+}
+
+impl Progress {
+    fn of(roster: &Roster) -> Self {
+        let mut progress = Self::default();
+        for server in roster.servers() {
+            let name = server.name;
+            match server.status {
+                Status::Connecting | Status::Reconnecting => progress.connecting.push(name),
+                Status::Failed(why) => progress.failed.push((name, why)),
+                Status::Connected | Status::Disabled => {}
+            }
+        }
+        progress
+    }
+
+    /// One line per server that failed, as a warning.
+    pub fn problems(&self) -> Vec<String> {
+        self.failed
+            .iter()
+            .map(|(name, why)| format!("MCP server {name} failed to connect: {why}"))
+            .collect()
+    }
+}
+
+/// The services of a session. [`Services::shutdown`] ends them.
+pub struct Services {
+    mcp: Manager,
+    shells: Arc<Shells>,
+    background: Arc<Background>,
+    deferred: DeferredTools,
+    pump: JoinHandle<()>,
+    progress: watch::Receiver<Progress>,
+}
+
+impl Services {
+    /// Starts the MCP servers and the background commands. The tools of the servers are wrapped
+    /// in `permissions` as the others are. Needs a Tokio runtime.
+    ///
+    /// # Errors
+    /// An unreadable `--mcp-config`. A server that fails to connect is not an error: it shows in
+    /// [`Self::progress`].
+    pub async fn start(
+        settings: Settings,
+        permissions: &Permissions,
+        startup: Startup,
+    ) -> Result<(Self, Vec<String>), String> {
+        let mcp = Manager::launch(settings)?;
+        let warnings = mcp.warnings().to_vec();
+        let roster = mcp.roster();
+        let deferred = DeferredTools::default();
+        deferred.expect(roster.pending());
+        let (sender, progress) = watch::channel(Progress::of(&roster));
+        let mut pump = Pump {
+            unanswered: roster.pending(),
+            roster,
+            deferred: deferred.clone(),
+            permissions: permissions.clone(),
+            seen: 0,
+            progress: sender,
+        };
+        if startup == Startup::Settled {
+            mcp.settled().await;
+        }
+        pump.drain();
+        let pump = tokio::spawn(pump.run());
+
+        let background = Background::new();
+        let shells = Shells::announced(tmrw_tools::scratch_dir().join("tasks"), background.clone());
+        let services = Self {
+            mcp,
+            shells,
+            background,
+            deferred,
+            pump,
+            progress,
+        };
+        Ok((services, warnings))
+    }
+
+    pub fn shells(&self) -> Arc<Shells> {
+        self.shells.clone()
+    }
+
+    pub fn background(&self) -> Arc<Background> {
+        self.background.clone()
+    }
+
+    /// The tools of the servers, those that have arrived and those to come.
+    pub fn deferred(&self) -> DeferredTools {
+        self.deferred.clone()
+    }
+
+    /// What the system prompt says of the servers.
+    pub fn note(&self) -> Option<String> {
+        self.mcp.note()
+    }
+
+    pub fn progress(&self) -> watch::Receiver<Progress> {
+        self.progress.clone()
+    }
+
+    /// Ends what the session started: the commands left in the background (`claude -p` waits for
+    /// them; tmrw does not) and the MCP servers, those still connecting too.
+    pub async fn shutdown(self) {
+        self.pump.abort();
+        self.shells.kill_all();
+        self.mcp.shutdown().await;
+    }
+}
+
+/// Carries what the servers bring to the session as they bring it.
+struct Pump {
+    roster: Roster,
+    deferred: DeferredTools,
+    permissions: Permissions,
+    /// How many of the tools that arrived are in `deferred`.
+    seen: usize,
+    /// The servers `deferred` still expects an answer from.
+    unanswered: usize,
+    progress: watch::Sender<Progress>,
+}
+
+impl Pump {
+    fn drain(&mut self) {
+        // Read before the tools: a server counted as answered has its tools in already.
+        let pending = self.roster.pending();
+        let arrived = self.roster.tools_after(self.seen);
+        self.seen += arrived.len();
+        self.deferred.add(
+            arrived
+                .into_iter()
+                .map(|tool| Arc::new(Guarded::new(tool, &self.permissions)) as Arc<dyn Tool>),
+        );
+        for _ in pending..self.unanswered {
+            self.deferred.answered();
+        }
+        self.unanswered = self.unanswered.min(pending);
+        let now = Progress::of(&self.roster);
+        self.progress.send_if_modified(|before| {
+            let changed = *before != now;
+            *before = now;
+            changed
+        });
+    }
+
+    async fn run(mut self) {
+        let mut changes = self.roster.changes();
+        while changes.changed().await.is_ok() {
+            self.drain();
+        }
+    }
+}

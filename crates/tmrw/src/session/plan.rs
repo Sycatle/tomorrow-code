@@ -1,0 +1,122 @@
+//! Which session a run starts or resumes. Reading is all [`SessionPlan::resolve`] does: a client
+//! can show the past of the session before anything else of the session is wired.
+
+use tmrw_context::Instructions;
+use tmrw_core::{JournaledMessage, ResumedHistory, SessionId};
+use tmrw_provider::{ContentBlock, Message};
+use tmrw_store::{Journal, Writer};
+
+use super::{Env, uuid};
+use crate::cli::Cli;
+
+/// The session to start or resume, and what the journal holds of it.
+pub struct SessionPlan {
+    id: String,
+    cwd: String,
+    journal: Journal,
+    /// The messages of the resumed session, as the journal holds them; none for a new one.
+    rows: Vec<JournaledMessage>,
+}
+
+/// What a plan becomes once the session is opened in the journal.
+pub(super) struct Opened {
+    pub id: String,
+    /// The sessions write through it from here on, the subagents included.
+    pub writer: Writer,
+    pub history: ResumedHistory,
+}
+
+impl SessionPlan {
+    /// Opens the journal and resolves the session id: `--resume`, `--continue`, `--session-id` or
+    /// a new one. Resuming keeps the session id, as Claude Code. Nothing is written.
+    ///
+    /// # Errors
+    /// A message for the user: the journal cannot be read, or the session asked for is unknown or
+    /// already in use.
+    pub fn resolve(cli: &Cli, env: &Env) -> Result<Self, String> {
+        let cwd = env.cwd.to_string_lossy().into_owned();
+        let journal = Journal::open(&env.journal)
+            .map_err(|error| format!("cannot open the journal: {error}"))?;
+        let store_error = |error: tmrw_store::Error| format!("cannot read the journal: {error}");
+        let id = if let Some(id) = &cli.resume {
+            if !journal.has_session(id).map_err(store_error)? {
+                return Err(format!("No conversation found with session ID: {id}"));
+            }
+            id.clone()
+        } else if cli.continue_session {
+            journal
+                .latest_session(&cwd)
+                .map_err(store_error)?
+                .ok_or("No conversation found to continue")?
+        } else {
+            let id = cli.session_id.clone().unwrap_or_else(uuid);
+            if journal.has_session(&id).map_err(store_error)? {
+                return Err(format!("Session ID {id} is already in use."));
+            }
+            return Ok(Self {
+                id,
+                cwd,
+                journal,
+                rows: Vec::new(),
+            });
+        };
+        let rows = journal.messages(&id).map_err(store_error)?;
+        Ok(Self {
+            id,
+            cwd,
+            journal,
+            rows,
+        })
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The messages of the resumed session without the context message, which the user never
+    /// wrote; empty for a new session. A row that cannot be read stops the resume right after, in
+    /// [`ResumedHistory::parse`], so it is skipped here.
+    pub fn past(&self) -> Vec<Message> {
+        self.rows
+            .iter()
+            .filter_map(|row| {
+                let content = serde_json::from_str::<Vec<ContentBlock>>(&row.json).ok()?;
+                let context = matches!(
+                    content.first(),
+                    Some(ContentBlock::Text { text }) if Instructions::is_context(text)
+                );
+                if context {
+                    return None;
+                }
+                Some(Message {
+                    role: row.role,
+                    content,
+                })
+            })
+            .collect()
+    }
+
+    /// Records the session in the journal under `account` and starts the writer the session uses.
+    pub(super) fn open(self, env: &Env) -> Result<Opened, String> {
+        let Self {
+            id,
+            cwd,
+            journal,
+            rows,
+        } = self;
+        // Before anything is written: a journal that cannot be read leaves no trace.
+        let history = ResumedHistory::parse(&SessionId(id.clone()), rows)
+            .map_err(|error| format!("cannot read the journal: {error}"))?;
+        journal
+            .open_session_as(&id, &cwd, env.account.as_deref())
+            .map_err(|error| format!("cannot write the journal: {error}"))?;
+        drop(journal);
+        let writer = Writer::start(&env.journal)
+            .map_err(|error| format!("cannot open the journal: {error}"))?;
+        Ok(Opened {
+            id,
+            writer,
+            history,
+        })
+    }
+}

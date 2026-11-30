@@ -117,6 +117,9 @@ matrice. La bascule n'a lieu qu'à 100 %.
   niveau jusqu'à nouvel ordre et le second vaut pour un seul tour. Le bandeau affiche l'effort courant.
 - Étant donné le banc, quand la tranche 2 se termine, alors `tmrw` atteint au moins le taux de réussite
   de `claude -p` sur le corpus, pour un coût médian par tâche réussie au moins 20 % plus bas.
+  Ce critère ne bloque plus la tranche 3 (décision du 2026-11-29) : la TUI minimale passe d'abord pour
+  utiliser `tmrw` au quotidien, et la mesure contre `claude -p` (#87) suit. Risque assumé : on construit
+  la TUI avant d'avoir prouvé l'avantage au banc.
 
 ### Tranche 3 : TUI en mode direct
 

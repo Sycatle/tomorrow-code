@@ -7,8 +7,8 @@ use crate::secret::Secret;
 use crate::shared::{Assembly, Body, Items, SharedMessage, canonical};
 use crate::sse::{Decoder, SseParser, WireError};
 use crate::{
-    AccountSwitch, ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role,
-    StreamEvent, ToolSpec, Transcript, Usage,
+    AccountSwitch, ErrorKind, Provider, ProviderError, Request, Role, StreamEvent, ToolSpec,
+    Transcript, Usage,
 };
 use bytes::Bytes;
 use futures::StreamExt;
@@ -445,18 +445,20 @@ pub(crate) struct Prepared {
 /// Builds the request body. Every object is serialized with sorted keys, so the same request
 /// always yields the same bytes; array order (tools, messages) is the caller's and is kept.
 ///
-/// Cache breakpoints, at most three of the four allowed, longest TTL first (ADR 0007): the last
-/// tool and the end of the system region at 1 h, the last usable block of the conversation at
+/// Cache breakpoints, at most the four allowed, longest TTL first (ADR 0007, 0015): the last
+/// tool and the end of the system region at 1 h, the frozen context of the session at 1 h when
+/// the request has one ([`Request::frozen_head`]), the last usable block of the conversation at
 /// 5 min. With OAuth the caller's system prompt travels in the first user message, so the system
 /// breakpoint sits on that moved block, which also covers the tools and the two `system` blocks.
 ///
 /// The messages go out as the bytes they were serialized to when added. Only the ones that carry a
-/// breakpoint are rebuilt: the first user message when the system prompt moves into it, and the one
-/// that ends the conversation.
+/// breakpoint are rebuilt: the first user message when the system prompt moves into it or it
+/// holds the frozen context, and the one that ends the conversation.
 ///
 /// Residual per-request costs, which do not grow with the history, besides the messages added
 /// since the previous request:
-/// - the first user message (hashed, and rebuilt when it carries the system prompt);
+/// - the first user message (hashed, and rebuilt when it carries the system prompt or the frozen
+///   context);
 /// - the messages from the last one that can carry a breakpoint to the end (the last one, unless
 ///   it holds only thinking);
 /// - when the conversation opens with an assistant message, the messages before the first user
@@ -473,16 +475,43 @@ pub(crate) fn prepare(request: &Request, oauth: bool) -> Prepared {
     let moved_at = write_system(&mut body, request, oauth, first_user, &mut rebuilt);
     write_tools(&mut body, request);
     mark_prefix_breakpoints(&mut body, moved_at.is_some());
-    let tail = Tail::choose(messages, moved_at);
+    let frozen_at = freeze_head(request, first_user, moved_at.is_some(), &mut rebuilt);
+    // The first message is rebuilt when it carries the moved system prompt or the frozen context.
+    let head_at = moved_at.or(frozen_at);
+    let tail = Tail::choose(messages, head_at);
     tail.rebuild(messages, &mut rebuilt);
     let turn = Turn {
         key: turn_key(&request.model, first_user.map(|(_, message)| message)),
-        prefix: prefix_digest(&body, &rebuilt, moved_at),
+        prefix: prefix_digest(&body, &rebuilt, head_at),
     };
     Prepared {
-        body: assemble(body, messages, moved_at, &tail, rebuilt),
+        body: assemble(body, messages, head_at, &tail, rebuilt),
         turn,
     }
+}
+
+/// The 1 h breakpoint on the frozen context, the first block of the first message (the second
+/// when the system prompt moved in front of it), which is rebuilt to carry it. Returns the index
+/// of that message, `None` when the request has no frozen context.
+fn freeze_head(
+    request: &Request,
+    first_user: Option<(usize, &SharedMessage)>,
+    system_moved: bool,
+    rebuilt: &mut Rebuilt,
+) -> Option<usize> {
+    let (index, first) = first_user.filter(|(index, _)| request.frozen_head && *index == 0)?;
+    if !rebuilt.contains(index) {
+        rebuilt.insert(index, first.json().clone());
+    }
+    if let Some(block) = rebuilt
+        .get_mut(index)
+        .and_then(|first| first.get_mut("content"))
+        .and_then(|content| content.get_mut(usize::from(system_moved)))
+        && is_cacheable(block)
+    {
+        block["cache_control"] = cache_control(PREFIX_TTL);
+    }
+    Some(index)
 }
 
 /// The messages sent otherwise than as their bytes, as JSON objects, by index.
@@ -534,8 +563,8 @@ fn write_system(
         }
         return None;
     }
-    let first = first_user.map(|(_, message)| message.message());
-    let billing = billing_header(first.as_ref());
+    let first = first_user.map(|(index, message)| (index, message.json()));
+    let billing = billing_header(first.and_then(|(_, json)| first_text(json)).unwrap_or(""));
     body["system"] = json!([
         { "type": "text", "text": billing },
         { "type": "text", "text": IDENTITY },
@@ -547,16 +576,12 @@ fn write_system(
     if request.system.is_empty() {
         return None;
     }
-    let (Some((index, _)), Some(mut first)) = (first_user, first) else {
-        return None;
-    };
-    first.content.insert(
+    let (index, json) = first?;
+    let mut value = json.clone();
+    value["content"].as_array_mut()?.insert(
         0,
-        ContentBlock::Text {
-            text: format!("{}\n\n", request.system),
-        },
+        json!({ "type": "text", "text": format!("{}\n\n", request.system) }),
     );
-    let mut value = json!(first);
     value["content"][0]["cache_control"] = cache_control(PREFIX_TTL);
     rebuilt.insert(index, value);
     Some(index)
@@ -599,8 +624,8 @@ struct Tail {
 
 impl Tail {
     /// The last message that can carry a breakpoint, from the end: almost always the last
-    /// message. A first message that holds the system prompt (`moved_at`) can, whatever it was
-    /// before.
+    /// message. A first message that is rebuilt (`moved_at`: the system prompt moved into it, or
+    /// it holds the frozen context) can, whatever it was before.
     fn choose(messages: &Transcript, moved_at: Option<usize>) -> Self {
         let last = messages
             .rfind(|index, message| message.has_cacheable_block() || Some(index) == moved_at)
@@ -647,12 +672,18 @@ fn turn_key(model: &str, first_user: Option<&SharedMessage>) -> [u8; 32] {
     key.finalize().into()
 }
 
-/// A hash of everything up to the system breakpoint, which is what the 1 h points cache.
-fn prefix_digest(body: &Value, rebuilt: &Rebuilt, moved_at: Option<usize>) -> [u8; 32] {
-    let moved = moved_at
+/// A hash of everything up to the last 1 h breakpoint, which is what the 1 h points cache: the
+/// blocks of the first message up to that one when it was rebuilt for them (`head_at`).
+fn prefix_digest(body: &Value, rebuilt: &Rebuilt, head_at: Option<usize>) -> [u8; 32] {
+    let head = head_at
         .and_then(|index| rebuilt.get(index))
-        .map(|first| first["content"][0].clone());
-    Sha256::digest(canonical(json!([body["tools"], body["system"], moved])).to_string()).into()
+        .and_then(|first| first["content"].as_array())
+        .map(|blocks| {
+            let long = |block: &Value| block["cache_control"]["ttl"] == "1h";
+            let end = blocks.iter().rposition(long).map_or(0, |last| last + 1);
+            &blocks[..end]
+        });
+    Sha256::digest(canonical(json!([body["tools"], body["system"], head])).to_string()).into()
 }
 
 /// The body with the history as its `messages`: the bytes of the ones the previous request sent,
@@ -725,16 +756,17 @@ fn is_cacheable(block: &Value) -> bool {
     }
 }
 
+/// The first text block of a message as JSON.
+fn first_text(message: &Value) -> Option<&str> {
+    message["content"].as_array()?.iter().find_map(|block| {
+        (block["type"] == "text")
+            .then(|| block["text"].as_str())
+            .flatten()
+    })
+}
+
 /// The attribution header Claude Code puts in `system[0]`: a hash of the first user text.
-fn billing_header(first_user: Option<&Message>) -> String {
-    let text = first_user
-        .and_then(|m| {
-            m.content.iter().find_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-        })
-        .unwrap_or("");
+fn billing_header(text: &str) -> String {
     let hex = |digest: &[u8], len: usize| {
         digest
             .iter()

@@ -10,3 +10,16 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+crossterm.workspace = true
+futures.workspace = true
+ratatui.workspace = true
+serde_json.workspace = true
+tmrw-core.workspace = true
+tmrw-provider.workspace = true
+tokio = { workspace = true, features = ["macros", "signal", "sync", "time"] }
+unicode-width.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt"] }

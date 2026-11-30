@@ -169,6 +169,16 @@ pub fn request(turns: usize) -> Request {
         max_tokens: 32_000,
         effort: None,
         cache_key: Some("session-0".into()),
+        frozen_head: false,
+    }
+}
+
+/// [`request`] for a session whose first message is the frozen context of the project, the form
+/// every session of the CLI takes: the Anthropic adapter puts a 1 h breakpoint on it.
+pub fn frozen_request(turns: usize) -> Request {
+    Request {
+        frozen_head: true,
+        ..request(turns)
     }
 }
 

@@ -218,6 +218,76 @@ fn the_request_after_another_costs_the_messages_added_not_the_conversation() {
     }
 }
 
+/// The first message of a session, the frozen context: about 100 KB of text.
+fn frozen_request(turns: usize) -> Request {
+    let head = Message {
+        role: Role::User,
+        content: vec![ContentBlock::Text {
+            text: (0..20_000)
+                .map(|word| format!("c{}", word % 997))
+                .collect::<Vec<_>>()
+                .join(" "),
+        }],
+    };
+    let mut messages: Transcript = std::iter::once(SharedMessage::new(&head)).collect();
+    for message in (0..turns).flat_map(turn) {
+        messages.push(message);
+    }
+    Request {
+        frozen_head: true,
+        ..request(messages)
+    }
+}
+
+#[test]
+fn the_frozen_head_is_read_once_for_the_life_of_the_session() {
+    let first = frozen_request(10);
+    let head = first
+        .messages
+        .first_user()
+        .map(|(_, message)| message.clone());
+    let head = head.expect("a first message");
+    // A new preparer per request, as a new process would: only what the message keeps is shared.
+    let cold = measure(|| Preparer::new(Adapter::Anthropic).prepare(&first));
+    let warm = measure(|| Preparer::new(Adapter::Anthropic).prepare(&first));
+
+    assert_eq!(cold.value.bytes, warm.value.bytes);
+    assert!(
+        warm.allocated < cold.allocated,
+        "the second request allocated {} bytes, the first {} for a head of {}",
+        warm.allocated,
+        cold.allocated,
+        head.content_json().len()
+    );
+}
+
+#[test]
+fn the_request_after_another_costs_the_same_with_a_frozen_head() {
+    let preparer = Preparer::new(Adapter::Anthropic);
+    let mut costs = Vec::new();
+    for turns in [100, 1_000, 10_000] {
+        let base = frozen_request(turns);
+        preparer.prepare(&base);
+        let mut next = base.clone();
+        for message in turn(turns) {
+            next.messages.push(message);
+        }
+        let warm = measure(|| preparer.prepare(&next));
+        assert!(
+            warm.value.assembled <= 5,
+            "at {turns} turns assembled {} messages for 4 new ones",
+            warm.value.assembled
+        );
+        costs.push(warm.allocated);
+    }
+    assert!(
+        costs[2] < costs[0] * 3,
+        "{} bytes at 100 turns, {} at 10,000",
+        costs[0],
+        costs[2]
+    );
+}
+
 #[test]
 fn a_request_repeated_assembles_nothing() {
     for adapter in Adapter::ALL {

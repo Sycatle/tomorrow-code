@@ -1,9 +1,11 @@
+use std::sync::{Arc, Mutex, PoisonError};
+
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tmrw_provider::{ResultBlock, ToolContent, ToolSpec};
 
-use crate::{Tool, parse_input};
+use crate::{DeferredView, Failure, Tool, parse_input};
 
 const DEFAULT_MAX_RESULTS: usize = 5;
 /// The name counts three times against the description: a tool is mostly found by what it is called.
@@ -21,8 +23,16 @@ const B: f64 = 0.75;
 /// A provider without deferred tools (`Capabilities::deferred_tools`) takes the same answer with a
 /// text block first, which describes each match: it sends a tool once a reference names it.
 pub struct ToolSearch {
-    entries: Vec<Entry>,
+    deferred: DeferredView,
+    /// The tools as of `version`, indexed; made again when a tool has joined since.
+    index: Mutex<Index>,
     describe: bool,
+}
+
+#[derive(Default)]
+struct Index {
+    version: Option<u64>,
+    entries: Arc<Vec<Entry>>,
 }
 
 struct Entry {
@@ -38,93 +48,107 @@ struct Input {
 }
 
 impl ToolSearch {
-    pub fn new(specs: Vec<ToolSpec>, describe: bool) -> Self {
+    pub(crate) fn new(deferred: DeferredView, describe: bool) -> Self {
         Self {
+            deferred,
+            index: Mutex::default(),
             describe,
-            entries: specs
-                .into_iter()
-                .map(|spec| Entry {
-                    terms: std::iter::repeat_n(tokenize(&spec.name), NAME_WEIGHT)
-                        .flatten()
-                        .chain(tokenize(&spec.description))
-                        .collect(),
-                    spec,
-                })
-                .collect(),
         }
     }
 
-    fn search(&self, query: &str, max_results: usize) -> Vec<&ToolSpec> {
-        if let Some(names) = query.strip_prefix("select:") {
-            return names
-                .split(',')
-                .map(str::trim)
-                .filter_map(|name| {
-                    self.entries
-                        .iter()
-                        .find(|entry| entry.spec.name.eq_ignore_ascii_case(name))
-                })
-                .map(|entry| &entry.spec)
-                .take(max_results)
-                .collect();
-        }
-        // `+term` must appear in the name or the description; the other words only rank.
-        let (required, wanted) = query
-            .split_whitespace()
-            .partition::<Vec<_>, _>(|word| word.starts_with('+') && word.len() > 1);
-        let required = required
-            .iter()
-            .map(|word| word[1..].to_lowercase())
-            .collect::<Vec<_>>();
-        let terms = wanted
-            .iter()
-            .flat_map(|word| tokenize(word))
-            .collect::<Vec<_>>();
-
-        let candidates = self
-            .entries
-            .iter()
-            .filter(|entry| {
-                let text = format!("{} {}", entry.spec.name, entry.spec.description).to_lowercase();
-                required.iter().all(|word| text.contains(word.as_str()))
-            })
-            .collect::<Vec<_>>();
-        let average = candidates
-            .iter()
-            .map(|entry| entry.terms.len())
-            .sum::<usize>() as f64
-            / candidates.len().max(1) as f64;
-        let mut scored = candidates
-            .iter()
-            .map(|entry| {
-                let score = terms
-                    .iter()
-                    .map(|term| {
-                        let frequency = entry.terms.iter().filter(|t| *t == term).count() as f64;
-                        let documents = candidates
-                            .iter()
-                            .filter(|other| other.terms.contains(term))
-                            .count() as f64;
-                        let idf = (1.0
-                            + (candidates.len() as f64 - documents + 0.5) / (documents + 0.5))
-                            .ln();
-                        let length = entry.terms.len() as f64;
-                        idf * frequency * (K1 + 1.0)
-                            / (frequency + K1 * (1.0 - B + B * length / average.max(1.0)))
+    /// The indexed deferred tools, as they are now.
+    fn entries(&self) -> Arc<Vec<Entry>> {
+        let mut index = self.index.lock().unwrap_or_else(PoisonError::into_inner);
+        let version = self.deferred.version();
+        if index.version != Some(version) {
+            index.entries = Arc::new(
+                self.deferred
+                    .specs()
+                    .into_iter()
+                    .map(|spec| Entry {
+                        terms: std::iter::repeat_n(tokenize(&spec.name), NAME_WEIGHT)
+                            .flatten()
+                            .chain(tokenize(&spec.description))
+                            .collect(),
+                        spec,
                     })
-                    .sum::<f64>();
-                (score, &entry.spec)
-            })
-            // With only required terms there is nothing to rank by: keep every candidate.
-            .filter(|(score, _)| terms.is_empty() || *score > 0.0)
-            .collect::<Vec<_>>();
-        scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-        scored
-            .into_iter()
-            .take(max_results)
-            .map(|(_, spec)| spec)
-            .collect()
+                    .collect(),
+            );
+            index.version = Some(version);
+        }
+        index.entries.clone()
     }
+}
+
+fn search<'a>(entries: &'a [Entry], query: &str, max_results: usize) -> Vec<&'a ToolSpec> {
+    if let Some(names) = query.strip_prefix("select:") {
+        return names
+            .split(',')
+            .map(str::trim)
+            .filter_map(|name| {
+                entries
+                    .iter()
+                    .find(|entry| entry.spec.name.eq_ignore_ascii_case(name))
+            })
+            .map(|entry| &entry.spec)
+            .take(max_results)
+            .collect();
+    }
+    // `+term` must appear in the name or the description; the other words only rank.
+    let (required, wanted) = query
+        .split_whitespace()
+        .partition::<Vec<_>, _>(|word| word.starts_with('+') && word.len() > 1);
+    let required = required
+        .iter()
+        .map(|word| word[1..].to_lowercase())
+        .collect::<Vec<_>>();
+    let terms = wanted
+        .iter()
+        .flat_map(|word| tokenize(word))
+        .collect::<Vec<_>>();
+
+    let candidates = entries
+        .iter()
+        .filter(|entry| {
+            let text = format!("{} {}", entry.spec.name, entry.spec.description).to_lowercase();
+            required.iter().all(|word| text.contains(word.as_str()))
+        })
+        .collect::<Vec<_>>();
+    let average = candidates
+        .iter()
+        .map(|entry| entry.terms.len())
+        .sum::<usize>() as f64
+        / candidates.len().max(1) as f64;
+    let mut scored = candidates
+        .iter()
+        .map(|entry| {
+            let score = terms
+                .iter()
+                .map(|term| {
+                    let frequency = entry.terms.iter().filter(|t| *t == term).count() as f64;
+                    let documents = candidates
+                        .iter()
+                        .filter(|other| other.terms.contains(term))
+                        .count() as f64;
+                    let idf = (1.0
+                        + (candidates.len() as f64 - documents + 0.5) / (documents + 0.5))
+                        .ln();
+                    let length = entry.terms.len() as f64;
+                    idf * frequency * (K1 + 1.0)
+                        / (frequency + K1 * (1.0 - B + B * length / average.max(1.0)))
+                })
+                .sum::<f64>();
+            (score, &entry.spec)
+        })
+        // With only required terms there is nothing to rank by: keep every candidate.
+        .filter(|(score, _)| terms.is_empty() || *score > 0.0)
+        .collect::<Vec<_>>();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    scored
+        .into_iter()
+        .take(max_results)
+        .map(|(_, spec)| spec)
+        .collect()
 }
 
 /// Lowercase alphanumeric words: `mcp__github__get_issue` gives mcp, github, get, issue.
@@ -174,13 +198,20 @@ impl Tool for ToolSearch {
     }
 
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
-        Box::pin(async move { Ok(self.call_content(input).await?.text()) })
+        Box::pin(async move {
+            self.call_content(input)
+                .await
+                .map(|content| content.text())
+                .map_err(|failure| failure.into_content().text())
+        })
     }
 
-    fn call_content(&self, input: Value) -> BoxFuture<'_, Result<ToolContent, String>> {
+    fn call_content(&self, input: Value) -> BoxFuture<'_, Result<ToolContent, Failure>> {
         Box::pin(async move {
             let input = parse_input::<Input>("ToolSearch", input)?;
-            let found = self.search(
+            let entries = self.entries();
+            let found = search(
+                &entries,
                 input.query.trim(),
                 input.max_results.unwrap_or(DEFAULT_MAX_RESULTS).max(1),
             );
@@ -189,7 +220,7 @@ impl Tool for ToolSearch {
                     "No deferred tool matches \"{}\". {} deferred tools exist: try other keywords, or \
                      \"select:<tool_name>\" with an exact name.",
                     input.query,
-                    self.entries.len()
+                    entries.len()
                 )));
             }
             let described = self.describe.then(|| ResultBlock::Text {
@@ -214,73 +245,126 @@ impl Tool for ToolSearch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DeferredTools;
 
-    fn names(found: &[&ToolSpec]) -> Vec<String> {
-        found.iter().map(|spec| spec.name.clone()).collect()
+    struct Described(ToolSpec);
+
+    impl Tool for Described {
+        fn spec(&self) -> ToolSpec {
+            self.0.clone()
+        }
+
+        fn call(&self, _input: Value) -> BoxFuture<'_, Result<String, String>> {
+            Box::pin(async { Ok(String::new()) })
+        }
     }
 
-    fn spec(name: &str, description: &str) -> ToolSpec {
-        ToolSpec {
+    fn described(name: &str, description: &str) -> Arc<dyn Tool> {
+        Arc::new(Described(ToolSpec {
             defer_loading: false,
             name: name.into(),
             description: description.into(),
             input_schema: json!({ "type": "object", "properties": {} }),
+        }))
+    }
+
+    fn view(set: &DeferredTools) -> DeferredView {
+        DeferredView {
+            set: set.clone(),
+            filter: None,
         }
     }
 
-    fn search() -> ToolSearch {
+    fn deferred() -> DeferredTools {
+        let set = DeferredTools::default();
+        set.add([
+            described("mcp__github__get_issue", "Read one issue of a repository"),
+            described(
+                "mcp__github__list_issues",
+                "List the issues of a repository",
+            ),
+            described("mcp__slack__send_message", "Post a message in a channel"),
+            described(
+                "mcp__slack__list_channels",
+                "List the channels of the workspace",
+            ),
+            described("mcp__sentry__get_event", "Fetch a crash event"),
+        ]);
+        set
+    }
+
+    fn search_tool() -> ToolSearch {
         search_with(false)
     }
 
     fn search_with(describe: bool) -> ToolSearch {
-        ToolSearch::new(
-            vec![
-                spec("mcp__github__get_issue", "Read one issue of a repository"),
-                spec(
-                    "mcp__github__list_issues",
-                    "List the issues of a repository",
-                ),
-                spec("mcp__slack__send_message", "Post a message in a channel"),
-                spec(
-                    "mcp__slack__list_channels",
-                    "List the channels of the workspace",
-                ),
-                spec("mcp__sentry__get_event", "Fetch a crash event"),
-            ],
-            describe,
-        )
+        ToolSearch::new(view(&deferred()), describe)
+    }
+
+    /// The names `query` finds among the tools of `tool`.
+    fn found(tool: &ToolSearch, query: &str, max: usize) -> Vec<String> {
+        let entries = tool.entries();
+        search(&entries, query, max)
+            .iter()
+            .map(|spec| spec.name.clone())
+            .collect()
     }
 
     #[test]
     fn keywords_rank_the_name_first() {
-        let search = search();
-        let found = search.search("send slack message", 3);
-        assert_eq!(names(&found)[0], "mcp__slack__send_message");
-        let found = search.search("crash", 5);
-        assert_eq!(names(&found), ["mcp__sentry__get_event"]);
-        assert!(search.search("nothing like it", 5).is_empty());
+        let tool = search_tool();
+        assert_eq!(
+            found(&tool, "send slack message", 3)[0],
+            "mcp__slack__send_message"
+        );
+        assert_eq!(found(&tool, "crash", 5), ["mcp__sentry__get_event"]);
+        assert!(found(&tool, "nothing like it", 5).is_empty());
     }
 
     #[test]
     fn select_returns_exact_names_and_plus_requires_a_term() {
-        let search = search();
-        let found = search.search(
+        let tool = search_tool();
+        let names = found(
+            &tool,
             "select:mcp__github__get_issue, mcp__sentry__get_event,nope",
             5,
         );
-        assert_eq!(
-            names(&found),
-            ["mcp__github__get_issue", "mcp__sentry__get_event"]
-        );
-        let found = search.search("+slack list", 5);
-        assert_eq!(names(&found)[0], "mcp__slack__list_channels");
-        assert!(names(&found).iter().all(|name| name.contains("slack")));
-        assert_eq!(search.search("+github", 5).len(), 2);
+        assert_eq!(names, ["mcp__github__get_issue", "mcp__sentry__get_event"]);
+        let names = found(&tool, "+slack list", 5);
+        assert_eq!(names[0], "mcp__slack__list_channels");
+        assert!(names.iter().all(|name| name.contains("slack")));
+        assert_eq!(found(&tool, "+github", 5).len(), 2);
+    }
+
+    #[test]
+    fn a_tool_that_joins_the_set_later_is_found() {
+        let set = deferred();
+        let tool = ToolSearch::new(view(&set), false);
+        assert!(found(&tool, "calendar", 5).is_empty());
+
+        set.add([described(
+            "mcp__cal__list_events",
+            "List the calendar events",
+        )]);
+
+        assert_eq!(found(&tool, "calendar", 5), ["mcp__cal__list_events"]);
+    }
+
+    #[test]
+    fn a_filtered_view_never_finds_what_it_leaves_out() {
+        let view = DeferredView {
+            set: deferred(),
+            filter: Some(Arc::new(|name: &str| name.starts_with("mcp__slack"))),
+        };
+        let tool = ToolSearch::new(view, false);
+
+        assert!(found(&tool, "issue", 5).is_empty());
+        assert_eq!(found(&tool, "+slack", 5).len(), 2);
     }
 
     #[tokio::test]
     async fn the_result_is_a_tool_reference_per_match() {
-        let result = search()
+        let result = search_tool()
             .call_content(
                 json!({ "query": "select:mcp__slack__send_message,mcp__sentry__get_event" }),
             )
@@ -293,7 +377,7 @@ mod tests {
                 { "type": "tool_reference", "tool_name": "mcp__sentry__get_event" },
             ])
         );
-        let none = search().call(json!({ "query": "zzz" })).await.unwrap();
+        let none = search_tool().call(json!({ "query": "zzz" })).await.unwrap();
         assert!(none.contains("5 deferred tools"), "{none}");
     }
 

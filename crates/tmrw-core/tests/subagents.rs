@@ -123,9 +123,14 @@ struct TestHost {
     provider: Arc<Router>,
     opened: AtomicUsize,
     parents: Mutex<Vec<String>>,
+    context: Option<String>,
 }
 
 impl SubagentHost for TestHost {
+    fn context(&self) -> Option<String> {
+        self.context.clone()
+    }
+
     fn tools(&self) -> ToolRegistry {
         ToolRegistry::core(&self.cwd)
     }
@@ -156,11 +161,21 @@ struct Core {
 
 impl Core {
     fn start(provider: Arc<Router>, dir: &std::path::Path) -> Self {
+        Self::start_in_project(provider, dir, None)
+    }
+
+    /// `context` is the project context the host gives its subagents; the parent has none.
+    fn start_in_project(
+        provider: Arc<Router>,
+        dir: &std::path::Path,
+        context: Option<&str>,
+    ) -> Self {
         let host = Arc::new(TestHost {
             cwd: dir.to_path_buf(),
             provider: provider.clone(),
             opened: AtomicUsize::new(0),
             parents: Mutex::default(),
+            context: context.map(str::to_owned),
         });
         let background = Background::new();
         let runner = Subagents::new(host.clone(), background.clone(), None);
@@ -181,6 +196,7 @@ impl Core {
             }),
             model: "parent-model".into(),
             system: "parent system".into(),
+            context: None,
             allowed_tools: None,
             effort: None,
             journal: None,
@@ -308,6 +324,40 @@ async fn a_subagent_runs_in_a_context_of_its_own_and_only_its_report_comes_back(
             is_error: false,
         }]
     );
+}
+
+#[tokio::test]
+async fn a_subagent_opens_with_the_project_context_ahead_of_its_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = Router::new(|request| {
+        Some(match &*request.system {
+            "parent system" if request.messages.len() == 1 => {
+                tool_call("t", "Task", task_input("Explore", "find it"))
+            }
+            "parent system" => text("done"),
+            _ => text("report"),
+        })
+    });
+    let context = "<system-reminder>\nAs you answer the user's questions\n</system-reminder>\n";
+    let mut core = Core::start_in_project(router.clone(), dir.path(), Some(context));
+
+    core.prompt("go").await;
+    core.turn().await;
+
+    let child = &router.of("child system")[0];
+    assert!(child.frozen_head);
+    assert_eq!(
+        child.messages.iter().next().unwrap().message().content,
+        [
+            ContentBlock::Text {
+                text: context.into()
+            },
+            ContentBlock::Text {
+                text: "find it".into()
+            }
+        ]
+    );
+    assert!(!router.of("parent system")[0].frozen_head);
 }
 
 #[tokio::test]

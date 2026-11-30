@@ -235,6 +235,10 @@ pub struct Request {
     /// Identifies the conversation, so that a provider that routes by key keeps its requests on
     /// the same cache.
     pub cache_key: Option<String>,
+    /// The first block of the first message is the session's context, written once and sent with
+    /// the same bytes for the whole conversation and its resumes. An adapter with explicit
+    /// breakpoints ends a long-lived cached region on that block; the others ignore it.
+    pub frozen_head: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

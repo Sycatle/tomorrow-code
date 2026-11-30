@@ -138,6 +138,11 @@ impl Transcript {
         self.head.as_ref().map(|head| &head.message)
     }
 
+    /// The first message. Costs the length of the transcript: read it once, at the start.
+    pub fn first(&self) -> Option<&SharedMessage> {
+        self.cells_back(0).last().map(|cell| &cell.message)
+    }
+
     /// The last message `wanted` accepts. Costs what lies after it.
     pub fn last_matching(&self, wanted: impl Fn(&SharedMessage) -> bool) -> Option<&SharedMessage> {
         self.cells_back(0)

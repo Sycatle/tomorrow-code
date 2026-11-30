@@ -43,6 +43,9 @@ use settings::{Settings, SettingsFiles};
 use units::Cutter;
 use workspace::Workspace;
 
+/// Start of the `tool_result` of a call the policy refused: the hosts recognize a refusal by it.
+pub const DENIED_PREFIX: &str = "Permission denied:";
+
 #[derive(Debug, Clone)]
 pub struct Policy {
     mode: Mode,

@@ -158,6 +158,7 @@ pub async fn run_point(
         tools: Arc::new(move || ToolRegistry::core(&root)),
         model: "claude-sonnet-4-5".into(),
         system: workload::text(&mut workload::Rng::new(7), 8_000).into(),
+        context: None,
         allowed_tools: None,
         effort: None,
         journal: Some(Arc::new(writer.clone())),

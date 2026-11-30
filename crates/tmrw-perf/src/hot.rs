@@ -61,7 +61,15 @@ pub struct NextRequest {
 impl NextRequest {
     /// Prepares the request of a conversation of `turns` turns, so that the next one is warm.
     pub fn new(adapter: Adapter, turns: usize) -> Self {
-        let mut request = workload::request(turns);
+        Self::of(adapter, workload::request(turns))
+    }
+
+    /// The same for the Anthropic adapter on a session that opens with frozen context.
+    pub fn frozen(turns: usize) -> Self {
+        Self::of(Adapter::Anthropic, workload::frozen_request(turns))
+    }
+
+    fn of(adapter: Adapter, mut request: Request) -> Self {
         let preparer = Preparer::new(adapter);
         preparer.prepare(&request);
         let base = std::mem::take(&mut request.messages);
@@ -210,6 +218,16 @@ pub fn run_all() -> Result<Vec<Micro>, String> {
                 },
             ));
         }
+    }
+    for turns in NEXT_TURNS {
+        let mut next = NextRequest::frozen(turns);
+        out.push(time(
+            &format!("next_request/anthropic_frozen/{turns}_turns"),
+            &mut instructions,
+            || {
+                black_box(next.prepare());
+            },
+        ));
     }
     let journal = JournalCase::new();
     out.push(time("journal/append_3kb", &mut instructions, || {

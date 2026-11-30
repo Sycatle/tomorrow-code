@@ -330,6 +330,8 @@ fn describe(status: Option<&Status>) -> String {
     match status {
         Some(Status::Connected) => "✓ Connected".into(),
         Some(Status::Failed(why)) => format!("✗ Failed to connect: {why}"),
-        Some(Status::Reconnecting | Status::Disabled) | None => "✗ Failed to connect".into(),
+        Some(Status::Connecting | Status::Reconnecting | Status::Disabled) | None => {
+            "✗ Failed to connect".into()
+        }
     }
 }

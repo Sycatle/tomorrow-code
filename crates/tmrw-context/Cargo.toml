@@ -13,3 +13,6 @@ workspace = true
 
 [dependencies]
 tmrw-provider.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

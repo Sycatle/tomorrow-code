@@ -1,0 +1,574 @@
+//! Draws an [`App`] on a ratatui frame. Reads the state, changes only the scroll window.
+
+use std::time::Duration;
+
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Position, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Paragraph};
+use tmrw_provider::Usage;
+use unicode_width::UnicodeWidthStr;
+
+use crate::app::{App, Hint};
+use crate::conversation::{Entry, Level, ToolCall, ToolState, TurnSummary};
+use crate::wrap;
+
+const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const PROMPT: &str = "› ";
+/// Rows the input grows to before it scrolls.
+const MAX_INPUT_ROWS: usize = 8;
+
+pub fn render(app: &mut App, frame: &mut Frame) {
+    let area = frame.area();
+    let (input_lines, cursor) = input_rows(app, area.width.saturating_sub(2) as usize);
+    let input_height = input_lines.len().clamp(1, MAX_INPUT_ROWS) as u16 + 2;
+    let [conversation, input, status] = Layout::vertical([
+        Constraint::Min(1),
+        Constraint::Length(input_height),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+
+    draw_conversation(app, frame, conversation);
+    draw_input(frame, input, input_lines, cursor);
+    frame.render_widget(
+        Paragraph::new(status_line(app, status.width as usize)),
+        status,
+    );
+}
+
+fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
+    let height = area.height as usize;
+    if app.conversation().is_empty() {
+        let lines = welcome(app);
+        let first = app.viewport_mut().fit(lines.len(), height);
+        let shown: Vec<Line> = lines.into_iter().skip(first).take(height).collect();
+        frame.render_widget(Paragraph::new(shown), area);
+        return;
+    }
+    let width = area.width as usize;
+    let (conversation, cache, viewport) = app.render_parts();
+    let mut starts = Vec::with_capacity(conversation.entries().len());
+    let mut total = 0;
+    for (at, entry) in conversation.entries().iter().enumerate() {
+        starts.push(total);
+        total += cache.fit(at, width, conversation.revision(at), || {
+            entry_lines(entry, width)
+        });
+    }
+    let first = viewport.fit(total, height);
+    let end = first + height;
+    let mut shown: Vec<Line> = Vec::with_capacity(height);
+    for (at, start) in starts.iter().enumerate() {
+        let lines = cache.lines(at);
+        if start + lines.len() <= first {
+            continue;
+        }
+        if *start >= end {
+            break;
+        }
+        let from = first.saturating_sub(*start);
+        let to = lines.len().min(end - start);
+        shown.extend_from_slice(&lines[from..to]);
+    }
+    frame.render_widget(Paragraph::new(shown), area);
+}
+
+fn welcome(app: &App) -> Vec<Line<'static>> {
+    let header = app.header();
+    vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            "  tmrw",
+            Style::new().add_modifier(Modifier::BOLD),
+        )),
+        Line::from(format!("  {} · {}", header.model, header.cwd)),
+        Line::from(""),
+        dim(
+            "  Enter sends · Shift+Enter or Alt+Enter adds a line · Esc interrupts · Ctrl+C twice quits",
+        ),
+    ]
+}
+
+/// The rows of one entry, with the blank row that separates it from the next.
+fn entry_lines(entry: &Entry, width: usize) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    match entry {
+        Entry::User(text) => lines.extend(block(text, width, "› ", Style::new().bold())),
+        Entry::Assistant(text) => lines.extend(block(text, width, "  ", Style::new())),
+        Entry::Thinking { chars } => {
+            lines.push(dim(format!("  ✻ thinking ({chars} characters)")));
+        }
+        Entry::Tool(call) => lines.extend(tool_lines(call, width)),
+        Entry::Notice { level, text } => {
+            lines.extend(block(text, width, "  ", notice_style(*level)));
+        }
+        Entry::TurnEnd(summary) => lines.push(dim(turn_summary(summary))),
+    }
+    if !matches!(entry, Entry::Tool(_) | Entry::Thinking { .. }) {
+        lines.push(Line::from(""));
+    }
+    lines
+}
+
+/// `text` wrapped to the width, the first row after `lead` and the others under it.
+fn block(text: &str, width: usize, lead: &str, style: Style) -> Vec<Line<'static>> {
+    let indent = " ".repeat(lead.width());
+    let inner = width.saturating_sub(lead.width()).max(1);
+    text.lines()
+        .flat_map(|line| wrap::words(&clean(line), inner))
+        .enumerate()
+        .map(|(row, text)| {
+            let lead = if row == 0 { lead } else { &indent };
+            Line::from(vec![
+                Span::styled(lead.to_owned(), style),
+                Span::styled(text, style),
+            ])
+        })
+        .collect()
+}
+
+fn tool_lines(call: &ToolCall, width: usize) -> Vec<Line<'static>> {
+    let (mark, color) = match call.state() {
+        ToolState::Running => ("⏺", Color::Yellow),
+        ToolState::Done(_) => ("⏺", Color::Green),
+        ToolState::Failed(_) | ToolState::Denied(_) => ("⏺", Color::Red),
+        ToolState::Cancelled => ("⏺", Color::DarkGray),
+    };
+    let head = format!("{}({})", call.name(), clean(call.summary()));
+    let tail = match call.state() {
+        ToolState::Running => String::new(),
+        ToolState::Done(text) => format!(" — {text}"),
+        ToolState::Failed(text) => format!(" — error: {text}"),
+        ToolState::Denied(_) => " — denied".to_owned(),
+        ToolState::Cancelled => " — cancelled".to_owned(),
+    };
+    let text = wrap::truncate(&format!("{head}{tail}"), width.saturating_sub(4));
+    let mut lines = vec![Line::from(vec![
+        Span::raw("  "),
+        Span::styled(mark, Style::new().fg(color)),
+        Span::raw(format!(" {text}")),
+    ])];
+    if let ToolState::Denied(reason) = call.state() {
+        let style = Style::new().fg(Color::Red);
+        lines.extend(block(&clean(reason), width, "    ⎿ ", style));
+    }
+    lines
+}
+
+fn turn_summary(summary: &TurnSummary) -> String {
+    let Usage {
+        input_tokens,
+        output_tokens,
+        ..
+    } = summary.usage;
+    let mut text = format!(
+        "  ── {} in · {} out",
+        tokens(input_tokens),
+        tokens(output_tokens)
+    );
+    if let Some(cost) = summary.cost {
+        text.push_str(&format!(" · ${cost:.4}"));
+    }
+    if let Some(elapsed) = summary.elapsed.filter(|d| *d >= Duration::from_secs(1)) {
+        text.push_str(&format!(" · {}s", elapsed.as_secs()));
+    }
+    text
+}
+
+fn tokens(count: u64) -> String {
+    if count >= 1_000 {
+        format!("{:.1}k", count as f64 / 1_000.0)
+    } else {
+        count.to_string()
+    }
+}
+
+/// The rows of the input, with the prompt, and where the cursor is among them.
+fn input_rows(app: &App, width: usize) -> (Vec<Line<'static>>, (usize, usize)) {
+    let lead = PROMPT.width();
+    let inner = width.saturating_sub(lead).max(1);
+    let composer = app.composer();
+    let (cursor_line, cursor_col) = composer.cursor();
+    let mut rows = Vec::new();
+    let mut cursor = (0, lead);
+    for (index, line) in composer.lines().iter().enumerate() {
+        let chars: Vec<char> = line.chars().collect();
+        for range in wrap::chunks(line, inner) {
+            let first = index == 0 && rows.is_empty();
+            let prefix = if first { PROMPT } else { "  " };
+            if index == cursor_line && (range.start..=range.end).contains(&cursor_col) {
+                let before: String = chars[range.start..cursor_col].iter().collect();
+                cursor = (rows.len(), lead + before.width());
+            }
+            let text: String = chars[range.clone()].iter().collect();
+            rows.push(Line::from(vec![Span::raw(prefix), Span::raw(text)]));
+        }
+    }
+    (rows, cursor)
+}
+
+fn draw_input(frame: &mut Frame, area: Rect, rows: Vec<Line<'static>>, cursor: (usize, usize)) {
+    let visible = area.height.saturating_sub(2) as usize;
+    // Keep the cursor row on screen when the input is taller than its box.
+    let first = (cursor.0 + 1).saturating_sub(visible.max(1));
+    let shown: Vec<Line> = rows.into_iter().skip(first).collect();
+    let block = Block::new()
+        .borders(Borders::TOP | Borders::BOTTOM)
+        .border_style(Style::new().fg(Color::DarkGray));
+    let inner = block.inner(area);
+    frame.render_widget(Paragraph::new(shown).block(block), area);
+    frame.set_cursor_position(Position::new(
+        inner.x + (cursor.1 as u16).min(inner.width.saturating_sub(1)),
+        inner.y + (cursor.0 - first) as u16,
+    ));
+}
+
+fn status_line(app: &App, width: usize) -> Line<'static> {
+    let header = app.header();
+    let mut left = format!(
+        "{} · {} · {}",
+        header.model,
+        header.permission_mode,
+        header.session_id.chars().take(8).collect::<String>()
+    );
+    if let Some(elapsed) = app.elapsed() {
+        let spinner = SPINNER[app.frame() % SPINNER.len()];
+        left = format!(
+            "{spinner} working {}s · Esc to interrupt",
+            elapsed.as_secs()
+        );
+    } else if let Some(status) = app.status() {
+        left = format!("{left} · {status}");
+    }
+    let hint = match app.hint() {
+        Some(Hint::QuitArmed) => Some("Press Ctrl+C again to quit"),
+        Some(Hint::TurnRunning) => Some("A turn is running: wait for it or press Esc"),
+        None => None,
+    };
+    let (usage, cost) = app.totals();
+    let mut right = format!(
+        "{} in · {} out",
+        tokens(usage.input_tokens),
+        tokens(usage.output_tokens)
+    );
+    if let Some(cost) = cost.filter(|cost| *cost > 0.0) {
+        right.push_str(&format!(" · ${cost:.4}"));
+    }
+    let middle = hint.map_or(String::new(), |hint| format!("  {hint}"));
+    let left = format!("{left}{middle}");
+    let free = width.saturating_sub(left.width() + right.width());
+    let left = if free == 0 {
+        wrap::truncate(&left, width.saturating_sub(right.width() + 1))
+    } else {
+        left
+    };
+    let gap = width.saturating_sub(left.width() + right.width());
+    let warn = hint.is_some();
+    Line::from(vec![
+        Span::styled(
+            left,
+            if warn {
+                Style::new().fg(Color::Yellow)
+            } else {
+                Style::new().fg(Color::DarkGray)
+            },
+        ),
+        Span::raw(" ".repeat(gap)),
+        Span::styled(right, Style::new().fg(Color::DarkGray)),
+    ])
+}
+
+fn dim(text: impl Into<String>) -> Line<'static> {
+    Line::from(Span::styled(text.into(), Style::new().fg(Color::DarkGray)))
+}
+
+fn notice_style(level: Level) -> Style {
+    match level {
+        Level::Info => Style::new().fg(Color::DarkGray),
+        Level::Warning => Style::new().fg(Color::Yellow),
+        Level::Error => Style::new().fg(Color::Red),
+    }
+}
+
+/// Text from the model or a tool may hold escape sequences: drawn as they are they would move the
+/// cursor or recolour the screen. A tab becomes spaces for the same reason as in the input.
+fn clean(line: &str) -> String {
+    line.chars()
+        .filter_map(|ch| match ch {
+            '\t' => Some(' '),
+            ch if ch.is_control() => None,
+            ch => Some(ch),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use tmrw_core::{Event, SessionId};
+    use tmrw_provider::{ContentBlock, Message, Role, StopReason, ToolContent};
+
+    use super::*;
+    use crate::app::{Action, Header, Update};
+
+    fn app() -> App {
+        App::new(Header {
+            model: "claude-sonnet-4-5".into(),
+            session_id: "0123456789abcdef".into(),
+            permission_mode: "default".into(),
+            cwd: "/work".into(),
+        })
+    }
+
+    fn screen(app: &mut App, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| render(app, frame)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        (0..height)
+            .map(|y| {
+                (0..width)
+                    .map(|x| buffer[(x, y)].symbol().to_owned())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn session() -> SessionId {
+        SessionId("s".into())
+    }
+
+    fn text(text: &str) -> Event {
+        Event::TextDelta {
+            session_id: session(),
+            text: text.into(),
+        }
+    }
+
+    fn tool_call(id: &str, name: &str, input: serde_json::Value) -> Event {
+        Event::ToolCall {
+            session_id: session(),
+            id: id.into(),
+            name: name.into(),
+            input,
+        }
+    }
+
+    fn tool_result(id: &str, output: &str, is_error: bool) -> Event {
+        Event::ToolResult {
+            session_id: session(),
+            id: id.into(),
+            content: ToolContent::Text(output.into()),
+            is_error,
+            denied: false,
+        }
+    }
+
+    fn refusal(id: &str, reason: &str) -> Event {
+        Event::ToolResult {
+            session_id: session(),
+            id: id.into(),
+            content: ToolContent::Text(reason.into()),
+            is_error: true,
+            denied: true,
+        }
+    }
+
+    #[test]
+    fn an_empty_conversation_shows_the_welcome_and_the_status() {
+        let mut app = app();
+
+        let screen = screen(&mut app, 100, 12);
+
+        assert!(screen.contains("tmrw"), "{screen}");
+        assert!(screen.contains("claude-sonnet-4-5 · /work"), "{screen}");
+        assert!(screen.contains("default · 01234567"), "{screen}");
+    }
+
+    #[test]
+    fn a_turn_shows_the_prompt_the_text_the_folded_tool_and_the_summary() {
+        let mut app = app();
+        app.send("list the files".into());
+        app.on_event(&text("I will look."));
+        app.on_event(&tool_call(
+            "t1",
+            "Bash",
+            serde_json::json!({"command": "ls -la"}),
+        ));
+        app.on_event(&tool_result("t1", "a\nb\nc", false));
+        app.on_event(&Event::TurnEnd {
+            session_id: session(),
+            stop_reason: StopReason::EndTurn,
+            usage: Usage {
+                input_tokens: 1_200,
+                output_tokens: 345,
+                ..Usage::default()
+            },
+        });
+
+        let screen = screen(&mut app, 80, 16);
+
+        assert!(screen.contains("› list the files"), "{screen}");
+        assert!(screen.contains("I will look."), "{screen}");
+        assert!(screen.contains("⏺ Bash(ls -la)"), "{screen}");
+        assert!(screen.contains("── 1.2k in · 345 out"), "{screen}");
+        assert!(!screen.contains("working"), "{screen}");
+    }
+
+    #[test]
+    fn a_denied_call_shows_the_refusal_under_it() {
+        let mut app = app();
+        app.send("write it".into());
+        app.on_event(&tool_call(
+            "t1",
+            "Write",
+            serde_json::json!({"file_path": "/work/a.txt"}),
+        ));
+        app.on_event(&refusal("t1", "tmrw cannot ask for approval yet"));
+
+        let screen = screen(&mut app, 80, 14);
+
+        assert!(screen.contains("Write(/work/a.txt) — denied"), "{screen}");
+        assert!(
+            screen.contains("⎿ tmrw cannot ask for approval yet"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn the_status_of_the_host_shows_while_no_turn_runs() {
+        let mut app = app();
+        app.update(Update::Status(Some("MCP: connecting docs".into())));
+
+        assert!(
+            screen(&mut app, 100, 8).contains("MCP: connecting docs"),
+            "idle"
+        );
+
+        app.send("go".into());
+        assert!(
+            !screen(&mut app, 100, 8).contains("MCP: connecting docs"),
+            "a turn runs"
+        );
+    }
+
+    #[test]
+    fn the_cached_lines_follow_the_changes_and_the_width() {
+        let mut app = app();
+        app.on_event(&text("alpha beta"));
+        app.on_event(&tool_call(
+            "t1",
+            "Bash",
+            serde_json::json!({"command": "ls"}),
+        ));
+        assert!(screen(&mut app, 80, 12).contains("  alpha beta\n"));
+
+        app.on_event(&tool_result("t1", "done", false));
+        app.on_event(&text("gamma"));
+        let wide = screen(&mut app, 80, 12);
+        assert!(wide.contains("Bash(ls) — done"), "{wide}");
+        assert!(wide.contains("  gamma"), "{wide}");
+
+        let narrow = screen(&mut app, 8, 12);
+        assert!(narrow.contains("  alpha\n  beta"), "{narrow}");
+    }
+
+    #[test]
+    fn a_long_history_shows_its_last_rows_and_scrolls_up_to_the_first() {
+        let mut app = app();
+        for n in 0..50 {
+            app.on_event(&text(&format!("line {n}")));
+            app.on_event(&tool_call(&format!("t{n}"), "Bash", serde_json::json!({})));
+        }
+
+        let end = screen(&mut app, 40, 10);
+        assert!(end.contains("Bash()"), "{end}");
+        assert!(!end.contains("line 0\n"), "{end}");
+
+        app.apply(Action::ScrollUp(10_000));
+        let start = screen(&mut app, 40, 10);
+        assert!(start.contains("line 0"), "{start}");
+    }
+
+    #[test]
+    fn a_running_turn_shows_the_spinner_and_how_to_interrupt() {
+        let mut app = app();
+        app.send("go".into());
+
+        let screen = screen(&mut app, 80, 10);
+
+        assert!(screen.contains("working 0s · Esc to interrupt"), "{screen}");
+    }
+
+    #[test]
+    fn a_multiline_input_shows_every_line_under_the_prompt() {
+        let mut app = app();
+        app.apply(Action::Paste("first\nsecond".into()));
+
+        let screen = screen(&mut app, 40, 10);
+
+        assert!(screen.contains("› first"), "{screen}");
+        assert!(screen.contains("  second"), "{screen}");
+    }
+
+    #[test]
+    fn a_long_message_wraps_under_its_margin() {
+        let mut app = app();
+        app.on_event(&text("alpha beta gamma delta"));
+
+        let screen = screen(&mut app, 14, 10);
+
+        assert!(screen.contains("  alpha beta\n  gamma delta"), "{screen}");
+    }
+
+    #[test]
+    fn a_resumed_session_is_shown_from_its_messages() {
+        let mut app = app();
+        app.replay(&[
+            Message {
+                role: Role::User,
+                content: vec![ContentBlock::Text {
+                    text: "earlier question".into(),
+                }],
+            },
+            Message {
+                role: Role::Assistant,
+                content: vec![ContentBlock::Text {
+                    text: "earlier answer".into(),
+                }],
+            },
+        ]);
+
+        let screen = screen(&mut app, 60, 10);
+
+        assert!(screen.contains("› earlier question"), "{screen}");
+        assert!(screen.contains("earlier answer"), "{screen}");
+    }
+
+    #[test]
+    fn a_terminal_without_room_draws_without_panicking() {
+        let mut app = app();
+        app.apply(Action::Paste("a\nb".into()));
+        app.on_event(&text("hello"));
+
+        for (width, height) in [(0, 0), (1, 1), (3, 2), (80, 3)] {
+            screen(&mut app, width, height);
+        }
+    }
+
+    #[test]
+    fn control_characters_from_the_model_never_reach_the_screen() {
+        let mut app = app();
+        app.on_event(&text("red \u{1b}[31mtext"));
+
+        let screen = screen(&mut app, 40, 8);
+
+        assert!(screen.contains("red [31mtext"), "{screen}");
+        assert!(!screen.contains('\u{1b}'));
+    }
+}

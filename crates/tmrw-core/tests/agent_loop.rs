@@ -116,6 +116,7 @@ fn config(provider: Arc<dyn Provider>, cwd: &std::path::Path) -> AgentConfig {
         tools: Arc::new(move || ToolRegistry::core(&cwd)),
         model: "test-model".into(),
         system: "test system".into(),
+        context: None,
         allowed_tools: None,
         effort: None,
         journal: None,
@@ -373,7 +374,8 @@ async fn tool_call_runs_and_the_turn_continues_with_the_result() {
                 session_id: sid(),
                 id: "toolu_1".into(),
                 content: result.into(),
-                is_error: false
+                is_error: false,
+                denied: false
             },
             Event::TextDelta {
                 session_id: sid(),

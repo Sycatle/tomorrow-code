@@ -253,6 +253,66 @@ async fn mcp_timeout_bounds_a_server_that_never_answers() {
 }
 
 #[tokio::test]
+async fn launch_returns_at_once_and_the_tools_arrive_as_the_servers_answer() {
+    let project = Project::new();
+    project.mcp_json(json!({
+        "fast": stdio(json!({})),
+        "slow": { "command": "sleep", "args": ["30"] },
+    }));
+    let started = Instant::now();
+    let manager = Manager::launch(project.settings(&[("MCP_TIMEOUT", "1500")])).unwrap();
+    assert!(started.elapsed() < Duration::from_millis(500));
+    let roster = manager.roster();
+    assert_eq!(roster.pending(), 2);
+    assert!(manager.tools().is_empty());
+    assert!(
+        manager
+            .note()
+            .unwrap()
+            .contains("being connected: fast, slow")
+    );
+
+    let mut changes = roster.changes();
+    while roster.status("fast") != Some(Status::Connected) || roster.tools().is_empty() {
+        changes.changed().await.unwrap();
+    }
+    assert_eq!(roster.status("slow"), Some(Status::Connecting));
+    assert_eq!(roster.pending(), 1);
+    let arrived = roster.tools_after(0);
+    assert!(
+        arrived
+            .iter()
+            .all(|tool| tool.spec().name.starts_with("mcp__fast__"))
+    );
+    assert_eq!(roster.tools_after(arrived.len()).len(), 0);
+
+    manager.settled().await;
+    let Some(Status::Failed(why)) = roster.status("slow") else {
+        panic!("the slow server should have timed out");
+    };
+    assert!(why.contains("timed out after 1500 ms"), "{why}");
+    assert_eq!(roster.pending(), 0);
+    assert!(manager.note().unwrap().contains("are connected: fast"));
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn shutdown_ends_a_server_that_is_still_connecting() {
+    let project = Project::new();
+    project.mcp_json(json!({ "slow": { "command": "sleep", "args": ["30"] } }));
+    let manager = Manager::launch(project.settings(&[])).unwrap();
+    let roster = manager.roster();
+    assert_eq!(roster.status("slow"), Some(Status::Connecting));
+
+    let started = Instant::now();
+    manager.shutdown().await;
+
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert_eq!(roster.status("slow"), Some(Status::Disabled));
+    assert_eq!(roster.pending(), 0);
+}
+
+#[tokio::test]
 async fn a_command_that_cannot_start_says_so() {
     let project = Project::new();
     project.mcp_json(json!({ "ghost": { "command": "/nonexistent/tmrw-server" } }));

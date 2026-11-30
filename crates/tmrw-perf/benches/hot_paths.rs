@@ -26,6 +26,13 @@ fn next_request(bencher: divan::Bencher, turns: usize) {
     bencher.bench_local(|| next.prepare());
 }
 
+/// The same on a session that opens with frozen context, which the adapter rebuilds to mark it.
+#[divan::bench(args = hot::NEXT_TURNS)]
+fn next_request_frozen(bencher: divan::Bencher, turns: usize) {
+    let mut next = hot::NextRequest::frozen(turns);
+    bencher.bench_local(|| next.prepare());
+}
+
 /// One 3 KB message appended to a real journal.
 #[divan::bench]
 fn journal_append(bencher: divan::Bencher) {

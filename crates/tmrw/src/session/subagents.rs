@@ -8,15 +8,15 @@ use std::sync::{Arc, OnceLock};
 use serde_json::json;
 use tmrw_context::{EditFormat, Profile, ToolSet};
 use tmrw_core::{Child, Journal, SubagentHost, Subagents, ToolFactory};
-use tmrw_mcp::McpTool;
 use tmrw_provider::{Capabilities, Effort, Provider};
 use tmrw_tools::{
-    ApplyPatch, Background, Bash, Edit, FileState, Glob, Grep, NotebookEdit, Read, Shells, Skill,
-    SkillDef, SubagentRun, Task, TaskStop, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch,
-    WebSearch, load_agents, load_skills,
+    ApplyPatch, Bash, DeferredTools, Edit, FileState, Glob, Grep, NotebookEdit, Read, Shells,
+    Skill, SkillDef, SubagentRun, Task, TaskStop, TodoList, TodoWrite, Tool, ToolRegistry,
+    WebFetch, WebSearch, load_agents, load_skills,
 };
 
 use super::permissions::{Guarded, Permissions};
+use super::services::Services;
 
 /// What the session runs on: the provider, the model, and the profile of the model's family that
 /// shapes the tools it is given.
@@ -26,13 +26,16 @@ pub struct Target {
     pub profile: Profile,
     /// What `--effort` asked for; subagents without it use the default of their family.
     pub effort: Option<Effort>,
+    /// The project context (`CLAUDE.md`) that subagents open with, as the main conversation does.
+    pub context: Option<String>,
 }
 
 /// The tools of the main conversation (a small local model gets only the core ones), `Task` then `ToolSearch` last, and the deferred `mcp` tools
 /// after them. Subagents get the same tools, in the same order, from [`Host::tools`], so that one
-/// with all of them reads the parent's cached prefix; the `mcp` tools they inherit are deferred too.
+/// with all of them reads the parent's cached prefix; the `mcp` tools they inherit are deferred too,
+/// and read from the same set as the main conversation: one that joins it later is theirs too.
 /// `config_dir` is where the user's skills live. The commands that Bash starts in the background
-/// run in the returned [`Shells`]: the caller kills what is left when the session ends.
+/// run in the `services`' shells.
 pub fn registry(
     cwd: &Path,
     config_dir: Option<&Path>,
@@ -40,10 +43,10 @@ pub fn registry(
     target: Target,
     permissions: &Permissions,
     bash: Bash,
-    mcp: Vec<McpTool>,
-) -> (ToolFactory, Arc<Shells>) {
-    let background = Background::new();
-    let shells = Shells::announced(tmrw_tools::scratch_dir().join("tasks"), background.clone());
+    services: &Services,
+) -> ToolFactory {
+    let background = services.background();
+    let shells = services.shells();
     let capabilities = target.provider.capabilities(&target.model);
     let host = Arc::new(Host {
         cwd: cwd.to_path_buf(),
@@ -52,11 +55,12 @@ pub fn registry(
         profile: target.profile,
         capabilities,
         effort: target.effort,
+        context: target.context,
         permissions: permissions.clone(),
         bash: bash.with_shells(shells.clone()),
         shells: shells.clone(),
         skills: load_skills(cwd, config_dir),
-        mcp,
+        deferred: services.deferred(),
     });
     let runner = Subagents::new(host.clone(), background.clone(), journal);
     let agents = load_agents(cwd, config_dir);
@@ -77,7 +81,7 @@ pub fn registry(
         tools.adopt_specs(specs.get_or_init(|| tools.shared_specs()).clone());
         tools
     });
-    (factory, shells)
+    factory
 }
 
 struct Host {
@@ -87,12 +91,13 @@ struct Host {
     profile: Profile,
     capabilities: Capabilities,
     effort: Option<Effort>,
+    context: Option<String>,
     permissions: Permissions,
     /// Built once from the permissions, so that subagents run in the parent's sandbox.
     bash: Bash,
     shells: Arc<Shells>,
     skills: Vec<SkillDef>,
-    mcp: Vec<McpTool>,
+    deferred: DeferredTools,
 }
 
 impl SubagentHost for Host {
@@ -149,9 +154,7 @@ impl SubagentHost for Host {
         if !skill.is_empty() && self.permissions.check("Skill", &json!({})).is_ok() {
             tools.register(Guarded::new(skill, &self.permissions));
         }
-        for tool in &self.mcp {
-            tools.register_deferred(Guarded::new(tool.clone(), &self.permissions));
-        }
+        tools.share_deferred(&self.deferred);
         tools
     }
 
@@ -161,6 +164,10 @@ impl SubagentHost for Host {
 
     fn provider(&self) -> Arc<dyn Provider> {
         self.provider.clone()
+    }
+
+    fn context(&self) -> Option<String> {
+        self.context.clone()
     }
 
     fn open(&self, run: &SubagentRun) -> Result<Child, String> {

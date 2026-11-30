@@ -6,6 +6,7 @@
 
 mod apply_patch;
 mod bash;
+mod deferred;
 mod edit;
 mod files;
 mod glob;
@@ -23,7 +24,7 @@ mod websearch;
 mod write;
 
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
 use serde::de::DeserializeOwned;
@@ -32,6 +33,7 @@ use tmrw_provider::{ToolContent, ToolSpec};
 
 pub use apply_patch::ApplyPatch;
 pub use bash::Bash;
+pub use deferred::DeferredTools;
 pub use edit::Edit;
 pub use files::FileState;
 pub use glob::Glob;
@@ -56,6 +58,50 @@ pub fn scratch_dir() -> PathBuf {
     std::env::temp_dir().join(format!("tmrw-{}", std::process::id()))
 }
 
+/// Why a call failed: the content of the `tool_result` with `is_error`, and whether a permission
+/// rule refused the call, which a client reports apart from an error of the tool itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Failure {
+    content: ToolContent,
+    denied: bool,
+}
+
+impl Failure {
+    /// The tool ran, or tried to, and failed.
+    pub fn error(content: impl Into<ToolContent>) -> Self {
+        Self {
+            content: content.into(),
+            denied: false,
+        }
+    }
+
+    /// The call was refused before it ran, or stopped by a rule of the sandbox.
+    pub fn denied(content: impl Into<ToolContent>) -> Self {
+        Self {
+            content: content.into(),
+            denied: true,
+        }
+    }
+
+    pub fn is_denied(&self) -> bool {
+        self.denied
+    }
+
+    pub fn content(&self) -> &ToolContent {
+        &self.content
+    }
+
+    pub fn into_content(self) -> ToolContent {
+        self.content
+    }
+}
+
+impl From<String> for Failure {
+    fn from(text: String) -> Self {
+        Self::error(text)
+    }
+}
+
 /// `Ok` is the content of a successful `tool_result`, `Err` the content of one with `is_error`.
 pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
@@ -69,8 +115,13 @@ pub trait Tool: Send + Sync {
 
     /// The content of the `tool_result`. Text unless the tool answers with blocks, as
     /// [`ToolSearch`] does with `tool_reference`s.
-    fn call_content(&self, input: Value) -> BoxFuture<'_, Result<ToolContent, String>> {
-        Box::pin(async move { self.call(input).await.map(ToolContent::from) })
+    fn call_content(&self, input: Value) -> BoxFuture<'_, Result<ToolContent, Failure>> {
+        Box::pin(async move {
+            self.call(input)
+                .await
+                .map(ToolContent::from)
+                .map_err(Failure::from)
+        })
     }
 }
 
@@ -89,15 +140,28 @@ impl Registered {
     }
 }
 
+type Filter = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
+/// [`ToolRegistry::specs`] as the requests send them, with the version of the deferred tools they
+/// were built at.
+struct SharedSpecs {
+    version: u64,
+    specs: Arc<[ToolSpec]>,
+}
+
 #[derive(Default)]
 pub struct ToolRegistry {
     tools: Vec<Registered>,
     /// Tools the model finds with [`ToolSearch`] and calls by name: `specs()` lists them last,
-    /// marked `defer_loading`, so that they stay out of the cached prefix.
-    deferred: Vec<Registered>,
+    /// marked `defer_loading`, so that they stay out of the cached prefix. The set may be shared
+    /// with other registries and grow while the session runs.
+    deferred: DeferredTools,
+    /// The deferred tools this registry leaves out, when it is narrower than the set.
+    deferred_filter: Option<Filter>,
     background: Option<Arc<Background>>,
-    /// `specs()` as the requests send them, built once; any change to the tools drops it.
-    shared_specs: OnceLock<Arc<[ToolSpec]>>,
+    /// `shared_specs()`, built once; a change to the tools, or a deferred tool that joins, makes
+    /// the next call build it again.
+    shared_specs: Mutex<Option<SharedSpecs>>,
 }
 
 impl ToolRegistry {
@@ -124,14 +188,26 @@ impl ToolRegistry {
     /// description, so that a subagent with the same tools sends the same tool prefix.
     pub fn register_shared(&mut self, tool: Arc<dyn Tool>) {
         self.tools.push(Registered::new(tool));
-        self.shared_specs.take();
+        self.forget_specs();
     }
 
-    /// Keeps the tools, deferred ones included, for which `keep` returns true, in their order.
-    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+    /// Keeps the tools, deferred ones included, for which `keep` returns true, in their order. It
+    /// holds for the deferred tools that join later too.
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool + Send + Sync + 'static) {
         self.tools.retain(|entry| keep(&entry.name));
-        self.deferred.retain(|entry| keep(&entry.name));
-        self.shared_specs.take();
+        let keep: Filter = match self.deferred_filter.take() {
+            Some(before) => Arc::new(move |name| before(name) && keep(name)),
+            None => Arc::new(keep),
+        };
+        self.deferred_filter = Some(keep);
+        self.forget_specs();
+    }
+
+    fn forget_specs(&mut self) {
+        *self
+            .shared_specs
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// The subagents that run in the background for the sessions of this registry; the agent loop
@@ -147,24 +223,42 @@ impl ToolRegistry {
     /// A tool the request lists with `defer_loading`: the model calls it once [`ToolSearch`] has
     /// returned a reference to it. Call [`Self::enable_tool_search`] once all are registered.
     pub fn register_deferred(&mut self, tool: impl Tool + 'static) {
-        self.deferred.push(Registered::new(Arc::new(tool)));
-        self.shared_specs.take();
+        self.deferred.add([Arc::new(tool) as Arc<dyn Tool>]);
     }
 
-    /// Adds [`ToolSearch`] over the deferred tools, unless there are none: then `specs()` stays
-    /// what it would be without MCP. Call it after the other tools, as its spec comes last of
-    /// the tools that are not deferred. `deferred_tools` is the provider's capability: without
-    /// it, the search also describes each tool in text.
+    /// Reads the deferred tools from `set`, which other registries read too and which may grow
+    /// while the session runs: a tool that joins it later is listed and callable at once. It
+    /// replaces the tools registered here.
+    pub fn share_deferred(&mut self, set: &DeferredTools) {
+        self.deferred = set.clone();
+        self.forget_specs();
+    }
+
+    /// Adds [`ToolSearch`] over the deferred tools, unless there are none and none is expected
+    /// (or, for a registry narrowed by [`Self::retain`], none that it keeps):
+    /// then `specs()` stays what it would be without MCP. Call it after the other tools, as its
+    /// spec comes last of the tools that are not deferred, and once, as it is then fixed for the
+    /// session whatever the deferred tools become. `deferred_tools` is the provider's capability:
+    /// without it, the search also describes each tool in text.
     pub fn enable_tool_search(&mut self, deferred_tools: bool) {
-        if self.deferred.is_empty() {
+        let view = self.deferred_view();
+        if !view.is_open() {
             return;
         }
-        let names = self
-            .deferred
-            .iter()
-            .map(|entry| entry.tool.spec())
-            .collect();
-        self.register(ToolSearch::new(names, !deferred_tools));
+        self.register(ToolSearch::new(view, !deferred_tools));
+    }
+
+    /// Changes whenever a deferred tool joins: a holder of [`Self::shared_specs`] reads them again
+    /// then.
+    pub fn deferred_version(&self) -> u64 {
+        self.deferred.version()
+    }
+
+    fn deferred_view(&self) -> DeferredView {
+        DeferredView {
+            set: self.deferred.clone(),
+            filter: self.deferred_filter.clone(),
+        }
     }
 
     /// The tools that are not deferred, then the deferred ones marked `defer_loading`. This order
@@ -174,37 +268,92 @@ impl ToolRegistry {
         self.tools
             .iter()
             .map(|entry| entry.tool.spec())
-            .chain(self.deferred.iter().map(|entry| ToolSpec {
-                defer_loading: true,
-                ..entry.tool.spec()
-            }))
+            .chain(self.deferred_view().specs())
             .collect()
     }
 
     /// [`Self::specs`], built once per registry and shared by what sends them: a request does not
-    /// copy the schemas. A registry changed afterwards builds them again.
+    /// copy the schemas. Built again once the tools change or a deferred tool joins; the version
+    /// read before the build is the one it is kept under, so that a tool that joins meanwhile
+    /// makes the next call build it again.
     pub fn shared_specs(&self) -> Arc<[ToolSpec]> {
-        self.shared_specs
-            .get_or_init(|| self.specs().into())
-            .clone()
+        let version = self.deferred.version();
+        let mut cache = self
+            .shared_specs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match &*cache {
+            Some(kept) if kept.version == version => kept.specs.clone(),
+            _ => {
+                let specs: Arc<[ToolSpec]> = self.specs().into();
+                *cache = Some(SharedSpecs {
+                    version,
+                    specs: specs.clone(),
+                });
+                specs
+            }
+        }
     }
 
     /// Takes `specs`, built by another registry, instead of building them: for a factory that
     /// opens many registries of the same tools. Ignored unless they list exactly the names of this
     /// registry, in the order of [`Self::specs`].
     pub fn adopt_specs(&mut self, specs: Arc<[ToolSpec]>) {
-        let names = self.tools.iter().chain(&self.deferred).map(|e| &e.name);
-        if names.eq(specs.iter().map(|spec| &spec.name)) {
-            self.shared_specs = OnceLock::from(specs);
+        let version = self.deferred.version();
+        let view = self.deferred_view();
+        let names = self
+            .tools
+            .iter()
+            .map(|entry| entry.name.clone())
+            .chain(view.set.names(|name| view.allows(name)));
+        if names.eq(specs.iter().map(|spec| spec.name.clone())) {
+            *self
+                .shared_specs
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner) = Some(SharedSpecs { version, specs });
         }
     }
 
-    pub fn get(&self, name: &str) -> Option<&dyn Tool> {
+    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
         self.tools
             .iter()
-            .chain(&self.deferred)
             .find(|entry| entry.name == name)
-            .map(|entry| entry.tool.as_ref())
+            .map(|entry| entry.tool.clone())
+            .or_else(|| {
+                let view = self.deferred_view();
+                view.allows(name).then(|| view.set.get(name)).flatten()
+            })
+    }
+}
+
+/// The deferred tools one registry offers: the shared set, less what its filter leaves out.
+#[derive(Clone)]
+struct DeferredView {
+    set: DeferredTools,
+    filter: Option<Filter>,
+}
+
+impl DeferredView {
+    fn allows(&self, name: &str) -> bool {
+        self.filter.as_ref().is_none_or(|keep| keep(name))
+    }
+
+    fn specs(&self) -> Vec<ToolSpec> {
+        self.set.specs(|name| self.allows(name))
+    }
+
+    /// Whether there is a reason to search: a tool this view offers is there, or, with no filter,
+    /// one may come. A filter cannot tell about a tool that has not arrived, so a registry
+    /// narrowed before its server answered does not get the search.
+    fn is_open(&self) -> bool {
+        match self.filter {
+            None => self.set.is_open(),
+            Some(_) => self.set.any(|name| self.allows(name)),
+        }
+    }
+
+    fn version(&self) -> u64 {
+        self.set.version()
     }
 }
 
