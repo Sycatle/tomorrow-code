@@ -802,8 +802,12 @@ sont dans `web/mockups/archive/`.
 - **Faux serveur :** Node/TS dans `web/app/dev`, données reprises de `data.js`, scénarios rejouables (50
   sessions, 36 décisions, hors ligne, erreur, latence et coupures injectées). Remplacé par `tmrw-web`.
 - **Outillage :** pnpm, Biome (lint et format), Vitest, `size-limit`. Pas de Playwright : tests e2e et
-  latences avec Obscura (CDP). Un spike en W0 dit ce qu'il sait faire ; ce qu'il ne mesure pas (LCP, tas,
-  installation PWA) reste sur Chromium via chrome-devtools.
+  latences avec Obscura (CDP). Spike W0 (Obscura 0.2.7) : il exécute l'app Solid, les flux SSE, le proxy Vite,
+  la mise en page (`getBoundingClientRect`), les styles calculés et les captures. Il ne fournit ni entrées
+  `paint` (pas de FCP ni de LCP), ni `PerformanceObserver` au-delà de `mark` et `measure`, et son
+  `performance.memory` compte tout l'isolat V8 (≈ 51 Mo pour 1,5 Mo de tas réel). LCP, tas et installation
+  PWA restent donc sur Chromium via chrome-devtools. Pistes d'issues amont : entrées `paint`, types
+  `PerformanceObserver`, `performance.memory`.
 - **i18n :** dès W1, fonction `t()` typée sur les clés (≈ 1 Ko), catalogues FR et EN chargés par langue.
 - **Code :** CSS écrit à la main, jetons de `style.css`, CSS critique inline et le reste par route ; état par
   signaux et stores Solid, sans bibliothèque d'état.

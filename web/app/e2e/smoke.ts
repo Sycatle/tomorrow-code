@@ -1,0 +1,82 @@
+// Fumée de bout en bout : faux daemon + Vite + Obscura (CDP). Prérequis : `obscura` dans le PATH.
+// Usage : node e2e/smoke.ts [--scenario load]
+import { type ChildProcess, spawn } from "node:child_process";
+import { parseArgs } from "node:util";
+
+const { values } = parseArgs({ options: { scenario: { type: "string", default: "default" } } });
+const children: ChildProcess[] = [];
+const run = (cmd: string, args: string[]) => {
+  const p = spawn(cmd, args, { stdio: "ignore" });
+  children.push(p);
+  return p;
+};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(url: string): Promise<void> {
+  for (let i = 0; i < 50; i++) {
+    try {
+      await fetch(url);
+      return;
+    } catch {
+      await sleep(200);
+    }
+  }
+  throw new Error(`${url} ne répond pas`);
+}
+
+run("node", ["dev/server.ts", "--scenario", values.scenario ?? "default", "--tick", "200"]);
+run("pnpm", ["exec", "vite", "--host", "127.0.0.1", "--port", "5199", "--strictPort"]);
+run("obscura", ["serve", "--port", "9444", "--allow-private-network"]);
+
+let failure: unknown;
+try {
+  await Promise.all([
+    waitFor("http://127.0.0.1:8787/snapshot"),
+    waitFor("http://127.0.0.1:5199/"),
+    waitFor("http://127.0.0.1:9444/json/version"),
+  ]);
+  const version = (await (await fetch("http://127.0.0.1:9444/json/version")).json()) as {
+    webSocketDebuggerUrl: string;
+  };
+  const ws = new WebSocket(version.webSocketDebuggerUrl);
+  await new Promise((r) => {
+    ws.onopen = r;
+  });
+  let id = 0;
+  const pending = new Map<number, (m: { result?: unknown }) => void>();
+  ws.onmessage = (e) => {
+    const m = JSON.parse(String(e.data));
+    pending.get(m.id)?.(m);
+  };
+  const send = (method: string, params: object = {}, sessionId?: string) =>
+    new Promise<{ result?: { targetId?: string; sessionId?: string; result?: { value?: unknown } } }>(
+      (resolve) => {
+        const i = ++id;
+        pending.set(i, resolve as (m: { result?: unknown }) => void);
+        ws.send(JSON.stringify({ id: i, method, params, sessionId }));
+      },
+    );
+  const target = await send("Target.createTarget", { url: "about:blank" });
+  const attached = await send("Target.attachToTarget", { targetId: target.result?.targetId, flatten: true });
+  const sid = attached.result?.sessionId;
+  await send("Page.enable", {}, sid);
+  await send("Page.navigate", { url: "http://127.0.0.1:5199/" }, sid);
+  await sleep(2500);
+  const text = (
+    await send("Runtime.evaluate", { expression: "document.body.innerText", returnByValue: true }, sid)
+  ).result?.result?.value;
+  console.log(String(text));
+  if (!/en ligne/.test(String(text))) throw new Error("le front n'est pas en ligne");
+  if (!/seq (\d+)/.test(String(text)) || Number(/seq (\d+)/.exec(String(text))?.[1]) < 3)
+    throw new Error("aucun delta reçu");
+  console.log("ok");
+} catch (e) {
+  failure = e;
+} finally {
+  for (const c of children) c.kill();
+}
+if (failure) {
+  console.error(failure);
+  process.exit(1);
+}
+process.exit(0);

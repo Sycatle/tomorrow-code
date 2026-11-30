@@ -46,6 +46,7 @@ sha2 = "0.11.2"
 strip-ansi-escapes = "0.2.1"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
+ts-rs = "12.0.1"
 tmrw = { path = "crates/tmrw" }
 tmrw-config = { path = "crates/tmrw-config" }
 tmrw-context = { path = "crates/tmrw-context" }
