@@ -12,13 +12,16 @@ import type { DetailChange } from "../src/gen/DetailChange.ts";
 import type { DetailDelta } from "../src/gen/DetailDelta.ts";
 import type { Extensions } from "../src/gen/Extensions.ts";
 import type { ObjectiveDetail } from "../src/gen/ObjectiveDetail.ts";
+import type { Pairing } from "../src/gen/Pairing.ts";
 import type { PullRequests } from "../src/gen/PullRequests.ts";
 import type { Reply } from "../src/gen/Reply.ts";
 import type { SessionDetail } from "../src/gen/SessionDetail.ts";
 import type { Snapshot } from "../src/gen/Snapshot.ts";
+import type { SystemReport } from "../src/gen/SystemReport.ts";
 import { applyDetailChange } from "../src/sessionState.ts";
 import { extra, makeDecision, makeSession, type Scenario, snapshot } from "./scenarios.ts";
 import { detailFor, liveScript } from "./session.ts";
+import { setSetting, settingsDoc } from "./settings.ts";
 
 const { values } = parseArgs({
   options: {
@@ -139,6 +142,24 @@ function detailStream(id: string): DetailStream | undefined {
   return d;
 }
 
+const revoked = new Set<string>();
+const forgotten = new Set<string>();
+
+/** A stand-in for the QR code the daemon draws: deterministic noise with the three corner marks. */
+function fakeQr(): string {
+  const n = 25;
+  let seed = 7;
+  const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  const finder = (x: number, y: number) => (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7);
+  let cells = "";
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++)
+      if (!finder(x, y) && rnd() > 0.52) cells += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
+  const f = (x: number, y: number) =>
+    `<rect x="${x}" y="${y}" width="7" height="7"/><rect x="${x + 1}" y="${y + 1}" width="5" height="5" fill="#fff"/><rect x="${x + 2}" y="${y + 2}" width="3" height="3"/>`;
+  return `<svg viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" fill="#09090b">${f(0, 0)}${f(n - 7, 0)}${f(0, n - 7)}${cells}</svg>`;
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 createServer(async (req, res) => {
@@ -237,6 +258,30 @@ createServer(async (req, res) => {
     const items = raw.items.filter(mine).map((x) => ({ ...x, enabled: !off.has(x.name) }));
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ items, suggestion: p === "tomorrow-code" ? raw.suggestion : null }));
+  } else if (url.pathname === "/api/settings") {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(settingsDoc(state, url.searchParams.get("scope") ?? "global")));
+  } else if (url.pathname === "/api/system") {
+    const sys = JSON.parse(
+      readFileSync(new URL("./fixtures/system.json", import.meta.url), "utf8"),
+    ) as SystemReport;
+    const t = Math.floor(Date.now() / 1000);
+    sys.devices = sys.devices.filter((d) => !revoked.has(d.name)).map((d) => ({ ...d, seen: t + d.seen }));
+    sys.hosts = sys.hosts
+      .filter((h) => !forgotten.has(h.host))
+      .map((h) => ({ ...h, last_seen: h.last_seen === null ? null : t + h.last_seen }));
+    sys.audit = sys.audit.map((a) => ({ ...a, at: t + a.at }));
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(sys));
+  } else if (url.pathname === "/api/pairing") {
+    res.setHeader("content-type", "application/json");
+    res.end(
+      JSON.stringify({
+        code: "483920",
+        expires_at: Math.floor(Date.now() / 1000) + 299,
+        qr_svg: fakeQr(),
+      } satisfies Pairing),
+    );
   } else if (url.pathname === "/api/capacity") {
     const report = JSON.parse(
       readFileSync(new URL("./fixtures/capacity.json", import.meta.url), "utf8"),
@@ -297,6 +342,10 @@ createServer(async (req, res) => {
         for (const c of stream.clients) c.write(`id: ${delta.seq}\ndata: ${JSON.stringify(delta)}\n\n`);
       }
     }
+    if (cmd.cmd === "revoke_device") revoked.add(cmd.name);
+    if (cmd.cmd === "forget_host") forgotten.add(cmd.host);
+    if (cmd.cmd === "set_setting") setSetting(cmd.scope, cmd.key, cmd.value);
+    if (cmd.cmd === "reset_setting") setSetting(cmd.scope, cmd.key, null);
     if (cmd.cmd === "connect_source") {
       const p = state.projects.find((x) => x.id === cmd.project);
       if (p)

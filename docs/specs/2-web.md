@@ -913,3 +913,16 @@ sont dans `web/mockups/archive/`.
 - **Routes :** `GET /api/prs`, `GET /api/delivery?pr=`, `GET /api/extensions?p=`.
 - **Interrupteur :** `.sw-btn` et `.sw` passent dans le CSS commun.
 
+### État de W8 (2026-11-30)
+
+- **Fait :** Réglages (schéma typé servi par le daemon, portée global → projet → objectif, « hérité de » / « modifié ici · rétablir »,
+  recherche, vue Fichier en TOML, contrôles : interrupteur, choix, nombre avec « auto », curseur, étiquettes, ordre des comptes,
+  extensions ; règles allow/deny dans Permissions et sécurité) et Système (hôtes et ressources, appareils et appairage par QR,
+  maintenance, journal de sécurité filtrable).
+- **Autonomie et sources de tickets (§ 3.4, 3.5) :** pour un projet sans source, la section Pilote automatique et l'enveloppe par
+  objectif n'apparaissent pas ; Autonomie reste réglable, avec une ligne d'explication et « Connecter ».
+- **Routes :** `GET /api/settings?scope=`, `GET /api/system`, `GET /api/pairing` ; commandes `SetSetting`, `ResetSetting`,
+  `RevokeDevice`, `ForgetHost`, `JoinHost`, `CleanWorktrees`, `RunMaintenance`.
+- **À brancher avec le daemon :** le QR d'appairage est dessiné par le daemon (`Pairing.qr_svg`) ; le faux serveur renvoie un motif
+  de substitution. Le schéma des réglages vivra dans `tmrw-config` (backlog, lot 5) ; celui du faux serveur en est la copie des maquettes.
+

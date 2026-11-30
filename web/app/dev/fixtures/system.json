@@ -1,0 +1,148 @@
+{
+  "hosts": [
+    {
+      "host": "atlas",
+      "cpu_pct": 46,
+      "ram_pct": 61,
+      "ram_label": "19,5 / 32 Go",
+      "disk_pct": 38,
+      "disk_label": "380 / 1000 Go",
+      "version": "0.7.0",
+      "update_to": null,
+      "uptime_secs": 532800,
+      "slots": 8,
+      "journal_label": "1,8 Go",
+      "note": null,
+      "last_seen": null,
+      "clean_note": null
+    },
+    {
+      "host": "vps",
+      "cpu_pct": 88,
+      "ram_pct": 72,
+      "ram_label": "11,5 / 16 Go",
+      "disk_pct": 81,
+      "disk_label": "162 / 200 Go",
+      "version": "0.6.4",
+      "update_to": "0.7.0",
+      "uptime_secs": 1814400,
+      "slots": 4,
+      "journal_label": "640 Mo",
+      "note": "build cargo --release de tomorrow-code",
+      "last_seen": null,
+      "clean_note": "Disque à 81 % : les worktrees de sessions finies pèsent 34 Go."
+    },
+    {
+      "host": "lab",
+      "cpu_pct": null,
+      "ram_pct": null,
+      "ram_label": null,
+      "disk_pct": null,
+      "disk_label": null,
+      "version": "0.6.1",
+      "update_to": "0.7.0",
+      "uptime_secs": null,
+      "slots": 2,
+      "journal_label": null,
+      "note": null,
+      "last_seen": -172800,
+      "clean_note": null
+    }
+  ],
+  "devices": [
+    {
+      "name": "atlas",
+      "kind": "laptop",
+      "detail": "Firefox · Linux · 127.0.0.1",
+      "seen": 0,
+      "current": true
+    },
+    {
+      "name": "Pixel 9",
+      "kind": "phone",
+      "detail": "Chrome · Android · Tailscale 100.84.12.7",
+      "seen": -7200,
+      "current": false
+    },
+    {
+      "name": "iPad salon",
+      "kind": "laptop",
+      "detail": "Safari · iPadOS · Tailscale 100.84.12.31",
+      "seen": -777600,
+      "current": false
+    }
+  ],
+  "maintenance": [
+    {
+      "id": "update",
+      "title": "Mise à jour",
+      "detail": "build-host et lab-arm sont en retard. La mise à jour attend la fin des sessions en cours, sans couper les terminaux."
+    },
+    {
+      "id": "backup",
+      "title": "Sauvegarde du journal",
+      "detail": "Chaque nuit à 4 h vers ~/Backups/tmrw · dernière : cette nuit, 2,4 Go, vérifiée"
+    },
+    {
+      "id": "retention",
+      "title": "Rétention",
+      "detail": "Sessions conservées 90 jours, métriques sans limite · 214 sessions purgeables"
+    },
+    {
+      "id": "diag",
+      "title": "Diagnostic",
+      "detail": "Archive anonymisée des journaux et de la config, sans secrets ni contenu de fichiers"
+    }
+  ],
+  "audit": [
+    {
+      "at": 0,
+      "kind": "human",
+      "label": "Accord humain",
+      "text": "`bench/perf.sh baseline` autorisé une fois",
+      "session": "Banc de charge 50 sessions"
+    },
+    {
+      "at": -180,
+      "kind": "secret",
+      "label": "Secret masqué",
+      "text": "`ANTHROPIC_API_KEY` retiré d'une sortie de `env`",
+      "session": "Corrige le parseur SSE Gemini"
+    },
+    {
+      "at": -660,
+      "kind": "judge",
+      "label": "Juge",
+      "text": "`curl https://api.github.com/…` autorisé : lecture seule, domaine connu",
+      "session": "Hooks PreToolUse"
+    },
+    {
+      "at": -1440,
+      "kind": "deny",
+      "label": "Refus par règle",
+      "text": "`rm -rf target/` hors du worktree : règle `deny Bash(rm -rf *)`",
+      "session": "Borne du contexte"
+    },
+    {
+      "at": -2220,
+      "kind": "sandbox",
+      "label": "Sandbox",
+      "text": "écriture bloquée dans `~/.cargo/config.toml`",
+      "session": "CLAUDE.md dans le préfixe"
+    },
+    {
+      "at": -3060,
+      "kind": "untrusted",
+      "label": "Contenu non fiable",
+      "text": "instruction trouvée dans une page WebFetch, traitée comme donnée",
+      "session": "Limite de taille WebFetch"
+    },
+    {
+      "at": -4800,
+      "kind": "rule",
+      "label": "Règle appliquée",
+      "text": "`allow Bash(cargo test *)` · 14 appels",
+      "session": "Corrige le parseur SSE Gemini"
+    }
+  ]
+}

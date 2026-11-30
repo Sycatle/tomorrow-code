@@ -4,8 +4,10 @@ import * as extensions from "../pages/extensions/strings";
 import * as journal from "../pages/journal/strings";
 import * as goals from "../pages/objectifs/strings";
 import * as prs from "../pages/prs/strings";
+import * as settings from "../pages/reglages/strings";
 import * as session from "../pages/session/strings";
 import * as sessions from "../pages/sessions/strings";
+import * as systeme from "../pages/systeme/strings";
 import * as tickets from "../pages/tickets/strings";
 import { en } from "./en";
 import { fr } from "./fr";
@@ -37,7 +39,18 @@ describe.each(Object.entries(catalogs))("catalogue %s", (_, c) => {
 describe("namespaces", () => {
   it("never share a key with the core", () => {
     const core = new Set(Object.keys(fr));
-    for (const ns of [goals, sessions, session, tickets, capacity, journal, prs, extensions])
+    for (const ns of [
+      goals,
+      sessions,
+      session,
+      tickets,
+      capacity,
+      journal,
+      prs,
+      extensions,
+      settings,
+      systeme,
+    ])
       for (const k of Object.keys(ns.fr)) expect(core.has(k), k).toBe(false);
   });
 });

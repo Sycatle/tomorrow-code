@@ -504,6 +504,31 @@ pub enum Command {
         project: Option<String>,
         enabled: bool,
     },
+    RevokeDevice {
+        name: String,
+    },
+    JoinHost {
+        code: String,
+    },
+    ForgetHost {
+        host: String,
+    },
+    CleanWorktrees {
+        host: String,
+    },
+    RunMaintenance {
+        id: String,
+    },
+    SetSetting {
+        scope: String,
+        key: String,
+        value: SettingValue,
+    },
+    /// Removes the value set at a scope: it is inherited again.
+    ResetSetting {
+        scope: String,
+        key: String,
+    },
     /// Hands a ticket to an agent: it is queued and starts when a slot frees up.
     GiveToAgent {
         ticket: String,
@@ -1235,6 +1260,195 @@ pub struct ExtensionSuggestion {
 pub struct Extensions {
     pub items: Vec<Extension>,
     pub suggestion: Option<ExtensionSuggestion>,
+}
+
+// ---------------------------------------------------------------------------
+// Settings page: one typed schema, read at a scope (global, project, objective).
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ControlKind {
+    Text,
+    Select,
+    Seg,
+    Switch,
+    Number,
+    Percent,
+    Tags,
+    /// Accounts in the order they are used.
+    Order,
+    Link,
+    /// The extensions discovered for the scope.
+    Extensions,
+}
+
+/// How a setting is edited, with its bounds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Control {
+    pub kind: ControlKind,
+    pub options: Vec<String>,
+    pub mono: bool,
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+    pub step: Option<i64>,
+    pub unit: Option<String>,
+    /// Value computed by tmrw when the setting is on "auto".
+    pub auto: Option<i64>,
+    pub link: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "t", rename_all = "snake_case")]
+#[ts(export)]
+pub enum SettingValue {
+    Text { v: String },
+    Bool { v: bool },
+    Number { v: i64 },
+    Auto,
+    List { v: Vec<String> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Setting {
+    pub key: String,
+    pub label: String,
+    pub hint: String,
+    pub control: Control,
+    pub value: SettingValue,
+    /// `default` or the id of the scope the value comes from.
+    pub from: String,
+    /// Set at the scope being read, rather than inherited.
+    pub modified: bool,
+    pub wide: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SettingsSection {
+    pub id: String,
+    pub icon: String,
+    pub name: String,
+    pub desc: String,
+    pub items: Vec<Setting>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScopeInfo {
+    pub id: String,
+    pub label: String,
+    pub parent: Option<String>,
+    pub file: String,
+    pub modified: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SettingsDoc {
+    pub scope: ScopeInfo,
+    pub scopes: Vec<ScopeInfo>,
+    pub sections: Vec<SettingsSection>,
+    /// The TOML of the values modified at this scope.
+    pub toml: String,
+    /// The autopilot and the envelope need a source of tickets: set to the project that has none.
+    pub needs_ticket_source: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// System page: machines, devices, maintenance and the security journal.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HostReport {
+    pub host: String,
+    pub cpu_pct: Option<u32>,
+    pub ram_pct: Option<u32>,
+    pub ram_label: Option<String>,
+    pub disk_pct: Option<u32>,
+    pub disk_label: Option<String>,
+    pub version: String,
+    pub update_to: Option<String>,
+    pub uptime_secs: Option<u64>,
+    pub slots: u32,
+    pub journal_label: Option<String>,
+    pub note: Option<String>,
+    /// Set when the host cannot be reached.
+    pub last_seen: Option<Timestamp>,
+    /// What weighs on the host and can be cleaned.
+    pub clean_note: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum DeviceKind {
+    Laptop,
+    Phone,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Device {
+    pub name: String,
+    pub kind: DeviceKind,
+    pub detail: String,
+    pub seen: Timestamp,
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MaintenanceRow {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum AuditKind {
+    Human,
+    Judge,
+    Rule,
+    Deny,
+    Sandbox,
+    Secret,
+    Untrusted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AuditEvent {
+    pub at: Timestamp,
+    pub kind: AuditKind,
+    pub label: String,
+    /// Text with `code` spans.
+    pub text: Rich,
+    pub session: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SystemReport {
+    pub hosts: Vec<HostReport>,
+    pub devices: Vec<Device>,
+    pub maintenance: Vec<MaintenanceRow>,
+    pub audit: Vec<AuditEvent>,
+}
+
+/// A one-time pairing code, valid for five minutes, with the QR code drawn by the daemon.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Pairing {
+    pub code: String,
+    pub expires_at: Timestamp,
+    pub qr_svg: String,
 }
 
 /// Answer of the daemon to an `Intent`.

@@ -16,7 +16,7 @@ import { Toasts } from "./Toasts";
 
 const Stub = lazy(() => import("../pages/Stub"));
 /** A lazy page: its code and its strings arrive together. */
-const page = (ns: Namespace, load: () => Promise<{ default: Component }>) =>
+const page = (ns: Namespace | Namespace[], load: () => Promise<{ default: Component }>) =>
   lazy(() => Promise.all([loadStrings(ns), load()]).then(([, m]) => m));
 const Sessions = page("sessions", () => import("../pages/sessions/Sessions"));
 const SessionPage = page("session", () => import("../pages/session/SessionPage"));
@@ -26,6 +26,8 @@ const Journal = page("journal", () => import("../pages/journal/Journal"));
 const Prs = page("prs", () => import("../pages/prs/Prs"));
 const DeliveryPage = page("prs", () => import("../pages/delivery/Delivery"));
 const ExtensionsPage = page("extensions", () => import("../pages/extensions/Extensions"));
+const Reglages = page(["settings", "extensions", "goals"], () => import("../pages/reglages/Reglages"));
+const Systeme = page(["system", "goals"], () => import("../pages/systeme/Systeme"));
 const Objectifs = page("goals", () => import("../pages/objectifs/Objectifs"));
 const Objectif = page("goals", () => import("../pages/objectif/Objectif"));
 
@@ -122,6 +124,12 @@ export function Shell() {
             </Match>
             <Match when={path() === "/extensions"}>
               <ExtensionsPage />
+            </Match>
+            <Match when={path() === "/reglages"}>
+              <Reglages />
+            </Match>
+            <Match when={path() === "/systeme"}>
+              <Systeme />
             </Match>
             <Match when={path() === "/objectifs"}>
               <Objectifs />

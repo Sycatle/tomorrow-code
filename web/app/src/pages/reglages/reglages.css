@@ -1,0 +1,522 @@
+.pg-reglages .rg-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+.pg-reglages .rg-q {
+  flex: 1 1 320px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.pg-reglages .rg-q:focus-within {
+  border-color: var(--strong);
+}
+.pg-reglages .rg-q .i {
+  color: var(--muted);
+}
+.pg-reglages .rg-q input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--strong);
+  font: inherit;
+  outline: none;
+}
+.pg-reglages .scope-sel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.pg-reglages .scope-sel select {
+  border: 0;
+  background: none;
+  color: var(--strong);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+}
+.pg-reglages .scope-note {
+  width: 100%;
+  margin: -8px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.pg-reglages .scope-note b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.pg-reglages .rg {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
+}
+.pg-reglages .rg-nav {
+  position: sticky;
+  top: 20px;
+  display: grid;
+  gap: 1px;
+}
+.pg-reglages .rg-nav a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  text-decoration: none;
+  font-size: var(--fs-sm);
+}
+.pg-reglages .rg-nav a:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.pg-reglages .rg-nav a.on {
+  background: var(--surface-2);
+  color: var(--strong);
+}
+.pg-reglages .rg-nav a .n {
+  margin-left: auto;
+  font: var(--fs-xs) var(--mono);
+  color: var(--run);
+}
+.pg-reglages .rg-nav a[hidden] {
+  display: none;
+}
+
+.pg-reglages .grp {
+  scroll-margin-top: 20px;
+}
+.pg-reglages .grp + .grp {
+  margin-top: 30px;
+}
+.pg-reglages .grp[hidden] {
+  display: none;
+}
+.pg-reglages .grp h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--strong);
+}
+.pg-reglages .grp > p {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.pg-reglages .box {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.pg-reglages .st-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
+  gap: 8px 24px;
+  align-items: center;
+  padding: 13px 16px;
+  border-top: 1px solid var(--border);
+}
+.pg-reglages .st-row:first-child {
+  border-top: 0;
+}
+.pg-reglages .st-row[hidden] {
+  display: none;
+}
+.pg-reglages .st-row.wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pg-reglages .st-row .lb b {
+  display: block;
+  color: var(--strong);
+  font-weight: 500;
+}
+.pg-reglages .st-row .lb small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  margin-top: 2px;
+}
+.pg-reglages .st-row .lb .inh {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: var(--fs-xs);
+  color: var(--faint);
+}
+.pg-reglages .st-row .lb .inh.mod {
+  color: var(--run);
+}
+.pg-reglages .st-row .lb .inh button {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--muted);
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+.pg-reglages .st-row .ct {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.pg-reglages .st-row.wide .ct {
+  justify-content: flex-start;
+}
+.pg-reglages mark {
+  background: var(--warn-bg);
+  color: inherit;
+  border-radius: 2px;
+}
+
+.pg-reglages .sw-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  padding: 4px 0;
+}
+.pg-reglages .sw-btn[aria-pressed="true"] {
+  color: var(--run);
+}
+.pg-reglages .sw {
+  width: 30px;
+  height: 17px;
+  border-radius: 99px;
+  background: var(--border-strong);
+  position: relative;
+  flex: none;
+  transition: background var(--t);
+}
+.pg-reglages .sw::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--strong);
+  transition: left var(--t);
+}
+.pg-reglages [aria-pressed="true"] > .sw {
+  background: var(--run);
+}
+.pg-reglages [aria-pressed="true"] > .sw::after {
+  left: 15px;
+  background: #fff;
+}
+.pg-reglages .num-in {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  height: 30px;
+}
+.pg-reglages .num-in button {
+  width: 28px;
+  height: 100%;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+}
+.pg-reglages .num-in button:hover {
+  background: var(--hover);
+  color: var(--strong);
+}
+.pg-reglages .num-in output {
+  min-width: 44px;
+  text-align: center;
+  font: 500 var(--fs-sm) var(--mono);
+  color: var(--strong);
+}
+.pg-reglages .num-in output.auto {
+  color: var(--run);
+}
+.pg-reglages .auto-chip {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.pg-reglages .auto-chip[aria-pressed="true"] {
+  border-color: var(--run);
+  color: var(--run);
+  background: var(--run-bg);
+}
+.pg-reglages .ct select,
+.pg-reglages .ct .input {
+  height: 30px;
+  max-width: 100%;
+}
+.pg-reglages .ct .input {
+  width: 220px;
+}
+.pg-reglages .ct select {
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+.pg-reglages .ct .input.mono {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+}
+.pg-reglages .pct {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  justify-content: flex-end;
+}
+.pg-reglages .pct input[type="range"] {
+  width: 160px;
+  accent-color: var(--strong);
+}
+.pg-reglages .pct output {
+  min-width: 40px;
+  text-align: right;
+  font: 500 var(--fs-sm) var(--mono);
+  color: var(--strong);
+}
+.pg-reglages .tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pg-reglages .tags .tag button {
+  border: 0;
+  background: none;
+  padding: 0 0 0 4px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.pg-reglages .tags .add {
+  cursor: pointer;
+  border-style: dashed;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+}
+.pg-reglages .order {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+}
+.pg-reglages .order li {
+  list-style: none;
+  display: grid;
+  grid-template-columns: 18px 18px minmax(0, 1fr) auto auto;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: var(--fs-sm);
+}
+.pg-reglages .order li .k {
+  font: var(--fs-xs) var(--mono);
+  color: var(--faint);
+}
+.pg-reglages .order li .i {
+  width: 16px;
+  height: 16px;
+}
+.pg-reglages .order li small {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.pg-reglages .order li .mv {
+  display: flex;
+  gap: 2px;
+}
+.pg-reglages .order li .mv button {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.pg-reglages .order li .mv button:hover {
+  background: var(--hover);
+  color: var(--strong);
+}
+.pg-reglages .order ol {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.pg-reglages .ext-t {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+.pg-reglages .ext-t td {
+  padding: 7px 8px;
+  border-top: 1px solid var(--border);
+  vertical-align: middle;
+}
+.pg-reglages .ext-t tr:first-child td {
+  border-top: 0;
+}
+.pg-reglages .ext-t .nm {
+  font-family: var(--mono);
+  color: var(--strong);
+  white-space: nowrap;
+}
+.pg-reglages .ext-t .ds {
+  color: var(--muted);
+}
+.pg-reglages .ext-t .src {
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.pg-reglages .ext-t .src .i {
+  width: 12px;
+  height: 12px;
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+.pg-reglages .ext-t td:last-child {
+  text-align: right;
+  width: 1%;
+}
+.pg-reglages .ext-k {
+  display: flex;
+  gap: 6px;
+  margin: 2px 0 8px;
+}
+.pg-reglages .file {
+  margin: 0;
+  max-height: 70vh;
+  overflow: auto;
+}
+.pg-reglages .file-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.pg-reglages .empty-q {
+  padding: 30px 16px;
+  text-align: center;
+  color: var(--muted);
+}
+.pg-reglages .empty-q[hidden] {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .pg-reglages .rg {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pg-reglages .rg-nav {
+    position: static;
+    display: flex;
+    overflow-x: auto;
+    gap: 4px;
+    padding-bottom: 4px;
+  }
+  .pg-reglages .rg-nav a {
+    flex: none;
+  }
+  .pg-reglages .rg-nav a .i {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .pg-reglages .st-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pg-reglages .st-row .ct {
+    justify-content: flex-start;
+  }
+  .pg-reglages .pct {
+    justify-content: flex-start;
+  }
+  .pg-reglages .ext-t .ds {
+    display: none;
+  }
+  .pg-reglages .ext-t .nm {
+    white-space: normal;
+    word-break: break-word;
+  }
+  .pg-reglages .ext-t .src {
+    white-space: normal;
+  }
+  .pg-reglages .rg-q {
+    flex-basis: 100%;
+  }
+  .pg-reglages .scope-sel {
+    width: 100%;
+  }
+  .pg-reglages .scope-sel select {
+    flex: 1;
+    min-width: 0;
+  }
+  .pg-reglages .order li {
+    grid-template-columns: 18px 18px minmax(0, 1fr) auto;
+  }
+  .pg-reglages .order li > small {
+    display: none;
+  }
+  .pg-reglages .ct .input {
+    width: 100%;
+  }
+  .pg-reglages .ct .seg {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}

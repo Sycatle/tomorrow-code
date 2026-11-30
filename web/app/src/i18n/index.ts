@@ -11,6 +11,8 @@ type CapKey = keyof typeof import("../pages/capacite/strings").fr;
 type JournalKey = keyof typeof import("../pages/journal/strings").fr;
 type PrsKey = keyof typeof import("../pages/prs/strings").fr;
 type ExtKey = keyof typeof import("../pages/extensions/strings").fr;
+type SettingsKey = keyof typeof import("../pages/reglages/strings").fr;
+type SysKey = keyof typeof import("../pages/systeme/strings").fr;
 type TicketsKey = keyof typeof import("../pages/tickets/strings").fr;
 /** Every key of the interface: the core ones and those of the pages, which load with their page. */
 export type Key =
@@ -22,7 +24,9 @@ export type Key =
   | CapKey
   | JournalKey
   | PrsKey
-  | ExtKey;
+  | ExtKey
+  | SettingsKey
+  | SysKey;
 
 type Dict = Record<string, string>;
 interface Strings {
@@ -39,6 +43,8 @@ const NAMESPACES: Record<string, () => Promise<Strings>> = {
   journal: () => import("../pages/journal/strings"),
   prs: () => import("../pages/prs/strings"),
   extensions: () => import("../pages/extensions/strings"),
+  settings: () => import("../pages/reglages/strings"),
+  system: () => import("../pages/systeme/strings"),
   capacity: () => import("../pages/capacite/strings"),
 };
 export type Namespace = keyof typeof NAMESPACES;
@@ -71,10 +77,12 @@ export async function setLocale(next: Locale): Promise<void> {
 }
 
 /** Loads the strings of a page; the page renders only once they are there. */
-export async function loadStrings(ns: Namespace): Promise<void> {
-  const load = NAMESPACES[ns];
-  if (!load || loaded.has(ns)) return;
-  loaded.set(ns, await load());
+export async function loadStrings(ns: Namespace | Namespace[]): Promise<void> {
+  for (const name of Array.isArray(ns) ? ns : [ns]) {
+    const load = NAMESPACES[name];
+    if (!load || loaded.has(name)) continue;
+    loaded.set(name, await load());
+  }
   setDict(merge(locale()));
 }
 
