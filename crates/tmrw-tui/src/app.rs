@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tmrw_config::{Lang, SettingsStore};
+use tmrw_config::{Lang, Report, SettingsStore};
 use tmrw_core::{Answer, Command, Event};
 use tmrw_provider::{Message, Usage};
 
@@ -22,6 +22,7 @@ use crate::picker::{Choice as Picked, Picker};
 use crate::slash::{self, Dispatch};
 use crate::suggest::Suggestions;
 use crate::viewport::Viewport;
+use crate::welcome_panel::{Choice as WelcomeChoice, WelcomePanel};
 use crate::workspace::{Job, JobOutcome, Workspace};
 
 /// What the user asks for. One per key; see [`crate::controller`].
@@ -119,6 +120,8 @@ pub struct App {
     settings: Option<(Arc<SettingsStore>, Lang)>,
     /// The settings over the conversation (`/config`), until the user closes them.
     config: Option<ConfigPanel>,
+    /// The screen of the first launch, until the user accepts it or goes on to the settings.
+    welcome: Option<WelcomePanel>,
     /// What the model must hear with the next prompt: it is added to the prompt, and the history
     /// that was sent is not touched.
     notes: Vec<String>,
@@ -166,6 +169,7 @@ impl App {
             pager: None,
             settings: None,
             config: None,
+            welcome: None,
             notes: Vec::new(),
             host: None,
             files: None,
@@ -185,6 +189,18 @@ impl App {
 
     pub(crate) fn config_panel(&self) -> Option<&ConfigPanel> {
         self.config.as_ref()
+    }
+
+    /// Opens with the screen of the first launch: the machine of `report` and what is proposed
+    /// for it. Accepting it closes it; adjusting goes on to `/config`.
+    #[must_use]
+    pub fn with_welcome(mut self, report: &Report<'_>) -> Self {
+        self.welcome = Some(WelcomePanel::new(report));
+        self
+    }
+
+    pub(crate) fn welcome_panel(&self) -> Option<&WelcomePanel> {
+        self.welcome.as_ref()
     }
 
     /// Puts the settings over the conversation.
@@ -551,7 +567,11 @@ impl App {
         {
             return self.answer(action);
         }
-        if self.configure(&action) || self.page(&action) || self.choose(&action) {
+        if self.greet(&action)
+            || self.configure(&action)
+            || self.page(&action)
+            || self.choose(&action)
+        {
             return None;
         }
         if self.navigate(&action) {
@@ -600,6 +620,29 @@ impl App {
             Action::PageDown => self.viewport.page_down(),
         }
         None
+    }
+
+    /// While the screen of the first launch is up, the keys go to it. Quitting and the permission
+    /// mode stay available. Returns whether the screen took `action`.
+    fn greet(&mut self, action: &Action) -> bool {
+        if matches!(
+            action,
+            Action::Quit | Action::EndOfInput | Action::CycleMode
+        ) {
+            return false;
+        }
+        let Some(panel) = self.welcome.as_ref() else {
+            return false;
+        };
+        match panel.handle(action) {
+            WelcomeChoice::Stay => {}
+            WelcomeChoice::Accept => self.welcome = None,
+            WelcomeChoice::Adjust => {
+                self.welcome = None;
+                self.open_config();
+            }
+        }
+        true
     }
 
     /// While the settings are over the conversation, the keys go to them. Quitting and the

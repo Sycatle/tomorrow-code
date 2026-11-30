@@ -65,7 +65,8 @@ pub struct Services {
 
 impl Services {
     /// Starts the MCP servers and the background commands. The tools of the servers are wrapped
-    /// in `permissions` as the others are. Needs a Tokio runtime.
+    /// in `permissions` as the others are. `subagents` is how many subagents run at once. Needs a
+    /// Tokio runtime.
     ///
     /// # Errors
     /// An unreadable `--mcp-config`. A server that fails to connect is not an error: it shows in
@@ -74,6 +75,7 @@ impl Services {
         settings: Settings,
         permissions: &Permissions,
         startup: Startup,
+        subagents: usize,
     ) -> Result<(Self, Vec<String>), String> {
         let mcp = Manager::launch(settings)?;
         let warnings = mcp.warnings().to_vec();
@@ -95,7 +97,7 @@ impl Services {
         pump.drain();
         let pump = tokio::spawn(pump.run());
 
-        let background = Background::new();
+        let background = Background::with_limit(subagents);
         let shells = Shells::announced(tmrw_tools::scratch_dir().join("tasks"), background.clone());
         let services = Self {
             mcp,

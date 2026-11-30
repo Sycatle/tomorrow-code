@@ -1,11 +1,39 @@
 //! `tmrw config`: reads and writes the settings of the schema of `tmrw-config`, which holds the
 //! checks. This module only turns commands into calls and the answers into lines.
 
+use std::collections::HashMap;
 use std::io::Write;
+use std::path::Path;
 
-use tmrw_config::{Effective, Lang, Origin, Scope, SettingsError, SettingsStore};
+use tmrw_config::{
+    Dirs, Effective, Lang, Machine, Origin, Probe, Schema, Scope, SettingsError, SettingsStore,
+    Tuning,
+};
 
 use crate::cli::ConfigCommand;
+
+/// What the `auto` settings come to on `machine`, with the values the files set by hand. Files
+/// that cannot be read leave everything to the machine: whoever reads those settings says why.
+pub fn tuning_for(cwd: &Path, config_dir: &Path, machine: &Machine) -> Tuning {
+    SettingsStore::open(Schema::builtin(), cwd, config_dir)
+        .tuning(machine)
+        .unwrap_or_else(|_| Tuning::automatic(machine))
+}
+
+/// The tuning at the start of the process, from the files of `dirs` when there are some. It reads
+/// no process: the light profile of the machine.
+pub fn startup_tuning(cwd: &Path, dirs: Option<&Dirs>) -> Tuning {
+    let machine = Probe::new(dirs.map_or(Path::new(""), Dirs::data)).light();
+    match dirs {
+        Some(dirs) => tuning_for(cwd, dirs.config(), &machine),
+        None => Tuning::automatic(&machine),
+    }
+}
+
+/// How many subagents a session lets run at once, for the files that its variables point to.
+pub fn subagent_limit(cwd: &Path, vars: &HashMap<String, String>) -> usize {
+    startup_tuning(cwd, Dirs::from_vars(vars).ok().as_ref()).subagents()
+}
 
 /// Runs `command` on the files of `store`; returns the exit code.
 pub fn run(
@@ -244,5 +272,78 @@ mod tests {
             lines[3],
             "  endpoints = (not set)  [default]  Compatible endpoints"
         );
+        assert_eq!(
+            lines[4],
+            "  local_model = auto  [default]  Recommended local model"
+        );
+        assert_eq!(lines[5], "Context");
+        assert!(lines[6].starts_with("  context = "), "{out}");
+        assert_eq!(lines[7], "Agents and parallelism");
+        assert!(
+            out.contains("  workers = auto  [default]  Worker threads"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn an_auto_setting_shows_its_resolved_value_beside_auto() {
+        let setup = Setup::new();
+        let machine = tmrw_config::Machine::new(
+            8,
+            Some(tmrw_config::Memory::new(16_000, 9_000)),
+            None,
+            None,
+            vec![],
+        );
+        let store = SettingsStore::open(Schema::builtin(), setup.project.path(), setup.user.path())
+            .with_machine(machine);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+
+        let code = run(get("subagents"), &store, Lang::En, &mut out, &mut err);
+        assert_eq!(code, 0);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "subagents = auto (4)  [default]\n"
+        );
+
+        run(
+            set("subagents", "3", "user"),
+            &store,
+            Lang::En,
+            &mut Vec::new(),
+            &mut err,
+        );
+        let mut out = Vec::new();
+        run(get("subagents"), &store, Lang::En, &mut out, &mut err);
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .starts_with("subagents = 3  [user: ")
+        );
+    }
+
+    #[test]
+    fn the_tuning_of_a_session_follows_the_files_of_its_variables() {
+        let setup = Setup::new();
+        let vars = std::collections::HashMap::from([
+            (
+                "XDG_CONFIG_HOME".to_owned(),
+                setup.user.path().display().to_string(),
+            ),
+            (
+                "XDG_DATA_HOME".to_owned(),
+                setup.user.path().display().to_string(),
+            ),
+            (
+                "XDG_STATE_HOME".to_owned(),
+                setup.user.path().display().to_string(),
+            ),
+        ]);
+        let config = setup.user.path().join("tmrw");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("tmrw.jsonc"), r#"{ "subagents": 3 }"#).unwrap();
+
+        assert_eq!(subagent_limit(setup.project.path(), &vars), 3);
+        assert!(subagent_limit(setup.project.path(), &std::collections::HashMap::new()) >= 1);
     }
 }

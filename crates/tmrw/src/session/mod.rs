@@ -198,10 +198,12 @@ impl Harness {
             .await
             .map_err(|error| format!("cannot read the instructions: {error}"))?
         };
+        let subagents = crate::settings::subagent_limit(&env.cwd, &env.vars);
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         settings.config = cli.mcp_config.clone();
         settings.strict = cli.strict_mcp_config;
-        let (services, mcp_warnings) = Services::start(settings, &permissions, startup).await?;
+        let (services, mcp_warnings) =
+            Services::start(settings, &permissions, startup, subagents).await?;
         warnings.extend(mcp_warnings);
         // What `/model` changes beside the core: the profile of the model in use.
         let profiles = ProfileRule::new(cli.provider.map(LoginProvider::name), env.local);

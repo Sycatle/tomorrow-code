@@ -14,7 +14,9 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tmrw_config::{Lang, Schema, SettingsStore};
+use std::time::Duration;
+
+use tmrw_config::{FirstRun, Lang, Probe, Report, Schema, SettingsStore};
 use tmrw_provider::{Message, Provider};
 use tmrw_tui::{App, FileIndex, Header, Level, PermissionControl, Update};
 use tokio::sync::{mpsc, watch};
@@ -24,6 +26,11 @@ use crate::session::{
     Audience, Connection, Env, Harness, Permissions, Preflight, Progress, SessionInfo, SessionPlan,
     Started, Startup,
 };
+use crate::settings;
+
+/// How long the screen waits, once the session is up, for the machine to be read; a slow
+/// `nvidia-smi` makes it go on without the profile.
+const MACHINE_WAIT: Duration = Duration::from_millis(300);
 
 /// What the dialog and Shift+Tab do to the permissions of the running session.
 struct Controls(Permissions);
@@ -49,10 +56,15 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
         }
     };
     let past = plan.past();
-    // Without a place for the user's files, `/config` says it is not available.
-    let settings = tmrw_config::Dirs::from_env()
-        .ok()
-        .map(|dirs| SettingsStore::open(Schema::builtin(), &env.cwd, dirs.config()));
+    // Without a place for the user's files, there are no settings, no welcome and no machine
+    // profile: `/config` says it is not available.
+    let dirs = tmrw_config::Dirs::from_env().ok();
+    let cwd = env.cwd.clone();
+    // The machine is read while the session starts, so that the screen does not wait for it.
+    let machine = dirs.as_ref().map(|dirs| {
+        let probe = Probe::new(dirs.data());
+        tokio::task::spawn_blocking(move || probe.full())
+    });
     let started = Harness::start(
         cli,
         env,
@@ -86,8 +98,27 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
     if let Some(workspace) = harness.workspace() {
         app = app.with_workspace(workspace);
     }
-    if let Some(settings) = settings {
-        app = app.with_settings(Arc::new(settings), Lang::from_env());
+    if let Some(dirs) = &dirs {
+        let lang = Lang::from_env();
+        let machine = match machine {
+            Some(read) => tokio::time::timeout(MACHINE_WAIT, read).await.ok(),
+            None => None,
+        }
+        .and_then(Result::ok);
+        let store = SettingsStore::open(Schema::builtin(), &cwd, dirs.config());
+        let store = match &machine {
+            Some(machine) => store.with_machine(machine.clone()),
+            None => store,
+        };
+        app = app.with_settings(Arc::new(store), lang);
+        if let Some(machine) = &machine {
+            let tuning = settings::tuning_for(&cwd, dirs.config(), machine);
+            app = welcome(
+                app,
+                &Report::new(machine, &tuning, lang),
+                &FirstRun::new(dirs.data()),
+            );
+        }
     }
     let (updates, news) = mpsc::unbounded_channel();
     let reporter = tokio::spawn(report(progress, preflight, updates));
@@ -104,6 +135,24 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
             1
         }
     }
+}
+
+/// Warns of a disk that is low for the journal, and on the first launch puts the welcome screen
+/// up: the machine and the configuration it gets. The welcome is noted as seen when it is shown.
+fn welcome(mut app: App, report: &Report<'_>, first: &FirstRun) -> App {
+    if let Some(alert) = report.disk_alert() {
+        app.notice(Level::Warning, alert);
+    }
+    if first.is_due() {
+        app = app.with_welcome(report);
+        if let Err(error) = first.done() {
+            app.notice(
+                Level::Warning,
+                format!("Cannot note that the welcome was shown: {error}"),
+            );
+        }
+    }
+    app
 }
 
 fn opening_screen(info: &SessionInfo, past: &[Message], warnings: Vec<String>) -> App {

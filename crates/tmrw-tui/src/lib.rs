@@ -23,6 +23,7 @@ mod suggest;
 mod terminal;
 mod view;
 mod viewport;
+mod welcome_panel;
 mod workspace;
 mod wrap;
 

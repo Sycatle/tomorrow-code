@@ -128,6 +128,8 @@ pub enum Command {
     /// Read and write the settings of `tmrw.jsonc`
     #[command(subcommand)]
     Config(ConfigCommand),
+    /// Show the machine profile, the values the settings come to on it, and what is wrong
+    Doctor,
 }
 
 #[derive(Debug, Subcommand)]

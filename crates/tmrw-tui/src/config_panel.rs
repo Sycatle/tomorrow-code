@@ -363,7 +363,7 @@ fn save_in(lang: Lang) -> &'static str {
 fn current_input(effective: &Effective) -> String {
     match effective.value() {
         None => String::new(),
-        Some(_) => effective.shown(),
+        Some(_) => effective.typed(),
     }
 }
 
@@ -447,15 +447,17 @@ mod tests {
         );
         assert_eq!(lines[2], "");
         assert_eq!(lines[3], "Models and endpoints");
-        assert_eq!(lines[6], "Context");
+        assert_eq!(lines[7], "Context");
+        assert_eq!(lines[10], "Agents and parallelism");
+        assert_eq!(lines[15], "Advanced");
         assert_eq!(panel.screen().focus, 1);
 
+        for focus in [4, 5, 8, 11, 12, 13, 16] {
+            panel.handle(&Action::Down);
+            assert_eq!(panel.screen().focus, focus);
+        }
         panel.handle(&Action::Down);
-        assert_eq!(panel.screen().focus, 4);
-        panel.handle(&Action::Down);
-        assert_eq!(panel.screen().focus, 7);
-        panel.handle(&Action::Down);
-        assert_eq!(panel.screen().focus, 7, "it stops at the last setting");
+        assert_eq!(panel.screen().focus, 16, "it stops at the last setting");
     }
 
     #[test]

@@ -21,7 +21,8 @@ use crate::{Tool, parse_input};
 /// Subagent layers below the main conversation: a subagent may launch one, which may not launch
 /// another.
 pub const MAX_DEPTH: u32 = 2;
-/// Subagents running at once, foreground and background, across the whole session.
+/// Subagents running at once, foreground and background, across the whole session, when the
+/// session does not set its own limit (the `subagents` setting).
 pub const MAX_CONCURRENT: usize = 4;
 /// A report longer than this is cut: it costs the parent's context, not the subagent's.
 const MAX_REPORT_CHARS: usize = 20_000;
@@ -358,9 +359,9 @@ pub trait SubagentRunner: Send + Sync {
 }
 
 /// The subagents of a session tree that run in the background, and the limit on running ones.
-#[derive(Default)]
 pub struct Background {
     state: Mutex<State>,
+    limit: usize,
 }
 
 #[derive(Default)]
@@ -435,8 +436,22 @@ impl Drop for Slot {
 }
 
 impl Background {
+    /// With the default limit, [`MAX_CONCURRENT`].
     pub fn new() -> Arc<Self> {
-        Arc::default()
+        Self::with_limit(MAX_CONCURRENT)
+    }
+
+    /// Lets `limit` subagents run at once (at least one).
+    pub fn with_limit(limit: usize) -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::default(),
+            limit: limit.max(1),
+        })
+    }
+
+    /// Subagents that may run at once.
+    pub fn limit(&self) -> usize {
+        self.limit
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -447,10 +462,11 @@ impl Background {
 
     fn acquire(self: &Arc<Self>) -> Result<Slot, String> {
         let mut state = self.lock();
-        if state.running >= MAX_CONCURRENT {
+        if state.running >= self.limit {
             return Err(format!(
-                "Concurrent subagent limit reached ({MAX_CONCURRENT} running). Do not retry \
-                 now: wait for a running agent to finish, or do the work yourself."
+                "Concurrent subagent limit reached ({} running). Do not retry \
+                 now: wait for a running agent to finish, or do the work yourself.",
+                self.limit
             ));
         }
         state.running += 1;
@@ -551,6 +567,7 @@ impl Task {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let limit = self.background.limit();
         format!(
             "Launch a new agent to handle complex, multi-step tasks autonomously.\n\n\
              Available agent types and the tools they have access to:\n{agents}\n\n\
@@ -569,7 +586,7 @@ impl Task {
              concise summary of the result.\n\
              3. Set run_in_background to true to launch the agent in the background: the call \
              returns at once with an agent id, and you are notified with the result when it \
-             completes. At most {MAX_CONCURRENT} agents run at the same time.\n\
+             completes. At most {limit} agents run at the same time.\n\
              4. Each agent invocation starts with a fresh context and nothing else: your prompt \
              is its only input. Brief it like a colleague who has not seen the conversation: say \
              what to do, what to return, and include the paths and details it needs. Tell it \
@@ -959,5 +976,27 @@ mod tests {
         );
         drop(slots);
         assert!(background.acquire().is_ok());
+    }
+
+    #[test]
+    fn the_limit_of_the_session_replaces_the_default_and_is_at_least_one() {
+        let two = Background::with_limit(2);
+        let held = [two.acquire().unwrap(), two.acquire().unwrap()];
+        let refusal = two.acquire().err().unwrap();
+        assert!(refusal.contains("(2 running)"), "{refusal}");
+        drop(held);
+
+        let none = Background::with_limit(0);
+        assert_eq!(none.limit(), 1);
+        let task = Task::new(Background::with_limit(7), Arc::new(Unused), Vec::new());
+        assert!(task.description().contains("At most 7 agents"));
+    }
+
+    struct Unused;
+
+    impl SubagentRunner for Unused {
+        fn start(&self, _run: SubagentRun) -> Result<Started, String> {
+            unreachable!("the description does not run anything")
+        }
     }
 }

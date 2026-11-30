@@ -11,7 +11,7 @@ use tmrw_provider::Usage;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Hint};
-use crate::config_panel::Emphasis;
+use crate::config_panel::{Emphasis, Screen};
 use crate::conversation::{Entry, Level, ToolCall, ToolState, TurnSummary};
 use crate::permission::Choice;
 use crate::wrap;
@@ -43,8 +43,8 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     ])
     .areas(area);
 
-    if app.config_panel().is_some() {
-        draw_config(app, frame, conversation);
+    if app.welcome_panel().is_some() || app.config_panel().is_some() {
+        draw_panel(app, frame, conversation);
     } else if app.pager().is_some() {
         draw_pager(app, frame, conversation);
     } else if app.picker().is_some() {
@@ -219,13 +219,18 @@ fn draw_suggestions(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(Paragraph::new(rows), list);
 }
 
-/// The settings over the conversation: a title row with the keys, then the lines of the panel,
-/// scrolled so that the one in focus shows.
-fn draw_config(app: &App, frame: &mut Frame, area: Rect) {
-    let Some(panel) = app.config_panel() else {
-        return;
-    };
-    let screen = panel.screen();
+/// The screen of the first launch or the settings, over the conversation.
+fn draw_panel(app: &App, frame: &mut Frame, area: Rect) {
+    if let Some(greeting) = app.welcome_panel() {
+        draw_screen(&greeting.screen(), frame, area);
+    } else if let Some(config) = app.config_panel() {
+        draw_screen(&config.screen(), frame, area);
+    }
+}
+
+/// A title row with the keys, then the lines of the screen, scrolled so that the one in focus
+/// shows.
+fn draw_screen(screen: &Screen, frame: &mut Frame, area: Rect) {
     let width = area.width as usize;
     let title = wrap::truncate(&format!("{} · {}", screen.title, screen.keys), width);
     let mut rows = vec![Line::from(Span::styled(
@@ -800,6 +805,54 @@ mod tests {
         assert!(!shown.contains("the conversation"), "{shown}");
         app.apply(Action::Interrupt);
         assert!(screen(&mut app, 60, 12).contains("the conversation"));
+    }
+
+    #[test]
+    fn the_first_launch_screen_shows_the_machine_and_ends_on_accept_or_adjust() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let store = tmrw_config::SettingsStore::open(
+            tmrw_config::Schema::builtin(),
+            project.path(),
+            user.path(),
+        );
+        let machine = tmrw_config::Machine::new(
+            8,
+            Some(tmrw_config::Memory::new(16_000, 9_000)),
+            None,
+            None,
+            vec![tmrw_config::Tool::missing(
+                "bwrap",
+                tmrw_config::Role::Required,
+            )],
+        );
+        let tuning = tmrw_config::Tuning::automatic(&machine);
+        let report = tmrw_config::Report::new(&machine, &tuning, tmrw_config::Lang::En);
+        let build = || {
+            let mut app = app()
+                .with_settings(std::sync::Arc::new(store.clone()), tmrw_config::Lang::En)
+                .with_welcome(&report);
+            app.on_event(&text("the conversation"));
+            app
+        };
+
+        let mut accepted = build();
+        let shown = screen(&mut accepted, 100, 24);
+        assert!(shown.contains("Welcome to tmrw"), "{shown}");
+        assert!(shown.contains("CPU: 8 cores"), "{shown}");
+        assert!(shown.contains("Concurrent subagents: 4"), "{shown}");
+        assert!(shown.contains("bwrap is not installed"), "{shown}");
+        assert!(!shown.contains("the conversation"), "{shown}");
+        accepted.apply(Action::Insert('x'));
+        assert!(screen(&mut accepted, 100, 24).contains("Welcome to tmrw"));
+        accepted.apply(Action::Submit);
+        assert!(screen(&mut accepted, 100, 24).contains("the conversation"));
+
+        let mut adjusted = build();
+        adjusted.apply(Action::Insert('c'));
+        let shown = screen(&mut adjusted, 100, 24);
+        assert!(shown.contains("Settings"), "{shown}");
+        assert!(shown.contains("subagents = auto"), "{shown}");
     }
 
     #[test]

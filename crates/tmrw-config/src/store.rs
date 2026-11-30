@@ -12,7 +12,9 @@ use serde_json::Value;
 use crate::config::{FILE, PROJECT_DIR, project_file};
 use crate::jsonc;
 use crate::jsonc_edit::{Document, EditError};
+use crate::machine::Machine;
 use crate::schema::{Group, Schema, Scope, Setting, ValueError};
+use crate::tuning::Tuning;
 
 /// Why a setting could not be read or written.
 #[derive(Debug)]
@@ -76,6 +78,8 @@ pub enum Origin {
 pub struct Effective {
     setting: &'static Setting,
     value: Option<Value>,
+    /// What an `auto` value comes to on this machine.
+    resolved: Option<Value>,
     origin: Origin,
 }
 
@@ -87,6 +91,12 @@ impl Effective {
     /// `None` when no file sets it and the schema has no default.
     pub fn value(&self) -> Option<&Value> {
         self.value.as_ref()
+    }
+
+    /// For a value that is `auto`, what the machine makes of it; `null` when nothing fits.
+    /// `None` for a value set by hand, and when the store does not know the machine.
+    pub fn resolved(&self) -> Option<&Value> {
+        self.resolved.as_ref()
     }
 
     pub fn origin(&self) -> &Origin {
@@ -101,13 +111,27 @@ impl Effective {
         }
     }
 
-    /// The value as a line of text: a string without quotes, the rest as JSON.
+    /// The value as a user types it: a string without quotes, the rest as JSON.
+    pub fn typed(&self) -> String {
+        self.value
+            .as_ref()
+            .map_or_else(|| "(not set)".to_owned(), plain)
+    }
+
+    /// [`Self::typed`], and what the machine makes of an `auto`: `auto (4)`.
     pub fn shown(&self) -> String {
-        match &self.value {
-            None => "(not set)".to_owned(),
-            Some(Value::String(text)) => text.clone(),
-            Some(value) => value.to_string(),
+        match &self.resolved {
+            Some(Value::Null) => format!("{} (none)", self.typed()),
+            Some(resolved) => format!("{} ({})", self.typed(), plain(resolved)),
+            None => self.typed(),
         }
+    }
+}
+
+fn plain(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        value => value.to_string(),
     }
 }
 
@@ -117,6 +141,8 @@ pub struct SettingsStore {
     schema: Schema,
     user_file: PathBuf,
     cwd: PathBuf,
+    /// When known, the settings that are `auto` say what they come to.
+    machine: Option<Machine>,
 }
 
 /// What the files say, read once for one operation.
@@ -141,7 +167,15 @@ impl SettingsStore {
             schema,
             user_file: user_dir.join(FILE),
             cwd: cwd.to_path_buf(),
+            machine: None,
         }
+    }
+
+    /// The same store, with the machine that the `auto` settings are worked out from.
+    #[must_use]
+    pub fn with_machine(mut self, machine: Machine) -> Self {
+        self.machine = Some(machine);
+        self
     }
 
     pub fn schema(&self) -> &Schema {
@@ -169,7 +203,13 @@ impl SettingsStore {
             .schema
             .get(key)
             .ok_or_else(|| SettingsError::UnknownKey(key.to_owned()))?;
-        self.resolve(setting, &self.read_layers()?, objective)
+        let mut all = self.read_all(objective)?;
+        self.fill_autos(&mut all, self.machine.as_ref());
+        let at = all
+            .iter()
+            .position(|effective| effective.setting.key() == setting.key())
+            .ok_or_else(|| SettingsError::UnknownKey(key.to_owned()))?;
+        Ok(all.swap_remove(at))
     }
 
     /// Every setting with its effective value, by group.
@@ -180,17 +220,66 @@ impl SettingsStore {
         &self,
         objective: Option<&str>,
     ) -> Result<Vec<(Group, Vec<Effective>)>, SettingsError> {
-        let layers = self.read_layers()?;
-        self.schema
+        let mut all = self.read_all(objective)?;
+        self.fill_autos(&mut all, self.machine.as_ref());
+        Ok(self
+            .schema
             .grouped()
             .into_iter()
             .map(|(group, settings)| {
                 let effective = settings
                     .into_iter()
-                    .map(|setting| self.resolve(setting, &layers, objective))
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok((group, effective))
+                    .filter_map(|setting| {
+                        let at = all.iter().position(|e| e.setting.key() == setting.key())?;
+                        Some(all[at].clone())
+                    })
+                    .collect();
+                (group, effective)
             })
+            .collect())
+    }
+
+    /// What the `auto` settings come to on `machine`, the ones set by hand as they are.
+    ///
+    /// # Errors
+    /// A file cannot be used, or a value in it is not acceptable.
+    pub fn tuning(&self, machine: &Machine) -> Result<Tuning, SettingsError> {
+        let all = self.read_all(None)?;
+        Ok(Self::tuning_of(&all, machine))
+    }
+
+    fn tuning_of(all: &[Effective], machine: &Machine) -> Tuning {
+        Tuning::resolve(machine, |key| {
+            let effective = all
+                .iter()
+                .find(|effective| effective.setting.key() == key)?;
+            let value = effective.value.as_ref()?;
+            (!effective.setting.is_auto(value)).then(|| value.clone())
+        })
+    }
+
+    /// Says what each `auto` value comes to, when the machine is known.
+    fn fill_autos(&self, all: &mut [Effective], machine: Option<&Machine>) {
+        let Some(machine) = machine else {
+            return;
+        };
+        let tuning = Self::tuning_of(all, machine);
+        for effective in all {
+            let is_auto = effective
+                .value
+                .as_ref()
+                .is_some_and(|value| effective.setting.is_auto(value));
+            if is_auto {
+                effective.resolved = tuning.value(effective.setting.key());
+            }
+        }
+    }
+
+    fn read_all(&self, objective: Option<&str>) -> Result<Vec<Effective>, SettingsError> {
+        let layers = self.read_layers()?;
+        self.schema
+            .iter()
+            .map(|setting| self.resolve(setting, &layers, objective))
             .collect()
     }
 
@@ -276,6 +365,7 @@ impl SettingsStore {
         Ok(Effective {
             setting,
             value,
+            resolved: None,
             origin,
         })
     }
@@ -603,5 +693,73 @@ mod tests {
             Some(&json!("owned"))
         );
         assert_eq!(store.file_of(&Scope::Project), owned.join(FILE));
+    }
+
+    fn machine() -> Machine {
+        use crate::machine::Memory;
+        Machine::new(8, Some(Memory::new(16_000, 9_000)), None, None, vec![])
+    }
+
+    #[test]
+    fn an_auto_setting_says_what_it_comes_to_and_a_value_by_hand_wins() {
+        let dirs = Dirs::new();
+        let store = dirs.store(Schema::builtin()).with_machine(machine());
+
+        let effective = store.get("subagents", None).unwrap();
+        assert_eq!(effective.value(), Some(&json!("auto")));
+        assert_eq!(effective.resolved(), Some(&json!(4)));
+        assert_eq!(effective.shown(), "auto (4)");
+        assert_eq!(effective.typed(), "auto");
+        assert_eq!(
+            store.get("local_model", None).unwrap().shown(),
+            "auto (qwen2.5-coder:3b)"
+        );
+        let nothing = Machine::new(2, None, None, None, vec![]);
+        let bare = dirs.store(Schema::builtin()).with_machine(nothing);
+        assert_eq!(
+            bare.get("local_model", None).unwrap().shown(),
+            "auto (none)"
+        );
+
+        store.set("subagents", "2", &Scope::User).unwrap();
+        let effective = store.get("subagents", None).unwrap();
+        assert_eq!(effective.value(), Some(&json!(2)));
+        assert_eq!(effective.resolved(), None);
+        assert_eq!(effective.shown(), "2");
+
+        // Back to auto, in the project: the more specific scope leaves it to the machine again.
+        store.set("subagents", "auto", &Scope::Project).unwrap();
+        assert_eq!(store.get("subagents", None).unwrap().shown(), "auto (4)");
+    }
+
+    #[test]
+    fn without_a_machine_an_auto_setting_stays_auto_and_a_bad_value_is_refused() {
+        let dirs = Dirs::new();
+        let store = dirs.store(Schema::builtin());
+
+        assert_eq!(store.get("workers", None).unwrap().shown(), "auto");
+        assert!(store.set("workers", "0", &Scope::User).is_err());
+        assert!(store.set("workers", "many", &Scope::User).is_err());
+        assert!(
+            store.set("workers", "3", &Scope::Project).is_err(),
+            "user only"
+        );
+        assert!(store.set("workers", "3", &Scope::User).is_ok());
+    }
+
+    #[test]
+    fn the_tuning_is_worked_out_from_the_files_and_the_machine() {
+        let dirs = Dirs::new();
+        let store = dirs.store(Schema::builtin());
+        store.set("workers", "1", &Scope::User).unwrap();
+        store
+            .set("local_model", "llama3.2:1b", &Scope::Project)
+            .unwrap();
+
+        let tuning = store.tuning(&machine()).unwrap();
+
+        assert_eq!(tuning.workers(), 1);
+        assert_eq!(tuning.local_model(), Some("llama3.2:1b"));
+        assert_eq!(tuning.subagents(), 4);
     }
 }

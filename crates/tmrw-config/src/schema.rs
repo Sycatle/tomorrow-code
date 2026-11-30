@@ -31,6 +31,14 @@ impl Lang {
     pub fn from_env() -> Self {
         Self::detect(|var| std::env::var(var).ok())
     }
+
+    /// `fr` in French, `en` in English.
+    pub fn pick<T>(self, fr: T, en: T) -> T {
+        match self {
+            Self::Fr => fr,
+            Self::En => en,
+        }
+    }
 }
 
 /// A text in both languages.
@@ -59,21 +67,35 @@ pub enum Group {
     Accounts,
     Models,
     Context,
+    Agents,
+    Advanced,
 }
 
 impl Group {
     /// In the order shown.
-    pub const ALL: [Group; 3] = [Self::Accounts, Self::Models, Self::Context];
+    pub const ALL: [Group; 5] = [
+        Self::Accounts,
+        Self::Models,
+        Self::Context,
+        Self::Agents,
+        Self::Advanced,
+    ];
 
     pub fn name(self, lang: Lang) -> &'static str {
         match self {
             Self::Accounts => Localized::new("Comptes et bascule", "Accounts"),
             Self::Models => Localized::new("Modèles et points d'accès", "Models and endpoints"),
             Self::Context => Localized::new("Contexte", "Context"),
+            Self::Agents => Localized::new("Agents et parallélisme", "Agents and parallelism"),
+            Self::Advanced => Localized::new("Avancé", "Advanced"),
         }
         .get(lang)
     }
 }
+
+/// What a setting holds when it is left to the machine: the value is worked out at each start
+/// from the machine profile, and a value set by hand always wins.
+pub const AUTO: &str = "auto";
 
 /// Where a value can live. A more specific one overrides the ones before it in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -153,6 +175,13 @@ pub enum Kind {
     /// Named records, each an object. The scopes add up: the more specific one overrides a
     /// record field by field.
     Table,
+    /// [`AUTO`], or a whole number from `min` to `max`.
+    AutoInteger {
+        min: i64,
+        max: i64,
+    },
+    /// [`AUTO`], or a non-empty text.
+    AutoText,
 }
 
 /// Why a value is not acceptable for a setting.
@@ -176,7 +205,13 @@ impl Kind {
             Self::Integer { default, .. } => Some(Value::from(default)),
             Self::Choice { default, .. } => Some(Value::from(default)),
             Self::Table => None,
+            Self::AutoInteger { .. } | Self::AutoText => Some(Value::from(AUTO)),
         }
+    }
+
+    /// Whether the kind can be left to the machine.
+    pub fn can_be_auto(&self) -> bool {
+        matches!(self, Self::AutoInteger { .. } | Self::AutoText)
     }
 
     /// What a user may type for it, in a few words.
@@ -187,6 +222,10 @@ impl Kind {
             Self::Integer { min, max, .. } => format!("a whole number from {min} to {max}"),
             Self::Choice { options, .. } => format!("one of {}", options.join(", ")),
             Self::Table => "a JSON object of named objects".to_owned(),
+            Self::AutoInteger { min, max } => {
+                format!("auto or a whole number from {min} to {max}")
+            }
+            Self::AutoText => "auto or a text".to_owned(),
         }
     }
 
@@ -208,6 +247,11 @@ impl Kind {
                 .is_some_and(|number| (*min..=*max).contains(&number)),
             (Self::Choice { options, .. }, Value::String(text)) => options.contains(&text.as_str()),
             (Self::Table, Value::Object(records)) => records.values().all(Value::is_object),
+            (Self::AutoInteger { min, max }, Value::Number(number)) => number
+                .as_i64()
+                .is_some_and(|number| (*min..=*max).contains(&number)),
+            (Self::AutoInteger { .. }, Value::String(text)) => text == AUTO,
+            (Self::AutoText, Value::String(text)) => !text.is_empty(),
             _ => false,
         };
         if accepted {
@@ -221,9 +265,14 @@ impl Kind {
     /// that a choice is a bare word.
     fn parse(&self, raw: &str) -> Result<Value, ValueError> {
         let value = match self {
-            Self::Text { .. } | Self::Choice { .. } => Value::String(raw.to_owned()),
-            Self::Bool { .. } | Self::Integer { .. } | Self::Table => serde_json::from_str(raw)
-                .map_err(|_| ValueError(format!("expected {}", self.expects())))?,
+            Self::Text { .. } | Self::Choice { .. } | Self::AutoText => {
+                Value::String(raw.to_owned())
+            }
+            Self::AutoInteger { .. } if raw == AUTO => Value::String(raw.to_owned()),
+            Self::Bool { .. } | Self::Integer { .. } | Self::Table | Self::AutoInteger { .. } => {
+                serde_json::from_str(raw)
+                    .map_err(|_| ValueError(format!("expected {}", self.expects())))?
+            }
         };
         self.accept(&value)?;
         Ok(value)
@@ -294,6 +343,11 @@ impl Setting {
         self.kind.default_value()
     }
 
+    /// Whether `value` leaves the setting to the machine.
+    pub fn is_auto(&self, value: &Value) -> bool {
+        self.kind.can_be_auto() && value.as_str() == Some(AUTO)
+    }
+
     /// The value for what a user typed.
     ///
     /// # Errors
@@ -348,10 +402,11 @@ impl Setting {
 }
 
 const USER_AND_PROJECT: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project];
+const USER: &[ScopeKind] = &[ScopeKind::User];
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
-/// code reads it.
-static SETTINGS: [Setting; 3] = [
+/// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
+static SETTINGS: [Setting; 8] = [
     Setting::new(
         "account",
         Group::Accounts,
@@ -393,6 +448,77 @@ static SETTINGS: [Setting; 3] = [
              (25,000 by default, 7,500 for Bash), `preview_chars` (2,000) and `per_tool` \
              (`{ \"Bash\": 5000 }`, in tokens). Past it, the model gets a preview and \
              `output:<id>`, which Read and Grep read back.",
+        ),
+    ),
+    Setting::new(
+        "local_model",
+        Group::Models,
+        Kind::AutoText,
+        USER_AND_PROJECT,
+        Localized::new("Modèle local recommandé", "Recommended local model"),
+        Localized::new(
+            "Modèle Ollama proposé par `tmrw doctor` et l'écran d'accueil. `auto` le choisit \
+             selon la VRAM, ou la mémoire libre sans GPU.",
+            "Ollama model suggested by `tmrw doctor` and the welcome screen. `auto` picks it \
+             from the VRAM, or from the free memory without a GPU.",
+        ),
+    ),
+    Setting::new(
+        "subagents",
+        Group::Agents,
+        Kind::AutoInteger { min: 1, max: 16 },
+        USER_AND_PROJECT,
+        Localized::new("Sous-agents simultanés", "Concurrent subagents"),
+        Localized::new(
+            "Sous-agents qui tournent en même temps dans une session. `auto` suit les cœurs et \
+             la mémoire disponible au-delà de la réserve.",
+            "Subagents that run at the same time in a session. `auto` follows the cores and the \
+             memory available beyond the reserve.",
+        ),
+    ),
+    Setting::new(
+        "workers",
+        Group::Agents,
+        Kind::AutoInteger { min: 1, max: 64 },
+        USER,
+        Localized::new("Threads de travail", "Worker threads"),
+        Localized::new(
+            "Threads du runtime, partagés par les sessions, les outils et les sous-agents. \
+             `auto` : les cœurs, entre 2 et 4. Pris au démarrage.",
+            "Threads of the runtime, shared by the sessions, the tools and the subagents. \
+             `auto`: the cores, from 2 to 4. Read at startup.",
+        ),
+    ),
+    Setting::new(
+        "memory_reserve_mb",
+        Group::Agents,
+        Kind::AutoInteger {
+            min: 128,
+            max: 1_048_576,
+        },
+        USER,
+        Localized::new("Réserve mémoire (Mo)", "Memory reserve (MB)"),
+        Localized::new(
+            "Mémoire laissée au système : les sous-agents n'en consomment pas au-delà, et \
+             `tmrw doctor` alerte si la mémoire disponible passe dessous. `auto` : 10 % de la RAM.",
+            "Memory left to the system: subagents do not use beyond it, and `tmrw doctor` warns \
+             when the available memory falls below it. `auto`: 10% of the RAM.",
+        ),
+    ),
+    Setting::new(
+        "disk_alert_mb",
+        Group::Advanced,
+        Kind::AutoInteger {
+            min: 16,
+            max: 10_000_000,
+        },
+        USER,
+        Localized::new("Alerte disque (Mo)", "Disk alert (MB)"),
+        Localized::new(
+            "Espace libre sous lequel tmrw alerte pour le journal. `auto` : 5 % du disque des \
+             données, entre 1 et 5 Gio.",
+            "Free space under which tmrw warns about the journal. `auto`: 5% of the data disk, \
+             from 1 to 5 GiB.",
         ),
     ),
 ];

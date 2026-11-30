@@ -9,8 +9,8 @@ use tmrw::cli::{Cli, Command, LoginProvider};
 use tmrw::headless::{self, Env};
 use tmrw::interactive;
 use tmrw::session::Preflight;
-use tmrw::settings;
-use tmrw_config::{Lang, Schema, SettingsStore};
+use tmrw::{doctor, settings};
+use tmrw_config::{Lang, Probe, Schema, SettingsStore};
 use tmrw_provider::{
     AccountRegistry, AnthropicConfig, AnthropicProvider, COMPAT, CompatConfig, CompatProvider,
     GEMINI, GeminiConfig, GeminiProvider, OPENAI, OpenAiConfig, OpenAiProvider, Provider,
@@ -30,9 +30,12 @@ fn main() -> ExitCode {
     if let Some(code) = tmrw_sandbox::run_helper() {
         return ExitCode::from(code);
     }
-    // Sessions, tools and subagents spread over a few workers; heavy CPU goes to the blocking
-    // pool, so that one busy session never stalls the others.
-    let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
+    // Sessions, tools and subagents spread over a few workers (the `workers` setting, which is the
+    // cores from 2 to 4 unless set); heavy CPU goes to the blocking pool, so that one busy session
+    // never stalls the others.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let workers =
+        settings::startup_tuning(&cwd, tmrw_config::Dirs::from_env().ok().as_ref()).workers();
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
         .enable_all()
@@ -116,10 +119,26 @@ async fn run() -> ExitCode {
                 return ExitCode::FAILURE;
             };
             let cwd = std::env::current_dir().unwrap_or_default();
-            let store = SettingsStore::open(Schema::builtin(), &cwd, dirs.config());
+            let machine = Probe::new(dirs.data()).full();
+            let store =
+                SettingsStore::open(Schema::builtin(), &cwd, dirs.config()).with_machine(machine);
             let code = settings::run(
                 command,
                 &store,
+                Lang::from_env(),
+                &mut io::stdout(),
+                &mut io::stderr(),
+            );
+            ExitCode::from(code as u8)
+        }
+        Some(Command::Doctor) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let code = doctor::run(
+                &cwd,
+                &dirs,
                 Lang::from_env(),
                 &mut io::stdout(),
                 &mut io::stderr(),
