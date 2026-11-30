@@ -3,6 +3,8 @@
 
 use tree_sitter::{Node, Parser};
 
+use crate::wildcard::{has_wildcard, unescape, wildcard};
+
 /// Longer commands exceed what Claude Code analyzes: they always need approval.
 const MAX_LEN: usize = 10_000;
 
@@ -27,31 +29,125 @@ const SAFE_VARIABLES: [&str; 17] = [
     "TZ",
 ];
 
+/// Programs that never leave the sandbox, whatever `excludedCommands` says.
+pub(crate) const ALWAYS_SANDBOXED: [&str; 6] = ["sudo", "eval", "xargs", "cd", "pushd", "popd"];
+
+/// Words that open a compound command.
+const FLOW_KEYWORDS: [&str; 9] = [
+    "if", "for", "while", "until", "case", "select", "{", "(", "function",
+];
+
 #[derive(Debug, Default)]
-pub struct Parsed {
-    pub commands: Vec<Command>,
-    pub redirects: Vec<Redirect>,
+pub(crate) struct Parsed {
+    commands: Vec<Command>,
+    redirects: Vec<Redirect>,
     /// A `cd` runs somewhere in the command, so a relative path no longer means what it says.
-    pub changes_dir: bool,
+    changes_dir: bool,
+    /// The text holds `$(`, a backtick, `<(` or `>(`.
+    has_substitution: bool,
+    /// A piece of the text, cut at `;`, `&`, `|` and newlines, starts with a flow keyword or a
+    /// variable.
+    starts_with_flow_keyword: bool,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct Command {
+impl Parsed {
+    pub(crate) fn commands(&self) -> &[Command] {
+        &self.commands
+    }
+
+    pub(crate) fn redirects(&self) -> &[Redirect] {
+        &self.redirects
+    }
+
+    pub(crate) fn changes_dir(&self) -> bool {
+        self.changes_dir
+    }
+
+    /// A substitution or process substitution, judged on the text as written, quotes included.
+    pub(crate) fn has_substitution(&self) -> bool {
+        self.has_substitution
+    }
+
+    /// Some piece of the text opens a compound command or starts with a variable, judged on the
+    /// text as written.
+    pub(crate) fn starts_with_flow_keyword(&self) -> bool {
+        self.starts_with_flow_keyword
+    }
+}
+
+/// One command of a call, with the texts the rules see.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Command {
     /// Texts a deny or ask rule is matched against: the command as written, then with each
     /// leading assignment and wrapper removed.
-    pub deny_forms: Vec<String>,
+    deny_forms: Vec<String>,
     /// Same, but stopping at an assignment of a variable that is not known to be safe.
-    pub allow_forms: Vec<String>,
+    allow_forms: Vec<String>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct Redirect {
-    pub target: String,
-    pub write: bool,
+impl Command {
+    fn new(text: &str) -> Self {
+        Self {
+            deny_forms: forms(text, false),
+            allow_forms: forms(text, true),
+        }
+    }
+
+    /// Some form of the command runs this program.
+    pub(crate) fn runs(&self, program: &str) -> bool {
+        self.deny_forms
+            .iter()
+            .any(|form| form.split_whitespace().next() == Some(program))
+    }
+
+    /// Some form of the command runs one of these programs.
+    pub(crate) fn runs_any(&self, programs: &[&str]) -> bool {
+        programs.iter().any(|program| self.runs(program))
+    }
+
+    /// A `make` form that sets a variable (`make CC=evil`).
+    pub(crate) fn assigns_make_variables(&self) -> bool {
+        self.deny_forms.iter().any(|form| {
+            let mut words = form.split_whitespace();
+            words.next() == Some("make") && words.any(|word| word.contains('='))
+        })
+    }
+
+    /// A variable set before the command that is not known to be safe, which can change the
+    /// program that runs.
+    pub(crate) fn has_unsafe_prefix(&self) -> bool {
+        self.allow_forms.len() != self.deny_forms.len()
+    }
+
+    /// The pattern matches a form an allow rule may see.
+    pub(crate) fn matches_allow(&self, pattern: &str) -> bool {
+        self.allow_forms.iter().any(|form| matches(pattern, form))
+    }
+
+    /// The pattern matches a form a deny or ask rule may see.
+    pub(crate) fn matches_deny(&self, pattern: &str) -> bool {
+        self.deny_forms.iter().any(|form| matches(pattern, form))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Redirect {
+    target: String,
+    write: bool,
+}
+
+impl Redirect {
+    pub(crate) fn target(&self) -> &str {
+        &self.target
+    }
+
+    pub(crate) fn writes(&self) -> bool {
+        self.write
+    }
 }
 
 /// `None` when the command cannot be fully parsed: the caller must not trust any allow rule.
-pub fn parse(source: &str) -> Option<Parsed> {
+pub(crate) fn parse(source: &str) -> Option<Parsed> {
     if source.trim().is_empty() || source.len() > MAX_LEN {
         return None;
     }
@@ -63,25 +159,34 @@ pub fn parse(source: &str) -> Option<Parsed> {
     if tree.root_node().has_error() {
         return None;
     }
-    let mut parsed = Parsed::default();
+    let mut parsed = Parsed {
+        has_substitution: ["$(", "`", "<(", ">("]
+            .iter()
+            .any(|mark| source.contains(mark)),
+        starts_with_flow_keyword: source.split([';', '&', '|', '\n']).any(|piece| {
+            let first = piece.split_whitespace().next().unwrap_or_default();
+            FLOW_KEYWORDS.contains(&first) || first.starts_with('$')
+        }),
+        ..Parsed::default()
+    };
     collect(tree.root_node(), source, &mut parsed);
     if parsed.commands.is_empty() && parsed.redirects.is_empty() {
         // Only assignments or comments: nothing runs, but no rule names it either.
-        parsed.commands.push(command(source.trim()));
+        parsed.commands.push(Command::new(source.trim()));
     }
     Some(parsed)
 }
 
 /// What can be matched when the parser gives up: pieces split on every shell operator. Only deny
 /// and ask rules use it.
-pub fn fallback(source: &str) -> Vec<Command> {
+pub(crate) fn fallback(source: &str) -> Vec<Command> {
     source
         .replace("$(", "\n")
         .replace(['\n', ';', '|', '&', '(', ')', '`', '{', '}'], "\n")
         .lines()
         .map(str::trim)
         .filter(|piece| !piece.is_empty())
-        .map(command)
+        .map(Command::new)
         .collect()
 }
 
@@ -92,7 +197,7 @@ fn collect(node: Node, source: &str, parsed: &mut Parsed) {
             parsed.changes_dir |= tokens(&text)
                 .first()
                 .is_some_and(|(start, end)| &text[*start..*end] == "cd");
-            parsed.commands.push(command(&text));
+            parsed.commands.push(Command::new(&text));
         }
         "file_redirect" => {
             if let Some(redirect) = redirect(node, source) {
@@ -146,13 +251,6 @@ fn unquote(text: &str) -> String {
         return text[1..text.len() - 1].to_string();
     }
     text.to_string()
-}
-
-fn command(text: &str) -> Command {
-    Command {
-        deny_forms: forms(text, false),
-        allow_forms: forms(text, true),
-    }
 }
 
 fn forms(text: &str, strict: bool) -> Vec<String> {
@@ -281,7 +379,7 @@ fn tokens(text: &str) -> Vec<(usize, usize)> {
 
 /// Bash rule semantics: `*` matches any text; a trailing ` *` (or `:*`) also matches the bare
 /// command; without `*` the rule matches one exact command.
-pub fn matches(pattern: &str, command: &str) -> bool {
+fn matches(pattern: &str, command: &str) -> bool {
     let command = command.trim();
     let pattern = pattern.trim();
     let pattern = pattern
@@ -296,55 +394,6 @@ pub fn matches(pattern: &str, command: &str) -> bool {
                 .is_some_and(|rest| rest.starts_with(' '));
     }
     wildcard(&pattern, command)
-}
-
-fn has_wildcard(pattern: &str) -> bool {
-    split_wildcards(pattern).len() > 1
-}
-
-fn unescape(pattern: &str) -> String {
-    split_wildcards(pattern).concat()
-}
-
-/// Literal parts around the unescaped `*`; `\*` is a literal star and `\\` a backslash.
-fn split_wildcards(pattern: &str) -> Vec<String> {
-    let mut parts = vec![String::new()];
-    let mut chars = pattern.chars();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '*' => parts.push(String::new()),
-            '\\' => match chars.next() {
-                Some(next @ ('*' | '\\')) => parts.last_mut().expect("never empty").push(next),
-                Some(next) => {
-                    let part = parts.last_mut().expect("never empty");
-                    part.push('\\');
-                    part.push(next);
-                }
-                None => parts.last_mut().expect("never empty").push('\\'),
-            },
-            _ => parts.last_mut().expect("never empty").push(ch),
-        }
-    }
-    parts
-}
-
-/// `*` matches any text, anything else must match as written.
-pub fn wildcard(pattern: &str, text: &str) -> bool {
-    let parts = split_wildcards(pattern);
-    let last = parts.len() - 1;
-    let Some(mut rest) = text.strip_prefix(parts[0].as_str()) else {
-        return false;
-    };
-    if last == 0 {
-        return rest.is_empty();
-    }
-    for part in &parts[1..last] {
-        match rest.find(part.as_str()) {
-            Some(at) => rest = &rest[at + part.len()..],
-            None => return false,
-        }
-    }
-    rest.ends_with(parts[last].as_str())
 }
 
 #[cfg(test)]

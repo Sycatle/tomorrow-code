@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use serde_json::Value;
-use tmrw_policy::{Behavior, Decision, Mode, Policy, Run};
+use tmrw_policy::{AskKind, Behavior, Confinement, Decision, Mode, NetworkPolicy, Policy};
 use tmrw_provider::ToolSpec;
 use tmrw_sandbox::{Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
 use tmrw_tools::{Bash, Tool};
@@ -46,15 +46,15 @@ impl std::fmt::Debug for SandboxState {
 
 /// The proxy asks the policy about each host. Nobody can answer a prompt in a headless run, so a
 /// host that needs one is refused, and the refusal reaches the model with the command's output.
-struct PolicyGate(Policy);
+struct PolicyGate(NetworkPolicy);
 
 impl Gate for PolicyGate {
     fn check(&self, host: &str, port: u16) -> Verdict {
-        match self.0.network(host, port) {
+        match self.0.check(host, port) {
             Decision::Allow => Verdict::Allow,
             Decision::Deny(reason) => Verdict::Deny(reason),
-            Decision::Ask(reason) => {
-                Verdict::Deny(format!("{reason}, and headless mode cannot ask for it"))
+            Decision::Ask(ask) => {
+                Verdict::Deny(format!("{ask}, and headless mode cannot ask for it"))
             }
         }
     }
@@ -98,7 +98,7 @@ impl Permissions {
 
     /// Builds the sandbox the settings ask for, if this machine can run it.
     fn start_sandbox(&mut self, cwd: &Path, home: Option<&Path>, config_dir: Option<&Path>) {
-        if !self.policy.sandbox().enabled {
+        if !self.policy.sandbox().enabled() {
             return;
         }
         self.sandbox = match self
@@ -123,20 +123,21 @@ impl Permissions {
         config_dir: Option<&Path>,
     ) -> Result<tmrw_sandbox::Config, NotAbsolute> {
         let settings = self.policy.sandbox();
-        let gate = Arc::new(PolicyGate(self.policy.clone()));
+        let filesystem = settings.filesystem();
+        let gate = Arc::new(PolicyGate(self.policy.network_policy()));
         Ok(tmrw_sandbox::Config::new(cwd.to_path_buf(), gate)?
             .write_roots(&absolute_rules(self.policy.working_directories()))?
-            .allow_write(&absolute_rules(&settings.allow_write))?
-            .deny_write(&absolute_rules(&settings.deny_write))?
-            .deny_read(&absolute_rules(&settings.deny_read))?
-            .allow_read(&absolute_rules(&settings.allow_read))?
+            .allow_write(&absolute_rules(filesystem.allow_write()))?
+            .deny_write(&absolute_rules(filesystem.deny_write()))?
+            .deny_read(&absolute_rules(filesystem.deny_read()))?
+            .allow_read(&absolute_rules(filesystem.allow_read()))?
             .protect_user_files(
                 home.filter(|path| path.is_absolute()),
                 config_dir.filter(|path| path.is_absolute()),
             )?
-            .filesystem_isolated(!settings.filesystem_disabled)
-            .allow_unix_sockets(settings.allow_all_unix_sockets)
-            .allow_nested_userns(settings.allow_nested_user_namespaces))
+            .filesystem_isolated(filesystem.enforced())
+            .allow_unix_sockets(settings.allow_all_unix_sockets())
+            .allow_nested_userns(settings.allow_nested_user_namespaces()))
     }
 
     /// The Bash tool, in the sandbox when the settings ask for it. Without a working sandbox it
@@ -145,7 +146,7 @@ impl Permissions {
         match &self.sandbox {
             SandboxState::Off => Ok(Bash::new(cwd)),
             SandboxState::On(sandbox) => Ok(Bash::sandboxed(cwd, sandbox.clone())),
-            SandboxState::Unavailable(reason) if self.policy.sandbox().fail_if_unavailable => {
+            SandboxState::Unavailable(reason) if self.policy.sandbox().fail_if_unavailable() => {
                 Err(format!(
                     "sandbox.failIfUnavailable is set and the sandbox is unavailable: {reason}"
                 ))
@@ -171,12 +172,12 @@ impl Permissions {
         match self.policy.check(tool, input) {
             Decision::Allow => Ok(()),
             Decision::Deny(reason) => Err(format!("{DENIED_PREFIX} {reason}.")),
-            Decision::Ask(reason) if reason.contains("sandbox_escape") => Err(format!(
-                "{DENIED_PREFIX} {reason}, and headless mode cannot ask. No flag grants \
+            Decision::Ask(ask) if ask.kind() == AskKind::SandboxEscape => Err(format!(
+                "{DENIED_PREFIX} {ask}, and headless mode cannot ask. No flag grants \
                  sandbox_escape: run the command without dangerouslyDisableSandbox."
             )),
-            Decision::Ask(reason) => Err(format!(
-                "{DENIED_PREFIX} {reason}, and headless mode cannot ask. \
+            Decision::Ask(ask) => Err(format!(
+                "{DENIED_PREFIX} {ask}, and headless mode cannot ask. \
                  Allow it with --allowedTools or --permission-mode bypassPermissions."
             )),
         }
@@ -193,7 +194,7 @@ impl Permissions {
             && self.policy.sandbox_active()
             && let Some(fields) = input.as_object().map(|_| self.policy.bash_run(&input))
         {
-            input["dangerouslyDisableSandbox"] = Value::Bool(fields == Run::Unsandboxed);
+            input["dangerouslyDisableSandbox"] = Value::Bool(fields == Confinement::Unsandboxed);
         }
         Ok(input)
     }
@@ -419,8 +420,14 @@ mod tests {
     fn a_relative_sandbox_rule_is_skipped_and_the_configuration_stays_valid() {
         let p = with_relative_rules();
         let settings = p.policy.sandbox();
-        assert!(settings.allow_write.iter().any(|path| path.is_relative()));
-        assert!(settings.deny_read.iter().all(|path| path.is_relative()));
+        let filesystem = settings.filesystem();
+        assert!(
+            filesystem
+                .allow_write()
+                .iter()
+                .any(|path| path.is_relative())
+        );
+        assert!(filesystem.deny_read().iter().all(|path| path.is_relative()));
         assert!(
             p.sandbox_config(Path::new(CWD), None, None).is_ok(),
             "a relative rule must not refuse the configuration"

@@ -1,0 +1,51 @@
+//! What the policy answers for a call.
+
+use std::fmt;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decision {
+    Allow,
+    /// Needs a human; a headless run cannot ask and refuses.
+    Ask(Ask),
+    /// Holds the reason.
+    Deny(String),
+}
+
+/// A question for a human: why, and what kind of question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ask {
+    reason: String,
+    kind: AskKind,
+}
+
+/// What a question is about, so that a consumer does not read it from the wording of the reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskKind {
+    /// An `ask` rule covers the call.
+    Rule,
+    /// No rule decides and the permission mode does not allow the call by itself.
+    Mode,
+    /// The call asks to run outside the sandbox: the `sandbox_escape` permission, which nothing
+    /// but a human grants.
+    SandboxEscape,
+}
+
+impl Ask {
+    pub(crate) fn new(reason: String, kind: AskKind) -> Self {
+        Self { reason, kind }
+    }
+
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+
+    pub fn kind(&self) -> AskKind {
+        self.kind
+    }
+}
+
+impl fmt::Display for Ask {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.reason)
+    }
+}

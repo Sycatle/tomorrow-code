@@ -1,5 +1,4 @@
-//! The `sandbox` block of Claude Code's settings, and what it decides about Bash: which commands
-//! run in the sandbox, which of them need no approval, and which hosts they may reach.
+//! The `sandbox` block of Claude Code's settings.
 //!
 //! The block is read as `settings-reference` documents it. Keys that do not apply to bwrap
 //! (macOS only keys, `credentials`, `ripgrep`, `socatPath`, `bwrapPath`, the proxy ports) are
@@ -9,29 +8,55 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::bash;
-use crate::rule::{Behavior, Source};
-use crate::units::{Subject, Unit};
-use crate::{Decision, Mode, Policy, web};
+use crate::rule::Source;
+
+/// What commands may read and write, besides the working directories and the temporary ones.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FilesystemRules {
+    disabled: bool,
+    allow_write: Vec<PathBuf>,
+    deny_write: Vec<PathBuf>,
+    deny_read: Vec<PathBuf>,
+    allow_read: Vec<PathBuf>,
+}
+
+impl FilesystemRules {
+    /// The filesystem layer applies. Only the user's settings can turn it off.
+    pub fn enforced(&self) -> bool {
+        !self.disabled
+    }
+
+    pub fn allow_write(&self) -> &[PathBuf] {
+        &self.allow_write
+    }
+
+    pub fn deny_write(&self) -> &[PathBuf] {
+        &self.deny_write
+    }
+
+    pub fn deny_read(&self) -> &[PathBuf] {
+        &self.deny_read
+    }
+
+    pub fn allow_read(&self) -> &[PathBuf] {
+        &self.allow_read
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SandboxSettings {
-    pub enabled: bool,
-    pub fail_if_unavailable: bool,
-    pub auto_allow_bash_if_sandboxed: bool,
+pub(crate) struct SandboxSettings {
+    pub(crate) enabled: bool,
+    pub(crate) fail_if_unavailable: bool,
+    pub(crate) auto_allow_bash_if_sandboxed: bool,
     /// `false` ignores `dangerouslyDisableSandbox`; any settings file can set it.
-    pub allow_unsandboxed_commands: bool,
-    pub excluded_commands: Vec<String>,
-    pub filesystem_disabled: bool,
-    pub allow_write: Vec<PathBuf>,
-    pub deny_write: Vec<PathBuf>,
-    pub deny_read: Vec<PathBuf>,
-    pub allow_read: Vec<PathBuf>,
-    pub allowed_domains: Vec<String>,
-    pub denied_domains: Vec<String>,
-    pub strict_allowlist: bool,
-    pub allow_all_unix_sockets: bool,
-    pub allow_nested_user_namespaces: bool,
+    pub(crate) allow_unsandboxed_commands: bool,
+    pub(crate) excluded_commands: Vec<String>,
+    pub(crate) filesystem: FilesystemRules,
+    pub(crate) allowed_domains: Vec<String>,
+    pub(crate) denied_domains: Vec<String>,
+    pub(crate) strict_allowlist: bool,
+    pub(crate) allow_all_unix_sockets: bool,
+    pub(crate) allow_nested_user_namespaces: bool,
 }
 
 impl Default for SandboxSettings {
@@ -42,11 +67,7 @@ impl Default for SandboxSettings {
             auto_allow_bash_if_sandboxed: false,
             allow_unsandboxed_commands: true,
             excluded_commands: Vec::new(),
-            filesystem_disabled: false,
-            allow_write: Vec::new(),
-            deny_write: Vec::new(),
-            deny_read: Vec::new(),
-            allow_read: Vec::new(),
+            filesystem: FilesystemRules::default(),
             allowed_domains: Vec::new(),
             denied_domains: Vec::new(),
             strict_allowlist: false,
@@ -57,15 +78,17 @@ impl Default for SandboxSettings {
 }
 
 impl SandboxSettings {
-    /// Adds the `sandbox` block of one settings file. Booleans of a later file replace those of
-    /// an earlier one, lists are joined. `anchor` is what a path without prefix is relative to.
-    pub(crate) fn merge(
-        &mut self,
+    /// These settings with the `sandbox` block of one settings file added, or the error that
+    /// makes the block unusable, in which case nothing is added. Booleans of a later file
+    /// replace those of an earlier one, lists are joined. `anchor` is what a path without prefix
+    /// is relative to.
+    pub(crate) fn merged(
+        &self,
         source: Source,
         anchor: &Path,
         home: Option<&Path>,
         block: &Value,
-    ) -> Result<(), String> {
+    ) -> Result<Self, String> {
         let block = block.as_object().ok_or("`sandbox` must be an object")?;
         let flag = |object: &Map<String, Value>, key: &str| -> Result<Option<bool>, String> {
             match object.get(key) {
@@ -102,45 +125,50 @@ impl SandboxSettings {
                 .collect())
         };
 
+        let mut merged = self.clone();
         if let Some(value) = flag(block, "enabled")? {
-            self.enabled = value;
+            merged.enabled = value;
         }
         if let Some(value) = flag(block, "failIfUnavailable")? {
-            self.fail_if_unavailable = value;
+            merged.fail_if_unavailable = value;
         }
         if let Some(value) = flag(block, "autoAllowBashIfSandboxed")? {
-            self.auto_allow_bash_if_sandboxed = value;
+            merged.auto_allow_bash_if_sandboxed = value;
         }
         if flag(block, "allowUnsandboxedCommands")? == Some(false) {
-            self.allow_unsandboxed_commands = false;
+            merged.allow_unsandboxed_commands = false;
         }
         if let Some(value) = flag(block, "allowNestedUserNamespaces")? {
-            self.allow_nested_user_namespaces = value;
+            merged.allow_nested_user_namespaces = value;
         }
         // Only the user, not a repository, can turn the filesystem layer off or lock the list.
         if let Some(value) = flag(&filesystem, "disabled")?
             && source == Source::User
         {
-            self.filesystem_disabled = value;
+            merged.filesystem.disabled = value;
         }
         if let Some(value) = flag(&network, "strictAllowlist")?
             && matches!(source, Source::User | Source::Cli)
         {
-            self.strict_allowlist = value;
+            merged.strict_allowlist = value;
         }
         if let Some(value) = flag(&network, "allowAllUnixSockets")? {
-            self.allow_all_unix_sockets = value;
+            merged.allow_all_unix_sockets = value;
         }
-        self.excluded_commands
+        merged
+            .excluded_commands
             .extend(list(block, "excludedCommands")?);
-        self.allow_write.extend(paths("allowWrite")?);
-        self.deny_write.extend(paths("denyWrite")?);
-        self.deny_read.extend(paths("denyRead")?);
-        self.allow_read.extend(paths("allowRead")?);
-        self.allowed_domains
+        merged.filesystem.allow_write.extend(paths("allowWrite")?);
+        merged.filesystem.deny_write.extend(paths("denyWrite")?);
+        merged.filesystem.deny_read.extend(paths("denyRead")?);
+        merged.filesystem.allow_read.extend(paths("allowRead")?);
+        merged
+            .allowed_domains
             .extend(list(&network, "allowedDomains")?);
-        self.denied_domains.extend(list(&network, "deniedDomains")?);
-        Ok(())
+        merged
+            .denied_domains
+            .extend(list(&network, "deniedDomains")?);
+        Ok(merged)
     }
 }
 
@@ -166,237 +194,10 @@ fn sandbox_path(entry: &str, anchor: &Path, home: Option<&Path>) -> Option<PathB
     Some(path)
 }
 
-/// What Bash does with a call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Run {
-    Sandboxed,
-    Unsandboxed,
-}
-
-impl Policy {
-    pub fn sandbox(&self) -> &SandboxSettings {
-        &self.sandbox
-    }
-
-    /// Tells the policy whether the sandbox can run here. Until then, Bash is not sandboxed.
-    pub fn set_sandbox_available(&mut self, available: bool) {
-        self.sandbox_available = available;
-    }
-
-    /// The sandbox is on and works: Bash commands run in it unless they are excluded or escape.
-    pub fn sandbox_active(&self) -> bool {
-        self.sandbox.enabled && self.sandbox_available
-    }
-
-    /// The directories commands may write to besides the temporary ones: the working
-    /// directory and the added directories.
-    pub fn working_directories(&self) -> &[PathBuf] {
-        &self.directories
-    }
-
-    /// Whether a Bash call runs in the sandbox. A call that sets `dangerouslyDisableSandbox`
-    /// leaves it only if the settings let it; `check` then asks for `sandbox_escape`.
-    pub fn bash_run(&self, input: &Value) -> Run {
-        if !self.sandbox_active() {
-            return Run::Unsandboxed;
-        }
-        if self.escape_requested(input) || self.excluded(input) {
-            return Run::Unsandboxed;
-        }
-        Run::Sandboxed
-    }
-
-    /// The call asks to run outside the sandbox and the settings allow the request.
-    pub(crate) fn escape_requested(&self, input: &Value) -> bool {
-        self.sandbox_active()
-            && self.sandbox.allow_unsandboxed_commands
-            && input.get("dangerouslyDisableSandbox") == Some(&Value::Bool(true))
-    }
-
-    /// The decision on the `sandbox_escape` permission, which nothing but a human grants.
-    pub(crate) fn escape_decision(&self) -> Decision {
-        self.prompt("Bash needs the sandbox_escape permission to run outside the sandbox".into())
-    }
-
-    /// Whether a sandboxed part of a Bash call needs no approval: `autoAllowBashIfSandboxed`.
-    /// Plan mode keeps asking, and so does a command whose meaning depends on its environment.
-    pub(crate) fn auto_allowed(&self, tool: &str, input: &Value, unit: &Unit) -> bool {
-        let applies = tool == "Bash"
-            && self.sandbox.auto_allow_bash_if_sandboxed
-            && self.mode != Mode::Plan
-            && self.bash_run(input) == Run::Sandboxed;
-        if !applies {
-            return false;
-        }
-        match &unit.subject {
-            // A redirect is written inside the sandbox, which enforces the paths.
-            Subject::Path { .. } => true,
-            Subject::Command(command) => {
-                let words = |form: &String| {
-                    form.split_whitespace()
-                        .map(str::to_string)
-                        .collect::<Vec<_>>()
-                };
-                let eval = command
-                    .deny_forms
-                    .iter()
-                    .any(|form| words(form).first().is_some_and(|word| word == "eval"));
-                let make = command.deny_forms.iter().any(|form| {
-                    let words = words(form);
-                    words.first().is_some_and(|word| word == "make")
-                        && words.iter().skip(1).any(|word| word.contains('='))
-                });
-                // A variable set before the command can change which program runs.
-                let unsafe_variable = command.allow_forms.len() != command.deny_forms.len();
-                !(eval || make || unsafe_variable)
-            }
-            _ => false,
-        }
-    }
-
-    /// Every command of the call matches `excludedCommands`, and none has a shape that keeps a
-    /// call in the sandbox anyway.
-    fn excluded(&self, input: &Value) -> bool {
-        let Some(command) = input.get("command").and_then(Value::as_str) else {
-            return false;
-        };
-        if self.sandbox.excluded_commands.is_empty() {
-            return false;
-        }
-        let Some(parsed) = bash::parse(command) else {
-            return false;
-        };
-        let words = |text: &str| {
-            text.split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .to_string()
-        };
-        let always_sandboxed = ["sudo", "eval", "xargs", "cd", "pushd", "popd"];
-        let flow = [
-            "if", "for", "while", "until", "case", "select", "{", "(", "function",
-        ];
-        let pieces = command.split([';', '&', '|', '\n']).map(words);
-        let shaped = command.contains("$(")
-            || command.contains('`')
-            || pieces
-                .clone()
-                .any(|first| flow.contains(&first.as_str()) || first.starts_with('$'))
-            || command.contains("<(")
-            || command.contains(">(");
-        if shaped
-            || !parsed.redirects.is_empty()
-            || parsed.changes_dir
-            || parsed.commands.is_empty()
-        {
-            return false;
-        }
-        parsed.commands.iter().all(|found| {
-            let sandboxed = found
-                .deny_forms
-                .iter()
-                .any(|form| always_sandboxed.contains(&words(form).as_str()));
-            !sandboxed
-                && self.sandbox.excluded_commands.iter().any(|pattern| {
-                    found
-                        .deny_forms
-                        .iter()
-                        .any(|form| bash::matches(pattern, form))
-                })
-        })
-    }
-
-    /// The `WebFetch(domain:...)` rules of one behavior.
-    fn rule_domains(&self, behavior: Behavior) -> Vec<String> {
-        self.rules
-            .iter()
-            .filter(move |rule| rule.behavior == behavior && rule.tool == "WebFetch")
-            .filter_map(|rule| rule.specifier.as_deref()?.trim().strip_prefix("domain:"))
-            .map(str::to_string)
-            .collect()
-    }
-
-    /// The domains `WebSearch` must leave out of its results, as the API's `blocked_domains`
-    /// writes them: the denied hosts of the sandbox and of the `WebFetch` deny rules, without
-    /// port or `*.` (a subdomain is always included). A pattern the API cannot express is left
-    /// out. Sorted, so that the tool definition is the same from one request to the next.
-    pub fn blocked_search_domains(&self) -> Vec<String> {
-        let mut domains = self
-            .sandbox
-            .denied_domains
-            .iter()
-            .cloned()
-            .chain(self.rule_domains(Behavior::Deny))
-            .filter_map(|entry| {
-                let entry = entry.trim().to_ascii_lowercase();
-                let host = match entry.split_once(':') {
-                    Some((host, port)) if !port.contains(':') => host,
-                    _ => entry.as_str(),
-                };
-                let host = host
-                    .strip_prefix("*.")
-                    .unwrap_or(host)
-                    .trim_end_matches('.');
-                (!host.is_empty() && !host.contains(['*', '[', ':'])).then(|| host.to_string())
-            })
-            .collect::<Vec<_>>();
-        domains.sort();
-        domains.dedup();
-        domains
-    }
-
-    /// What a sandboxed command may do on the network: `deniedDomains` and `WebFetch` deny rules
-    /// refuse, `allowedDomains` and `WebFetch(domain:...)` allow rules let through, and any other
-    /// host is a question for the permission mode.
-    pub fn network(&self, host: &str, port: u16) -> Decision {
-        let host = host
-            .trim_matches(['[', ']'])
-            .trim_end_matches('.')
-            .to_ascii_lowercase();
-        let rule_domains = |behavior: Behavior| self.rule_domains(behavior);
-        let listed = |entries: &[String]| {
-            entries
-                .iter()
-                .any(|entry| entry_matches(entry, &host, port))
-        };
-        if listed(&self.sandbox.denied_domains) || listed(&rule_domains(Behavior::Deny)) {
-            return Decision::Deny(format!("{host} is denied by the sandbox network rules"));
-        }
-        if listed(&self.sandbox.allowed_domains) || listed(&rule_domains(Behavior::Allow)) {
-            return Decision::Allow;
-        }
-        let reason = format!("{host}:{port} is not in sandbox.network.allowedDomains");
-        match (self.sandbox.strict_allowlist, self.mode) {
-            (true, _) => Decision::Deny(format!("{reason} and strictAllowlist is on")),
-            (false, Mode::BypassPermissions) => Decision::Allow,
-            (false, Mode::DontAsk) => Decision::Deny(format!("{reason}; dontAsk mode refuses it")),
-            _ => Decision::Ask(reason),
-        }
-    }
-}
-
-/// An `allowedDomains` entry against a target: a domain, wildcard or IP literal, with an
-/// optional `:port`. An IPv6 address is written in brackets to carry a port.
-fn entry_matches(entry: &str, host: &str, port: u16) -> bool {
-    let entry = entry.trim();
-    let (pattern, entry_port) = match entry.strip_prefix('[') {
-        Some(rest) => match rest.split_once(']') {
-            Some((address, tail)) => (address, tail.strip_prefix(':')),
-            None => (entry, None),
-        },
-        None => match entry.split_once(':') {
-            // More than one colon without brackets is an address, not a port.
-            Some((name, port)) if !port.contains(':') => (name, Some(port)),
-            _ => (entry, None),
-        },
-    };
-    let port_ok = entry_port.is_none_or(|expected| expected.parse::<u16>() == Ok(port));
-    port_ok && web::domain_matches(pattern, host)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{AskKind, Behavior, Confinement, Decision, Mode, Policy};
 
     #[test]
     fn sandbox_paths_follow_the_prefix_rules() {
@@ -410,19 +211,6 @@ mod tests {
         assert_eq!(path("~/build/**"), Some("/home/me/build".into()));
         assert_eq!(path("./src/*.rs"), None);
         assert_eq!(sandbox_path("~/x", anchor, None), None);
-    }
-
-    #[test]
-    fn domain_entries_match_a_host_and_an_optional_port() {
-        assert!(entry_matches("github.com", "github.com", 443));
-        assert!(entry_matches("github.com:443", "github.com", 443));
-        assert!(!entry_matches("github.com:443", "github.com", 80));
-        assert!(entry_matches("*.npmjs.org", "registry.npmjs.org", 443));
-        assert!(!entry_matches("*.npmjs.org", "npmjs.org", 443));
-        assert!(entry_matches("[::1]", "::1", 80));
-        assert!(entry_matches("[::1]:443", "::1", 443));
-        assert!(!entry_matches("[::1]:443", "::1", 80));
-        assert!(entry_matches("127.0.0.2", "127.0.0.2", 8080));
     }
 
     fn policy(mode: Mode, settings: Value) -> Policy {
@@ -466,15 +254,18 @@ mod tests {
             )
             .unwrap();
         let sandbox = policy.sandbox();
-        assert!(sandbox.enabled);
+        assert!(sandbox.enabled());
         // A later file cannot re-enable what any file turned off, and a project cannot choose
         // strictAllowlist or turn the filesystem layer off.
-        assert!(!sandbox.allow_unsandboxed_commands);
-        assert!(!sandbox.strict_allowlist);
-        assert!(sandbox.filesystem_disabled);
-        assert_eq!(sandbox.allowed_domains, ["github.com", "npmjs.org"]);
+        assert!(!sandbox.settings().allow_unsandboxed_commands);
+        assert!(!sandbox.settings().strict_allowlist);
+        assert!(!sandbox.filesystem().enforced());
         assert_eq!(
-            sandbox.allow_write,
+            sandbox.settings().allowed_domains,
+            ["github.com", "npmjs.org"]
+        );
+        assert_eq!(
+            sandbox.filesystem().allow_write(),
             [
                 PathBuf::from("/home/me/.kube"),
                 PathBuf::from("/work/app/out")
@@ -494,6 +285,18 @@ mod tests {
     }
 
     #[test]
+    fn a_block_that_fails_midway_changes_nothing() {
+        let mut policy = Policy::new(Mode::Default, Path::new("/work/app"), None);
+        let result = policy.add_settings(
+            Source::Project,
+            Path::new("/work/app"),
+            r#"{"sandbox":{"enabled":true,"excludedCommands":["ls"],"network":{"allowedDomains":"x"}}}"#,
+        );
+        assert!(result.is_err());
+        assert_eq!(policy.sandbox().settings(), &SandboxSettings::default());
+    }
+
+    #[test]
     fn network_follows_the_domain_lists_then_the_mode() {
         let settings = serde_json::json!({
             "sandbox": { "enabled": true, "network": {
@@ -502,26 +305,27 @@ mod tests {
             }},
             "permissions": { "allow": ["WebFetch(domain:docs.rs)"], "deny": ["WebFetch(domain:bad.io)"] },
         });
-        let default = policy(Mode::Default, settings.clone());
-        assert_eq!(default.network("github.com", 443), Decision::Allow);
-        assert_eq!(default.network("registry.npmjs.org", 443), Decision::Allow);
-        assert_eq!(default.network("docs.rs", 443), Decision::Allow);
+        let network = |mode| policy(mode, settings.clone()).network_policy();
+        let default = network(Mode::Default);
+        assert_eq!(default.check("github.com", 443), Decision::Allow);
+        assert_eq!(default.check("registry.npmjs.org", 443), Decision::Allow);
+        assert_eq!(default.check("docs.rs", 443), Decision::Allow);
         assert!(matches!(
-            default.network("evil.npmjs.org", 443),
+            default.check("evil.npmjs.org", 443),
             Decision::Deny(_)
         ));
-        assert!(matches!(default.network("bad.io", 443), Decision::Deny(_)));
+        assert!(matches!(default.check("bad.io", 443), Decision::Deny(_)));
         assert!(matches!(
-            default.network("example.com", 443),
+            default.check("example.com", 443),
             Decision::Ask(_)
         ));
 
         assert_eq!(
-            policy(Mode::BypassPermissions, settings.clone()).network("example.com", 80),
+            network(Mode::BypassPermissions).check("example.com", 80),
             Decision::Allow
         );
         assert!(matches!(
-            policy(Mode::DontAsk, settings).network("example.com", 80),
+            network(Mode::DontAsk).check("example.com", 80),
             Decision::Deny(_)
         ));
     }
@@ -532,27 +336,42 @@ mod tests {
             Mode::Default,
             serde_json::json!({ "sandbox": { "enabled": true, "excludedCommands": ["docker:*", "git push:*"] }}),
         );
-        assert_eq!(policy.bash_run(&call("ls")), Run::Sandboxed);
-        assert_eq!(policy.bash_run(&call("docker ps")), Run::Unsandboxed);
+        assert_eq!(policy.bash_run(&call("ls")), Confinement::Sandboxed);
+        assert_eq!(
+            policy.bash_run(&call("docker ps")),
+            Confinement::Unsandboxed
+        );
         assert_eq!(
             policy.bash_run(&call("git push origin main")),
-            Run::Unsandboxed
+            Confinement::Unsandboxed
         );
         // Only a command made of excluded commands leaves; the rest of a compound stays.
-        assert_eq!(policy.bash_run(&call("docker ps && ls")), Run::Sandboxed);
-        assert_eq!(policy.bash_run(&call("sudo docker ps")), Run::Sandboxed);
-        assert_eq!(policy.bash_run(&call("eval docker ps")), Run::Sandboxed);
+        assert_eq!(
+            policy.bash_run(&call("docker ps && ls")),
+            Confinement::Sandboxed
+        );
+        assert_eq!(
+            policy.bash_run(&call("sudo docker ps")),
+            Confinement::Sandboxed
+        );
+        assert_eq!(
+            policy.bash_run(&call("eval docker ps")),
+            Confinement::Sandboxed
+        );
         assert_eq!(
             policy.bash_run(&call("docker ps > out.txt")),
-            Run::Sandboxed
+            Confinement::Sandboxed
         );
-        assert_eq!(policy.bash_run(&call("$(echo docker) ps")), Run::Sandboxed);
+        assert_eq!(
+            policy.bash_run(&call("$(echo docker) ps")),
+            Confinement::Sandboxed
+        );
         let escape = serde_json::json!({ "command": "ls", "dangerouslyDisableSandbox": true });
-        assert_eq!(policy.bash_run(&escape), Run::Unsandboxed);
+        assert_eq!(policy.bash_run(&escape), Confinement::Unsandboxed);
 
         let mut unavailable = policy.clone();
         unavailable.set_sandbox_available(false);
-        assert_eq!(unavailable.bash_run(&call("ls")), Run::Unsandboxed);
+        assert_eq!(unavailable.bash_run(&call("ls")), Confinement::Unsandboxed);
     }
 
     #[test]
@@ -612,7 +431,11 @@ mod tests {
         for mode in [Mode::Default, Mode::AcceptEdits, Mode::BypassPermissions] {
             let decision = policy(mode, settings.clone()).check("Bash", &escape);
             assert!(
-                matches!(&decision, Decision::Ask(reason) if reason.contains("sandbox_escape")),
+                matches!(
+                    &decision,
+                    Decision::Ask(ask) if ask.kind() == AskKind::SandboxEscape
+                        && ask.reason().contains("sandbox_escape")
+                ),
                 "{mode:?}"
             );
         }
@@ -625,7 +448,7 @@ mod tests {
                 "allowUnsandboxedCommands": false,
             }}),
         );
-        assert_eq!(locked.bash_run(&escape), Run::Sandboxed);
+        assert_eq!(locked.bash_run(&escape), Confinement::Sandboxed);
         assert_eq!(locked.check("Bash", &escape), Decision::Allow);
     }
 }

@@ -4,18 +4,20 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
+use crate::bash;
 use crate::path;
+use crate::tool::{EditTool, ReadTool, ToolKind};
 use crate::web;
-use crate::{Policy, bash};
+use crate::workspace::Workspace;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Access {
+pub(crate) enum Access {
     Read,
     Edit,
 }
 
 #[derive(Debug)]
-pub enum Subject {
+pub(crate) enum Subject {
     Command(bash::Command),
     Path {
         access: Access,
@@ -33,14 +35,30 @@ pub enum Subject {
 }
 
 #[derive(Debug)]
-pub struct Unit {
+pub(crate) struct Unit {
     /// The name rules are matched against: the called tool, or `Read` / `Edit` for a redirect.
-    pub tool: String,
-    pub subject: Subject,
+    pub(crate) tool: String,
+    pub(crate) subject: Subject,
 }
 
-impl Policy {
-    pub(crate) fn units(&self, tool: &str, input: &Value) -> Vec<Unit> {
+/// A call cut into its parts.
+pub(crate) struct Call {
+    pub(crate) units: Vec<Unit>,
+    /// The Bash command, when it could be parsed.
+    pub(crate) parsed: Option<bash::Parsed>,
+}
+
+/// Cuts the calls made in one workspace.
+pub(crate) struct Cutter<'a> {
+    workspace: &'a Workspace,
+}
+
+impl<'a> Cutter<'a> {
+    pub(crate) fn new(workspace: &'a Workspace) -> Self {
+        Self { workspace }
+    }
+
+    pub(crate) fn cut(&self, tool: &str, input: &Value) -> Call {
         let field = |name: &str| input.get(name).and_then(Value::as_str);
         let one = |subject| {
             vec![Unit {
@@ -48,33 +66,43 @@ impl Policy {
                 subject,
             }]
         };
-        match tool {
-            "Bash" => self.bash_units(tool, field("command")),
-            "Read" => one(self.path_subject(Access::Read, field("file_path"))),
-            "Grep" | "Glob" => {
-                one(self.path_subject(Access::Read, Some(field("path").unwrap_or("."))))
+        let units = |units| Call {
+            units,
+            parsed: None,
+        };
+        match ToolKind::of(tool) {
+            ToolKind::Bash => self.bash_call(tool, field("command")),
+            ToolKind::Read(ReadTool::Read) => {
+                units(one(self.path_subject(Access::Read, field("file_path"))))
             }
-            "Edit" | "Write" | "MultiEdit" => {
-                one(self.path_subject(Access::Edit, field("file_path")))
+            ToolKind::Read(ReadTool::Grep | ReadTool::Glob) => units(one(
+                self.path_subject(Access::Read, Some(field("path").unwrap_or(".")))
+            )),
+            ToolKind::Edit(EditTool::Edit | EditTool::Write | EditTool::MultiEdit) => {
+                units(one(self.path_subject(Access::Edit, field("file_path"))))
             }
-            "apply_patch" => {
+            ToolKind::Edit(EditTool::ApplyPatch) => {
                 let paths = patch_paths(field("input").unwrap_or_default());
                 if paths.is_empty() {
-                    return one(Subject::Missing);
+                    return units(one(Subject::Missing));
                 }
-                paths
-                    .into_iter()
-                    .map(|path| Unit {
-                        tool: tool.to_string(),
-                        subject: self.path_subject(Access::Edit, Some(path)),
-                    })
-                    .collect()
+                units(
+                    paths
+                        .into_iter()
+                        .map(|path| Unit {
+                            tool: tool.to_string(),
+                            subject: self.path_subject(Access::Edit, Some(path)),
+                        })
+                        .collect(),
+                )
             }
-            "NotebookEdit" => one(self.path_subject(Access::Edit, field("notebook_path"))),
-            "WebFetch" => one(field("url")
+            ToolKind::Edit(EditTool::NotebookEdit) => {
+                units(one(self.path_subject(Access::Edit, field("notebook_path"))))
+            }
+            ToolKind::Web => units(one(field("url")
                 .and_then(web::host)
-                .map_or(Subject::Missing, Subject::Domain)),
-            _ => one(Subject::Opaque),
+                .map_or(Subject::Missing, Subject::Domain))),
+            _ => units(one(Subject::Opaque)),
         }
     }
 
@@ -82,7 +110,7 @@ impl Policy {
         let Some(raw) = raw else {
             return Subject::Missing;
         };
-        let requested = path::absolute(raw, &self.cwd, self.home.as_deref());
+        let requested = self.workspace.absolute(raw);
         Subject::Path {
             access,
             resolved: path::resolve(&requested),
@@ -90,17 +118,20 @@ impl Policy {
         }
     }
 
-    fn bash_units(&self, tool: &str, command: Option<&str>) -> Vec<Unit> {
+    fn bash_call(&self, tool: &str, command: Option<&str>) -> Call {
         let unit = |tool: &str, subject| Unit {
             tool: tool.to_string(),
             subject,
         };
         let Some(command) = command else {
-            return vec![unit(tool, Subject::Missing)];
+            return Call {
+                units: vec![unit(tool, Subject::Missing)],
+                parsed: None,
+            };
         };
         let Some(parsed) = bash::parse(command) else {
             // Deny and ask rules still see the pieces; no allow rule vouches for the whole.
-            return bash::fallback(command)
+            let units = bash::fallback(command)
                 .into_iter()
                 .map(|piece| unit(tool, Subject::Command(piece)))
                 .chain([unit(
@@ -108,34 +139,39 @@ impl Policy {
                     Subject::Unanalyzable("the command cannot be fully parsed"),
                 )])
                 .collect();
+            return Call {
+                units,
+                parsed: None,
+            };
         };
-        let redirects = parsed
-            .redirects
+        let redirects = parsed.redirects().iter().map(|redirect| {
+            let target = redirect.target();
+            let unresolvable = target.starts_with('~')
+                || target.contains(['$', '`', '*', '?', '['])
+                || (parsed.changes_dir() && !target.starts_with('/'));
+            if unresolvable {
+                return unit(
+                    tool,
+                    Subject::Unanalyzable("a redirect target cannot be resolved"),
+                );
+            }
+            let (name, access) = match redirect.writes() {
+                true => ("Edit", Access::Edit),
+                false => ("Read", Access::Read),
+            };
+            unit(name, self.path_subject(access, Some(target)))
+        });
+        let units = parsed
+            .commands()
             .iter()
-            .map(|redirect| {
-                let target = redirect.target.as_str();
-                let unresolvable = target.starts_with('~')
-                    || target.contains(['$', '`', '*', '?', '['])
-                    || (parsed.changes_dir && !target.starts_with('/'));
-                if unresolvable {
-                    return unit(
-                        tool,
-                        Subject::Unanalyzable("a redirect target cannot be resolved"),
-                    );
-                }
-                let (name, access) = match redirect.write {
-                    true => ("Edit", Access::Edit),
-                    false => ("Read", Access::Read),
-                };
-                unit(name, self.path_subject(access, Some(target)))
-            })
-            .collect::<Vec<_>>();
-        parsed
-            .commands
-            .into_iter()
+            .cloned()
             .map(|command| unit(tool, Subject::Command(command)))
             .chain(redirects)
-            .collect()
+            .collect();
+        Call {
+            units,
+            parsed: Some(parsed),
+        }
     }
 }
 

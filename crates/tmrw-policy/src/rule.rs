@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::bash;
+use crate::tool::{EditTool, ReadTool, ToolKind};
+use crate::wildcard::wildcard;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Behavior {
@@ -27,9 +28,9 @@ pub enum Source {
 }
 
 impl Source {
-    pub const ALL: [Source; 4] = [Source::Cli, Source::Local, Source::Project, Source::User];
+    pub(crate) const ALL: [Source; 4] = [Source::Cli, Source::Local, Source::Project, Source::User];
 
-    pub fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Cli => "the command line",
             Self::Local => "the local settings",
@@ -40,18 +41,19 @@ impl Source {
 }
 
 #[derive(Debug, Clone)]
-pub struct Rule {
-    pub behavior: Behavior,
-    pub source: Source,
+pub(crate) struct Rule {
+    pub(crate) behavior: Behavior,
+    pub(crate) source: Source,
     /// What a leading `/` in a path specifier is relative to.
-    pub anchor: PathBuf,
-    pub tool: String,
-    pub specifier: Option<String>,
-    pub text: String,
+    pub(crate) anchor: PathBuf,
+    pub(crate) tool: String,
+    /// Without the whitespace around it.
+    pub(crate) specifier: Option<String>,
+    pub(crate) text: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Match {
+pub(crate) enum Match {
     Yes,
     No,
     /// The rule names the tool but cannot be evaluated: a deny or ask rule then covers the whole
@@ -80,13 +82,13 @@ const AGENT_PARAMETERS: [&str; 6] = [
     "isolation",
 ];
 
-/// `Task`, and `Agent` as Claude Code calls it since 2.1.63.
-pub fn is_agent_tool(name: &str) -> bool {
-    matches!(name, "Agent" | "Task")
-}
-
 impl Rule {
-    pub fn parse(behavior: Behavior, source: Source, anchor: PathBuf, text: &str) -> Option<Self> {
+    pub(crate) fn parse(
+        behavior: Behavior,
+        source: Source,
+        anchor: PathBuf,
+        text: &str,
+    ) -> Option<Self> {
         let text = text.trim();
         if text.is_empty() {
             return None;
@@ -94,7 +96,7 @@ impl Rule {
         let (tool, specifier) = match text.split_once('(') {
             Some((tool, rest)) => (
                 tool.trim(),
-                Some(rest.strip_suffix(')').unwrap_or(rest).to_string()),
+                Some(rest.strip_suffix(')').unwrap_or(rest).trim().to_string()),
             ),
             None => (text, None),
         };
@@ -109,22 +111,26 @@ impl Rule {
     }
 
     /// The rule is about this tool, not looking at what the call does.
-    pub fn names(&self, tool: &str) -> bool {
+    pub(crate) fn names(&self, tool: &str) -> bool {
         let rule = self.tool.as_str();
+        let (rule_kind, kind) = (ToolKind::of(rule), ToolKind::of(tool));
         // `Agent` is the new name of `Task`: a rule written with either names both.
-        if rule == tool || (is_agent_tool(rule) && is_agent_tool(tool)) {
+        if rule == tool || (rule_kind == ToolKind::Agent && kind == ToolKind::Agent) {
             return true;
         }
-        if tool.starts_with("mcp__") {
+        if kind == ToolKind::Mcp {
             return self.names_mcp(tool);
         }
-        match rule {
-            "Read" => matches!(tool, "Grep" | "Glob"),
-            "Edit" => matches!(tool, "Write" | "NotebookEdit" | "MultiEdit" | "apply_patch"),
-            _ => {
-                rule.contains('*') && self.behavior != Behavior::Allow && bash::wildcard(rule, tool)
-            }
+        match rule_kind {
+            ToolKind::Read(ReadTool::Read) => matches!(kind, ToolKind::Read(_)),
+            ToolKind::Edit(EditTool::Edit) => matches!(kind, ToolKind::Edit(_)),
+            _ => rule.contains('*') && self.behavior != Behavior::Allow && wildcard(rule, tool),
         }
+    }
+
+    /// The rule is `Read`, which also covers `Grep` and `Glob`.
+    pub(crate) fn is_read_rule(&self) -> bool {
+        ToolKind::of(&self.tool) == ToolKind::Read(ReadTool::Read)
     }
 
     fn names_mcp(&self, tool: &str) -> bool {
@@ -135,7 +141,7 @@ impl Rule {
                 .strip_prefix("mcp__")
                 .and_then(|rest| rest.split_once("__"))
                 .is_some_and(|(server, _)| !server.is_empty() && !server.contains('*'));
-            return (self.behavior != Behavior::Allow || anchored) && bash::wildcard(rule, tool);
+            return (self.behavior != Behavior::Allow || anchored) && wildcard(rule, tool);
         }
         if !rule.starts_with("mcp__") {
             return false;
@@ -149,25 +155,24 @@ impl Rule {
     }
 
     /// The specifier, when it is `param:value` and so targets a top-level input field.
-    pub fn parameter(&self) -> Option<(&str, &str)> {
+    pub(crate) fn parameter(&self) -> Option<(&str, &str)> {
         let (name, value) = self.specifier.as_deref()?.split_once(':')?;
         let name = name.trim();
         let is_name =
             !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        let parameter = match self.tool.as_str() {
-            "Bash" => is_name && (BASH_PARAMETERS.contains(&name) || name == "command"),
-            "WebFetch" => is_name && name != "domain",
-            "Read" | "Edit" | "Write" | "Glob" | "Grep" | "NotebookEdit" | "MultiEdit"
-            | "apply_patch" => false,
+        let parameter = match ToolKind::of(&self.tool) {
+            ToolKind::Bash => is_name && (BASH_PARAMETERS.contains(&name) || name == "command"),
+            ToolKind::Web => is_name && name != "domain",
+            ToolKind::Read(_) | ToolKind::Edit(_) => false,
             // `Agent(name)` is an agent type, and a name may hold a `:` (`plugin:agent`).
-            "Agent" | "Task" => AGENT_PARAMETERS.contains(&name),
+            ToolKind::Agent => AGENT_PARAMETERS.contains(&name),
             _ => is_name,
         };
         parameter.then_some((name, value.trim()))
     }
 
     /// `Tool(param:value)` against the input of a call.
-    pub fn parameter_match(&self, name: &str, value: &str, input: &Value) -> Match {
+    pub(crate) fn parameter_match(&self, name: &str, value: &str, input: &Value) -> Match {
         if CONTENT_FIELDS.contains(&name) {
             return Match::Unevaluable;
         }
@@ -181,7 +186,7 @@ impl Rule {
             Some(Value::Number(number)) => number.to_string(),
             _ => return Match::No,
         };
-        if bash::wildcard(value, &actual) {
+        if wildcard(value, &actual) {
             return Match::Yes;
         }
         Match::No

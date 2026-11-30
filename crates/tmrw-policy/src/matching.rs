@@ -1,13 +1,16 @@
-//! Matching rules against the parts of a call, and what the mode decides when no rule does.
+//! Matching rules against the parts of a call.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use crate::path::Pattern;
-use crate::rule::{Behavior, Match, Rule, Source, is_agent_tool};
+use crate::rule::{Behavior, Match, Rule, Source};
+use crate::tool::ToolKind;
 use crate::units::{Access, Subject, Unit};
-use crate::{Mode, Policy, bash, web};
+use crate::web;
+use crate::wildcard::wildcard;
+use crate::workspace::Workspace;
 
 /// What a rule says about a path.
 enum PathRule {
@@ -21,7 +24,48 @@ enum PathRule {
     Pattern(Pattern),
 }
 
-impl Policy {
+impl PathRule {
+    fn of(rule: &Rule, workspace: &Workspace) -> Self {
+        let Some(specifier) = rule.specifier.as_deref() else {
+            return Self::Anywhere;
+        };
+        if specifier == "*" {
+            return match rule.behavior {
+                Behavior::Allow => Self::WorkingDirectories,
+                _ => Self::Anywhere,
+            };
+        }
+        // Claude Code accepts a path on these tools but only checks `Read` and `Edit` paths.
+        if ToolKind::of(&rule.tool).ignores_path_specifier() {
+            return Self::Never;
+        }
+        let context = workspace.pattern_context(&rule.anchor);
+        match Pattern::new(specifier, context, rule.behavior) {
+            Some(pattern) => Self::Pattern(pattern),
+            None => Self::Unevaluable,
+        }
+    }
+}
+
+/// The rules of a policy, in the order they were added.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RuleSet(Vec<Rule>);
+
+impl RuleSet {
+    pub(crate) fn extend(&mut self, rules: impl IntoIterator<Item = Rule>) {
+        self.0.extend(rules);
+    }
+
+    /// The `WebFetch(domain:...)` rules of one behavior.
+    pub(crate) fn fetch_domains(&self, behavior: Behavior) -> impl Iterator<Item = &str> {
+        self.0
+            .iter()
+            .filter(move |rule| {
+                rule.behavior == behavior && ToolKind::of(&rule.tool) == ToolKind::Web
+            })
+            .filter_map(|rule| rule.specifier.as_deref()?.strip_prefix("domain:"))
+    }
+
     /// The first deny or ask rule that covers this part of the call, and whether it matched or
     /// could not be evaluated.
     pub(crate) fn hit(
@@ -29,6 +73,7 @@ impl Policy {
         behavior: Behavior,
         unit: &Unit,
         input: &Value,
+        workspace: &Workspace,
     ) -> Option<(&Rule, Match)> {
         if let Subject::Path {
             access,
@@ -36,18 +81,23 @@ impl Policy {
             resolved,
         } = &unit.subject
         {
-            return self.path_hit(behavior, unit, *access, [requested, resolved]);
+            return self.path_hit(behavior, unit, *access, [requested, resolved], workspace);
         }
-        self.rules
+        self.0
             .iter()
             .filter(|rule| rule.behavior == behavior && rule.names(&unit.tool))
-            .map(|rule| (rule, self.rule_match(rule, unit, input)))
+            .map(|rule| (rule, rule_match(rule, unit, input)))
             .find(|(_, found)| *found != Match::No)
     }
 
-    pub(crate) fn allowed_by_rule(&self, unit: &Unit, input: &Value) -> bool {
+    pub(crate) fn allowed_by_rule(
+        &self,
+        unit: &Unit,
+        input: &Value,
+        workspace: &Workspace,
+    ) -> bool {
         let mut rules = self
-            .rules
+            .0
             .iter()
             .filter(|rule| rule.behavior == Behavior::Allow && rule.names(&unit.tool));
         if let Subject::Path {
@@ -56,10 +106,11 @@ impl Policy {
             ..
         } = &unit.subject
         {
-            return rules.any(|rule| match self.path_rule(rule) {
+            return rules.any(|rule| match PathRule::of(rule, workspace) {
                 PathRule::Anywhere => true,
                 PathRule::WorkingDirectories => {
-                    self.in_working_directories(requested) && self.in_working_directories(resolved)
+                    workspace.in_working_directories(requested)
+                        && workspace.in_working_directories(resolved)
                 }
                 PathRule::Pattern(pattern) => [requested, resolved]
                     .into_iter()
@@ -67,137 +118,7 @@ impl Policy {
                 PathRule::Never | PathRule::Unevaluable => false,
             });
         }
-        rules.any(|rule| self.rule_match(rule, unit, input) == Match::Yes)
-    }
-
-    /// `Some(reason)` when the mode does not allow this part of the call by itself.
-    pub(crate) fn needs_approval(&self, tool: &str, unit: &Unit) -> Option<String> {
-        if self.mode == Mode::BypassPermissions {
-            return None;
-        }
-        let reason = match &unit.subject {
-            Subject::Path {
-                access,
-                requested,
-                resolved,
-            } => {
-                let readable = |path: &Path| {
-                    self.in_working_directories(path)
-                        || (*access == Access::Read
-                            && self
-                                .read_directories
-                                .iter()
-                                .any(|directory| path.starts_with(directory)))
-                };
-                let inside = readable(requested) && readable(resolved);
-                let edits = *access == Access::Edit;
-                if !inside {
-                    format!(
-                        "{tool} needs approval for {} outside the working directories",
-                        requested.display()
-                    )
-                } else if edits && self.mode != Mode::AcceptEdits {
-                    format!("{tool} needs approval to edit files")
-                } else {
-                    return None;
-                }
-            }
-            Subject::Command(_) if self.mode == Mode::AcceptEdits => format!(
-                "{tool} needs approval: acceptEdits approves file edits, not shell commands"
-            ),
-            Subject::Command(_) => format!("{tool} needs approval to run this command"),
-            Subject::Domain(host) => format!("{tool} needs approval to fetch {host}"),
-            // Launching a subagent is free: what it does is checked tool by tool, with these rules.
-            // `TaskStop` only ends what the session started, `Skill` only loads instructions: what
-            // a skill makes the model do is checked tool by tool.
-            Subject::Opaque if matches!(tool, "TodoWrite" | "TaskStop" | "Skill") => return None,
-            Subject::Opaque if is_agent_tool(tool) => return None,
-            Subject::Opaque => format!("{tool} needs approval"),
-            Subject::Missing => format!("{tool} needs approval: its input cannot be read"),
-            Subject::Unanalyzable(why) => format!("{tool} needs approval: {why}"),
-        };
-        Some(reason)
-    }
-
-    fn in_working_directories(&self, path: &Path) -> bool {
-        self.directories
-            .iter()
-            .any(|directory| path.starts_with(directory))
-    }
-
-    /// A rule that is not about a file path.
-    fn rule_match(&self, rule: &Rule, unit: &Unit, input: &Value) -> Match {
-        let Some(specifier) = rule.specifier.as_deref().map(str::trim) else {
-            return Match::Yes;
-        };
-        if let Some((name, value)) = rule.parameter() {
-            return rule.parameter_match(name, value, input);
-        }
-        if specifier == "*" {
-            return Match::Yes;
-        }
-        match &unit.subject {
-            Subject::Command(command) => {
-                let forms = match rule.behavior {
-                    Behavior::Allow => &command.allow_forms,
-                    _ => &command.deny_forms,
-                };
-                flag(forms.iter().any(|form| bash::matches(specifier, form)))
-            }
-            Subject::Domain(host) => match specifier.strip_prefix("domain:") {
-                Some(domain) => flag(web::domain_matches(domain, host)),
-                None => Match::Unevaluable,
-            },
-            Subject::Unanalyzable(_) => Match::No,
-            // `Agent(Explore)` names the agent type the call launches.
-            Subject::Opaque if is_agent_tool(&rule.tool) && is_agent_tool(&unit.tool) => {
-                let agent = input
-                    .get("subagent_type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("general-purpose");
-                flag(bash::wildcard(specifier, agent))
-            }
-            // `Skill(name)` is exact, `Skill(name *)` takes the skill and the ones in its namespace.
-            Subject::Opaque if rule.tool == "Skill" && unit.tool == "Skill" => {
-                let skill = input.get("skill").and_then(Value::as_str);
-                flag(
-                    skill.is_some_and(|skill| {
-                        skill_matches(specifier, skill.trim_start_matches('/'))
-                    }),
-                )
-            }
-            Subject::Path { .. } | Subject::Opaque | Subject::Missing => Match::Unevaluable,
-        }
-    }
-
-    fn path_rule(&self, rule: &Rule) -> PathRule {
-        let Some(specifier) = rule.specifier.as_deref().map(str::trim) else {
-            return PathRule::Anywhere;
-        };
-        if specifier == "*" {
-            return match rule.behavior {
-                Behavior::Allow => PathRule::WorkingDirectories,
-                _ => PathRule::Anywhere,
-            };
-        }
-        // Claude Code accepts a path on these tools but only checks `Read` and `Edit` paths.
-        if matches!(
-            rule.tool.as_str(),
-            "Write" | "NotebookEdit" | "MultiEdit" | "apply_patch" | "Glob" | "Grep"
-        ) {
-            return PathRule::Never;
-        }
-        let allow = rule.behavior == Behavior::Allow;
-        match Pattern::new(
-            specifier,
-            &rule.anchor,
-            &self.cwd,
-            self.home.as_deref(),
-            allow,
-        ) {
-            Some(pattern) => PathRule::Pattern(pattern),
-            None => PathRule::Unevaluable,
-        }
+        rules.any(|rule| rule_match(rule, unit, input) == Match::Yes)
     }
 
     /// Deny and ask rules on a path. Rules of one source are read in order, so that `Read(!x)`
@@ -208,18 +129,19 @@ impl Policy {
         behavior: Behavior,
         unit: &Unit,
         access: Access,
-        paths: [&std::path::PathBuf; 2],
+        paths: [&PathBuf; 2],
+        workspace: &Workspace,
     ) -> Option<(&Rule, Match)> {
         // A `Read` deny rule also stops edits of the same path.
         let covers = |rule: &Rule| {
             rule.names(&unit.tool)
-                || (behavior == Behavior::Deny && access == Access::Edit && rule.tool == "Read")
+                || (behavior == Behavior::Deny && access == Access::Edit && rule.is_read_rule())
         };
         let rules = self
-            .rules
+            .0
             .iter()
             .filter(|rule| rule.behavior == behavior && covers(rule))
-            .map(|rule| (rule, self.path_rule(rule)))
+            .map(|rule| (rule, PathRule::of(rule, workspace)))
             .collect::<Vec<_>>();
         if let Some((rule, _)) = rules
             .iter()
@@ -236,6 +158,45 @@ impl Policy {
             }
         }
         None
+    }
+}
+
+/// A rule that is not about a file path.
+fn rule_match(rule: &Rule, unit: &Unit, input: &Value) -> Match {
+    let Some(specifier) = rule.specifier.as_deref() else {
+        return Match::Yes;
+    };
+    if let Some((name, value)) = rule.parameter() {
+        return rule.parameter_match(name, value, input);
+    }
+    if specifier == "*" {
+        return Match::Yes;
+    }
+    let (rule_kind, kind) = (ToolKind::of(&rule.tool), ToolKind::of(&unit.tool));
+    match &unit.subject {
+        Subject::Command(command) => flag(match rule.behavior {
+            Behavior::Allow => command.matches_allow(specifier),
+            _ => command.matches_deny(specifier),
+        }),
+        Subject::Domain(host) => match specifier.strip_prefix("domain:") {
+            Some(domain) => flag(web::domain_matches(domain, host)),
+            None => Match::Unevaluable,
+        },
+        Subject::Unanalyzable(_) => Match::No,
+        // `Agent(Explore)` names the agent type the call launches.
+        Subject::Opaque if rule_kind == ToolKind::Agent && kind == ToolKind::Agent => {
+            let agent = input
+                .get("subagent_type")
+                .and_then(Value::as_str)
+                .unwrap_or("general-purpose");
+            flag(wildcard(specifier, agent))
+        }
+        // `Skill(name)` is exact, `Skill(name *)` takes the skill and the ones in its namespace.
+        Subject::Opaque if rule_kind == ToolKind::Skill && kind == ToolKind::Skill => {
+            let skill = input.get("skill").and_then(Value::as_str);
+            flag(skill.is_some_and(|skill| skill_matches(specifier, skill.trim_start_matches('/'))))
+        }
+        Subject::Path { .. } | Subject::Opaque | Subject::Missing => Match::Unevaluable,
     }
 }
 
@@ -267,7 +228,7 @@ fn blocker<'a: 'b, 'b>(
     for (rule, path_rule) in group {
         match path_rule {
             PathRule::Anywhere => blocker = Some(*rule),
-            PathRule::Pattern(pattern) if !pattern.negated => {
+            PathRule::Pattern(pattern) if !pattern.is_negated() => {
                 if pattern.matches_path(path) {
                     blocker = Some(*rule);
                 }

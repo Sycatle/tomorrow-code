@@ -1,0 +1,105 @@
+//! The permission mode, and what each mode decides when no rule does.
+
+use std::path::Path;
+
+use crate::decision::{Ask, AskKind, Decision};
+use crate::tool::ToolKind;
+use crate::units::{Access, Subject, Unit};
+use crate::workspace::Workspace;
+
+/// What a call may do when no rule decides, as `--permission-mode` of `claude -p`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Reads inside the working directories only; everything else asks.
+    Default,
+    /// Also file edits inside the working directories. Bash still asks: only a rule allows it.
+    AcceptEdits,
+    /// Like `Default`: edits and commands stay blocked until a plan is approved.
+    Plan,
+    /// What would ask is denied.
+    DontAsk,
+    /// Everything runs, except what a deny or ask rule names.
+    BypassPermissions,
+}
+
+impl Mode {
+    /// The answer to something that needs a human.
+    pub(crate) fn resolve_ask(self, reason: String, kind: AskKind) -> Decision {
+        match self {
+            Self::DontAsk => {
+                Decision::Deny(format!("{reason}; dontAsk mode denies what would ask"))
+            }
+            _ => Decision::Ask(Ask::new(reason, kind)),
+        }
+    }
+
+    /// The answer for a host no list names.
+    pub(crate) fn resolve_unlisted_host(self, reason: String) -> Decision {
+        match self {
+            Self::BypassPermissions => Decision::Allow,
+            Self::DontAsk => Decision::Deny(format!("{reason}; dontAsk mode refuses it")),
+            _ => Decision::Ask(Ask::new(reason, AskKind::Mode)),
+        }
+    }
+
+    /// `Some(reason)` when the mode does not allow this part of the call by itself.
+    pub(crate) fn needs_approval(
+        self,
+        workspace: &Workspace,
+        tool: &str,
+        unit: &Unit,
+    ) -> Option<String> {
+        if self.skips_checks() {
+            return None;
+        }
+        let reason = match &unit.subject {
+            Subject::Path {
+                access,
+                requested,
+                resolved,
+            } => {
+                let readable = |path: &Path| {
+                    workspace.in_working_directories(path)
+                        || (*access == Access::Read && workspace.in_read_directories(path))
+                };
+                let inside = readable(requested) && readable(resolved);
+                let edits = *access == Access::Edit;
+                if !inside {
+                    format!(
+                        "{tool} needs approval for {} outside the working directories",
+                        requested.display()
+                    )
+                } else if edits && !self.allows_edits() {
+                    format!("{tool} needs approval to edit files")
+                } else {
+                    return None;
+                }
+            }
+            Subject::Command(_) if self.allows_edits() => format!(
+                "{tool} needs approval: acceptEdits approves file edits, not shell commands"
+            ),
+            Subject::Command(_) => format!("{tool} needs approval to run this command"),
+            Subject::Domain(host) => format!("{tool} needs approval to fetch {host}"),
+            Subject::Opaque if ToolKind::of(tool).needs_no_approval() => return None,
+            Subject::Opaque => format!("{tool} needs approval"),
+            Subject::Missing => format!("{tool} needs approval: its input cannot be read"),
+            Subject::Unanalyzable(why) => format!("{tool} needs approval: {why}"),
+        };
+        Some(reason)
+    }
+
+    /// File edits inside the working directories need no approval.
+    pub(crate) fn allows_edits(self) -> bool {
+        self == Self::AcceptEdits
+    }
+
+    /// The mode lets everything run that no deny or ask rule names.
+    pub(crate) fn skips_checks(self) -> bool {
+        self == Self::BypassPermissions
+    }
+
+    /// A sandboxed Bash command is not allowed by `autoAllowBashIfSandboxed` in this mode.
+    pub(crate) fn blocks_auto_allow(self) -> bool {
+        self == Self::Plan
+    }
+}

@@ -11,152 +11,103 @@
 //! an allow rule covers nothing.
 
 mod bash;
+mod confinement;
+mod decision;
 mod matching;
+mod mode;
+mod network;
 mod path;
 mod rule;
 mod sandbox;
+mod settings;
+mod tool;
 mod units;
 mod web;
+mod wildcard;
+mod workspace;
 
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+pub use confinement::{Confinement, SandboxPolicy};
+pub use decision::{Ask, AskKind, Decision};
+pub use mode::Mode;
+pub use network::NetworkPolicy;
 pub use rule::{Behavior, Source, split_entries};
-pub use sandbox::{Run, SandboxSettings};
+pub use sandbox::FilesystemRules;
 
+use matching::RuleSet;
 use rule::Rule;
-
-/// What a call may do when no rule decides, as `--permission-mode` of `claude -p`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    /// Reads inside the working directories only; everything else asks.
-    Default,
-    /// Also file edits inside the working directories. Bash still asks: only a rule allows it.
-    AcceptEdits,
-    /// Like `Default`: edits and commands stay blocked until a plan is approved.
-    Plan,
-    /// What would ask is denied.
-    DontAsk,
-    /// Everything runs, except what a deny or ask rule names.
-    BypassPermissions,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Decision {
-    Allow,
-    /// Needs a human; a headless run cannot ask and refuses. Holds the reason.
-    Ask(String),
-    /// Holds the reason.
-    Deny(String),
-}
+use settings::{Settings, SettingsFiles};
+use units::Cutter;
+use workspace::Workspace;
 
 #[derive(Debug, Clone)]
 pub struct Policy {
     mode: Mode,
-    cwd: PathBuf,
-    home: Option<PathBuf>,
-    /// The working directory and the additional directories, as given and with symlinks resolved.
-    directories: Vec<PathBuf>,
-    /// Directories whose files may be read, never edited, without asking: what tmrw itself writes
-    /// for the model to read.
-    read_directories: Vec<PathBuf>,
-    rules: Vec<Rule>,
-    sandbox: SandboxSettings,
-    /// Set by whoever builds the sandbox: the settings turn it on, this says it can run.
-    sandbox_available: bool,
+    workspace: Workspace,
+    rules: RuleSet,
+    sandbox: SandboxPolicy,
     /// A settings file that cannot be read or parsed: nothing runs rather than run unguarded.
     broken: Option<String>,
 }
 
 impl Policy {
     pub fn new(mode: Mode, cwd: &Path, home: Option<&Path>) -> Self {
-        let mut policy = Self {
+        Self {
             mode,
-            cwd: cwd.to_path_buf(),
-            home: home.map(Path::to_path_buf),
-            directories: Vec::new(),
-            read_directories: Vec::new(),
-            rules: Vec::new(),
-            sandbox: SandboxSettings::default(),
-            sandbox_available: false,
+            workspace: Workspace::new(cwd, home),
+            rules: RuleSet::default(),
+            sandbox: SandboxPolicy::default(),
             broken: None,
-        };
-        policy.add_directory(cwd);
-        policy
+        }
     }
 
     pub fn add_directory(&mut self, directory: &Path) {
-        let directory = path::absolute(
-            &directory.to_string_lossy(),
-            &self.cwd,
-            self.home.as_deref(),
-        );
-        self.directories.push(path::resolve(&directory));
-        self.directories.push(directory);
+        self.workspace.add_directory(directory);
     }
 
     /// Lets `Read`, `Grep` and `Glob` open files under `directory` with no approval. A deny rule
     /// still applies.
     pub fn add_read_directory(&mut self, directory: &Path) {
-        self.read_directories.push(path::resolve(directory));
-        self.read_directories.push(directory.to_path_buf());
+        self.workspace.add_read_directory(directory);
     }
 
     /// Adds command line rules, e.g. the values of `--allowedTools`: each value may hold several
     /// rules separated by commas or spaces outside parentheses.
     pub fn add_rules(&mut self, behavior: Behavior, values: &[String]) {
+        let cwd = self.workspace.cwd();
         let rules = values
             .iter()
             .flat_map(|value| split_entries(value))
-            .filter_map(|text| Rule::parse(behavior, Source::Cli, self.cwd.clone(), &text))
+            .filter_map(|text| Rule::parse(behavior, Source::Cli, cwd.to_path_buf(), &text))
             .collect::<Vec<_>>();
         self.rules.extend(rules);
     }
 
-    /// Reads `permissions` from the content of a settings file. `anchor` is what a leading `/` in
-    /// a path rule is relative to: the project directory, or `~/.claude` for the user settings.
+    /// Reads `permissions` and `sandbox` from the content of a settings file. `anchor` is what a
+    /// leading `/` in a path rule is relative to: the project directory, or `~/.claude` for the
+    /// user settings. A file that cannot be used changes nothing.
     pub fn add_settings(
         &mut self,
         source: Source,
         anchor: &Path,
         json: &str,
     ) -> Result<(), String> {
-        let settings = serde_json::from_str::<Value>(json).map_err(|error| error.to_string())?;
-        if let Some(block) = settings.get("sandbox") {
-            self.sandbox
-                .merge(source, anchor, self.home.as_deref(), block)?;
+        let settings = Settings::parse(
+            source,
+            anchor,
+            self.workspace.home(),
+            self.sandbox.settings(),
+            json,
+        )?;
+        if let Some(sandbox) = settings.sandbox {
+            self.sandbox.replace_settings(sandbox);
         }
-        let Some(permissions) = settings.get("permissions") else {
-            return Ok(());
-        };
-        let permissions = permissions
-            .as_object()
-            .ok_or("`permissions` must be an object")?;
-        let strings = |key: &str| -> Result<Vec<&str>, String> {
-            let Some(list) = permissions.get(key) else {
-                return Ok(Vec::new());
-            };
-            list.as_array()
-                .and_then(|list| list.iter().map(Value::as_str).collect())
-                .ok_or(format!("`permissions.{key}` must be a list of strings"))
-        };
-        let mut rules = Vec::new();
-        for (key, behavior) in [
-            ("allow", Behavior::Allow),
-            ("ask", Behavior::Ask),
-            ("deny", Behavior::Deny),
-        ] {
-            let parsed = strings(key)?
-                .into_iter()
-                .filter_map(|text| Rule::parse(behavior, source, anchor.to_path_buf(), text));
-            rules.extend(parsed);
-        }
-        let directories = strings("additionalDirectories")?;
-        self.rules.extend(rules);
-        for directory in directories {
-            self.add_directory(Path::new(directory));
+        self.rules.extend(settings.rules);
+        for directory in settings.directories {
+            self.workspace.add_directory(&directory);
         }
         Ok(())
     }
@@ -166,45 +117,68 @@ impl Policy {
     /// working directory. A missing file is skipped; an unreadable or invalid one blocks every
     /// call, since its deny rules cannot be known.
     pub fn load_settings(&mut self, config_dir: &Path) {
-        let project = self.cwd.join(".claude");
-        let files = [
-            (Source::User, config_dir.join("settings.json"), config_dir),
-            (
-                Source::Project,
-                project.join("settings.json"),
-                self.cwd.as_path(),
-            ),
-            (
-                Source::Local,
-                project.join("settings.local.json"),
-                self.cwd.as_path(),
-            ),
-        ];
-        let mut loaded = Vec::new();
-        for (source, file, anchor) in files {
-            match std::fs::read_to_string(&file) {
-                Ok(json) => loaded.push((source, file, anchor.to_path_buf(), json)),
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => {
-                    self.broken = Some(format!("cannot read {}: {error}", file.display()));
-                }
+        let found = SettingsFiles::read(self.workspace.cwd(), config_dir);
+        if let Some(unreadable) = found.unreadable {
+            self.broken = Some(unreadable);
+        }
+        for file in found.files {
+            if let Err(error) = self.add_settings(file.source, &file.anchor, &file.json) {
+                self.broken = Some(format!("cannot use {}: {error}", file.path.display()));
             }
         }
-        for (source, file, anchor, json) in loaded {
-            if let Err(error) = self.add_settings(source, &anchor, &json) {
-                self.broken = Some(format!("cannot use {}: {error}", file.display()));
-            }
-        }
+    }
+
+    /// The sandbox settings, and whether it can run.
+    pub fn sandbox(&self) -> &SandboxPolicy {
+        &self.sandbox
+    }
+
+    /// Tells the policy whether the sandbox can run here. Until then, Bash is not sandboxed.
+    pub fn set_sandbox_available(&mut self, available: bool) {
+        self.sandbox.set_available(available);
+    }
+
+    /// The sandbox is on and works: Bash commands run in it unless they are excluded or escape.
+    pub fn sandbox_active(&self) -> bool {
+        self.sandbox.active()
+    }
+
+    /// The directories commands may write to besides the temporary ones: the working
+    /// directory and the added directories.
+    pub fn working_directories(&self) -> &[PathBuf] {
+        self.workspace.write_roots()
+    }
+
+    /// Whether a Bash call runs in the sandbox. A call that sets `dangerouslyDisableSandbox`
+    /// leaves it only if the settings let it; `check` then asks for `sandbox_escape`.
+    pub fn bash_run(&self, input: &Value) -> Confinement {
+        let parsed = input
+            .get("command")
+            .and_then(Value::as_str)
+            .and_then(bash::parse);
+        self.sandbox.bash_run(input, parsed.as_ref())
+    }
+
+    /// What a sandboxed command may do on the network, as the policy stands now: rules added
+    /// later are not part of it.
+    pub fn network_policy(&self) -> NetworkPolicy {
+        NetworkPolicy::new(self.mode, self.sandbox.settings(), &self.rules)
+    }
+
+    /// The domains `WebSearch` must leave out of its results.
+    pub fn blocked_search_domains(&self) -> Vec<String> {
+        self.network_policy().blocked_search_domains()
     }
 
     pub fn check(&self, tool: &str, input: &Value) -> Decision {
         if let Some(broken) = &self.broken {
             return Decision::Deny(format!("{tool} is blocked: {broken}"));
         }
-        let units = self.units(tool, input);
+        let call = Cutter::new(&self.workspace).cut(tool, input);
         for behavior in [Behavior::Deny, Behavior::Ask] {
-            for unit in &units {
-                let Some((rule, found)) = self.hit(behavior, unit, input) else {
+            for unit in &call.units {
+                let Some((rule, found)) = self.rules.hit(behavior, unit, input, &self.workspace)
+                else {
                     continue;
                 };
                 let reason = format!(
@@ -222,31 +196,32 @@ impl Policy {
                 );
                 return match behavior {
                     Behavior::Deny => Decision::Deny(reason),
-                    _ => self.prompt(reason),
+                    _ => self.mode.resolve_ask(reason, AskKind::Rule),
                 };
             }
         }
-        if tool == "Bash" && self.escape_requested(input) {
-            return self.escape_decision();
+        let bash = tool == "Bash";
+        if bash && self.sandbox.escape_requested(input) {
+            return self.mode.resolve_ask(
+                "Bash needs the sandbox_escape permission to run outside the sandbox".into(),
+                AskKind::SandboxEscape,
+            );
         }
-        for unit in &units {
-            if self.allowed_by_rule(unit, input) || self.auto_allowed(tool, input, unit) {
+        // Plan mode keeps asking, and so does a call that runs outside the sandbox.
+        let auto_allowed = bash
+            && !self.mode.blocks_auto_allow()
+            && self.sandbox.auto_allows_bash(input, call.parsed.as_ref());
+        for unit in &call.units {
+            if self.rules.allowed_by_rule(unit, input, &self.workspace)
+                || (auto_allowed && self.sandbox.vouches_for(unit))
+            {
                 continue;
             }
-            if let Some(reason) = self.needs_approval(tool, unit) {
-                return self.prompt(reason);
+            if let Some(reason) = self.mode.needs_approval(&self.workspace, tool, unit) {
+                return self.mode.resolve_ask(reason, AskKind::Mode);
             }
         }
         Decision::Allow
-    }
-
-    fn prompt(&self, reason: String) -> Decision {
-        match self.mode {
-            Mode::DontAsk => {
-                Decision::Deny(format!("{reason}; dontAsk mode denies what would ask"))
-            }
-            _ => Decision::Ask(reason),
-        }
     }
 }
 

@@ -4,10 +4,21 @@ use std::path::{Component, Path, PathBuf};
 
 use globset::{GlobBuilder, GlobMatcher};
 
-pub struct Pattern {
+use crate::rule::Behavior;
+
+/// What the anchors of a path pattern stand for.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PatternContext<'a> {
+    /// What a leading `/` is relative to: the settings source.
+    pub(crate) anchor: &'a Path,
+    pub(crate) cwd: &'a Path,
+    pub(crate) home: Option<&'a Path>,
+}
+
+pub(crate) struct Pattern {
     matchers: Vec<GlobMatcher>,
     /// `!pattern` carves paths out of the rules listed before it.
-    pub negated: bool,
+    negated: bool,
 }
 
 impl Pattern {
@@ -15,16 +26,12 @@ impl Pattern {
     /// and a deny rule refuses the whole tool.
     ///
     /// - `//path` is absolute, `~/path` starts at the home directory, `/path` at the settings
-    ///   source (`anchor`), `./path` and `path/with/slash` at the current directory;
+    ///   source (`context.anchor`), `./path` and `path/with/slash` at the current directory;
     /// - a bare name (`.env`) matches at any depth under the current directory, and so does
     ///   `dir/**` in deny and ask rules.
-    pub fn new(
-        spec: &str,
-        anchor: &Path,
-        cwd: &Path,
-        home: Option<&Path>,
-        allow: bool,
-    ) -> Option<Self> {
+    pub(crate) fn new(spec: &str, context: PatternContext<'_>, behavior: Behavior) -> Option<Self> {
+        let PatternContext { anchor, cwd, home } = context;
+        let allow = behavior == Behavior::Allow;
         let (negated, spec) = match spec.trim().strip_prefix('!') {
             Some(rest) => (true, rest.trim()),
             None => (false, spec.trim()),
@@ -77,13 +84,17 @@ impl Pattern {
         Some(Self { matchers, negated })
     }
 
+    pub(crate) fn is_negated(&self) -> bool {
+        self.negated
+    }
+
     /// The path itself matches.
-    pub fn matches_path(&self, path: &Path) -> bool {
+    pub(crate) fn matches_path(&self, path: &Path) -> bool {
         self.matchers.iter().any(|matcher| matcher.is_match(path))
     }
 
     /// A directory above the path matches, which covers everything under it.
-    pub fn matches_parent(&self, path: &Path) -> bool {
+    pub(crate) fn matches_parent(&self, path: &Path) -> bool {
         path.ancestors()
             .skip(1)
             .any(|parent| self.matches_path(parent))
@@ -102,7 +113,7 @@ fn escape(base: &Path) -> String {
 }
 
 /// Makes a tool input absolute without touching the disk: `~` expanded, `.` and `..` folded.
-pub fn absolute(path: &str, cwd: &Path, home: Option<&Path>) -> PathBuf {
+pub(crate) fn absolute(path: &str, cwd: &Path, home: Option<&Path>) -> PathBuf {
     let expanded = match (path, home) {
         ("~", Some(home)) => home.to_path_buf(),
         (path, Some(home)) if path.starts_with("~/") => home.join(&path[2..]),
@@ -123,7 +134,7 @@ pub fn absolute(path: &str, cwd: &Path, home: Option<&Path>) -> PathBuf {
 
 /// Where the path leads through symlinks: the deepest existing ancestor is resolved, the rest is
 /// kept as written.
-pub fn resolve(path: &Path) -> PathBuf {
+pub(crate) fn resolve(path: &Path) -> PathBuf {
     let mut missing = Vec::new();
     let mut existing = path;
     loop {
@@ -151,15 +162,20 @@ mod tests {
     const HOME: &str = "/home/me";
     const ANCHOR: &str = "/work/app";
 
+    fn behavior(allow: bool) -> Behavior {
+        match allow {
+            true => Behavior::Allow,
+            false => Behavior::Deny,
+        }
+    }
+
     fn hit(spec: &str, allow: bool, path: &str) -> bool {
-        let pattern = Pattern::new(
-            spec,
-            Path::new(ANCHOR),
-            Path::new(CWD),
-            Some(Path::new(HOME)),
-            allow,
-        )
-        .expect("usable pattern");
+        let context = PatternContext {
+            anchor: Path::new(ANCHOR),
+            cwd: Path::new(CWD),
+            home: Some(Path::new(HOME)),
+        };
+        let pattern = Pattern::new(spec, context, behavior(allow)).expect("usable pattern");
         let path = Path::new(path);
         pattern.matches_path(path) || pattern.matches_parent(path)
     }
@@ -184,14 +200,12 @@ mod tests {
 
     #[test]
     fn a_settings_anchor_other_than_the_cwd_is_used_by_a_leading_slash() {
-        let pattern = Pattern::new(
-            "/skills/**",
-            Path::new("/home/me/.claude"),
-            Path::new(CWD),
-            None,
-            true,
-        )
-        .unwrap();
+        let context = PatternContext {
+            anchor: Path::new("/home/me/.claude"),
+            cwd: Path::new(CWD),
+            home: None,
+        };
+        let pattern = Pattern::new("/skills/**", context, Behavior::Allow).unwrap();
         assert!(pattern.matches_path(Path::new("/home/me/.claude/skills/a.md")));
         assert!(!pattern.matches_path(Path::new("/work/app/skills/a.md")));
     }
@@ -241,14 +255,12 @@ mod tests {
 
     #[test]
     fn special_characters_in_the_base_are_literal() {
-        let pattern = Pattern::new(
-            "/a.txt",
-            Path::new("/work/[app]"),
-            Path::new(CWD),
-            None,
-            true,
-        )
-        .unwrap();
+        let context = PatternContext {
+            anchor: Path::new("/work/[app]"),
+            cwd: Path::new(CWD),
+            home: None,
+        };
+        let pattern = Pattern::new("/a.txt", context, Behavior::Allow).unwrap();
         assert!(pattern.matches_path(Path::new("/work/[app]/a.txt")));
         assert!(!pattern.matches_path(Path::new("/work/a/a.txt")));
     }
@@ -256,14 +268,19 @@ mod tests {
     #[test]
     fn unusable_patterns_are_none() {
         let build = |spec: &str, allow: bool| {
-            Pattern::new(spec, Path::new(ANCHOR), Path::new(CWD), None, allow)
+            let context = PatternContext {
+                anchor: Path::new(ANCHOR),
+                cwd: Path::new(CWD),
+                home: None,
+            };
+            Pattern::new(spec, context, behavior(allow))
         };
         assert!(build("", true).is_none());
         assert!(build("//", true).is_none());
         assert!(build("a/[", true).is_none());
         assert!(build("~/x", true).is_none(), "no home directory");
         assert!(build("!x", true).is_none(), "negated allow");
-        assert!(build("!x", false).unwrap().negated);
+        assert!(build("!x", false).unwrap().is_negated());
     }
 
     #[test]

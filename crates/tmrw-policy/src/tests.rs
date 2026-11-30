@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use crate::{Behavior, Decision, Mode, Policy, Source};
+use crate::{AskKind, Behavior, Decision, Mode, Policy, Source};
 
 const CWD: &str = "/work/app";
 const HOME: &str = "/home/me";
@@ -1075,14 +1075,16 @@ fn reasons_name_the_rule_and_where_it_comes_from() {
         reason.contains("Bash(rm:*)") && reason.contains("the command line"),
         "{reason}"
     );
-    let Decision::Ask(reason) = bash(&policy, "git push") else {
+    let Decision::Ask(ask) = bash(&policy, "git push") else {
         panic!()
     };
-    assert!(reason.contains("Bash(git push:*)"), "{reason}");
-    let Decision::Ask(reason) = bash(&policy, "ls") else {
+    assert!(ask.reason().contains("Bash(git push:*)"), "{ask}");
+    assert_eq!(ask.kind(), AskKind::Rule);
+    let Decision::Ask(ask) = bash(&policy, "ls") else {
         panic!()
     };
-    assert!(reason.contains("Bash"), "{reason}");
+    assert!(ask.reason().contains("Bash"), "{ask}");
+    assert_eq!(ask.kind(), AskKind::Mode);
 }
 
 // --- WebSearch, Skill, TaskStop, scratch files ---------------------------------------------------
