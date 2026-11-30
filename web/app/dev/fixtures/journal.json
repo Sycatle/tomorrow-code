@@ -1,0 +1,207 @@
+{
+  "bilan": {
+    "day": {
+      "period": "day",
+      "from": -43200,
+      "to": 0,
+      "shipped": 3,
+      "shipped_prev": 4,
+      "agent_secs": 40800,
+      "agent_secs_prev": 43500,
+      "human_secs": 2040,
+      "human_secs_prev": 2460,
+      "capacity_pct": 48,
+      "capacity_pct_prev": 52,
+      "fixed": 1,
+      "failures": 1
+    },
+    "week": {
+      "period": "week",
+      "from": -518400,
+      "to": 0,
+      "shipped": 14,
+      "shipped_prev": 9,
+      "agent_secs": 219600,
+      "agent_secs_prev": 158400,
+      "human_secs": 11400,
+      "human_secs_prev": 16800,
+      "capacity_pct": 41,
+      "capacity_pct_prev": 57,
+      "fixed": 6,
+      "failures": 2
+    },
+    "month": {
+      "period": "month",
+      "from": -2505600,
+      "to": 0,
+      "shipped": 47,
+      "shipped_prev": 31,
+      "agent_secs": 835200,
+      "agent_secs_prev": 612000,
+      "human_secs": 46800,
+      "human_secs_prev": 68400,
+      "capacity_pct": 52,
+      "capacity_pct_prev": 61,
+      "fixed": 19,
+      "failures": 7
+    }
+  },
+  "projects": [
+    {
+      "project": "tomorrow-code",
+      "ok": 10,
+      "bad": 1,
+      "open": 8,
+      "note": "Bloc performance 6/9 · Tranche 2 14/22"
+    },
+    { "project": "sycode-v1", "ok": 3, "bad": 0, "open": 2, "note": "Tarifs en centimes 1/3" },
+    { "project": "lowpoly-engine", "ok": 1, "bad": 1, "open": 4, "note": "travail de nuit" }
+  ],
+  "delivered": [
+    { "title": "#91 Journal SQLite en service", "detail": "PR #91 · 412 tests verts", "at": -39600 },
+    { "title": "#77 Garde de performance", "detail": "instructions −2,1 %", "at": -86400 },
+    { "title": "#55 Isolation des sessions", "detail": "PR #93 en attente de fusion", "at": -7200 },
+    { "title": "Tarifs en centimes : formulaire de devis", "detail": "sycode-v1 · PR #12", "at": -172800 }
+  ],
+  "stuck": [
+    {
+      "kind": "failed",
+      "title": "#88 Parseur SSE Gemini relancé 3 fois",
+      "detail": "18 % du quota de la semaine · bloc thought coupé entre deux chunks"
+    },
+    {
+      "kind": "drift",
+      "title": "Tranche 2 : rythme divisé par deux",
+      "detail": "3 tickets attendent une réponse depuis plus d'un jour"
+    },
+    {
+      "kind": "waiting",
+      "title": "Router natif bloqué depuis 2 jours",
+      "detail": "3 questions de cadrage sans réponse"
+    }
+  ],
+  "drift": "**Tranche 2** glisse de 4 jours ; le reste est dans les temps.",
+  "history": [
+    {
+      "day": 0,
+      "items": [
+        {
+          "id": "h1",
+          "title": "Journal SQLite en service",
+          "state": "done",
+          "result": "PR #91 fusionnée · 6 fichiers · 112 tests verts",
+          "project": "tomorrow-code",
+          "cost_cents": 42,
+          "secs": 3720,
+          "at": -11400
+        },
+        {
+          "id": "h2",
+          "title": "Router natif : mesure du taux de hit",
+          "state": "failed",
+          "result": "échec · clippy, 2 avertissements dans router.rs",
+          "project": "tomorrow-code",
+          "cost_cents": 31,
+          "secs": 1080,
+          "at": -15000
+        },
+        {
+          "id": "h3",
+          "title": "Garde de performance par instructions",
+          "state": "done",
+          "result": "PR #77 fusionnée · base de perf refaite",
+          "project": "tomorrow-code",
+          "cost_cents": 190,
+          "secs": 9600,
+          "at": -22000
+        }
+      ]
+    },
+    {
+      "day": -86400,
+      "items": [
+        {
+          "id": "h4",
+          "title": "Gemini et endpoints compatibles OpenAI",
+          "state": "done",
+          "result": "PR #65 fusionnée · 3 providers, 48 tests",
+          "project": "tomorrow-code",
+          "cost_cents": 340,
+          "secs": 14700,
+          "at": -93000
+        },
+        {
+          "id": "h5",
+          "title": "Réponses aux commentaires LinkedIn",
+          "state": "done",
+          "result": "12 brouillons, 0 envoyé",
+          "project": "sycode-v1",
+          "cost_cents": 22,
+          "secs": 840,
+          "at": -120000
+        },
+        {
+          "id": "h6",
+          "title": "Shader d'eau low-poly",
+          "state": "paused",
+          "result": "abandonnée · reprise possible",
+          "project": "lowpoly-engine",
+          "cost_cents": 85,
+          "secs": 1980,
+          "at": -125000
+        }
+      ]
+    },
+    {
+      "day": -259200,
+      "items": [
+        {
+          "id": "h7",
+          "title": "Ordre des blocs suivants",
+          "state": "done",
+          "result": "docs : decisions.md · PR #67",
+          "project": "tomorrow-code",
+          "cost_cents": 18,
+          "secs": 660,
+          "at": -270000
+        },
+        {
+          "id": "h8",
+          "title": "Banc de charge 50 sessions et garde bloquante",
+          "state": "done",
+          "result": "PR #66 fusionnée · bench/perf.sh",
+          "project": "tomorrow-code",
+          "cost_cents": 275,
+          "secs": 11520,
+          "at": -280000
+        }
+      ]
+    }
+  ],
+  "journal": [
+    {
+      "kind": "Bash",
+      "session": "Journal SQLite en service",
+      "at": -14000,
+      "text": "cargo test -p tmrw-store -- journal::writer_survives_crash"
+    },
+    {
+      "kind": "Edit",
+      "session": "Gemini et endpoints compatibles OpenAI",
+      "at": -94000,
+      "text": "gemini/wire.rs : SseDecoder garde le reste du tampon entre deux chunks"
+    },
+    {
+      "kind": "Erreur",
+      "session": "Router natif : mesure du taux de hit",
+      "at": -15500,
+      "text": "clippy: this `if` has identical blocks in router.rs:214"
+    },
+    {
+      "kind": "Bilan",
+      "session": "Garde de performance par instructions",
+      "at": -20000,
+      "text": "instructions −2,1 %, allocations −0,4 %, base de perf refaite"
+    }
+  ]
+}

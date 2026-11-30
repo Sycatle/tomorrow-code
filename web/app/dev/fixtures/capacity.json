@@ -1,0 +1,277 @@
+{
+  "alert": {
+    "account": "perso",
+    "pct": 87,
+    "sessions": 3,
+    "target": "pro",
+    "threshold": 85
+  },
+  "week_pct": 41,
+  "forecast_pct": 78,
+  "full_account": "perso",
+  "full_at": 259200,
+  "accounts": [
+    {
+      "account": "perso",
+      "default": true,
+      "week": [22, 35, 18, 41, 29, 38, 41],
+      "forecast_pct": 88,
+      "today_cents": null,
+      "stop_cents": null,
+      "resets_at": null
+    },
+    {
+      "account": "pro",
+      "default": false,
+      "week": [8, 12, 4, 0, 15, 11, 10],
+      "forecast_pct": 47,
+      "today_cents": null,
+      "stop_cents": null,
+      "resets_at": null
+    },
+    {
+      "account": "openai",
+      "default": false,
+      "week": [120, 340, 80, 410, 260, 420, 210],
+      "forecast_pct": null,
+      "today_cents": 210,
+      "stop_cents": 5000,
+      "resets_at": null
+    },
+    {
+      "account": "gemini",
+      "default": false,
+      "week": [120, 340, 80, 210, 0, 450, 312],
+      "forecast_pct": null,
+      "today_cents": null,
+      "stop_cents": null,
+      "resets_at": 32400
+    }
+  ],
+  "projects": [
+    {
+      "project": "tomorrow-code",
+      "pct": 46,
+      "note": "Tranche 2 · 18 %, Bloc performance · 14 %"
+    },
+    {
+      "project": "sycode-v1",
+      "pct": 9,
+      "note": "Tarifs en centimes · 9 %"
+    },
+    {
+      "project": "lowpoly-engine",
+      "pct": 7,
+      "note": "la nuit, sur openai-api"
+    }
+  ],
+  "days": [
+    {
+      "day": -2505600,
+      "shares": [51, 14, 6],
+      "hit_tenths": 842
+    },
+    {
+      "day": -2419200,
+      "shares": [43, 13, 4],
+      "hit_tenths": 788
+    },
+    {
+      "day": -2332800,
+      "shares": [46, 13, 4],
+      "hit_tenths": 813
+    },
+    {
+      "day": -2246400,
+      "shares": [47, 15, 6],
+      "hit_tenths": 862
+    },
+    {
+      "day": -2160000,
+      "shares": [33, 6, 4],
+      "hit_tenths": 861
+    },
+    {
+      "day": -2073600,
+      "shares": [8, 2, 12],
+      "hit_tenths": 837
+    },
+    {
+      "day": -1987200,
+      "shares": [13, 0, 16],
+      "hit_tenths": 862
+    },
+    {
+      "day": -1900800,
+      "shares": [39, 13, 1],
+      "hit_tenths": 877
+    },
+    {
+      "day": -1814400,
+      "shares": [40, 6, 5],
+      "hit_tenths": 823
+    },
+    {
+      "day": -1728000,
+      "shares": [37, 13, 2],
+      "hit_tenths": 814
+    },
+    {
+      "day": -1641600,
+      "shares": [53, 6, 4],
+      "hit_tenths": 891
+    },
+    {
+      "day": -1555200,
+      "shares": [36, 12, 0],
+      "hit_tenths": 824
+    },
+    {
+      "day": -1468800,
+      "shares": [10, 3, 20],
+      "hit_tenths": 852
+    },
+    {
+      "day": -1382400,
+      "shares": [11, 1, 21],
+      "hit_tenths": 874
+    },
+    {
+      "day": -1296000,
+      "shares": [36, 10, 3],
+      "hit_tenths": 892
+    },
+    {
+      "day": -1209600,
+      "shares": [43, 13, 6],
+      "hit_tenths": 870
+    },
+    {
+      "day": -1123200,
+      "shares": [44, 8, 4],
+      "hit_tenths": 882
+    },
+    {
+      "day": -1036800,
+      "shares": [33, 10, 0],
+      "hit_tenths": 843
+    },
+    {
+      "day": -950400,
+      "shares": [40, 9, 2],
+      "hit_tenths": 920
+    },
+    {
+      "day": -864000,
+      "shares": [7, 1, 14],
+      "hit_tenths": 887
+    },
+    {
+      "day": -777600,
+      "shares": [12, 1, 9],
+      "hit_tenths": 888
+    },
+    {
+      "day": -691200,
+      "shares": [48, 7, 3],
+      "hit_tenths": 896
+    },
+    {
+      "day": -604800,
+      "shares": [40, 14, 5],
+      "hit_tenths": 862
+    },
+    {
+      "day": -518400,
+      "shares": [32, 8, 3],
+      "hit_tenths": 921
+    },
+    {
+      "day": -432000,
+      "shares": [32, 6, 1],
+      "hit_tenths": 931
+    },
+    {
+      "day": -345600,
+      "shares": [41, 11, 5],
+      "hit_tenths": 940
+    },
+    {
+      "day": -259200,
+      "shares": [12, 2, 20],
+      "hit_tenths": 916
+    },
+    {
+      "day": -172800,
+      "shares": [9, 3, 21],
+      "hit_tenths": 919
+    },
+    {
+      "day": -86400,
+      "shares": [49, 5, 5],
+      "hit_tenths": 936
+    },
+    {
+      "day": 0,
+      "shares": [41, 9, 5],
+      "hit_tenths": 925
+    }
+  ],
+  "top": [
+    {
+      "title": "Isolation des sessions et journal en service",
+      "account": "perso",
+      "share": {
+        "kind": "percent",
+        "pct": 6
+      },
+      "secs": 8040,
+      "cache_pct": 93,
+      "session": "isolation"
+    },
+    {
+      "title": "Gemini et endpoints compatibles OpenAI",
+      "account": "perso",
+      "share": {
+        "kind": "percent",
+        "pct": 3
+      },
+      "secs": 14700,
+      "cache_pct": 88,
+      "session": null
+    },
+    {
+      "title": "Banc de charge 50 sessions et garde bloquante",
+      "account": "pro",
+      "share": {
+        "kind": "percent",
+        "pct": 5
+      },
+      "secs": 11520,
+      "cache_pct": 90,
+      "session": "bench"
+    },
+    {
+      "title": "Garde de performance par instructions",
+      "account": "perso",
+      "share": {
+        "kind": "percent",
+        "pct": 2
+      },
+      "secs": 9600,
+      "cache_pct": 94,
+      "session": null
+    },
+    {
+      "title": "Hooks PreToolUse (délégué à Codex)",
+      "account": "openai",
+      "share": {
+        "kind": "dollars",
+        "cents": 112
+      },
+      "secs": 2820,
+      "cache_pct": 71,
+      "session": "hooks"
+    }
+  ]
+}

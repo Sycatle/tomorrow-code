@@ -12,6 +12,14 @@ export type Project = { id: string, host: string, path: string, github: boolean,
  */
 ticket_source: TicketSource, 
 /**
+ * `owner/name` on GitHub, when the project has a remote.
+ */
+repo: string | null, 
+/**
+ * Last synchronisation with the source of tickets.
+ */
+synced_at: number | null, 
+/**
  * A backlog file found in the repository, offered as a source when there is none.
  */
 backlog_file: string | null, 

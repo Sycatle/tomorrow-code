@@ -113,6 +113,16 @@ try {
   await sleep(1500);
   if (Number(await evaluate("document.querySelectorAll('.ses').length")) < 5)
     throw new Error("la liste des sessions est vide");
+  for (const [path, selector, label] of [
+    ["/tickets", ".tr", "Tickets"],
+    ["/capacite", ".acc .gauge", "Capacité"],
+    ["/journal", ".b-kpi", "Journal"],
+  ] as const) {
+    await send("Page.navigate", { url: `http://127.0.0.1:5199${path}` }, sid);
+    await sleep(1800);
+    if (Number(await evaluate(`document.querySelectorAll('${selector}').length`)) < 1)
+      throw new Error(`${label} est vide`);
+  }
   await send("Page.navigate", { url: "http://127.0.0.1:5199/objectifs" }, sid);
   await sleep(1500);
   if (Number(await evaluate("document.querySelectorAll('.oc').length")) < 3)

@@ -894,3 +894,13 @@ sont dans `web/mockups/archive/`.
 - **Menu de contexte :** réparé (les entrées n'avaient pas l'attribut `data-proj` que le CSS attend) et fermé par un clic ailleurs.
   Le banc sert sur le port 5197 : le 5198 reste à l'app de dev.
 
+### État de W6 (2026-11-30)
+
+- **Fait :** Tickets (sources et synchronisation, filtres, groupes à 25 lignes puis « Afficher n de plus », « Confier à un agent »),
+  Capacité (alerte de bascule à 85 %, une carte par compte avec fenêtres et histogramme, part par projet, charge et taux de hit
+  sur 30 jours avec infobulles, sessions les plus gourmandes) et Journal (Bilan par jour, semaine ou mois avec comparaison, export
+  Markdown ; Sessions avec recherche plein texte côté daemon, filtres et reprise).
+- **Routes :** `GET /api/tickets`, `GET /api/capacity`, `GET /api/bilan?period=`, `GET /api/history?q=&state=&repo=`.
+- **Écarts voulus :** les durées de réinitialisation sont calculées (« 0 h 41 »), la phrase de dérive du Bilan vient des données et
+  le seuil de bascule affiché est 85 % (la maquette disait 90 %, cf. § 10).
+

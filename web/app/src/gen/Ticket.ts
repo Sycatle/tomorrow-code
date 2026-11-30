@@ -12,4 +12,8 @@ state: SessionState, session: string | null,
 /**
  * Where it lives: "issue #59", "PR #93", "docs/backlog.md".
  */
-source: string, assignee: string | null, };
+source: string, assignee: string | null, 
+/**
+ * Assigned to the human rather than to an agent.
+ */
+mine: boolean, labels: Array<string>, };

@@ -20,6 +20,9 @@ const page = (ns: Namespace, load: () => Promise<{ default: Component }>) =>
   lazy(() => Promise.all([loadStrings(ns), load()]).then(([, m]) => m));
 const Sessions = page("sessions", () => import("../pages/sessions/Sessions"));
 const SessionPage = page("session", () => import("../pages/session/SessionPage"));
+const Tickets = page("tickets", () => import("../pages/tickets/Tickets"));
+const Capacite = page("capacity", () => import("../pages/capacite/Capacite"));
+const Journal = page("journal", () => import("../pages/journal/Journal"));
 const Objectifs = page("goals", () => import("../pages/objectifs/Objectifs"));
 const Objectif = page("goals", () => import("../pages/objectif/Objectif"));
 
@@ -98,6 +101,15 @@ export function Shell() {
             </Match>
             <Match when={path() === "/session"}>
               <SessionPage />
+            </Match>
+            <Match when={path() === "/tickets"}>
+              <Tickets />
+            </Match>
+            <Match when={path() === "/capacite"}>
+              <Capacite />
+            </Match>
+            <Match when={path() === "/journal"}>
+              <Journal />
             </Match>
             <Match when={path() === "/objectifs"}>
               <Objectifs />

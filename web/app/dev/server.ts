@@ -1,7 +1,9 @@
 // Faux daemon pour le développement du front : même contrat que `tmrw-web`, données factices.
 // Usage : node dev/server.ts [--scenario default|load|empty] [--latency ms] [--tick ms]
+import { readFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { parseArgs } from "node:util";
+import type { CapacityReport } from "../src/gen/CapacityReport.ts";
 import type { Change } from "../src/gen/Change.ts";
 import type { Command } from "../src/gen/Command.ts";
 import type { Delta } from "../src/gen/Delta.ts";
@@ -159,6 +161,63 @@ createServer(async (req, res) => {
     };
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify(detail));
+  } else if (url.pathname === "/api/bilan" || url.pathname === "/api/history") {
+    const j = JSON.parse(readFileSync(new URL("./fixtures/journal.json", import.meta.url), "utf8"));
+    const t = Math.floor(Date.now() / 1000);
+    res.setHeader("content-type", "application/json");
+    if (url.pathname === "/api/bilan") {
+      const b = j.bilan[url.searchParams.get("period") ?? "week"] ?? j.bilan.week;
+      res.end(
+        JSON.stringify({
+          ...b,
+          from: t + b.from,
+          to: t + b.to,
+          projects: j.projects,
+          delivered: j.delivered.map((d: { at: number }) => ({ ...d, at: t + d.at })),
+          stuck: j.stuck,
+          drift: j.drift,
+        }),
+      );
+    } else {
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      const stateFilter = url.searchParams.get("state") ?? "";
+      const repo = url.searchParams.get("repo") ?? "";
+      const day0 = new Date().setHours(0, 0, 0, 0) / 1000;
+      const days = j.history
+        .map((d: { day: number; items: Record<string, unknown>[] }) => ({
+          day: day0 + d.day,
+          items: d.items
+            .filter(
+              (i) =>
+                (!stateFilter || i.state === stateFilter) &&
+                (!repo || i.project === repo) &&
+                (!q || `${i.title} ${i.result}`.toLowerCase().includes(q)),
+            )
+            .map((i) => ({ ...i, at: t + (i.at as number) })),
+        }))
+        .filter((d: { items: unknown[] }) => d.items.length > 0);
+      const hits = q
+        ? j.journal
+            .filter((h: { text: string; session: string }) =>
+              `${h.text} ${h.session}`.toLowerCase().includes(q),
+            )
+            .map((h: { at: number }) => ({ ...h, at: t + h.at }))
+        : [];
+      res.end(JSON.stringify({ days, hits }));
+    }
+  } else if (url.pathname === "/api/capacity") {
+    const report = JSON.parse(
+      readFileSync(new URL("./fixtures/capacity.json", import.meta.url), "utf8"),
+    ) as CapacityReport;
+    const t = Math.floor(Date.now() / 1000);
+    report.days = report.days.map((d) => ({ ...d, day: t + d.day }));
+    report.full_at = report.full_at === null ? null : t + report.full_at;
+    report.accounts = report.accounts.map((a) => ({
+      ...a,
+      resets_at: a.resets_at === null ? null : t + a.resets_at,
+    }));
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(report));
   } else if (url.pathname === "/api/tickets") {
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify(extra.tickets));

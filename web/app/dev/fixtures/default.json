@@ -42,7 +42,9 @@
       "ahead": 2,
       "slots": 3,
       "ticket_source": "github_projects",
-      "backlog_file": null
+      "backlog_file": null,
+      "repo": "sycatle/tomorrow-code",
+      "synced_at": -120
     },
     {
       "id": "sycode-v1",
@@ -59,7 +61,9 @@
       "ahead": 0,
       "slots": 1,
       "ticket_source": "github_issues",
-      "backlog_file": null
+      "backlog_file": null,
+      "repo": "sycatle/sycode-v1",
+      "synced_at": -120
     },
     {
       "id": "lowpoly-engine",
@@ -76,7 +80,9 @@
       "ahead": 0,
       "slots": 2,
       "ticket_source": "none",
-      "backlog_file": "docs/backlog.md"
+      "backlog_file": "docs/backlog.md",
+      "repo": null,
+      "synced_at": null
     }
   ],
   "decisions": [

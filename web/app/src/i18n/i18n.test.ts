@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
+import * as capacity from "../pages/capacite/strings";
+import * as journal from "../pages/journal/strings";
 import * as goals from "../pages/objectifs/strings";
 import * as session from "../pages/session/strings";
 import * as sessions from "../pages/sessions/strings";
+import * as tickets from "../pages/tickets/strings";
 import { en } from "./en";
 import { fr } from "./fr";
 
-const catalogs = { core: { fr, en }, goals, sessions, session } as Record<
+const catalogs = { core: { fr, en }, goals, sessions, session, tickets, capacity, journal } as Record<
   string,
   { fr: Record<string, string>; en: Record<string, string> }
 >;
@@ -25,7 +28,7 @@ describe.each(Object.entries(catalogs))("catalogue %s", (_, c) => {
 describe("namespaces", () => {
   it("never share a key with the core", () => {
     const core = new Set(Object.keys(fr));
-    for (const ns of [goals, sessions, session])
+    for (const ns of [goals, sessions, session, tickets, capacity, journal])
       for (const k of Object.keys(ns.fr)) expect(core.has(k), k).toBe(false);
   });
 });

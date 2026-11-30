@@ -13,7 +13,7 @@ export function tip(title: string, rows: [string, string][] = []): string {
 
 let el: HTMLDivElement | undefined;
 
-function show(html: string, x: number, y: number): void {
+export function showTip(html: string, x: number, y: number): void {
   if (!el) {
     el = document.createElement("div");
     el.className = "tip";
@@ -27,7 +27,7 @@ function show(html: string, x: number, y: number): void {
   el.style.top = `${y - r.height - 12 < 8 ? y + 16 : y - r.height - 12}px`;
 }
 
-const hide = () => {
+export const hideTip = () => {
   if (el) el.hidden = true;
 };
 
@@ -35,8 +35,8 @@ const hide = () => {
 export function installTips(): void {
   document.addEventListener("pointermove", (e) => {
     const target = (e.target as Element | null)?.closest?.("[data-tip]");
-    if (target) show(target.getAttribute("data-tip") ?? "", e.clientX, e.clientY);
-    else hide();
+    if (target) showTip(target.getAttribute("data-tip") ?? "", e.clientX, e.clientY);
+    else hideTip();
   });
-  document.addEventListener("pointerleave", hide);
+  document.addEventListener("pointerleave", hideTip);
 }

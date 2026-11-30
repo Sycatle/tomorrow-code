@@ -1,0 +1,216 @@
+.pg-journal .searchbar {
+  position: relative;
+  margin-bottom: 12px;
+}
+.pg-journal .searchbar .i {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+}
+.pg-journal .searchbar .input {
+  padding-left: 34px;
+  height: 38px;
+  font-size: var(--fs-lg);
+}
+.pg-journal .searchbar kbd {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.pg-journal .filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 20px;
+}
+.pg-journal .filters .select {
+  width: auto;
+  height: 28px;
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: var(--fs-sm);
+}
+.pg-journal .filters .sp {
+  flex: 1;
+}
+.pg-journal mark {
+  background: none;
+  color: var(--strong);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--muted);
+  text-underline-offset: 3px;
+}
+.pg-journal .hit {
+  display: grid;
+  gap: 2px;
+  padding: 9px 12px;
+  border-top: 1px solid var(--border);
+  text-decoration: none;
+}
+.pg-journal .hit:first-child {
+  border-top: 0;
+}
+.pg-journal .hit:hover {
+  background: var(--hover);
+}
+.pg-journal .hit .where {
+  display: flex;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.pg-journal .hit .snip {
+  font: 12.5px / 1.5 var(--mono);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pg-journal .item .act {
+  display: inline-flex;
+}
+.pg-journal .jtabs {
+  margin-bottom: 20px;
+}
+.pg-journal [data-v][hidden] {
+  display: none;
+}
+.pg-journal .b-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.pg-journal .b-top .sp {
+  flex: 1;
+}
+.pg-journal .b-say {
+  font-size: var(--fs-lg);
+  line-height: 1.6;
+  margin: 0 0 18px;
+}
+.pg-journal .b-say b {
+  color: var(--strong);
+  font-weight: 600;
+}
+.pg-journal .b-say b.ok {
+  color: var(--ok);
+}
+.pg-journal .b-say b.warn {
+  color: var(--warn);
+}
+.pg-journal .b-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 26px;
+}
+.pg-journal .b-kpi {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  display: grid;
+  gap: 4px;
+}
+.pg-journal .b-kpi .k {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.pg-journal .b-kpi b {
+  font: 600 22px / 1.2 var(--mono);
+  color: var(--strong);
+}
+.pg-journal .b-kpi .d {
+  font: var(--fs-xs) var(--mono);
+}
+.pg-journal .b-kpi .d.up {
+  color: var(--ok);
+}
+.pg-journal .b-kpi .d.down {
+  color: var(--bad);
+}
+.pg-journal .b-kpi .d.flat {
+  color: var(--muted);
+}
+.pg-journal .b-sec + .b-sec {
+  margin-top: 24px;
+}
+.pg-journal .b-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: baseline;
+  padding: 9px 14px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.pg-journal .b-row:first-child {
+  border-top: 0;
+}
+.pg-journal .b-row small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.pg-journal .b-row .num {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.pg-journal .b-pj {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 14px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.pg-journal .b-pj:first-child {
+  border-top: 0;
+}
+.pg-journal .b-pj .nm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--strong);
+  font-weight: 500;
+}
+.pg-journal .b-pj .sq {
+  display: flex;
+  gap: 3px;
+}
+.pg-journal .b-pj .sq i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--ok);
+}
+.pg-journal .b-pj .sq i.bad {
+  background: var(--bad);
+}
+.pg-journal .b-pj .sq i.open {
+  background: var(--border-strong);
+}
+.pg-journal .md-prev {
+  max-height: 60vh;
+  overflow: auto;
+  margin: 0;
+}
+@media (max-width: 640px) {
+  .pg-journal .b-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pg-journal .b-pj {
+    grid-template-columns: 110px minmax(0, 1fr);
+  }
+  .pg-journal .b-pj > :last-child {
+    display: none;
+  }
+}

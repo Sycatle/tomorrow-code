@@ -25,6 +25,7 @@ function rebase(s: Snapshot, now: number): Snapshot {
       g.to = add(now, g.to);
     }
   }
+  for (const p of out.projects) p.synced_at = add(now, p.synced_at);
   for (const o of out.objectives) {
     o.started_at += now;
     o.due += now;

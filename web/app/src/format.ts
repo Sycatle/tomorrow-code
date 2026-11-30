@@ -26,6 +26,17 @@ export function exact(secs: number): string {
   return m ? `${m} min ${rest} s` : `${rest} s`;
 }
 
+/** "2 minutes ago", "yesterday": a relative time in the active language. */
+export function ago(ts: number, now = nowSecs()): string {
+  const diff = ts - now;
+  const abs = Math.abs(diff);
+  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto", style: "short" });
+  if (abs < MIN) return rtf.format(0, "second");
+  if (abs < HOUR) return rtf.format(Math.round(diff / MIN), "minute");
+  if (abs < DAY) return rtf.format(Math.round(diff / HOUR), "hour");
+  return rtf.format(Math.round(diff / DAY), "day");
+}
+
 /** "38 min", "2 h 14", "—". */
 export function duration(secs: number): string {
   if (secs <= 0) return "—";
@@ -44,6 +55,16 @@ export const shortDate = (ts: number): string => fmt({ day: "numeric", month: "s
 export const plainDate = (ts: number): string => shortDate(ts).replace(/\.$/, "");
 export const longDay = (ts: number): string => fmt({ weekday: "long", day: "numeric", month: "long" })(ts);
 export const clock = (ts: number): string => fmt({ hour: "2-digit", minute: "2-digit", hour12: false })(ts);
+/** Time left before `ts`: "0 h 41", "3 j 6 h". */
+export function remaining(ts: number, now = nowSecs()): string {
+  const d = Math.max(0, ts - now);
+  const days = Math.floor(d / DAY);
+  const hours = Math.floor((d % DAY) / HOUR);
+  const mins = Math.floor((d % HOUR) / MIN);
+  return days ? `${days} j ${hours} h` : `${hours} h ${mins}`;
+}
+
+export const weekdayLong = (ts: number): string => fmt({ weekday: "long" })(ts);
 export const weekday = (ts: number): string => fmt({ weekday: "short" })(ts);
 
 /** "yesterday 19:40" in the active language. */

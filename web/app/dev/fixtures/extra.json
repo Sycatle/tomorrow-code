@@ -8,7 +8,9 @@
       "state": "waiting",
       "session": "isolation",
       "source": "PR #93",
-      "assignee": "perso"
+      "assignee": "perso",
+      "mine": false,
+      "labels": []
     },
     {
       "id": "#59",
@@ -18,7 +20,9 @@
       "state": "working",
       "session": "ctx",
       "source": "issue #59",
-      "assignee": "pro"
+      "assignee": "pro",
+      "mine": false,
+      "labels": []
     },
     {
       "id": "#62",
@@ -28,7 +32,9 @@
       "state": "waiting",
       "session": "bench",
       "source": "issue #62",
-      "assignee": "perso"
+      "assignee": "perso",
+      "mine": false,
+      "labels": []
     },
     {
       "id": "#71",
@@ -38,17 +44,21 @@
       "state": "waiting",
       "session": "router",
       "source": "issue #71",
-      "assignee": "pro"
+      "assignee": "pro",
+      "mine": false,
+      "labels": []
     },
     {
       "id": "#79",
-      "title": "CLAUDE.md dans le préfixe",
+      "title": "CLAUDE.md dans le pr\u00e9fixe",
       "objective": "t2",
       "project": "tomorrow-code",
       "state": "working",
       "session": "claudemd",
       "source": "issue #79",
-      "assignee": "openai"
+      "assignee": "openai",
+      "mine": false,
+      "labels": []
     },
     {
       "id": "#84",
@@ -58,7 +68,9 @@
       "state": "working",
       "session": "hooks",
       "source": "issue #84",
-      "assignee": "openai"
+      "assignee": "openai",
+      "mine": false,
+      "labels": []
     },
     {
       "id": "#86",
@@ -68,7 +80,9 @@
       "state": "paused",
       "session": "webfetch",
       "source": "issue #86",
-      "assignee": "perso"
+      "assignee": "perso",
+      "mine": false,
+      "labels": []
     },
     {
       "id": "#87",
@@ -78,17 +92,21 @@
       "state": "queued",
       "session": null,
       "source": "issue #87",
-      "assignee": null
+      "assignee": null,
+      "mine": false,
+      "labels": []
     },
     {
       "id": "#88",
-      "title": "Parseur SSE Gemini : blocs thought coupés",
+      "title": "Parseur SSE Gemini : blocs thought coup\u00e9s",
       "objective": "t2",
       "project": "tomorrow-code",
       "state": "working",
       "session": "sse",
       "source": "issue #88",
-      "assignee": "perso"
+      "assignee": "perso",
+      "mine": false,
+      "labels": []
     },
     {
       "id": "#91",
@@ -98,45 +116,459 @@
       "state": "done",
       "session": "journal",
       "source": "PR #91",
-      "assignee": null
+      "assignee": null,
+      "mine": false,
+      "labels": []
     },
     {
       "id": "#80",
-      "title": "Règles .claude/rules dans le préfixe",
+      "title": "R\u00e8gles .claude/rules dans le pr\u00e9fixe",
       "objective": "t2",
       "project": "tomorrow-code",
       "state": "queued",
       "session": null,
       "source": "issue #80",
-      "assignee": null
+      "assignee": null,
+      "mine": false,
+      "labels": []
     },
     {
       "id": "#90",
-      "title": "Compaction pilotée par le cache",
+      "title": "Compaction pilot\u00e9e par le cache",
       "objective": "t2",
       "project": "tomorrow-code",
       "state": "queued",
       "session": null,
       "source": "issue #90",
-      "assignee": null
+      "assignee": null,
+      "mine": false,
+      "labels": []
+    },
+    {
+      "id": "#60",
+      "title": "Compaction proactive \u00e0 80 % du budget",
+      "objective": "perf",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #60",
+      "assignee": null,
+      "mine": false,
+      "labels": ["contexte"]
+    },
+    {
+      "id": "#61",
+      "title": "Micro-banc de la s\u00e9rialisation SSE",
+      "objective": "perf",
+      "project": "tomorrow-code",
+      "state": "done",
+      "session": null,
+      "source": "issue #61",
+      "assignee": null,
+      "mine": false,
+      "labels": ["perf"]
+    },
+    {
+      "id": "#63",
+      "title": "Allocations du chemin chaud de l'historique",
+      "objective": "perf",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #63",
+      "assignee": null,
+      "mine": false,
+      "labels": ["perf"]
+    },
+    {
+      "id": "#72",
+      "title": "Router : repli quand un compte sature",
+      "objective": "t4",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #72",
+      "assignee": null,
+      "mine": false,
+      "labels": ["router"]
+    },
+    {
+      "id": "#73",
+      "title": "Daemon : red\u00e9marrage sans perdre les terminaux",
+      "objective": "t4",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #73",
+      "assignee": null,
+      "mine": false,
+      "labels": ["daemon"]
+    },
+    {
+      "id": "#74",
+      "title": "Inbox : d\u00e9cisions group\u00e9es par type",
+      "objective": "t4",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #74",
+      "assignee": null,
+      "mine": false,
+      "labels": ["ux"]
+    },
+    {
+      "id": "#75",
+      "title": "Cockpit web : flux SSE des sessions",
+      "objective": "t4",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #75",
+      "assignee": null,
+      "mine": false,
+      "labels": ["web"]
+    },
+    {
+      "id": "#76",
+      "title": "Appairage par QR code",
+      "objective": "t4",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #76",
+      "assignee": null,
+      "mine": false,
+      "labels": ["web", "s\u00e9curit\u00e9"]
+    },
+    {
+      "id": "#78",
+      "title": "Outil Grep : respect de .gitignore",
+      "objective": "t2",
+      "project": "tomorrow-code",
+      "state": "done",
+      "session": null,
+      "source": "issue #78",
+      "assignee": null,
+      "mine": false,
+      "labels": ["outils"]
+    },
+    {
+      "id": "#81",
+      "title": "Cache de pr\u00e9fixe : cl\u00e9 stable entre sessions",
+      "objective": "t2",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #81",
+      "assignee": null,
+      "mine": false,
+      "labels": ["cache"]
+    },
+    {
+      "id": "#82",
+      "title": "Outil Edit : diff minimal",
+      "objective": "t2",
+      "project": "tomorrow-code",
+      "state": "done",
+      "session": null,
+      "source": "issue #82",
+      "assignee": null,
+      "mine": false,
+      "labels": ["outils"]
+    },
+    {
+      "id": "#83",
+      "title": "Journal : export Markdown d'une session",
+      "objective": "t2",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #83",
+      "assignee": null,
+      "mine": false,
+      "labels": ["journal"]
+    },
+    {
+      "id": "#85",
+      "title": "ACP : handshake et capacit\u00e9s",
+      "objective": "t6",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #85",
+      "assignee": null,
+      "mine": false,
+      "labels": ["acp"]
+    },
+    {
+      "id": "#89",
+      "title": "Canaux : ntfy et e-mail",
+      "objective": "t6",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #89",
+      "assignee": null,
+      "mine": false,
+      "labels": ["canaux"]
+    },
+    {
+      "id": "#92",
+      "title": "Doc : guide de migration depuis Claude Code",
+      "objective": null,
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #92",
+      "assignee": null,
+      "mine": true,
+      "labels": ["doc"]
+    },
+    {
+      "id": "#95",
+      "title": "Mesurer la latence de premi\u00e8re saisie sur ARM",
+      "objective": "perf",
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #95",
+      "assignee": null,
+      "mine": false,
+      "labels": ["perf"]
+    },
+    {
+      "id": "#96",
+      "title": "Licence des polices embarqu\u00e9es",
+      "objective": null,
+      "project": "tomorrow-code",
+      "state": "waiting",
+      "session": null,
+      "source": "issue #96",
+      "assignee": null,
+      "mine": true,
+      "labels": ["l\u00e9gal"]
+    },
+    {
+      "id": "#97",
+      "title": "Th\u00e8me contraste \u00e9lev\u00e9 du TUI",
+      "objective": null,
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #97",
+      "assignee": null,
+      "mine": false,
+      "labels": ["tui"]
+    },
+    {
+      "id": "#98",
+      "title": "Bug : Ctrl-C pendant une compaction",
+      "objective": null,
+      "project": "tomorrow-code",
+      "state": "queued",
+      "session": null,
+      "source": "issue #98",
+      "assignee": null,
+      "mine": false,
+      "labels": ["bug"]
+    },
+    {
+      "id": "#12",
+      "title": "R\u00e9capitulatif du devis en centimes",
+      "objective": null,
+      "project": "sycode-v1",
+      "state": "working",
+      "session": null,
+      "source": "issue #12",
+      "assignee": null,
+      "mine": false,
+      "labels": []
+    },
+    {
+      "id": "#13",
+      "title": "Webhook Stripe : signature en local",
+      "objective": null,
+      "project": "sycode-v1",
+      "state": "queued",
+      "session": null,
+      "source": "issue #13",
+      "assignee": null,
+      "mine": false,
+      "labels": []
+    },
+    {
+      "id": "#14",
+      "title": "Formulaire de devis accessible",
+      "objective": null,
+      "project": "sycode-v1",
+      "state": "queued",
+      "session": null,
+      "source": "issue #14",
+      "assignee": null,
+      "mine": false,
+      "labels": []
+    },
+    {
+      "id": "#9",
+      "title": "Montants en centimes partout",
+      "objective": null,
+      "project": "sycode-v1",
+      "state": "done",
+      "session": null,
+      "source": "issue #9",
+      "assignee": null,
+      "mine": false,
+      "labels": []
+    },
+    {
+      "id": "#15",
+      "title": "RLS sur la table quotes",
+      "objective": null,
+      "project": "sycode-v1",
+      "state": "queued",
+      "session": null,
+      "source": "issue #15",
+      "assignee": null,
+      "mine": false,
+      "labels": []
+    },
+    {
+      "id": "#16",
+      "title": "Page tarifs : textes",
+      "objective": null,
+      "project": "sycode-v1",
+      "state": "queued",
+      "session": null,
+      "source": "issue #16",
+      "assignee": null,
+      "mine": true,
+      "labels": []
+    },
+    {
+      "id": "#41",
+      "title": "Import glTF : normales invers\u00e9es",
+      "objective": null,
+      "project": "lowpoly-engine",
+      "state": "queued",
+      "session": null,
+      "source": "issue #41",
+      "assignee": null,
+      "mine": false,
+      "labels": []
+    },
+    {
+      "id": "#38",
+      "title": "Ombres en cascade",
+      "objective": null,
+      "project": "lowpoly-engine",
+      "state": "working",
+      "session": null,
+      "source": "issue #38",
+      "assignee": null,
+      "mine": false,
+      "labels": []
+    },
+    {
+      "id": "#39",
+      "title": "Profilage du rendu",
+      "objective": null,
+      "project": "lowpoly-engine",
+      "state": "queued",
+      "session": null,
+      "source": "issue #39",
+      "assignee": null,
+      "mine": false,
+      "labels": []
+    },
+    {
+      "id": "#40",
+      "title": "Sc\u00e8ne de test glTF",
+      "objective": null,
+      "project": "lowpoly-engine",
+      "state": "queued",
+      "session": null,
+      "source": "issue #40",
+      "assignee": null,
+      "mine": false,
+      "labels": []
+    },
+    {
+      "id": "#35",
+      "title": "Shader toon",
+      "objective": null,
+      "project": "lowpoly-engine",
+      "state": "done",
+      "session": null,
+      "source": "issue #35",
+      "assignee": null,
+      "mine": false,
+      "labels": []
+    },
+    {
+      "id": "#42",
+      "title": "Export Web",
+      "objective": null,
+      "project": "lowpoly-engine",
+      "state": "queued",
+      "session": null,
+      "source": "issue #42",
+      "assignee": null,
+      "mine": false,
+      "labels": []
+    },
+    {
+      "id": "#43",
+      "title": "Hot reload des shaders",
+      "objective": null,
+      "project": "lowpoly-engine",
+      "state": "queued",
+      "session": null,
+      "source": "issue #43",
+      "assignee": null,
+      "mine": false,
+      "labels": []
+    },
+    {
+      "id": "#44",
+      "title": "Physique : capsules",
+      "objective": null,
+      "project": "lowpoly-engine",
+      "state": "queued",
+      "session": null,
+      "source": "issue #44",
+      "assignee": null,
+      "mine": false,
+      "labels": []
+    },
+    {
+      "id": "#45",
+      "title": "CI Windows",
+      "objective": null,
+      "project": "lowpoly-engine",
+      "state": "paused",
+      "session": null,
+      "source": "issue #45",
+      "assignee": null,
+      "mine": false,
+      "labels": []
     }
   ],
   "levers": {
     "t2": [
       {
         "label": "Mettre gemini sur les tests",
-        "note": "libère pro pour le code · quota gemini à 31 %",
-        "result": "fin 11 déc"
+        "note": "lib\u00e8re pro pour le code \u00b7 quota gemini \u00e0 31 %",
+        "result": "fin 11 d\u00e9c"
       },
       {
-        "label": "4 sessions en parallèle au lieu de 3",
+        "label": "4 sessions en parall\u00e8le au lieu de 3",
         "note": "+8 % de la semaine de pro",
-        "result": "fin 12 déc"
+        "result": "fin 12 d\u00e9c"
       },
       {
         "label": "Repousser la cible",
-        "note": "aucun coût",
-        "result": "fin 14 déc"
+        "note": "aucun co\u00fbt",
+        "result": "fin 14 d\u00e9c"
       }
     ]
   }

@@ -228,6 +228,9 @@ pub struct Ticket {
     /// Where it lives: "issue #59", "PR #93", "docs/backlog.md".
     pub source: String,
     pub assignee: Option<String>,
+    /// Assigned to the human rather than to an agent.
+    pub mine: bool,
+    pub labels: Vec<String>,
 }
 
 /// One day of the account capacity, past (consumed) or planned.
@@ -317,6 +320,10 @@ pub struct Project {
     pub autonomy: Autonomy,
     /// Where the tickets of the project live; `None` when it has no source.
     pub ticket_source: TicketSource,
+    /// `owner/name` on GitHub, when the project has a remote.
+    pub repo: Option<String>,
+    /// Last synchronisation with the source of tickets.
+    pub synced_at: Option<Timestamp>,
     /// A backlog file found in the repository, offered as a source when there is none.
     pub backlog_file: Option<String>,
     /// Agent slots of the project.
@@ -480,6 +487,14 @@ pub enum Command {
     ConnectSource {
         project: String,
         source: TicketSource,
+    },
+    /// Reads the source of tickets again (all projects when `project` is empty).
+    SyncTickets {
+        project: Option<String>,
+    },
+    /// Hands a ticket to an agent: it is queued and starts when a slot frees up.
+    GiveToAgent {
+        ticket: String,
     },
     SwitchAccount {
         from: String,
@@ -849,6 +864,204 @@ pub enum DetailChange {
 pub struct DetailDelta {
     pub seq: u64,
     pub change: DetailChange,
+}
+
+// ---------------------------------------------------------------------------
+// Capacity page: what the accounts can still carry.
+// ---------------------------------------------------------------------------
+
+/// The switch an account is about to make, shown as an alert.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SwitchAlert {
+    pub account: String,
+    pub pct: u32,
+    pub sessions: u32,
+    pub target: String,
+    /// Share of the window at which the automatic switch happens.
+    pub threshold: u32,
+}
+
+/// Per-account figures that the snapshot does not carry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountReport {
+    pub account: String,
+    pub default: bool,
+    /// The last 7 days, oldest first: share of the week (subscription, percent of 6), cents (API key) or requests (daily quota).
+    pub week: Vec<u32>,
+    /// Forecast share of the week at its end, for a subscription.
+    pub forecast_pct: Option<u32>,
+    pub today_cents: Option<u64>,
+    pub stop_cents: Option<u64>,
+    /// When a daily quota resets.
+    pub resets_at: Option<Timestamp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProjectShare {
+    pub project: String,
+    pub pct: u32,
+    pub note: String,
+}
+
+/// One day of the 30-day charts: the load by project (same order as the projects) and the cache hit rate.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DayLoad {
+    pub day: Timestamp,
+    pub shares: Vec<u32>,
+    /// Cache hit rate in tenths of a percent.
+    pub hit_tenths: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export)]
+pub enum Share {
+    /// Share of the weekly capacity, in percent.
+    Percent {
+        pct: u32,
+    },
+    Dollars {
+        cents: u64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TopSession {
+    pub title: String,
+    pub account: String,
+    pub share: Share,
+    pub secs: u32,
+    pub cache_pct: u32,
+    pub session: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CapacityReport {
+    pub alert: Option<SwitchAlert>,
+    pub week_pct: u32,
+    pub forecast_pct: u32,
+    /// The account that will be full first, and when.
+    pub full_account: Option<String>,
+    pub full_at: Option<Timestamp>,
+    pub accounts: Vec<AccountReport>,
+    pub projects: Vec<ProjectShare>,
+    pub days: Vec<DayLoad>,
+    pub top: Vec<TopSession>,
+}
+
+// ---------------------------------------------------------------------------
+// Journal page: the review of a period and the history of sessions.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum BilanPeriod {
+    Day,
+    Week,
+    Month,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BilanProject {
+    pub project: String,
+    pub ok: u32,
+    pub bad: u32,
+    pub open: u32,
+    pub note: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BilanItem {
+    pub title: String,
+    pub detail: String,
+    pub at: Timestamp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum StuckKind {
+    Failed,
+    Drift,
+    Waiting,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Stuck {
+    pub kind: StuckKind,
+    pub title: String,
+    pub detail: String,
+}
+
+/// The review of a period, compared with the previous one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Bilan {
+    pub period: BilanPeriod,
+    pub from: Timestamp,
+    pub to: Timestamp,
+    pub shipped: u32,
+    pub shipped_prev: u32,
+    pub agent_secs: u64,
+    pub agent_secs_prev: u64,
+    pub human_secs: u64,
+    pub human_secs_prev: u64,
+    pub capacity_pct: u32,
+    pub capacity_pct_prev: u32,
+    pub fixed: u32,
+    pub failures: u32,
+    pub projects: Vec<BilanProject>,
+    pub delivered: Vec<BilanItem>,
+    pub stuck: Vec<Stuck>,
+    /// The sentence about the objective that drifts, when one does.
+    pub drift: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HistoryItem {
+    pub id: String,
+    pub title: String,
+    pub state: SessionState,
+    pub result: String,
+    pub project: String,
+    pub cost_cents: u64,
+    pub secs: u32,
+    pub at: Timestamp,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HistoryDay {
+    pub day: Timestamp,
+    pub items: Vec<HistoryItem>,
+}
+
+/// An event of the full journal that matches a search.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct JournalHit {
+    pub kind: String,
+    pub session: String,
+    pub at: Timestamp,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct History {
+    pub days: Vec<HistoryDay>,
+    pub hits: Vec<JournalHit>,
 }
 
 /// Answer of the daemon to an `Intent`.
