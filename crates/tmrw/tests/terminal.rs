@@ -701,6 +701,47 @@ async fn both_clients_open_the_conversation_with_the_instructions_and_leave_the_
 }
 
 #[tokio::test]
+async fn the_tool_specs_do_not_follow_the_subagent_limit_of_the_machine() {
+    let mut requests = Vec::new();
+    for limit in [2, 7] {
+        let sandbox = Sandbox::new();
+        let config = sandbox.dir.path().join("config");
+        std::fs::create_dir_all(config.join("tmrw")).unwrap();
+        std::fs::write(
+            config.join("tmrw/tmrw.jsonc"),
+            format!(r#"{{ "subagents": {limit} }}"#),
+        )
+        .unwrap();
+        let config = config.display().to_string();
+        let provider = Scripted::new(vec![answer("Ok.")]);
+        let Live {
+            harness,
+            mut connection,
+            ..
+        } = sandbox
+            .launch(
+                &[],
+                Audience::Terminal,
+                Startup::Settled,
+                &[
+                    ("XDG_CONFIG_HOME", &config),
+                    ("XDG_DATA_HOME", &config),
+                    ("XDG_STATE_HOME", &config),
+                ],
+                &provider,
+            )
+            .await
+            .unwrap();
+        say(&mut connection, "hi").await;
+        requests.push(provider.requests().remove(0));
+        drop(connection);
+        harness.shutdown().await;
+    }
+    assert!(requests[0].tools.iter().any(|tool| tool.name == "Task"));
+    assert_eq!(requests[0].tools, requests[1].tools);
+}
+
+#[tokio::test]
 async fn a_resume_sends_the_context_it_started_with_even_when_the_files_changed() {
     let sandbox = Sandbox::new();
     std::fs::write(sandbox.work().join("CLAUDE.md"), "Use tabs.").unwrap();

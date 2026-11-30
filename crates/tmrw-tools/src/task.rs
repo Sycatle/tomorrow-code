@@ -464,8 +464,8 @@ impl Background {
         let mut state = self.lock();
         if state.running >= self.limit {
             return Err(format!(
-                "Concurrent subagent limit reached ({} running). Do not retry \
-                 now: wait for a running agent to finish, or do the work yourself.",
+                "Concurrent subagent limit reached (at most {} at once, all running). Do not \
+                 retry now: wait for a running agent to finish, or do the work yourself.",
                 self.limit
             ));
         }
@@ -567,7 +567,8 @@ impl Task {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let limit = self.background.limit();
+        // The limit stays out of the text: it follows the machine, and the specs are part of the
+        // cached prompt prefix. A launch beyond it is refused with the figure.
         format!(
             "Launch a new agent to handle complex, multi-step tasks autonomously.\n\n\
              Available agent types and the tools they have access to:\n{agents}\n\n\
@@ -586,7 +587,8 @@ impl Task {
              concise summary of the result.\n\
              3. Set run_in_background to true to launch the agent in the background: the call \
              returns at once with an agent id, and you are notified with the result when it \
-             completes. At most {limit} agents run at the same time.\n\
+             completes. The number of agents that run at the same time is limited: a launch \
+             beyond the limit is refused.\n\
              4. Each agent invocation starts with a fresh context and nothing else: your prompt \
              is its only input. Brief it like a colleague who has not seen the conversation: say \
              what to do, what to return, and include the paths and details it needs. Tell it \
@@ -983,13 +985,20 @@ mod tests {
         let two = Background::with_limit(2);
         let held = [two.acquire().unwrap(), two.acquire().unwrap()];
         let refusal = two.acquire().err().unwrap();
-        assert!(refusal.contains("(2 running)"), "{refusal}");
+        assert!(refusal.contains("at most 2 at once"), "{refusal}");
         drop(held);
 
         let none = Background::with_limit(0);
         assert_eq!(none.limit(), 1);
-        let task = Task::new(Background::with_limit(7), Arc::new(Unused), Vec::new());
-        assert!(task.description().contains("At most 7 agents"));
+    }
+
+    #[test]
+    fn the_spec_does_not_depend_on_the_limit() {
+        let spec =
+            |limit| Task::new(Background::with_limit(limit), Arc::new(Unused), Vec::new()).spec();
+        let (two, seven) = (spec(2), spec(7));
+        assert_eq!(two.description, seven.description);
+        assert_eq!(two.input_schema, seven.input_schema);
     }
 
     struct Unused;
