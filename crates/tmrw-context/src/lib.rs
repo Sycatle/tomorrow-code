@@ -1,11 +1,19 @@
-//! Context projection and system prompt assembly (core, family layers, per-model table, step
-//! guidance), canonical prefix, cache breakpoints and TTL, masking, compaction (ADR 0007, 0015).
+//! The model-family profile (ADR 0016): what depends on the family of a model and not on the
+//! provider that serves it. The provider declares what the API can do (`Capabilities`); the
+//! profile says how the family is best driven: the prompt layer, the edit format, the default
+//! effort, the small model `WebFetch` reads with and the tools.
 //!
-//! The model-family profile (ADR 0016) lives here: what depends on the family of a model and not
-//! on the provider that serves it. The provider declares what the API can do (`Capabilities`);
-//! the profile says how the family is best driven.
+//! The rest of the context work of ADR 0007 and 0015 lives elsewhere: the system prompt is
+//! assembled by the headless run in `tmrw` (`headless/mod.rs`, which appends the layer of the
+//! profile) and the cache breakpoints are placed by the adapters of `tmrw-provider`. Masking and
+//! compaction are not implemented yet.
 
-use tmrw_provider::{COMPAT, Effort, GEMINI, OPENAI, is_local_endpoint, route, split_endpoint};
+use tmrw_provider::{ANTHROPIC, Effort, GEMINI, OPENAI, is_local_endpoint, route, split_endpoint};
+
+/// The small model `WebFetch` reads a page with on Anthropic.
+const CLAUDE_FETCH_MODEL: &str = "claude-haiku-4-5";
+/// The small model `WebFetch` reads a page with on Gemini.
+const GEMINI_FETCH_MODEL: &str = "gemini-2.5-flash";
 
 /// A model family: models of one family share a prompt, an edit format and an effort scale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,12 +32,8 @@ impl Family {
     /// it is Claude's, the default; `endpoint/model` is the family of the model, unless the
     /// endpoint is local.
     pub fn of(model: &str) -> Self {
-        let provider = route(model);
-        if provider != COMPAT {
-            return Self::served_by(provider);
-        }
         let Some((endpoint, name)) = split_endpoint(model) else {
-            return Self::Generic;
+            return Self::served_by(route(model));
         };
         if is_local_endpoint(endpoint) {
             return Self::Local;
@@ -44,13 +48,60 @@ impl Family {
         }
     }
 
-    /// The family of the models a provider serves.
+    /// The family of the models a provider serves; a provider this crate does not know serves
+    /// models nothing is known of.
     pub fn served_by(provider: &str) -> Self {
         match provider {
+            ANTHROPIC => Self::Claude,
             OPENAI => Self::Gpt,
             GEMINI => Self::Gemini,
-            COMPAT => Self::Generic,
-            _ => Self::Claude,
+            _ => Self::Generic,
+        }
+    }
+
+    /// How this family is driven.
+    pub fn profile(self) -> Profile {
+        match self {
+            Self::Claude => Profile {
+                family: self,
+                system_layer: "",
+                edit_format: EditFormat::EditWrite,
+                effort: None,
+                fetch_model: Some(CLAUDE_FETCH_MODEL),
+                tools: ToolSet::Full,
+            },
+            Self::Gpt => Profile {
+                family: self,
+                system_layer: GPT_LAYER,
+                edit_format: EditFormat::ApplyPatch,
+                effort: Some(Effort::Medium),
+                fetch_model: None,
+                tools: ToolSet::Full,
+            },
+            Self::Gemini => Profile {
+                family: self,
+                system_layer: GEMINI_LAYER,
+                edit_format: EditFormat::EditWrite,
+                effort: None,
+                fetch_model: Some(GEMINI_FETCH_MODEL),
+                tools: ToolSet::Full,
+            },
+            Self::Local => Profile {
+                family: self,
+                system_layer: LOCAL_LAYER,
+                edit_format: EditFormat::EditWrite,
+                effort: None,
+                fetch_model: None,
+                tools: ToolSet::Core,
+            },
+            Self::Generic => Profile {
+                family: self,
+                system_layer: GENERIC_LAYER,
+                edit_format: EditFormat::EditWrite,
+                effort: None,
+                fetch_model: None,
+                tools: ToolSet::Full,
+            },
         }
     }
 }
@@ -73,17 +124,63 @@ pub enum ToolSet {
     Core,
 }
 
+/// How a family of models is driven. Only [`Family::profile`] builds one, so the parts of a
+/// profile always agree with its family; [`Profile::behind_endpoint`] is the one adjustment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Profile {
-    pub family: Family,
+    family: Family,
+    system_layer: &'static str,
+    edit_format: EditFormat,
+    effort: Option<Effort>,
+    fetch_model: Option<&'static str>,
+    tools: ToolSet,
+}
+
+impl Profile {
+    /// The profile of a model, by name.
+    pub fn of(model: &str) -> Self {
+        let profile = Family::of(model).profile();
+        match split_endpoint(model) {
+            Some(_) => profile.behind_endpoint(),
+            None => profile,
+        }
+    }
+
+    /// The profile of a model reached through an endpoint only: the small model of its family
+    /// is not reachable there, so `WebFetch` reads with the model of the session.
+    pub fn behind_endpoint(self) -> Self {
+        Self {
+            fetch_model: None,
+            ..self
+        }
+    }
+
+    pub fn family(&self) -> Family {
+        self.family
+    }
+
     /// Appended to the base system prompt; empty when the base already suits the family.
-    pub system_layer: &'static str,
-    pub edit_format: EditFormat,
+    pub fn system_layer(&self) -> &'static str {
+        self.system_layer
+    }
+
+    pub fn edit_format(&self) -> EditFormat {
+        self.edit_format
+    }
+
     /// The effort used when the user asks for none.
-    pub effort: Option<Effort>,
+    pub fn effort(&self) -> Option<Effort> {
+        self.effort
+    }
+
     /// The small model `WebFetch` reads a page with; `None` uses the model of the session.
-    pub fetch_model: Option<&'static str>,
-    pub tools: ToolSet,
+    pub fn fetch_model(&self) -> Option<&'static str> {
+        self.fetch_model
+    }
+
+    pub fn tools(&self) -> ToolSet {
+        self.tools
+    }
 }
 
 const GPT_LAYER: &str = "Keep going until the task is done: do not stop at a plan, and do not ask \
@@ -106,64 +203,6 @@ Glob, read only what you need. Answer in a few short lines.";
 const GENERIC_LAYER: &str = "Read a file before you edit it. Give tool arguments as valid JSON \
 that matches the tool's schema. Keep going until the task is done, then say what changed in a \
 few lines.";
-
-pub fn profile(model: &str) -> Profile {
-    let profile = profile_of(Family::of(model));
-    // A model behind an endpoint is reached through that endpoint only: the small model of its
-    // family is not.
-    match route(model) == COMPAT {
-        true => Profile {
-            fetch_model: None,
-            ..profile
-        },
-        false => profile,
-    }
-}
-
-pub fn profile_of(family: Family) -> Profile {
-    match family {
-        Family::Claude => Profile {
-            family: Family::Claude,
-            system_layer: "",
-            edit_format: EditFormat::EditWrite,
-            effort: None,
-            fetch_model: Some("claude-haiku-4-5"),
-            tools: ToolSet::Full,
-        },
-        Family::Gpt => Profile {
-            family: Family::Gpt,
-            system_layer: GPT_LAYER,
-            edit_format: EditFormat::ApplyPatch,
-            effort: Some(Effort::Medium),
-            fetch_model: None,
-            tools: ToolSet::Full,
-        },
-        Family::Gemini => Profile {
-            family: Family::Gemini,
-            system_layer: GEMINI_LAYER,
-            edit_format: EditFormat::EditWrite,
-            effort: None,
-            fetch_model: Some("gemini-2.5-flash"),
-            tools: ToolSet::Full,
-        },
-        Family::Local => Profile {
-            family: Family::Local,
-            system_layer: LOCAL_LAYER,
-            edit_format: EditFormat::EditWrite,
-            effort: None,
-            fetch_model: None,
-            tools: ToolSet::Core,
-        },
-        Family::Generic => Profile {
-            family: Family::Generic,
-            system_layer: GENERIC_LAYER,
-            edit_format: EditFormat::EditWrite,
-            effort: None,
-            fetch_model: None,
-            tools: ToolSet::Full,
-        },
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -211,29 +250,120 @@ mod tests {
 
     #[test]
     fn a_local_model_gets_a_short_prompt_and_the_core_tools_and_any_other_the_full_set() {
-        let local = profile("ollama/qwen3:8b");
-        assert_eq!(local.tools, ToolSet::Core);
-        assert_eq!(local.edit_format, EditFormat::EditWrite);
-        assert!(local.system_layer.len() < 400);
-        assert_eq!(profile("deepseek/deepseek-chat").tools, ToolSet::Full);
-        let gemini = profile("gemini-2.5-pro");
-        assert_eq!(gemini.tools, ToolSet::Full);
-        assert_eq!(gemini.edit_format, EditFormat::EditWrite);
-        assert_eq!(gemini.fetch_model, Some("gemini-2.5-flash"));
+        let local = Profile::of("ollama/qwen3:8b");
+        assert_eq!(local.tools(), ToolSet::Core);
+        assert_eq!(local.edit_format(), EditFormat::EditWrite);
+        assert!(local.system_layer().len() < 400);
+        assert_eq!(Profile::of("deepseek/deepseek-chat").tools(), ToolSet::Full);
+        let gemini = Profile::of("gemini-2.5-pro");
+        assert_eq!(gemini.tools(), ToolSet::Full);
+        assert_eq!(gemini.edit_format(), EditFormat::EditWrite);
+        assert_eq!(gemini.fetch_model(), Some("gemini-2.5-flash"));
     }
 
     #[test]
     fn gpt_edits_with_patches_and_reasons_at_medium_by_default() {
-        let gpt = profile("gpt-5.5");
-        assert_eq!(gpt.edit_format, EditFormat::ApplyPatch);
-        assert_eq!(gpt.effort, Some(Effort::Medium));
-        assert!(gpt.system_layer.contains("apply_patch"));
-        assert_eq!(gpt.fetch_model, None);
+        let gpt = Profile::of("gpt-5.5");
+        assert_eq!(gpt.edit_format(), EditFormat::ApplyPatch);
+        assert_eq!(gpt.effort(), Some(Effort::Medium));
+        assert!(gpt.system_layer().contains("apply_patch"));
+        assert_eq!(gpt.fetch_model(), None);
 
-        let claude = profile("claude-sonnet-4-5");
-        assert_eq!(claude.edit_format, EditFormat::EditWrite);
-        assert_eq!(claude.effort, None);
-        assert!(claude.system_layer.is_empty());
-        assert_eq!(claude.fetch_model, Some("claude-haiku-4-5"));
+        let claude = Profile::of("claude-sonnet-4-5");
+        assert_eq!(claude.edit_format(), EditFormat::EditWrite);
+        assert_eq!(claude.effort(), None);
+        assert!(claude.system_layer().is_empty());
+        assert_eq!(claude.fetch_model(), Some("claude-haiku-4-5"));
+    }
+
+    #[test]
+    fn a_model_behind_an_endpoint_has_no_small_model_to_fetch_with() {
+        assert_eq!(
+            Profile::of("claude-sonnet-4-5").fetch_model(),
+            Family::Claude.profile().fetch_model()
+        );
+        let routed = Profile::of("openrouter/anthropic/claude-sonnet-4.5");
+        assert_eq!(routed.family(), Family::Claude);
+        assert_eq!(routed.fetch_model(), None);
+        assert_eq!(routed, Family::Claude.profile().behind_endpoint());
+        assert_eq!(
+            Family::Local.profile().behind_endpoint(),
+            Family::Local.profile()
+        );
+    }
+
+    #[test]
+    fn a_provider_is_served_by_its_family_and_an_unknown_one_by_generic() {
+        assert_eq!(Family::served_by(ANTHROPIC), Family::Claude);
+        assert_eq!(Family::served_by(OPENAI), Family::Gpt);
+        assert_eq!(Family::served_by(GEMINI), Family::Gemini);
+        assert_eq!(Family::served_by("compat"), Family::Generic);
+        assert_eq!(Family::served_by("somewhere-new"), Family::Generic);
+    }
+
+    #[test]
+    fn the_profile_of_each_family_is_pinned() {
+        let claude = Family::Claude.profile();
+        assert_eq!(claude.family(), Family::Claude);
+        assert_eq!(claude.system_layer(), "");
+        assert_eq!(claude.edit_format(), EditFormat::EditWrite);
+        assert_eq!(claude.effort(), None);
+        assert_eq!(claude.fetch_model(), Some("claude-haiku-4-5"));
+        assert_eq!(claude.tools(), ToolSet::Full);
+
+        let gpt = Family::Gpt.profile();
+        assert_eq!(gpt.family(), Family::Gpt);
+        assert_eq!(
+            gpt.system_layer(),
+            "Keep going until the task is done: do not stop at a plan, and do not ask \
+before acting when you can find the answer in the code. Read before you edit. Edit files with the \
+apply_patch tool, not with shell commands that rewrite them. Search with the Grep and Glob tools \
+and read only what you need. Do not repeat a command that already gave you the answer. When you \
+are done, say what changed in a few lines."
+        );
+        assert_eq!(gpt.edit_format(), EditFormat::ApplyPatch);
+        assert_eq!(gpt.effort(), Some(Effort::Medium));
+        assert_eq!(gpt.fetch_model(), None);
+        assert_eq!(gpt.tools(), ToolSet::Full);
+
+        let gemini = Family::Gemini.profile();
+        assert_eq!(gemini.family(), Family::Gemini);
+        assert_eq!(
+            gemini.system_layer(),
+            "Read a file before you edit it, and edit it with the Edit tool. Call \
+independent tools in the same turn instead of one after the other. Search with the Grep and Glob \
+tools and read only what you need. Keep going until the task is done, then say what changed in a \
+few lines."
+        );
+        assert_eq!(gemini.edit_format(), EditFormat::EditWrite);
+        assert_eq!(gemini.effort(), None);
+        assert_eq!(gemini.fetch_model(), Some("gemini-2.5-flash"));
+        assert_eq!(gemini.tools(), ToolSet::Full);
+
+        let local = Family::Local.profile();
+        assert_eq!(local.family(), Family::Local);
+        assert_eq!(
+            local.system_layer(),
+            "Work in small steps. Call one tool at a time, and give its arguments as \
+valid JSON that matches the tool's schema. Read a file before you edit it. Search with Grep and \
+Glob, read only what you need. Answer in a few short lines."
+        );
+        assert_eq!(local.edit_format(), EditFormat::EditWrite);
+        assert_eq!(local.effort(), None);
+        assert_eq!(local.fetch_model(), None);
+        assert_eq!(local.tools(), ToolSet::Core);
+
+        let generic = Family::Generic.profile();
+        assert_eq!(generic.family(), Family::Generic);
+        assert_eq!(
+            generic.system_layer(),
+            "Read a file before you edit it. Give tool arguments as valid JSON \
+that matches the tool's schema. Keep going until the task is done, then say what changed in a \
+few lines."
+        );
+        assert_eq!(generic.edit_format(), EditFormat::EditWrite);
+        assert_eq!(generic.effort(), None);
+        assert_eq!(generic.fetch_model(), None);
+        assert_eq!(generic.tools(), ToolSet::Full);
     }
 }

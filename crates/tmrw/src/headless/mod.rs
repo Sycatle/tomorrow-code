@@ -60,7 +60,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::{Value, json};
-use tmrw_context::Family;
+use tmrw_context::{Family, Profile};
 use tmrw_core::{AgentConfig, Command, Core, Event, MAX_TURNS, ResumedHistory, SessionId};
 use tmrw_mcp::{Manager, Settings, Status};
 use tmrw_provider::{ContentBlock, Message, Provider, StopReason, Usage};
@@ -186,12 +186,9 @@ async fn run_inner(
     // `--provider` decides the family of a model whose name does not say; a model behind a local
     // endpoint of the user's is a small local model, whatever the endpoint is called.
     let profile = match (cli.provider, env.local) {
-        (Some(provider), _) => tmrw_context::profile_of(Family::served_by(provider.name())),
-        (None, true) => tmrw_context::Profile {
-            fetch_model: None,
-            ..tmrw_context::profile_of(Family::Local)
-        },
-        (None, false) => tmrw_context::profile(&model),
+        (Some(provider), _) => Family::served_by(provider.name()).profile(),
+        (None, true) => Family::Local.profile().behind_endpoint(),
+        (None, false) => Profile::of(&model),
     };
     let (tools, started_shells) = subagents::registry(
         &env.cwd,
@@ -209,11 +206,11 @@ async fn run_inner(
     );
     *shells = Some(started_shells);
     let system = manager.note().map_or_else(
-        || system_prompt(cli, &cwd, profile.system_layer),
+        || system_prompt(cli, &cwd, profile.system_layer()),
         |note| {
             format!(
                 "{}\n\n{note}",
-                system_prompt(cli, &cwd, profile.system_layer)
+                system_prompt(cli, &cwd, profile.system_layer())
             )
         },
     );
@@ -229,7 +226,7 @@ async fn run_inner(
         model: model.clone(),
         system: system.into(),
         allowed_tools: None,
-        effort: cli.effort.or(profile.effort),
+        effort: cli.effort.or(profile.effort()),
         journal: Some(Arc::new(writer.clone())),
         max_turns: cli.max_turns,
     });

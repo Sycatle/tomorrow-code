@@ -69,7 +69,7 @@ pub fn registry(
     let specs = OnceLock::new();
     let factory: ToolFactory = Arc::new(move || {
         let mut tools = host.tools();
-        if host.profile.tools == ToolSet::Full {
+        if host.profile.tools() == ToolSet::Full {
             tools.register_shared(task.clone());
         }
         tools.enable_tool_search(capabilities.deferred_tools);
@@ -103,7 +103,7 @@ impl SubagentHost for Host {
         tools.register(Guarded::new(Grep::new(self.cwd.clone()), &self.permissions));
         tools.register(Guarded::new(Glob::new(self.cwd.clone()), &self.permissions));
         tools.register(Guarded::new(self.bash.clone(), &self.permissions));
-        match self.profile.edit_format {
+        match self.profile.edit_format() {
             EditFormat::EditWrite => {
                 tools.register(Guarded::new(Edit::new(files.clone()), &self.permissions));
                 tools.register(Guarded::new(
@@ -118,7 +118,7 @@ impl SubagentHost for Host {
         }
         // A small model picks the wrong tool among many: it gets these six and nothing else, no
         // subagents and no MCP tools.
-        if self.profile.tools == ToolSet::Core {
+        if self.profile.tools() == ToolSet::Core {
             return tools;
         }
         tools.register(Guarded::new(
@@ -129,7 +129,7 @@ impl SubagentHost for Host {
         tools.register(Guarded::new(
             WebFetch::new(
                 self.provider.clone(),
-                self.profile.fetch_model.unwrap_or(&self.model),
+                self.profile.fetch_model().unwrap_or(&self.model),
             ),
             &self.permissions,
         ));

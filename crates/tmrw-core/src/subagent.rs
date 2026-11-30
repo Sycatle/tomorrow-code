@@ -102,7 +102,10 @@ impl SubagentRunner for Subagents {
             specs: tools.shared_specs(),
             tools,
             provider,
-            effort: self.host.effort().or(tmrw_context::profile(&model).effort),
+            effort: self
+                .host
+                .effort()
+                .or(tmrw_context::Profile::of(&model).effort()),
             model,
             system: child.system.into(),
             allowed_tools: None,
