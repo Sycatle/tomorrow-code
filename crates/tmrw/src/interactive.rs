@@ -43,6 +43,10 @@ impl PermissionControl for Controls {
     fn cycle_mode(&self) -> String {
         self.0.cycle_mode().name().to_owned()
     }
+
+    fn may_attach(&self, path: &std::path::Path) -> bool {
+        self.0.may_attach(path)
+    }
 }
 
 /// Runs the terminal client until the user quits and returns the exit code. `preflight` is what

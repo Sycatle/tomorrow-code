@@ -93,18 +93,18 @@ pub(crate) struct SettingsFiles {
 
 impl SettingsFiles {
     /// Reads the three settings files of Claude Code: `settings.json` in `config_dir`
-    /// (`~/.claude`), then `.claude/settings.json` and `.claude/settings.local.json` of `cwd`; and
+    /// (`~/.claude`), then `.claude/settings.json` and `.claude/settings.local.json` of the project `root`; and
     /// the files of tmrw (JSONC): the shared `.tmrw/tmrw.jsonc` beside the project settings, and
     /// the personal `.tmrw/tmrw.local.jsonc`, where "don't ask again" rules are kept, beside the
     /// local settings (ADR 0019). A missing file is skipped.
-    pub(crate) fn read(cwd: &Path, config_dir: &Path) -> Self {
-        let project = cwd.join(".claude");
+    pub(crate) fn read(root: &Path, config_dir: &Path) -> Self {
+        let project = root.join(".claude");
         Self::from_candidates([
             (Source::User, config_dir.join("settings.json"), config_dir),
-            (Source::Project, project.join("settings.json"), cwd),
-            (Source::Project, cwd.join(TMRW_SHARED), cwd),
-            (Source::Local, project.join("settings.local.json"), cwd),
-            (Source::Local, cwd.join(TMRW_LOCAL), cwd),
+            (Source::Project, project.join("settings.json"), root),
+            (Source::Project, root.join(TMRW_SHARED), root),
+            (Source::Local, project.join("settings.local.json"), root),
+            (Source::Local, root.join(TMRW_LOCAL), root),
         ])
     }
 

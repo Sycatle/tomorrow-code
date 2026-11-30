@@ -10,9 +10,10 @@ mod schema;
 mod store;
 mod tuning;
 
-pub use config::{Config, ConfigError, ToolOutputSettings};
+pub use config::{Config, ConfigError, ToolOutputSettings, project_root};
 pub use dirs::{Dirs, NoHome};
 pub use jsonc::to_json as jsonc_to_json;
+pub use jsonc_edit::{Document, EditError};
 pub use machine::{Disk, FirstRun, Gpu, Machine, Memory, Report, Role, Section, Tool};
 pub use probe::Probe;
 pub use schema::{

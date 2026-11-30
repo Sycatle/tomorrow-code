@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use futures::future::BoxFuture;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tmrw_policy::{
     Ask, AskKind, Behavior, Confinement, DENIED_PREFIX, Decision, Mode, NetworkPolicy, Policy,
 };
@@ -136,12 +136,14 @@ impl Permissions {
     ) -> Self {
         policy.add_rules(Behavior::Allow, allowed);
         policy.add_rules(Behavior::Deny, disallowed);
+        // The rules go where the policy reads them: the root of the project.
+        let local = LocalSettings::of(policy.project_root());
         Self {
             live: Arc::new(RwLock::new(Live { policy, mode })),
             sandbox: SandboxState::Off,
             audience,
             cwd: cwd.to_path_buf(),
-            local: LocalSettings::of(cwd),
+            local,
         }
     }
 
@@ -254,6 +256,15 @@ impl Permissions {
         }
     }
 
+    /// Whether the file `path`, which the user mentioned with `@`, may travel with their prompt:
+    /// no when a rule denies `Read` on it or when it is a protected path.
+    pub fn may_attach(&self, path: &Path) -> bool {
+        let live = self.read();
+        let input = json!({ "file_path": path });
+        !matches!(live.policy.check("Read", &input), Decision::Deny(_))
+            && !live.policy.protects(path)
+    }
+
     /// The hosts `WebSearch` leaves out of its results.
     pub fn blocked_search_domains(&self) -> Vec<String> {
         self.read().policy.blocked_search_domains()
@@ -276,6 +287,11 @@ impl Permissions {
             format!(
                 "{DENIED_PREFIX} {ask}, and {cannot_ask}. No flag grants \
                  sandbox_escape: run the command without dangerouslyDisableSandbox."
+            )
+        } else if ask.kind() == AskKind::Protected {
+            format!(
+                "{DENIED_PREFIX} {ask}, and {cannot_ask}. No allow rule covers a protected \
+                 path: leave it alone, or run with --permission-mode bypassPermissions."
             )
         } else {
             format!(
@@ -319,7 +335,10 @@ impl Permissions {
             tool: tool.to_owned(),
             summary: summarize(tool, input),
             reason: ask.reason().to_owned(),
-            rule: rule_for(tool, input, &self.cwd),
+            // An allow rule would not stop the question for a protected path: none is offered.
+            rule: (ask.kind() != AskKind::Protected)
+                .then(|| rule_for(tool, input, &self.cwd))
+                .flatten(),
             agent: None,
         };
         match ask_user(question).await {
@@ -690,6 +709,56 @@ mod tests {
         let refusal = admit_with(&no, &p, "Bash", input).await.unwrap_err();
         assert!(refusal.starts_with(DENIED_PREFIX), "{refusal}");
         assert!(refusal.contains("use git show"), "{refusal}");
+    }
+
+    #[tokio::test]
+    async fn a_protected_path_is_put_to_the_person_with_no_rule_to_remember_and_refused_headless() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::AcceptEdits);
+        let person = Person::new(Answer::Allow);
+        let own = json!({ "file_path": "src/a.rs" });
+        assert!(admit_with(&person, &p, "Edit", own).await.is_ok());
+        assert!(person.asked.lock().unwrap().is_empty());
+
+        let settings = json!({ "file_path": ".tmrw/tmrw.local.jsonc" });
+        assert!(
+            admit_with(&person, &p, "Edit", settings.clone())
+                .await
+                .is_ok()
+        );
+        let asked = person.asked.lock().unwrap().remove(0);
+        assert_eq!(asked.rule, None, "an allow rule cannot stop this question");
+
+        let headless = Permissions::with_flags(
+            Policy::new(Mode::AcceptEdits, dir.path(), None),
+            PermissionMode::AcceptEdits,
+            &["Edit".to_owned()],
+            &[],
+            Audience::Headless,
+            dir.path(),
+        );
+        let refusal = headless.admit("Edit", settings).await.unwrap_err();
+        assert!(refusal.contains("protected path"), "{refusal}");
+    }
+
+    #[test]
+    fn a_mentioned_file_is_attached_unless_a_deny_rule_or_the_protected_list_refuses_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = Policy::new(Mode::Default, dir.path(), None);
+        let p = Permissions::with_flags(
+            policy,
+            PermissionMode::Default,
+            &[],
+            &["Read(secrets/**)".to_owned()],
+            Audience::Terminal,
+            dir.path(),
+        );
+
+        assert!(p.may_attach(&dir.path().join("src/a.rs")));
+        assert!(!p.may_attach(&dir.path().join(".env")));
+        assert!(!p.may_attach(&dir.path().join(".env.local")));
+        assert!(!p.may_attach(&dir.path().join(".claude/settings.json")));
+        assert!(!p.may_attach(&dir.path().join("secrets/key.pem")));
     }
 
     #[tokio::test]

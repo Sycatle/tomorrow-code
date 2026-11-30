@@ -294,6 +294,8 @@ fn the_account_comes_from_the_flag_then_the_project_then_the_user_file() {
     std::fs::create_dir_all(&user).unwrap();
     let nested = home.path("work/src");
     std::fs::create_dir(&nested).unwrap();
+    // The project root is the git root: the settings file at `work/` is found from `work/src`.
+    std::fs::create_dir(home.path("work/.git")).unwrap();
 
     // Every choice below names an account that does not exist, so the run stops before any
     // request and the error shows which file chose.

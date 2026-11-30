@@ -1015,6 +1015,10 @@ mod tests {
         fn cycle_mode(&self) -> String {
             "plan".into()
         }
+
+        fn may_attach(&self, _path: &std::path::Path) -> bool {
+            true
+        }
     }
 
     fn asking() -> App {

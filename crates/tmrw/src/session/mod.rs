@@ -205,6 +205,7 @@ impl Harness {
             .await
             .map_err(|error| format!("cannot read the instructions: {error}"))?
         };
+        warnings.extend(instructions.warnings().iter().cloned());
         let subagents = crate::settings::subagent_limit(&env.cwd, &env.vars);
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         settings.config = cli.mcp_config.clone();

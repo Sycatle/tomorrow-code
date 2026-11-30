@@ -1134,6 +1134,40 @@ fn the_shared_file_of_tmrw_is_read_and_merged_with_the_local_one_as_claude_code_
 }
 
 #[test]
+fn the_settings_are_those_of_the_repository_root_when_the_session_starts_in_a_subdirectory() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join(".git")).unwrap();
+    std::fs::create_dir_all(root.path().join(".claude")).unwrap();
+    std::fs::write(
+        root.path().join(".claude/settings.json"),
+        r#"{ "permissions": { "deny": ["Bash(rm:*)"] } }"#,
+    )
+    .unwrap();
+    let nested = root.path().join("crates/a");
+    std::fs::create_dir_all(nested.join(".claude")).unwrap();
+    // A file in between is not a second project: only the root's counts.
+    std::fs::write(
+        nested.join(".claude/settings.json"),
+        r#"{ "permissions": { "deny": ["Bash(ls:*)"] } }"#,
+    )
+    .unwrap();
+
+    let mut policy = Policy::new(Mode::AcceptEdits, &nested, None);
+    policy.load_settings(&root.path().join("nothing"));
+
+    assert!(is_deny(&bash(&policy, "rm x")));
+    assert!(!is_deny(&bash(&policy, "ls")));
+    // The protected files are the root's too, though it is above the working directory.
+    policy.add_directory(root.path());
+    assert!(is_allow(&edit(
+        &policy,
+        &root.path().join("a.txt").to_string_lossy()
+    )));
+    let settings = root.path().join(".tmrw/tmrw.local.jsonc");
+    assert!(is_ask(&edit(&policy, &settings.to_string_lossy())));
+}
+
+#[test]
 fn missing_files_and_missing_keys_are_fine() {
     let dir = tempfile::tempdir().unwrap();
     let mut policy = Policy::new(Mode::Default, dir.path(), None);
@@ -1285,6 +1319,74 @@ fn a_read_directory_is_readable_but_not_editable_and_a_deny_rule_still_wins() {
     assert!(is_ask(&read(&policy, "/elsewhere/b1.output")));
     assert!(is_ask(&edit(&policy, "/scratch/b1.output")));
     assert!(is_deny(&read(&policy, "/scratch/secret/x")));
+}
+
+#[test]
+fn a_protected_path_asks_in_every_mode_but_bypass_even_with_an_allow_rule() {
+    let protected = [
+        "/work/app/.tmrw/tmrw.local.jsonc",
+        "/work/app/.claude/settings.json",
+        "/work/app/.agents/skills/a/SKILL.md",
+        "/work/app/.mcp.json",
+        "/work/app/.env",
+        "/work/app/.env.production",
+        "/work/app/.git/hooks/pre-commit",
+        "/home/me/.config/tmrw/tmrw.jsonc",
+    ];
+    for mode in [Mode::Default, Mode::AcceptEdits] {
+        let policy = make(
+            mode,
+            Rules {
+                allow: &["Edit", "Write", "NotebookEdit", "Edit(//work/app/.env)"],
+                ..Rules::default()
+            },
+        );
+        for path in protected {
+            for tool in ["Edit", "Write", "MultiEdit"] {
+                let decision = policy.check(tool, &json!({ "file_path": path }));
+                assert!(is_ask(&decision), "{mode:?} {tool} {path}: {decision:?}");
+            }
+        }
+        assert!(is_ask(&policy.check(
+            "NotebookEdit",
+            &json!({ "notebook_path": "/work/app/.claude/a.ipynb" })
+        )));
+        let patch = "*** Begin Patch\n*** Add File: .env.local\n+A=1\n*** End Patch";
+        assert!(is_ask(
+            &policy.check("apply_patch", &json!({ "input": patch }))
+        ));
+        assert!(is_allow(&edit(&policy, "/work/app/src/a.rs")));
+    }
+    let dont_ask = make(Mode::DontAsk, Rules::default());
+    assert!(is_deny(&edit(&dont_ask, "/work/app/.env")));
+    let bypass = make(Mode::BypassPermissions, Rules::default());
+    assert!(is_allow(&edit(&bypass, "/work/app/.env")));
+    assert!(is_allow(&edit(&bypass, "/work/app/.claude/settings.json")));
+}
+
+#[test]
+fn a_protected_path_is_still_reached_through_a_symlink_and_a_loaded_config_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("project");
+    let config = project.join("claude-config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(project.join(".env"), "").unwrap();
+    std::os::unix::fs::symlink(project.join(".env"), project.join("innocent.txt")).unwrap();
+    let mut policy = Policy::new(Mode::AcceptEdits, &project, None);
+    policy.load_settings(&config);
+
+    assert!(is_ask(&edit(
+        &policy,
+        &project.join("innocent.txt").to_string_lossy()
+    )));
+    assert!(is_ask(&edit(
+        &policy,
+        &config.join("settings.json").to_string_lossy()
+    )));
+    assert!(is_allow(&edit(
+        &policy,
+        &project.join("a.txt").to_string_lossy()
+    )));
 }
 
 #[test]

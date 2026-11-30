@@ -1,7 +1,7 @@
 //! The state of the screen and what the user can do to it. It knows neither the terminal nor the
 //! keyboard: the controller turns keys into [`Action`]s, the view draws what this holds.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -162,6 +162,8 @@ pub struct App {
     since: Instant,
     /// The images of the prompt being written.
     attachments: Attachments,
+    /// The prompt whose mentioned files the loop of the screen has to read.
+    mentions: Option<mentions::Job>,
 }
 
 impl std::fmt::Debug for dyn PermissionControl {
@@ -211,6 +213,7 @@ impl App {
             context: Context::default(),
             since: Instant::now(),
             attachments: Attachments::default(),
+            mentions: None,
         }
     }
 
@@ -646,18 +649,36 @@ impl App {
         if let Some(workspace) = &self.workspace {
             workspace.begin_turn();
         }
-        // The files the prompt mentions go after it, the notes before it.
-        let text = match mentions::attachments(Path::new(&self.header.cwd), &text) {
-            Some(files) => format!("{text}\n\n{files}"),
-            None => text,
-        };
+        // The files the prompt mentions go after it, the notes before it. Reading the files is
+        // left to the loop, which does it away from the screen's thread.
+        if !mentions::mentioned(&text).is_empty() {
+            let root = PathBuf::from(&self.header.cwd);
+            self.mentions = Some(mentions::Job::new(root, text, self.control.clone()));
+            return None;
+        }
+        Some(self.prompt(text))
+    }
+
+    /// The prompt, with the notes that wait for it before it.
+    fn prompt(&mut self, text: String) -> Command {
         let text = if self.notes.is_empty() {
             text
         } else {
             let notes = self.notes.drain(..).map(|note| format!("[tmrw] {note}"));
             format!("{}\n\n{text}", notes.collect::<Vec<_>>().join("\n"))
         };
-        Some(Command::Prompt { text })
+        Command::Prompt { text }
+    }
+
+    /// The reading of mentioned files to start, once.
+    pub(crate) fn take_mentions(&mut self) -> Option<mentions::Job> {
+        self.mentions.take()
+    }
+
+    /// The files are read: `text` is the prompt followed by them, and goes out. `None` when the
+    /// agent stopped in the meantime.
+    pub(crate) fn finish_mentions(&mut self, text: String) -> Option<Command> {
+        (!self.stopped).then(|| self.prompt(text))
     }
 
     /// Takes an event of the core.
@@ -1069,7 +1090,7 @@ impl App {
         let text = self.composer.take();
         let attached = self.attachments.take_in(&text);
         let command = self.send(text);
-        if command.is_some() && !attached.is_empty() {
+        if (command.is_some() || self.mentions.is_some()) && !attached.is_empty() {
             // The images are read and kept; the core takes text only for now. Once a prompt can
             // carry them, they go with this command.
             self.notice(
@@ -1283,6 +1304,10 @@ mod tests {
 
         fn cycle_mode(&self) -> String {
             "acceptEdits".into()
+        }
+
+        fn may_attach(&self, _path: &Path) -> bool {
+            true
         }
     }
 
@@ -1540,7 +1565,12 @@ mod tests {
             cwd: dir.path().to_string_lossy().into_owned(),
         });
 
-        let Some(Command::Prompt { text }) = app.send("look at @a.txt".into()) else {
+        // The files are read away from the screen: the prompt waits for them.
+        assert_eq!(app.send("look at @a.txt".into()), None);
+        assert!(app.is_running());
+        let read = app.take_mentions().unwrap().run();
+        assert!(app.take_mentions().is_none());
+        let Some(Command::Prompt { text }) = app.finish_mentions(read) else {
             panic!("a prompt goes out");
         };
 

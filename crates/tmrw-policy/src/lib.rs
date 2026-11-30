@@ -72,6 +72,20 @@ impl Policy {
         self.mode = mode;
     }
 
+    /// The root of the project, where its settings files are read from and written to: the git
+    /// repository that holds the working directory, else the working directory.
+    pub fn project_root(&self) -> &Path {
+        self.workspace.root()
+    }
+
+    /// Whether `path` is one of the protected paths (settings, hooks, `.env` files...) or lies
+    /// under one, as named or through its symbolic links.
+    pub fn protects(&self, path: &Path) -> bool {
+        let requested = self.workspace.absolute(&path.to_string_lossy());
+        let resolved = path::resolve(&requested);
+        self.workspace.is_protected(&requested, &resolved)
+    }
+
     pub fn add_directory(&mut self, directory: &Path) {
         self.workspace.add_directory(directory);
     }
@@ -122,11 +136,12 @@ impl Policy {
 
     /// Reads the three settings files of Claude Code: `settings.json` in `config_dir`
     /// (`~/.claude`), then `.claude/settings.json` and `.claude/settings.local.json` of the
-    /// working directory, and `.tmrw/tmrw.jsonc` and `.tmrw/tmrw.local.jsonc` of tmrw. A missing
+    /// project root (the git repository, else the working directory), and `.tmrw/tmrw.jsonc` and `.tmrw/tmrw.local.jsonc` of tmrw. A missing
     /// file is skipped; an unreadable or invalid one blocks every call, since its deny rules
     /// cannot be known.
     pub fn load_settings(&mut self, config_dir: &Path) {
-        let found = SettingsFiles::read(self.workspace.cwd(), config_dir);
+        self.workspace.protect(config_dir);
+        let found = SettingsFiles::read(self.workspace.root(), config_dir);
         self.apply(found);
     }
 
@@ -134,6 +149,7 @@ impl Policy {
     /// user settings, like the `settings.json` of `~/.claude`. A missing file is skipped; an
     /// unreadable or invalid one blocks every call, as the other settings files do.
     pub fn load_user_settings(&mut self, tmrw_dir: &Path) {
+        self.workspace.protect(tmrw_dir);
         self.apply(SettingsFiles::read_user_tmrw(tmrw_dir));
     }
 
@@ -231,6 +247,11 @@ impl Policy {
         let auto_allowed = bash
             && !self.mode.blocks_auto_allow()
             && self.sandbox.auto_allows_bash(input, call.parsed.as_ref());
+        for unit in &call.units {
+            if let Some(reason) = self.mode.protected_edit(&self.workspace, tool, unit) {
+                return self.mode.resolve_ask(reason, AskKind::Protected);
+            }
+        }
         for unit in &call.units {
             if self.rules.allowed_by_rule(unit, input, &self.workspace)
                 || (auto_allowed && self.sandbox.vouches_for(unit))

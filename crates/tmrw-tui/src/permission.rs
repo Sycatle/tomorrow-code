@@ -7,6 +7,7 @@
 //! [`App`]: crate::App
 
 use std::collections::VecDeque;
+use std::path::Path;
 
 use tmrw_core::Question;
 
@@ -20,6 +21,12 @@ pub trait PermissionControl: Send + Sync {
 
     /// Moves to the next permission mode and returns its name.
     fn cycle_mode(&self) -> String;
+
+    /// Whether the file `path`, that the user mentioned with `@`, may travel with the prompt:
+    /// not when a deny rule forbids reading it, nor when it is one of the protected files
+    /// (`.env`, the settings...). It reads the disk and the rules, so it is asked on a blocking
+    /// thread.
+    fn may_attach(&self, path: &Path) -> bool;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

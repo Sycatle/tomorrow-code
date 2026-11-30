@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::config::{FILE, PROJECT_DIR, project_file};
+use crate::config::{FILE, project_file};
 use crate::jsonc;
 use crate::jsonc_edit::{Document, EditError};
 use crate::machine::Machine;
@@ -182,15 +182,13 @@ impl SettingsStore {
         &self.schema
     }
 
-    /// The file that holds `scope`. The project's is the nearest one from the working directory
-    /// up, looked for each time; `.tmrw/tmrw.jsonc` of the working directory when there is none
-    /// yet (ADR 0019).
+    /// The file that holds `scope`. The project's is in the root of the project (the git
+    /// repository, else the working directory), looked for each time: `.tmrw/tmrw.jsonc`, or the
+    /// older `tmrw.jsonc` when that is all there is (ADR 0019).
     pub fn file_of(&self, scope: &Scope) -> PathBuf {
         match scope {
             Scope::User => self.user_file.clone(),
-            Scope::Project | Scope::Objective(_) => {
-                project_file(&self.cwd).unwrap_or_else(|| self.cwd.join(PROJECT_DIR).join(FILE))
-            }
+            Scope::Project | Scope::Objective(_) => project_file(&self.cwd),
         }
     }
 
@@ -401,18 +399,45 @@ fn read_object(file: &Path) -> Result<Value, SettingsError> {
     }
 }
 
-/// Writes the file whole or not at all: a temporary file beside it, then a rename.
+/// Where `file` really lives: the target of the symlinks it is, however many, so that a rename
+/// replaces the target and not the link.
+fn link_target(file: &Path) -> PathBuf {
+    let mut target = file.to_path_buf();
+    // Bounded, like the system does, so that a loop of links ends.
+    for _ in 0..40 {
+        let Ok(link) = std::fs::read_link(&target) else {
+            break;
+        };
+        target = target.parent().unwrap_or(Path::new(".")).join(link);
+    }
+    target
+}
+
+/// Writes the file whole or not at all: a temporary file in the same directory, then a rename over
+/// it. A symlink is followed and stays a link, and the permissions of the file are kept (a new
+/// file is readable by all, as `std::fs::write` made it).
 fn write(file: &Path, text: &str) -> Result<(), SettingsError> {
     let unwritable = |source| SettingsError::Unwritable {
         file: file.to_path_buf(),
         source,
     };
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(unwritable)?;
-    }
-    let temporary = file.with_extension("jsonc.tmp");
-    std::fs::write(&temporary, text).map_err(unwritable)?;
-    std::fs::rename(&temporary, file).map_err(unwritable)
+    let target = link_target(file);
+    let dir = target.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).map_err(unwritable)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(dir).map_err(unwritable)?;
+    io::Write::write_all(&mut temporary, text.as_bytes()).map_err(unwritable)?;
+    let permissions = match std::fs::metadata(&target) {
+        Ok(existing) => existing.permissions(),
+        Err(_) => std::os::unix::fs::PermissionsExt::from_mode(0o644),
+    };
+    temporary
+        .as_file()
+        .set_permissions(permissions)
+        .map_err(unwritable)?;
+    temporary
+        .persist(&target)
+        .map(drop)
+        .map_err(|error| unwritable(error.error))
 }
 
 #[cfg(test)]
@@ -420,6 +445,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::config::PROJECT_DIR;
     use crate::schema::{Kind, Localized, ScopeKind};
 
     const SCOPES: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind::Objective];
@@ -646,8 +672,9 @@ mod tests {
     }
 
     #[test]
-    fn the_list_is_grouped_and_the_project_file_is_the_nearest_one() {
+    fn the_list_is_grouped_and_the_project_file_is_the_one_of_the_repository_root() {
         let dirs = Dirs::new();
+        std::fs::create_dir(dirs.project.path().join(".git")).unwrap();
         dirs.write(&Scope::Project, r#"{ "account": "ultra" }"#);
         let nested = dirs.project.path().join("src/deep");
         std::fs::create_dir_all(&nested).unwrap();
@@ -662,6 +689,48 @@ mod tests {
             store.file_of(&Scope::Project),
             dirs.project.path().join(FILE)
         );
+    }
+
+    #[test]
+    fn a_write_follows_a_symlink_and_keeps_the_permissions_and_the_neighbours() {
+        use std::os::unix::fs::PermissionsExt;
+        let dirs = Dirs::new();
+        let real = dirs.project.path().join("dotfiles/tmrw.jsonc");
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, "{ /* mine */ }\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = dirs.user.path().join(FILE);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let store = dirs.store(Schema::builtin());
+
+        store.set("account", "max", &Scope::User).unwrap();
+
+        assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+        let text = std::fs::read_to_string(&real).unwrap();
+        assert!(text.contains("\"account\": \"max\"") && text.contains("/* mine */"));
+        assert_eq!(
+            std::fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let leftovers = std::fs::read_dir(real.parent().unwrap()).unwrap().count();
+        assert_eq!(leftovers, 1, "no temporary file stays");
+    }
+
+    #[test]
+    fn a_new_file_is_readable_by_all_and_a_failed_write_leaves_the_file_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dirs = Dirs::new();
+        let store = dirs.store(Schema::builtin());
+        store.set("account", "max", &Scope::Project).unwrap();
+        let file = store.file_of(&Scope::Project);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        let before = std::fs::read_to_string(&file).unwrap();
+        // A path below a file: the directory cannot be made, the write fails, the file stays.
+        assert!(write(&file.join("x/y"), "{}").is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
     }
 
     #[test]

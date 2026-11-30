@@ -2,37 +2,50 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::scope::{NotAbsolute, absolute_all};
+use crate::scope::{NotAbsolute, absolute, absolute_all};
 
 /// Files and directories of the working directory that a command must not change, since
 /// Claude Code or the shell would later run or load them with more rights than the sandbox: the
 /// settings, hooks, MCP servers and `.env` files of the project, git hooks and config, and the
 /// shell and editor startup files. All absolute.
-pub(crate) struct ProtectedPaths(Vec<PathBuf>);
+///
+/// The one list of what must not change without a person's say: the sandbox keeps `Bash` out of it,
+/// and the policy asks before the file tools touch it.
+#[derive(Debug, Clone, Default)]
+pub struct ProtectedPaths {
+    paths: Vec<PathBuf>,
+    /// The project whose `.env.*` files are all protected, whenever they appear.
+    project: Option<PathBuf>,
+}
+
+/// The names of the project directory that are protected.
+const PROJECT_NAMES: [&str; 13] = [
+    ".claude",
+    ".tmrw",
+    ".agents",
+    ".mcp.json",
+    ".env",
+    ".gitconfig",
+    ".bashrc",
+    ".bash_profile",
+    ".zshrc",
+    ".zprofile",
+    ".profile",
+    ".vscode",
+    ".idea",
+];
 
 impl ProtectedPaths {
     /// The protected paths of the project in `cwd`, plus the Claude Code config directory,
     /// `~/.claude.json`, `~/.agents` and `~/.config/tmrw` when they are known.
+    ///
+    /// # Errors
+    /// [`NotAbsolute`] when one of the paths is not absolute.
     pub fn for_project(
         cwd: &Path,
         home: Option<&Path>,
         config_dir: Option<&Path>,
     ) -> Result<Self, NotAbsolute> {
-        let names = [
-            ".claude",
-            ".tmrw",
-            ".agents",
-            ".mcp.json",
-            ".env",
-            ".gitconfig",
-            ".bashrc",
-            ".bash_profile",
-            ".zshrc",
-            ".zprofile",
-            ".profile",
-            ".vscode",
-            ".idea",
-        ];
         let env_files = std::fs::read_dir(cwd)
             .into_iter()
             .flatten()
@@ -46,7 +59,7 @@ impl ProtectedPaths {
             .then(|| [git.join("hooks"), git.join("config")])
             .into_iter()
             .flatten();
-        let paths = names
+        let paths = PROJECT_NAMES
             .iter()
             .map(|name| cwd.join(name))
             .chain(env_files)
@@ -56,21 +69,62 @@ impl ProtectedPaths {
             .chain(home.map(|home| home.join(".agents")))
             .chain(home.map(|home| home.join(".config").join("tmrw")))
             .collect::<Vec<_>>();
-        absolute_all(&paths).map(Self)
+        Ok(Self {
+            paths: absolute_all(&paths)?,
+            project: Some(absolute(cwd)?),
+        })
+    }
+
+    /// Protects `path` too, e.g. a configuration directory learned later.
+    ///
+    /// # Errors
+    /// [`NotAbsolute`] when `path` is not absolute.
+    pub fn add(&mut self, path: &Path) -> Result<(), NotAbsolute> {
+        self.paths.push(absolute(path)?);
+        Ok(())
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &PathBuf> {
-        self.0.iter()
+        self.paths.iter()
+    }
+
+    /// Whether `path` is one of the protected paths or lies under one. The `.env.*` files and the
+    /// git hooks and config of the project count even when they did not exist yet at construction.
+    pub fn covers(&self, path: &Path) -> bool {
+        if self
+            .paths
+            .iter()
+            .any(|protected| path.starts_with(protected))
+        {
+            return true;
+        }
+        let Some(project) = &self.project else {
+            return false;
+        };
+        let Ok(inside) = path.strip_prefix(project) else {
+            return false;
+        };
+        let mut parts = inside.components().map(|part| part.as_os_str());
+        match (parts.next(), parts.next()) {
+            (Some(first), _) if first.to_string_lossy().starts_with(".env.") => true,
+            (Some(first), Some(second)) => {
+                first == ".git" && (second == "hooks" || second == "config")
+            }
+            _ => false,
+        }
     }
 
     #[cfg(test)]
     pub fn only(paths: Vec<PathBuf>) -> Self {
-        Self(paths)
+        Self {
+            paths,
+            project: None,
+        }
     }
 
     #[cfg(test)]
     fn as_slice(&self) -> &[PathBuf] {
-        &self.0
+        &self.paths
     }
 }
 
@@ -104,6 +158,36 @@ mod tests {
                 .iter()
                 .any(|path| path.ends_with(".git/hooks"))
         );
+    }
+
+    #[test]
+    fn covers_what_lies_under_a_protected_path_and_files_that_come_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let protected = ProtectedPaths::for_project(dir.path(), None, None).unwrap();
+        let under = |name: &str| dir.path().join(name);
+        for name in [
+            ".tmrw/tmrw.local.jsonc",
+            ".claude/settings.json",
+            ".env",
+            ".env.production",
+            ".git/hooks/pre-commit",
+            ".git/config",
+        ] {
+            assert!(protected.covers(&under(name)), "{name}");
+        }
+        for name in ["src/main.rs", ".environment", ".git/HEAD", "a/.env.local"] {
+            assert!(!protected.covers(&under(name)), "{name}");
+        }
+        assert!(!protected.covers(Path::new("/elsewhere/.env")));
+    }
+
+    #[test]
+    fn a_directory_added_later_is_covered() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut protected = ProtectedPaths::for_project(dir.path(), None, None).unwrap();
+        protected.add(Path::new("/home/me/.claude")).unwrap();
+        assert!(protected.covers(Path::new("/home/me/.claude/settings.json")));
+        assert!(protected.add(Path::new("rel")).is_err());
     }
 
     #[test]

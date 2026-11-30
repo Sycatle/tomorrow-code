@@ -15,6 +15,7 @@ workspace = true
 globset.workspace = true
 serde_json.workspace = true
 tmrw-config.workspace = true
+tmrw-sandbox.workspace = true
 tree-sitter.workspace = true
 tree-sitter-bash.workspace = true
 

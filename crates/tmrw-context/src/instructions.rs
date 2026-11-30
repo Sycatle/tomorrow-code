@@ -13,7 +13,9 @@
 //! A line of a file may import another with `@path` (relative to the importing file, `~/` for the
 //! home directory, or absolute). An imported file follows the file that imports it, with its own
 //! heading, up to [`MAX_IMPORT_DEPTH`] levels deep. `@path` inside a code span or a fenced block is
-//! text, not an import. HTML block comments are dropped, as Claude Code does.
+//! text, not an import. HTML block comments are dropped, as Claude Code does. The imports of a
+//! project file stay within the project (the git root, else the working directory) and the user
+//! directories, after symbolic links are resolved; any other is ignored with a warning.
 //!
 //! Not read yet: the managed policy file, `CLAUDE.local.md` and `.claude/rules`.
 
@@ -70,26 +72,44 @@ struct InstructionFile {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Instructions {
     files: Vec<InstructionFile>,
+    warnings: Vec<String>,
 }
 
 impl Instructions {
     /// Reads the hierarchy. `user_dirs` are the directories that hold the user's files, the least
     /// specific first (the Claude config directory, `~/.claude` or `$CLAUDE_CONFIG_DIR`, then
     /// `~/.agents` and the config directory of tmrw), `home` the home directory that `@~/…` imports start from.
+    ///
+    /// An import of a project file stays within the project and the user directories, symbolic
+    /// links resolved: any other is left out, with a warning.
     pub fn load(user_dirs: &[&Path], home: Option<&Path>, cwd: &Path) -> Self {
-        let mut reader = Reader::new(home);
+        let project_dirs = project_dirs(cwd);
+        let bounds = project_dirs
+            .first()
+            .into_iter()
+            .copied()
+            .chain(user_dirs.iter().copied())
+            .filter_map(|dir| dir.canonicalize().ok())
+            .collect();
+        let mut reader = Reader::new(home, bounds);
         for dir in user_dirs {
             reader.read(&dir.join("AGENTS.md"), Scope::User, 0);
             reader.read(&dir.join("CLAUDE.md"), Scope::User, 0);
         }
-        for dir in project_dirs(cwd) {
+        for dir in project_dirs {
             reader.read(&dir.join("AGENTS.md"), Scope::Project, 0);
             reader.read(&dir.join("CLAUDE.md"), Scope::Project, 0);
             reader.read(&dir.join(".claude").join("CLAUDE.md"), Scope::Project, 0);
         }
         Self {
             files: reader.files.into_iter().flatten().collect(),
+            warnings: reader.warnings,
         }
+    }
+
+    /// What the person should know about the files read: the imports that were left out.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     pub fn is_empty(&self) -> bool {
@@ -167,16 +187,21 @@ fn project_dirs(cwd: &Path) -> Vec<&Path> {
 /// while the recursion fills them in.
 struct Reader {
     home: Option<PathBuf>,
+    /// Where the imports of a project file may lead, symbolic links resolved.
+    bounds: Vec<PathBuf>,
     seen: HashSet<PathBuf>,
     files: Vec<Option<InstructionFile>>,
+    warnings: Vec<String>,
 }
 
 impl Reader {
-    fn new(home: Option<&Path>) -> Self {
+    fn new(home: Option<&Path>, bounds: Vec<PathBuf>) -> Self {
         Self {
             home: home.map(Path::to_path_buf),
+            bounds,
             seen: HashSet::new(),
             files: Vec::new(),
+            warnings: Vec::new(),
         }
     }
 
@@ -210,8 +235,29 @@ impl Reader {
         }
         for import in imports(content) {
             let target = self.resolve(&import, base);
+            if scope == Scope::Project && !self.within_bounds(&target, &import, path) {
+                continue;
+            }
             self.read(&target, scope, depth + 1);
         }
+    }
+
+    /// Whether a project file may import `target`. A target that does not exist is not read, so
+    /// it passes; one that leads outside the bounds is left out with a warning.
+    fn within_bounds(&mut self, target: &Path, import: &str, importer: &Path) -> bool {
+        let Ok(real) = target.canonicalize() else {
+            return true;
+        };
+        if self.bounds.iter().any(|bound| real.starts_with(bound)) {
+            return true;
+        }
+        self.warnings.push(format!(
+            "{}: the import @{import} is ignored, since {} is outside the project and the user \
+             instruction directories",
+            importer.display(),
+            real.display()
+        ));
+        false
     }
 
     /// Whether `content` is nothing but imports of files that were read already.
@@ -557,8 +603,11 @@ mod tests {
     #[test]
     fn imports_follow_their_file_with_their_own_heading() {
         let tree = Tree::new();
-        let notes = tree.file("home/notes.md", "from home");
-        tree.file("proj/CLAUDE.md", "main @docs/style.md and @~/notes.md\nend");
+        let notes = tree.file("home/.claude/notes.md", "from home");
+        tree.file(
+            "proj/CLAUDE.md",
+            "main @docs/style.md and @~/.claude/notes.md\nend",
+        );
         let style = tree.file("proj/docs/style.md", "style, then @deep.md");
         tree.file("proj/docs/deep.md", "deep");
         tree.file("proj/.claude/CLAUDE.md", "second");
@@ -568,7 +617,7 @@ mod tests {
         assert_eq!(
             contents(&loaded),
             [
-                "main @docs/style.md and @~/notes.md\nend",
+                "main @docs/style.md and @~/.claude/notes.md\nend",
                 "style, then @deep.md",
                 "deep",
                 "from home",
@@ -578,6 +627,60 @@ mod tests {
         let paths: Vec<_> = loaded.paths().collect();
         assert_eq!(paths[1], style);
         assert_eq!(paths[3], notes);
+    }
+
+    #[test]
+    fn a_project_import_outside_the_project_and_the_user_directories_is_ignored_with_a_warning() {
+        let tree = Tree::new();
+        tree.repo("proj");
+        tree.file("home/.ssh/id_rsa", "secret key");
+        tree.file("home/notes.md", "home notes");
+        tree.file("outside/other.md", "other");
+        tree.file(
+            "proj/CLAUDE.md",
+            "see @../outside/other.md, @~/.ssh/id_rsa, @~/notes.md and @sub/ok.md",
+        );
+        tree.file("proj/sub/ok.md", "ok");
+
+        let loaded = tree.load("proj/sub");
+
+        assert_eq!(
+            contents(&loaded),
+            [
+                "see @../outside/other.md, @~/.ssh/id_rsa, @~/notes.md and @sub/ok.md",
+                "ok"
+            ]
+        );
+        assert_eq!(loaded.warnings().len(), 3, "{:?}", loaded.warnings());
+        assert!(loaded.warnings()[0].contains("@../outside/other.md"));
+    }
+
+    #[test]
+    fn a_symbolic_link_inside_the_project_does_not_lead_out_of_it() {
+        let tree = Tree::new();
+        tree.repo("proj");
+        let secret = tree.file("home/.ssh/id_rsa", "secret key");
+        fs::create_dir_all(tree.path("proj")).unwrap();
+        std::os::unix::fs::symlink(&secret, tree.path("proj/innocent.md")).unwrap();
+        std::os::unix::fs::symlink(tree.path("home/.ssh"), tree.path("proj/dir")).unwrap();
+        tree.file("proj/AGENTS.md", "@innocent.md and @dir/id_rsa");
+
+        let loaded = tree.load("proj");
+
+        assert_eq!(contents(&loaded), ["@innocent.md and @dir/id_rsa"]);
+        assert_eq!(loaded.warnings().len(), 2, "{:?}", loaded.warnings());
+    }
+
+    #[test]
+    fn a_user_file_may_import_anywhere() {
+        let tree = Tree::new();
+        tree.file("elsewhere/mine.md", "mine");
+        tree.file("home/.claude/CLAUDE.md", "user @../../elsewhere/mine.md");
+
+        let loaded = tree.load("proj");
+
+        assert_eq!(contents(&loaded), ["user @../../elsewhere/mine.md", "mine"]);
+        assert!(loaded.warnings().is_empty());
     }
 
     #[test]

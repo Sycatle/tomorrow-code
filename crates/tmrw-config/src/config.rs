@@ -224,24 +224,46 @@ impl ProjectFiles {
     }
 }
 
-/// The project's shared `tmrw.jsonc` that the settings read and write: in the nearest project
-/// directory, `.tmrw/tmrw.jsonc`, or the older `tmrw.jsonc` at its root when that is all there is.
-pub(crate) fn project_file(cwd: &Path) -> Option<PathBuf> {
-    let project = cwd
-        .ancestors()
-        .map(ProjectFiles::of)
-        .find(ProjectFiles::exists)?;
-    Some(if project.legacy.is_file() && !project.shared.is_file() {
+/// The root of the project of `cwd`: the root of the git repository that holds it (a `.git`
+/// directory or file), else `cwd` itself. The search never goes up to `home` or beyond, so that a
+/// repository of dotfiles does not make the whole home directory a project. The settings of the
+/// project (tmrw, Claude Code) are the files of this directory, for the config and the policy alike.
+pub fn project_root(cwd: &Path, home: Option<&Path>) -> PathBuf {
+    let real_home = home.and_then(|home| home.canonicalize().ok());
+    let is_home = |dir: &Path| {
+        home == Some(dir)
+            || real_home
+                .as_deref()
+                .is_some_and(|real| dir.canonicalize().is_ok_and(|dir| dir == real))
+    };
+    cwd.ancestors()
+        .take_while(|dir| !is_home(dir))
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(cwd)
+        .to_path_buf()
+}
+
+/// The `HOME` of the process, which bounds the search for the project root.
+fn home_from_env() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The project's shared `tmrw.jsonc` that the settings read and write: `.tmrw/tmrw.jsonc` of the
+/// project root, or the older `tmrw.jsonc` at its root when that is all there is.
+pub(crate) fn project_file(cwd: &Path) -> PathBuf {
+    let project = ProjectFiles::of(&project_root(cwd, home_from_env().as_deref()));
+    if project.legacy.is_file() && !project.shared.is_file() {
         project.legacy
     } else {
         project.shared
-    })
+    }
 }
 
-/// The `tmrw.jsonc` files, read once: those of the nearest project directory, from the working
-/// directory up (`.tmrw/tmrw.local.jsonc`, then `.tmrw/tmrw.jsonc`, then `tmrw.jsonc` at the root),
-/// and the user file. Nothing is judged at load: each reader meets the errors of the files it
-/// reaches, as it did when it read them itself.
+/// The `tmrw.jsonc` files, read once: those of the project root (`.tmrw/tmrw.local.jsonc`, then
+/// `.tmrw/tmrw.jsonc`, then `tmrw.jsonc` at the root), and the user file. Nothing is judged at
+/// load: each reader meets the errors of the files it reaches, as it did when it read them itself.
 pub struct Config {
     /// By priority: the project files first.
     layers: Vec<Layer>,
@@ -250,10 +272,11 @@ pub struct Config {
 
 impl Config {
     pub fn load(cwd: &Path, user_dir: &Path) -> Self {
-        let project = cwd
-            .ancestors()
-            .map(ProjectFiles::of)
-            .find(ProjectFiles::exists);
+        let project = Some(ProjectFiles::of(&project_root(
+            cwd,
+            home_from_env().as_deref(),
+        )))
+        .filter(ProjectFiles::exists);
         let mut warnings = Vec::new();
         let mut files = Vec::new();
         if let Some(project) = project {
@@ -337,6 +360,7 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let nested = project.path().join("src/deep");
         std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir(project.path().join(".git")).unwrap();
         let account = || {
             Config::load(&nested, user.path())
                 .account()
@@ -352,6 +376,47 @@ mod tests {
         // A project file without `account` leaves the choice to the user file.
         write(project.path(), r#"{ "other": 1 }"#);
         assert_eq!(account(), Ok(Some("max".into())));
+    }
+
+    #[test]
+    fn the_project_root_is_the_git_root_else_the_working_directory_and_never_reaches_home() {
+        let home = tempfile::tempdir().unwrap();
+        let project = home.path().join("code/app");
+        let nested = project.join("src/deep");
+        std::fs::create_dir_all(&nested).unwrap();
+
+        // No repository: the working directory.
+        assert_eq!(project_root(&nested, Some(home.path())), nested);
+        // A repository (a `.git` file, as in a worktree, counts too).
+        std::fs::write(project.join(".git"), "gitdir: x").unwrap();
+        assert_eq!(project_root(&nested, Some(home.path())), project);
+        assert_eq!(project_root(&project, Some(home.path())), project);
+        // A repository of dotfiles at home does not make home the project.
+        std::fs::remove_file(project.join(".git")).unwrap();
+        std::fs::create_dir(home.path().join(".git")).unwrap();
+        assert_eq!(project_root(&nested, Some(home.path())), nested);
+        assert_eq!(project_root(home.path(), Some(home.path())), home.path());
+    }
+
+    #[test]
+    fn the_project_files_are_the_ones_of_the_root_not_of_a_directory_in_between() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let nested = project.path().join("pkg");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir(project.path().join(".git")).unwrap();
+        write_in_tmrw(project.path(), FILE, r#"{ "account": "root" }"#);
+        write_in_tmrw(&nested, FILE, r#"{ "account": "pkg" }"#);
+
+        let config = Config::load(&nested, user.path());
+
+        assert_eq!(
+            config
+                .account()
+                .map(|name| name.map(str::to_owned))
+                .map_err(ToString::to_string),
+            Ok(Some("root".into()))
+        );
     }
 
     #[test]
@@ -456,6 +521,7 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let nested = project.path().join("src");
         std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir(project.path().join(".git")).unwrap();
         let account = || {
             Config::load(&nested, user.path())
                 .account()

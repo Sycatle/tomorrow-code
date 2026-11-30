@@ -11,7 +11,7 @@ use crate::jsonc;
 
 /// Why a document could not be edited.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum EditError {
+pub enum EditError {
     /// The text is not a JSONC object that this editor can read.
     Syntax,
     /// The key at the end of this path holds something that is not an object.
@@ -181,22 +181,25 @@ impl<'a> Scanner<'a> {
 }
 
 /// A JSONC text, edited in place.
-pub(crate) struct Document {
+pub struct Document {
     text: String,
 }
 
 impl Document {
-    pub(crate) fn new(text: String) -> Self {
+    pub fn new(text: String) -> Self {
         Self { text }
     }
 
-    pub(crate) fn text(&self) -> &str {
+    pub fn text(&self) -> &str {
         &self.text
     }
 
     /// Puts `value` at `path` (keys, from the root), creating the objects it needs. Everything
     /// else in the text stays where it was. The text is left untouched on an error.
-    pub(crate) fn set(&mut self, path: &[&str], value: &Value) -> Result<(), EditError> {
+    ///
+    /// # Errors
+    /// The text is not a JSONC object, or a key on the way holds something else than an object.
+    pub fn set(&mut self, path: &[&str], value: &Value) -> Result<(), EditError> {
         let edits = self.plan(path, value)?;
         let mut text = self.text.clone();
         let mut edits = edits;

@@ -27,6 +27,7 @@ use tokio::task::JoinHandle;
 
 pub use config::Config;
 pub use helper::run_if_requested as run_helper;
+pub use protected::ProtectedPaths;
 pub use scope::NotAbsolute;
 
 use mounts::{Layout, Plan, Stubs};

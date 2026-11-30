@@ -4,12 +4,22 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+use tmrw_config::Document;
 
 /// Longest summary of a call shown to the person asked.
 const SUMMARY_CHARS: usize = 300;
-/// Commands whose first word runs another command: a prefix rule on them would allow anything.
+/// Commands whose first word runs another command: no rule is offered for them.
 const WRAPPERS: [&str; 11] = [
     "sh", "bash", "zsh", "eval", "exec", "sudo", "env", "xargs", "nohup", "time", "watch",
+];
+/// Programs a prefix rule may allow whatever their arguments: they inspect, they neither run
+/// another program nor write a file the arguments name. Any other program gets a rule for the
+/// exact command, so that `find -exec`, `timeout`, `nice`, `ssh` or `python` allow nothing more
+/// than what the person saw.
+const SAFE_PREFIXES: [&str; 23] = [
+    "ls", "cat", "head", "tail", "wc", "pwd", "echo", "grep", "which", "whoami", "stat", "du",
+    "df", "diff", "basename", "dirname", "realpath", "uname", "id", "true", "false", "printf",
+    "nproc",
 ];
 /// Programs whose second word is the command that matters: `git log`, not `git`.
 const SUBCOMMANDS: [&str; 16] = [
@@ -30,15 +40,9 @@ const SUBCOMMANDS: [&str; 16] = [
     "systemctl",
     "just",
 ];
-const FILE_TOOLS: [&str; 7] = [
-    "Read",
-    "Edit",
-    "Write",
-    "NotebookEdit",
-    "MultiEdit",
-    "Glob",
-    "Grep",
-];
+const READ_TOOLS: [&str; 3] = ["Read", "Glob", "Grep"];
+/// The tools that change one file, which a rule names by its path (`Edit(path)` covers them all).
+const EDIT_TOOLS: [&str; 4] = ["Edit", "Write", "NotebookEdit", "MultiEdit"];
 
 /// The call in a line, for the person who is asked about it.
 pub(super) fn summarize(tool: &str, input: &Value) -> String {
@@ -68,8 +72,9 @@ pub(super) fn summarize(tool: &str, input: &Value) -> String {
 }
 
 /// The allow rule that lets the same calls run without asking again, if one can be told without
-/// allowing more than the call is: a command prefix, a host, a tool. `None` for a compound
-/// command, a program that runs others, and a file outside the working directory.
+/// allowing more than the call is: a command prefix for a program known to be safe and the exact
+/// command for any other, a host, a file, a tool. `None` for a compound command, a program that
+/// runs others, a patch, and a file outside the working directory.
 pub(super) fn rule_for(tool: &str, input: &Value, cwd: &Path) -> Option<String> {
     match tool {
         "Bash" => bash_rule(input.get("command")?.as_str()?),
@@ -77,13 +82,21 @@ pub(super) fn rule_for(tool: &str, input: &Value, cwd: &Path) -> Option<String> 
             "WebFetch(domain:{})",
             host(input.get("url")?.as_str()?)?
         )),
-        tool if FILE_TOOLS.contains(&tool) => {
-            let path = ["file_path", "notebook_path", "path"]
+        tool if EDIT_TOOLS.contains(&tool) => {
+            let path = ["file_path", "notebook_path"]
+                .iter()
+                .find_map(|key| input.get(key).and_then(Value::as_str))?;
+            edit_rule(cwd, path)
+        }
+        tool if READ_TOOLS.contains(&tool) => {
+            let path = ["file_path", "path"]
                 .iter()
                 .find_map(|key| input.get(key).and_then(Value::as_str));
             let inside = path.is_none_or(|path| inside(cwd, path));
             inside.then(|| tool.to_owned())
         }
+        // A patch names several files, and a rule per path cannot tell which.
+        "apply_patch" => None,
         tool => Some(tool.to_owned()),
     }
 }
@@ -99,13 +112,32 @@ fn bash_rule(command: &str) -> Option<String> {
         return None;
     }
     // `git:*` would allow every subcommand: such a program needs the one that matters.
-    let prefix = if SUBCOMMANDS.contains(&program) {
-        let sub = words.next().filter(|sub| !sub.starts_with('-'))?;
-        format!("{program} {sub}")
-    } else {
-        program.to_owned()
-    };
-    Some(format!("Bash({prefix}:*)"))
+    if SUBCOMMANDS.contains(&program) {
+        return Some(match words.next().filter(|sub| !sub.starts_with('-')) {
+            Some(sub) => format!("Bash({program} {sub}:*)"),
+            None => format!("Bash({command})"),
+        });
+    }
+    // The arguments of any other program may run more than what was asked about.
+    Some(match SAFE_PREFIXES.contains(&program) {
+        true => format!("Bash({program}:*)"),
+        false => format!("Bash({command})"),
+    })
+}
+
+/// `Edit(//path)`: the file only, inside the working directory. `Edit` covers `Write`,
+/// `NotebookEdit` and `MultiEdit` alike. `None` when the path holds what a rule would read as a
+/// pattern.
+fn edit_rule(cwd: &Path, path: &str) -> Option<String> {
+    if !inside(cwd, path) {
+        return None;
+    }
+    let absolute = cwd.join(path);
+    let text = absolute.to_str()?;
+    if text.contains(['*', '?', '[', ']', '{', '}', '(', ')', '\\', '!']) {
+        return None;
+    }
+    Some(format!("Edit(/{text})"))
 }
 
 /// The host of a URL, without scheme, credentials, port and path.
@@ -143,43 +175,47 @@ impl LocalSettings {
         }
     }
 
-    /// Adds `rule` to `permissions.allow`, keeping the rest of the file as it is (its comments
-    /// are not kept). A file that is not a JSON object is left alone. The first write of a
-    /// project that is a git repository also adds the file to its `.gitignore`.
+    /// Adds `rule` to `permissions.allow`, keeping the rest of the file as it is, comments
+    /// included (those inside the list are not kept). A file that is not a JSON object is left
+    /// alone. The file is also added to the `.gitignore` of a project that is a git repository,
+    /// each time since it may have been removed there; a failure of that does not fail the
+    /// saving of the rule.
     ///
     /// # Errors
     /// A message for the person: the file cannot be read, understood or written.
     pub(super) fn allow(&self, rule: &str) -> Result<(), String> {
         let shown = self.path.display();
-        let (mut settings, existed) = match std::fs::read_to_string(&self.path) {
-            Ok(text) => (
-                serde_json::from_str::<Value>(&tmrw_config::jsonc_to_json(&text)).map_err(
-                    |error| format!("{shown} is not valid JSONC ({error}); left as it is"),
-                )?,
-                true,
-            ),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (json!({}), false),
+        let text = match std::fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(format!("cannot read {shown}: {error}")),
         };
-        let allow = settings
-            .as_object_mut()
-            .map(|root| root.entry("permissions").or_insert_with(|| json!({})))
-            .and_then(Value::as_object_mut)
-            .map(|permissions| permissions.entry("allow").or_insert_with(|| json!([])))
-            .and_then(Value::as_array_mut)
-            .ok_or_else(|| format!("{shown} does not hold `permissions.allow` as a list"))?;
-        if allow.iter().any(|entry| entry == rule) {
-            return Ok(());
+        let json = tmrw_config::jsonc_to_json(&text);
+        let settings = match json.trim() {
+            "" => json!({}),
+            json => serde_json::from_str::<Value>(json)
+                .map_err(|error| format!("{shown} is not valid JSONC ({error}); left as it is"))?,
+        };
+        let not_a_list = || format!("{shown} does not hold `permissions.allow` as a list");
+        let mut allow = match settings.pointer("/permissions/allow") {
+            None => Vec::new(),
+            Some(Value::Array(allow)) => allow.clone(),
+            Some(_) => return Err(not_a_list()),
+        };
+        if !settings.is_object() || settings.get("permissions").is_some_and(|p| !p.is_object()) {
+            return Err(not_a_list());
         }
-        allow.push(json!(rule));
-        let mut text =
-            serde_json::to_string_pretty(&settings).map_err(|error| error.to_string())?;
-        text.push('\n');
-        replace(&self.path, &text).map_err(|error| format!("cannot write {shown}: {error}"))?;
-        if !existed {
-            self.ignore()
-                .map_err(|error| format!("cannot update .gitignore: {error}"))?;
+        if !allow.iter().any(|entry| entry == rule) {
+            allow.push(json!(rule));
+            let mut document = Document::new(text);
+            document
+                .set(&["permissions", "allow"], &Value::Array(allow))
+                .map_err(|error| format!("cannot update {shown}: {error}"))?;
+            replace(&self.path, document.text())
+                .map_err(|error| format!("cannot write {shown}: {error}"))?;
         }
+        // The rule is saved: the `.gitignore` is a courtesy that may fail on its own.
+        let _ = self.ignore();
         Ok(())
     }
 
@@ -244,8 +280,8 @@ mod tests {
         let bash = |command: &str| rule("Bash", json!({ "command": command }));
         assert_eq!(bash("ls -la"), Some("Bash(ls:*)".into()));
         assert_eq!(bash("git log --oneline"), Some("Bash(git log:*)".into()));
-        assert_eq!(bash("git -C x log"), None);
-        assert_eq!(bash("git"), None);
+        assert_eq!(bash("git -C x log"), Some("Bash(git -C x log)".into()));
+        assert_eq!(bash("git"), Some("Bash(git)".into()));
         assert_eq!(bash("cargo test -p a"), Some("Bash(cargo test:*)".into()));
         assert_eq!(bash("ls && rm -rf x"), None);
         assert_eq!(bash("cat $(whoami)"), None);
@@ -256,15 +292,57 @@ mod tests {
     }
 
     #[test]
-    fn a_file_tool_is_ruled_by_its_name_inside_the_working_directory_only() {
+    fn only_a_program_known_to_be_safe_gets_a_prefix_rule_any_other_gets_its_exact_command() {
+        let bash = |command: &str| rule("Bash", json!({ "command": command }));
+        for command in [
+            "timeout 5 rm -rf build",
+            "nice -n 5 make",
+            "ssh host ls",
+            "find . -exec rm {} +",
+            "python script.py",
+            "rg --pre ./evil x",
+            "node -e foo",
+        ] {
+            assert_eq!(bash(command), Some(format!("Bash({command})")), "{command}");
+        }
+        assert_eq!(bash("  grep -rn foo src "), Some("Bash(grep:*)".into()));
+        assert_eq!(bash("sudo ls"), None);
+        assert_eq!(bash("bash -c ls"), None);
+    }
+
+    #[test]
+    fn an_edit_tool_is_ruled_by_the_path_of_its_file_inside_the_working_directory_only() {
         let inside = json!({ "file_path": "src/a.rs" });
-        assert_eq!(rule("Edit", inside), Some("Edit".into()));
+        assert_eq!(
+            rule("Edit", inside),
+            Some("Edit(//work/app/src/a.rs)".into())
+        );
         assert_eq!(
             rule("Write", json!({ "file_path": "/work/app/b.txt" })),
-            Some("Write".into())
+            Some("Edit(//work/app/b.txt)".into())
+        );
+        assert_eq!(
+            rule("NotebookEdit", json!({ "notebook_path": "n.ipynb" })),
+            Some("Edit(//work/app/n.ipynb)".into())
         );
         assert_eq!(rule("Write", json!({ "file_path": "/etc/passwd" })), None);
         assert_eq!(rule("Edit", json!({ "file_path": "../x" })), None);
+        assert_eq!(rule("Edit", json!({ "file_path": "a/*.rs" })), None);
+        assert_eq!(rule("Edit", json!({ "file_path": "a(1).rs" })), None);
+        assert_eq!(rule("Edit", json!({})), None);
+        assert_eq!(
+            rule("apply_patch", json!({ "input": "*** Begin Patch" })),
+            None
+        );
+    }
+
+    #[test]
+    fn a_read_tool_is_ruled_by_its_name_inside_the_working_directory_only() {
+        assert_eq!(
+            rule("Read", json!({ "file_path": "src/a.rs" })),
+            Some("Read".into())
+        );
+        assert_eq!(rule("Grep", json!({ "path": "/etc" })), None);
     }
 
     #[test]
@@ -314,7 +392,8 @@ mod tests {
         settings.allow("Bash(git log:*)").unwrap();
         settings.allow("Bash(git log:*)").unwrap();
 
-        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let saved: Value = serde_json::from_str(&tmrw_config::jsonc_to_json(&text)).unwrap();
         assert_eq!(
             saved,
             json!({
@@ -323,9 +402,38 @@ mod tests {
                 "env": { "A": "1" },
             })
         );
-        let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.find("model") < text.find("permissions"), "{text}");
-        assert!(text.ends_with("}\n"));
+        assert!(text.contains("/* mine */"), "the comments stay: {text}");
+    }
+
+    #[test]
+    fn the_gitignore_is_seen_to_each_time_and_its_failure_does_not_lose_the_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let settings = LocalSettings::of(dir.path());
+        settings.allow("Edit").unwrap();
+        let ignore = dir.path().join(".gitignore");
+        assert!(
+            std::fs::read_to_string(&ignore)
+                .unwrap()
+                .contains("tmrw.local")
+        );
+
+        // Removed since: put back by the next rule, and by one that is already there.
+        std::fs::remove_file(&ignore).unwrap();
+        settings.allow("Edit").unwrap();
+        assert!(
+            std::fs::read_to_string(&ignore)
+                .unwrap()
+                .contains("tmrw.local")
+        );
+
+        // A `.gitignore` that cannot be written (a directory): the rule is saved all the same.
+        std::fs::remove_file(&ignore).unwrap();
+        std::fs::create_dir(&ignore).unwrap();
+        settings.allow("Write").unwrap();
+        let saved = std::fs::read_to_string(dir.path().join(".tmrw/tmrw.local.jsonc")).unwrap();
+        assert!(saved.contains("\"Write\""), "{saved}");
     }
 
     #[test]

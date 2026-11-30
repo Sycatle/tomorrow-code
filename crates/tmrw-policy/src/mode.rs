@@ -42,6 +42,32 @@ impl Mode {
         }
     }
 
+    /// `Some(reason)` when a file tool (`Edit`, `Write`, `NotebookEdit`, `apply_patch`...) changes
+    /// a protected path (settings, hooks, MCP servers, `.env` files...): in every mode but bypass
+    /// it asks, whatever an allow rule says.
+    pub(crate) fn protected_edit(
+        self,
+        workspace: &Workspace,
+        tool: &str,
+        unit: &Unit,
+    ) -> Option<String> {
+        // A Bash redirect is the sandbox's business, which keeps these paths read-only.
+        if self.skips_checks() || !matches!(ToolKind::of(tool), ToolKind::Edit(_)) {
+            return None;
+        }
+        match &unit.subject {
+            Subject::Path {
+                access: Access::Edit,
+                requested,
+                resolved,
+            } if workspace.is_protected(requested, resolved) => Some(format!(
+                "{tool} needs approval to change {}, a protected path",
+                requested.display()
+            )),
+            _ => None,
+        }
+    }
+
     /// `Some(reason)` when the mode does not allow this part of the call by itself.
     pub(crate) fn needs_approval(
         self,

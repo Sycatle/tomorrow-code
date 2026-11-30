@@ -3,6 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
+use tmrw_config::project_root;
+use tmrw_sandbox::ProtectedPaths;
+
 use crate::path::{self, PatternContext};
 
 /// Directories as given and with symlinks resolved, without repeats.
@@ -26,21 +29,46 @@ impl DirectorySet {
 #[derive(Debug, Clone)]
 pub(crate) struct Workspace {
     cwd: PathBuf,
+    root: PathBuf,
     home: Option<PathBuf>,
     /// The working directory and the additional directories.
     working: DirectorySet,
     /// Directories whose files may be read, never edited, without asking: what tmrw itself writes
     /// for the model to read.
     read: DirectorySet,
+    /// What no mode but bypass lets a file tool change without asking: the list of the sandbox,
+    /// for the directories as given and for where symlinks lead.
+    protected: Vec<ProtectedPaths>,
 }
 
 impl Workspace {
     pub(crate) fn new(cwd: &Path, home: Option<&Path>) -> Self {
+        let absolute =
+            |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let home_abs = home.map(absolute);
+        let root = absolute(&project_root(cwd, home));
+        // The settings of the project sit in its root, which may be above the working directory.
+        let mut projects = Vec::new();
+        for project in [absolute(cwd), root.clone()] {
+            for known in [path::resolve(&project), project] {
+                if !projects.contains(&known) {
+                    projects.push(known);
+                }
+            }
+        }
+        let protected = projects
+            .iter()
+            .filter_map(|project| {
+                ProtectedPaths::for_project(project, home_abs.as_deref(), None).ok()
+            })
+            .collect();
         let mut workspace = Self {
             cwd: cwd.to_path_buf(),
+            root,
             home: home.map(Path::to_path_buf),
             working: DirectorySet::default(),
             read: DirectorySet::default(),
+            protected,
         };
         workspace.add_directory(cwd);
         workspace
@@ -48,6 +76,11 @@ impl Workspace {
 
     pub(crate) fn cwd(&self) -> &Path {
         &self.cwd
+    }
+
+    /// The root of the project, where its settings files are read (see [`project_root`]).
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
     }
 
     pub(crate) fn home(&self) -> Option<&Path> {
@@ -75,6 +108,24 @@ impl Workspace {
 
     pub(crate) fn add_read_directory(&mut self, directory: &Path) {
         self.read.add(directory);
+    }
+
+    /// Adds a configuration directory of the person (`~/.claude`, `~/.config/tmrw`) to the
+    /// protected paths. A relative one is made absolute first.
+    pub(crate) fn protect(&mut self, directory: &Path) {
+        let directory = std::path::absolute(directory).unwrap_or_else(|_| directory.to_path_buf());
+        for known in &mut self.protected {
+            // An error means a path that is not absolute, and `absolute` made it one.
+            let _ = known.add(&directory);
+            let _ = known.add(&path::resolve(&directory));
+        }
+    }
+
+    /// Whether a file tool must ask before changing `requested`, or what it leads to.
+    pub(crate) fn is_protected(&self, requested: &Path, resolved: &Path) -> bool {
+        self.protected
+            .iter()
+            .any(|known| known.covers(requested) || known.covers(resolved))
     }
 
     pub(crate) fn in_working_directories(&self, path: &Path) -> bool {

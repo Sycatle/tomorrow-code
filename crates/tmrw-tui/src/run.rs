@@ -15,6 +15,7 @@ use tokio::task::AbortHandle;
 
 use crate::app::{App, Update};
 use crate::conversation::Level;
+use crate::mentions;
 use crate::shell::{Shell, ShellOutput};
 use crate::statusline::{StatusCommand, Styled};
 use crate::terminal::{self, TerminalGuard};
@@ -74,6 +75,9 @@ async fn drive<W: Write>(
     if let Some(command) = initial.and_then(|text| app.send(text)) {
         agent_open = commands.send(command).await.is_ok();
     }
+    if let Some(job) = app.take_mentions() {
+        start_mentions(job, done.clone());
+    }
     loop {
         terminal.draw(|frame| view::render(app, frame))?;
         if app.should_quit() {
@@ -110,6 +114,7 @@ async fn drive<W: Write>(
                     app.finish_shell(output);
                 }
                 Finished::Status(text) => app.finish_status(text),
+                Finished::Mentions(text) => command = app.finish_mentions(text),
             },
             panics = terminal::background_panics() => {
                 for panic in panics {
@@ -129,6 +134,9 @@ async fn drive<W: Write>(
         }
         if let Some((job, workspace)) = app.take_job() {
             start(job, workspace, done.clone());
+        }
+        if let Some(job) = app.take_mentions() {
+            start_mentions(job, done.clone());
         }
         if app.take_shell_abort()
             && let Some(task) = shell_task.take()
@@ -163,6 +171,20 @@ enum Finished {
     Job(JobOutcome),
     Shell(ShellOutput),
     Status(Option<Styled>),
+    /// The prompt with the files it mentions.
+    Mentions(String),
+}
+
+/// Reads the files a prompt mentions on a blocking thread, so that the disk does not stop the
+/// screen, and sends the prompt with them to `done`; a thread that dies leaves the prompt as it
+/// was typed.
+fn start_mentions(job: mentions::Job, done: UnboundedSender<Finished>) {
+    let typed = job.text().to_owned();
+    let work = tokio::task::spawn_blocking(move || job.run());
+    tokio::spawn(async move {
+        let prompt = work.await.unwrap_or(typed);
+        let _ = done.send(Finished::Mentions(prompt));
+    });
 }
 
 /// Runs `job` on a blocking thread, so that git over a whole project does not stop the screen,

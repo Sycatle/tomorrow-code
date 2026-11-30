@@ -28,6 +28,9 @@ pub enum AskKind {
     /// The call asks to run outside the sandbox: the `sandbox_escape` permission, which nothing
     /// but a human grants.
     SandboxEscape,
+    /// The call changes a protected path (settings, hooks, `.env`...): no rule allows it, only a
+    /// person's answer for this call, or the `bypassPermissions` mode.
+    Protected,
 }
 
 impl Ask {

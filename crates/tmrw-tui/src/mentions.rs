@@ -4,7 +4,10 @@
 
 use std::fs;
 use std::io::Read;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+use crate::permission::PermissionControl;
 
 /// The largest file whose content is attached.
 const MAX_INLINE: u64 = 100 * 1024;
@@ -53,12 +56,60 @@ pub(crate) fn mentioned(text: &str) -> Vec<String> {
     found
 }
 
-/// The block that goes after the prompt: the files it mentions that exist under `root`. `None`
-/// when it mentions none. A mention that is no file (`@alice`) is left alone.
-pub(crate) fn attachments(root: &Path, text: &str) -> Option<String> {
+/// A prompt whose mentioned files are still to be read. Reading goes through the disk, so it
+/// leaves the thread of the screen: the loop hands the job to a blocking thread.
+#[derive(Debug)]
+pub(crate) struct Job {
+    root: PathBuf,
+    text: String,
+    control: Option<Arc<dyn PermissionControl>>,
+}
+
+impl Job {
+    /// `text` as typed, whose mentions name files under `root`; `control` tells which of them the
+    /// permissions let travel with the prompt.
+    pub(crate) fn new(
+        root: PathBuf,
+        text: String,
+        control: Option<Arc<dyn PermissionControl>>,
+    ) -> Self {
+        Self {
+            root,
+            text,
+            control,
+        }
+    }
+
+    /// The prompt as typed, for when the reading fails.
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The prompt, followed by the files it mentions.
+    pub(crate) fn run(self) -> String {
+        let allowed = |path: &Path| {
+            self.control
+                .as_ref()
+                .is_none_or(|control| control.may_attach(path))
+        };
+        match attachments(&self.root, &self.text, &allowed) {
+            Some(files) => format!("{}\n\n{files}", self.text),
+            None => self.text,
+        }
+    }
+}
+
+/// The block that goes after the prompt: the files it mentions that exist under `root` and that
+/// `allowed` lets travel. `None` when it mentions none. A mention that is no file (`@alice`), or
+/// that leads out of `root` through a symbolic link, or that the permissions refuse, is left alone.
+pub(crate) fn attachments(
+    root: &Path,
+    text: &str,
+    allowed: &dyn Fn(&Path) -> bool,
+) -> Option<String> {
     let mut parts = Vec::new();
     for mention in mentioned(text) {
-        let Some(found) = find(root, &mention) else {
+        let Some(found) = find(root, &mention, allowed) else {
             continue;
         };
         if parts.len() == MAX_FILES {
@@ -108,15 +159,15 @@ impl Found {
 
 /// `mention` as a file or a directory under `root`. A trailing punctuation mark of the sentence is
 /// not part of the name when the name with it does not exist.
-fn find(root: &Path, mention: &str) -> Option<Found> {
+fn find(root: &Path, mention: &str, allowed: &dyn Fn(&Path) -> bool) -> Option<Found> {
     let trimmed = mention.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
     [mention, trimmed]
         .into_iter()
         .filter(|candidate| !candidate.is_empty())
-        .find_map(|candidate| read(root, candidate))
+        .find_map(|candidate| read(root, candidate, allowed))
 }
 
-fn read(root: &Path, path: &str) -> Option<Found> {
+fn read(root: &Path, path: &str, allowed: &dyn Fn(&Path) -> bool) -> Option<Found> {
     let relative = Path::new(path);
     // A mention names a file of the project: never above it, never absolute.
     let inside = relative
@@ -125,7 +176,14 @@ fn read(root: &Path, path: &str) -> Option<Found> {
     if !inside {
         return None;
     }
-    let full = root.join(relative);
+    let named = root.join(relative);
+    // Where the name really leads: a link out of the project is no file of the project. The
+    // permissions see the path as named and as resolved, so that neither a deny rule on the name
+    // nor a protected file behind a link (`.env`) is bypassed.
+    let full = named.canonicalize().ok()?;
+    if !full.starts_with(root.canonicalize().ok()?) || !allowed(&named) || !allowed(&full) {
+        return None;
+    }
     let metadata = fs::metadata(&full).ok()?;
     let path = path.to_owned();
     if metadata.is_dir() {
@@ -161,6 +219,10 @@ fn read(root: &Path, path: &str) -> Option<Found> {
 mod tests {
     use super::*;
 
+    fn everything(_: &Path) -> bool {
+        true
+    }
+
     #[test]
     fn a_mention_starts_a_word_and_runs_to_the_next_space_or_the_closing_quote() {
         assert_eq!(
@@ -186,7 +248,7 @@ mod tests {
         fs::create_dir(dir.path().join("src")).unwrap();
         fs::write(dir.path().join("src/a.rs"), "fn a() {}\n").unwrap();
 
-        let block = attachments(dir.path(), "explain @src/a.rs.").unwrap();
+        let block = attachments(dir.path(), "explain @src/a.rs.", &everything).unwrap();
 
         assert!(
             block.contains("<file path=\"src/a.rs\">\nfn a() {}\n</file>"),
@@ -204,6 +266,7 @@ mod tests {
         let block = attachments(
             dir.path(),
             "@big.txt @blob.bin @dir @alice @../x @/etc/passwd",
+            &everything,
         )
         .unwrap();
 
@@ -220,7 +283,88 @@ mod tests {
             "{block}"
         );
         assert!(!block.contains("alice") && !block.contains("passwd") && !block.contains("../x"));
-        assert_eq!(attachments(dir.path(), "no mention, @alice"), None);
+        assert_eq!(
+            attachments(dir.path(), "no mention, @alice", &everything),
+            None
+        );
+    }
+
+    #[test]
+    fn a_link_out_of_the_project_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        fs::create_dir_all(project.join("src")).unwrap();
+        fs::write(dir.path().join("secret.txt"), "private").unwrap();
+        fs::write(project.join("src/a.rs"), "inside").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("secret.txt"), project.join("link.txt"))
+            .unwrap();
+        std::os::unix::fs::symlink(dir.path(), project.join("up")).unwrap();
+        std::os::unix::fs::symlink("src/a.rs", project.join("alias.rs")).unwrap();
+
+        let block = attachments(&project, "@link.txt @up/secret.txt @alias.rs", &everything);
+        let block = block.unwrap();
+
+        assert!(!block.contains("private"), "{block}");
+        assert!(
+            block.contains("inside"),
+            "a link inside the project is fine: {block}"
+        );
+        assert_eq!(
+            attachments(&project, "@link.txt @up/secret.txt", &everything),
+            None
+        );
+    }
+
+    #[test]
+    fn what_the_permissions_refuse_is_not_attached_whatever_the_name_or_the_link() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(".env"), "TOKEN=1").unwrap();
+        fs::write(dir.path().join("notes.md"), "notes").unwrap();
+        std::os::unix::fs::symlink(".env", dir.path().join("innocent.txt")).unwrap();
+        let not_env = |path: &Path| !path.ends_with(".env");
+
+        let block = attachments(dir.path(), "@.env @innocent.txt @notes.md", &not_env).unwrap();
+
+        assert!(!block.contains("TOKEN"), "{block}");
+        assert!(block.contains("notes"), "{block}");
+    }
+
+    #[test]
+    fn a_job_reads_with_what_the_host_lets_through() {
+        struct Refuses;
+        impl PermissionControl for Refuses {
+            fn remember(&self, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn cycle_mode(&self) -> String {
+                String::new()
+            }
+            fn may_attach(&self, path: &Path) -> bool {
+                !path.ends_with("private.txt")
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("private.txt"), "hidden").unwrap();
+        fs::write(dir.path().join("open.txt"), "visible").unwrap();
+        let job = |control: Option<Arc<dyn PermissionControl>>| {
+            Job::new(
+                dir.path().to_path_buf(),
+                "see @private.txt @open.txt".into(),
+                control,
+            )
+        };
+
+        let guarded = job(Some(Arc::new(Refuses))).run();
+        assert!(
+            guarded.starts_with("see @private.txt @open.txt\n\n"),
+            "{guarded}"
+        );
+        assert!(
+            guarded.contains("visible") && !guarded.contains("hidden"),
+            "{guarded}"
+        );
+        assert!(job(None).run().contains("hidden"));
+        assert_eq!(job(None).text(), "see @private.txt @open.txt");
     }
 
     #[test]
@@ -232,7 +376,7 @@ mod tests {
             prompt.push_str(&format!("@f{n} "));
         }
 
-        let block = attachments(dir.path(), &prompt).unwrap();
+        let block = attachments(dir.path(), &prompt, &everything).unwrap();
 
         assert_eq!(block.matches("<file path").count(), MAX_FILES);
         assert!(block.contains("more than 20 files"));
