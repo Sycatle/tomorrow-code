@@ -589,7 +589,7 @@ async fn an_exhausted_chatgpt_window_moves_the_request_to_the_next_account() {
 
     done(&events);
     assert_eq!(server.requests().len(), 2);
-    let switches = provider.take_account_switches();
+    let switches = common::switches(&events);
     assert_eq!(switches.len(), 1);
     assert_eq!(
         (switches[0].from.as_str(), switches[0].to.as_str()),
@@ -629,9 +629,10 @@ async fn the_usage_limit_body_alone_is_enough_to_move_on() {
     );
     let (provider, _) = with_accounts(&server, &dir, &[a, b]).await;
 
-    done(&run(&provider, gpt()).await);
+    let events = run(&provider, gpt()).await;
+    done(&events);
 
-    let switches = provider.take_account_switches();
+    let switches = common::switches(&events);
     assert_eq!(switches.len(), 1);
     assert!(
         switches[0]
@@ -717,7 +718,7 @@ async fn a_transient_429_is_not_an_exhausted_window_and_stays_on_the_account() {
             .starts_with("account 'a': HTTP 429: Rate limit reached")
     );
     assert_eq!(server.requests().len(), 1);
-    assert!(provider.take_account_switches().is_empty());
+    assert!(common::switches(&events).is_empty());
 }
 
 #[tokio::test]

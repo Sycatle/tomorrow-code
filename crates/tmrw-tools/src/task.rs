@@ -364,7 +364,6 @@ pub trait SubagentRunner: Send + Sync {
 #[derive(Default)]
 pub struct Background {
     state: Mutex<State>,
-    changed: Notify,
 }
 
 #[derive(Default)]
@@ -373,10 +372,13 @@ struct State {
     sessions: HashMap<String, Inbox>,
 }
 
+/// Removed once a wait finds it empty with nothing pending, so that ended sessions leave nothing.
 #[derive(Default)]
 struct Inbox {
     pending: usize,
     finished: VecDeque<Finished>,
+    /// Wakes the waits of this session only.
+    changed: Arc<Notify>,
 }
 
 /// A background subagent or Bash command that ended, for the session that launched it.
@@ -471,8 +473,9 @@ impl Background {
         let inbox = state.sessions.entry(session.to_string()).or_default();
         inbox.pending = inbox.pending.saturating_sub(1);
         inbox.finished.push_back(finished);
+        let changed = inbox.changed.clone();
         drop(state);
-        self.changed.notify_waiters();
+        changed.notify_waiters();
     }
 
     /// The subagents of `session` that ended since the last call, without waiting.
@@ -488,10 +491,7 @@ impl Background {
     /// with none when nothing runs in the background for this session.
     pub async fn wait(&self, session: &str) -> Vec<Finished> {
         loop {
-            let changed = self.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            {
+            let notify = {
                 let mut state = self.lock();
                 let Some(inbox) = state.sessions.get_mut(session) else {
                     return Vec::new();
@@ -500,10 +500,23 @@ impl Background {
                     return inbox.finished.drain(..).collect();
                 }
                 if inbox.pending == 0 {
+                    state.sessions.remove(session);
                     return Vec::new();
                 }
+                inbox.changed.clone()
+            };
+            let changed = notify.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            // A finish between the unlock and `enable` is seen here rather than missed.
+            let ready = self
+                .lock()
+                .sessions
+                .get(session)
+                .is_none_or(|inbox| !inbox.finished.is_empty() || inbox.pending == 0);
+            if !ready {
+                changed.await;
             }
-            changed.await;
         }
     }
 }
@@ -644,6 +657,10 @@ struct Input {
 }
 
 impl Tool for Task {
+    fn concurrent(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             defer_loading: false,

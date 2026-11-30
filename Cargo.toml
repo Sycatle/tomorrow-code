@@ -26,6 +26,8 @@ libc = "0.2.191"
 # Without `no_thp`, transparent huge pages commit 6 MB at startup (7 MB private at the first input
 # instead of 1.4 MB).
 mimalloc = { version = "0.1.52", default-features = false, features = ["no_thp"] }
+# Already in the tree through rmcp: `killpg` without `unsafe` nor a `kill` process.
+nix = { version = "0.31.4", default-features = false, features = ["signal"] }
 perf-event2 = "0.7.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 rmcp = { version = "3.12.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }

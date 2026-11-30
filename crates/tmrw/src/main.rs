@@ -21,12 +21,23 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// Past this size at startup, `tmrw.log` becomes `tmrw.log.1`: two files at most.
 const LOG_LIMIT: u64 = 8 << 20;
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
-    // The sandbox runs this binary inside itself, as its helper.
+fn main() -> ExitCode {
+    // The sandbox runs this binary inside itself, as its helper: before any thread starts.
     if let Some(code) = tmrw_sandbox::run_helper() {
         return ExitCode::from(code);
     }
+    // Sessions, tools and subagents spread over a few workers; heavy CPU goes to the blocking
+    // pool, so that one busy session never stalls the others.
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
+        .enable_all()
+        .build()
+        .expect("the tokio runtime starts")
+        .block_on(run())
+}
+
+async fn run() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {

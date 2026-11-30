@@ -90,11 +90,15 @@ fn main() -> ExitCode {
 fn run(command: Command) -> Result<ExitCode, String> {
     match command {
         Command::Point { sessions, turns } => {
-            let runtime = tokio::runtime::Builder::new_current_thread()
+            let instructions = Instructions::open()?;
+            // The runtime of `tmrw` itself.
+            let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(workers)
                 .enable_time()
                 .build()
                 .map_err(|error| error.to_string())?;
-            let point = runtime.block_on(load::run_point(sessions, turns))?;
+            let point = runtime.block_on(load::run_point(instructions, sessions, turns))?;
             println!(
                 "{}",
                 serde_json::to_string(&point).map_err(|error| error.to_string())?
@@ -207,10 +211,7 @@ fn collect(measure: &Measure) -> Result<Report, String> {
 /// What the current architecture cannot measure yet. Kept in the report so the baseline says it.
 fn not_measurable() -> Vec<String> {
     [
-        "Isolated per-session private memory (before #55): tmrw-core shares one ToolRegistry and one event channel across sessions, so per-session figures are the growth of the whole process divided by the session count, and one session cannot be run, cancelled or measured alone.",
-        "Per-session event channels and backpressure (before #55): all sessions emit into one 256-slot channel drained by the bench.",
-        "Multi-thread runtime and blocking I/O off the executor (before #57): the core runs on current_thread, so scheduling latency under 50 concurrent turns is the single-thread latency.",
-        "Journaling inside a turn (before #56): the core does not journal; journal append is micro-benched alone, with its per-append fsync, and not in the 50-session load.",
+        "Per-session private memory: the figures are the growth of the whole process divided by the session count; the allocator does not attribute bytes to a session.",
         "Memory bounded by the projected context (before #58-#59): the whole history stays resident, so the 10,000-turn figures are the cost of unbounded history.",
         "Interactive first input: only `tmrw -p` waiting on stdin is timed, not the TUI.",
     ]

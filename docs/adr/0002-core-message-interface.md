@@ -30,6 +30,16 @@ Le transport est pluggable :
 - l'accès distant passe par un tunnel SSH vers ce socket (`tmrw remote add`). Aucun port TCP n'est
   jamais ouvert.
 
+## Note (#55, #57)
+
+Une paire de canaux par session : `Core::open(id, history)` rend un `Sender<Command>` et un
+`Receiver<Event>` propres à la session, qui a aussi ses outils (fabrique `ToolFactory`) et son
+répertoire de travail temporaire. Les commandes n'ont donc plus d'identifiant de session ; la reprise
+passe l'historique à `open`. `Event::AssistantMessage` porte chaque message complet du modèle et
+`Event::AccountSwitch` chaque changement de compte. Le runtime est multi-thread (2 à 4 workers),
+les appels d'outils concurrents d'un même message s'exécutent en parallèle et l'interruption
+s'étend aux outils et aux sous-agents.
+
 ## Alternatives considered
 
 - **Daemon obligatoire, même pour le direct :** une seule topologie. Contre : un aller-retour et un

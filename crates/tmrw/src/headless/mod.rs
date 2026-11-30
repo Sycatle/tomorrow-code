@@ -51,7 +51,6 @@
 
 mod output;
 mod permissions;
-mod recorder;
 mod subagents;
 
 use std::collections::HashMap;
@@ -62,16 +61,15 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 use tmrw_context::Family;
-use tmrw_core::{AgentConfig, Command, Event, SessionId, spawn};
+use tmrw_core::{AgentConfig, Command, Core, Event, MAX_TURNS, SessionId};
 use tmrw_mcp::{Manager, Settings, Status};
-use tmrw_provider::Provider;
-use tmrw_store::Journal;
+use tmrw_provider::{ContentBlock, Message, Provider, StopReason, Usage};
+use tmrw_store::{Journal, Writer};
 use tmrw_tools::Shells;
 
 use crate::cli::{Cli, InputFormat, OutputFormat, PermissionMode};
 use output::Outcome;
 use permissions::{DENIED_PREFIX, Permissions};
-use recorder::{MAX_TURNS, Recorder};
 
 const DEFAULT_SYSTEM: &str = "You are Tomorrow Code, a coding agent running in a terminal. \
 Use the tools to read and search the code and to run commands, then answer concisely.";
@@ -140,6 +138,12 @@ async fn run_inner(
     if let Err(error) = journal.open_session_as(&session_id, &cwd, env.account.as_deref()) {
         return fail(err, &format!("cannot write the journal: {error}"));
     }
+    drop(journal);
+    // The sessions write through it from here on, the subagents included.
+    let writer = match Writer::start(&env.journal) {
+        Ok(writer) => writer,
+        Err(error) => return fail(err, &format!("cannot open the journal: {error}")),
+    };
 
     let model = cli.model_name();
     let mode = if cli.dangerously_skip_permissions {
@@ -192,7 +196,7 @@ async fn run_inner(
     let (tools, started_shells) = subagents::registry(
         &env.cwd,
         config_dir.as_deref(),
-        &env.journal,
+        Some(Arc::new(writer.clone())),
         subagents::Target {
             provider: provider.clone(),
             model: model.clone(),
@@ -213,44 +217,28 @@ async fn run_inner(
             )
         },
     );
-    let tool_names = tools
+    let tool_names = tools()
         .specs()
         .into_iter()
         .map(|spec| spec.name)
         .collect::<Vec<_>>();
 
-    // The recorder takes the provider; the loop below still asks it for account switches.
-    let accounts = provider.clone();
-    let recorder = Recorder::journaled(
+    let core = Core::new(AgentConfig {
         provider,
-        history.len(),
-        cli.max_turns,
-        journal,
-        session_id.clone(),
-    );
-    let (commands, mut events) = spawn(AgentConfig {
-        provider: recorder.clone(),
         tools,
         model: model.clone(),
         system,
         allowed_tools: None,
         effort: cli.effort.or(profile.effort),
+        journal: Some(Arc::new(writer.clone())),
+        max_turns: cli.max_turns,
     });
-    let id = SessionId(session_id.clone());
-    if !history.is_empty() {
-        let resume = Command::Resume {
-            session_id: id.clone(),
-            history,
-        };
-        if commands.send(resume).await.is_err() {
-            return fail(err, "the agent stopped before the run started");
-        }
-    }
-    let prompt = Command::Prompt {
-        session_id: id,
-        text: prompt,
-    };
-    if commands.send(prompt).await.is_err() {
+    let (commands, mut events) = core.open(SessionId(session_id.clone()), history);
+    if commands
+        .send(Command::Prompt { text: prompt })
+        .await
+        .is_err()
+    {
         return fail(err, "the agent stopped before the run started");
     }
     // The core stops by itself once this turn ends and no command can follow.
@@ -269,6 +257,7 @@ async fn run_inner(
         emit(out, &init)?;
     }
     let mut text = String::new();
+    let mut stats = Stats::default();
     let mut tool_calls = HashMap::<String, (String, Value)>::new();
     let mut denials = Vec::new();
     // How the turn ended: the error kind and message, or `None` for success.
@@ -280,12 +269,39 @@ async fn run_inner(
             Event::ThinkingDelta { .. } => {}
             // What the model said before the result is not the answer.
             Event::BackgroundResult { .. } => text.clear(),
+            Event::AssistantMessage {
+                message,
+                usage,
+                stop_reason,
+                api_ms,
+                ..
+            } => {
+                stats.answer = answer_after_search(
+                    &message,
+                    stats.stop_reason.as_ref() == Some(&StopReason::PauseTurn),
+                );
+                stats.calls += 1;
+                stats.api_ms += u128::from(api_ms);
+                stats.usage = stats.usage + usage;
+                stats.stop_reason = Some(stop_reason);
+                if format == OutputFormat::StreamJson {
+                    let message_id = format!("msg_{}", &uuid().replace('-', "")[..24]);
+                    for block in &message.content {
+                        emit(
+                            out,
+                            &output::assistant(&session_id, &model, &message_id, block, &usage),
+                        )?;
+                    }
+                }
+            }
+            Event::AccountSwitch { switch, .. } => writeln!(
+                err,
+                "Warning: account '{}' of {}: {}; switching to '{}'. The prompt cache of this conversation is read again on the new account.",
+                switch.from, switch.provider, switch.reason, switch.to
+            )?,
             Event::ToolCall {
                 id, name, input, ..
             } => {
-                if format == OutputFormat::StreamJson {
-                    print_assistant(out, &recorder, Some(&id), &session_id, &model)?;
-                }
                 tool_calls.insert(id, (name, input));
                 // Text before a tool call is commentary, not the answer.
                 text.clear();
@@ -308,12 +324,7 @@ async fn run_inner(
                     emit(out, &output::user(&session_id, &id, &content, is_error))?;
                 }
             }
-            Event::TurnEnd { .. } => {
-                if format == OutputFormat::StreamJson {
-                    print_assistant(out, &recorder, None, &session_id, &model)?;
-                }
-                finished = true;
-            }
+            Event::TurnEnd { .. } => finished = true,
             Event::Error { kind, message, .. } => {
                 failure = Some((Some(kind), message));
                 finished = true;
@@ -323,15 +334,7 @@ async fn run_inner(
                 finished = true;
             }
         }
-        for switch in accounts.take_account_switches() {
-            writeln!(
-                err,
-                "Warning: account '{}' of {}: {}; switching to '{}'. The prompt cache of this conversation is read again on the new account.",
-                switch.from, switch.provider, switch.reason, switch.to
-            )?;
-            recorder.record_account_switch(&switch);
-        }
-        if let Some(error) = recorder.take_journal_error() {
+        if let Some(error) = writer.take_error() {
             writeln!(err, "Warning: the journal stopped recording: {error}")?;
         }
         if finished {
@@ -342,7 +345,6 @@ async fn run_inner(
         failure = Some((None, "the agent stopped without finishing the turn".into()));
     }
 
-    let stats = recorder.stats();
     let max_turns = failure
         .as_ref()
         .is_some_and(|(_, message)| message == MAX_TURNS);
@@ -374,7 +376,7 @@ async fn run_inner(
         // Claude Code counts the turn it refused to start.
         num_turns: stats.calls + u32::from(max_turns),
         duration_ms: started.elapsed().as_millis(),
-        duration_api_ms: stats.api_time.as_millis(),
+        duration_api_ms: stats.api_ms,
         usage: stats.usage,
         permission_denials: denials,
     };
@@ -467,24 +469,37 @@ fn system_prompt(cli: &Cli, cwd: &str, layer: &str) -> String {
     }
 }
 
-/// Prints the assistant messages completed since the last call, one line per content block.
-fn print_assistant(
-    out: &mut impl Write,
-    recorder: &Recorder,
-    until: Option<&str>,
-    session_id: &str,
-    model: &str,
-) -> io::Result<()> {
-    for (message, usage) in recorder.take_unprinted(until) {
-        let message_id = format!("msg_{}", &uuid().replace('-', "")[..24]);
-        for block in &message.content {
-            emit(
-                out,
-                &output::assistant(session_id, model, &message_id, block, &usage),
-            )?;
-        }
-    }
-    Ok(())
+/// What the run cost so far, summed over its model calls.
+#[derive(Default)]
+struct Stats {
+    calls: u32,
+    api_ms: u128,
+    usage: Usage,
+    stop_reason: Option<StopReason>,
+    /// The final text of a run that searched the web, where the streamed text would also hold
+    /// what the model said before and between the searches.
+    answer: Option<String>,
+}
+
+/// A search is a server tool: no `ToolCall` event separates the model's commentary from its
+/// answer, so the answer is the text after the last search result of the message. After a
+/// `pause_turn` the message continues the paused one, whose text was only commentary.
+fn answer_after_search(message: &Message, resumed: bool) -> Option<String> {
+    let after = message
+        .content
+        .iter()
+        .rposition(|block| matches!(block, ContentBlock::WebSearchToolResult { .. }))
+        .map_or(0, |at| at + 1);
+    let searched = after > 0;
+    (searched || resumed).then(|| {
+        message.content[after..]
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    })
 }
 
 fn emit(out: &mut impl Write, value: &Value) -> io::Result<()> {

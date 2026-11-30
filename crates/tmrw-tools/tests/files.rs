@@ -274,7 +274,7 @@ async fn read_again_says_unchanged_or_returns_the_diff() {
 async fn read_returns_a_partial_view_past_25000_tokens() {
     let session = Session::new();
     // 2000 lines (the default limit) of about 80 characters: roughly 40 000 tokens.
-    let body = (1..=5000)
+    let body = (1..=3000)
         .map(|n| format!("{n:05} {}\n", ".".repeat(74)))
         .collect::<String>();
     let path = session.file("big.txt", &body);
@@ -286,7 +286,7 @@ async fn read_returns_a_partial_view_past_25000_tokens() {
         &out[out.len() - 300..]
     );
     assert!(out.contains("     1\t00001"), "starts at the first line");
-    assert!(!out.contains("05000 ."), "the end is not shown");
+    assert!(!out.contains("03000 ."), "the end is not shown");
 
     let shown = out.lines().filter(|line| line.contains('\t')).count();
     let next = session
@@ -295,6 +295,24 @@ async fn read_returns_a_partial_view_past_25000_tokens() {
         .await
         .unwrap();
     assert!(next.starts_with(&format!("{:>6}\t", shown + 1)), "{next}");
+}
+
+#[tokio::test]
+async fn read_refuses_a_file_over_256_kb_without_a_window() {
+    let session = Session::new();
+    let body = "x".repeat(300 * 1024);
+    let path = session.file("huge.txt", &body);
+
+    let refused = read(&session, &path).await.unwrap_err();
+    assert!(
+        refused.contains("300 KB") && refused.contains("offset"),
+        "{refused}"
+    );
+    let windowed = session
+        .read
+        .call(json!({ "file_path": path, "offset": 1, "limit": 1 }))
+        .await;
+    assert!(windowed.is_ok(), "{windowed:?}");
 }
 
 #[tokio::test]

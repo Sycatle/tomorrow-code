@@ -2239,11 +2239,14 @@ dependencies = [
 name = "tmrw-store"
 version = "0.0.0"
 dependencies = [
+ "futures",
  "rusqlite",
  "serde_json",
  "tempfile",
  "thiserror",
+ "tmrw-core",
  "tmrw-provider",
+ "tokio",
 ]
 
 [[package]]
@@ -2256,6 +2259,7 @@ dependencies = [
  "grep-searcher",
  "htmd",
  "ignore",
+ "nix",
  "reqwest",
  "serde",
  "serde_json",

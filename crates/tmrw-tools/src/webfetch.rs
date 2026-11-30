@@ -50,6 +50,10 @@ struct Input {
 }
 
 impl Tool for WebFetch {
+    fn concurrent(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             defer_loading: false,

@@ -128,7 +128,7 @@ impl Tool for NotebookEdit {
                 }
                 Err(err) => return Err(format!("Cannot read {}: {err}", path.display())),
             };
-            self.files.check_fresh(path, &content)?;
+            self.files.check_fresh(path, &content).await?;
             let mut notebook = serde_json::from_str::<Value>(&content)
                 .map_err(|err| format!("{} is not valid JSON: {err}", path.display()))?;
 
@@ -138,7 +138,7 @@ impl Tool for NotebookEdit {
             tokio::fs::write(path, &written)
                 .await
                 .map_err(|err| format!("Cannot write {}: {err}", path.display()))?;
-            self.files.record(path, written, None);
+            self.files.record(path, &written, None).await;
             Ok(message)
         })
     }
@@ -338,7 +338,7 @@ mod tests {
         let path = dir.path().join("a.ipynb");
         std::fs::write(&path, NOTEBOOK).unwrap();
         let files = FileState::default();
-        files.record(&path, NOTEBOOK.into(), None);
+        files.record(&path, NOTEBOOK, None).await;
         let mut input = input;
         input["notebook_path"] = path.to_string_lossy().as_ref().into();
         let result = NotebookEdit::new(files).call(input).await;
@@ -428,7 +428,9 @@ mod tests {
         let input = json!({ "notebook_path": path, "cell_id": "calc", "new_source": "x" });
 
         let unread = tool.call(input.clone()).await.unwrap_err();
-        files.record(&path, NOTEBOOK.replace("print", "show"), None);
+        files
+            .record(&path, &NOTEBOOK.replace("print", "show"), None)
+            .await;
         let stale = tool.call(input.clone()).await.unwrap_err();
         let text = tool
             .call(json!({ "notebook_path": dir.path().join("a.py"), "new_source": "x" }))

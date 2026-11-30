@@ -1,9 +1,10 @@
 //! Append-only SQLite journal, projections, work items and metrics (ADR 0003, 0009).
 //!
-//! Tranche 1 keeps the sessions and their messages, enough to resume one; the writer thread,
-//! secret masking and retention come with tranche 2.
+//! The sessions and their messages, enough to resume one. Reads go through [`Journal`]; the
+//! sessions write through one [`Writer`] thread that commits by group. Secret masking and
+//! retention come later.
 
-mod repair;
+mod writer;
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,7 +12,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, params};
 use tmrw_provider::{AccountSwitch, ContentBlock, Message, Role};
 
-pub use repair::{INTERRUPTED, repair};
+pub use tmrw_core::{INTERRUPTED, repair};
+pub use writer::Writer;
+
+/// Messages read per query when a session is loaded: memory stays bounded by the page.
+const PAGE: i64 = 512;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -73,17 +78,9 @@ pub struct Journal {
 impl Journal {
     /// Opens the journal at `path`, creating the file (0600) and its directory (0700).
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let path = path.as_ref();
-        if let Some(dir) = path.parent() {
-            create_private_dir(dir)?;
-        }
-        let conn = Connection::open(path)?;
-        restrict_file(path)?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.execute_batch(SCHEMA)?;
-        migrate(&conn)?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn: connect(path.as_ref())?,
+        })
     }
 
     /// Records a session once; opening a known id again changes nothing.
@@ -197,39 +194,69 @@ impl Journal {
     /// session killed mid-call has a `tool_use` without its `tool_result`. Run them through
     /// [`repair`] before sending them to a model.
     pub fn messages(&self, session_id: &str) -> Result<Vec<Message>, Error> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT role, content FROM messages WHERE session_id = ?1 ORDER BY seq")?;
-        let rows = statement.query_map([session_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        rows.map(|row| {
-            let (role, content) = row?;
-            Ok(Message {
-                role: if role == "assistant" {
-                    Role::Assistant
-                } else {
-                    Role::User
-                },
-                content: serde_json::from_str::<Vec<ContentBlock>>(&content)?,
-            })
-        })
-        .collect()
+        let mut statement = self.conn.prepare_cached(
+            "SELECT seq, role, content FROM messages WHERE session_id = ?1 AND seq > ?2
+             ORDER BY seq LIMIT ?3",
+        )?;
+        let mut messages = Vec::new();
+        let mut after = 0_i64;
+        loop {
+            let mut rows = statement.query(params![session_id, after, PAGE])?;
+            let mut read = 0;
+            while let Some(row) = rows.next()? {
+                read += 1;
+                after = row.get(0)?;
+                let role = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+                let content = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+                messages.push(Message {
+                    role: if role == "assistant" {
+                        Role::Assistant
+                    } else {
+                        Role::User
+                    },
+                    content: serde_json::from_str::<Vec<ContentBlock>>(content)?,
+                });
+            }
+            if read < PAGE {
+                return Ok(messages);
+            }
+        }
     }
 
     /// The session of `cwd` that received the most recent message. Subagent sessions are not
     /// candidates: resuming one would drop the conversation that launched it.
     pub fn latest_session(&self, cwd: &str) -> Result<Option<String>, Error> {
+        // The sessions of `cwd` through their index, then the last message of each through
+        // `messages_by_session`: no scan of the whole journal.
         Ok(self
             .conn
             .query_row(
-                "SELECT m.session_id FROM messages m JOIN sessions s ON s.id = m.session_id
-                 WHERE s.cwd = ?1 AND s.parent_id IS NULL ORDER BY m.seq DESC LIMIT 1",
+                "SELECT id FROM (
+                     SELECT s.id, (SELECT MAX(m.seq) FROM messages m WHERE m.session_id = s.id)
+                         AS last
+                     FROM sessions s WHERE s.cwd = ?1 AND s.parent_id IS NULL
+                 ) WHERE last IS NOT NULL ORDER BY last DESC LIMIT 1",
                 [cwd],
                 |row| row.get(0),
             )
             .optional()?)
     }
+}
+
+/// A connection with the schema migrated. WAL with `synchronous = NORMAL`: a commit survives
+/// the process being killed; only a power loss may take the last ones.
+fn connect(path: &Path) -> Result<Connection, Error> {
+    if let Some(dir) = path.parent() {
+        create_private_dir(dir)?;
+    }
+    let conn = Connection::open(path)?;
+    restrict_file(path)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.execute_batch(SCHEMA)?;
+    migrate(&conn)?;
+    Ok(conn)
 }
 
 fn migrate(conn: &Connection) -> Result<(), Error> {
@@ -252,6 +279,11 @@ fn migrate(conn: &Connection) -> Result<(), Error> {
         }
         conn.pragma_update(None, "user_version", 3)?;
     }
+    // `--continue` looks the sessions of a directory up, without the subagents.
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS sessions_by_cwd ON sessions(cwd, parent_id)",
+        [],
+    )?;
     Ok(())
 }
 

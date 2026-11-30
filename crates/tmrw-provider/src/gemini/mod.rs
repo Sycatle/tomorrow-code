@@ -92,7 +92,6 @@ struct Inner {
     http: reqwest::Client,
     /// The index in the account chain that served the last request: the next one starts there.
     active: AtomicUsize,
-    switches: Mutex<Vec<AccountSwitch>>,
     /// The Code Assist project of each login, by token file.
     projects: Mutex<HashMap<PathBuf, String>>,
 }
@@ -121,7 +120,6 @@ impl GeminiProvider {
                 config,
                 http,
                 active: AtomicUsize::new(0),
-                switches: Mutex::default(),
                 projects: Mutex::default(),
             }),
         }
@@ -137,12 +135,19 @@ impl Default for GeminiProvider {
 impl Provider for GeminiProvider {
     fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
         let inner = self.inner.clone();
-        stream::once(async move { inner.open(&request).await })
-            .flat_map(|opened| match opened {
+        stream::once(async move {
+            let mut switches = Vec::new();
+            let opened = inner.open(&request, &mut switches).await;
+            (switches, opened)
+        })
+        .flat_map(|(switches, opened)| {
+            let rest = match opened {
                 Ok(response) => crate::stream::decode(response, Decoder::default()).boxed(),
                 Err(error) => stream::once(async move { Err(error) }).boxed(),
-            })
-            .boxed()
+            };
+            crate::with_switches(switches, rest)
+        })
+        .boxed()
     }
 
     fn capabilities(&self, model: &str) -> Capabilities {
@@ -166,16 +171,6 @@ impl Provider for GeminiProvider {
             },
         }
     }
-
-    fn take_account_switches(&self) -> Vec<AccountSwitch> {
-        std::mem::take(
-            &mut *self
-                .inner
-                .switches
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        )
-    }
 }
 
 /// A failed request: the error to report, and the exhausted quota when the response says so.
@@ -192,7 +187,12 @@ fn failed(error: ProviderError) -> Failure {
 }
 
 impl Inner {
-    async fn open(&self, request: &Request) -> Result<reqwest::Response, ProviderError> {
+    /// Moves to another account are pushed to `switches`.
+    async fn open(
+        &self,
+        request: &Request,
+        switches: &mut Vec<AccountSwitch>,
+    ) -> Result<reqwest::Response, ProviderError> {
         let Some(plan) = &self.config.accounts else {
             let credential = self.credential().await?;
             return self
@@ -200,7 +200,7 @@ impl Inner {
                 .await
                 .map_err(|failure| failure.error);
         };
-        self.open_with_accounts(request, plan).await
+        self.open_with_accounts(request, plan, switches).await
     }
 
     /// Tries the accounts of the chain from the one that served last. A request moves to the
@@ -210,6 +210,7 @@ impl Inner {
         &self,
         request: &Request,
         plan: &AccountPlan,
+        switches: &mut Vec<AccountSwitch>,
     ) -> Result<reqwest::Response, ProviderError> {
         let chain = &plan.chain;
         let start = self.active.load(Ordering::Relaxed) % chain.len();
@@ -234,15 +235,12 @@ impl Inner {
             let reason = describe(&hit);
             if step + 1 < chain.len() {
                 let next = &chain[(index + 1) % chain.len()];
-                self.switches
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(AccountSwitch {
-                        provider: account.provider.clone(),
-                        from: account.name.clone(),
-                        to: next.name.clone(),
-                        reason: reason.clone(),
-                    });
+                switches.push(AccountSwitch {
+                    provider: account.provider.clone(),
+                    from: account.name.clone(),
+                    to: next.name.clone(),
+                    reason: reason.clone(),
+                });
             }
             hits.push(format!("{}: {reason}", account.name));
         }

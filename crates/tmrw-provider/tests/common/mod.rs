@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tmrw_provider::{
-    AnthropicConfig, AnthropicProvider, AuthStore, ContentBlock, Message, OAuthEndpoints,
-    OAuthTokens, Provider, ProviderError, Request, Role, Secret, StreamEvent,
+    AccountSwitch, AnthropicConfig, AnthropicProvider, AuthStore, ContentBlock, Message,
+    OAuthEndpoints, OAuthTokens, Provider, ProviderError, Request, Role, Secret, StreamEvent,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -278,4 +278,16 @@ pub fn request() -> Request {
 
 pub async fn collect(provider: &AnthropicProvider) -> Vec<Result<StreamEvent, ProviderError>> {
     provider.stream(request()).collect().await
+}
+
+/// The account switches a request's stream carried.
+#[allow(dead_code)]
+pub fn switches(events: &[Result<StreamEvent, ProviderError>]) -> Vec<AccountSwitch> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Ok(StreamEvent::AccountSwitch(switch)) => Some(switch.clone()),
+            _ => None,
+        })
+        .collect()
 }

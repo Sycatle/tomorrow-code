@@ -1,6 +1,7 @@
 use serde_json::json;
+use tmrw_core::{Journal as _, SessionId};
 use tmrw_provider::{AccountSwitch, ContentBlock, Message, Role};
-use tmrw_store::Journal;
+use tmrw_store::{Journal, Writer};
 
 fn user(text: &str) -> Message {
     Message {
@@ -240,4 +241,113 @@ fn a_version_2_journal_gains_the_account_column() {
         journal.session_account("new").unwrap().as_deref(),
         Some("max")
     );
+}
+
+/// 50 sessions writing at once through one writer: every message lands, in each session's order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_writer_keeps_every_message_of_concurrent_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    let writer = Writer::start(&path).unwrap();
+    let sessions = (0..50).map(|n| format!("s{n}")).collect::<Vec<_>>();
+    for id in &sessions {
+        journal.open_session(id, "/work").unwrap();
+    }
+
+    let tasks = sessions
+        .iter()
+        .map(|id| {
+            let (writer, id) = (writer.clone(), SessionId(id.clone()));
+            tokio::spawn(async move {
+                for n in 0..100 {
+                    writer.append(&id, &user(&format!("{n}"))).await;
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    for task in tasks {
+        task.await.unwrap();
+    }
+
+    assert_eq!(writer.take_error(), None);
+    for id in &sessions {
+        let texts = journal
+            .messages(id)
+            .unwrap()
+            .into_iter()
+            .map(|message| match &message.content[0] {
+                ContentBlock::Text { text } => text.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(texts, (0..100).map(|n| n.to_string()).collect::<Vec<_>>());
+    }
+}
+
+#[tokio::test]
+async fn the_writer_files_a_child_under_its_parent_and_a_switch_under_its_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    journal.open_session("main", "/work").unwrap();
+    let writer = Writer::start(&path).unwrap();
+    let switch = AccountSwitch {
+        provider: "anthropic".into(),
+        from: "a".into(),
+        to: "b".into(),
+        reason: "window exhausted".into(),
+    };
+
+    writer
+        .open_child(&SessionId("kid".into()), &SessionId("main".into()))
+        .await;
+    writer.append(&SessionId("kid".into()), &user("hi")).await;
+    writer
+        .account_switch(&SessionId("main".into()), &switch)
+        .await;
+
+    assert_eq!(journal.children("main").unwrap(), ["kid"]);
+    assert_eq!(journal.messages("kid").unwrap(), [user("hi")]);
+    assert_eq!(journal.account_switches("main").unwrap(), [switch]);
+    assert_eq!(journal.latest_session("/work").unwrap().as_deref(), None);
+}
+
+#[tokio::test]
+async fn a_writer_that_fails_reports_it_once_and_writes_nothing_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    let writer = Writer::start(&path).unwrap();
+    rusqlite_connection(&path)
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON messages WHEN NEW.content LIKE '%refused%'
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    let id = SessionId("s".into());
+
+    writer.append(&id, &user("refused")).await;
+    writer.append(&id, &user("after")).await;
+
+    let error = writer.take_error().expect("the failure is kept");
+    assert!(error.contains("refused"), "{error}");
+    assert_eq!(writer.take_error(), None, "reported once");
+    assert!(journal.messages("s").unwrap().is_empty());
+}
+
+#[test]
+fn messages_read_back_by_pages_keep_their_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    journal.open_session("s", "/work").unwrap();
+    for n in 0..1300 {
+        journal.append("s", &user(&n.to_string())).unwrap();
+    }
+
+    let messages = journal.messages("s").unwrap();
+
+    assert_eq!(messages.len(), 1300);
+    assert_eq!(messages[0], user("0"));
+    assert_eq!(messages[1299], user("1299"));
 }

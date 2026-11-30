@@ -6,9 +6,8 @@ use common::{
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tmrw_provider::{
-    ANTHROPIC, Account, AccountPlan, AccountRegistry, AnthropicProvider, ErrorKind, Method,
-    Provider, Source, StreamEvent, import, is_valid_name, login_account, login_account_api_key,
-    logout,
+    ANTHROPIC, Account, AccountPlan, AccountRegistry, AnthropicProvider, ErrorKind, Method, Source,
+    StreamEvent, import, is_valid_name, login_account, login_account_api_key, logout,
 };
 
 const TOOLS_SSE: &str = include_str!("fixtures/message_tools.sse");
@@ -480,7 +479,7 @@ async fn an_exhausted_window_moves_the_request_to_the_next_account_and_stays_the
             "Bearer max-access"
         ]
     );
-    let switches = provider.take_account_switches();
+    let switches = common::switches(&events);
     assert_eq!(switches.len(), 1);
     assert_eq!(
         (switches[0].from.as_str(), switches[0].to.as_str()),
@@ -493,7 +492,7 @@ async fn an_exhausted_window_moves_the_request_to_the_next_account_and_stays_the
         "{}",
         switches[0].reason
     );
-    assert!(provider.take_account_switches().is_empty());
+    assert!(common::switches(&again).is_empty());
 
     // The quota of each account is stored where the router will look for it.
     let known = registry.load().unwrap();
@@ -535,7 +534,9 @@ async fn a_transient_429_does_not_switch_accounts() {
     let provider = provider(&server, &dir, &registry, &[ultra, max]).await;
 
     for _ in 0..3 {
-        let error = collect(&provider).await.remove(0).unwrap_err();
+        let mut events = collect(&provider).await;
+        assert!(common::switches(&events).is_empty());
+        let error = events.remove(0).unwrap_err();
         assert_eq!(error.kind, ErrorKind::RateLimited);
         assert!(
             error.message.starts_with("account 'ultra': HTTP 429"),
@@ -545,7 +546,6 @@ async fn a_transient_429_does_not_switch_accounts() {
     }
 
     assert_eq!(server.requests().len(), 3);
-    assert!(provider.take_account_switches().is_empty());
 }
 
 #[tokio::test]
@@ -562,9 +562,10 @@ async fn a_429_body_that_names_the_usage_limit_counts_when_there_are_no_headers(
     let max = named("max", claude_store(&claude_dir, "max-access", "r2", FAR));
     let provider = provider(&server, &dir, &registry, &[ultra, max]).await;
 
-    assert!(collect(&provider).await.iter().all(Result::is_ok));
+    let events = collect(&provider).await;
+    assert!(events.iter().all(Result::is_ok));
 
-    let switches = provider.take_account_switches();
+    let switches = common::switches(&events);
     assert_eq!(switches[0].reason, "unknown window exhausted");
     assert_eq!(
         server.requests()[1].headers["authorization"],
@@ -654,12 +655,13 @@ async fn every_account_exhausted_is_one_quota_error_naming_each() {
     let max = named("max", claude_store(&claude_dir, "max-access", "r2", FAR));
     let provider = provider(&server, &dir, &registry, &[ultra, max]).await;
 
-    let error = collect(&provider).await.remove(0).unwrap_err();
+    let events = collect(&provider).await;
+    let error = events.iter().find_map(|event| event.clone().err()).unwrap();
 
     assert_eq!(error.kind, ErrorKind::QuotaExhausted);
     assert!(error.message.contains("ultra: five_hour") && error.message.contains("max: five_hour"));
     assert_eq!(server.requests().len(), 2);
-    assert_eq!(provider.take_account_switches().len(), 1);
+    assert_eq!(common::switches(&events).len(), 1);
 }
 
 #[tokio::test]

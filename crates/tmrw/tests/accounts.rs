@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use clap::Parser;
 use futures::StreamExt;
@@ -316,13 +316,11 @@ fn the_account_comes_from_the_flag_then_the_project_then_the_user_file() {
 }
 
 /// A provider that answers once and reports a switch of account while doing it.
-struct Switching {
-    switches: Mutex<Vec<AccountSwitch>>,
-}
+struct Switching;
 
 impl Provider for Switching {
     fn stream(&self, _: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
-        self.switches.lock().unwrap().push(AccountSwitch {
+        let switch = StreamEvent::AccountSwitch(AccountSwitch {
             provider: "anthropic".into(),
             from: "ultra".into(),
             to: "max".into(),
@@ -336,11 +334,7 @@ impl Provider for Switching {
             usage: Usage::default(),
             stop_reason: StopReason::EndTurn,
         };
-        futures::stream::iter([Ok(done)]).boxed()
-    }
-
-    fn take_account_switches(&self) -> Vec<AccountSwitch> {
-        std::mem::take(&mut *self.switches.lock().unwrap())
+        futures::stream::iter([Ok(switch), Ok(done)]).boxed()
     }
 }
 
@@ -368,9 +362,7 @@ async fn the_account_is_in_init_and_the_journal_and_a_switch_is_warned_and_recor
             account: Some("ultra".into()),
             local: false,
         },
-        Arc::new(Switching {
-            switches: Mutex::default(),
-        }),
+        Arc::new(Switching),
         &mut out,
         &mut err,
     )

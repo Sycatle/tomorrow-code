@@ -92,7 +92,6 @@ struct Inner {
     /// The index in the account chain that served the last request: the next one starts there,
     /// so an exhausted account is not asked again on every turn (and the cache stays warm).
     active: AtomicUsize,
-    switches: Mutex<Vec<AccountSwitch>>,
 }
 
 enum Credential {
@@ -116,7 +115,6 @@ impl AnthropicProvider {
                 http,
                 cache: CacheTracker::default(),
                 active: AtomicUsize::new(0),
-                switches: Mutex::default(),
             }),
         }
     }
@@ -131,25 +129,23 @@ impl Default for AnthropicProvider {
 impl Provider for AnthropicProvider {
     fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
         let inner = self.inner.clone();
+        let request = Arc::new(request);
         stream::once(async move {
-            let opened = inner.open(&request).await;
-            opened.map(|(response, turn)| (response, turn, inner))
+            let mut switches = Vec::new();
+            let opened = inner.open(&request, &mut switches).await;
+            (
+                switches,
+                opened.map(|(response, turn)| (response, turn, inner)),
+            )
         })
-        .flat_map(|opened| match opened {
-            Ok((response, turn, inner)) => decode(response, turn, inner).boxed(),
-            Err(error) => stream::once(async move { Err(error) }).boxed(),
+        .flat_map(|(switches, opened)| {
+            let rest = match opened {
+                Ok((response, turn, inner)) => decode(response, turn, inner).boxed(),
+                Err(error) => stream::once(async move { Err(error) }).boxed(),
+            };
+            crate::with_switches(switches, rest)
         })
         .boxed()
-    }
-
-    fn take_account_switches(&self) -> Vec<AccountSwitch> {
-        std::mem::take(
-            &mut *self
-                .inner
-                .switches
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        )
     }
 }
 
@@ -161,7 +157,12 @@ struct Failure {
 }
 
 impl Inner {
-    async fn open(&self, request: &Request) -> Result<(reqwest::Response, Turn), ProviderError> {
+    /// Moves to another account are pushed to `switches`.
+    async fn open(
+        &self,
+        request: &Arc<Request>,
+        switches: &mut Vec<AccountSwitch>,
+    ) -> Result<(reqwest::Response, Turn), ProviderError> {
         let Some(plan) = &self.config.accounts else {
             let credential = self.credential().await?;
             return self
@@ -169,7 +170,7 @@ impl Inner {
                 .await
                 .map_err(|failure| refused(failure.error, &credential));
         };
-        self.open_with_accounts(request, plan).await
+        self.open_with_accounts(request, plan, switches).await
     }
 
     /// Tries the accounts of the chain from the one that served last. A request moves to the
@@ -178,8 +179,9 @@ impl Inner {
     /// account only when the user opted into it.
     async fn open_with_accounts(
         &self,
-        request: &Request,
+        request: &Arc<Request>,
         plan: &AccountPlan,
+        switches: &mut Vec<AccountSwitch>,
     ) -> Result<(reqwest::Response, Turn), ProviderError> {
         let chain = &plan.chain;
         let start = self.active.load(Ordering::Relaxed) % chain.len();
@@ -204,15 +206,12 @@ impl Inner {
             let reason = describe(&hit);
             if step + 1 < chain.len() {
                 let next = &chain[(index + 1) % chain.len()];
-                self.switches
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(AccountSwitch {
-                        provider: account.provider.clone(),
-                        from: account.name.clone(),
-                        to: next.name.clone(),
-                        reason: reason.clone(),
-                    });
+                switches.push(AccountSwitch {
+                    provider: account.provider.clone(),
+                    from: account.name.clone(),
+                    to: next.name.clone(),
+                    reason: reason.clone(),
+                });
             }
             hits.push(format!("{}: {reason}", account.name));
         }
@@ -299,12 +298,23 @@ impl Inner {
     /// whether the request went through or not.
     async fn send(
         &self,
-        request: &Request,
+        request: &Arc<Request>,
         credential: &Credential,
         account: Option<(&AccountPlan, &Account)>,
     ) -> Result<(reqwest::Response, Turn), Failure> {
         let oauth = matches!(credential, Credential::OAuth(_));
-        let prepared = prepare(request, oauth);
+        // Serializing the body is linear in the history: off the async workers.
+        let prepared = {
+            let request = request.clone();
+            tokio::task::spawn_blocking(move || prepare(&request, oauth))
+                .await
+                .map_err(|error| {
+                    failed(ProviderError {
+                        kind: ErrorKind::Network,
+                        message: format!("the request could not be prepared: {error}"),
+                    })
+                })?
+        };
         let response = self
             .http
             .post(format!("{}/v1/messages", self.config.base_url))

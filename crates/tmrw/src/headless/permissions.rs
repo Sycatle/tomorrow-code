@@ -214,6 +214,10 @@ impl Tool for Guarded {
         self.inner.spec()
     }
 
+    fn concurrent(&self) -> bool {
+        self.inner.concurrent()
+    }
+
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
         let name = self.inner.spec().name;
         match self.permissions.admit(&name, input) {

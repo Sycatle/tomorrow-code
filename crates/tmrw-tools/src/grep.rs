@@ -57,6 +57,10 @@ enum OutputMode {
 }
 
 impl Tool for Grep {
+    fn concurrent(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             defer_loading: false,

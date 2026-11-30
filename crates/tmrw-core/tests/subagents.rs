@@ -5,7 +5,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
 use serde_json::{Value, json};
-use tmrw_core::{AgentConfig, Child, Command, Event, SessionId, SubagentHost, Subagents, spawn};
+use tmrw_core::{AgentConfig, Child, Command, Event, SessionId, SubagentHost, Subagents};
 use tmrw_provider::{
     ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role, StopReason,
     StreamEvent, Usage,
@@ -120,7 +120,6 @@ struct TestHost {
     cwd: std::path::PathBuf,
     provider: Arc<Router>,
     opened: AtomicUsize,
-    finished: Arc<AtomicUsize>,
     parents: Mutex<Vec<String>>,
 }
 
@@ -129,20 +128,19 @@ impl SubagentHost for TestHost {
         ToolRegistry::core(&self.cwd)
     }
 
+    fn provider(&self) -> Arc<dyn Provider> {
+        self.provider.clone()
+    }
+
     fn open(&self, run: &SubagentRun) -> Result<Child, String> {
         let n = self.opened.fetch_add(1, Ordering::SeqCst);
         self.parents
             .lock()
             .unwrap()
             .push(run.parent.session.clone());
-        let finished = self.finished.clone();
         Ok(Child {
             id: format!("child-{n}"),
-            provider: self.provider.clone(),
             system: format!("child system: {}", run.agent.prompt),
-            finish: Box::new(move || {
-                finished.fetch_add(1, Ordering::SeqCst);
-            }),
         })
     }
 }
@@ -160,28 +158,33 @@ impl Core {
             cwd: dir.to_path_buf(),
             provider: provider.clone(),
             opened: AtomicUsize::new(0),
-            finished: Arc::default(),
             parents: Mutex::default(),
         });
         let background = Background::new();
-        let runner = Subagents::new(host.clone(), background.clone());
+        let runner = Subagents::new(host.clone(), background.clone(), None);
         let task: Arc<dyn Tool> = Arc::new(Task::new(
             background.clone(),
             runner.clone(),
             builtin_agents(),
         ));
         runner.install(&task);
-        let mut tools = ToolRegistry::core(dir);
-        tools.register_shared(task.clone());
-        tools.set_background(background);
-        let (commands, events) = spawn(AgentConfig {
+        let (cwd, shared) = (dir.to_path_buf(), task.clone());
+        let (commands, events) = tmrw_core::Core::new(AgentConfig {
             provider,
-            tools,
+            tools: Arc::new(move || {
+                let mut tools = ToolRegistry::core(&cwd);
+                tools.register_shared(shared.clone());
+                tools.set_background(background.clone());
+                tools
+            }),
             model: "parent-model".into(),
             system: "parent system".into(),
             allowed_tools: None,
             effort: None,
-        });
+            journal: None,
+            max_turns: None,
+        })
+        .open(SessionId("main".into()), Vec::new());
         Self {
             commands,
             events,
@@ -193,18 +196,23 @@ impl Core {
     async fn prompt(&self, prompt: &str) {
         self.commands
             .send(Command::Prompt {
-                session_id: SessionId("main".into()),
                 text: prompt.into(),
             })
             .await
             .unwrap();
     }
 
+    /// The next event, assistant messages skipped.
     async fn next(&mut self) -> Event {
-        tokio::time::timeout(Duration::from_secs(10), self.events.recv())
-            .await
-            .expect("no event within 10 s")
-            .expect("event channel closed")
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(10), self.events.recv())
+                .await
+                .expect("no event within 10 s")
+                .expect("event channel closed");
+            if !matches!(event, Event::AssistantMessage { .. }) {
+                return event;
+            }
+        }
     }
 
     async fn turn(&mut self) -> Vec<Event> {
@@ -283,7 +291,6 @@ async fn a_subagent_runs_in_a_context_of_its_own_and_only_its_report_comes_back(
     );
     assert_eq!(tool_names(child), ["Read", "Grep", "Glob", "Bash"]);
     assert_eq!(core.host.parents.lock().unwrap().as_slice(), ["main"]);
-    assert_eq!(core.host.finished.load(Ordering::SeqCst), 1);
 
     let parent_second = &router.of("parent system")[1];
     let last = parent_second.messages.last().unwrap();
@@ -490,12 +497,7 @@ async fn at_most_four_subagents_run_at_once() {
     );
     assert_eq!(core.host.opened.load(Ordering::SeqCst), 4);
 
-    core.commands
-        .send(Command::Interrupt {
-            session_id: SessionId("main".into()),
-        })
-        .await
-        .unwrap();
+    core.commands.send(Command::Interrupt).await.unwrap();
     loop {
         if matches!(core.next().await, Event::Interrupted { .. }) {
             break;

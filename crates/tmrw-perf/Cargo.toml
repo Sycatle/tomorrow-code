@@ -27,7 +27,7 @@ tmrw-core.workspace = true
 tmrw-provider = { workspace = true, features = ["bench"] }
 tmrw-store.workspace = true
 tmrw-tools.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
 [dev-dependencies]
 divan.workspace = true

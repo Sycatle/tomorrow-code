@@ -32,6 +32,24 @@ Chaque événement (intention, appel et sortie d'outil, réponse du modèle, dé
   d'erreur d'interruption, fusion des messages consécutifs d'un même rôle), jamais en réécrivant les
   lignes. Deux reprises successives envoient donc le même préfixe.
 
+## Amendement (#56) : le journal comme service
+
+- **Qui écrit :** le core, pas l'hôte. `tmrw-core` définit un trait `Journal` (`append`,
+  `open_child`, `account_switch`, futures résolues au commit) ; `tmrw-store::Writer` l'implémente.
+  Chaque session, sous-agents compris, journalise en direct sous son propre identifiant ; un
+  changement de compte est écrit avant d'être émis (`Event::AccountSwitch`). L'enveloppe
+  `Recorder` de l'hôte disparaît.
+- **Thread écrivain :** un canal mpsc borné (1 024 lignes, la session attend s'il est plein), un
+  lot par transaction (jusqu'à 512 lignes) avec un accusé par ligne. WAL avec
+  `synchronous = NORMAL` : un commit survit à un `kill -9`, seule une coupure de courant peut
+  emporter les derniers. Après un échec, le thread n'écrit plus rien mais acquitte toujours ;
+  l'erreur est rapportée une fois à l'hôte (`take_error`).
+- **Lectures :** `messages` lit par pages de 512 ; index `sessions(cwd, parent_id)` pour
+  `--continue`. La reprise de 10 000 tours sous 50 ms dépend de la projection (#59).
+- **Interruption :** l'historique n'est plus tronqué ; `repair` s'applique à chaque requête, et
+  la reprise d'un journal interrompu envoie le même préfixe.
+- Masquage des secrets et rétention restent à faire.
+
 ## Alternatives considered
 
 - **Fichiers JSONL par session :** simple et lisible. Contre : pas de requêtes transverses pour le

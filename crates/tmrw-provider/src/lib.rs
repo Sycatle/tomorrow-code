@@ -37,6 +37,7 @@ pub use gemini::{GeminiConfig, GeminiProvider};
 pub use openai::{OpenAiConfig, OpenAiProvider};
 pub use secret::Secret;
 
+use futures::StreamExt;
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -182,12 +183,25 @@ pub trait Provider: Send + Sync {
     fn capabilities(&self, _model: &str) -> Capabilities {
         Capabilities::default()
     }
+}
 
-    /// The account switches made since the last call, oldest first. A provider with no accounts
-    /// has none.
-    fn take_account_switches(&self) -> Vec<AccountSwitch> {
-        Vec::new()
+/// The stream of a request that moved between accounts before it was served: one
+/// [`StreamEvent::AccountSwitch`] per move, then `rest`. The switches belong to the request, so
+/// that concurrent sessions each see their own.
+pub(crate) fn with_switches(
+    switches: Vec<AccountSwitch>,
+    rest: BoxStream<'static, Result<StreamEvent, ProviderError>>,
+) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
+    if switches.is_empty() {
+        return rest;
     }
+    futures::stream::iter(
+        switches
+            .into_iter()
+            .map(|switch| Ok(StreamEvent::AccountSwitch(switch))),
+    )
+    .chain(rest)
+    .boxed()
 }
 
 /// A request that moved from one account of a provider to the next because the first one's
@@ -568,6 +582,9 @@ pub enum StreamEvent {
         usage: Usage,
         stop_reason: StopReason,
     },
+    /// The request moved to the next account of the provider before it was served (ADR 0016).
+    /// Comes before anything else of the stream, the error included when every account is out.
+    AccountSwitch(AccountSwitch),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]

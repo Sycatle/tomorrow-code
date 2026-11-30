@@ -58,7 +58,8 @@ impl Tool for Write {
             let existed = match tokio::fs::read(path).await {
                 Ok(bytes) => {
                     self.files
-                        .check_fresh(path, &String::from_utf8_lossy(&bytes))?;
+                        .check_fresh(path, &String::from_utf8_lossy(&bytes))
+                        .await?;
                     true
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
@@ -72,7 +73,7 @@ impl Tool for Write {
             tokio::fs::write(path, &input.content)
                 .await
                 .map_err(|err| format!("Cannot write {}: {err}", path.display()))?;
-            self.files.record(path, input.content, None);
+            self.files.record(path, &input.content, None).await;
             Ok(if existed {
                 format!("The file {} has been overwritten.", path.display())
             } else {

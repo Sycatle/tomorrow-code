@@ -1,8 +1,9 @@
 //! The load bench: N sessions of the current core, each resumed with a history of T turns, then
 //! one live turn on every session at once.
 //!
-//! It drives `tmrw_core::spawn` in-process on a `current_thread` runtime, like `tmrw` itself,
-//! with a scripted provider and the real tool registry. One *point* is one `(sessions, turns)`
+//! It drives `tmrw_core::Core` in-process on a multi-thread runtime of 2 to 4 workers, like `tmrw`
+//! itself, with a scripted provider, the real tool registry and the journal writer: every message
+//! of the live turns is committed. One *point* is one `(sessions, turns)`
 //! pair measured in a process of its own, so that the heap of a previous point does not blur
 //! `RssAnon`; `run_points` launches them and takes the median of several runs.
 //!
@@ -11,14 +12,14 @@
 //! - `idle_heap_kib_per_session`: the same from the allocator's live bytes (exact);
 //! - `active_rss_kib_per_session`, `active_heap_kib_per_session`: after the live turn;
 //! - `solo_first_response_ms`, `solo_turn_ms`: one prompt alone among the idle sessions, to its
-//!   first event and to `TurnEnd`: what a user waits for;
+//!   first event and to `TurnEnd`: what a user waits for (journal commits included);
 //! - `solo_turn_instr`, `turn_instr`: retired user-space instructions of the solo turn and of the
 //!   50-session turn phase (prompts sent to the last `TurnEnd`, event draining of the bench
-//!   included). The counter is opened before the core spawns, with `inherit`, so threads the
-//!   runtime starts later (blocking pool) are counted too; kernel time is not. These, not the
+//!   included). The counter is opened before the runtime is built, with `inherit`, so its workers,
+//!   its blocking pool and the journal thread are counted too; kernel time is not. These, not the
 //!   milliseconds, are what the guard compares: see [`crate::instr`];
 //! - `first_response_ms_{p50,p95,max}`: all sessions prompted at once, prompt sent to first event
-//!   of the session (on one thread the sessions queue, so these are batch latencies);
+//!   of the session;
 //! - `turn_ms_{p50,p95,max}`: prompt sent to `TurnEnd`;
 //! - `turn_allocs`, `turn_alloc_mib`, `turn_peak_heap_mib`: allocator counters over the live turns,
 //!   event draining of the bench included.
@@ -28,12 +29,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use futures::stream::BoxStream;
+use futures::stream::{BoxStream, SelectAll};
 use serde::{Deserialize, Serialize};
-use tmrw_core::{AgentConfig, Command, Event, SessionId, spawn};
+use tmrw_core::{AgentConfig, Command, Core, Event, SessionId};
 use tmrw_provider::{
     ContentBlock, Message, Provider, ProviderError, Request, Role, StopReason, StreamEvent, Usage,
 };
+use tmrw_store::{Journal, Writer};
 use tmrw_tools::ToolRegistry;
 
 use crate::instr::Instructions;
@@ -122,56 +124,67 @@ impl Provider for Scripted {
 /// # Errors
 /// When the instruction counter is unavailable, or the core reports an error or goes silent for
 /// 120 s.
-pub async fn run_point(sessions: usize, turns: usize) -> Result<Point, String> {
-    // Before `spawn`: `inherit` only covers threads created after the counter.
-    let mut instructions = Instructions::open()?;
+/// `instructions` was opened before the runtime: `inherit` only covers threads created after it,
+/// and the workers run the sessions.
+pub async fn run_point(
+    mut instructions: Instructions,
+    sessions: usize,
+    turns: usize,
+) -> Result<Point, String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let file = dir.path().join("notes.txt");
     std::fs::write(&file, workload::text(&mut workload::Rng::new(3), 5_000))
         .map_err(|error| error.to_string())?;
-    let (commands, mut events) = spawn(AgentConfig {
+    let ids: Vec<_> = (0..sessions)
+        .map(|index| SessionId(format!("session-{index:03}")))
+        .collect();
+    let journal_path = dir.path().join("journal.db");
+    let journal = Journal::open(&journal_path).map_err(|error| error.to_string())?;
+    for id in &ids {
+        journal
+            .open_session(&id.0, &dir.path().to_string_lossy())
+            .map_err(|error| error.to_string())?;
+    }
+    drop(journal);
+    let writer = Writer::start(&journal_path).map_err(|error| error.to_string())?;
+    let root = dir.path().to_path_buf();
+    let core = Core::new(AgentConfig {
         provider: Arc::new(Scripted {
             file: file.to_string_lossy().into_owned(),
         }),
-        tools: ToolRegistry::core(dir.path()),
+        tools: Arc::new(move || ToolRegistry::core(&root)),
         model: "claude-sonnet-4-5".into(),
         system: workload::text(&mut workload::Rng::new(7), 8_000),
         allowed_tools: None,
         effort: None,
+        journal: Some(Arc::new(writer.clone())),
+        max_turns: None,
     });
-    let ids: Vec<_> = (0..sessions)
-        .map(|index| SessionId(format!("session-{index:03}")))
-        .collect();
     settle().await;
     let start = Memory::now();
 
+    // Each session has its own channels; the bench reads them all as one stream.
+    let mut commands = Vec::with_capacity(sessions);
+    let mut events = SelectAll::new();
     let history_kib = {
         let template = workload::history(turns, 42);
         for id in &ids {
-            let command = Command::Resume {
-                session_id: id.clone(),
-                history: template.clone(),
-            };
-            commands
-                .send(command)
-                .await
-                .map_err(|error| error.to_string())?;
+            let (tx, mut rx) = core.open(id.clone(), template.clone());
+            commands.push(tx);
+            events.push(futures::stream::poll_fn(move |cx| rx.poll_recv(cx)).boxed());
         }
         workload::wire_len(&template) as f64 / 1024.0
     };
     settle().await;
     let idle = Memory::now();
 
-    // One prompt alone, the other sessions resident and idle: what a user waits for. On the
-    // single-threaded runtime the burst below cannot say it, since the sessions queue.
+    // One prompt alone, the other sessions resident and idle: what a user waits for.
     instructions.start();
     let solo = Instant::now();
-    let command = Command::Prompt {
-        session_id: ids[0].clone(),
-        text: PROMPT.into(),
-    };
-    commands
-        .send(command)
+    commands[0]
+        .send(Command::Prompt {
+            text: PROMPT.into(),
+        })
         .await
         .map_err(|error| error.to_string())?;
     let mut solo_first = None;
@@ -194,15 +207,12 @@ pub async fn run_point(sessions: usize, turns: usize) -> Result<Point, String> {
     let before = alloc::snapshot();
     instructions.start();
     let started = Instant::now();
-    for id in &ids {
-        let command = Command::Prompt {
-            session_id: id.clone(),
-            text: "Read the notes and tell me what changed.".into(),
-        };
-        commands
-            .send(command)
-            .await
-            .map_err(|error| error.to_string())?;
+    for tx in &commands {
+        tx.send(Command::Prompt {
+            text: PROMPT.into(),
+        })
+        .await
+        .map_err(|error| error.to_string())?;
     }
     let mut first = vec![None; sessions];
     let mut done = vec![None; sessions];
@@ -227,6 +237,9 @@ pub async fn run_point(sessions: usize, turns: usize) -> Result<Point, String> {
     }
     let turn_instr = instructions.stop();
     let after = alloc::snapshot();
+    if let Some(error) = writer.take_error() {
+        return Err(format!("journal error: {error}"));
+    }
     settle().await;
     let active = Memory::now();
 
@@ -280,8 +293,8 @@ pub async fn run_point(sessions: usize, turns: usize) -> Result<Point, String> {
 
 const PROMPT: &str = "Read the notes and tell me what changed.";
 
-async fn next(events: &mut tokio::sync::mpsc::Receiver<Event>) -> Result<Event, String> {
-    tokio::time::timeout(Duration::from_secs(120), events.recv())
+async fn next(events: &mut SelectAll<BoxStream<'static, Event>>) -> Result<Event, String> {
+    tokio::time::timeout(Duration::from_secs(120), events.next())
         .await
         .map_err(|_| "no event for 120 s".to_string())?
         .ok_or_else(|| "the event channel closed".into())

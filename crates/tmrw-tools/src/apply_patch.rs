@@ -99,7 +99,7 @@ impl Tool for ApplyPatch {
                         tokio::fs::write(path, content)
                             .await
                             .map_err(|err| format!("Cannot write {}: {err}", path.display()))?;
-                        self.files.record(path, content.clone(), None);
+                        self.files.record(path, content, None).await;
                     }
                     None => tokio::fs::remove_file(path)
                         .await

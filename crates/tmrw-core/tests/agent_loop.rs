@@ -3,14 +3,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
-use serde_json::json;
-use tmrw_core::{AgentConfig, Command, Event, SessionId, spawn};
-use tmrw_provider::{
-    ContentBlock, Effort, ErrorKind, Message, Provider, ProviderError, Request, Role, StopReason,
-    StreamEvent, Usage,
+use serde_json::{Value, json};
+use tmrw_core::{
+    AgentConfig, Command, Core, Event, INTERRUPTED, Journal, MAX_TURNS, SessionId, repair,
 };
-use tmrw_tools::ToolRegistry;
+use tmrw_provider::{
+    AccountSwitch, ContentBlock, Effort, ErrorKind, Message, Provider, ProviderError, Request,
+    Role, StopReason, StreamEvent, ToolSpec, Usage,
+};
+use tmrw_tools::{Tool, ToolRegistry};
 use tokio::sync::mpsc;
 
 type Script = Vec<Result<StreamEvent, ProviderError>>;
@@ -88,6 +91,56 @@ fn sid() -> SessionId {
     SessionId("s1".into())
 }
 
+fn config(provider: Arc<dyn Provider>, cwd: &std::path::Path) -> AgentConfig {
+    let cwd = cwd.to_path_buf();
+    AgentConfig {
+        provider,
+        tools: Arc::new(move || ToolRegistry::core(&cwd)),
+        model: "test-model".into(),
+        system: "test system".into(),
+        allowed_tools: None,
+        effort: None,
+        journal: None,
+        max_turns: None,
+    }
+}
+
+/// Keeps what the core journals, in order.
+#[derive(Default)]
+struct MemoryJournal {
+    messages: Mutex<Vec<(SessionId, Message)>>,
+}
+
+impl MemoryJournal {
+    fn of(&self, session: &SessionId) -> Vec<Message> {
+        self.messages
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(id, _)| id == session)
+            .map(|(_, message)| message.clone())
+            .collect()
+    }
+}
+
+impl Journal for MemoryJournal {
+    fn append(&self, session: &SessionId, message: &Message) -> BoxFuture<'static, ()> {
+        self.messages
+            .lock()
+            .unwrap()
+            .push((session.clone(), message.clone()));
+        Box::pin(async {})
+    }
+
+    fn open_child(&self, _: &SessionId, _: &SessionId) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+
+    fn account_switch(&self, _: &SessionId, _: &AccountSwitch) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+}
+
 struct Harness {
     commands: mpsc::Sender<Command>,
     events: mpsc::Receiver<Event>,
@@ -99,44 +152,50 @@ impl Harness {
         cwd: &std::path::Path,
         allowed_tools: Option<Vec<String>>,
     ) -> Self {
-        Self::start_with(provider, cwd, allowed_tools, None)
+        Self::open(AgentConfig {
+            allowed_tools,
+            ..config(provider, cwd)
+        })
     }
 
-    fn start_with(
-        provider: Arc<ScriptedProvider>,
-        cwd: &std::path::Path,
-        allowed_tools: Option<Vec<String>>,
-        effort: Option<Effort>,
-    ) -> Self {
-        let (commands, events) = spawn(AgentConfig {
-            provider,
-            tools: ToolRegistry::core(cwd),
-            model: "test-model".into(),
-            system: "test system".into(),
-            allowed_tools,
-            effort,
-        });
+    fn open(config: AgentConfig) -> Self {
+        Self::resume(&Core::new(config), sid(), Vec::new())
+    }
+
+    fn resume(core: &Core, id: SessionId, history: Vec<Message>) -> Self {
+        let (commands, events) = core.open(id, history);
         Self { commands, events }
     }
 
     async fn prompt(&self, text: &str) {
         self.commands
-            .send(Command::Prompt {
-                session_id: sid(),
-                text: text.into(),
-            })
+            .send(Command::Prompt { text: text.into() })
             .await
             .unwrap();
     }
 
+    async fn interrupt(&self) {
+        self.commands.send(Command::Interrupt).await.unwrap();
+    }
+
+    /// The next event, assistant messages skipped.
     async fn next(&mut self) -> Event {
+        loop {
+            let event = self.next_raw().await;
+            if !matches!(event, Event::AssistantMessage { .. }) {
+                return event;
+            }
+        }
+    }
+
+    async fn next_raw(&mut self) -> Event {
         tokio::time::timeout(Duration::from_secs(10), self.events.recv())
             .await
             .expect("no event within 10 s")
             .expect("event channel closed")
     }
 
-    /// Events up to and including the one that closes the turn.
+    /// Events up to and including the one that closes the turn, assistant messages skipped.
     async fn turn(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
         loop {
@@ -192,7 +251,10 @@ async fn text_turn_streams_deltas_then_ends() {
 async fn requests_carry_the_effort_and_one_cache_key_per_session() {
     let provider = ScriptedProvider::new(vec![text_reply("a", 1, 1), text_reply("b", 1, 1)]);
     let dir = tempfile::tempdir().unwrap();
-    let mut core = Harness::start_with(provider.clone(), dir.path(), None, Some(Effort::High));
+    let mut core = Harness::open(AgentConfig {
+        effort: Some(Effort::High),
+        ..config(provider.clone(), dir.path())
+    });
 
     core.prompt("one").await;
     core.turn().await;
@@ -401,55 +463,241 @@ async fn interrupt_cancels_the_running_tool_and_keeps_history_valid() {
     ]);
     let mut core = Harness::start(provider.clone(), dir.path(), None);
 
-    core.commands
-        .send(Command::Interrupt { session_id: sid() })
-        .await
-        .unwrap();
+    core.interrupt().await;
     core.prompt("sleep please").await;
     assert!(matches!(core.next().await, Event::ToolCall { .. }));
-    core.commands
-        .send(Command::Interrupt { session_id: sid() })
-        .await
-        .unwrap();
+    core.interrupt().await;
 
     assert_eq!(core.next().await, Event::Interrupted { session_id: sid() });
 
     core.prompt("are you there?").await;
     let events = core.turn().await;
     assert!(matches!(events.last(), Some(Event::TurnEnd { .. })));
+    // The call that never finished is answered as interrupted, then comes the new prompt.
     let history = &provider.requests()[1].messages;
-    assert!(
-        history.iter().all(|message| message
-            .content
-            .iter()
-            .all(|block| !matches!(block, ContentBlock::ToolUse { .. }))),
-        "{history:?}"
+    assert_eq!(history.len(), 3, "{history:?}");
+    assert_eq!(
+        history[2].content,
+        [
+            ContentBlock::ToolResult {
+                tool_use_id: "toolu_1".into(),
+                content: INTERRUPTED.into(),
+                is_error: true,
+            },
+            ContentBlock::Text {
+                text: "are you there?".into()
+            }
+        ]
     );
-    assert_eq!(history.len(), 2);
+}
+
+/// What a resume reads back is what was journaled, and the model gets the same conversation as
+/// the interrupted session would have sent.
+#[tokio::test]
+async fn an_interrupted_session_resumes_from_its_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        tool_reply(
+            "toolu_1",
+            "Bash",
+            json!({ "command": "sleep 60" }),
+            usage(5, 5),
+        ),
+        text_reply("recovered", 1, 1),
+    ]);
+    let journal = Arc::new(MemoryJournal::default());
+    let core = Core::new(AgentConfig {
+        journal: Some(journal.clone()),
+        ..config(provider.clone(), dir.path())
+    });
+    let mut first = Harness::resume(&core, sid(), Vec::new());
+    first.prompt("sleep please").await;
+    assert!(matches!(first.next().await, Event::ToolCall { .. }));
+    first.interrupt().await;
+    assert_eq!(first.next().await, Event::Interrupted { session_id: sid() });
+    drop(first);
+
+    let journaled = journal.of(&sid());
+    assert_eq!(journaled.len(), 2, "the prompt and the call: {journaled:?}");
+    let mut again = Harness::resume(&core, sid(), journaled.clone());
+    again.prompt("are you there?").await;
+    assert!(matches!(
+        again.turn().await.last(),
+        Some(Event::TurnEnd { .. })
+    ));
+
+    let mut expected = journaled;
+    expected.push(Message {
+        role: Role::User,
+        content: vec![ContentBlock::Text {
+            text: "are you there?".into(),
+        }],
+    });
+    assert_eq!(provider.requests()[1].messages, repair(&expected));
+    assert_eq!(journal.of(&sid()).len(), 4);
+}
+
+#[tokio::test]
+async fn assistant_messages_come_before_their_tool_calls_and_go_to_the_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        tool_reply("toolu_1", "Nope", json!({}), usage(7, 3)),
+        text_reply("done", 1, 1),
+    ]);
+    let journal = Arc::new(MemoryJournal::default());
+    let mut core = Harness::open(AgentConfig {
+        journal: Some(journal.clone()),
+        ..config(provider.clone(), dir.path())
+    });
+
+    core.prompt("go").await;
+    let Event::AssistantMessage {
+        message,
+        usage: call_usage,
+        stop_reason,
+        ..
+    } = core.next_raw().await
+    else {
+        panic!("the message comes first");
+    };
+    assert!(matches!(core.next_raw().await, Event::ToolCall { .. }));
+    core.turn().await;
+
+    assert_eq!(call_usage, usage(7, 3));
+    assert_eq!(stop_reason, StopReason::ToolUse);
+    let journaled = journal.of(&sid());
+    assert_eq!(journaled.len(), 4);
+    assert_eq!(journaled[1], message);
+}
+
+#[tokio::test]
+async fn max_turns_ends_the_turn_in_place_of_the_next_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        tool_reply("toolu_1", "Nope", json!({}), usage(1, 1)),
+        text_reply("never", 1, 1),
+    ]);
+    let mut core = Harness::open(AgentConfig {
+        max_turns: Some(1),
+        ..config(provider.clone(), dir.path())
+    });
+
+    core.prompt("go").await;
+    let events = core.turn().await;
+
+    assert!(
+        matches!(events.last(), Some(Event::Error { message, .. }) if message == MAX_TURNS),
+        "{events:?}"
+    );
+    assert_eq!(provider.requests().len(), 1);
+}
+
+/// Waits until `parties` calls are inside it: calls run one after the other never get there.
+struct Meet {
+    barrier: Arc<tokio::sync::Barrier>,
+    concurrent: bool,
+}
+
+impl Tool for Meet {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            defer_loading: false,
+            name: if self.concurrent { "Meet" } else { "Alone" }.into(),
+            description: String::new(),
+            input_schema: json!({ "type": "object" }),
+        }
+    }
+
+    fn concurrent(&self) -> bool {
+        self.concurrent
+    }
+
+    fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move {
+            if self.concurrent {
+                self.barrier.wait().await;
+            }
+            Ok(input["n"].to_string())
+        })
+    }
+}
+
+#[tokio::test]
+async fn concurrent_tools_of_a_message_run_together_and_answer_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let call = |n: u32, name: &str| ContentBlock::ToolUse {
+        id: format!("t{n}"),
+        name: name.into(),
+        input: json!({ "n": n }),
+    };
+    let calls = vec![
+        call(1, "Meet"),
+        call(2, "Meet"),
+        call(3, "Meet"),
+        call(4, "Alone"),
+    ];
+    let provider = ScriptedProvider::new(vec![
+        vec![Ok(StreamEvent::MessageDone {
+            message: Message {
+                role: Role::Assistant,
+                content: calls,
+            },
+            usage: usage(1, 1),
+            stop_reason: StopReason::ToolUse,
+        })],
+        text_reply("done", 1, 1),
+    ]);
+    let barrier = Arc::new(tokio::sync::Barrier::new(3));
+    let mut core = Harness::open(AgentConfig {
+        tools: Arc::new(move || {
+            let mut tools = ToolRegistry::new();
+            for concurrent in [true, false] {
+                tools.register(Meet {
+                    barrier: barrier.clone(),
+                    concurrent,
+                });
+            }
+            tools
+        }),
+        ..config(provider.clone(), dir.path())
+    });
+
+    core.prompt("go").await;
+    let events = core.turn().await;
+
+    let order = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::ToolCall { id, .. } => Some(format!("call {id}")),
+            Event::ToolResult { id, content, .. } => Some(format!("{id}={}", content.text())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        order,
+        [
+            "call t1", "call t2", "call t3", "t1=1", "t2=2", "t3=3", "call t4", "t4=4"
+        ]
+    );
 }
 
 #[tokio::test]
 async fn sessions_run_independently() {
     let provider = ScriptedProvider::new(vec![text_reply("a", 1, 1), text_reply("b", 1, 1)]);
     let dir = tempfile::tempdir().unwrap();
-    let mut core = Harness::start(provider.clone(), dir.path(), None);
+    let core = Core::new(config(provider.clone(), dir.path()));
 
-    for id in ["a", "b"] {
-        core.commands
-            .send(Command::Prompt {
-                session_id: SessionId(id.into()),
-                text: "hi".into(),
-            })
-            .await
-            .unwrap();
+    let mut sessions =
+        ["a", "b"].map(|id| Harness::resume(&core, SessionId(id.into()), Vec::new()));
+    for session in &sessions {
+        session.prompt("hi").await;
     }
     let mut ended = Vec::new();
-    while ended.len() < 2 {
-        if let Event::TurnEnd { session_id, .. } = core.next().await {
+    for session in &mut sessions {
+        if let Some(Event::TurnEnd { session_id, .. }) = session.turn().await.pop() {
             ended.push(session_id.0);
         }
     }
-    ended.sort();
 
     assert_eq!(ended, ["a", "b"]);
     assert!(
@@ -460,11 +708,48 @@ async fn sessions_run_independently() {
     );
 }
 
+/// Streams a long answer to the session "slow" and a short one to the others.
+struct Chatty;
+
+impl Provider for Chatty {
+    fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
+        let deltas = if request.cache_key.as_deref() == Some("slow") {
+            10_000
+        } else {
+            1
+        };
+        let mut script = (0..deltas)
+            .map(|_| Ok(StreamEvent::TextDelta { text: "x".into() }))
+            .collect::<Vec<_>>();
+        script.extend(text_reply("x", 1, 1).into_iter().skip(1));
+        futures::stream::iter(script).boxed()
+    }
+}
+
+#[tokio::test]
+async fn a_client_that_does_not_read_holds_back_only_its_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new(config(Arc::new(Chatty), dir.path()));
+    let slow = Harness::resume(&core, SessionId("slow".into()), Vec::new());
+    let mut fast = Harness::resume(&core, SessionId("fast".into()), Vec::new());
+
+    // Nobody reads the slow session: its channel fills up and its turn waits.
+    slow.prompt("talk").await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    for _ in 0..3 {
+        fast.prompt("hi").await;
+        assert!(matches!(
+            fast.turn().await.last(),
+            Some(Event::TurnEnd { .. })
+        ));
+    }
+    drop(slow);
+}
+
 #[tokio::test]
 async fn resume_starts_the_session_with_the_given_history() {
     let provider = ScriptedProvider::new(vec![text_reply("again", 1, 1)]);
     let dir = tempfile::tempdir().unwrap();
-    let mut core = Harness::start(provider.clone(), dir.path(), None);
     let history = vec![
         Message {
             role: Role::User,
@@ -476,13 +761,11 @@ async fn resume_starts_the_session_with_the_given_history() {
         },
     ];
 
-    core.commands
-        .send(Command::Resume {
-            session_id: sid(),
-            history: history.clone(),
-        })
-        .await
-        .unwrap();
+    let mut core = Harness::resume(
+        &Core::new(config(provider.clone(), dir.path())),
+        sid(),
+        history.clone(),
+    );
     core.prompt("three").await;
     core.turn().await;
 

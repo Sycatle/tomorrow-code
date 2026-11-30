@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,21 +9,27 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
 use tmrw_sandbox::Sandbox;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::process::Command;
 
-use crate::shell::{DEFAULT_LIMIT, MAX_LIMIT, Shells};
+use crate::shell::{DEFAULT_LIMIT, MAX_LIMIT, Shells, kill_group};
+use crate::task::CALLER;
 use crate::{Tool, parse_input};
 
 const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 const MAX_TIMEOUT_MS: u64 = 600_000;
 const MAX_OUTPUT_CHARS: usize = 30_000;
 const PREVIEW_CHARS: usize = 3_000;
+/// Up to this size the output is read whole, to count its characters; past it, only the ends.
+const WHOLE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct Bash {
     cwd: PathBuf,
     sandbox: Option<Arc<Sandbox>>,
     shells: Option<Arc<Shells>>,
+    /// The number of the next output file.
+    next: Arc<AtomicUsize>,
 }
 
 impl Bash {
@@ -32,6 +38,7 @@ impl Bash {
             cwd,
             sandbox: None,
             shells: None,
+            next: Arc::new(AtomicUsize::new(1)),
         }
     }
 
@@ -48,9 +55,8 @@ impl Bash {
     /// decides, with the permissions, which calls may.
     pub fn sandboxed(cwd: PathBuf, sandbox: Arc<Sandbox>) -> Self {
         Self {
-            cwd,
             sandbox: Some(sandbox),
-            shells: None,
+            ..Self::new(cwd)
         }
     }
 }
@@ -169,36 +175,55 @@ impl Tool for Bash {
                 .timeout
                 .unwrap_or(DEFAULT_TIMEOUT_MS)
                 .min(MAX_TIMEOUT_MS);
-            let child = command
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn();
-            let output = match child {
-                Ok(child) => {
-                    tokio::time::timeout(Duration::from_millis(timeout), child.wait_with_output())
-                        .await
-                }
+            // The output goes to a file rather than to memory: a command that prints gigabytes
+            // costs disk, and only a preview is read back.
+            let (path, file) = match self.output_file().await {
+                Ok(created) => created,
                 Err(err) => {
                     finish(sandbox, run);
+                    return Err(format!("Cannot create the output file: {err}"));
+                }
+            };
+            let spawned = file.try_clone().and_then(|again| {
+                command
+                    .stdin(Stdio::null())
+                    .stdout(file)
+                    .stderr(again)
+                    .kill_on_drop(true)
+                    .process_group(0)
+                    .spawn()
+            });
+            let mut child = match spawned {
+                Ok(child) => child,
+                Err(err) => {
+                    finish(sandbox, run);
+                    let _ = tokio::fs::remove_file(&path).await;
                     return Err(format!("Failed to start bash: {err}"));
                 }
             };
+            // Kills what the command started if the call is cancelled or times out.
+            let mut group = Group(child.id().unwrap_or_default());
+            let status = tokio::time::timeout(Duration::from_millis(timeout), child.wait()).await;
             let blocked = finish(sandbox, run);
-            let output = output
-                .map_err(|_| format!("Command timed out after {timeout} ms and was killed"))?
-                .map_err(|err| format!("Failed to run command: {err}"))?;
+            let Ok(status) = status else {
+                drop(group);
+                let _ = child.wait().await;
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(format!(
+                    "Command timed out after {timeout} ms and was killed"
+                ));
+            };
+            // Over: what it left running in the background (`cmd &`) is the user's to keep.
+            group.0 = 0;
+            let status = status.map_err(|err| format!("Failed to run command: {err}"))?;
 
-            // stderr is only non-empty when bash fails to parse the command before the redirect.
-            let raw = [output.stdout, output.stderr].concat();
-            let mut text =
-                limit_output(String::from_utf8_lossy(&strip_ansi_escapes::strip(raw)).into_owned())
-                    .await;
+            let mut text = report(&path)
+                .await
+                .map_err(|err| format!("Cannot read the output of the command: {err}"))?;
             if !blocked.is_empty() {
                 text = format!("{text}\n{}", tmrw_sandbox::blocked_note(&blocked));
             }
-            match output.status.code() {
+            match status.code() {
                 // curl and friends exit 0 on the proxy's 403, but the command did not get what it
                 // asked for: report it as refused.
                 Some(0) if !blocked.is_empty() => Err(text),
@@ -221,44 +246,96 @@ fn finish(
     }
 }
 
-/// Output over the limit is written in full to a file; the model gets a preview and the path.
-async fn limit_output(text: String) -> String {
-    let total = text.chars().count();
-    if total <= MAX_OUTPUT_CHARS {
-        return text;
+/// Kills a process group when dropped; 0 is none.
+struct Group(u32);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        kill_group(self.0);
     }
-    let head = text.chars().take(PREVIEW_CHARS).collect::<String>();
-    let tail = text.chars().skip(total - PREVIEW_CHARS).collect::<String>();
-    let saved = match save(&text).await {
-        Ok(path) => format!(
-            "The full output is saved in {}. Read it with Read (offset and limit) or search it \
-             with Grep instead of running the command again.",
-            path.display()
-        ),
-        Err(err) => format!(
-            "The full output could not be saved ({err}). Run the command again with a narrower \
-             scope, e.g. pipe it through head, tail or grep."
-        ),
-    };
-    format!(
-        "{head}\n\n[Output is {total} characters, over the {MAX_OUTPUT_CHARS} limit: only the first \
-         and last {PREVIEW_CHARS} are shown. {saved}]\n\n{tail}"
-    )
 }
 
-async fn save(text: &str) -> std::io::Result<PathBuf> {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let dir = crate::scratch_dir();
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    // The output may contain secrets that the command printed.
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(&dir)?;
-    let path = dir.join(format!(
-        "bash-output-{}.txt",
-        COUNTER.fetch_add(1, Ordering::Relaxed) + 1
-    ));
-    tokio::fs::write(&path, text).await?;
-    Ok(path)
+impl Bash {
+    /// A new file under the session's scratch directory, private to the user.
+    async fn output_file(&self) -> std::io::Result<(PathBuf, std::fs::File)> {
+        let session = CALLER
+            .try_with(|caller| caller.session.clone())
+            .unwrap_or_default();
+        let session = session
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .collect::<String>();
+        let dir = crate::scratch_dir().join(if session.is_empty() {
+            "main".into()
+        } else {
+            session
+        });
+        let next = self.next.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true);
+            // The output may contain secrets that the command printed.
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder.create(&dir)?;
+            loop {
+                let path = dir.join(format!(
+                    "bash-output-{}.txt",
+                    next.fetch_add(1, Ordering::Relaxed)
+                ));
+                let mut options = std::fs::OpenOptions::new();
+                options.write(true).create_new(true);
+                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+                match options.open(&path) {
+                    Ok(file) => return Ok((path, file)),
+                    // Another registry of the same session wrote this one.
+                    Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(err) => return Err(err),
+                }
+            }
+        })
+        .await
+        .map_err(std::io::Error::other)?
+    }
+}
+
+/// The command's output, read back from its file. Within the limit, the text, and the file is
+/// removed; over it, the head and the tail around a note that gives the path.
+async fn report(path: &Path) -> std::io::Result<String> {
+    let len = tokio::fs::metadata(path).await?.len();
+    let (head, tail, size) = if len <= WHOLE_BYTES {
+        let text = clean(&tokio::fs::read(path).await?);
+        let total = text.chars().count();
+        if total <= MAX_OUTPUT_CHARS {
+            let _ = tokio::fs::remove_file(path).await;
+            return Ok(text);
+        }
+        let head = text.chars().take(PREVIEW_CHARS).collect::<String>();
+        let tail = text.chars().skip(total - PREVIEW_CHARS).collect::<String>();
+        (head, tail, format!("{total} characters"))
+    } else {
+        // Too big to read whole: a few bytes per character of preview, from each end.
+        let window = (PREVIEW_CHARS * 4) as u64;
+        let mut file = tokio::fs::File::open(path).await?;
+        let mut head = vec![0; window as usize];
+        let read = file.read(&mut head).await?;
+        head.truncate(read);
+        file.seek(std::io::SeekFrom::Start(len - window)).await?;
+        let mut tail = Vec::new();
+        file.read_to_end(&mut tail).await?;
+        let head = clean(&head).chars().take(PREVIEW_CHARS).collect::<String>();
+        let tail = clean(&tail);
+        let skip = tail.chars().count().saturating_sub(PREVIEW_CHARS);
+        let tail = tail.chars().skip(skip).collect::<String>();
+        (head, tail, format!("{len} bytes"))
+    };
+    Ok(format!(
+        "{head}\n\n[Output is {size}, over the {MAX_OUTPUT_CHARS} limit: only the first and last \
+         {PREVIEW_CHARS} characters are shown. The full output is saved in {}. Read it with Read \
+         (offset and limit) or search it with Grep instead of running the command again.]\n\n{tail}",
+        path.display()
+    ))
+}
+
+fn clean(raw: &[u8]) -> String {
+    String::from_utf8_lossy(&strip_ansi_escapes::strip(raw)).into_owned()
 }

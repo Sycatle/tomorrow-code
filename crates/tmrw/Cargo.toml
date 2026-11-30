@@ -28,7 +28,7 @@ tmrw-provider.workspace = true
 tmrw-sandbox.workspace = true
 tmrw-store.workspace = true
 tmrw-tools.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tracing-subscriber.workspace = true
 
 [dev-dependencies]

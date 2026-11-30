@@ -28,6 +28,10 @@ struct Input {
 }
 
 impl Tool for Glob {
+    fn concurrent(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             defer_loading: false,

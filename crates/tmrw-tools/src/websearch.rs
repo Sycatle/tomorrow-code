@@ -23,6 +23,10 @@ impl WebSearch {
 }
 
 impl Tool for WebSearch {
+    fn concurrent(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         let mut definition = json!({
             "type": "web_search_20250305",

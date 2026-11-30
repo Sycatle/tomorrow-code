@@ -1,7 +1,8 @@
 //! Subagent sessions: the child sessions that the `Task` tool launches (ADR 0005, 0008).
 //!
 //! A subagent is an ordinary session with a history of its own (its prompt and nothing else), run
-//! for one turn by the same loop as the main conversation. The host opens and journals it.
+//! for one turn by the same loop as the main conversation, journaled under the session that
+//! launched it.
 
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -9,8 +10,8 @@ use tmrw_provider::{ANTHROPIC, ContentBlock, Effort, ErrorKind, Message, Provide
 use tmrw_tools::{Background, MAX_DEPTH, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry};
 use tokio::sync::mpsc;
 
-use crate::agent::{AgentConfig, Session};
-use crate::{Event, SessionId};
+use crate::agent::Session;
+use crate::{Event, Journal, SessionId};
 
 /// What the core needs from its host to run a subagent.
 pub trait SubagentHost: Send + Sync {
@@ -20,37 +21,43 @@ pub trait SubagentHost: Send + Sync {
     /// in the same order as the main conversation's.
     fn tools(&self) -> ToolRegistry;
 
+    /// What subagents call.
+    fn provider(&self) -> Arc<dyn Provider>;
+
     /// The effort the user asked for; subagents without one use the default of their model's
     /// family.
     fn effort(&self) -> Option<Effort> {
         None
     }
 
-    /// Opens the session of a subagent, journaled under `run.parent`.
+    /// Names the session of a subagent and gives its system prompt.
     fn open(&self, run: &SubagentRun) -> Result<Child, String>;
 }
 
 pub struct Child {
     pub id: String,
-    /// Wraps the real provider: the host sees the messages of the subagent through it.
-    pub provider: Arc<dyn Provider>,
     pub system: String,
-    /// Called once when the subagent ends, whatever the way: the host journals what is left.
-    pub finish: Box<dyn FnOnce() + Send>,
 }
 
 pub struct Subagents {
     host: Arc<dyn SubagentHost>,
     background: Arc<Background>,
+    journal: Option<Arc<dyn Journal>>,
     /// Held weakly: the main registry owns `Task`, which owns this runner.
     task: OnceLock<Weak<dyn Tool>>,
 }
 
 impl Subagents {
-    pub fn new(host: Arc<dyn SubagentHost>, background: Arc<Background>) -> Arc<Self> {
+    /// `journal` is the one of the sessions that launch them.
+    pub fn new(
+        host: Arc<dyn SubagentHost>,
+        background: Arc<Background>,
+        journal: Option<Arc<dyn Journal>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             host,
             background,
+            journal,
             task: OnceLock::new(),
         })
     }
@@ -81,33 +88,40 @@ impl SubagentRunner for Subagents {
         let child = self.host.open(&run)?;
         let depth = run.parent.depth + 1;
         let model = resolve_model(run.agent.model.as_deref(), &run.parent.model);
-        let capabilities = child.provider.capabilities(&model);
-        let config = Arc::new(AgentConfig {
+        let provider = self.host.provider();
+        let capabilities = provider.capabilities(&model);
+        let id = child.id;
+        let (events, mut sink) = mpsc::channel(1);
+        let mut session = Session {
+            id: SessionId(id.clone()),
+            events,
+            history: Vec::new(),
+            depth,
             tools: self.registry(&run, depth, capabilities.deferred_tools),
-            provider: child.provider,
+            provider,
             effort: self.host.effort().or(tmrw_context::profile(&model).effort),
             model,
             system: child.system,
             allowed_tools: None,
-        });
-        let id = child.id;
-        let finish = Finish(Some(child.finish));
-        let (events, mut sink) = mpsc::channel(1);
-        let mut session = Session {
-            id: SessionId(id.clone()),
-            config,
-            events,
-            history: vec![Message {
-                role: Role::User,
-                content: vec![ContentBlock::Text { text: run.prompt }],
-            }],
-            depth,
+            journal: self.journal.clone(),
+            max_turns: None,
+            calls: 0,
         };
+        let parent = SessionId(run.parent.session);
+        let prompt = run.prompt;
         let report = Box::pin(async move {
             // Nobody follows the events of a subagent: the parent only gets the report.
             tokio::spawn(async move { while sink.recv().await.is_some() {} });
+            if let Some(journal) = &session.journal {
+                journal.open_child(&session.id, &parent).await;
+            }
+            session
+                .record(Message {
+                    role: Role::User,
+                    content: vec![ContentBlock::Text { text: prompt }],
+                })
+                .await;
             let outcome = session.run_turn().await;
-            drop(finish);
             let text = last_text(&session.history);
             match outcome {
                 Ok(Event::TurnEnd { .. }) => Ok(text),
@@ -116,17 +130,6 @@ impl SubagentRunner for Subagents {
             }
         });
         Ok(Started { id, report })
-    }
-}
-
-/// Runs the host's `finish` when dropped, so that an interrupted subagent is journaled too.
-struct Finish(Option<Box<dyn FnOnce() + Send>>);
-
-impl Drop for Finish {
-    fn drop(&mut self) {
-        if let Some(finish) = self.0.take() {
-            finish();
-        }
     }
 }
 

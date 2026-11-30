@@ -340,3 +340,27 @@ async fn bash_times_out_and_kills_the_command() {
         .unwrap_err();
     assert!(err.contains("timed out after 200 ms"), "{err}");
 }
+
+/// What the command started dies with it, whether it timed out or the call was cancelled.
+#[tokio::test]
+async fn bash_leaves_no_orphan_after_a_timeout_or_a_cancellation() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, timeout, cancel) in [("timed", 200, false), ("cancelled", 30_000, true)] {
+        let marker = dir.path().join(name);
+        let command = format!(
+            "(while true; do touch {m}; sleep 0.05; done) & sleep 30",
+            m = marker.display()
+        );
+        let call = run("Bash", json!({ "command": command, "timeout": timeout }));
+        if cancel {
+            let waited = tokio::time::timeout(std::time::Duration::from_millis(300), call).await;
+            assert!(waited.is_err(), "the call was still running");
+        } else {
+            assert!(call.await.unwrap_err().contains("timed out"));
+        }
+        assert!(marker.exists(), "{name}: the loop ran");
+        std::fs::remove_file(&marker).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!marker.exists(), "{name}: a child outlived the command");
+    }
+}

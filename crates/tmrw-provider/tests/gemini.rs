@@ -647,14 +647,15 @@ async fn a_spent_daily_quota_moves_the_request_to_the_next_account_and_a_per_min
     );
     let provider = with_accounts(&server, &dir, &[a, b]).await;
 
-    done(&run(&provider, gemini()).await);
+    let events = run(&provider, gemini()).await;
+    done(&events);
     let keys: Vec<_> = server
         .requests()
         .iter()
         .map(|recorded| recorded.headers["x-goog-api-key"].clone())
         .collect();
     assert_eq!(keys, ["key-a", "key-b"]);
-    let switches = provider.take_account_switches();
+    let switches = common::switches(&events);
     assert_eq!(switches.len(), 1);
     assert_eq!(
         (switches[0].from.as_str(), switches[0].to.as_str()),
@@ -666,7 +667,7 @@ async fn a_spent_daily_quota_moves_the_request_to_the_next_account_and_a_per_min
     let events = run(&provider, gemini()).await;
     assert_eq!(error(&events).kind, ErrorKind::RateLimited);
     assert_eq!(server.requests().len(), 1);
-    assert!(provider.take_account_switches().is_empty());
+    assert!(common::switches(&events).is_empty());
 }
 
 #[tokio::test]

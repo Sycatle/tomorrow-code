@@ -23,76 +23,119 @@ pub const INTERRUPTED: &str = "[Request interrupted by user for tool use]";
 /// interrupted results of a `tool_use` come after the real ones of the same message, so a prompt
 /// that follows an interrupted call lands in the same user message, after them.
 pub fn repair(messages: &[Message]) -> Vec<Message> {
-    let mut repaired = Vec::<Message>::with_capacity(messages.len());
-    for message in messages {
-        let blocks = message
-            .content
-            .iter()
-            .filter(|block| !matches!(block, ContentBlock::Text { text } if text.trim().is_empty()))
-            .cloned()
-            .collect::<Vec<_>>();
-        if blocks.is_empty() {
-            continue;
-        }
-        let pending = pending_tool_uses(repaired.last());
-        match message.role {
-            Role::Assistant => {
-                match repaired.last_mut() {
-                    // The conversation starts with the user.
-                    None => continue,
-                    Some(last) if last.role == Role::Assistant && pending.is_empty() => {
-                        last.content.extend(blocks);
-                        continue;
-                    }
-                    Some(_) => {}
-                }
-                if !pending.is_empty() {
-                    repaired.push(interrupted(&pending));
-                }
-                repaired.push(Message {
-                    role: Role::Assistant,
-                    content: blocks,
-                });
-            }
-            Role::User => {
-                let (results, others) = blocks.into_iter().partition::<Vec<_>, _>(|block| {
-                    matches!(block, ContentBlock::ToolResult { .. })
-                });
-                let mut answered = HashSet::new();
-                let mut content = results
-                    .into_iter()
-                    .filter(|block| match block {
-                        ContentBlock::ToolResult { tool_use_id, .. } => {
-                            pending.contains(tool_use_id) && answered.insert(tool_use_id.clone())
-                        }
-                        _ => false,
-                    })
-                    .collect::<Vec<_>>();
-                let missing = pending
-                    .iter()
-                    .filter(|id| !answered.contains(*id))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                content.extend(interrupted_results(&missing));
-                content.extend(others);
-                if content.is_empty() {
-                    continue;
-                }
-                match repaired.last_mut() {
-                    Some(last) if last.role == Role::User => last.content.extend(content),
-                    _ => repaired.push(Message {
-                        role: Role::User,
-                        content,
-                    }),
-                }
-            }
-        }
-    }
-    let pending = pending_tool_uses(repaired.last());
-    if !pending.is_empty() {
-        repaired.push(interrupted(&pending));
+    let mut repaired = folded(messages.to_vec());
+    if let Some(closing) = closing(&repaired) {
+        repaired.push(closing);
     }
     repaired
+}
+
+/// [`repair`] without its closing pass. Repair folds the messages from the left, so a session keeps
+/// this form and adds each new message with [`fold`]: a request then costs one copy and
+/// [`closing`], however long the conversation.
+pub(crate) fn folded(messages: Vec<Message>) -> Vec<Message> {
+    let mut repaired = Vec::with_capacity(messages.len());
+    for message in messages {
+        fold(&mut repaired, message);
+    }
+    repaired
+}
+
+/// Adds `message` to a conversation in [`folded`] form.
+pub(crate) fn fold(repaired: &mut Vec<Message>, message: Message) {
+    let mut blocks = message.content;
+    blocks.retain(|block| !matches!(block, ContentBlock::Text { text } if text.trim().is_empty()));
+    if blocks.is_empty() {
+        return;
+    }
+    let pending = pending_tool_uses(repaired.last());
+    match message.role {
+        Role::Assistant => {
+            match repaired.last_mut() {
+                // The conversation starts with the user.
+                None => return,
+                Some(last) if last.role == Role::Assistant && pending.is_empty() => {
+                    last.content.extend(blocks);
+                    return;
+                }
+                Some(_) => {}
+            }
+            if !pending.is_empty() {
+                repaired.push(interrupted(&pending));
+            }
+            repaired.push(Message {
+                role: Role::Assistant,
+                content: blocks,
+            });
+        }
+        Role::User if answers_exactly(&blocks, &pending) => match repaired.last_mut() {
+            // Kept as it is: rebuilding the blocks would leave spare capacity in every message.
+            Some(last) if last.role == Role::User => last.content.extend(blocks),
+            _ => repaired.push(Message {
+                role: Role::User,
+                content: blocks,
+            }),
+        },
+        Role::User => {
+            let (results, others) = blocks
+                .into_iter()
+                .partition::<Vec<_>, _>(|block| matches!(block, ContentBlock::ToolResult { .. }));
+            let mut answered = HashSet::new();
+            let mut content = results
+                .into_iter()
+                .filter(|block| match block {
+                    ContentBlock::ToolResult { tool_use_id, .. } => {
+                        pending.contains(tool_use_id) && answered.insert(tool_use_id.clone())
+                    }
+                    _ => false,
+                })
+                .collect::<Vec<_>>();
+            let missing = pending
+                .iter()
+                .filter(|id| !answered.contains(*id))
+                .cloned()
+                .collect::<Vec<_>>();
+            content.extend(interrupted_results(&missing));
+            content.extend(others);
+            if content.is_empty() {
+                return;
+            }
+            match repaired.last_mut() {
+                Some(last) if last.role == Role::User => last.content.extend(content),
+                _ => repaired.push(Message {
+                    role: Role::User,
+                    content,
+                }),
+            }
+        }
+    }
+}
+
+/// The results come first, answer every pending call once and nothing else: the slow path would
+/// give back the same blocks in the same order.
+fn answers_exactly(blocks: &[ContentBlock], pending: &[String]) -> bool {
+    fn id(block: &ContentBlock) -> Option<&String> {
+        match block {
+            ContentBlock::ToolResult { tool_use_id, .. } => Some(tool_use_id),
+            _ => None,
+        }
+    }
+    let results = blocks
+        .iter()
+        .take_while(|block| id(block).is_some())
+        .count();
+    results == pending.len()
+        && blocks[results..].iter().all(|block| id(block).is_none())
+        && blocks[..results].iter().enumerate().all(|(at, block)| {
+            let answer = id(block).expect("a result");
+            pending.contains(answer) && !blocks[..at].iter().any(|seen| id(seen) == Some(answer))
+        })
+}
+
+/// The interrupted results that close a [`folded`] conversation ending on unanswered calls.
+pub(crate) fn closing(repaired: &[Message]) -> Option<Message> {
+    let pending = pending_tool_uses(repaired.last());
+    (!pending.is_empty()).then(|| interrupted(&pending))
 }
 
 /// The ids of the `tool_use` blocks of `last`, when it is an assistant message.

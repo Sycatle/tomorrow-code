@@ -8,6 +8,8 @@ use crate::files::{FileState, require_absolute};
 use crate::{Tool, parse_input};
 
 const DEFAULT_LIMIT: usize = 2000;
+/// Past this size, a Read without offset or limit is refused rather than loaded whole.
+const MAX_WHOLE_BYTES: u64 = 256 * 1024;
 const MAX_LINE_CHARS: usize = 2000;
 const MAX_TOKENS: usize = 25_000;
 /// Rough estimate of the characters in one token, for source code and prose.
@@ -31,6 +33,10 @@ struct Input {
 }
 
 impl Tool for Read {
+    fn concurrent(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             defer_loading: false,
@@ -72,11 +78,19 @@ impl Tool for Read {
             let input = parse_input::<Input>("Read", input)?;
             let path = require_absolute(&input.file_path)?;
             let (offset, limit) = line_window(input.offset.as_ref(), input.limit.as_ref())?;
-            if tokio::fs::metadata(path)
-                .await
-                .is_ok_and(|meta| meta.is_dir())
-            {
+            let meta = tokio::fs::metadata(path).await.ok();
+            if meta.as_ref().is_some_and(|meta| meta.is_dir()) {
                 return list_directory(path, &input.file_path).await;
+            }
+            let size = meta.map_or(0, |meta| meta.len());
+            if offset.is_none() && limit.is_none() && size > MAX_WHOLE_BYTES {
+                return Err(format!(
+                    "{} is {} KB, over the {} KB that can be read whole. Pass offset and limit \
+                     to read part of it, or search it with Grep.",
+                    input.file_path,
+                    size / 1024,
+                    MAX_WHOLE_BYTES / 1024
+                ));
             }
             let bytes = tokio::fs::read(path)
                 .await
@@ -84,11 +98,10 @@ impl Tool for Read {
             let text = String::from_utf8_lossy(&bytes);
             let start = offset.unwrap_or(1).max(1) - 1;
             let limit = limit.unwrap_or(DEFAULT_LIMIT);
-            let previous = self.files.get(path);
-            self.files
-                .record(path, text.clone().into_owned(), Some((start, limit)));
+            let previous = self.files.get(path).await;
+            self.files.record(path, &text, Some((start, limit))).await;
             if let Some(previous) = previous {
-                if previous.content == text {
+                if previous.matches(&text) {
                     if previous.window == Some((start, limit)) {
                         return Ok(format!(
                             "{} is unchanged since you last read it with the same offset and \
@@ -97,7 +110,10 @@ impl Tool for Read {
                             input.file_path
                         ));
                     }
-                } else if let Some(diff) = changes(&previous.content, &text, &input.file_path) {
+                } else if let Some(diff) = previous
+                    .content
+                    .and_then(|before| changes(&before, &text, &input.file_path))
+                {
                     return Ok(diff);
                 }
             }

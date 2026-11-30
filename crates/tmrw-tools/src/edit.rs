@@ -107,10 +107,10 @@ impl Tool for Edit {
                         path.display()
                     ));
                 }
-                self.files.check_fresh(path, &content)?;
+                self.files.check_fresh(path, &content).await?;
                 return create(&self.files, path, input.new_string).await;
             }
-            self.files.check_fresh(path, &content)?;
+            self.files.check_fresh(path, &content).await?;
 
             let matches = content.matches(&input.old_string).count();
             if matches == 0 {
@@ -157,7 +157,7 @@ impl Tool for Edit {
                     snippet(&updated, first_change, changed_lines)
                 )
             };
-            self.files.record(path, updated, None);
+            self.files.record(path, &updated, None).await;
             Ok(report)
         })
     }
@@ -172,7 +172,7 @@ async fn create(files: &FileState, path: &Path, content: String) -> Result<Strin
     tokio::fs::write(path, &content)
         .await
         .map_err(|err| format!("Cannot write {}: {err}", path.display()))?;
-    files.record(path, content, None);
+    files.record(path, &content, None).await;
     Ok(format!("The file {} has been created.", path.display()))
 }
 

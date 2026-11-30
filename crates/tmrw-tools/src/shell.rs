@@ -209,18 +209,16 @@ impl Drop for Shells {
     }
 }
 
-/// `kill` rather than `libc::kill`: the workspace denies unsafe code. The command is its own
-/// process group leader, so the negative pid reaches what it spawned.
-fn kill_group(pid: u32) {
-    if pid == 0 {
-        return;
+/// The command is its own process group leader, so the group reaches what it spawned. One
+/// syscall: it does not block the runtime.
+pub(crate) fn kill_group(pid: u32) {
+    let Ok(pid) = i32::try_from(pid) else { return };
+    if pid > 0 {
+        let _ = nix::sys::signal::killpg(
+            nix::unistd::Pid::from_raw(pid),
+            nix::sys::signal::Signal::SIGKILL,
+        );
     }
-    let _ = std::process::Command::new("kill")
-        .args(["-KILL", "--", &format!("-{pid}")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
 }
 
 fn create_output(dir: &Path, path: &Path) -> std::io::Result<std::fs::File> {

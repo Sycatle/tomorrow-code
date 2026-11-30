@@ -61,6 +61,12 @@ pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>>;
 
+    /// Whether calls of this tool may run at the same time as other such calls of the same turn:
+    /// true for tools that change nothing the others read.
+    fn concurrent(&self) -> bool {
+        false
+    }
+
     /// The content of the `tool_result`. Text unless the tool answers with blocks, as
     /// [`ToolSearch`] does with `tool_reference`s.
     fn call_content(&self, input: Value) -> BoxFuture<'_, Result<ToolContent, String>> {

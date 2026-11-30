@@ -7,10 +7,9 @@ use std::sync::Arc;
 
 use serde_json::json;
 use tmrw_context::{EditFormat, Profile, ToolSet};
-use tmrw_core::{Child, SubagentHost, Subagents};
+use tmrw_core::{Child, Journal, SubagentHost, Subagents, ToolFactory};
 use tmrw_mcp::McpTool;
 use tmrw_provider::{Capabilities, Effort, Provider};
-use tmrw_store::Journal;
 use tmrw_tools::{
     ApplyPatch, Background, Bash, Edit, FileState, Glob, Grep, NotebookEdit, Read, Shells, Skill,
     SkillDef, SubagentRun, Task, TaskStop, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch,
@@ -18,7 +17,6 @@ use tmrw_tools::{
 };
 
 use super::permissions::{Guarded, Permissions};
-use super::recorder::Recorder;
 
 /// What the session runs on: the provider, the model, and the profile of the model's family that
 /// shapes the tools it is given.
@@ -38,18 +36,17 @@ pub struct Target {
 pub fn registry(
     cwd: &Path,
     config_dir: Option<&Path>,
-    journal: &Path,
+    journal: Option<Arc<dyn Journal>>,
     target: Target,
     permissions: &Permissions,
     bash: Bash,
     mcp: Vec<McpTool>,
-) -> (ToolRegistry, Arc<Shells>) {
+) -> (ToolFactory, Arc<Shells>) {
     let background = Background::new();
     let shells = Shells::announced(tmrw_tools::scratch_dir().join("tasks"), background.clone());
     let capabilities = target.provider.capabilities(&target.model);
     let host = Arc::new(Host {
         cwd: cwd.to_path_buf(),
-        journal: journal.to_path_buf(),
         provider: target.provider,
         model: target.model,
         profile: target.profile,
@@ -61,25 +58,27 @@ pub fn registry(
         skills: load_skills(cwd, config_dir),
         mcp,
     });
-    let runner = Subagents::new(host.clone(), background.clone());
+    let runner = Subagents::new(host.clone(), background.clone(), journal);
     let agents = load_agents(cwd, config_dir);
     let task: Arc<dyn Tool> = Arc::new(Guarded::new(
         Task::new(background.clone(), runner.clone(), agents),
         permissions,
     ));
     runner.install(&task);
-    let mut tools = host.tools();
-    if host.profile.tools == ToolSet::Full {
-        tools.register_shared(task);
-    }
-    tools.enable_tool_search(capabilities.deferred_tools);
-    tools.set_background(background);
-    (tools, shells)
+    let factory: ToolFactory = Arc::new(move || {
+        let mut tools = host.tools();
+        if host.profile.tools == ToolSet::Full {
+            tools.register_shared(task.clone());
+        }
+        tools.enable_tool_search(capabilities.deferred_tools);
+        tools.set_background(background.clone());
+        tools
+    });
+    (factory, shells)
 }
 
 struct Host {
     cwd: PathBuf,
-    journal: PathBuf,
     provider: Arc<dyn Provider>,
     model: String,
     profile: Profile,
@@ -157,30 +156,18 @@ impl SubagentHost for Host {
         self.effort
     }
 
+    fn provider(&self) -> Arc<dyn Provider> {
+        self.provider.clone()
+    }
+
     fn open(&self, run: &SubagentRun) -> Result<Child, String> {
-        let id = super::uuid();
-        let cwd = self.cwd.to_string_lossy();
-        // One connection per subagent: the journal of the run is not shared between tasks.
-        let journal = Journal::open(&self.journal)
-            .map_err(|error| format!("cannot open the journal: {error}"))?;
-        journal
-            .open_child_session(&id, &run.parent.session, &cwd)
-            .map_err(|error| format!("cannot write the journal: {error}"))?;
-        let recorder = Recorder::new(self.provider.clone(), 0, None);
-        let session = id.clone();
-        let journaled = recorder.clone();
         Ok(Child {
-            id,
-            provider: recorder,
-            system: format!("{}\n\nWorking directory: {cwd}", run.agent.prompt),
-            finish: Box::new(move || {
-                // A subagent cannot warn the run about a journal that stopped: the main
-                // conversation's own writes report it.
-                let _ = journaled
-                    .take_unjournaled()
-                    .iter()
-                    .try_for_each(|message| journal.append(&session, message));
-            }),
+            id: super::uuid(),
+            system: format!(
+                "{}\n\nWorking directory: {}",
+                run.agent.prompt,
+                self.cwd.to_string_lossy()
+            ),
         })
     }
 }

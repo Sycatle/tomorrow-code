@@ -136,6 +136,10 @@ fn tokenize(text: &str) -> Vec<String> {
 }
 
 impl Tool for ToolSearch {
+    fn concurrent(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             defer_loading: false,
