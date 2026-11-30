@@ -77,20 +77,37 @@ try {
   await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
   const rows = Number(await evaluate("document.querySelectorAll('.qr').length"));
   if (rows < 1) throw new Error("la file T'attend est vide");
+  const first = await evaluate("document.querySelector('.qr')?.dataset.id");
   await evaluate("document.querySelector('.qr .btn.primary')?.click()");
   await sleep(450);
-  const after = Number(await evaluate("document.querySelectorAll('.qr').length"));
-  if (after !== rows - 1) throw new Error(`décision non retirée (${rows} -> ${after})`);
+  // Under load the next decision takes the freed place, so the count may stay at 7: the first row changes.
+  if ((await evaluate("document.querySelector('.qr')?.dataset.id")) === first)
+    throw new Error("décision non retirée");
   if (!(await evaluate("!!document.querySelector('#toast button')")))
     throw new Error("pas de toast d'annulation");
   await evaluate("document.querySelector('#toast button')?.click()");
   await sleep(450);
-  if (Number(await evaluate("document.querySelectorAll('.qr').length")) !== rows)
+  if ((await evaluate("document.querySelector('.qr')?.dataset.id")) !== first)
     throw new Error("annulation sans effet");
   await evaluate("document.querySelector('.qr')?.click()");
   await sleep(150);
   if (!(await evaluate("!document.querySelector('.drawer-scrim')?.hidden")))
     throw new Error("le tiroir ne s'ouvre pas");
+  if (values.scenario === "load") {
+    // Heavy load (145 decisions, 120 sessions): the Vue stays bounded whatever the volume.
+    const stats = JSON.parse(
+      String(
+        await evaluate(
+          "JSON.stringify({ qr: document.querySelectorAll('.qr').length, obs: document.querySelectorAll('.ob-s').length, ob: document.querySelectorAll('.ob').length, nodes: document.getElementsByTagName('*').length })",
+        ),
+      ),
+    ) as { qr: number; obs: number; ob: number; nodes: number };
+    console.log("charge", stats);
+    if (stats.qr > 7) throw new Error(`T'attend affiche ${stats.qr} lignes (max 7)`);
+    if (stats.obs > 6) throw new Error(`Travail affiche ${stats.obs} sessions (max 6)`);
+    if (stats.ob > 4) throw new Error(`Travail affiche ${stats.ob} objectifs (max 4)`);
+    if (stats.nodes > 1200) throw new Error(`${stats.nodes} nœuds DOM sur la Vue (max 1200)`);
+  }
   // Sessions page and the live session page.
   await send("Page.navigate", { url: "http://127.0.0.1:5199/sessions" }, sid);
   await sleep(1500);

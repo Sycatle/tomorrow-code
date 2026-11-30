@@ -822,3 +822,9 @@ CodeMirror et de xterm.js, donc d'un bundler. Le binaire reste unique, le front 
   en créer un, connecter GitHub ou Linear). tmrw ne crée pas de tickets de lui-même.
 - **Vue globale :** agrège les projets qui ont une source et étiquette les autres (« 2 projets sans source de
   tickets », cliquable). Ces projets gardent Sessions, T'attend et Comptes.
+
+### Hauteur de la Vue et chargement paresseux (2026-11-30)
+
+- Chaque bloc de la Vue a un plafond de hauteur : T'attend (7 lignes + une ligne de puces par type), Travail (4 objectifs,
+  3 sessions sur les 2 premiers). Au-delà, renvoi vers la page dédiée. Banc et e2e rejouent 145 décisions et 120 sessions.
+- Ce qui est sous la ligne de flottaison n'est pas construit avant d'en approcher.

@@ -14,6 +14,7 @@ import {
 } from "../../decisions";
 import { estimate } from "../../format";
 import type { Decision } from "../../gen/Decision";
+import type { DecisionKind } from "../../gen/DecisionKind";
 import type { Key } from "../../i18n";
 import { t } from "../../i18n";
 import { Icon } from "../../shell/Icon";
@@ -32,8 +33,9 @@ const LOTS: Record<string, [Key, Key]> = {
   budget: ["lot.budget", "lot.budget_do"],
 };
 
-type FilterId = "all" | "delivery" | "permission" | "question" | "outside";
+type FilterId = "all" | "outside" | DecisionKind;
 const FILTERS: FilterId[] = ["all", "delivery", "permission", "question", "outside"];
+const KIND_FILTER = (k: DecisionKind) => `queue.kind.${k}` as Key;
 const matches = (f: FilterId, d: Decision) =>
   f === "all" || (f === "outside" ? d.outside_envelope : d.kind === f);
 
@@ -206,61 +208,45 @@ function Chips() {
   );
 }
 
+/** One line under the visible rows: how many more, and a chip per kind with its grouped action. */
 function Lots() {
   const lots = createMemo(() => {
-    const groups = new Map<string, Decision[]>();
+    const groups = new Map<DecisionKind, Decision[]>();
     for (const d of rest()) groups.set(d.kind, [...(groups.get(d.kind) ?? []), d]);
-    return [...groups.entries()];
+    return [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
   });
-  const openAll = () => (phone() ? setFull(true) : setExpanded(true));
+  const openAll = (kind?: DecisionKind) => {
+    if (kind) setFilter(kind);
+    if (phone()) setFull(true);
+    else setExpanded(true);
+  };
   return (
-    <div class="lots">
-      <div class="lots-h">
-        <b>{t("lots.more", { n: rest().length })}</b>
-        <span>{t("lots.similar")}</span>
-        <button class="btn ghost sm" type="button" onClick={openAll}>
-          {t("lots.all")}
-        </button>
-      </div>
+    <div class="lots-line">
+      <b>{t("lots.more_short", { n: rest().length })}</b>
       <For each={lots()}>
         {([kind, list]) => {
           const L = LOTS[kind] ?? (["lot.other", "lot.other_do"] as [Key, Key]);
-          const ids = [...new Set(list.map((d) => d.project).filter(Boolean))] as string[];
           return (
-            <div class="lot">
-              <span class="lot-n">{list.length}</span>
-              <span class="tx">
-                <b>{t(L[0])}</b>
-                <small>
-                  <For each={ids}>{(id) => projDot(id)}</For> {ids.join(", ")} ·{" "}
-                  {list
-                    .slice(0, 2)
-                    .map((d) => d.title.split(" : ")[0])
-                    .join(", ")}
-                  …
-                </small>
-              </span>
-              <button class="btn sm" type="button" onClick={() => resolve(list)}>
-                {t(L[1])} {list.length}
+            <span class="lot-chip">
+              <button class="lc-open" type="button" title={t(L[0])} onClick={() => openAll(kind)}>
+                {t(KIND_FILTER(kind))} <span class="num">{list.length}</span>
               </button>
-            </div>
+              <button
+                class="lc-go"
+                type="button"
+                title={`${t(L[1])} ${list.length}`}
+                aria-label={`${t(L[1])} ${list.length}`}
+                onClick={() => resolve(list)}
+              >
+                <Icon name="check" />
+              </button>
+            </span>
           );
         }}
       </For>
-      <div class="lot-tip">
-        <Icon name="shield" />
-        <span>
-          {t("lots.rule_pre", { n: rest().filter((d) => d.kind === "permission").length })}{" "}
-          <button
-            type="button"
-            class="lnk"
-            onClick={() => toast(t("lots.rule_added"), { undo: () => toast(t("lots.rule_removed")) })}
-          >
-            {t("lots.rule_link")}
-          </button>{" "}
-          {t("lots.rule_post")}
-        </span>
-      </div>
+      <button class="btn ghost sm" type="button" onClick={() => openAll()}>
+        {t("lots.all")}
+      </button>
     </div>
   );
 }
@@ -310,7 +296,7 @@ export function Queue() {
             <kbd>X</kbd> {t("queue.hint_select")} · <kbd>A</kbd> {t("queue.hint_accept")}
           </span>
         </div>
-        <Show when={queue().length > topCount()}>
+        <Show when={expanded() || filter() !== "all" || full()}>
           <Chips />
         </Show>
         <Show when={heldCount() > 0}>

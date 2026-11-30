@@ -1,6 +1,7 @@
 import { createMemo, Show } from "solid-js";
 import { state } from "../../data";
 import { t } from "../../i18n";
+import { Lazy } from "../../lazy";
 import { navigate, project } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { Composer } from "./Composer";
@@ -47,11 +48,17 @@ export default function View() {
       <div class="grid">
         <div>
           <Queue />
-          <Work />
+          <Lazy height={300}>
+            <Work />
+          </Lazy>
         </div>
         <aside>
-          <Accounts />
-          <Feed />
+          <Lazy height={260}>
+            <Accounts />
+          </Lazy>
+          <Lazy height={320}>
+            <Feed />
+          </Lazy>
         </aside>
       </div>
       <Bulk />

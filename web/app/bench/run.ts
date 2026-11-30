@@ -101,7 +101,7 @@ async function measureOnce(port: number): Promise<Omit<Metrics, "js_kb" | "css_k
         new PerformanceObserver((l) => { window.__m.long += l.getEntries().length; }).observe({ type: "longtask", buffered: true });`,
     });
     // First load warms the browser: a fresh headless Chrome delays its first frame by ~300 ms, which says nothing about the app.
-    const url = "http://127.0.0.1:5198/?p=tomorrow-code";
+    const url = "http://127.0.0.1:5197/?p=tomorrow-code";
     await send("Page.navigate", { url });
     await sleep(1500);
     await send("Page.navigate", { url: "about:blank" });
@@ -136,7 +136,7 @@ const mode = process.argv[2];
 let failure = false;
 try {
   run("node", ["dev/server.ts", "--scenario", "load", "--tick", "50"]);
-  run("pnpm", ["exec", "vite", "preview", "--host", "127.0.0.1", "--port", "5198", "--strictPort"]);
+  run("pnpm", ["exec", "vite", "preview", "--host", "127.0.0.1", "--port", "5197", "--strictPort"]);
   await sleep(2500);
   const samples: Omit<Metrics, "js_kb" | "css_kb">[] = [];
   for (let i = 0; i < RUNS; i++) samples.push(await measureOnce(9400 + i));

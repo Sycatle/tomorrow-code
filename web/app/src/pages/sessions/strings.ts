@@ -37,6 +37,9 @@ export const fr = {
   "sessions.m.now": "{title} démarre au-delà du plafond (une fois)",
   "sessions.m.resume": "{title} reprend",
   "sessions.m.retry": "{title} relancée avec le diagnostic de l'échec",
+  "sessions.goal_filter": "Objectif : {name}",
+  "sessions.clear_filter": "tout afficher",
+  "sessions.more": "Afficher {n} de plus",
 } as const;
 
 export const en: Record<keyof typeof fr, string> = {
@@ -78,4 +81,7 @@ export const en: Record<keyof typeof fr, string> = {
   "sessions.m.now": "{title} starts beyond the cap (once)",
   "sessions.m.resume": "{title} resumes",
   "sessions.m.retry": "{title} restarted with the failure diagnosis",
+  "sessions.goal_filter": "Goal: {name}",
+  "sessions.clear_filter": "show all",
+  "sessions.more": "Show {n} more",
 };

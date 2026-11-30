@@ -301,3 +301,8 @@
     grid-template-columns: 120px minmax(0, 1fr);
   }
 }
+
+.pg-objectifs .oc {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+}

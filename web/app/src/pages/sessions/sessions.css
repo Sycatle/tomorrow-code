@@ -179,3 +179,23 @@
     display: none;
   }
 }
+
+.pg-sessions .more-rows {
+  display: block;
+  width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: none;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.pg-sessions .more-rows:hover {
+  background: var(--hover);
+  color: var(--strong);
+}
+.pg-sessions .ses {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 58px;
+}

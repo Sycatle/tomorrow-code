@@ -6,7 +6,8 @@ import type { Session } from "../../gen/Session";
 import type { SessionState } from "../../gen/SessionState";
 import type { Key } from "../../i18n";
 import { t } from "../../i18n";
-import { href, navigate, project } from "../../router";
+import { Lazy } from "../../lazy";
+import { href, navigate, param, project } from "../../router";
 import { Icon, ProviderLogo } from "../../shell/Icon";
 import { toast } from "../../ui";
 import "./sessions.css";
@@ -27,6 +28,7 @@ const GROUPS: { state: SessionState; label: Key; hint: Key }[] = [
   { state: "failed", label: "sessions.g.bad", hint: "sessions.g.bad_hint" },
   { state: "done", label: "sessions.g.ok", hint: "sessions.g.ok_hint" },
 ];
+const PAGE = 25;
 const short = (name: string) => name.split(" :")[0]?.split(" (")[0] ?? name;
 
 function Places() {
@@ -221,7 +223,12 @@ function Row(props: { s: Session; index: number }) {
 export default function Sessions() {
   const [filter, setFilter] = createSignal<SessionState | "all">("all");
   const [account, setAccount] = createSignal("");
-  const scoped = createMemo(() => state.sessions.filter((s) => !project() || s.project === project()));
+  const goal = () => state.objectives.find((o) => o.id === param("o"));
+  const scoped = createMemo(() =>
+    state.sessions.filter(
+      (s) => (!project() || s.project === project()) && (!param("o") || s.objective === param("o")),
+    ),
+  );
   const count = (st: SessionState) => scoped().filter((s) => s.state === st).length;
   const list = createMemo(() =>
     scoped().filter(
@@ -243,6 +250,18 @@ export default function Sessions() {
         </div>
       </header>
 
+      <Show when={goal()}>
+        {(g) => (
+          <p class="muted" style="margin:0 0 12px">
+            <span class="chip" style="cursor:default">
+              {t("sessions.goal_filter", { name: g().name.split(" :")[0] ?? g().name })}
+            </span>{" "}
+            <a class="lnk" href={href("/sessions")}>
+              {t("sessions.clear_filter")}
+            </a>
+          </p>
+        )}
+      </Show>
       <Places />
 
       <div class="bar-f">
@@ -283,18 +302,32 @@ export default function Sessions() {
 
       <div>
         <For each={GROUPS} fallback={null}>
-          {(g) => {
+          {(g, gi) => {
             const xs = () => list().filter((s) => s.state === g.state);
-            return (
-              <Show when={xs().length > 0}>
+            const [shown, setShown] = createSignal(PAGE);
+            const group = (
+              <>
                 <div class="grp-h">
                   <b>{t(g.label)}</b>
                   <span class="muted">{xs().length}</span>
                   <small>{t(g.hint)}</small>
                 </div>
                 <div class="list">
-                  <For each={xs()}>{(s, i) => <Row s={s} index={i()} />}</For>
+                  <For each={xs().slice(0, shown())}>{(s, i) => <Row s={s} index={i()} />}</For>
+                  <Show when={xs().length > shown()}>
+                    <button class="more-rows" type="button" onClick={() => setShown(shown() + PAGE)}>
+                      {t("sessions.more", { n: xs().length - shown() })}
+                    </button>
+                  </Show>
                 </div>
+              </>
+            );
+            // The first two groups are built at once; the others only when they near the screen.
+            return (
+              <Show when={xs().length > 0}>
+                <Show when={gi() >= 2} fallback={group}>
+                  <Lazy height={Math.min(xs().length, PAGE) * 58 + 60}>{group}</Lazy>
+                </Show>
               </Show>
             );
           }}

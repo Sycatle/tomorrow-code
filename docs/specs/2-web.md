@@ -94,7 +94,8 @@ Chaque écran est jugé sur ces principes, dans cet ordre :
    un bilan (changé, prouvé, coût, temps). Une attente est toujours expliquée.
 3. **Strict nécessaire, le reste à la demande.** Même zoom partout : une ligne, puis le résumé, puis le
    brut.
-4. **Performance.** L'interface ne ralentit jamais :
+4. **Performance.** L'interface ne ralentit jamais, et chaque bloc a un plafond de hauteur (la Vue reste à environ
+   1,7 écran quelle que soit la charge ; au-delà, on renvoie vers Sessions, Objectifs ou Journal) :
    - rendu virtualisé ;
    - une page tient 50 sessions en direct ;
    - frappe ≤ 16 ms pendant un flux.
@@ -339,7 +340,8 @@ Environ 90 % des visites passent par elle.
     d'actions groupées : accepter la proposition, plus tard.
   - **Sous forte charge :**
     - la file montre les 7 décisions à plus fort impact (5 sur téléphone) ;
-    - le reste est regroupé en lots par type, tranchables d'un coup (« Autoriser les 9 ») ;
+    - le reste tient sur **une ligne** sous la liste : « 138 de plus » et une puce par type (Permissions 23, Questions 23…), chacune
+      ouvrant la liste filtrée, avec à côté son action groupée (« Autoriser les 23 ») ;
     - quand une permission revient pareille 5 fois, tmrw propose d'en faire une règle ;
     - la page ne s'allonge jamais : « Tout voir » ouvre le reste dans un cadre de 8 lignes à scroll interne et
       **virtualisé** (36 ou 200 décisions ne coûtent que quelques lignes de DOM) ; sur téléphone, pas de scroll
@@ -358,10 +360,12 @@ Environ 90 % des visites passent par elle.
   - Confiance : la série observée et ses conditions.
 - **Travail :**
   - les objectifs actifs (pilote non coupé, ou santé non bonne), triés bloqué > à risque > dans les
-    temps ;
+    temps, 4 au plus (« n autres objectifs » renvoie à Objectifs) ;
   - pour chacun : progression, prévision, échéance et interrupteur de pilote ;
-  - dessous, ses sessions avec leur couloir de temps sur 2 h ;
-  - les sessions qui attendent l'humain sont dans T'attend, pas ici.
+  - les 2 premiers montrent leurs 3 sessions les plus actives (au travail, puis en file, puis en pause) avec leur
+    couloir de temps sur 2 h et une ligne « +26 sessions · 12 au travail · 9 en file » qui ouvre Sessions filtrée sur
+    l'objectif ; les autres n'ont que cette ligne de synthèse ;
+  - les sessions finies ou en échec n'y figurent pas, et celles qui attendent l'humain sont dans T'attend.
 - **Comptes :**
   - une ligne par compte, ambre à partir de 85 % ;
   - un interrupteur « Bascule auto entre comptes ».
@@ -876,4 +880,17 @@ sont dans `web/mockups/archive/`.
   ne garde que la coque et la Vue. Le premier écran ne porte plus le texte des autres pages (JS initial 36,6 Ko).
 - **Disque :** la machine de dev était pleine à 100 % pendant ce lot (des dossiers `/tmp/atd-*` de 2 à 3 Go) : le banc
   et `cargo` échouent dans ce cas.
+
+### État de W5 (2026-11-30) : charge et chargement paresseux
+
+- **Charge :** le scénario du banc passe à 145 décisions et 120 sessions. À ce volume la Vue affiche 7 décisions, 4 objectifs et
+  3 sessions par objectif étendu, soit environ 750 nœuds et 1 500 px à 1440 × 900.
+- **Chargement paresseux :** un bloc sous la ligne de flottaison n'est construit qu'à l'approche de l'écran (`Lazy`, à 400 px) :
+  Travail, Comptes et Fil sur la Vue, les groupes de Sessions au-delà des deux premiers, Tickets, Règles et Fil d'un objectif, les
+  anciens tours d'une session. Les lignes de Sessions et les cartes d'Objectifs utilisent `content-visibility: auto`. Une page
+  de Sessions montre 25 lignes par groupe, puis « Afficher n de plus ». Au premier rendu sous cette charge : 343 nœuds, 1,2 Mo de tas.
+- **Garde-fou :** `pnpm e2e:load` rejoue le parcours avec ce volume et échoue si T'attend dépasse 7 lignes, Travail 4 objectifs ou
+  6 sessions, ou la Vue 1 200 nœuds ; `pnpm bench` mesure le même scénario.
+- **Menu de contexte :** réparé (les entrées n'avaient pas l'attribut `data-proj` que le CSS attend) et fermé par un clic ailleurs.
+  Le banc sert sur le port 5197 : le 5198 reste à l'app de dev.
 

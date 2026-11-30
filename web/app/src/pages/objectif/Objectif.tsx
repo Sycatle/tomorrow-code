@@ -6,6 +6,7 @@ import type { ObjectiveDetail } from "../../gen/ObjectiveDetail";
 import type { SessionState } from "../../gen/SessionState";
 import type { Key } from "../../i18n";
 import { t } from "../../i18n";
+import { Lazy } from "../../lazy";
 import { href, param } from "../../router";
 import { Icon, Logo } from "../../shell/Icon";
 import { tip } from "../../tip";
@@ -242,130 +243,136 @@ export default function Objectif() {
               </div>
             </section>
 
-            <section class="sec">
-              <div class="sec-h">
-                <h2>{t("goal.tickets")}</h2>
-                <span class="r">{t("goal.remaining", { n: remaining() })}</span>
-              </div>
-              <div class="list">
-                <For each={GROUPS}>
-                  {(g) => (
-                    <Show when={ticketsBy(g.state).length > 0}>
-                      <div class="tg">
-                        {t(g.label)}
-                        <span class="n">{ticketsBy(g.state).length}</span>
+            <Lazy height={420}>
+              <section class="sec">
+                <div class="sec-h">
+                  <h2>{t("goal.tickets")}</h2>
+                  <span class="r">{t("goal.remaining", { n: remaining() })}</span>
+                </div>
+                <div class="list">
+                  <For each={GROUPS}>
+                    {(g) => (
+                      <Show when={ticketsBy(g.state).length > 0}>
+                        <div class="tg">
+                          {t(g.label)}
+                          <span class="n">{ticketsBy(g.state).length}</span>
+                        </div>
+                        <For each={ticketsBy(g.state)}>
+                          {(tk) => {
+                            const s = () => state.sessions.find((x) => x.id === tk.session);
+                            const sub = () =>
+                              s()
+                                ? s()?.status
+                                : g.state === "queued"
+                                  ? obj().autopilot !== "manual"
+                                    ? t("goal.autopilot_next")
+                                    : t("goal.to_launch")
+                                  : "";
+                            return (
+                              <a
+                                class="tk"
+                                href={
+                                  g.state === "waiting"
+                                    ? href("/")
+                                    : tk.session
+                                      ? href(`/session?s=${tk.session}`)
+                                      : "#"
+                                }
+                              >
+                                <span class={`st ${ST[g.state]}`} />
+                                <span class="id">{tk.id}</span>
+                                <span class="tx">
+                                  <b>{tk.title}</b>
+                                  <Show when={sub()}>
+                                    <small>{sub()}</small>
+                                  </Show>
+                                </span>
+                                <span class="tag mono">
+                                  <Logo name="github" />
+                                  {tk.source}
+                                </span>
+                              </a>
+                            );
+                          }}
+                        </For>
+                      </Show>
+                    )}
+                  </For>
+                  <Show when={(detail()?.more_done ?? 0) > 0}>
+                    <button class="more-done" type="button">
+                      {t("goal.more_done", { n: detail()?.more_done ?? 0 })}
+                    </button>
+                  </Show>
+                </div>
+              </section>
+            </Lazy>
+
+            <Lazy height={340}>
+              <section class="sec">
+                <div class="sec-h">
+                  <h2>{t("goal.rules")}</h2>
+                  <span class="r">{t("goal.rules_hint")}</span>
+                  <a class="btn sm" href={href(`/reglages?s=o:${obj().id}`)} style="margin-left:12px">
+                    {t("goal.tune")}
+                  </a>
+                </div>
+                <div class="env">
+                  {rule("max_agents", "goal.r.agents", t("goal.r.at_most", { n: obj().envelope.max_agents }))}
+                  {rule("accounts", "goal.r.accounts", obj().envelope.accounts)}
+                  {rule(
+                    "slot",
+                    "goal.r.pilot",
+                    obj().autopilot === "night"
+                      ? t("goal.r.night")
+                      : obj().autopilot === "manual"
+                        ? t("goal.r.off")
+                        : t("goal.r.anytime"),
+                  )}
+                  {rule("autonomy", "goal.r.autonomy", t(`cmp.level.${obj().envelope.autonomy}` as Key))}
+                  {rule("mine", "goal.r.mine", obj().envelope.always_mine.join(", "))}
+                  <Show when={obj().envelope.learned}>
+                    <div class="row learned">
+                      <span>
+                        <Icon name="check" />
+                        {t("goal.learned")}
+                      </span>
+                      <span>{obj().envelope.learned}</span>
+                      <a class="inh" href={href("/reglages")}>
+                        {t("goal.revert")}
+                      </a>
+                    </div>
+                  </Show>
+                </div>
+              </section>
+            </Lazy>
+
+            <Lazy height={160}>
+              <section class="sec">
+                <div class="sec-h">
+                  <h2>{t("goal.feed")}</h2>
+                </div>
+                <div class="feed">
+                  <For
+                    each={detail()?.feed}
+                    fallback={
+                      <div class="fd">
+                        <span class="num">—</span>
+                        <span class="hdot att" />
+                        <span>{t("goal.no_event")}</span>
                       </div>
-                      <For each={ticketsBy(g.state)}>
-                        {(tk) => {
-                          const s = () => state.sessions.find((x) => x.id === tk.session);
-                          const sub = () =>
-                            s()
-                              ? s()?.status
-                              : g.state === "queued"
-                                ? obj().autopilot !== "manual"
-                                  ? t("goal.autopilot_next")
-                                  : t("goal.to_launch")
-                                : "";
-                          return (
-                            <a
-                              class="tk"
-                              href={
-                                g.state === "waiting"
-                                  ? href("/")
-                                  : tk.session
-                                    ? href(`/session?s=${tk.session}`)
-                                    : "#"
-                              }
-                            >
-                              <span class={`st ${ST[g.state]}`} />
-                              <span class="id">{tk.id}</span>
-                              <span class="tx">
-                                <b>{tk.title}</b>
-                                <Show when={sub()}>
-                                  <small>{sub()}</small>
-                                </Show>
-                              </span>
-                              <span class="tag mono">
-                                <Logo name="github" />
-                                {tk.source}
-                              </span>
-                            </a>
-                          );
-                        }}
-                      </For>
-                    </Show>
-                  )}
-                </For>
-                <Show when={(detail()?.more_done ?? 0) > 0}>
-                  <button class="more-done" type="button">
-                    {t("goal.more_done", { n: detail()?.more_done ?? 0 })}
-                  </button>
-                </Show>
-              </div>
-            </section>
-
-            <section class="sec">
-              <div class="sec-h">
-                <h2>{t("goal.rules")}</h2>
-                <span class="r">{t("goal.rules_hint")}</span>
-                <a class="btn sm" href={href(`/reglages?s=o:${obj().id}`)} style="margin-left:12px">
-                  {t("goal.tune")}
-                </a>
-              </div>
-              <div class="env">
-                {rule("max_agents", "goal.r.agents", t("goal.r.at_most", { n: obj().envelope.max_agents }))}
-                {rule("accounts", "goal.r.accounts", obj().envelope.accounts)}
-                {rule(
-                  "slot",
-                  "goal.r.pilot",
-                  obj().autopilot === "night"
-                    ? t("goal.r.night")
-                    : obj().autopilot === "manual"
-                      ? t("goal.r.off")
-                      : t("goal.r.anytime"),
-                )}
-                {rule("autonomy", "goal.r.autonomy", t(`cmp.level.${obj().envelope.autonomy}` as Key))}
-                {rule("mine", "goal.r.mine", obj().envelope.always_mine.join(", "))}
-                <Show when={obj().envelope.learned}>
-                  <div class="row learned">
-                    <span>
-                      <Icon name="check" />
-                      {t("goal.learned")}
-                    </span>
-                    <span>{obj().envelope.learned}</span>
-                    <a class="inh" href={href("/reglages")}>
-                      {t("goal.revert")}
-                    </a>
-                  </div>
-                </Show>
-              </div>
-            </section>
-
-            <section class="sec">
-              <div class="sec-h">
-                <h2>{t("goal.feed")}</h2>
-              </div>
-              <div class="feed">
-                <For
-                  each={detail()?.feed}
-                  fallback={
-                    <div class="fd">
-                      <span class="num">—</span>
-                      <span class="hdot att" />
-                      <span>{t("goal.no_event")}</span>
-                    </div>
-                  }
-                >
-                  {(f) => (
-                    <div class="fd">
-                      <span class="num">{clock(f.at)}</span>
-                      <span class={`hdot ${f.kind === "waiting" ? "att" : f.kind}`} />
-                      <span>{f.text}</span>
-                    </div>
-                  )}
-                </For>
-              </div>
-            </section>
+                    }
+                  >
+                    {(f) => (
+                      <div class="fd">
+                        <span class="num">{clock(f.at)}</span>
+                        <span class={`hdot ${f.kind === "waiting" ? "att" : f.kind}`} />
+                        <span>{f.text}</span>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </section>
+            </Lazy>
           </main>
         )}
       </Show>

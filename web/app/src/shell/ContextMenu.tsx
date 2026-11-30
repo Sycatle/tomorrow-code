@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { state } from "../data";
 import type { Project } from "../gen/Project";
 import type { Session } from "../gen/Session";
@@ -30,6 +30,12 @@ function Stat(props: { sessions: Session[] }) {
 
 export function ContextMenu() {
   const [query, setQuery] = createSignal("");
+  // A click anywhere else closes the menu.
+  const onDown = (e: MouseEvent) => {
+    if (contextOpen() && !(e.target as Element).closest(".ctx, .ctx-menu")) setContextOpen(false);
+  };
+  onMount(() => document.addEventListener("mousedown", onDown));
+  onCleanup(() => document.removeEventListener("mousedown", onDown));
   const host = (p: Project) => state.hosts.find((h) => h.id === p.host) ?? state.hosts[0];
   const online = createMemo(() => state.hosts.filter((h) => h.online).length);
   const pick = (id: string) => {
@@ -76,7 +82,13 @@ export function ContextMenu() {
           value={query()}
           onInput={(e) => setQuery(e.currentTarget.value)}
         />
-        <button type="button" role="menuitem" class={currentProject() ? "" : "on"} onClick={() => pick("")}>
+        <button
+          type="button"
+          role="menuitem"
+          data-proj=""
+          class={currentProject() ? "" : "on"}
+          onClick={() => pick("")}
+        >
           <span class="dots">
             <For each={state.projects}>{(p) => <span class={dot(p)} />}</For>
           </span>
@@ -103,6 +115,7 @@ export function ContextMenu() {
                     <button
                       type="button"
                       role="menuitem"
+                      data-proj={p.id}
                       class={currentProject()?.id === p.id ? "on" : ""}
                       disabled={!h.online}
                       hidden={!!query() && !p.id.includes(query().toLowerCase())}

@@ -75,8 +75,8 @@ export function snapshot(scenario: Scenario, seq: number): Snapshot {
   if (scenario === "load") {
     return {
       ...base,
-      decisions: Array.from({ length: 36 }, (_, i) => makeDecision(i)),
-      sessions: [...base.sessions, ...Array.from({ length: 41 }, (_, i) => makeSession(i + 100))],
+      decisions: Array.from({ length: 145 }, (_, i) => makeDecision(i)),
+      sessions: [...base.sessions, ...Array.from({ length: 106 }, (_, i) => makeSession(i + 100))],
     };
   }
   return base;

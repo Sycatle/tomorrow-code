@@ -1199,3 +1199,67 @@
     width: 100vw;
   }
 }
+
+.pg-view .lots-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+.pg-view .lots-line > b {
+  margin-right: 4px;
+  font-weight: 500;
+  color: var(--strong);
+}
+.pg-view .lot-chip {
+  display: inline-flex;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  overflow: hidden;
+}
+.pg-view .lot-chip button {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.pg-view .lot-chip .lc-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 10px;
+}
+.pg-view .lot-chip .lc-go {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  border-left: 1px solid var(--border);
+}
+.pg-view .lot-chip .lc-go .i {
+  width: 13px;
+  height: 13px;
+}
+.pg-view .lot-chip button:hover {
+  background: var(--hover);
+  color: var(--strong);
+}
+
+.pg-view .ob-more {
+  display: block;
+  padding: 9px 14px 11px 42px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  text-decoration: none;
+}
+.pg-view .ob-more:hover {
+  color: var(--strong);
+  background: var(--hover);
+}
+.pg-view .ob:has(+ .ob-more) {
+  border-bottom: 0;
+}

@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { send } from "../../data";
 import type { SessionState } from "../../gen/SessionState";
 import { t } from "../../i18n";
+import { Lazy } from "../../lazy";
 import { href, param } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
@@ -171,13 +172,17 @@ export default function SessionPage() {
 
               <div class="feed" ref={feed} onScroll={onScroll}>
                 <For each={detail().turns}>
-                  {(turn, i) => (
-                    <TurnView
-                      turn={turn}
-                      last={i() === detail().turns.length - 1}
-                      waiting={detail().waiting}
-                    />
-                  )}
+                  {(turn, i) => {
+                    const view = (
+                      <TurnView
+                        turn={turn}
+                        last={i() === detail().turns.length - 1}
+                        waiting={detail().waiting}
+                      />
+                    );
+                    // Older turns are built when scrolled to: a long session opens on its last turns.
+                    return i() < detail().turns.length - 2 ? <Lazy height={420}>{view}</Lazy> : view;
+                  }}
                 </For>
               </div>
 

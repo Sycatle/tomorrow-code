@@ -13,6 +13,18 @@ import { Icon, Logo } from "../../shell/Icon";
 import { inScope } from "../../shell/scope";
 import { toast } from "../../ui";
 
+const ACTIVE = new Set<SessionState>(["working", "queued", "paused"]);
+const SHOWN_SESSIONS = 3;
+const EXPANDED_GOALS = 2;
+const SHOWN_GOALS = 4;
+const ORDER: Record<SessionState, number> = {
+  working: 0,
+  queued: 1,
+  paused: 2,
+  failed: 3,
+  done: 4,
+  waiting: 5,
+};
 const RANK: Record<Health, number> = { blocked: 0, at_risk: 1, on_track: 2 };
 const LANE = 2 * 3600;
 const ST: Record<SessionState, string> = {
@@ -41,13 +53,19 @@ function toggle(o: Objective): void {
   });
 }
 
-function Goal(props: { o: Objective }) {
+function Goal(props: { o: Objective; expanded: boolean }) {
   const o = () => props.o;
   const pct = () => (o().done / Math.max(o().total, 1)) * 100;
   const dot = () => state.projects.find((p) => p.id === o().project);
-  const sessions = createMemo(() =>
-    state.sessions.filter((s) => s.objective === o().id && s.state !== "waiting"),
+  // The sessions of an objective that are not waiting for the human, the busiest first.
+  const all = createMemo(() =>
+    state.sessions
+      .filter((s) => s.objective === o().id && ACTIVE.has(s.state))
+      .sort((a, b) => ORDER[a.state] - ORDER[b.state]),
   );
+  const sessions = createMemo(() => (props.expanded ? all().slice(0, SHOWN_SESSIONS) : []));
+  const hidden = () => all().length - sessions().length;
+  const count = (st: SessionState) => all().filter((x) => x.state === st).length;
   const when = () =>
     o().health === "blocked"
       ? (o().reason ?? "")
@@ -133,6 +151,16 @@ function Goal(props: { o: Objective }) {
           </a>
         )}
       </For>
+      <Show when={hidden() > 0}>
+        <a class="ob-more" href={href(`/sessions?o=${o().id}`)}>
+          {t("work.sessions_more", {
+            n: hidden(),
+            run: count("working"),
+            wait: count("queued"),
+            pause: count("paused"),
+          })}
+        </a>
+      </Show>
     </div>
   );
 }
@@ -156,7 +184,14 @@ export function Work() {
         </a>
       </div>
       <div class="box">
-        <For each={goals()}>{(o) => <Goal o={o} />}</For>
+        <For each={goals().slice(0, SHOWN_GOALS)}>
+          {(o, i) => <Goal o={o} expanded={i() < EXPANDED_GOALS} />}
+        </For>
+        <Show when={goals().length > SHOWN_GOALS}>
+          <a class="ob-more" href={href("/objectifs")}>
+            {t("work.goals_more", { n: goals().length - SHOWN_GOALS })}
+          </a>
+        </Show>
       </div>
     </section>
   );

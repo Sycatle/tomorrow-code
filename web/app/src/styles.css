@@ -3232,3 +3232,28 @@ body.compact-rail .rail-foot .btn {
   background: color-mix(in srgb, var(--warn) 22%, var(--bg));
   border-bottom-color: color-mix(in srgb, var(--warn) 40%, var(--border));
 }
+
+/* Bloc pas encore construit (sous la ligne de flottaison) : il tient sa place, rien d'autre. */
+.lazy-ph {
+  position: relative;
+  min-height: var(--h, 160px);
+  margin-bottom: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.lazy-ph::after {
+  content: "";
+  position: absolute;
+  inset: 14px 16px;
+  border-radius: 6px;
+  background: repeating-linear-gradient(to bottom, var(--surface-2) 0 12px, transparent 12px 26px);
+  mask: linear-gradient(90deg, #000 0 70%, transparent 70%);
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lazy-ph::after {
+    animation: none;
+  }
+}
