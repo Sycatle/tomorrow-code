@@ -38,8 +38,12 @@ const WORKSPACE = /tous les projets|workspace|partout|chaque projet|all projects
 
 type Answer = { text: string; reply: Reply; original: string } | null;
 
-export function Composer() {
-  const [pick, setPick] = createStore({ proj: 0, obj: 0, level: 1, acc: 0, model: 0, when: 0 });
+const fresh = () => ({ proj: 0, obj: 0, level: 1, acc: 0, model: 0, effort: 0, budget: 0, wt: 0, when: 0 });
+/** Choices of the input, shared with the "New session" page which reads them for its summary line. */
+export const [pick, setPick] = createStore(fresh());
+
+export function Composer(props: { variant?: "home" | "new"; seed?: () => string }) {
+  const isNew = () => props.variant === "new";
   const [text, setText] = createSignal("");
   const [open, setOpen] = createSignal(false);
   const [pop, setPop] = createSignal<{
@@ -54,11 +58,18 @@ export function Composer() {
   let field: HTMLTextAreaElement | undefined;
   let fileInput: HTMLInputElement | undefined;
 
-  const projects = createMemo<{ id: string; opt: Option }[]>(() => [
-    { id: "", opt: { label: t("cmp.deduced"), note: t("cmp.deduced_note"), icon: "wand" } },
-    ...state.projects.map((p) => ({ id: p.id, opt: { label: p.id, note: p.path } })),
-    { id: WS, opt: { label: t("cmp.workspace"), note: t("cmp.workspace_note"), icon: "layers" as const } },
-  ]);
+  const projects = createMemo<{ id: string; opt: Option }[]>(() =>
+    isNew()
+      ? state.projects.map((p) => ({ id: p.id, opt: { label: p.id, note: p.path } }))
+      : [
+          { id: "", opt: { label: t("cmp.deduced"), note: t("cmp.deduced_note"), icon: "wand" } },
+          ...state.projects.map((p) => ({ id: p.id, opt: { label: p.id, note: p.path } })),
+          {
+            id: WS,
+            opt: { label: t("cmp.workspace"), note: t("cmp.workspace_note"), icon: "layers" as const },
+          },
+        ],
+  );
   const scopedIndex = () =>
     Math.max(
       0,
@@ -99,21 +110,50 @@ export function Composer() {
         { label: "gpt-5.3-codex" },
       ],
     },
+    ...(isNew()
+      ? [
+          {
+            id: "effort",
+            icon: "more" as const,
+            title: t("cmp.more.effort"),
+            options: [t("cmp.more.adaptive"), "low", "medium", "high", "max"].map((label) => ({ label })),
+          },
+          {
+            id: "budget",
+            icon: "more" as const,
+            title: t("cmp.more.budget"),
+            options: [t("cmp.more.budget_rule"), "15 %", "30 %", t("cmp.more.no_limit")].map((label) => ({
+              label,
+            })),
+          },
+          {
+            id: "wt",
+            icon: "more" as const,
+            title: t("cmp.more.worktree"),
+            options: [t("cmp.more.wt_new"), t("cmp.more.wt_current")].map((label) => ({ label })),
+          },
+        ]
+      : []),
     {
       id: "when",
       icon: "more",
       title: t("cmp.more.when"),
-      options: [{ label: t("cmp.more.now") }, { label: t("cmp.more.night") }],
+      options: [
+        { label: t("cmp.more.now") },
+        { label: t("cmp.more.night") },
+        ...(isNew() ? [{ label: t("cmp.more.after") }] : []),
+      ],
     },
   ]);
 
   // Start on the project in scope, with its autonomy level.
   let initialised = false;
+  onMount(() => setPick(fresh()));
   createEffect(() => {
     if (initialised || state.projects.length === 0) return;
     initialised = true;
     setPick("proj", scopedIndex());
-    const p = state.projects.find((x) => x.id === project());
+    const p = state.projects.find((x) => x.id === project()) ?? (isNew() ? state.projects[0] : undefined);
     if (p) setPick("level", LEVEL_INDEX[p.autonomy]);
   });
 
@@ -214,7 +254,42 @@ export function Composer() {
     setText("");
     setFiles([]);
     if (field) field.style.height = "";
+    if (isNew()) return void start(v);
     void go(v, QUESTION.test(v) ? "" : projNow());
+  };
+
+  /** "New session": every option of the input goes with the text. */
+  const start = async (value: string) => {
+    const goal = objectives()[pick.obj];
+    const acc = state.accounts[pick.acc - 1];
+    const model = more().find((m) => m.id === "model")?.options[pick.model]?.label;
+    const reply = await ask({
+      cmd: "start_session",
+      session: {
+        text: value,
+        project: projNow(),
+        objective:
+          pick.obj > 0
+            ? (state.objectives.find((o) => short(o.name) === goal?.label && o.project === projNow())?.id ??
+              null)
+            : null,
+        autonomy: (["cautious", "balanced", "autonomous"] as const)[pick.level] ?? "balanced",
+        account: pick.acc > 0 ? (acc?.id ?? null) : null,
+        model: pick.model > 0 ? (model ?? null) : null,
+        effort:
+          pick.effort > 0
+            ? (more().find((m) => m.id === "effort")?.options[pick.effort]?.label ?? null)
+            : null,
+        budget_pct: pick.budget === 1 ? 15 : pick.budget === 2 ? 30 : null,
+        new_worktree: pick.wt === 0,
+        when: (["now", "night", "after_current"] as const)[pick.when] ?? "now",
+        attachments: files(),
+      },
+    });
+    if (reply?.reply === "started") {
+      toast(t("composer.started"));
+      navigate(`/session?s=${reply.session}`);
+    } else toast(t("composer.error"));
   };
 
   const onSlash = (e: KeyboardEvent) => {
@@ -246,10 +321,10 @@ export function Composer() {
     ).map((k) => t(k));
 
   return (
-    <div class="intent">
+    <div class={isNew() ? "" : "intent"}>
       <div>
         <form
-          class="cmp compact below"
+          class={`cmp ${isNew() ? "" : "compact "}below`}
           classList={{ open: open() }}
           ref={form}
           novalidate
@@ -274,14 +349,16 @@ export function Composer() {
               )}
             </For>
           </div>
-          <svg class="i cmp-lead" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m9 18 6-6-6-6" />
-          </svg>
-          <kbd class="cmp-k">/</kbd>
+          <Show when={!isNew()}>
+            <svg class="i cmp-lead" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m9 18 6-6-6-6" />
+            </svg>
+            <kbd class="cmp-k">/</kbd>
+          </Show>
           <textarea
             ref={field}
-            rows="1"
-            placeholder={t("cmp.placeholder")}
+            rows={isNew() ? "3" : "1"}
+            placeholder={isNew() ? t("new.placeholder") : t("cmp.placeholder")}
             aria-label={t("cmp.aria")}
             value={text()}
             onInput={(e) => {
@@ -395,103 +472,105 @@ export function Composer() {
           </div>
         </form>
       </div>
-      <div class="will">
-        <Show when={will()}>
-          {(w) => (
-            <>
-              <Icon name={w().icon} />
-              {w().body}
-            </>
-          )}
-        </Show>
-      </div>
-      <div class="sugg">
-        <For each={suggestions()}>
-          {(s) => (
-            <button type="button" onClick={() => submit(s)}>
-              {s}
-            </button>
-          )}
-        </For>
-      </div>
-      <div class="answer" hidden={!answer()}>
-        <Show when={answer()}>
-          {(a) => (
-            <>
-              <div class="top">
-                <Icon name="bot" />
-                <span>{a().original}</span>
-                <button
-                  class="btn ghost icon sm x"
-                  type="button"
-                  title={t("composer.close")}
-                  onClick={() => setAnswer(null)}
+      <Show when={!isNew()}>
+        <div class="will">
+          <Show when={will()}>
+            {(w) => (
+              <>
+                <Icon name={w().icon} />
+                {w().body}
+              </>
+            )}
+          </Show>
+        </div>
+        <div class="sugg">
+          <For each={suggestions()}>
+            {(s) => (
+              <button type="button" onClick={() => submit(s)}>
+                {s}
+              </button>
+            )}
+          </For>
+        </div>
+        <div class="answer" hidden={!answer()}>
+          <Show when={answer()}>
+            {(a) => (
+              <>
+                <div class="top">
+                  <Icon name="bot" />
+                  <span>{a().original}</span>
+                  <button
+                    class="btn ghost icon sm x"
+                    type="button"
+                    title={t("composer.close")}
+                    onClick={() => setAnswer(null)}
+                  >
+                    <Icon name="x" />
+                  </button>
+                </div>
+                <Show
+                  when={
+                    a().reply.reply === "answer" ? (a().reply as Extract<Reply, { reply: "answer" }>) : null
+                  }
+                  fallback={
+                    <>
+                      <p>{t("cmp.which_project")}</p>
+                      <div class="acts">
+                        <For each={state.projects}>
+                          {(p) => (
+                            <button
+                              class="btn sm"
+                              type="button"
+                              onClick={() => {
+                                setAnswer(null);
+                                void go(a().original, p.id);
+                              }}
+                            >
+                              <span class={`pdot p${p.color}`} />
+                              {p.id}
+                            </button>
+                          )}
+                        </For>
+                        <button
+                          class="btn sm"
+                          type="button"
+                          onClick={() => {
+                            setAnswer(null);
+                            void go(a().original, WS);
+                          }}
+                        >
+                          <Icon name="layers" />
+                          {t("cmp.workspace")}
+                        </button>
+                      </div>
+                    </>
+                  }
                 >
-                  <Icon name="x" />
-                </button>
-              </div>
-              <Show
-                when={
-                  a().reply.reply === "answer" ? (a().reply as Extract<Reply, { reply: "answer" }>) : null
-                }
-                fallback={
-                  <>
-                    <p>{t("cmp.which_project")}</p>
-                    <div class="acts">
-                      <For each={state.projects}>
-                        {(p) => (
-                          <button
-                            class="btn sm"
-                            type="button"
-                            onClick={() => {
-                              setAnswer(null);
-                              void go(a().original, p.id);
-                            }}
-                          >
-                            <span class={`pdot p${p.color}`} />
-                            {p.id}
-                          </button>
-                        )}
-                      </For>
-                      <button
-                        class="btn sm"
-                        type="button"
-                        onClick={() => {
-                          setAnswer(null);
-                          void go(a().original, WS);
-                        }}
-                      >
-                        <Icon name="layers" />
-                        {t("cmp.workspace")}
-                      </button>
-                    </div>
-                  </>
-                }
-              >
-                {(r) => (
-                  <>
-                    <p>{r().text}</p>
-                    <div class="acts">
-                      <For each={r().actions}>
-                        {(act) => (
-                          <button
-                            class="btn sm"
-                            classList={{ primary: act.primary }}
-                            type="button"
-                            onClick={() => setAnswer(null)}
-                          >
-                            {act.label}
-                          </button>
-                        )}
-                      </For>
-                    </div>
-                  </>
-                )}
-              </Show>
-            </>
-          )}
-        </Show>
-      </div>
+                  {(r) => (
+                    <>
+                      <p>{r().text}</p>
+                      <div class="acts">
+                        <For each={r().actions}>
+                          {(act) => (
+                            <button
+                              class="btn sm"
+                              classList={{ primary: act.primary }}
+                              type="button"
+                              onClick={() => setAnswer(null)}
+                            >
+                              {act.label}
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                    </>
+                  )}
+                </Show>
+              </>
+            )}
+          </Show>
+        </div>
+      </Show>
     </div>
   );
 }

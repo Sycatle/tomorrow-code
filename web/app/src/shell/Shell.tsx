@@ -39,6 +39,7 @@ const DeliveryPage = page("prs", () => import("../pages/delivery/Delivery"));
 const ExtensionsPage = page("extensions", () => import("../pages/extensions/Extensions"));
 const Reglages = page(["settings", "extensions", "goals"], () => import("../pages/reglages/Reglages"));
 const Systeme = page(["system", "goals"], () => import("../pages/systeme/Systeme"));
+const Nouvelle = page("newSession", () => import("../pages/nouvelle/Nouvelle"));
 const Objectifs = page("goals", () => import("../pages/objectifs/Objectifs"));
 const Objectif = page("goals", () => import("../pages/objectif/Objectif"));
 
@@ -141,6 +142,9 @@ export function Shell() {
             </Match>
             <Match when={path() === "/systeme"}>
               <Systeme />
+            </Match>
+            <Match when={path() === "/nouvelle"}>
+              <Nouvelle />
             </Match>
             <Match when={path() === "/objectifs"}>
               <Objectifs />

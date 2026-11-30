@@ -1,0 +1,58 @@
+[
+  {
+    "kind": "paused",
+    "project": "tomorrow-code",
+    "tag": "Reprendre · en pause",
+    "title": "Limite de taille WebFetch",
+    "sub": "Arrêtée à 87 % de la fenêtre 5 h",
+    "text": "Reprends #86 : borne la taille des réponses WebFetch et ajoute le test"
+  },
+  {
+    "kind": "ticket",
+    "project": "tomorrow-code",
+    "tag": "Ticket en file · #87",
+    "title": "Banc comparatif contre Claude Code",
+    "sub": "Tranche 2 · après #59 et #79",
+    "text": "#87 : lance le banc comparatif contre claude -p sur le corpus et rédige le rapport"
+  },
+  {
+    "kind": "failed",
+    "project": "tomorrow-code",
+    "tag": "Échec ce matin",
+    "title": "Router natif : mesure du taux de hit",
+    "sub": "2 avertissements clippy dans router.rs",
+    "text": "Corrige les 2 avertissements clippy de @crates/tmrw-core/src/router.rs puis relance"
+  },
+  {
+    "kind": "ticket",
+    "project": "tomorrow-code",
+    "tag": "Ticket en file · #80",
+    "title": "Règles .claude/rules dans le préfixe",
+    "sub": "Tranche 2 · écosystème .claude",
+    "text": "#80 : charge .claude/rules dans le préfixe de cache, avec un test de non-régression du hit"
+  },
+  {
+    "kind": "ticket",
+    "project": "sycode-v1",
+    "tag": "Ticket en file · #14",
+    "title": "Tarifs en centimes : récapitulatif du devis",
+    "sub": "Tarifs en centimes · 1/3",
+    "text": "#14 : affiche le récapitulatif du devis à partir des montants en centimes, avec les tests Stripe"
+  },
+  {
+    "kind": "failed",
+    "project": "sycode-v1",
+    "tag": "Échec hier",
+    "title": "Webhook Stripe : signature refusée en local",
+    "sub": "stripe listen non lancé",
+    "text": "Le webhook Stripe refuse la signature en local : vérifie constructEvent et le secret de stripe listen"
+  },
+  {
+    "kind": "ticket",
+    "project": "lowpoly-engine",
+    "tag": "Ticket en file · #41",
+    "title": "Import glTF : normales inversées",
+    "sub": "studio-workflow · issue avant tout travail",
+    "text": "#41 : corrige les normales inversées à l'import glTF et ajoute une scène de test"
+  }
+]

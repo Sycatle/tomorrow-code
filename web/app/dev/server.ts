@@ -282,6 +282,13 @@ createServer(async (req, res) => {
         qr_svg: fakeQr(),
       } satisfies Pairing),
     );
+  } else if (url.pathname === "/api/starters") {
+    const all = JSON.parse(readFileSync(new URL("./fixtures/starters.json", import.meta.url), "utf8")) as {
+      project: string;
+    }[];
+    const p = url.searchParams.get("p") ?? "";
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(p ? all.filter((x) => x.project === p) : all));
   } else if (url.pathname === "/api/capacity") {
     const report = JSON.parse(
       readFileSync(new URL("./fixtures/capacity.json", import.meta.url), "utf8"),

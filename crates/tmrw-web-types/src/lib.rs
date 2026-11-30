@@ -465,6 +465,57 @@ pub struct Delta {
     pub change: Change,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum StartWhen {
+    /// Now, or as soon as a slot frees up.
+    Now,
+    Night,
+    /// After the current session of the ticket.
+    AfterCurrent,
+}
+
+/// A session started from the "New session" page, with every option of the input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NewSession {
+    pub text: String,
+    pub project: String,
+    pub objective: Option<String>,
+    pub autonomy: Autonomy,
+    /// `None` lets the Router choose the account.
+    pub account: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// Stops the session beyond this share of the 5 h window, in percent; `None` follows the project rule.
+    pub budget_pct: Option<u32>,
+    pub new_worktree: bool,
+    pub when: StartWhen,
+    pub attachments: Vec<String>,
+}
+
+/// A suggested start: resume, a ticket in the queue, a recent failure. A click fills the input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Starter {
+    pub kind: StarterKind,
+    pub project: String,
+    pub tag: String,
+    pub title: String,
+    pub sub: String,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum StarterKind {
+    Paused,
+    Ticket,
+    Failed,
+}
+
 /// Body of `POST /commands`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -539,6 +590,10 @@ pub enum Command {
     },
     SnoozeDecision {
         id: String,
+    },
+    /// Starts a session; the daemon answers with `Reply::Started`.
+    StartSession {
+        session: NewSession,
     },
     PauseSession {
         id: String,

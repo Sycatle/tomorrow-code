@@ -13,6 +13,7 @@ type PrsKey = keyof typeof import("../pages/prs/strings").fr;
 type ExtKey = keyof typeof import("../pages/extensions/strings").fr;
 type SettingsKey = keyof typeof import("../pages/reglages/strings").fr;
 type SysKey = keyof typeof import("../pages/systeme/strings").fr;
+type NewKey = keyof typeof import("../pages/nouvelle/strings").fr;
 type TicketsKey = keyof typeof import("../pages/tickets/strings").fr;
 /** Every key of the interface: the core ones and those of the pages, which load with their page. */
 export type Key =
@@ -26,7 +27,8 @@ export type Key =
   | PrsKey
   | ExtKey
   | SettingsKey
-  | SysKey;
+  | SysKey
+  | NewKey;
 
 type Dict = Record<string, string>;
 interface Strings {
@@ -45,6 +47,7 @@ const NAMESPACES: Record<string, () => Promise<Strings>> = {
   extensions: () => import("../pages/extensions/strings"),
   settings: () => import("../pages/reglages/strings"),
   system: () => import("../pages/systeme/strings"),
+  newSession: () => import("../pages/nouvelle/strings"),
   capacity: () => import("../pages/capacite/strings"),
 };
 export type Namespace = keyof typeof NAMESPACES;

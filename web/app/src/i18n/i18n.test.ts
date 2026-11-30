@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as capacity from "../pages/capacite/strings";
 import * as extensions from "../pages/extensions/strings";
 import * as journal from "../pages/journal/strings";
+import * as newSession from "../pages/nouvelle/strings";
 import * as goals from "../pages/objectifs/strings";
 import * as prs from "../pages/prs/strings";
 import * as settings from "../pages/reglages/strings";

@@ -122,6 +122,7 @@ try {
     ["/extensions", ".xr", "Extensions"],
     ["/reglages", ".st-row", "Réglages"],
     ["/systeme", ".host", "Système"],
+    ["/nouvelle", ".starter", "Nouvelle session"],
   ] as const) {
     await send("Page.navigate", { url: `http://127.0.0.1:5199${path}` }, sid);
     await sleep(1800);

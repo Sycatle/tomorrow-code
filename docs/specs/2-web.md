@@ -926,3 +926,11 @@ sont dans `web/mockups/archive/`.
 - **À brancher avec le daemon :** le QR d'appairage est dessiné par le daemon (`Pairing.qr_svg`) ; le faux serveur renvoie un motif
   de substitution. Le schéma des réglages vivra dans `tmrw-config` (backlog, lot 5) ; celui du faux serveur en est la copie des maquettes.
 
+### État de W9 (2026-11-30)
+
+- **Fait :** Nouvelle session (« Bonjour. On attaque quoi ? », saisie dépliée avec les mêmes pastilles que la Vue plus effort, budget,
+  worktree et quand, ligne « ce qui va se passer » qui dit si le plafond est atteint, départs suggérés qui remplissent le champ sans
+  lancer). La saisie est le composant de la Vue (`Composer`, variante `new`) : un seul composant, comme décidé.
+- **Contrat :** `StartSession(NewSession)` renvoie `Reply::Started` ; `GET /api/starters?p=` fournit les départs.
+- **Chargement :** le tiroir de décision et la palette ne se chargent qu'à l'ouverture (JS initial 38 Ko avec la saisie complète).
+
