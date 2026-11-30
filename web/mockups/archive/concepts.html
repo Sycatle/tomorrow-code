@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concepts UX · tmrw</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+  body { background: var(--bg); }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 32px 32px 96px; }
+  h1 { margin: 0; font-size: 26px; font-weight: 600; color: var(--strong); letter-spacing: -.02em; }
+  h2 { margin: 0 0 4px; font-size: 19px; font-weight: 600; color: var(--strong); }
+  h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--strong); }
+  .lede { color: var(--muted); max-width: 820px; margin: 8px 0 0; line-height: 1.6; }
+  .thesis { margin-top: 24px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .thesis div { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; background: var(--surface); }
+  .thesis b { display: block; color: var(--strong); margin-bottom: 4px; }
+  .thesis span { color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }
+  .concept { margin-top: 40px; display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 24px; align-items: start; }
+  .concept .tagline { color: var(--muted); margin-bottom: 14px; }
+  .concept ul { margin: 0 0 14px; padding-left: 18px; display: grid; gap: 5px; font-size: var(--fs-sm); }
+  .pc { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: var(--fs-sm); }
+  .pc div { border-top: 1px solid var(--border); padding-top: 8px; }
+  .pc .k { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 4px; }
+  .letter { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; background: var(--fill); color: var(--ink); font: 600 13px var(--mono); margin-right: 8px; vertical-align: 2px; }
+  .reco { border: 1px solid var(--strong); border-radius: 12px; padding: 18px 20px; margin-top: 48px; background: var(--surface); }
+  .reco .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: 14px; }
+
+  /* Écran factice */
+  .screen { border: 1px solid var(--border-strong); border-radius: 12px; overflow: hidden; background: var(--bg); display: grid; grid-template-columns: 150px minmax(0, 1fr); min-height: 420px; }
+  .fk-rail { border-right: 1px solid var(--border); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-xs); background: var(--bg); }
+  .fk-rail .lg { font: 500 13px var(--mono); color: var(--strong); margin-bottom: 10px; }
+  .fk-rail a { display: flex; justify-content: space-between; padding: 5px 8px; border-radius: 6px; color: var(--muted); text-decoration: none; }
+  .fk-rail a.on { background: var(--surface-2); color: var(--strong); }
+  .fk-rail a .c { font: 600 10px/16px var(--mono); padding: 0 5px; border-radius: 99px; background: var(--fill); color: var(--ink); }
+  .fk-rail .foot { margin-top: auto; border-top: 1px solid var(--border); padding-top: 8px; }
+  .fk-main { padding: 16px 18px; min-width: 0; }
+  .fk-main .hd { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .fk-main .hd b { font-size: 16px; color: var(--strong); }
+  .fk-main .brief { margin: 4px 0 14px; color: var(--muted); font-size: var(--fs-sm); }
+  .fk-main .brief b { color: var(--strong); font-weight: 500; }
+  .q { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+  .q .r { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 8px 10px; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+  .q .r:first-child { border-top: 0; }
+  .q .r b { color: var(--strong); font-weight: 500; }
+  .q .r small { display: block; color: var(--muted); font-size: var(--fs-xs); }
+  .imp { font-size: 10.5px; padding: 1px 6px; border-radius: 99px; border: 1px solid var(--border-strong); color: var(--text); white-space: nowrap; }
+  .imp.hot { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); color: var(--warn); }
+  .mini-l { font-size: 10.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 14px 0 6px; display: flex; justify-content: space-between; }
+  .fleet { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: var(--fs-xs); color: var(--muted); }
+  .fleet i { width: 10px; height: 10px; border-radius: 3px; background: var(--muted); display: inline-block; }
+  .fleet i.a { background: var(--strong); } .fleet i.p { background: none; border: 1px dashed var(--muted); } .fleet i.q { background: var(--hatch); border: 1px solid var(--border-strong); }
+  .fleet i.b { background: var(--bad); }
+  .two { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; }
+  .ob { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; font-size: var(--fs-xs); margin-bottom: 8px; }
+  .ob .bar { grid-column: 1 / -1; }
+  .ob span:first-child { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .oc { border: 1px solid var(--border); border-radius: var(--radius); padding: 11px 12px; background: var(--surface); font-size: var(--fs-xs); display: grid; gap: 6px; }
+  .oc .t { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .oc .t b { font-size: var(--fs-sm); color: var(--strong); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hl { font-size: 10.5px; padding: 1px 7px; border-radius: 99px; white-space: nowrap; border: 1px solid var(--border-strong); }
+  .hl.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+  .hl.risk { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, var(--border)); }
+  .hl.blk { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 50%, var(--border)); }
+  .oc .kv { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); }
+  .oc .kv b { color: var(--text); font-weight: 500; font-family: var(--mono); }
+  .oc .env { border-top: 1px dashed var(--border); padding-top: 6px; color: var(--muted); }
+  .oc svg { width: 100%; height: 34px; display: block; }
+
+  .gantt { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 8px 10px; font-size: var(--fs-xs); }
+  .g-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 8px; align-items: center; height: 26px; }
+  .g-row .n { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .g-row .tr { position: relative; height: 100%; }
+  .g-row .tr i { position: absolute; top: 50%; height: 10px; transform: translateY(-50%); border-radius: 3px; }
+  .g-row .tr .done { background: var(--muted); }
+  .g-row .tr .fc { background: var(--hatch); border: 1px solid var(--border-strong); }
+  .g-row .tr .dl { width: 2px; height: 18px; background: var(--strong); border-radius: 0; }
+  .g-row .tr .dl.late { background: var(--bad); }
+  .g-ax { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 8px; color: var(--faint); font: 10px var(--mono); }
+  .g-ax div { display: flex; justify-content: space-between; }
+  .cap { margin-top: 10px; }
+  .cap svg { width: 100%; height: 70px; display: block; }
+
+  .env-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 14px 16px; display: grid; gap: 10px; font-size: var(--fs-sm); }
+  .env-card .row { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 12px; align-items: baseline; }
+  .env-card .row > span:first-child { color: var(--muted); }
+  .env-card .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .theme { position: fixed; top: 14px; right: 16px; z-index: 5; }
+  @media (max-width: 1000px) {
+    .concept, .reco .cols, .thesis { grid-template-columns: minmax(0, 1fr); }
+    .screen { grid-template-columns: minmax(0, 1fr); } .fk-rail { display: none; }
+    .two, .cards { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+</head>
+<body>
+<div class="seg theme" role="group" aria-label="Thème">
+  <button type="button" aria-pressed="true" data-t="">Système</button><button type="button" aria-pressed="false" data-t="dark">Sombre</button><button type="button" aria-pressed="false" data-t="light">Clair</button>
+</div>
+<div class="wrap">
+  <h1>Piloter une flotte d'agents sur la durée</h1>
+  <p class="lede">Aujourd'hui l'interface est organisée autour des <b class="strong">sessions</b>. Or un CTO ne pilote pas des sessions : il pilote des <b class="strong">résultats</b>, avec un budget d'attention et de quota limité. Trois concepts tranchés, puis ma recommandation.</p>
+
+  <div class="thesis">
+    <div><b>1. Pilotage par exception</b><span>Chaque objectif porte une enveloppe (autonomie, budget, échéance, ce qui te revient). Les agents travaillent dedans ; tu n'interviens que quand ils en sortent.</span></div>
+    <div><b>2. Une seule file d'attention</b><span>Décisions, échecs, quotas, sessions bloquées : une file unique, classée par impact (ce qui bloque d'autres travaux d'abord), avec le temps humain estimé.</span></div>
+    <div><b>3. Tout se rattache à un objectif</b><span>Objectif → tickets → sessions. La session devient un détail qu'on ouvre au besoin. Le travail hors objectif est visible, regroupé à part.</span></div>
+  </div>
+
+  <!-- A -->
+  <section class="concept">
+    <div>
+      <h2><span class="letter">A</span>Aujourd'hui</h2>
+      <div class="tagline">L'accueil répond à « qu'est-ce qui a besoin de moi, et combien de temps ça me prend ».</div>
+      <ul>
+        <li>Briefing de ce qui s'est passé depuis ta dernière visite.</li>
+        <li>File d'attention unique, classée par impact, avec durée estimée.</li>
+        <li>La flotte réduite à un ruban d'états : on ne la regarde que si quelque chose cloche.</li>
+        <li>Objectifs en bas, avec leur date prévue.</li>
+      </ul>
+      <div class="pc"><div><div class="k">Pour</div>Le moins de charge mentale ; ouvert 5 fois par jour en 2 min.</div><div><div class="k">Contre</div>Pas de vue d'ensemble sur plusieurs semaines.</div></div>
+    </div>
+    <div class="screen">
+      <div class="fk-rail"><div class="lg">tmrw</div><a class="on">Aujourd'hui <span class="c">4</span></a><a>Objectifs</a><a>Capacité</a><a>Journal</a><div class="foot"><a>Système</a></div></div>
+      <div class="fk-main">
+        <div class="hd"><b>Bonjour</b><span class="muted num" style="font-size:var(--fs-xs)">samedi 29 nov · 14:32</span></div>
+        <div class="brief">Depuis hier 19:40 : <b>3 livrées</b>, <b>1 échec relancé</b>, 6 h 20 d'agent, 41 % de la semaine de perso. Il te faut environ <b>9 min</b> aujourd'hui.</div>
+        <div class="q">
+          <div class="r"><span class="st att"></span><span><b>PR #93 prête à fusionner</b><small>Isolation des sessions · 412 tests verts, garde de perf verte</small></span><span class="imp">débloque 2 tickets</span><span class="num muted">2 min</span></div>
+          <div class="r"><span class="st att"></span><span><b>perso à 87 % de sa fenêtre 5 h</b><small>3 sessions dessus · plein dans 25 min</small></span><span class="imp hot">brûle du quota</span><span class="num muted">10 s</span></div>
+          <div class="r"><span class="st att"></span><span><b>3 questions de cadrage · Router natif</b><small>options recommandées présélectionnées</small></span><span class="imp">bloque le démarrage</span><span class="num muted">3 min</span></div>
+          <div class="r"><span class="st att"></span><span><b>Permission <code>bench/perf.sh baseline</code></b><small>Banc de charge · hors enveloppe : fige la base de perf</small></span><span class="imp">hors enveloppe</span><span class="num muted">30 s</span></div>
+        </div>
+        <div class="two">
+          <div>
+            <div class="mini-l"><span>Flotte · 12 sessions</span><span>tout roule</span></div>
+            <div class="fleet"><i class="a"></i><i class="a"></i><i class="a"></i><i></i><i></i><i></i><i></i><i class="p"></i><i class="q"></i><span style="margin-left:8px">3 attendent · 4 travaillent · 2 à l'arrêt</span></div>
+          </div>
+          <div>
+            <div class="mini-l"><span>Objectifs</span><span>prévu</span></div>
+            <div class="ob"><span>Bloc performance</span><span class="num muted">3 déc</span><div class="bar solid"><i style="width:67%"></i></div></div>
+            <div class="ob"><span>Tranche 2</span><span class="num warn">14 déc · cible 10</span><div class="bar solid"><i style="width:64%"></i></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- B -->
+  <section class="concept">
+    <div>
+      <h2><span class="letter">B</span>Portefeuille d'objectifs</h2>
+      <div class="tagline">L'accueil répond à « est-ce que mes chantiers avancent au bon rythme ».</div>
+      <ul>
+        <li>Une carte par objectif : santé, rythme sur 14 jours, date prévue contre date cible, blocages, coût.</li>
+        <li>L'enveloppe de chaque objectif est visible et réglable en un clic.</li>
+        <li>On descend : objectif → tickets → sessions en cours.</li>
+      </ul>
+      <div class="pc"><div><div class="k">Pour</div>Vision longue, priorisation, arbitrages de quota entre chantiers.</div><div><div class="k">Contre</div>Les urgences du jour sont à un niveau plus bas.</div></div>
+    </div>
+    <div class="screen">
+      <div class="fk-rail"><div class="lg">tmrw</div><a>Aujourd'hui <span class="c">4</span></a><a class="on">Objectifs</a><a>Capacité</a><a>Journal</a><div class="foot"><a>Système</a></div></div>
+      <div class="fk-main">
+        <div class="hd"><b>Objectifs</b><span class="muted" style="font-size:var(--fs-xs)">4 actifs · 1 hors objectif</span></div>
+        <div class="brief">Rythme global : <b>9 tickets / semaine</b> · 1 objectif à risque</div>
+        <div class="cards" id="cards"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- C -->
+  <section class="concept">
+    <div>
+      <h2><span class="letter">C</span>Plan de charge</h2>
+      <div class="tagline">L'accueil répond à « qu'est-ce qui sera fini quand, avec la capacité que j'ai ».</div>
+      <ul>
+        <li>Objectifs sur un calendrier de 6 semaines : fait, prévision hachurée, échéance.</li>
+        <li>En dessous, la capacité : quotas des comptes jour par jour, consommés et prévus.</li>
+        <li>Déplacer une échéance ou un compte recalcule la prévision.</li>
+      </ul>
+      <div class="pc"><div><div class="k">Pour</div>Arbitrer capacité et priorités ; parfait pour la revue du lundi.</div><div><div class="k">Contre</div>Trop lourd comme écran quotidien ; la prévision doit être fiable.</div></div>
+    </div>
+    <div class="screen">
+      <div class="fk-rail"><div class="lg">tmrw</div><a>Aujourd'hui <span class="c">4</span></a><a class="on">Objectifs</a><a>Capacité</a><a>Journal</a><div class="foot"><a>Système</a></div></div>
+      <div class="fk-main">
+        <div class="hd"><b>Plan de charge</b><span class="seg"><button aria-pressed="false">Cartes</button><button aria-pressed="true">Calendrier</button></span></div>
+        <div class="brief">Au rythme actuel, <b>Tranche 2</b> finit <b>4 jours après</b> sa cible. Basculer gemini sur les tests la ramène au 11 déc.</div>
+        <div class="gantt">
+          <div class="g-ax"><span></span><div><span>17 nov</span><span>24 nov</span><span>1 déc</span><span>8 déc</span><span>15 déc</span><span>22 déc</span></div></div>
+          <div class="g-row"><span class="n">Bloc performance</span><span class="tr"><i class="done" style="left:0;width:38%"></i><i class="fc" style="left:38%;width:6%"></i><i class="dl" style="left:46%"></i></span></div>
+          <div class="g-row"><span class="n">Tranche 2</span><span class="tr"><i class="done" style="left:4%;width:34%"></i><i class="fc" style="left:38%;width:24%"></i><i class="dl late" style="left:55%"></i></span></div>
+          <div class="g-row"><span class="n">Tranche 4</span><span class="tr"><i class="done" style="left:30%;width:8%"></i><i class="fc" style="left:38%;width:44%"></i><i class="dl" style="left:90%"></i></span></div>
+          <div class="g-row"><span class="n">Tranche 6</span><span class="tr"><i class="done" style="left:33%;width:5%"></i><i class="fc" style="left:38%;width:58%"></i></span></div>
+          <div class="cap">
+            <div class="mini-l" style="margin-top:6px"><span>Capacité · fenêtres consommées par jour</span><span>perso · pro · gemini</span></div>
+            <svg viewBox="0 0 600 70" preserveAspectRatio="none" aria-label="Capacité par jour"><g id="capbars"></g><line x1="228" x2="228" y1="0" y2="70" stroke="var(--strong)" stroke-width="1"/></svg>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Enveloppe -->
+  <section class="concept">
+    <div>
+      <h2><span class="letter">+</span>L'enveloppe d'objectif</h2>
+      <div class="tagline">Le mécanisme qui rend le pilotage par exception possible, quel que soit le concept retenu.</div>
+      <ul>
+        <li>Réglée une fois par objectif, héritée par ses tickets et ses sessions.</li>
+        <li>Une demande qui sort de l'enveloppe arrive dans la file avec la mention « hors enveloppe ».</li>
+        <li>Remplace les réglages session par session (permissions, compte, budget).</li>
+      </ul>
+    </div>
+    <div class="env-card">
+      <div class="row"><span>Objectif</span><b class="strong">Tranche 2 : journal, outils, contexte et cache</b></div>
+      <div class="row"><span>Autonomie</span><div class="seg"><button aria-pressed="false">Direct</button><button aria-pressed="true">Autonome encadré</button><button aria-pressed="false">Autonome</button></div></div>
+      <div class="row"><span>Te revient toujours</span><div class="chips"><span class="tag">fusion dans main</span><span class="tag">nouvelle dépendance</span><span class="tag">base de perf</span><span class="tag">réseau hors liste</span><span class="tag muted">+ ajouter</span></div></div>
+      <div class="row"><span>Budget</span><span class="num">≤ 20 % de la fenêtre 5 h par session · ≤ 35 % de la semaine</span></div>
+      <div class="row"><span>Comptes</span><span>pro, gemini pour les tests · perso en secours</span></div>
+      <div class="row"><span>Parallélisme</span><span class="num">3 sessions au plus</span></div>
+      <div class="row"><span>Échéance</span><span class="num">10 déc · prévu 14 déc <span class="warn">(à risque)</span></span></div>
+    </div>
+  </section>
+
+  <section class="reco">
+    <h2>Ma recommandation : A comme accueil, B et C comme second pilier</h2>
+    <p class="lede" style="margin-top:4px">On ouvre l'outil pour agir (A), on le réouvre le lundi pour arbitrer (B et C sur la même page, deux vues). Le menu passe de 10 entrées à 4.</p>
+    <div class="cols">
+      <div>
+        <h3>Navigation</h3>
+        <ul>
+          <li><b class="strong">Aujourd'hui</b> : briefing, file d'attention, flotte en direct (remplace cockpit + inbox).</li>
+          <li><b class="strong">Objectifs</b> : cartes ou calendrier, enveloppes, tickets, sessions (remplace objectifs + tickets).</li>
+          <li><b class="strong">Capacité</b> : comptes, quotas, prévision, Router et qualité par modèle (remplace comptes + router).</li>
+          <li><b class="strong">Journal</b> : historique, livraisons, bilans hebdo exportables, audit de sécurité.</li>
+          <li>En pied : <b class="strong">Système</b> (routines, appareils, réglages).</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Ce que ça change sur l'existant</h3>
+        <ul>
+          <li>Cockpit et inbox fusionnent : la file d'attention est l'inbox, la flotte est le cockpit.</li>
+          <li>La session reste l'écran de travail détaillé, ouvert depuis la file ou un objectif.</li>
+          <li>Le bilan hebdo devient un rituel : une entrée du Journal, générée le lundi, exportable.</li>
+          <li>Les réglages de session (permissions, compte, budget) deviennent des dérogations à l'enveloppe.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  document.querySelectorAll("[data-t]").forEach(b => b.onclick = () => {
+    if (b.dataset.t) document.documentElement.dataset.theme = b.dataset.t; else delete document.documentElement.dataset.theme;
+    document.querySelectorAll("[data-t]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  });
+  const OBJ = [
+    { n: "Bloc performance", h: ["ok", "dans les temps"], p: 67, pace: [1, 0, 2, 1, 1, 0, 1, 2, 0, 1, 1, 0, 1, 1], kv: [["prévu", "3 déc"], ["cible", "5 déc"], ["agents", "2"], ["semaine", "18 % perso"]], env: "Autonome encadré · fusion et base de perf te reviennent" },
+    { n: "Tranche 2", h: ["risk", "à risque"], p: 64, pace: [2, 1, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1], kv: [["prévu", "14 déc"], ["cible", "10 déc"], ["agents", "3"], ["semaine", "31 % pro"]], env: "Autonome encadré · 3 sessions au plus" },
+    { n: "Tranche 4", h: ["blk", "bloqué"], p: 12, pace: [0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], kv: [["prévu", "—"], ["bloqué par", "3 questions"], ["agents", "0"], ["semaine", "2 %"]], env: "Direct · tout te revient" },
+    { n: "Hors objectif", h: ["", "2 sessions"], p: 0, pace: [0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0], kv: [["sycode-v1", "1"], ["lowpoly", "1"], ["semaine", "4 %"]], env: "Enveloppe par défaut du dépôt" },
+  ];
+  const spark = v => { const w = 200, h = 30, m = Math.max(...v, 1); return `<svg viewBox="0 0 ${w} ${h + 4}" preserveAspectRatio="none">${v.map((y, i) => `<rect x="${i * w / v.length + 1}" y="${h - y / m * h + 2}" width="${w / v.length - 3}" height="${Math.max(1, y / m * h)}" rx="1.5" fill="${i === v.length - 1 ? "var(--strong)" : "var(--muted)"}" opacity="${y ? 1 : .35}"/>`).join("")}</svg>`; };
+  document.getElementById("cards").innerHTML = OBJ.map(o => `
+    <div class="oc"><div class="t"><b>${o.n}</b><span class="hl ${o.h[0]}">${o.h[1]}</span></div>
+      ${o.p ? `<div class="bar solid"><i style="width:${o.p}%"></i></div>` : ""}
+      <div class="kv">${o.kv.map(([k, v]) => `<span>${k} <b>${v}</b></span>`).join("")}</div>
+      <div><span class="muted">tickets fermés · 14 j</span>${spark(o.pace)}</div>
+      <div class="env">${o.env}</div></div>`).join("");
+  let s = 7; const r = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+  document.getElementById("capbars").innerHTML = Array.from({ length: 42 }, (_, i) => {
+    const past = i < 16, h = past ? 20 + r() * 40 : 30 + r() * 20;
+    return `<rect x="${i * 600 / 42 + 1}" y="${70 - h}" width="${600 / 42 - 3}" height="${h}" rx="2" fill="${past ? "var(--muted)" : "var(--border-strong)"}"/>`;
+  }).join("") + `<line x1="0" x2="600" y1="14" y2="14" stroke="var(--warn)" stroke-dasharray="4 4" stroke-width="1"/>`;
+</script>
+</body>
+</html>

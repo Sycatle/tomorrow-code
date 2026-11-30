@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Système · tmrw</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/kit.js"></script>
+<style>
+  .dev .ico { color: var(--muted); }
+  .item.dev { grid-template-columns: 20px minmax(0, 1fr) auto; }
+  .pair { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 20px; padding: 16px; align-items: center; margin-top: 10px; }
+  .pair[hidden] { display: none; }
+  .qr { width: 184px; height: 184px; padding: 10px; background: #fff; border-radius: var(--radius); }
+  .qr svg { width: 100%; height: 100%; display: block; }
+  .pair ol { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; color: var(--text); }
+  .pair h3 { margin: 0; font-size: var(--fs-lg); color: var(--strong); font-weight: 600; }
+  .ev { display: grid; grid-template-columns: 44px 128px minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 8px 12px; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+  .ev:first-child { border-top: 0; }
+  .ev .tag { justify-self: start; }
+  .ev .t { font: 11.5px var(--mono); color: var(--muted); }
+  .ev .txt code { color: var(--strong); }
+  .ev .s { display: block; color: var(--muted); font-size: var(--fs-xs); }
+  .hosts { display: grid; gap: 10px; }
+  .host { padding: 14px 16px; display: grid; gap: 12px; }
+  .host.off { opacity: .72; }
+  .h-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .h-top b { color: var(--strong); font-size: var(--fs-lg); font-weight: 600; }
+  .h-top small { color: var(--muted); }
+  .h-top .sp { flex: 1; }
+  .h-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .h-dot.off { background: var(--bad); } .h-dot.warn { background: var(--warn); }
+  .h-res { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .h-res .gauge { margin: 0; }
+  .h-res .gauge .top span:first-child { color: var(--muted); }
+  .h-off.sig-warn { color: var(--warn); }
+  .h-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: var(--fs-xs); color: var(--muted); }
+  .h-meta b { color: var(--text); font-weight: 500; }
+  .h-meta .pdot { margin-right: 4px; }
+  .h-off { font-size: var(--fs-sm); color: var(--muted); }
+  .maint .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+  .maint .row:first-child { border-top: 0; }
+  .maint .row small { display: block; color: var(--muted); font-size: var(--fs-xs); }
+  .maint .row b { color: var(--strong); font-weight: 500; }
+  .add-host { margin-top: 10px; padding: 14px 16px; }
+  .add-host[hidden] { display: none; }
+  .add-host ol { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 8px; }
+  @media (max-width: 640px) {
+    .h-res { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    .pair { grid-template-columns: 1fr; justify-items: center; text-align: left; }
+    .ev { grid-template-columns: 44px minmax(0, 1fr); }
+    .ev .tag { grid-column: 2; justify-self: start; }
+    .ev .txt { grid-column: 2; }
+  }
+</style>
+</head>
+<body data-page="securite">
+<main class="page read">
+  <header class="page-head">
+    <div><h1>Système</h1><p>Les machines qui font tourner tes agents, ce qui y accède, ce qui s'y décide</p></div>
+  </header>
+
+  <section class="section" id="hotes">
+    <div class="label">Hôtes <span class="n" id="n-hosts"></span><span class="sp"></span><button class="btn sm" type="button" id="add-host-btn" style="text-transform:none;letter-spacing:0">Ajouter un hôte</button></div>
+    <div class="hosts" id="hosts"></div>
+    <div class="card add-host" id="add-host" hidden>
+      <b class="strong">Ajouter une machine</b>
+      <ol>
+        <li>Sur la machine : <code>curl -fsSL tmrw.sh | sh</code> puis <code>tmrw daemon --join</code>.</li>
+        <li>Elle affiche un code à 6 chiffres ; saisis-le ici : <input class="input" id="join-code" inputmode="numeric" maxlength="6" placeholder="000000" style="width:110px;display:inline-block;height:28px;margin-left:4px;font-family:var(--mono)"></li>
+        <li>Les projets de la machine apparaissent dans le sélecteur ; tes réglages globaux s'y appliquent.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="label" id="appareils">Appareils <span class="n">3</span><span class="sp"></span><button class="btn sm" type="button" id="pair-btn" style="text-transform:none;letter-spacing:0">Appairer un appareil</button></div>
+    <div class="list" id="devices"></div>
+    <div class="card pair" id="pair" hidden>
+      <div class="qr" id="qr" aria-label="QR code d'appairage"></div>
+      <div>
+        <h3>Scanne avec le téléphone</h3>
+        <p class="muted" style="margin:4px 0 0">Code à usage unique, valable encore <b class="num strong" id="ttl">4:59</b>. Le téléphone doit joindre atlas par Tailscale ou un tunnel SSH.</p>
+        <ol>
+          <li>Ouvre l'appareil photo et vise le code.</li>
+          <li>Confirme le nom de l'appareil sur le téléphone.</li>
+          <li>Il apparaît ici ; tu peux le révoquer à tout moment.</li>
+        </ol>
+        <p class="muted" style="margin:12px 0 0;font-size:var(--fs-xs)">Sans écran : <code>tmrw web pair</code> affiche le même code dans le terminal.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="maintenance">
+    <div class="label">Maintenance</div>
+    <div class="list maint" id="maint"></div>
+  </section>
+
+  <section class="section" id="securite">
+    <div class="label">Journal de sécurité · aujourd'hui<span class="sp"></span><code style="text-transform:none;letter-spacing:0">tmrw audit</code></div>
+    <div class="chips" style="margin-bottom:10px" role="group" aria-label="Filtrer">
+      <button class="chip" aria-pressed="true" data-k="all">Tout</button>
+      <button class="chip" aria-pressed="false" data-k="block">Refus et blocages</button>
+      <button class="chip" aria-pressed="false" data-k="human">Accords humains</button>
+      <button class="chip" aria-pressed="false" data-k="data">Secrets et contenus</button>
+    </div>
+    <div class="list" id="audit"></div>
+  </section>
+</main>
+
+<script>
+  const { D, icon, toast } = window.TMRW;
+  // ---------- Hôtes ----------
+  const HOST = {
+    atlas: { cpu: 46, ram: 61, disk: 38, ver: "0.7.0", up: "6 j 4 h", slots: [5, 8], ram2: "19,5 / 32 Go", disk2: "380 / 1000 Go", journal: "1,8 Go" },
+    vps: { cpu: 88, ram: 72, disk: 81, ver: "0.6.4", up: "21 j", slots: [3, 4], ram2: "11,5 / 16 Go", disk2: "162 / 200 Go", journal: "640 Mo", note: "build cargo --release de tomorrow-code" },
+    lab: { ver: "0.6.1", last: "il y a 2 j", slots: [0, 2] },
+  };
+  const g = (l, v, r) => `<div class="gauge"><div class="top"><span>${l}</span><span class="num ${v >= 85 ? "warn" : "muted"}">${r}</span></div><div class="bar ${v >= 95 ? "full" : v >= 85 ? "hot" : ""}"><i style="width:${v}%"></i></div></div>`;
+  function renderHosts() {
+    document.getElementById("n-hosts").textContent = D.hosts.length;
+    document.getElementById("hosts").innerHTML = D.hosts.map(h => {
+      const x = HOST[h.id], pj = D.projects.filter(p => p.host === h.id);
+      const runs = D.sessions.filter(s => pj.some(p => p.id === s.repo) && s.state === "run").length;
+      const hot = h.online && (x.cpu >= 85 || x.disk >= 80);
+      const head = `<div class="h-top"><span class="h-dot ${!h.online ? "off" : hot ? "warn" : ""}"></span><b>${h.name}</b><small>${h.detail}</small><span class="sp"></span>${h.online ? `<span class="tag ${x.ver !== "0.7.0" ? "warn" : ""}">tmrw ${x.ver}${x.ver !== "0.7.0" ? " · 0.7.0 dispo" : ""}</span>` : ""}</div>`;
+      if (!h.online) return `<div class="card host off">${head}<div class="h-off">Injoignable depuis ${x.last.replace("il y a ", "")}. Ses sessions sont en pause, rien n'est perdu : le journal reprend au retour de la machine.</div><div style="display:flex;gap:8px"><button class="btn sm" type="button" data-ping="${h.name}">Réessayer</button><button class="btn sm ghost danger" type="button" data-forget="${h.name}">Oublier cet hôte</button></div></div>`;
+      return `<div class="card host">${head}
+        <div class="h-res">${g("Processeur", x.cpu, x.cpu + " %")}${g("Mémoire", x.ram, x.ram2)}${g("Disque", x.disk, x.disk2)}</div>
+        <div class="h-meta"><span><b>${runs}</b> agents sur <b>${x.slots[1]}</b> places</span>${x.note ? `<span>${x.note}</span>` : ""}<span>en service depuis <b>${x.up}</b></span><span>journal <b>${x.journal}</b></span>${pj.map(p => `<span><span class="pdot ${p.color}"></span>${p.id}</span>`).join("")}</div>
+        ${hot ? `<div class="h-off sig-warn">${x.disk >= 80 ? "Disque à 81 % : les worktrees de sessions finies pèsent 34 Go." : ""} <button class="btn sm" type="button" data-clean="${h.name}" style="margin-left:6px">Nettoyer les worktrees</button></div>` : ""}
+      </div>`;
+    }).join("");
+  }
+  renderHosts();
+  document.getElementById("hosts").addEventListener("click", e => {
+    const c = e.target.closest("[data-clean]"); if (c) toast(`${c.dataset.clean} : 34 Go libérés (12 worktrees de sessions fusionnées)`);
+    const p = e.target.closest("[data-ping]"); if (p) toast(`${p.dataset.ping} ne répond toujours pas`);
+    const f = e.target.closest("[data-forget]"); if (f) toast(`${f.dataset.forget} oublié · ses projets restent sur la machine`, { undo: () => toast("Rétabli") });
+  });
+  document.getElementById("add-host-btn").onclick = () => { const a = document.getElementById("add-host"); a.hidden = !a.hidden; if (!a.hidden) document.getElementById("join-code").focus(); };
+  document.getElementById("join-code").addEventListener("input", e => { if (e.target.value.length === 6) { document.getElementById("add-host").hidden = true; e.target.value = ""; toast("gpu-box rejoint ta flotte · 2 projets détectés"); } });
+
+  // ---------- Maintenance ----------
+  document.getElementById("maint").innerHTML = [
+    ["Mise à jour", "build-host et lab-arm sont en retard. La mise à jour attend la fin des sessions en cours, sans couper les terminaux.", `<button class="btn sm" type="button" data-m="Mise à jour programmée : build-host dès qu'il est au repos">Mettre à jour</button>`],
+    ["Sauvegarde du journal", "Chaque nuit à 4 h vers ~/Backups/tmrw · dernière : cette nuit, 2,4 Go, vérifiée", `<button class="btn sm ghost" type="button" data-m="Sauvegarde lancée">Sauvegarder</button>`],
+    ["Rétention", "Sessions conservées 90 jours, métriques sans limite · 214 sessions purgeables", `<a class="btn sm ghost" href="reglages.html#avance">Régler</a>`],
+    ["Diagnostic", "Archive anonymisée des journaux et de la config, sans secrets ni contenu de fichiers", `<button class="btn sm ghost" type="button" data-m="tmrw-diag-2026-11-30.tar.zst créé (3,1 Mo)">Générer</button>`],
+  ].map(([t, d, a]) => `<div class="row"><span><b>${t}</b><small>${d}</small></span>${a}</div>`).join("");
+  document.getElementById("maint").addEventListener("click", e => { const b = e.target.closest("[data-m]"); if (b) toast(b.dataset.m); });
+
+  const devs = D.devices.map(d => ({ ...d }));
+  function renderDevices() {
+    document.getElementById("devices").innerHTML = devs.map((d, i) => `
+      <div class="item dev">
+        <span class="ico">${icon(d.kind)}</span>
+        <span class="t"><b>${d.name}</b><small>${d.detail} · vu ${d.seen}</small></span>
+        <span class="meta">${d.current ? '<span class="tag">cet appareil</span>' : `<button class="btn sm danger" type="button" data-revoke="${i}">Révoquer</button>`}</span>
+      </div>`).join("");
+  }
+  renderDevices();
+  document.getElementById("devices").addEventListener("click", e => {
+    const b = e.target.closest("[data-revoke]"); if (!b) return;
+    const i = +b.dataset.revoke; const [d] = devs.splice(i, 1);
+    renderDevices();
+    toast(`${d.name} révoqué · son jeton ne marche plus`, { undo: () => { devs.splice(i, 0, d); renderDevices(); } });
+  });
+
+  // QR factice, déterministe, avec les trois repères de coin.
+  function qr() {
+    const n = 25; let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+    const finder = (x, y) => [x, y].every(v => v < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7);
+    let r = "";
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      if (finder(x, y)) continue;
+      if (rnd() > .52) r += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
+    }
+    const f = (x, y) => `<rect x="${x}" y="${y}" width="7" height="7"/><rect x="${x + 1}" y="${y + 1}" width="5" height="5" fill="#fff"/><rect x="${x + 2}" y="${y + 2}" width="3" height="3"/>`;
+    return `<svg viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" fill="#09090b">${f(0, 0)}${f(n - 7, 0)}${f(0, n - 7)}${r}</svg>`;
+  }
+  let ttlTimer;
+  function openPair() {
+    const p = document.getElementById("pair");
+    p.hidden = false; document.getElementById("qr").innerHTML = qr();
+    let s = 299; clearInterval(ttlTimer);
+    ttlTimer = setInterval(() => { s--; document.getElementById("ttl").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; if (s <= 0) { clearInterval(ttlTimer); p.hidden = true; } }, 1000);
+    setTimeout(() => {
+      if (p.hidden) return;
+      p.hidden = true; clearInterval(ttlTimer);
+      devs.push({ name: "Pixel 9 (2)", kind: "phone", detail: "Chrome · Android · Tailscale 100.84.12.9", seen: "maintenant" });
+      renderDevices();
+      toast("Pixel 9 (2) appairé");
+    }, 8000);
+  }
+  document.getElementById("pair-btn").onclick = openPair;
+  if (location.hash === "#pair") openPair();
+
+  const KIND = {
+    human: ["", "human"], judge: ["", "human"], rule: ["", "human"],
+    deny: ["bad", "block"], sandbox: ["bad", "block"],
+    secret: ["warn", "data"], untrusted: ["warn", "data"],
+  };
+  let k = "all";
+  function renderAudit() {
+    document.getElementById("audit").innerHTML = D.audit.filter(a => k === "all" || KIND[a.kind][1] === k).map(a => `
+      <div class="ev"><span class="t">${a.t}</span><span class="tag ${KIND[a.kind][0]}">${a.label}</span>
+      <span class="txt">${a.text}<span class="s">${a.session}</span></span></div>`).join("");
+  }
+  document.querySelectorAll("[data-k]").forEach(c => c.onclick = () => {
+    k = c.dataset.k;
+    document.querySelectorAll("[data-k]").forEach(x => x.setAttribute("aria-pressed", String(x === c)));
+    renderAudit();
+  });
+  renderAudit();
+</script>
+</body>
+</html>

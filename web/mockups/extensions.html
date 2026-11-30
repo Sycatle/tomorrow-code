@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Extensions · tmrw</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/kit.js"></script>
+<style>
+  .sugg { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 14px; margin-bottom: 18px; border-radius: 10px; background: var(--run-bg); font-size: var(--fs-sm); }
+  .sugg .i { color: var(--run); }
+  .sugg small { display: block; color: var(--muted); font-size: var(--fs-xs); }
+  .sec + .sec { margin-top: 24px; }
+  .sec-h { display: flex; align-items: baseline; gap: 8px; margin: 0 2px 8px; }
+  .sec-h b { color: var(--strong); font-weight: 600; }
+  .sec-h small { color: var(--muted); font-size: var(--fs-xs); }
+  .xr { display: grid; grid-template-columns: minmax(0, 1fr) 170px 90px 44px; gap: 12px; align-items: center; padding: 9px 14px; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+  .xr:first-child { border-top: 0; }
+  .xr.off { opacity: .55; }
+  .xr .nm { min-width: 0; }
+  .xr .nm b { font: 500 var(--fs-sm) var(--mono); color: var(--strong); }
+  .xr .nm small { display: block; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .xr .src { font: var(--fs-xs) var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .xr .src a { color: inherit; }
+  .xr .use { font-size: var(--fs-xs); color: var(--muted); text-align: right; white-space: nowrap; }
+  .xr .use b { color: var(--text); font-weight: 500; }
+  .xr .tg { margin-left: 6px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; font-size: 10.5px; color: var(--faint); font-family: var(--sans); }
+  .xr .tg.repo { color: var(--run); border-color: color-mix(in srgb, var(--run) 40%, var(--border)); }
+  .sw-btn { justify-self: end; }
+  @media (max-width: 760px) { .xr { grid-template-columns: minmax(0, 1fr) 44px; } .xr .src, .xr .use { display: none; } }
+</style>
+</head>
+<body data-page="extensions">
+<main class="page">
+  <header class="page-head">
+    <div><h1>Extensions</h1><p id="sub"></p></div>
+    <div class="actions"><button class="btn" type="button" id="disc">Découvrir</button></div>
+  </header>
+  <div id="sugg"></div>
+  <div id="secs"></div>
+</main>
+
+<script>
+  const { D, icon, toast, scope } = window.TMRW;
+  const X = D.extensions;
+  const mine = x => scope ? (x.scope === scope || x.scope === "user" || x.scope.startsWith("plugin:")) : (x.scope === "user" || x.scope.startsWith("plugin:"));
+  const SRC = s => s === "user" ? "~/.claude" : s.startsWith("plugin:") ? s.replace("plugin:", "plugin ") : ".claude/ du dépôt";
+  const USE = { ship: 9, pr: 14, land: 6, commit: 31, "perf-guard": 12, "adr-review": 8, cerveau: 4, "studio-workflow": 7, "haiku-exec": 22, "sonnet-impl": 5, browser: 3, "adr-reviewer": 8, "rust-perf": 2, "stripe-check": 4, github: 58, "chrome-devtools": 6, supabase: 11, stripe: 9 };
+  const OFF = new Set(scope === "tomorrow-code" ? ["supabase", "stripe", "stripe-check"] : scope === "sycode-v1" ? ["rust-perf"] : []);
+  const HOOKS = scope === "tomorrow-code" ? [{ name: "PostToolUse · cargo fmt", scope: "tomorrow-code", desc: "Formate après chaque Edit sur un .rs" }, { name: "Stop · bench/perf.sh", scope: "tomorrow-code", desc: "Garde de perf avant de rendre la main (désactivée la nuit)" }]
+    : scope === "sycode-v1" ? [{ name: "PreToolUse · secrets", scope: "sycode-v1", desc: "Refuse d'écrire une clé Stripe en clair" }] : [];
+  const RULES = scope ? [{ name: "CLAUDE.md", scope, desc: "Commandes, carte du code, pièges · 48 lignes" }, ...(scope === "tomorrow-code" ? [{ name: ".claude/rules/rust.md", scope, desc: "Pas d'unwrap hors tests" }] : [])]
+    : [{ name: "~/.claude/CLAUDE.md", scope: "user", desc: "Préférences globales · 72 lignes" }, { name: "rules/nextjs.md", scope: "user", desc: "Server Components par défaut" }, { name: "rules/stripe.md", scope: "user", desc: "Montants en centimes" }, { name: "rules/supabase.md", scope: "user", desc: "RLS sur toutes les tables" }];
+  const SECS = [
+    ["Skills", "/", X.skills.filter(mine), "lancés par / dans la barre d'intention ou par un agent"],
+    ["Agents", "@", X.agents.filter(mine), "sous-agents qu'une session peut appeler"],
+    ["Serveurs MCP", "", X.mcp.filter(mine), "outils externes"],
+    ["Hooks", "", HOOKS, "s'exécutent autour des outils"],
+    ["Instructions", "", RULES, "chargées dans le préfixe de chaque session"],
+  ];
+  const n = SECS.reduce((s, [, , xs]) => s + xs.length, 0), repo = SECS.reduce((s, [, , xs]) => s + xs.filter(x => scope && x.scope === scope).length, 0);
+  document.getElementById("sub").textContent = scope ? `${n} actives ici · ${repo} viennent du dépôt, le reste de ton profil` : `${n} dans ton profil · actives dans tous les projets sauf désactivation`;
+  if (scope === "tomorrow-code") document.getElementById("sugg").innerHTML = `<div class="sugg">${icon("wand")}<span><b>Tes sessions lancent clippy puis fmt après presque chaque modification.</b><small>En faire un hook PostToolUse évite deux appels d'outil par tour (environ 4 % de quota par semaine).</small></span><button class="btn sm" type="button" data-hook>Créer le hook</button></div>`;
+  document.getElementById("secs").innerHTML = SECS.filter(([, , xs]) => xs.length).map(([t, pre, xs, h]) => `<section class="sec"><div class="sec-h"><b>${t}</b><span class="muted">${xs.length}</span><small>${h}</small></div><div class="list">${xs.map(x => {
+    const off = OFF.has(x.name), isRepo = scope && x.scope === scope;
+    return `<div class="xr ${off ? "off" : ""}"><span class="nm"><b>${pre}${x.name}</b>${isRepo ? '<span class="tg repo">dépôt</span>' : ""}${x.model ? `<span class="tg">${x.model}</span>` : ""}<small>${x.desc}</small></span><span class="src">${isRepo ? `<a href="projet.html?p=${scope}">${SRC(x.scope)}</a>` : SRC(x.scope)}</span><span class="use">${USE[x.name] ? `<b>${USE[x.name]}</b> fois · 7 j` : "—"}</span><button class="sw-btn" type="button" aria-pressed="${!off}" data-t="${x.name}" title="${scope ? "Actif dans ce projet" : "Actif partout"}"><span class="sw"></span></button></div>`;
+  }).join("")}</div></section>`).join("");
+  document.getElementById("secs").addEventListener("click", e => { const b = e.target.closest("[data-t]"); if (!b) return; const on = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", String(on)); b.closest(".xr").classList.toggle("off", !on); toast(`${b.dataset.t} ${on ? "activé" : "désactivé"} ${scope ? "dans " + scope : "partout"}`, { undo: () => b.click() }); });
+  document.getElementById("sugg").addEventListener("click", e => { if (e.target.closest("[data-hook]")) toast("Hook ajouté à .claude/settings.json du dépôt"); });
+  document.getElementById("disc").onclick = () => toast("Suggestions tirées de tes sessions et du dépôt (maquette)");
+</script>
+</body>
+</html>

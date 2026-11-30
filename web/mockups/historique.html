@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Journal · tmrw</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/kit.js"></script>
+<style>
+  .searchbar { position: relative; margin-bottom: 12px; }
+  .searchbar .i { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+  .searchbar .input { padding-left: 34px; height: 38px; font-size: var(--fs-lg); }
+  .searchbar kbd { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 20px; }
+  .filters .select { width: auto; height: 28px; padding-top: 0; padding-bottom: 0; font-size: var(--fs-sm); }
+  .filters .sp { flex: 1; }
+  mark { background: none; color: var(--strong); font-weight: 600; text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 3px; }
+  .hit { display: grid; gap: 2px; padding: 9px 12px; border-top: 1px solid var(--border); text-decoration: none; }
+  .hit:first-child { border-top: 0; }
+  .hit:hover { background: var(--hover); }
+  .hit .where { display: flex; gap: 8px; font-size: var(--fs-xs); color: var(--muted); }
+  .hit .snip { font: 12.5px/1.5 var(--mono); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .act { display: inline-flex; }
+  .jtabs { margin-bottom: 20px; }
+  [data-v][hidden] { display: none; }
+  .b-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+  .b-top .sp { flex: 1; }
+  .b-say { font-size: var(--fs-lg); line-height: 1.6; margin: 0 0 18px; }
+  .b-say b { color: var(--strong); font-weight: 600; } .b-say b.ok { color: var(--ok); } .b-say b.warn { color: var(--warn); }
+  .b-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 26px; }
+  .b-kpi { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: grid; gap: 4px; }
+  .b-kpi .k { font-size: var(--fs-xs); color: var(--muted); }
+  .b-kpi b { font: 600 22px/1.2 var(--mono); color: var(--strong); }
+  .b-kpi .d { font: var(--fs-xs) var(--mono); }
+  .b-kpi .d.up { color: var(--ok); } .b-kpi .d.down { color: var(--bad); } .b-kpi .d.flat { color: var(--muted); }
+  .b-sec + .b-sec { margin-top: 24px; }
+  .b-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 9px 14px; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+  .b-row:first-child { border-top: 0; }
+  .b-row small { display: block; color: var(--muted); font-size: var(--fs-xs); }
+  .b-row .num { color: var(--muted); font-size: var(--fs-xs); }
+  .b-pj { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 14px; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+  .b-pj:first-child { border-top: 0; }
+  .b-pj .nm { display: flex; align-items: center; gap: 8px; color: var(--strong); font-weight: 500; }
+  .b-pj .sq { display: flex; gap: 3px; }
+  .b-pj .sq i { width: 12px; height: 12px; border-radius: 3px; background: var(--ok); }
+  .b-pj .sq i.bad { background: var(--bad); } .b-pj .sq i.open { background: var(--border-strong); }
+  .md-prev { max-height: 60vh; overflow: auto; margin: 0; }
+  @media (max-width: 640px) { .b-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .b-pj { grid-template-columns: 110px minmax(0, 1fr); } .b-pj > :last-child { display: none; } }
+</style>
+</head>
+<body data-page="historique">
+<main class="page read">
+  <header class="page-head">
+    <div><h1>Journal</h1><p>Ce qui a été fait, par qui et à quel coût</p></div>
+  </header>
+  <div class="seg jtabs" role="tablist"><button type="button" aria-pressed="true" data-tab="bilan">Bilan</button><button type="button" aria-pressed="false" data-tab="sessions">Sessions</button></div>
+
+  <section data-v="bilan">
+    <div class="b-top">
+      <div class="seg sm" role="group" aria-label="Période"><button type="button" aria-pressed="false" data-per="jour">Jour</button><button type="button" aria-pressed="true" data-per="semaine">Semaine</button><button type="button" aria-pressed="false" data-per="mois">Mois</button></div>
+      <span class="muted" id="per-l" style="font-size:var(--fs-sm)"></span>
+      <span class="sp"></span>
+      <button class="btn sm" type="button" id="export">Exporter en Markdown</button>
+    </div>
+    <p class="b-say" id="b-say"></p>
+    <div class="b-kpis" id="b-kpis"></div>
+    <div class="b-sec"><div class="label">Par projet</div><div class="list" id="b-pj"></div></div>
+    <div class="b-sec"><div class="label">Livré</div><div class="list" id="b-ship"></div></div>
+    <div class="b-sec"><div class="label">Ce qui a coincé</div><div class="list" id="b-stuck"></div></div>
+  </section>
+
+  <section data-v="sessions" hidden>
+
+  <div class="searchbar">
+    ${search}
+    <input class="input" id="q" type="search" placeholder="Chercher dans les intentions, les bilans et le journal complet…" aria-label="Rechercher">
+    <kbd class="hide-sm">/</kbd>
+  </div>
+  <div class="filters">
+    <div class="chips" role="group" aria-label="État">
+      <button class="chip" aria-pressed="true" data-s="all">Toutes</button>
+      <button class="chip" aria-pressed="false" data-s="ok">Livrées</button>
+      <button class="chip" aria-pressed="false" data-s="bad">Échecs</button>
+      <button class="chip" aria-pressed="false" data-s="pause">Abandonnées</button>
+    </div>
+    <span class="sp"></span>
+    <select class="select" id="repo" aria-label="Dépôt"><option value="">Tous les dépôts</option></select>
+  </div>
+
+  <div id="hits-wrap" hidden>
+    <div class="label">Dans le journal <span class="n" id="n-hits"></span></div>
+    <div class="list" id="hits"></div>
+    <div style="height:24px"></div>
+  </div>
+  <div id="days"></div>
+  </section>
+</main>
+
+<script>
+  const { D, icon, toast } = window.TMRW;
+  const sb = document.querySelector(".searchbar");
+  sb.innerHTML = sb.innerHTML.replace("${search}", icon("search"));
+  const q = document.getElementById("q");
+  const repo = document.getElementById("repo");
+  repo.innerHTML += D.repos.map(r => `<option>${r.id}</option>`).join("");
+  let state = "all";
+
+  const JOURNAL = [
+    { session: "Journal SQLite en service", at: "aujourd'hui 10:48", kind: "Bash", text: "cargo test -p tmrw-store -- journal::writer_survives_crash" },
+    { session: "Gemini et endpoints compatibles OpenAI", at: "hier 19:02", kind: "Edit", text: "gemini/wire.rs : SseDecoder garde le reste du tampon entre deux chunks" },
+    { session: "Router natif : mesure du taux de hit", at: "aujourd'hui 10:21", kind: "Erreur", text: "clippy: this `if` has identical blocks in router.rs:214" },
+    { session: "Garde de performance par instructions", at: "aujourd'hui 09:40", kind: "Bilan", text: "instructions −2,1 %, allocations −0,4 %, base de perf refaite" },
+  ];
+  const hl = (s, n) => n ? s.replace(new RegExp(`(${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi"), "<mark>$1</mark>") : s;
+
+  function render() {
+    const n = q.value.trim();
+    const low = n.toLowerCase();
+    const days = D.history.map(d => ({ ...d, items: d.items.filter(it =>
+      (state === "all" || it.state === state) && (!repo.value || it.repo === repo.value) &&
+      (!low || (it.title + " " + it.result).toLowerCase().includes(low))) })).filter(d => d.items.length);
+    document.getElementById("days").innerHTML = days.map(d => `
+      <div class="label" style="margin-top:20px">${d.day} <span class="n">${d.items.length}</span></div>
+      <div class="list">${d.items.map(it => `
+        <a class="item" href="${it.state === "ok" ? "livraison.html" : "session.html"}">
+          <span class="st ${it.state}"></span>
+          <span class="t"><b>${hl(it.title, n)}</b><small>${hl(it.result, n)}</small></span>
+          <span class="meta"><span class="tag mono hide-sm">${it.repo}</span><span class="num hide-sm">${it.cost}</span><span class="num">${it.at}</span>
+          ${it.state === "pause" ? `<button class="btn sm" type="button" data-resume>Reprendre</button>` : ""}</span>
+        </a>`).join("")}</div>`).join("") || `<div class="card empty"><b>Aucune session</b>Rien ne correspond à ces filtres.</div>`;
+    document.querySelector("#days .label")?.style.setProperty("margin-top", "0");
+
+    const hits = low ? JOURNAL.filter(j => (j.text + " " + j.session).toLowerCase().includes(low)) : [];
+    document.getElementById("hits-wrap").hidden = !hits.length;
+    document.getElementById("n-hits").textContent = hits.length;
+    document.getElementById("hits").innerHTML = hits.map(h => `
+      <a class="hit" href="session.html"><span class="where"><span class="tag">${h.kind}</span><span class="strong">${h.session}</span><span>${h.at}</span></span>
+      <span class="snip">${hl(h.text, n)}</span></a>`).join("");
+  }
+
+  q.addEventListener("input", render);
+  repo.addEventListener("change", render);
+  document.querySelectorAll("[data-s]").forEach(c => c.onclick = () => {
+    state = c.dataset.s;
+    document.querySelectorAll("[data-s]").forEach(x => x.setAttribute("aria-pressed", String(x === c)));
+    render();
+  });
+  document.addEventListener("click", e => {
+    if (e.target.closest("[data-resume]")) { e.preventDefault(); toast("Session reprise depuis le journal · ouverture…", { ms: 1500 }); setTimeout(() => location.href = "session.html", 900); }
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "/" && !e.target.closest("input, textarea, select")) { e.preventDefault(); q.focus(); }
+  });
+  render();
+
+  // ---------- Bilan ----------
+  const PER = {
+    jour: { l: "samedi 29 novembre, comparé à vendredi", ship: 3, shipP: 4, agent: "11 h 20", agentP: "12 h 05", human: "34 min", humanP: "41 min", cap: "48 %", capP: "52 %", fixed: 1, fails: 1 },
+    semaine: { l: "24 → 29 novembre, comparé à la semaine précédente", ship: 14, shipP: 9, agent: "61 h", agentP: "44 h", human: "3 h 10", humanP: "4 h 40", cap: "41 %", capP: "57 %", fixed: 6, fails: 2 },
+    mois: { l: "novembre, comparé à octobre", ship: 47, shipP: 31, agent: "232 h", agentP: "170 h", human: "13 h", humanP: "19 h", cap: "52 %", capP: "61 %", fixed: 19, fails: 7 },
+  };
+  let per = "semaine";
+  const pct = (a, b) => { const x = parseFloat(String(a).replace(",", ".")), y = parseFloat(String(b).replace(",", ".")); return Math.round((x - y) / y * 100); };
+  function renderBilan() {
+    const P = PER[per];
+    document.getElementById("per-l").textContent = P.l;
+    document.getElementById("b-say").innerHTML = `<b class="ok">${P.ship} tickets livrés</b> (${P.shipP} avant), pour <b>${P.human}</b> de ton temps. Les agents ont réparé seuls <b>${P.fixed}</b> échecs sur ${P.fixed + P.fails}. <b class="warn">Tranche 2</b> glisse de 4 jours ; le reste est dans les temps.`;
+    const K = [["Livré", P.ship, pct(P.ship, P.shipP), true], ["Temps d'agent", P.agent, pct(parseInt(P.agent), parseInt(P.agentP)), true], ["Ton temps", P.human, -Math.abs(pct(parseInt(P.human), parseInt(P.humanP))), false], ["Capacité utilisée", P.cap, pct(parseInt(P.cap), parseInt(P.capP)), null]];
+    document.getElementById("b-kpis").innerHTML = K.map(([k, v, d, upGood]) => {
+      const cls = upGood === null || !d ? "flat" : (d > 0) === upGood ? "up" : "down";
+      return `<div class="b-kpi"><span class="k">${k}</span><b>${v}</b><span class="d ${cls}">${d > 0 ? "+" : ""}${d} %</span></div>`;
+    }).join("");
+    const PJ = [["tomorrow-code", 10, 1, 8, "Bloc performance 6/9 · Tranche 2 14/22"], ["sycode-v1", 3, 0, 2, "Tarifs en centimes 1/3"], ["lowpoly-engine", 1, 1, 4, "travail de nuit"]].filter(([id]) => !window.TMRW.scope || id === window.TMRW.scope);
+    document.getElementById("b-pj").innerHTML = PJ.map(([id, ok, bad, open, n]) => { const p = D.projects.find(x => x.id === id); return `<div class="b-pj"><span class="nm"><span class="pdot ${p.color}"></span>${id}</span><span class="sq" title="${ok} livrés, ${bad} échec, ${open} en cours">${"<i></i>".repeat(ok)}${'<i class="bad"></i>'.repeat(bad)}${'<i class="open"></i>'.repeat(open)}</span><small class="muted">${n}</small></div>`; }).join("");
+    document.getElementById("b-ship").innerHTML = [["#91 Journal SQLite en service", "PR #91 · 412 tests verts", "jeu."], ["#77 Garde de performance", "instructions −2,1 %", "mer."], ["#55 Isolation des sessions", "PR #93 en attente de fusion", "sam."], ["Tarifs en centimes : formulaire de devis", "sycode-v1 · PR #12", "ven."]].map(([t, d, w]) => `<a class="b-row" href="livraison.html" style="color:inherit;text-decoration:none"><span class="st ok"></span><span><b class="strong" style="font-weight:500">${t}</b><small>${d}</small></span><span class="num">${w}</span></a>`).join("");
+    document.getElementById("b-stuck").innerHTML = [["bad", "#88 Parseur SSE Gemini relancé 3 fois", "18 % du quota de la semaine · bloc thought coupé entre deux chunks"], ["warn", "Tranche 2 : rythme divisé par deux", "3 tickets attendent une réponse depuis plus d'un jour"], ["att", "Router natif bloqué depuis 2 jours", "3 questions de cadrage sans réponse"]].map(([c, t, d]) => `<div class="b-row"><span class="st ${c === "att" ? "att" : c === "bad" ? "bad" : "pause"}"></span><span><b class="strong" style="font-weight:500">${t}</b><small>${d}</small></span><span></span></div>`).join("");
+  }
+  document.querySelectorAll("[data-per]").forEach(b => b.onclick = () => { per = b.dataset.per; document.querySelectorAll("[data-per]").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderBilan(); });
+  document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
+    document.querySelectorAll("[data-tab]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    document.querySelectorAll("[data-v]").forEach(v => v.hidden = v.dataset.v !== b.dataset.tab);
+  });
+  document.getElementById("export").onclick = () => {
+    const P = PER[per];
+    const md = `# Bilan · ${P.l}\n\n- Livré : ${P.ship} tickets (${P.shipP} avant)\n- Temps d'agent : ${P.agent}\n- Ton temps : ${P.human}\n- Capacité utilisée : ${P.cap}\n- Échecs réparés seuls : ${P.fixed} sur ${P.fixed + P.fails}\n\n## Livré\n\n- #91 Journal SQLite en service\n- #77 Garde de performance (instructions −2,1 %)\n- #55 Isolation des sessions (PR #93)\n\n## Ce qui a coincé\n\n- #88 Parseur SSE Gemini relancé 3 fois\n- Tranche 2 : rythme divisé par deux, fin prévue le 14 déc pour une cible au 10\n- Router natif : 3 questions de cadrage sans réponse\n`;
+    navigator.clipboard?.writeText(md).catch(() => {});
+    document.body.insertAdjacentHTML("beforeend", `<div class="scrim" id="md"><div class="palette" style="padding:14px" role="dialog" aria-label="Export Markdown"><div style="display:flex;align-items:center;margin-bottom:10px"><b class="strong">Bilan en Markdown</b><span class="muted" style="margin-left:8px;font-size:var(--fs-xs)">copié dans le presse-papiers</span><span style="flex:1"></span><button class="btn ghost icon sm" type="button" data-mdx>${icon("x")}</button></div><pre class="code md-prev">${md.replace(/</g, "&lt;")}</pre><div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" type="button" data-mdx>Fermer</button><span style="flex:1"></span><button class="btn primary sm" type="button" data-mdx data-send>Envoyer sur ntfy</button></div></div></div>`);
+    document.getElementById("md").addEventListener("click", e => { if (e.target.id === "md" || e.target.closest("[data-mdx]")) { if (e.target.closest("[data-send]")) toast("Bilan envoyé sur ntfy"); document.getElementById("md").remove(); } });
+  };
+  renderBilan();
+</script>
+</body>
+</html>

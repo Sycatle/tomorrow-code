@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Réglages · tmrw</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/kit.js"></script>
+<style>
+  .rg-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 20px; }
+  .rg-q { flex: 1 1 320px; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); }
+  .rg-q:focus-within { border-color: var(--strong); }
+  .rg-q .i { color: var(--muted); }
+  .rg-q input { flex: 1; min-width: 0; border: 0; background: none; color: var(--strong); font: inherit; outline: none; }
+  .scope-sel { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: var(--fs-sm); color: var(--muted); }
+  .scope-sel select { border: 0; background: none; color: var(--strong); font: inherit; font-weight: 500; cursor: pointer; outline: none; }
+  .scope-note { width: 100%; margin: -8px 0 0; font-size: var(--fs-xs); color: var(--muted); }
+  .scope-note b { color: var(--text); font-weight: 500; }
+
+  .rg { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; align-items: start; }
+  .rg-nav { position: sticky; top: 20px; display: grid; gap: 1px; }
+  .rg-nav a { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 8px; border-radius: var(--radius-sm); color: var(--muted); text-decoration: none; font-size: var(--fs-sm); }
+  .rg-nav a:hover { background: var(--hover); color: var(--text); }
+  .rg-nav a.on { background: var(--surface-2); color: var(--strong); }
+  .rg-nav a .n { margin-left: auto; font: var(--fs-xs) var(--mono); color: var(--run); }
+  .rg-nav a[hidden] { display: none; }
+
+  .grp { scroll-margin-top: 20px; }
+  .grp + .grp { margin-top: 30px; }
+  .grp[hidden] { display: none; }
+  .grp h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: var(--fs-lg); font-weight: 600; color: var(--strong); }
+  .grp > p { margin: 0 0 10px; color: var(--muted); font-size: var(--fs-sm); }
+  .box { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+  .st-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 300px); gap: 8px 24px; align-items: center; padding: 13px 16px; border-top: 1px solid var(--border); }
+  .st-row:first-child { border-top: 0; }
+  .st-row[hidden] { display: none; }
+  .st-row.wide { grid-template-columns: minmax(0, 1fr); }
+  .st-row .lb b { display: block; color: var(--strong); font-weight: 500; }
+  .st-row .lb small { display: block; color: var(--muted); font-size: var(--fs-sm); line-height: 1.45; margin-top: 2px; }
+  .st-row .lb .inh { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: var(--fs-xs); color: var(--faint); }
+  .st-row .lb .inh.mod { color: var(--run); }
+  .st-row .lb .inh button { border: 0; background: none; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; font: inherit; }
+  .st-row .ct { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+  .st-row.wide .ct { justify-content: flex-start; }
+  mark { background: var(--warn-bg); color: inherit; border-radius: 2px; }
+
+  .sw-btn { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; padding: 4px 0; }
+  .sw-btn[aria-pressed="true"] { color: var(--run); }
+  .sw { width: 30px; height: 17px; border-radius: 99px; background: var(--border-strong); position: relative; flex: none; transition: background var(--t); }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--strong); transition: left var(--t); }
+  [aria-pressed="true"] > .sw { background: var(--run); }
+  [aria-pressed="true"] > .sw::after { left: 15px; background: #fff; }
+  .num-in { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; height: 30px; }
+  .num-in button { width: 28px; height: 100%; border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; }
+  .num-in button:hover { background: var(--hover); color: var(--strong); }
+  .num-in output { min-width: 44px; text-align: center; font: 500 var(--fs-sm) var(--mono); color: var(--strong); }
+  .num-in output.auto { color: var(--run); }
+  .auto-chip { height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+  .auto-chip[aria-pressed="true"] { border-color: var(--run); color: var(--run); background: var(--run-bg); }
+  .ct select, .ct .input { height: 30px; max-width: 100%; }
+  .ct .input { width: 220px; }
+  .ct select { padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-sm); }
+  .ct .input.mono { font-family: var(--mono); font-size: var(--fs-xs); }
+  .pct { display: inline-flex; align-items: center; gap: 10px; width: 100%; justify-content: flex-end; }
+  .pct input[type=range] { width: 160px; accent-color: var(--strong); }
+  .pct output { min-width: 40px; text-align: right; font: 500 var(--fs-sm) var(--mono); color: var(--strong); }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tags .tag button { border: 0; background: none; padding: 0 0 0 4px; color: var(--muted); cursor: pointer; }
+  .tags .add { cursor: pointer; border-style: dashed; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); }
+  .order { display: grid; gap: 4px; width: 100%; }
+  .order li { list-style: none; display: grid; grid-template-columns: 18px 18px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: var(--fs-sm); }
+  .order li .k { font: var(--fs-xs) var(--mono); color: var(--faint); }
+  .order li .i { width: 16px; height: 16px; }
+  .order li small { color: var(--muted); font-size: var(--fs-xs); }
+  .order li .mv { display: flex; gap: 2px; }
+  .order li .mv button { width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+  .order li .mv button:hover { background: var(--hover); color: var(--strong); }
+  .order ol { margin: 0; padding: 0; display: grid; gap: 4px; }
+  .ext-t { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+  .ext-t td { padding: 7px 8px; border-top: 1px solid var(--border); vertical-align: middle; }
+  .ext-t tr:first-child td { border-top: 0; }
+  .ext-t .nm { font-family: var(--mono); color: var(--strong); white-space: nowrap; }
+  .ext-t .ds { color: var(--muted); }
+  .ext-t .src { white-space: nowrap; color: var(--muted); font-size: var(--fs-xs); }
+  .ext-t .src .i { width: 12px; height: 12px; vertical-align: -2px; margin-right: 4px; }
+  .ext-t td:last-child { text-align: right; width: 1%; }
+  .ext-k { display: flex; gap: 6px; margin: 2px 0 8px; }
+  .file { margin: 0; max-height: 70vh; overflow: auto; }
+  .file-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: var(--fs-xs); color: var(--muted); }
+  .empty-q { padding: 30px 16px; text-align: center; color: var(--muted); }
+  .empty-q[hidden] { display: none; }
+
+  @media (max-width: 900px) {
+    .rg { grid-template-columns: minmax(0, 1fr); }
+    .rg-nav { position: static; display: flex; overflow-x: auto; gap: 4px; padding-bottom: 4px; }
+    .rg-nav a { flex: none; }
+    .rg-nav a .i { display: none; }
+  }
+  @media (max-width: 640px) {
+    .st-row { grid-template-columns: minmax(0, 1fr); }
+    .st-row .ct { justify-content: flex-start; }
+    .pct { justify-content: flex-start; }
+    .ext-t .ds { display: none; }
+    .ext-t .nm { white-space: normal; word-break: break-word; }
+    .ext-t .src { white-space: normal; }
+    .rg-q { flex-basis: 100%; }
+    .scope-sel { width: 100%; }
+    .scope-sel select { flex: 1; min-width: 0; }
+    .order li { grid-template-columns: 18px 18px minmax(0, 1fr) auto; }
+    .order li > small { display: none; }
+    .ct .input { width: 100%; }
+    .ct .seg { max-width: 100%; overflow-x: auto; }
+  }
+</style>
+</head>
+<body data-page="reglages">
+<main class="page">
+  <header class="page-head">
+    <div><h1>Réglages</h1><p>Tout se règle ici. Une valeur posée sur un projet ou un objectif remplace celle du dessus.</p></div>
+    <div class="actions"><div class="seg" role="group" aria-label="Affichage"><button type="button" aria-pressed="true" data-view="form">Formulaire</button><button type="button" aria-pressed="false" data-view="file">Fichier</button></div></div>
+  </header>
+
+  <div class="rg-top">
+    <label class="rg-q"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input id="q" type="search" placeholder="Chercher un réglage… « bascule », « nuit », « fusion »" aria-label="Chercher un réglage"></label>
+    <label class="scope-sel">Portée <select id="scope"></select></label>
+    <p class="scope-note" id="scope-note"></p>
+  </div>
+
+  <div class="rg">
+    <nav class="rg-nav" id="nav" aria-label="Sections"></nav>
+    <div id="body"></div>
+  </div>
+</main>
+
+<script>
+  const { D, icon, toast } = window.TMRW;
+  const P = Object.fromEntries(D.projects.map(p => [p.id, p]));
+
+  // ---------- Portées : Global → projet → objectif ----------
+  const SCOPES = [{ id: "global", label: "Global", file: "~/.config/tmrw/config.toml" }]
+    .concat(D.projects.flatMap(p => [{ id: p.id, label: p.id, parent: "global", file: `${p.path}/.tmrw/config.toml` },
+      ...D.objectives.filter(o => o.project === p.id).map(o => ({ id: "o:" + o.id, label: `  ${p.id} › ${o.name.split(" :")[0].split(" (")[0]}`, parent: p.id, file: `${p.path}/.tmrw/config.toml [objectif.${o.id}]` }))]));
+  const SC = Object.fromEntries(SCOPES.map(s => [s.id, s]));
+  const sParam = new URLSearchParams(location.search).get("s");
+  let scope = sParam && SC[sParam] ? sParam : window.TMRW.scope && SC[window.TMRW.scope] ? window.TMRW.scope : "global";
+
+  // ---------- Schéma : chaque réglage, une fois ----------
+  const ACC = D.accounts.map(a => a.name);
+  const G = [
+    { id: "general", icon: "settings", name: "Général", desc: "Où vivent les projets et comment tmrw te parle.", items: [
+      { k: "workspace", l: "Dossier workspace", d: "Les nouveaux projets y sont créés.", t: "text", v: "~/Workspace", mono: true, scopes: ["global"] },
+      { k: "host", l: "Hôte par défaut", d: "Où partent les sessions quand rien n'est précisé.", t: "select", o: D.hosts.map(h => h.name), v: "atlas" },
+      { k: "lang", l: "Langue", d: "Interface et messages des agents.", t: "select", o: ["Français", "English"], v: "Français" },
+      { k: "week", l: "Début de semaine", d: "Pour les quotas hebdomadaires, bilans et rythmes.", t: "seg", o: ["lundi", "dimanche"], v: "lundi", scopes: ["global"] },
+    ] },
+    { id: "autonomie", icon: "shield", name: "Autonomie", desc: "Ce que les agents font sans toi. tmrw propose d'élargir quand tu acceptes souvent la même chose.", items: [
+      { k: "level", l: "Niveau d'autonomie", d: "Prudent : tu valides chaque action risquée. Équilibré : questions groupées, tu valides livraisons et dépenses. Autonome : tu n'es sollicité que pour ce qui te revient toujours.", t: "seg", o: ["Prudent", "Équilibré", "Autonome"], v: "Équilibré" },
+      { k: "trust", l: "Confiance gagnée", d: "Proposer d'élargir l'autonomie après une série de décisions identiques acceptées sans retouche.", t: "switch", v: true },
+      { k: "trustN", l: "Seuil de la série", d: "Nombre de décisions identiques avant de proposer.", t: "num", v: 10, min: 3, max: 50 },
+      { k: "mine", l: "Te revient toujours", d: "Jamais décidé par un agent, quel que soit le niveau.", t: "tags", v: ["fusion dans main", "nouvelle dépendance", "réseau hors liste", "secrets", "push --force"] },
+      { k: "automerge", l: "Fusionner seul les PR vertes", d: "Tests, lint et gardes verts, sans nouvelle dépendance.", t: "switch", v: false },
+      { k: "review", l: "Agent de revue avant chaque PR", d: "Confronte le diff aux règles du projet (CLAUDE.md, ADR).", t: "switch", v: true },
+      { k: "group", l: "Grouper les questions", d: "En autonome, l'agent pose toutes ses questions d'un coup avant de démarrer.", t: "switch", v: true },
+    ] },
+    { id: "agents", icon: "bot", name: "Agents et parallélisme", desc: "Auto remplit selon les quotas et la machine ; un plafond borne le tout.", items: [
+      { k: "maxGlobal", l: "Agents simultanés au plus", d: "Toutes sessions confondues sur tous les projets.", t: "num", v: "auto", auto: 8, min: 1, max: 32, scopes: ["global"] },
+      { k: "max", l: "Agents simultanés pour ce périmètre", d: "Plafond pour le projet ou l'objectif choisi en portée.", t: "num", v: "auto", auto: 4, min: 1, max: 16, scopes: ["project", "objective"] },
+      { k: "sub", l: "Sous-agents par session", d: "Équipe qu'une session peut lancer en parallèle.", t: "num", v: 4, min: 0, max: 12 },
+      { k: "night", l: "Créneau de nuit", d: "Plage où le pilote auto peut monter en parallélisme.", t: "text", v: "22:00 → 07:00", mono: true },
+      { k: "nightX", l: "Parallélisme la nuit", d: "Multiplicateur du plafond pendant le créneau de nuit.", t: "seg", o: ["×1", "×1,5", "×2"], v: "×2" },
+      { k: "prio", l: "Ordre de la file", d: "Quand il y a plus de travail que de places.", t: "select", o: ["Par impact", "Par échéance", "Premier arrivé"], v: "Par impact" },
+      { k: "worktree", l: "Un worktree par session", d: "Isole chaque session dans sa branche.", t: "switch", v: true },
+      { k: "wtclean", l: "Nettoyer les worktrees", d: "", t: "select", o: ["Après fusion", "Après 7 jours", "Jamais"], v: "Après fusion" },
+      { k: "cpu", l: "Réserve machine", d: "Part du processeur et de la mémoire laissée libre pour toi.", t: "pct", v: 25 },
+    ] },
+    { id: "modeles", icon: "zap", name: "Modèles et Router", desc: "Le Router choisit le modèle à chaque pas ; ces valeurs servent de point de départ.", items: [
+      { k: "model", l: "Modèle par défaut", d: "", t: "select", o: ["opus-5.5", "sonnet-5.5", "haiku-5.5", "gpt-5.3-codex", "gemini-3-pro"], v: "opus-5.5" },
+      { k: "effort", l: "Effort par défaut", d: "", t: "seg", o: ["low", "medium", "high"], v: "low" },
+      { k: "subModel", l: "Modèle des sous-agents", d: "Sauf si l'agent déclare le sien.", t: "select", o: ["comme la session", "sonnet-5.5", "haiku-5.5"], v: "sonnet-5.5" },
+      { k: "router", l: "Router natif", d: "Change de modèle selon la difficulté du pas.", t: "switch", v: true },
+      { k: "escalate", l: "Monter de modèle sur échec", d: "Après un échec d'outil ou de test, refaire le pas avec un modèle plus fort.", t: "switch", v: true },
+      { k: "shadow", l: "Mode shadow", d: "Le Router propose sans appliquer, pour mesurer.", t: "switch", v: false },
+    ] },
+    { id: "comptes", icon: "gauge", name: "Comptes et bascule", desc: "Quel compte paie, et quand passer au suivant.", items: [
+      { k: "order", l: "Ordre des comptes", d: "Le premier disponible sous le seuil est utilisé.", t: "order", v: ["pro", "perso", "gemini", "openai-api"], wide: true },
+      { k: "switch", l: "Bascule automatique", d: "Passe au compte suivant au prochain pas quand le seuil est atteint.", t: "switch", v: true },
+      { k: "threshold", l: "Seuil de bascule", d: "Part de la fenêtre 5 h consommée.", t: "pct", v: 85 },
+      { k: "reserve", l: "Réserve personnelle", d: "Part de chaque abonnement gardée pour toi (Claude Code, claude.ai).", t: "pct", v: 10 },
+      { k: "full", l: "Quand tout est plein", d: "", t: "select", o: ["Attendre la fenêtre suivante", "Mettre en pause et prévenir", "Passer sur une clé API payante"], v: "Attendre la fenêtre suivante" },
+      { k: "apiBudget", l: "Budget API par mois", d: "Au-delà, les clés payantes ne servent plus.", t: "num", v: 50, min: 0, max: 1000, step: 10, unit: "$" },
+      { k: "apiAlert", l: "Alerte de dépense", d: "Prévenir à cette part du budget.", t: "pct", v: 80 },
+    ] },
+    { id: "pilote", icon: "play", name: "Pilote automatique", desc: "Enchaîne les tickets d'un objectif dans les limites ci-dessus.", items: [
+      { k: "auto", l: "Pilote automatique", d: "Interrupteur général ; chaque objectif garde le sien.", t: "switch", v: true },
+      { k: "autoWhen", l: "Quand", d: "", t: "seg", o: ["toujours", "la nuit", "jamais"], v: "toujours" },
+      { k: "chain", l: "Enchaîner le ticket suivant", d: "Dès qu'un ticket est livré.", t: "switch", v: true },
+      { k: "stopFail", l: "S'arrêter après échecs d'affilée", d: "", t: "num", v: 3, min: 1, max: 10 },
+      { k: "stopBudget", l: "S'arrêter au dépassement de budget", d: "", t: "switch", v: true },
+      { k: "drift", l: "Alerte de dérive", d: "Prévenir quand la fin prévue dépasse la cible de plus de :", t: "select", o: ["1 jour", "2 jours", "1 semaine"], v: "2 jours" },
+    ] },
+    { id: "permissions", icon: "lock", name: "Permissions et sécurité", desc: "Ce qu'une session peut toucher.", items: [
+      { k: "perm", l: "Mode par défaut", d: "Demander : chaque action risquée. Auto : un juge tranche avec les règles. Plan : propose avant d'agir.", t: "seg", o: ["Demander", "Auto", "Plan"], v: "Auto" },
+      { k: "judge", l: "Modèle du juge", d: "", t: "select", o: ["haiku-5.5", "sonnet-5.5"], v: "haiku-5.5" },
+      { k: "net", l: "Réseau autorisé", d: "Domaines joignables sans demander.", t: "tags", v: ["crates.io", "github.com", "docs.rs", "api.anthropic.com"] },
+      { k: "sandbox", l: "Bac à sable", d: "Exécute les commandes dans bubblewrap, sans accès hors du worktree.", t: "switch", v: true },
+      { k: "secrets", l: "Masquer les secrets", d: "Retire clés et jetons des sorties avant qu'un modèle les lise.", t: "switch", v: true },
+      { k: "rules", l: "Règles allow / deny", d: "38 règles · importées de .claude/settings.json", t: "link", v: "Modifier les règles" },
+    ] },
+    { id: "extensions", icon: "ext", name: "Extensions", desc: "Skills, agents, MCP et hooks découverts dans ~/.claude, le .claude/ du dépôt et les plugins.", items: [
+      { k: "ext", l: "", d: "", t: "ext", v: null, wide: true },
+      { k: "discover", l: "Découvrir les extensions du dépôt", d: "Charge .claude/skills, .claude/agents et .mcp.json à l'ouverture du projet.", t: "switch", v: true },
+    ] },
+    { id: "tickets", icon: "target", name: "Tickets et objectifs", desc: "tmrw lit tes tickets là où ils vivent ; il n'impose aucune organisation.", items: [
+      { k: "src", l: "Source des tickets", d: "", t: "select", o: ["Détection automatique", "Fichier du dépôt", "GitHub Issues et Projects", "Linear"], v: "Détection automatique" },
+      { k: "backlog", l: "Fichier de backlog", d: "Quand la source est le dépôt.", t: "text", v: "docs/backlog.md", mono: true },
+      { k: "objective", l: "Un objectif, c'est", d: "", t: "select", o: ["Une milestone", "Une itération de Projects", "Une section du backlog", "Une étiquette"], v: "Une milestone" },
+      { k: "proof", l: "Un ticket compte comme livré quand", d: "", t: "select", o: ["Sa PR est fusionnée et vérifiée", "Sa PR est fusionnée", "Il est fermé"], v: "Sa PR est fusionnée et vérifiée" },
+      { k: "pace", l: "Fenêtre du rythme", d: "Pour les prévisions.", t: "seg", o: ["7 j", "14 j", "30 j"], v: "14 j" },
+      { k: "writeback", l: "Écrire dans le tracker", d: "Commenter les issues et déplacer les cartes au fil de l'avancée.", t: "switch", v: true },
+    ] },
+    { id: "notifications", icon: "bell", name: "Notifications", desc: "", items: [
+      { k: "channels", l: "Canaux", d: "", t: "tags", v: ["onglet du navigateur", "ntfy · téléphone"] },
+      { k: "nDecision", l: "Une décision t'attend", d: "", t: "select", o: ["Tout de suite", "Groupé toutes les 15 min", "Jamais"], v: "Tout de suite" },
+      { k: "nDrift", l: "Un objectif dérive", d: "", t: "switch", v: true },
+      { k: "nShip", l: "Une livraison est prête", d: "", t: "switch", v: true },
+      { k: "nQuota", l: "Un quota approche du seuil", d: "", t: "switch", v: true },
+      { k: "quiet", l: "Heures calmes", d: "Rien ne sonne, tout attend le matin.", t: "text", v: "22:00 → 08:00", mono: true },
+      { k: "digest", l: "Résumé périodique", d: "", t: "select", o: ["Chaque soir à 18:00", "Chaque matin à 9:00", "Chaque lundi", "Jamais"], v: "Chaque soir à 18:00" },
+    ] },
+    { id: "contexte", icon: "layers", name: "Contexte et mémoire", desc: "", items: [
+      { k: "compact", l: "Compacter à", d: "Part de la fenêtre de contexte avant compaction.", t: "pct", v: 80 },
+      { k: "ctxBound", l: "Borne du contexte par session", d: "", t: "seg", o: ["proportionnelle", "fixe"], v: "proportionnelle" },
+      { k: "claudemd", l: "Charger CLAUDE.md et .claude/rules", d: "", t: "switch", v: true },
+      { k: "memory", l: "Mémoire entre sessions", d: "", t: "switch", v: true },
+    ] },
+    { id: "apparence", icon: "contrast", name: "Apparence", desc: "", items: [
+      { k: "theme", l: "Thème", d: "", t: "seg", o: ["Système", "Sombre", "Clair", "Contraste"], v: "Système", scopes: ["global"] },
+      { k: "density", l: "Densité", d: "", t: "seg", o: ["Compacte", "Confortable"], v: "Compacte", scopes: ["global"] },
+      { k: "motion", l: "Animations", d: "", t: "seg", o: ["Système", "Réduites", "Normales"], v: "Système", scopes: ["global"] },
+    ] },
+    { id: "avance", icon: "server", name: "Avancé", desc: "", items: [
+      { k: "retention", l: "Garder le journal", d: "", t: "select", o: ["30 jours", "90 jours", "1 an", "Toujours"], v: "90 jours" },
+      { k: "telemetry", l: "Télémétrie", d: "Rien ne quitte la machine si coupé.", t: "switch", v: false, scopes: ["global"] },
+      { k: "port", l: "Port du serveur web", d: "", t: "num", v: 7878, min: 1024, max: 65535, scopes: ["global"] },
+    ] },
+  ];
+  const ITEMS = G.flatMap(g => g.items.map(it => ({ ...it, g: g.id })));
+  const DEF = Object.fromEntries(ITEMS.map(it => [it.k, it.v]));
+
+  // Valeurs posées par portée (le reste est hérité).
+  const OVR = {
+    global: {},
+    "tomorrow-code": { max: 3, automerge: true, mine: ["fusion dans main", "nouvelle dépendance", "réseau hors liste", "secrets", "push --force", "base de perf"], level: "Autonome" },
+    "sycode-v1": { max: 1, order: ["pro"], mine: ["fusion dans main", "nouvelle dépendance", "secrets", "Stripe en production"], level: "Prudent" },
+    "lowpoly-engine": { model: "sonnet-5.5", host: "build-host" },
+    "o:t2": { max: 3, order: ["pro", "gemini", "perso"] },
+    "o:t6": { autoWhen: "la nuit", order: ["openai-api"], max: 2 },
+  };
+  const chain = s => { const out = []; for (let c = SC[s]; c; c = SC[c.parent]) out.push(c.id); return out; };
+  const kindOf = s => s === "global" ? "global" : s.startsWith("o:") ? "objective" : "project";
+  function resolveV(k, s = scope) {
+    for (const c of chain(s)) if (OVR[c] && k in OVR[c]) return { v: OVR[c][k], from: c };
+    return { v: DEF[k], from: "default" };
+  }
+  const allowed = it => !it.scopes || it.scopes.includes(kindOf(scope));
+
+  // ---------- Contrôles ----------
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  function control(it, v) {
+    switch (it.t) {
+      case "switch": return `<button class="sw-btn" type="button" aria-pressed="${!!v}" data-set="${it.k}" data-val="${!v}"><span class="sw"></span>${v ? "oui" : "non"}</button>`;
+      case "seg": return `<div class="seg sm" role="group">${it.o.map(o => `<button type="button" aria-pressed="${o === v}" data-set="${it.k}" data-val="${esc(o)}">${o}</button>`).join("")}</div>`;
+      case "select": return `<select data-set-sel="${it.k}">${it.o.map(o => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select>`;
+      case "text": return `<input class="input ${it.mono ? "mono" : ""}" value="${esc(v)}" data-set-in="${it.k}" spellcheck="false">`;
+      case "num": {
+        const auto = v === "auto", shown = auto ? it.auto : v;
+        return `${it.auto !== undefined ? `<button class="auto-chip" type="button" aria-pressed="${auto}" data-set="${it.k}" data-val="${auto ? it.auto : "auto"}" title="Auto : tmrw remplit selon quotas et machine">auto</button>` : ""}
+          <span class="num-in"><button type="button" data-step="${it.k}" data-d="-1" aria-label="Moins">−</button><output class="${auto ? "auto" : ""}">${auto ? `≤ ${shown}` : shown}${it.unit ? " " + it.unit : ""}</output><button type="button" data-step="${it.k}" data-d="1" aria-label="Plus">+</button></span>`;
+      }
+      case "pct": return `<span class="pct"><input type="range" min="0" max="100" step="5" value="${v}" data-set-rg="${it.k}" aria-label="${it.l}"><output>${v} %</output></span>`;
+      case "tags": return `<span class="tags">${v.map((t, i) => `<span class="tag">${t}<button type="button" data-rm="${it.k}" data-i="${i}" title="Retirer">×</button></span>`).join("")}<button class="tag add" type="button" data-add="${it.k}">+ ajouter</button></span>`;
+      case "link": return `<a class="btn sm" href="securite.html">${v}</a>`;
+      case "order": {
+        const A = Object.fromEntries(D.accounts.map(a => [a.name, a]));
+        const rest = ACC.filter(n => !v.includes(n));
+        return `<div class="order"><ol>${v.map((n, i) => { const a = A[n]; return `<li><span class="k">${i + 1}</span>${icon(a.logo)}<span>${n} <small>${a.provider} · ${a.plan}</small></span><small>${a.kind === "sub" ? `${a.w5} % · 5 h` : a.kind === "api" ? `${a.spent} / ${a.budget} $` : `${a.used} / ${a.limit} req.`}</small><span class="mv"><button type="button" data-mv="${i}" data-d="-1" title="Monter">↑</button><button type="button" data-mv="${i}" data-d="1" title="Descendre">↓</button><button type="button" data-out="${i}" title="Retirer de ce périmètre">×</button></span></li>`; }).join("")}</ol>
+          ${rest.length ? `<span class="tags" style="margin-top:4px">${rest.map(n => `<button class="tag add" type="button" data-in="${n}">+ ${n}</button>`).join("")}</span>` : ""}</div>`;
+      }
+      case "ext": {
+        const X = D.extensions, proj = scope === "global" ? null : (SC[scope].parent === "global" ? scope : SC[scope].parent);
+        const vis = x => x.scope === "user" || x.scope.startsWith("plugin:") || !proj || x.scope === proj;
+        const src = s => s === "user" ? `${icon("user")}~/.claude` : s.startsWith("plugin:") ? `${icon("ext")}${s.slice(7)}` : `<span class="pdot ${P[s].color}"></span> ${s}/.claude`;
+        const row = (kind, x) => `<tr><td class="nm">${kind === "skills" ? "/" : kind === "agents" ? "@" : ""}${x.name}</td><td class="ds">${x.desc || `${x.tools} outils`}${x.model ? ` · ${x.model}` : ""}</td><td class="src">${src(x.scope)}</td><td><button class="sw-btn" type="button" aria-pressed="${!(OFF.has(x.name + scope))}" data-ext="${x.name}"><span class="sw"></span></button></td></tr>`;
+        return `<div style="width:100%"><div class="ext-k seg sm" role="group">${["skills", "agents", "mcp"].map(k => `<button type="button" aria-pressed="${k === extTab}" data-ext-tab="${k}">${{ skills: "Skills", agents: "Agents", mcp: "MCP" }[k]} <span class="muted">${X[k].filter(vis).length}</span></button>`).join("")}</div>
+          <table class="ext-t">${X[extTab].filter(vis).map(x => row(extTab, x)).join("")}</table></div>`;
+      }
+    }
+  }
+  const OFF = new Set(); let extTab = "skills";
+
+  // ---------- Rendu ----------
+  const sel = document.getElementById("scope");
+  sel.innerHTML = SCOPES.map(s => `<option value="${s.id}" ${s.id === scope ? "selected" : ""}>${s.label}</option>`).join("");
+  sel.onchange = () => { scope = sel.value; render(); };
+  let query = "", view = "form";
+  const hl = (s, q) => q ? esc(s).replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), m => `<mark>${m}</mark>`) : esc(s);
+  function render() {
+    const s = SC[scope];
+    const mods = Object.keys(OVR[scope] || {}).length;
+    document.getElementById("scope-note").innerHTML = scope === "global"
+      ? `Valeurs par défaut pour tout. Fichier : <b class="mono">${s.file}</b>`
+      : `Hérite de <b>${SC[s.parent].label.trim()}</b> · ${mods ? `<span class="sig-run">${mods} valeur${mods > 1 ? "s" : ""} modifiée${mods > 1 ? "s" : ""} ici</span>` : "rien de modifié ici"} · <b class="mono">${s.file}</b>`;
+    const body = document.getElementById("body");
+    if (view === "file") {
+      const o = OVR[scope] || {};
+      const toml = Object.entries(o).map(([k, v]) => `${k} = ${Array.isArray(v) ? `[${v.map(x => `"${x}"`).join(", ")}]` : typeof v === "string" ? `"${v}"` : v}`).join("\n") || "# Rien de modifié ici : tout est hérité.";
+      body.innerHTML = `<div class="file-head">${icon("file")}<span class="mono">${s.file}</span><span class="sp" style="flex:1"></span><span>Les changements du formulaire s'écrivent ici, et inversement.</span></div><pre class="code file">${esc(toml)}</pre>`;
+      document.getElementById("nav").innerHTML = ""; return;
+    }
+    const q = query.toLowerCase();
+    const match = it => !q || (it.l + " " + it.d + " " + (it.o || []).join(" ") + " " + it.k).toLowerCase().includes(q);
+    let any = false;
+    body.innerHTML = G.map(g => {
+      const rows = g.items.filter(it => allowed(it) && (match(it) || (q && g.name.toLowerCase().includes(q))));
+      if (!rows.length) return "";
+      any = true;
+      return `<section class="grp" id="${g.id}"><h2>${icon(g.icon)}${hl(g.name, q)}</h2>${g.desc ? `<p>${g.desc}</p>` : ""}<div class="box">${rows.map(it => {
+        const { v, from } = resolveV(it.k);
+        const here = from === scope;
+        const inh = scope === "global" ? "" : here ? `<span class="inh mod">modifié ici · <button type="button" data-reset="${it.k}">rétablir</button></span>` : `<span class="inh">hérité de ${from === "default" ? "Global" : SC[from].label.trim()}</span>`;
+        return `<div class="st-row ${it.wide ? "wide" : ""}" data-k="${it.k}">${it.l ? `<div class="lb"><b>${hl(it.l, q)}</b>${it.d ? `<small>${hl(it.d, q)}</small>` : ""}${inh}</div>` : ""}<div class="ct">${control(it, v)}</div></div>`;
+      }).join("")}</div></section>`;
+    }).join("") + (any ? "" : `<div class="empty-q">Aucun réglage ne correspond à « ${esc(query)} ».</div>`);
+    document.getElementById("nav").innerHTML = G.map(g => {
+      const vis = g.items.some(it => allowed(it) && (match(it) || (q && g.name.toLowerCase().includes(q))));
+      const n = g.items.filter(it => OVR[scope] && it.k in OVR[scope]).length;
+      return `<a href="#${g.id}" ${vis ? "" : "hidden"} data-nav="${g.id}">${icon(g.icon)}${g.name}${scope !== "global" && n ? `<span class="n" title="modifiés ici">${n}</span>` : ""}</a>`;
+    }).join("");
+    spy();
+  }
+
+  // ---------- Écriture ----------
+  function set(k, v, label) {
+    const prev = OVR[scope] && k in OVR[scope] ? OVR[scope][k] : undefined;
+    if (scope === "global") DEF[k] = v; else (OVR[scope] ||= {})[k] = v;
+    render();
+    const it = ITEMS.find(x => x.k === k);
+    toast(`${it.l || "Extension"} : ${label ?? (Array.isArray(v) ? "mis à jour" : v === true ? "oui" : v === false ? "non" : v)}${scope === "global" ? "" : ` · ${SC[scope].label.trim()}`}`, { ms: 2200 });
+    return prev;
+  }
+  const cur = k => resolveV(k).v;
+  const body = document.getElementById("body");
+  body.addEventListener("click", e => {
+    const b = e.target.closest("[data-set]");
+    if (b) { let v = b.dataset.val; if (v === "true") v = true; else if (v === "false") v = false; else if (/^\d+$/.test(v)) v = +v; set(b.dataset.set, v); return; }
+    const st = e.target.closest("[data-step]");
+    if (st) { const it = ITEMS.find(x => x.k === st.dataset.step), c = cur(it.k), base = c === "auto" ? it.auto : c; set(it.k, Math.min(it.max, Math.max(it.min, base + (+st.dataset.d) * (it.step || 1)))); return; }
+    const rs = e.target.closest("[data-reset]");
+    if (rs) { delete OVR[scope][rs.dataset.reset]; render(); toast("Rétabli : valeur héritée", { ms: 1800 }); return; }
+    const rm = e.target.closest("[data-rm]");
+    if (rm) { set(rm.dataset.rm, cur(rm.dataset.rm).filter((_, i) => i !== +rm.dataset.i)); return; }
+    const ad = e.target.closest("[data-add]");
+    if (ad) { const SUG = { mine: "migration de données", net: "registry.npmjs.org", channels: "e-mail" }; set(ad.dataset.add, [...cur(ad.dataset.add), SUG[ad.dataset.add] || "nouvelle valeur"]); return; }
+    const mv = e.target.closest("[data-mv]");
+    if (mv) { const a = [...cur("order")], i = +mv.dataset.mv, j = i + (+mv.dataset.d); if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; set("order", a, a.join(" → ")); return; }
+    const out = e.target.closest("[data-out]");
+    if (out) { set("order", cur("order").filter((_, i) => i !== +out.dataset.out)); return; }
+    const inn = e.target.closest("[data-in]");
+    if (inn) { set("order", [...cur("order"), inn.dataset.in]); return; }
+    const et = e.target.closest("[data-ext-tab]");
+    if (et) { extTab = et.dataset.extTab; render(); return; }
+    const ex = e.target.closest("[data-ext]");
+    if (ex) { const key = ex.dataset.ext + scope; OFF.has(key) ? OFF.delete(key) : OFF.add(key); render(); toast(`${ex.dataset.ext} ${OFF.has(key) ? "désactivé" : "activé"}${scope === "global" ? " partout" : ` pour ${SC[scope].label.trim()}`}`, { ms: 2000 }); }
+  });
+  body.addEventListener("change", e => {
+    const s = e.target.closest("[data-set-sel]"); if (s) set(s.dataset.setSel, s.value);
+    const i = e.target.closest("[data-set-in]"); if (i) set(i.dataset.setIn, i.value);
+    const r = e.target.closest("[data-set-rg]"); if (r) set(r.dataset.setRg, +r.value, r.value + " %");
+  });
+  body.addEventListener("input", e => { const r = e.target.closest("[data-set-rg]"); if (r) r.nextElementSibling.textContent = r.value + " %"; });
+
+  document.getElementById("q").addEventListener("input", e => { query = e.target.value.trim(); render(); });
+  document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => { view = b.dataset.view; document.querySelectorAll("[data-view]").forEach(x => x.setAttribute("aria-pressed", String(x === b))); render(); });
+  document.addEventListener("keydown", e => { if (e.key === "/" && !e.target.closest("input, textarea, select")) { e.preventDefault(); document.getElementById("q").focus(); } });
+
+  // Section courante dans le menu latéral.
+  function spy() {
+    const secs = [...document.querySelectorAll(".grp")];
+    let on = secs[0]?.id;
+    for (const s of secs) if (s.getBoundingClientRect().top < 120) on = s.id;
+    document.querySelectorAll("[data-nav]").forEach(a => a.classList.toggle("on", a.dataset.nav === on));
+  }
+  addEventListener("scroll", spy, { passive: true });
+
+  render();
+  if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+</script>
+</body>
+</html>

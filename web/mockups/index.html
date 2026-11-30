@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vue · tmrw</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/kit.js"></script>
+<style>
+  .head-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--muted); }
+  .scope { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 4px 0 8px; border: 1px solid var(--border); border-radius: 99px; color: var(--text); font-size: var(--fs-xs); }
+  .scope button { border: 0; background: none; cursor: pointer; padding: 0; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 99px; color: var(--muted); }
+  .scope .i { width: 12px; height: 12px; }
+  .sw-btn { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px 0 10px; border: 1px solid var(--border); border-radius: 99px; background: none; color: var(--text); cursor: pointer; font: inherit; font-size: var(--fs-sm); white-space: nowrap; }
+  .sw-btn:hover { border-color: var(--border-strong); }
+  .sw { width: 26px; height: 15px; border-radius: 99px; background: var(--border-strong); position: relative; flex: none; transition: background var(--t); }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--strong); transition: left var(--t); }
+  [aria-pressed="true"] > .sw { background: var(--run); }
+  [aria-pressed="true"] > .sw::after { left: 13px; background: #fff; }
+  .sw-btn[aria-pressed="true"] { color: var(--run); }
+
+  /* Période */
+  .per { position: relative; }
+  .per-b { display: inline-flex; align-items: center; gap: 9px; height: 36px; padding: 0 10px 0 11px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--text); cursor: pointer; font: inherit; }
+  .per-b:hover, .per-b[aria-expanded="true"] { border-color: var(--muted); background: var(--hover); }
+  .per-b .i { width: 15px; height: 15px; color: var(--muted); }
+  .per-b .l { display: grid; text-align: left; line-height: 1.15; }
+  .per-b .l b { font-size: var(--fs-sm); font-weight: 500; color: var(--strong); }
+  .per-b .l small { font: 10.5px var(--mono); color: var(--muted); }
+  .per-b .chev { width: 13px; height: 13px; transition: transform var(--t); }
+  .per-b[aria-expanded="true"] .chev { transform: rotate(180deg); }
+  .per-m { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; width: 330px; max-width: calc(100vw - 32px); padding: 5px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.35); animation: perIn .12s ease-out; }
+  .per-m[hidden] { display: none; }
+  @keyframes perIn { from { opacity: 0; transform: translateY(-4px); } }
+  .per-m .o { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto 14px; gap: 10px; align-items: center; padding: 8px 9px; border-radius: 8px; cursor: pointer; }
+  .per-m .o.hi { background: var(--hover); }
+  .per-m .o > .i { width: 15px; height: 15px; color: var(--muted); }
+  .per-m .o .l { display: grid; gap: 1px; min-width: 0; }
+  .per-m .o .l b { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); font-weight: 500; color: var(--strong); }
+  .per-m .o .l small { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .per-m .nw { padding: 0 6px; border-radius: 99px; background: var(--run-bg); color: var(--run); font-size: 10.5px; font-weight: 500; }
+  .per-m kbd { font-size: 10.5px; }
+  .per-m .ck { width: 14px; height: 14px; color: var(--strong); }
+  .per-m .sep { height: 1px; margin: 4px 6px; background: var(--border); }
+  .per-m .ft { margin-top: 4px; padding: 8px 9px 4px; border-top: 1px solid var(--border); font-size: 11px; color: var(--faint); line-height: 1.45; }
+  @media (max-width: 640px) { .per-b .l small { display: none; } .per-m { right: auto; left: 0; } }
+  /* Barre d'intention */
+  .will { display: flex; align-items: center; gap: 6px; min-height: 0; margin: 6px 4px 0; font-size: var(--fs-xs); color: var(--muted); }
+  .will:empty { display: none; }
+  .will .i { width: 13px; height: 13px; }
+  .will b { color: var(--text); font-weight: 500; }
+  .intent { position: relative; margin-bottom: 22px; }
+  .sugg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .sugg button { height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 99px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+  .sugg button:hover { color: var(--strong); border-color: var(--border-strong); }
+  .answer { margin-top: 10px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: grid; gap: 10px; animation: rise .18s ease-out; }
+  .answer[hidden] { display: none; }
+  .answer .top { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); color: var(--muted); }
+  .answer .top .x { margin-left: auto; }
+  .answer p { margin: 0; }
+  .answer .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  @keyframes rise { from { opacity: 0; transform: translateY(-4px); } }
+
+  /* Indicateurs */
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 26px; }
+  .kpi { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: grid; gap: 4px; }
+  .kpi .k { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--muted); }
+  .kpi .k .d { width: 7px; height: 7px; border-radius: 50%; }
+  .kpi .v { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .kpi .v b { font: 600 24px/1.2 var(--mono); color: var(--strong); letter-spacing: -.02em; }
+  .kpi .n { font-size: var(--fs-xs); color: var(--muted); }
+  .kpi.ok .spark polyline { stroke: var(--ok); } .kpi.ok .spark circle { fill: var(--ok); } .kpi.ok .d { background: var(--ok); }
+  .kpi.run .spark polyline { stroke: var(--run); } .kpi.run .spark circle { fill: var(--run); } .kpi.run .d { background: var(--run); }
+  .kpi.att .d { background: var(--strong); }
+  .kpi.warn .spark polyline { stroke: var(--warn); } .kpi.warn .spark circle { fill: var(--warn); } .kpi.warn .d { background: var(--warn); }
+  .kpi.warn .v b { color: var(--warn); }
+
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 28px; align-items: start; }
+  .sec + .sec { margin-top: 28px; }
+  .sec-h { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+  .sec-h h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; color: var(--strong); }
+  .sec-h .n { font: 500 var(--fs-sm) var(--mono); color: var(--muted); }
+  .sec-h .r { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); }
+  .box { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
+
+  /* File de décisions */
+  .qr { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto; gap: 4px 12px; align-items: center; padding: 11px 14px; border-top: 1px solid var(--border); cursor: pointer; transition: background var(--t); }
+  .qr:first-child { border-top: 0; }
+  .qr:hover, .qr.focus { background: var(--hover); }
+  .qr.sel { background: var(--acc-bg); }
+  .qr .lead { position: relative; width: 16px; height: 16px; display: grid; place-items: center; }
+  .qr .lead .ck { position: absolute; inset: 0; margin: 0; opacity: 0; accent-color: var(--strong); cursor: pointer; }
+  .qr:hover .lead .ck, .selecting .lead .ck { opacity: 1; }
+  .qr:hover .lead .st, .selecting .lead .st { opacity: 0; }
+  .qr .tx { min-width: 0; }
+  .qr .tx b { display: block; color: var(--strong); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .qr .tx small { display: block; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .qr .tx small .pdot { display: inline-block; margin-right: 6px; vertical-align: 1px; }
+  .qr .meta { display: flex; align-items: center; gap: 10px; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+  .qr .btn { height: 28px; }
+  .lots { border-top: 1px solid var(--border); background: color-mix(in srgb, var(--surface-2) 45%, transparent); }
+  .lots-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 12px 14px 6px; }
+  .lots-h b { color: var(--strong); font-weight: 600; }
+  .lots-h span { color: var(--muted); font-size: var(--fs-xs); flex: 1; }
+  .lot { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 14px; }
+  .lot-n { font: 600 var(--fs-lg) var(--mono); color: var(--strong); text-align: right; }
+  .lot .tx { min-width: 0; } .lot .tx b { display: block; color: var(--text); font-weight: 500; }
+  .lot .tx small { display: block; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lot .tx small .pdot { display: inline-block; margin-right: 3px; }
+  .lot-tip { display: flex; align-items: center; gap: 8px; margin: 6px 14px 12px; padding: 8px 10px; border-radius: 8px; background: var(--ok-bg); font-size: var(--fs-xs); color: var(--text); }
+  .lot-tip .i { color: var(--ok); width: 14px; height: 14px; flex: none; }
+  .lnk { border: 0; background: none; padding: 0; color: var(--strong); text-decoration: underline; cursor: pointer; font: inherit; }
+  .qr.leaving { animation: leave .3s ease-in forwards; }
+  @keyframes leave { to { opacity: 0; transform: translateX(16px); } }
+  .calm { display: flex; align-items: center; gap: 10px; padding: 18px; color: var(--muted); }
+  .calm .i { color: var(--ok); }
+
+  /* Travail par objectif */
+  .ob + .ob { border-top: 1px solid var(--border); }
+  .ob-h { display: grid; grid-template-columns: minmax(0, 1fr) 160px 84px; gap: 14px; align-items: center; padding: 12px 14px; color: inherit; text-decoration: none; }
+  .ob-h:hover { background: var(--hover); }
+  .ob-h .nm { min-width: 0; }
+  .ob-h .nm b { display: block; color: var(--strong); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ob-h .nm small { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .ob-h .nm small .i { width: 12px; height: 12px; }
+  .ob-h .pg { display: grid; gap: 5px; min-width: 0; }
+  .ob-h .pg .row { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-xs); white-space: nowrap; }
+  .ob-h .pg .row.muted span { overflow: hidden; text-overflow: ellipsis; }
+  .ob-h .h { font-weight: 500; }
+  .ob.ok .h { color: var(--ok); } .ob.risk .h { color: var(--warn); } .ob.blocked .h { color: var(--bad); }
+  .pb { position: relative; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+  .pb i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--ok); }
+  .ob.risk .pb i { background: var(--warn); } .ob.blocked .pb i { background: var(--bad); }
+  .pb i.fc { background: var(--hatch); }
+  .ob-h .au { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; padding: 4px 0; justify-content: flex-end; }
+  .ob-h .au[aria-pressed="true"] { color: var(--run); }
+  .ob-h .au .sw { width: 22px; height: 13px; } .ob-h .au .sw::after { width: 9px; height: 9px; } .ob-h .au[aria-pressed="true"] > .sw::after { left: 11px; }
+  .ob-s { display: grid; grid-template-columns: 16px minmax(0, 1fr) 160px 84px; gap: 12px 14px; align-items: center; min-height: 32px; padding: 0 14px 0 28px; color: inherit; text-decoration: none; font-size: var(--fs-sm); }
+  .ob-s:hover { background: var(--hover); }
+  .ob-s:last-child { margin-bottom: 6px; }
+  .ob-s .tx { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ob-s .tx small { color: var(--muted); margin-left: 6px; }
+  .ob-s .lane { position: relative; height: 18px; }
+  .ob-s .lane::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px dashed var(--border); }
+  .ob-s .lane .sg { position: absolute; top: 5px; height: 8px; border-radius: 2px; }
+  .ob-s .num { text-align: right; color: var(--muted); font-size: var(--fs-xs); }
+
+  /* Colonne latérale */
+  .acc { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 6px 10px; align-items: center; padding: 11px 14px; border-top: 1px solid var(--border); }
+  .acc:first-child { border-top: 0; }
+  .acc .i { width: 16px; height: 16px; }
+  .acc b { color: var(--strong); font-weight: 500; }
+  .acc small { color: var(--muted); font-size: var(--fs-xs); }
+  .acc .num { font-size: var(--fs-sm); color: var(--text); }
+  .acc .num.warn { color: var(--warn); }
+  .acc .bar { grid-column: 2 / -1; }
+  .router { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
+  .router .sw-btn { margin-left: auto; height: 24px; padding: 0 8px; font-size: var(--fs-xs); }
+  .router .sw { width: 22px; height: 13px; } .router .sw::after { width: 9px; height: 9px; } .router [aria-pressed="true"] > .sw::after { left: 11px; }
+  .feed { display: grid; gap: 2px; padding: 8px 14px 10px; }
+  .fd { display: grid; grid-template-columns: 40px 8px minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 4px 0; font-size: var(--fs-sm); }
+  .fd .num { color: var(--faint); font-size: var(--fs-xs); }
+  .hdot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .hdot.ok { background: var(--ok); } .hdot.warn { background: var(--warn); } .hdot.bad { background: var(--bad); } .hdot.att { background: var(--strong); }
+
+  /* Tiroir */
+  .drawer-scrim { position: fixed; inset: 0; z-index: 60; background: var(--overlay); }
+  .drawer-scrim[hidden] { display: none; }
+  .drawer { position: absolute; top: 0; right: 0; bottom: 0; width: min(480px, 100vw); background: var(--bg); border-left: 1px solid var(--border); display: flex; flex-direction: column; animation: slidein .18s ease-out; }
+  @keyframes slidein { from { transform: translateX(24px); opacity: .6; } }
+  @media (prefers-reduced-motion: reduce) { .drawer, .answer { animation: none; } }
+  .dr-h { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
+  .dr-h .sp { flex: 1; }
+  .dr-b { flex: 1; overflow: auto; padding: 18px 18px 24px; }
+  .dr-b h3 { margin: 0 0 4px; font-size: 17px; font-weight: 600; color: var(--strong); }
+  .dr-b .lead { color: var(--muted); margin: 0 0 16px; }
+  .proofs { display: grid; gap: 6px; margin: 0 0 16px; padding: 0; list-style: none; }
+  .proofs li { display: flex; gap: 8px; align-items: baseline; }
+  .proofs .num { margin-left: auto; color: var(--muted); }
+  .note { display: flex; gap: 8px; align-items: baseline; color: var(--muted); font-size: var(--fs-sm); margin-bottom: 16px; }
+  .note .i { color: var(--warn); flex: none; transform: translateY(2px); }
+  .dr-f { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
+  .lever { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+  .lever small { color: var(--muted); font-size: var(--fs-xs); }
+  .qz { margin-bottom: 16px; }
+  .qz b { display: block; color: var(--strong); font-weight: 500; margin-bottom: 6px; }
+  .qz label { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 4px; cursor: pointer; }
+  .qz label:has(input:checked) { border-color: var(--strong); background: var(--acc-bg); }
+  .qz input { accent-color: var(--strong); }
+  .qz .rec { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); }
+  .gauge { margin-bottom: 12px; }
+  .gauge .top { display: flex; justify-content: space-between; font-size: var(--fs-sm); margin-bottom: 4px; }
+  .gauge .top .i { width: 14px; height: 14px; vertical-align: -2px; }
+  .trust { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; margin: 0 0 16px; }
+  .trust i { height: 18px; border-radius: 3px; background: var(--ok); opacity: .8; }
+
+  .bulk { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 14px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-2); box-shadow: 0 12px 32px rgba(0,0,0,.35); white-space: nowrap; }
+  .bulk[hidden] { display: none; }
+  .bulk b { color: var(--strong); font-weight: 600; margin-right: 6px; }
+  @media (min-width: 641px) { .bulk { left: calc(50% + var(--rail) / 2); } }
+
+  @media (max-width: 1100px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 760px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ob-h { grid-template-columns: minmax(0, 1fr) auto; }
+    .ob-h .pg { grid-column: 1 / -1; grid-row: 2; }
+    .ob-s { grid-template-columns: 16px minmax(0, 1fr) 52px; padding-left: 14px; }
+    .ob-s .lane { display: none; }
+      }
+  @media (max-width: 640px) {
+      .qr { grid-template-columns: 16px minmax(0, 1fr) auto; }
+    .qr .meta, .qr .btn { display: none; }
+    .bulk { bottom: calc(72px + env(safe-area-inset-bottom)); }
+  }
+</style>
+</head>
+<body data-page="today">
+<main class="page">
+  <header class="page-head">
+    <div>
+      <h1 id="per-t">Aujourd'hui</h1>
+      <p class="head-sub"><span id="per-s">samedi 29 novembre</span><span id="scope"></span></p>
+    </div>
+    <div class="actions">
+      <div class="per" id="per-w">
+        <button class="per-b" type="button" id="per" aria-haspopup="listbox" aria-expanded="false"></button>
+        <div class="per-m" id="per-m" role="listbox" aria-label="Période" hidden></div>
+      </div>
+      <button class="sw-btn" type="button" id="auto" aria-pressed="true" title="Pilote automatique de tous les objectifs"><span class="sw"></span><span class="txt-sm">Pilote auto</span></button>
+    </div>
+  </header>
+
+  <div class="intent">
+    <div id="intent-c"></div>
+    <div class="will" id="will"></div>
+    <div class="sugg" id="sugg"></div>
+    <div class="answer" id="answer" hidden></div>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid">
+    <div>
+      <section class="sec" aria-labelledby="h-q">
+        <div class="sec-h"><h2 id="h-q">T'attend</h2><span class="n" id="n-q"></span><span class="r hide-sm"><kbd>J</kbd> <kbd>K</kbd> parcourir · <kbd>↵</kbd> ouvrir · <kbd>X</kbd> sélectionner</span></div>
+        <div class="box" id="q"></div>
+      </section>
+      <section class="sec" aria-labelledby="h-w">
+        <div class="sec-h"><h2 id="h-w">Travail</h2><span class="n" id="n-w"></span><a class="r" href="objectifs.html">Calendrier</a></div>
+        <div class="box" id="work"></div>
+      </section>
+    </div>
+    <aside>
+      <section class="sec" aria-labelledby="h-c">
+        <div class="sec-h"><h2 id="h-c">Comptes</h2><a class="r" href="comptes.html">Capacité</a></div>
+        <div class="box" id="accs"></div>
+      </section>
+      <section class="sec" aria-labelledby="h-d">
+        <div class="sec-h"><h2 id="h-d">Fil</h2><a class="r" href="historique.html">Journal</a></div>
+        <div class="box"><div class="feed" id="feed"></div></div>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<div class="drawer-scrim" id="drawer" hidden>
+  <aside class="drawer" role="dialog" aria-label="Décision">
+    <div class="dr-h" id="dr-h"></div>
+    <div class="dr-b" id="dr-b"></div>
+    <div class="dr-f" id="dr-f"></div>
+  </aside>
+</div>
+
+<div class="bulk" id="bulk" role="toolbar" aria-label="Actions sur la sélection" hidden>
+  <b id="bulk-n"></b>
+  <button class="btn primary sm" type="button" data-bulk="yes">Accepter la proposition</button>
+  <button class="btn sm" type="button" data-bulk="later">Plus tard</button>
+  <button class="btn ghost sm" type="button" data-bulk="clear">Annuler</button>
+</div>
+
+<script>
+  const { D, icon, toast, pending, setPending, spark } = window.TMRW;
+  const scope = window.TMRW.scope;
+  const P = Object.fromEntries(D.projects.map(p => [p.id, p]));
+  const O = Object.fromEntries(D.objectives.map(o => [o.id, { ...o }]));
+  const inScope = x => !scope || x.project === scope || x.repo === scope || (x.obj && O[x.obj]?.project === scope);
+  let queue = D.queue.filter(inScope).map(q => ({ ...q }));
+  const sessions = D.sessions.filter(inScope).map(s => ({ ...s }));
+  const objectives = Object.values(O).filter(o => !scope || o.project === scope);
+  const sel = new Set();
+  let focus = -1, auto = true;
+  const projDot = id => id && P[id] ? `<span class="pdot ${P[id].color}"></span>` : "";
+  const short = o => o.name.split(" :")[0].split(" (")[0];
+
+  if (scope && P[scope]) {
+    document.getElementById("scope").innerHTML = `<span class="scope">${projDot(scope)}${scope}<button type="button" data-proj="" title="Tous les projets">${icon("x")}</button></span>`;
+    document.title = `Aujourd'hui · ${scope} · tmrw`;
+  }
+
+  // ---------- Indicateurs ----------
+  // Période : change les chiffres, le livré et le fil ; T'attend, Travail et Comptes restent en direct.
+  const PER = {
+    jour: { t: "Aujourd'hui", s: "samedi 29 novembre", seg: "Aujourd'hui", range: "29 nov.", sum: "3 livrés", liv: 3, rep: "1 échec réparé seul", q: "41 %", qn: "perso à 87 % sur 5 h", feed: 6, spark: [1, 2, 0, 3, 1, 2, 2, 1, 0, 2, 3, 1, 2, 3] },
+    visite: { t: "Depuis ta visite", s: "hier 19:40 → maintenant · 18 h 40", seg: "Depuis ta visite", range: "hier 19:40", sum: "4 livrés, 2 réparés seuls", liv: 4, rep: "2 échecs réparés seuls · 6 h 20 d'agents la nuit", q: "+9 pts", qn: "de quota consommé pendant ton absence", feed: 7, spark: [0, 1, 1, 0, 2, 1, 1, 3, 1, 0, 2, 1, 1, 4] },
+    "7j": { t: "7 derniers jours", s: "23 → 29 novembre", seg: "7 derniers jours", range: "23 → 29 nov.", sum: "14 livrés", liv: 14, rep: "6 échecs réparés seuls sur 8", q: "41 %", qn: "de la semaine · fin prévue à 78 %", feed: 7, spark: [9, 11, 8, 12, 10, 9, 14] },
+    "30j": { t: "30 derniers jours", s: "31 octobre → 29 novembre", seg: "30 derniers jours", range: "31 oct. → 29 nov.", sum: "47 livrés", liv: 47, rep: "19 échecs réparés seuls sur 26", q: "52 %", qn: "de capacité en moyenne", feed: 7, spark: [28, 31, 35, 31, 40, 44, 47] },
+  };
+  let per = "jour";
+  const away = true; // dernière visite il y a plus de 12 h : on propose « depuis ta visite »
+  function renderPer() {
+    const P = PER[per];
+    document.getElementById("per").innerHTML = `${icon("calendar")}<span class="l"><b>${P.seg}</b><small>${P.range}</small></span>${icon("down", "chev")}`;
+    document.getElementById("per-m").innerHTML = Object.entries(PER).map(([k, v], i) => `${i === 2 ? '<div class="sep"></div>' : ""}<div class="o" role="option" tabindex="-1" data-per="${k}" aria-selected="${k === per}">
+        ${icon(k === "visite" ? "history" : "calendar")}<span class="l"><b>${v.seg}${k === "visite" && away ? '<span class="nw">18 h d\'absence</span>' : ""}</b><small>${v.range} · ${v.sum}</small></span><kbd>${i + 1}</kbd>${k === per ? icon("check", "ck") : '<span class="ck"></span>'}</div>`).join("")
+      + `<div class="ft">Revient à Aujourd'hui à chaque visite · Tâches en attente, travail et comptes restent en direct</div>`;
+    document.getElementById("per-t").textContent = P.t;
+    document.getElementById("per-s").textContent = P.s;
+    const fl = document.getElementById("feed");
+    if (fl) fl.innerHTML = D.feed.filter(f => !scope || O[f.obj]?.project === scope).slice(0, P.feed).map(f => `<div class="fd"><span class="num">${per === "jour" || per === "visite" ? f.t : "sam."}</span><span class="hdot ${f.kind}"></span><span>${f.text}</span></div>`).join("");
+    const fh = document.getElementById("h-d"); if (fh) fh.textContent = per === "jour" ? "Fil" : `Fil · ${P.t.toLowerCase()}`;
+    renderKpis();
+  }
+  const perB = document.getElementById("per"), perM = document.getElementById("per-m"), KEYS = Object.keys(PER);
+  let perSel = 0;
+  const perOpen = on => { perM.hidden = !on; perB.setAttribute("aria-expanded", String(on)); if (on) { perSel = KEYS.indexOf(per); perHi(); } };
+  const perHi = () => perM.querySelectorAll(".o").forEach((o, i) => o.classList.toggle("hi", i === perSel));
+  const perPick = k => { per = k; perOpen(false); renderPer(); perB.focus(); };
+  perB.addEventListener("click", () => perOpen(perM.hidden));
+  perM.addEventListener("click", e => { const o = e.target.closest("[data-per]"); if (o) perPick(o.dataset.per); });
+  perM.addEventListener("mousemove", e => { const o = e.target.closest("[data-per]"); if (o) { perSel = KEYS.indexOf(o.dataset.per); perHi(); } });
+  document.addEventListener("mousedown", e => { if (!e.target.closest("#per-w")) perOpen(false); });
+  document.getElementById("per-w").addEventListener("keydown", e => {
+    if (perM.hidden) { if (e.key === "ArrowDown") { e.preventDefault(); perOpen(true); } return; }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); perSel = (perSel + (e.key === "ArrowDown" ? 1 : -1) + KEYS.length) % KEYS.length; perHi(); }
+    else if (e.key === "Enter") { e.preventDefault(); perPick(KEYS[perSel]); }
+    else if (/^[1-4]$/.test(e.key)) { e.preventDefault(); perPick(KEYS[+e.key - 1]); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); perOpen(false); perB.focus(); }
+  });
+  function renderKpis() {
+    const runS = sessions.filter(s => s.state === "run");
+    const est = queue.reduce((s, q) => s + (q.est.includes("min") ? parseInt(q.est) * 60 : parseInt(q.est)), 0);
+    const P = PER[per];
+    const K = [
+      ["ok", "Livré", P.liv, P.rep, P.spark],
+      ["run", "Agents au travail", runS.length, `sur ${new Set(runS.map(s => s.obj)).size} objectifs`, [2, 3, 3, 4, 2, 5, 4, 3, 4, 4, 5, 3, 4, runS.length]],
+      ["att", "T'attend", queue.length, queue.length ? `environ ${Math.max(1, Math.round(est / 60))} min de toi` : "rien", null],
+      ["warn", per === "visite" ? "Quota pendant ton absence" : per === "30j" ? "Capacité utilisée" : "Quota de la semaine", P.q, P.qn, [12, 18, 22, 25, 29, 33, 41]],
+    ];
+    document.getElementById("kpis").innerHTML = K.map(([c, k, v, n, sp]) => `<div class="kpi ${c}"><span class="k"><span class="d"></span>${k}</span><span class="v"><b>${v}</b>${sp ? spark(sp, { w: 64, h: 20, label: k }) : ""}</span><span class="n">${n}</span></div>`).join("");
+  }
+
+  // ---------- Barre d'intention : le composant de Nouvelle session, replié, pastilles selon le contexte ----------
+  const WS = "workspace";
+  const PJ = [{ id: "", label: "Projet déduit", note: "d'après le texte", icon: "wand" }, ...D.projects.map(p => ({ id: p.id, label: p.id, note: p.path })), { id: WS, label: "Tout le workspace", note: "~/Workspace, tous les projets", icon: "layers" }];
+  const LVL = { "tomorrow-code": 2, "sycode-v1": 0, "lowpoly-engine": 1, [WS]: 0 };
+  const LEVELS = [{ label: "Prudent", note: "tu valides chaque action risquée" }, { label: "Équilibré", note: "questions groupées, puis seul" }, { label: "Autonome", note: "seul jusqu'à la livraison" }];
+  const objOf = id => [{ label: "Sans objectif", note: "travail ponctuel" }, ...D.objectives.filter(o => o.project === id && o.done < o.total).map(o => ({ label: o.name.split(" :")[0].split(" (")[0], note: `${o.done}/${o.total}` }))];
+  const OBJS = objOf(scope || "");
+  const ACCS = [{ label: "Compte auto", note: "Router" }, ...D.accounts.map(a => ({ label: a.name, note: a.plan, icon: a.logo }))];
+  const pj0 = Math.max(0, PJ.findIndex(p => p.id === scope));
+  const cmp = window.TMRW.composer(document.getElementById("intent-c"), {
+    compact: true, rows: 1,
+    placeholder: "Demande, commande ou travail à lancer · / skill · @ agent ou fichier",
+    pills: [
+      { id: "proj", icon: "folder", title: "Projet", options: PJ, value: pj0 },
+      { id: "obj", icon: "target", title: "Objectif", options: OBJS },
+      { id: "level", icon: "shield", title: "Autonomie", options: LEVELS, value: scope ? LVL[scope] : 1 },
+      { id: "acc", icon: "user", title: "Compte", options: ACCS },
+    ],
+    more: [
+      { id: "model", title: "Modèle", options: [{ label: "Choisi par le Router" }, { label: "opus-5.5" }, { label: "sonnet-5.5" }, { label: "gpt-5.3-codex" }] },
+      { id: "when", title: "Quand", options: [{ label: "Maintenant ou dès qu'une place se libère" }, { label: "Cette nuit (créneau 1 h–7 h)" }] },
+    ],
+    scope: () => projNow(),
+    onChange: id => { if (id === "proj") { const pid = PJ[cmp.state.proj].id; OBJS.splice(0, OBJS.length, ...objOf(pid)); cmp.state.obj = 0; if (pid in LVL) cmp.state.level = LVL[pid]; cmp.refresh(); } will(); },
+    onSubmit: (text, files, st) => answer(text, st),
+  });
+  const input = cmp.textarea;
+  // Projet déduit du texte : #ticket, nom de projet, mot-clé du domaine.
+  const GUESS = [[/#(5\d|6\d|7\d|8\d|9\d)\b|tranche|router|perf|gemini|sse|clippy|tmrw/i, "tomorrow-code"], [/sycode|stripe|devis|tarif|supabase/i, "sycode-v1"], [/lowpoly|gltf|shader|rendu|ombre/i, "lowpoly-engine"], [/tous les projets|workspace|partout|chaque projet/i, WS]];
+  let guessed = null;
+  function projNow() { const p = PJ[cmp.state.proj].id; return p || guessed || scope || ""; }
+  const isCmd = t => /^(o[uù] en est|pause|reprends?|bascule|qu.est-ce|combien|co[uû]t|montre|lance #\d+)/i.test(t.trim());
+  function will() {
+    const t = input.value.trim(), el = document.getElementById("will");
+    if (!PJ[cmp.state.proj].id) { const g = GUESS.find(([r]) => r.test(t)); guessed = g ? g[1] : null; const b = cmp.form.querySelector('[data-pill="proj"] span'); b.textContent = guessed ? `${guessed === WS ? "Tout le workspace" : guessed} · déduit` : "Projet déduit"; }
+    if (!t) { el.innerHTML = ""; return; }
+    const pj = projNow();
+    el.innerHTML = isCmd(t) ? `${icon("bot")}<span>↵ tmrw répond ici, rien n'est lancé</span>`
+      : !pj ? `${icon("help")}<span>↵ tmrw te demandera sur quel projet lancer</span>`
+      : `${icon("right")}<span>↵ lance une session sur <b>${pj === WS ? "tout le workspace" : pj}</b> · ${LEVELS[cmp.state.level].label.toLowerCase()} · ${ACCS[cmp.state.acc].label}</span>`;
+  }
+  input.addEventListener("input", will);
+  document.getElementById("sugg").onclick = e => { const b = e.target.closest("button"); if (b) { input.value = b.textContent; will(); answer(b.textContent, cmp.state); input.value = ""; } };
+  const SUGG = scope ? ["où en est la tranche 2 ?", "lance #87", "pause perso jusqu'à 15:00"] : ["où en est la tranche 2 ?", "mets à jour les dépendances de tous les projets", "pause perso jusqu'à 15:00", "qu'est-ce qui a coûté le plus cette semaine ?"];
+  document.getElementById("sugg").innerHTML = SUGG.map(x => `<button type="button">${x}</button>`).join("");
+
+  function go(text, pj, st) {
+    try { sessionStorage.setItem("tmrw-new", JSON.stringify({ text, files: [], repo: pj === WS ? "~/Workspace" : pj, mode: LEVELS[st.level].label, account: ACCS[st.acc].label })); } catch (e) {}
+    location.href = "session.html?new";
+  }
+  function answer(v, st = cmp.state) {
+    const a = document.getElementById("answer"), t = v.toLowerCase();
+    let body;
+    const sk = v.match(/\/([\w-]+)/), ag = v.match(/@([\w-]+)/);
+    if (sk || ag) {
+      const x = sk ? X.skills.find(s => s.name === sk[1]) : X.agents.find(s => s.name === ag[1]);
+      body = `<p>${sk ? `Skill <b class="mono">/${sk[1]}</b>` : `Agent <b class="mono">@${ag[1]}</b>`}${x ? ` (${x.desc.toLowerCase()})` : ""} sur <b>${scope || x?.scope !== "user" && x?.scope || "tomorrow-code"}</b>, dans une nouvelle session.</p>
+        <div class="acts"><button class="btn primary sm" type="button" data-new>Lancer</button><a class="btn sm" href="reglages.html#extensions">Voir dans Réglages</a></div>`;
+    } else if (/o[uù] en est|avancement|tranche 2/.test(t)) {
+      const o = O.t2;
+      body = `<p><b>${o.name}</b> : ${o.done} tickets livrés sur ${o.total}, 3 agents dessus. Fin prévue le <b class="sig-warn">${o.eta}</b>, cible au ${o.due} : le rythme a baissé de moitié cette semaine.</p>
+        <div class="pb" style="max-width:420px"><i class="fc" style="width:86%"></i><i style="width:64%;background:var(--warn)"></i></div>
+        <div class="acts"><button class="btn primary sm" type="button" data-a="Levier appliqué · fin prévue le 11 déc">Mettre gemini sur les tests · fin le 11</button><a class="btn sm" href="objectif.html?id=t2">Ouvrir</a></div>`;
+    } else if (/^lance|^d[ée]marre/.test(t)) {
+      body = `<p>Je lance <b>#87 Banc comparatif contre Claude Code</b> sur <b>tomorrow-code</b>, dans un worktree, compte choisi par le Router (pro, 23 %).</p>
+        <div class="acts"><a class="btn primary sm" href="session.html">Lancer</a><a class="btn sm" href="nouvelle.html">Ajuster avant</a></div>`;
+    } else if (/pause/.test(t)) {
+      body = `<p>Mettre <b>perso</b> en pause jusqu'à 15:00. Les 3 sessions dessus basculent sur <b>pro</b> au prochain pas.</p>
+        <div class="acts"><button class="btn primary sm" type="button" data-a="perso en pause jusqu'à 15:00 · 3 sessions sur pro">Confirmer</button></div>`;
+    } else if (/co[uû]t|cher/.test(t)) {
+      body = `<p>Cette semaine, <b>Tranche 2</b> a pris 46 % du quota (dont 18 % pour #88, relancé 3 fois). Ensuite Bloc performance, 31 %.</p>
+        <div class="acts"><a class="btn sm" href="comptes.html">Voir la capacité</a></div>`;
+    } else {
+      const pj = projNow();
+      if (pj) { go(v, pj, st); return; }
+      body = `<p>Sur quel projet ?</p><div class="acts">${D.projects.map(p => `<button class="btn sm" type="button" data-go="${p.id}">${projDot(p.id)}${p.id}</button>`).join("")}<button class="btn sm" type="button" data-go="${WS}">${icon("layers")}Tout le workspace</button></div>`;
+    }
+    a.dataset.v = v;
+    a.innerHTML = `<div class="top">${icon("bot")}<span>${v.replace(/</g, "&lt;")}</span><button class="btn ghost icon sm x" type="button" data-x title="Fermer">${icon("x")}</button></div>${body}`;
+    a.hidden = false;
+  }
+  document.getElementById("answer").addEventListener("click", e => {
+    const a = e.currentTarget;
+    if (e.target.closest("[data-x]")) { a.hidden = true; input.value = ""; }
+    const d = e.target.closest("[data-a]"); if (d) { a.hidden = true; input.value = ""; toast(d.dataset.a, { undo: () => toast("Annulé") }); }
+    const g = e.target.closest("[data-go]"); if (g) go(a.dataset.v, g.dataset.go, cmp.state);
+  });
+
+  // ---------- File de décisions ----------
+  let showAll = false;
+  function renderQueue(flashId) {
+    const el = document.getElementById("q");
+    document.getElementById("n-q").textContent = queue.length || "";
+    el.classList.toggle("selecting", sel.size > 0);
+    // Au-delà de 7 décisions, le reste se replie en lots par type, tranchables d'un coup.
+    const TOP = 7, head = showAll ? queue : queue.slice(0, TOP), rest = showAll ? [] : queue.slice(TOP);
+    const LOT = { permission: ["permissions du même genre", "Autoriser les"], question: ["questions d'agents", "Répondre aux"], livraison: ["PR vertes prêtes", "Fusionner les"], budget: ["alertes de quota", "Une seule bascule pour les"] };
+    const lots = Object.entries(rest.reduce((m, q) => ((m[q.kind] = m[q.kind] || []).push(q), m), {}));
+    const lotHtml = rest.length ? `<div class="lots"><div class="lots-h"><b>${rest.length} de plus, regroupées</b><span>Elles se ressemblent : une décision par lot suffit.</span><button class="btn ghost sm" type="button" data-all>Tout voir</button></div>${lots.map(([k, qs]) => { const L = LOT[k] || ["autres", "Ouvrir les"]; const pj = [...new Set(qs.map(q => q.project).filter(Boolean))]; return `<div class="lot"><span class="lot-n">${qs.length}</span><span class="tx"><b>${L[0]}</b><small>${pj.map(projDot).join("")} ${pj.join(", ")} · ${qs.slice(0, 2).map(q => q.title.split(" : ")[0]).join(", ")}…</small></span><button class="btn sm" type="button" data-lot="${k}">${L[1]} ${qs.length}</button></div>`; }).join("")}<div class="lot-tip">${icon("shield")}<span>${rest.filter(q => q.kind === "permission").length} permissions refusées ou accordées pareil 5 fois : <button type="button" class="lnk" data-a-rule>en faire une règle</button> et elles ne reviendront plus.</span></div></div>` : "";
+    el.innerHTML = head.map((q, i) => `
+      <div class="qr ${sel.has(q.id) ? "sel" : ""} ${i === focus ? "focus" : ""}" data-id="${q.id}">
+        <span class="lead"><span class="st att"></span><input class="ck" type="checkbox" ${sel.has(q.id) ? "checked" : ""} aria-label="Sélectionner"></span>
+        <span class="tx"><b>${q.title}</b><small>${projDot(q.project)}<span>${q.ctx}</span></small></span>
+        <span class="meta"><span class="imp ${q.sig || ""}">${q.impact}</span><span class="num">${q.est}</span></span>
+        <button class="btn sm ${i === 0 ? "primary" : ""}" type="button" data-act>${q.action}</button>
+      </div>`).join("") + lotHtml || `<div class="calm">${icon("check")}<span>Rien ne t'attend. Les agents avancent seuls.</span></div>`;
+    if (flashId) el.querySelector(`[data-id="${flashId}"]`)?.classList.add("flash");
+    document.getElementById("bulk").hidden = !sel.size;
+    document.getElementById("bulk-n").textContent = `${sel.size} sélectionnée${sel.size > 1 ? "s" : ""}`;
+    renderKpis();
+  }
+  const DONE = { livraison: "PR #93 fusionnée dans main", cadrage: "Réponses envoyées · le Router démarre", budget: "3 sessions basculent sur pro", derive: "Levier appliqué · fin prévue le 11 déc", permission: "Autorisé une fois", question: "Réponse envoyée", confiance: "Les PR vertes de tomorrow-code fusionnent seules · réglable dans Réglages" };
+  function resolve(id) {
+    const q = queue.find(x => x.id === id); if (!q) return;
+    const idx = queue.indexOf(q), row = document.querySelector(`.qr[data-id="${id}"]`);
+    closeDrawer();
+    const done = () => { queue = queue.filter(x => x !== q); sel.delete(id); setPending(pending() - 1); renderQueue(); };
+    row ? (row.classList.add("leaving"), setTimeout(done, 280)) : done();
+    toast(DONE[q.kind], { undo: () => { queue.splice(idx, 0, q); setPending(pending() + 1); renderQueue(q.id); }, ms: 6000 });
+  }
+  document.getElementById("q").addEventListener("click", e => {
+    if (e.target.closest("[data-all]")) { showAll = true; renderQueue(); return; }
+    if (e.target.closest("[data-a-rule]")) { toast("Règle ajoutée au projet : ces commandes passent seules · Réglages › Permissions", { undo: () => toast("Règle retirée") }); return; }
+    const lb = e.target.closest("[data-lot]");
+    if (lb) { const k = lb.dataset.lot, gone = queue.slice(7).filter(q => q.kind === k); queue = queue.filter(q => !gone.includes(q)); setPending(pending() - gone.length); renderQueue(); toast(`${gone.length} décisions tranchées d'un coup`, { undo: () => { queue.push(...gone); setPending(pending() + gone.length); renderQueue(); } }); return; }
+    const row = e.target.closest(".qr"); if (!row) return;
+    const id = row.dataset.id, q = queue.find(x => x.id === id);
+    if (e.target.closest(".lead")) { e.preventDefault(); sel.has(id) ? sel.delete(id) : sel.add(id); renderQueue(); return; }
+    if (e.target.closest("[data-act]") && !["cadrage", "derive"].includes(q.kind)) { resolve(id); return; }
+    openDrawer(id);
+  });
+  document.getElementById("bulk").addEventListener("click", e => {
+    const b = e.target.closest("[data-bulk]"); if (!b) return;
+    const ids = [...sel]; sel.clear();
+    if (b.dataset.bulk === "clear") { renderQueue(); return; }
+    const before = queue.slice();
+    queue = queue.filter(q => !ids.includes(q.id));
+    setPending(pending() - ids.length); renderQueue();
+    toast(b.dataset.bulk === "yes" ? `${ids.length} propositions acceptées` : `${ids.length} reportées à demain 9:00`, { undo: () => { queue = before; setPending(pending() + ids.length); renderQueue(); }, ms: 6000 });
+  });
+
+  // ---------- Tiroir ----------
+  function openDrawer(id) {
+    const q = queue.find(x => x.id === id); if (!q) return;
+    const o = q.obj ? O[q.obj] : null;
+    document.getElementById("dr-h").innerHTML = `${projDot(q.project)}<span>${q.project || "tous les projets"}${o ? " · " + short(o) : ""}</span><span class="sp"></span><span class="num">il y a ${q.age}</span><button class="btn ghost icon sm" type="button" data-close title="Fermer (Échap)">${icon("x")}</button>`;
+    let body = `<h3>${q.title}</h3><p class="lead">${q.ctx}</p>`, foot = "";
+    if (q.kind === "livraison") {
+      body += `<ul class="proofs"><li><span class="ok">✓</span>412 tests verts<span class="num">2 min 41</span></li><li><span class="ok">✓</span>clippy et fmt sans avertissement<span class="num">38 s</span></li><li><span class="ok">✓</span>Garde de perf : instructions −4,8 %<span class="num">7 min</span></li><li><span class="ok">✓</span>Revue ADR 0017 : aucun écart</li></ul>
+        <div class="note">${icon("alert")}<span>Fusionner dans <code>main</code> ne se défait que par un revert.</span></div>`;
+      foot = `<button class="btn primary" type="button" data-ok>Fusionner</button><a class="btn" href="livraison.html">Voir la livraison</a><button class="btn ghost" type="button" data-later>Plus tard</button>`;
+    } else if (q.kind === "cadrage") {
+      const Q = [["Quel signal déclenche une montée de modèle ?", ["Échec d'outil ou de test", "Score du petit modèle", "Les deux"]], ["Quand autoriser le changement de modèle ?", ["Aux frontières de tâche", "À chaque pas"]], ["Lancer d'abord en mode shadow ?", ["Oui, une semaine", "Non"]]];
+      body += Q.map(([t, opts], k) => `<div class="qz"><b>${t}</b>${opts.map((op, j) => `<label><input type="radio" name="q${k}" ${j ? "" : "checked"}>${op}${j ? "" : '<span class="rec">recommandé</span>'}</label>`).join("")}</div>`).join("");
+      foot = `<button class="btn primary" type="button" data-ok>Envoyer les réponses</button><button class="btn ghost" type="button" data-later>Plus tard</button>`;
+    } else if (q.kind === "budget") {
+      body += `<div class="gauge"><div class="top"><span>${icon("claude")} perso · fenêtre 5 h</span><span class="num sig-warn">87 %</span></div><div class="bar hot"><i style="width:87%"></i></div></div>
+        <div class="gauge"><div class="top"><span>${icon("claude")} pro · fenêtre 5 h</span><span class="num muted">23 %</span></div><div class="bar"><i style="width:23%"></i></div></div>`;
+      foot = `<button class="btn primary" type="button" data-ok>Basculer sur pro</button><button class="btn" type="button" data-later>Mettre en pause jusqu'à 15:13</button>`;
+    } else if (q.kind === "derive") {
+      body += `<p style="margin:0 0 10px">Leviers, du moins coûteux au plus coûteux :</p>
+        <div class="lever"><span>Mettre gemini sur les tests<br><small>libère pro pour le code · quota gemini à 31 %</small></span><button class="btn primary sm" type="button" data-ok>fin le 11 déc</button></div>
+        <div class="lever"><span>4 sessions en parallèle au lieu de 3<br><small>+8 % de la semaine de pro</small></span><button class="btn sm" type="button" data-ok>fin le 12 déc</button></div>
+        <div class="lever"><span>Repousser la cible<br><small>aucun coût</small></span><button class="btn sm" type="button" data-ok>cible au 14 déc</button></div>`;
+      foot = `<a class="btn" href="objectif.html?id=t2">Ouvrir l'objectif</a><button class="btn ghost" type="button" data-later>Ignorer cette semaine</button>`;
+    } else if (q.kind === "confiance") {
+      body += `<p style="margin:0 0 8px">Tes 12 dernières décisions de fusion sur ce projet :</p><div class="trust">${"<i></i>".repeat(12)}</div>
+        <ul class="proofs"><li><span class="ok">✓</span>Toutes avec tests, clippy et garde de perf verts</li><li><span class="ok">✓</span>Aucune retouche ni revert après fusion</li></ul>
+        <div class="note">${icon("alert")}<span>Seulement les PR vertes et sans nouvelle dépendance. Réversible à tout moment dans Réglages.</span></div>`;
+      foot = `<button class="btn primary" type="button" data-ok>Oui, fusionner seul</button><button class="btn" type="button" data-later>Pas encore</button><a class="btn ghost" href="reglages.html#autonomie">Réglages</a>`;
+    } else if (q.kind === "question") {
+      body += `<div class="qz"><b>Comment borner le contexte de chaque session ?</b><label><input type="radio" name="b" checked>Proportionnelle à la fenêtre du modèle<span class="rec">proposée</span></label><label><input type="radio" name="b">Fixe à 160k tokens</label></div>`;
+      foot = `<button class="btn primary" type="button" data-ok>Envoyer</button><a class="btn" href="session.html">Ouvrir la session</a>`;
+    } else {
+      body += `<pre class="code">$ bench/perf.sh baseline</pre><div class="note">${icon("alert")}<span>Refaire la base de perf te revient toujours sur ce projet.</span></div>`;
+      foot = `<button class="btn primary" type="button" data-ok>Autoriser une fois</button><button class="btn" type="button" data-later>Refuser…</button>`;
+    }
+    document.getElementById("dr-b").innerHTML = body;
+    document.getElementById("dr-f").innerHTML = foot;
+    const dr = document.getElementById("drawer");
+    dr.hidden = false; dr.dataset.id = id;
+    document.querySelector("#dr-f .btn")?.focus();
+  }
+  function closeDrawer() { document.getElementById("drawer").hidden = true; }
+  document.getElementById("drawer").addEventListener("click", e => {
+    const id = e.currentTarget.dataset.id;
+    if (e.target.id === "drawer" || e.target.closest("[data-close]")) closeDrawer();
+    else if (e.target.closest("[data-ok]")) resolve(id);
+    else if (e.target.closest("[data-later]")) { closeDrawer(); toast("Reporté à demain 9:00", { ms: 2500 }); }
+  });
+
+  // ---------- Travail par objectif ----------
+  const HEALTH = { ok: "dans les temps", risk: "à risque", blocked: "bloqué" };
+  const AUTO = { on: "auto", night: "nuit", off: "manuel" };
+  const SRC = o => P[o.project].github ? `${icon("github")}<span>milestone</span>` : `${icon("file")}<span>docs/backlog.md</span>`;
+  function renderWork() {
+    const rank = { blocked: 0, risk: 1, ok: 2 };
+    const list = objectives.filter(o => o.done < o.total && (o.autopilot !== "off" || o.health !== "ok")).sort((a, b) => rank[a.health] - rank[b.health]);
+    document.getElementById("n-w").textContent = list.length;
+    const W = D.timeline.now, x = m => Math.max(0, (m - (W - 120)) / 120 * 100);
+    document.getElementById("work").innerHTML = list.map(o => {
+      const pct = o.done / o.total * 100, ss = sessions.filter(s => s.obj === o.id && s.state !== "att");
+      const when = o.health === "blocked" ? o.blocker : o.eta && o.eta !== "—" ? `fin ${o.eta}${o.due ? ` · cible ${o.due}` : ""}` : "sans échéance";
+      return `<div class="ob ${o.health}">
+        <a class="ob-h" href="objectif.html?id=${o.id}">
+          <span class="nm"><b>${o.name}</b><small>${projDot(o.project)}<span>${o.project}</span>·${SRC(o)}</small></span>
+          <span class="pg"><span class="row"><span class="h">${HEALTH[o.health]}</span><span class="num">${o.done}/${o.total}</span></span><span class="pb">${o.health === "risk" ? `<i class="fc" style="width:${Math.min(100, pct + 22)}%"></i>` : ""}<i style="width:${pct}%"></i></span><span class="row muted"><span>${when}</span></span></span>
+          <button class="au" type="button" data-auto="${o.id}" aria-pressed="${o.autopilot !== "off"}" title="Pilote automatique"><span class="sw"></span>${AUTO[o.autopilot]}</button>
+        </a>
+        ${ss.map(s => `<a class="ob-s" href="session.html"><span class="st ${s.state}"></span><span class="tx">${s.title}<small>${s.status}</small></span><span class="lane">${(D.timeline.lanes[s.id] || []).map(([a, b, k]) => `<i class="sg ${k}" style="left:${x(a)}%;width:${Math.max(1, x(b ?? W) - x(a))}%"></i>`).join("")}</span><span class="num">${s.dur}</span></a>`).join("")}
+      </div>`;
+    }).join("");
+  }
+  document.getElementById("work").addEventListener("click", e => {
+    const b = e.target.closest("[data-auto]"); if (!b) return;
+    e.preventDefault();
+    const o = O[b.dataset.auto], prev = o.autopilot;
+    o.autopilot = prev === "off" ? "on" : "off"; renderWork();
+    toast(o.autopilot === "on" ? `Pilote auto : ${short(o)} enchaîne ses tickets` : `Pilote auto coupé : ${short(o)}`, { undo: () => { o.autopilot = prev; renderWork(); } });
+  });
+  document.getElementById("auto").onclick = e => {
+    auto = !auto; e.currentTarget.setAttribute("aria-pressed", String(auto));
+    toast(auto ? "Pilote auto relancé sur tous les objectifs" : "Pilote auto en pause partout · les sessions finissent leur pas", { undo: () => e.currentTarget.click(), ms: 5000 });
+  };
+
+  // ---------- Comptes ----------
+  document.getElementById("accs").innerHTML = D.accounts.map(a => {
+    const [v, lbl] = a.kind === "sub" ? [a.w5, `${a.w5} % · 5 h`] : a.kind === "api" ? [a.spent / a.budget * 100, `${a.spent.toFixed(2).replace(".", ",")} / ${a.budget} $`] : [a.used / a.limit * 100, `${a.used} / ${a.limit} req.`];
+    return `<div class="acc">${icon(a.logo)}<span><b>${a.name}</b> <small>${a.plan}</small></span><span class="num ${v >= 85 ? "warn" : ""}">${lbl}</span><span class="bar ${v >= 85 ? "hot" : ""}"><i style="width:${v}%"></i></span></div>`;
+  }).join("") + `<div class="router">${icon("zap")}<span>Bascule auto entre comptes</span><button class="sw-btn" type="button" aria-pressed="true" id="router"><span class="sw"></span><span>active</span></button></div>`;
+  document.getElementById("router").onclick = e => { const b = e.currentTarget, on = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", String(on)); b.lastElementChild.textContent = on ? "active" : "coupée"; toast(on ? "Bascule auto activée" : "Bascule auto coupée · chaque session garde son compte"); };
+
+  // ---------- Fil ----------
+  renderPer();
+
+  // ---------- Clavier ----------
+  document.addEventListener("keydown", e => {
+    if (e.target.closest("input:not(.ck), textarea, select") || document.getElementById("palette")?.hidden === false) return;
+    const dr = document.getElementById("drawer");
+    if (e.key === "/") { e.preventDefault(); cmp.focus(); return; }
+    if (e.key === "Escape") { if (!dr.hidden) closeDrawer(); else if (sel.size) { sel.clear(); renderQueue(); } return; }
+    if (!dr.hidden) return;
+    if (e.key === "j" || e.key === "k") { focus = Math.max(0, Math.min(queue.length - 1, focus + (e.key === "j" ? 1 : -1))); renderQueue(); }
+    if (e.key === "Enter" && queue[focus]) openDrawer(queue[focus].id);
+    if (e.key === "x" && queue[focus]) { const id = queue[focus].id; sel.has(id) ? sel.delete(id) : sel.add(id); renderQueue(); }
+  });
+
+  setPending(queue.length);
+  renderQueue(); renderWork();
+
+  // ---------- Flux simulé : une décision arrive ----------
+  setTimeout(() => {
+    if (scope && scope !== "tomorrow-code") return;
+    queue.splice(1, 0, { id: "ctx", kind: "question", title: "Borne du contexte : fixe ou proportionnelle ?", ctx: "Borne du contexte par session · l'agent propose proportionnelle", impact: "bloque une session", sig: "bad", est: "30 s", age: "à l'instant", action: "Accepter la proposition", obj: "t2", project: "tomorrow-code" });
+    const s = sessions.find(x => x.id === "ctx"); if (s) { s.state = "att"; s.status = "attend ta réponse"; }
+    setPending(pending() + 1); renderQueue("ctx"); renderWork();
+    toast("Nouvelle décision : Borne du contexte par session");
+  }, 9000);
+</script>
+</body>
+</html>

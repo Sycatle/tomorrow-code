@@ -1,0 +1,565 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Corrige le parseur SSE Gemini · tmrw</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/kit.js"></script>
+<style>
+  .sess { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 100vh; }
+  .sess.with-panel { grid-template-columns: minmax(0, 1fr) 320px; }
+  .s-col { display: flex; flex-direction: column; min-width: 0; min-height: 100vh; }
+
+  .s-head { position: sticky; top: 0; z-index: 6; background: color-mix(in srgb, var(--bg) 94%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); padding: 10px 24px; }
+  .s-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .s-title h1 { margin: 0; font-size: 16px; font-weight: 600; color: var(--strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+  .s-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
+  .s-meta .sb { display: inline-flex; gap: 14px; margin-left: auto; font-size: var(--fs-xs); color: var(--muted); }
+  .s-meta .sb b { color: var(--text); font-weight: 500; font-family: var(--mono); }
+
+  .feed { flex: 1; width: 100%; max-width: 800px; margin: 0 auto; padding: 24px 24px 24px; }
+  .turn + .turn { margin-top: 30px; }
+  .you { margin-left: auto; max-width: 85%; width: fit-content; padding: 10px 14px; border-radius: 16px 16px 4px 16px; background: var(--surface-2); color: var(--strong); border: 1px solid var(--border); white-space: pre-wrap; }
+  .you-meta { text-align: right; color: var(--faint); font-size: var(--fs-xs); margin: 4px 2px 16px; }
+  .agent > p { margin: 10px 0; color: var(--text); line-height: 1.6; }
+  .agent > p.intent { color: var(--strong); font-weight: 500; margin-top: 0; }
+  .agent .z:last-of-type { border-bottom: 1px solid var(--border); }
+  .steer { display: flex; gap: 8px; align-items: baseline; margin: 10px 0; padding: 6px 10px; border-left: 2px solid var(--strong); color: var(--text); font-size: var(--fs-sm); background: var(--lift); }
+  .recap { margin-top: 14px; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--fs-sm); background: var(--surface); }
+  .recap b { color: var(--strong); font-weight: 600; }
+  .waiting { display: flex; align-items: center; gap: 10px; margin-top: 14px; color: var(--muted); font-size: var(--fs-sm); }
+  .waiting b { color: var(--text); font-weight: 500; }
+  .interrupted { margin-top: 12px; padding: 8px 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius); color: var(--text); font-size: var(--fs-sm); }
+  .askbox { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .askbox span { flex: 1 1 240px; }
+  .fade-in { animation: fadein .25s ease-out; }
+  @keyframes fadein { from { opacity: 0; transform: translateY(4px); } }
+  @media (prefers-reduced-motion: reduce) { .fade-in { animation: none; } }
+
+  .dock { position: sticky; bottom: 0; z-index: 5; background: linear-gradient(to bottom, transparent, var(--bg) 22px); padding: 22px 24px 16px; }
+  .dock-in { max-width: 800px; margin: 0 auto; }
+  .team { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); margin-bottom: 8px; overflow: hidden; }
+  .team[hidden] { display: none; }
+  .team .head { display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-bottom: 1px solid var(--border); }
+  .team .head .label { margin: 0; }
+  button.head { width: 100%; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+  .team:not(.open) .head { border-bottom: 0; }
+  .team:not(.open) .mate { display: none; }
+  .team-sum { flex: 1; min-width: 0; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .team .head .i { width: 14px; height: 14px; color: var(--faint); transition: transform var(--t); }
+  .team.open .head .i { transform: rotate(180deg); }
+  .with-panel .team { display: none; }
+  .team .mate { display: grid; grid-template-columns: 16px 64px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 4px 12px; font-size: var(--fs-sm); }
+  .team .mate .who { font-family: var(--mono); color: var(--strong); font-size: var(--fs-xs); }
+  .team .mate .what { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .queued { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+
+  .panel { border-left: 1px solid var(--border); background: var(--bg); position: sticky; top: 0; height: 100vh; overflow: auto; padding: 14px 16px 32px; }
+  .panel[hidden] { display: none; }
+  .panel .ph { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .panel .ph b { color: var(--strong); font-weight: 600; }
+  .panel section + section { margin-top: 22px; }
+  .panel section[hidden] { display: none; }
+  .todo { display: flex; gap: 8px; align-items: baseline; font-size: var(--fs-sm); padding: 3px 0; }
+  .todo.done { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
+  .todo.now { color: var(--strong); font-weight: 500; }
+  .files button { display: flex; width: 100%; gap: 8px; align-items: baseline; padding: 4px 0; border: 0; background: none; cursor: pointer; text-align: left; font-size: var(--fs-sm); }
+  .files button code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .files button:hover code { color: var(--strong); text-decoration: underline; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: var(--fs-xs); color: var(--muted); }
+  .kv span:nth-child(even) { color: var(--text); font-family: var(--mono); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  @media (max-width: 1280px) { .sess.with-panel { grid-template-columns: minmax(0, 1fr); } .panel { position: fixed; right: 0; top: 0; bottom: 0; width: min(360px, 100vw); z-index: 45; height: auto; box-shadow: -16px 0 40px rgba(0,0,0,.3); } }
+  @media (max-width: 900px) { .s-meta .sb { margin-left: 0; width: 100%; } }
+  @media (max-width: 640px) {
+    body[data-page="session"] .tabbar { display: none; }
+    .s-head { padding: 10px 16px; }
+    .s-meta .tag.hide-m { display: none; }
+    .feed { padding: 16px; }
+    .dock { padding: 14px 10px calc(10px + env(safe-area-inset-bottom)); }
+    .you { max-width: 92%; }
+    .team .mate { grid-template-columns: 16px 56px minmax(0, 1fr); }
+    .team .mate .num { display: none; }
+    .s-title .txt-sm { display: none; }
+    .panel { width: 100vw; }
+    .dock .pill span, .dock .pill .chev, .dock [data-mic] { display: none; }
+    .dock .cmp-bar { flex-wrap: nowrap; }
+    .dock .seg.sm button { white-space: nowrap; }
+  }
+</style>
+</head>
+<body data-page="session">
+<div class="sess with-panel" id="sess">
+  <div class="s-col">
+    <header class="s-head">
+      <div class="s-title">
+        <a class="btn ghost icon" href="index.html" title="Cockpit" data-ico="left"></a>
+        <span class="st run" id="s-state"></span>
+        <h1 id="s-title">Corrige le parseur SSE Gemini</h1>
+        <button class="btn" type="button" id="undo-btn" title="Annuler le tour" data-ico="undo"><span class="txt-sm">Annuler le tour</span></button>
+        <button class="btn" type="button" id="stop-btn" title="Interrompre (Échap)" data-ico="stop"><span class="txt-sm">Interrompre</span></button>
+        <button class="btn icon" type="button" id="panel-btn" title="Panneau (p)" data-ico="panel"></button>
+      </div>
+      <div class="s-meta" id="s-meta">
+        <span class="tag mono" data-ico="branch">fix/gemini-sse</span>
+        <span class="tag mono hide-m">tomorrow-code</span>
+        <a class="tag mono hide-m" href="objectifs.html" style="text-decoration:none">#88</a>
+        <span class="sb"><span>contexte <b>46 %</b></span><span>cache <b>91 %</b></span><span>coût <b id="cost">3 % de 5 h</b></span></span>
+      </div>
+    </header>
+
+    <div class="feed" id="feed">
+      <div class="turn" id="turn1">
+        <div class="you">Les blocs <code>thought</code> de Gemini disparaissent quand le stream coupe au milieu. Corrige et ajoute un test.</div>
+        <div class="you-meta">toi · 14:20</div>
+        <div class="agent">
+          <p class="intent">Trouve où le décodeur perd les blocs coupés.</p>
+          <details class="z"><summary><span class="what">Raisonnement</span><span class="side num">14 s</span></summary>
+            <div class="body"><p>Le symptôme n'apparaît qu'avec des chunks longs : le tampon est probablement vidé avant que le bloc soit complet. Je commence par les appels à <code>decode</code>.</p>
+            <button class="raw-toggle">voir le brut</button><pre class="code raw" hidden>thinking_tokens: 1 204 · signature: 9f3c…e1</pre></div></details>
+          <details class="z"><summary><span class="what">Grep <code>"thought"</code> dans <code>crates/tmrw-provider</code></span><span class="side num">9 résultats</span></summary>
+            <div class="body"><p>3 dans <code>gemini/wire.rs</code>, 4 dans <code>gemini/mod.rs</code>, 2 dans les tests.</p></div></details>
+          <details class="z"><summary><span class="what">Read <code>gemini/wire.rs</code></span><span class="side num">212 lignes</span></summary>
+            <div class="body"><p>Le décodeur SSE de Gemini : un tampon, une boucle sur les lignes <code>data:</code>. <button class="raw-toggle" data-open="crates/tmrw-provider/src/gemini/wire.rs">ouvrir le fichier</button></p></div></details>
+          <p>Le décodeur vide son tampon à chaque événement : un bloc <code>thought</code> coupé sur deux chunks est perdu. Je garde le reste du tampon jusqu'au chunk suivant.</p>
+          <details class="z" open><summary><span class="what">Edit <code>gemini/wire.rs</code></span><span class="side"><span class="plus">+8</span><span class="minus">−3</span></span></summary>
+            <div class="body"><pre class="diff"><span class="hunk">@@ -131,9 +131,14 @@ impl SseDecoder</span><span>     let end = match self.buf.iter().rposition(|b| *b == b'\n') {</span><span class="d">-        Some(i) =&gt; i,</span><span class="a">+        Some(i) =&gt; i + 1,</span><span class="a">+        // Pas de fin de ligne : le bloc continue au chunk suivant.</span><span>         None =&gt; return Vec::new(),</span><span>     };</span><span class="d">-    self.buf.clear();</span><span class="d">-    let ready = self.buf.clone();</span><span class="a">+    let rest = self.buf.split_off(end);</span><span class="a">+    let ready = std::mem::replace(&amp;mut self.buf, rest);</span></pre></div></details>
+          <details class="z"><summary><span class="what">Edit <code>tests/gemini.rs</code> · test <code>thought_split_across_chunks</code></span><span class="side"><span class="plus">+34</span></span></summary>
+            <div class="body"><p>Coupe un bloc <code>thought</code> à chaque octet possible et vérifie que le texte reconstitué est identique.</p></div></details>
+          <details class="z"><summary><span class="what">Bash <code>cargo test -p tmrw-provider</code></span><span class="side"><span class="ok">41 verts</span><span class="num">38 s</span></span></summary>
+            <div class="body"><pre class="code term">running 41 tests
+<span class="ln-ok">test gemini::thought_split_across_chunks ... ok</span>
+<span class="ln-ok">test gemini::stream_text_only ... ok</span>
+<span class="ln-dim">…</span>
+<span class="ln-ok">test result: ok. 41 passed; 0 failed</span></pre></div></details>
+          <div class="recap"><b>Bilan</b><span>2 fichiers modifiés</span><span class="ok">41 tests verts</span><span class="num">3 min 12 s</span><span class="num muted">1 % de 5 h</span></div>
+        </div>
+      </div>
+
+      <div class="turn" id="turn2">
+        <div class="you">Vérifie aussi le cas où le chunk coupe au milieu d'un caractère UTF-8, puis lance clippy.</div>
+        <div class="you-meta">toi · 14:27</div>
+        <div class="agent" id="live"></div>
+        <div class="waiting" id="waiting"><span class="st run"></span><span><b id="wait-what">lit ta demande</b> · <span class="num" id="wait-t">0 s</span></span></div>
+      </div>
+    </div>
+
+    <div class="dock">
+      <div class="dock-in">
+        <div class="team" id="team">
+          <button class="head" type="button" id="team-h" aria-expanded="false"><span class="label">Équipe <span class="n">3</span></span><span class="team-sum" id="team-sum"></span></button>
+          <div class="mate" data-m="explore"><span class="st wait"></span><span class="who">explore</span><span class="what">va chercher les autres décodeurs SSE</span><span class="num muted">—</span></div>
+          <div class="mate" data-m="tests"><span class="st wait"></span><span class="who">tests</span><span class="what">attend le correctif pour lancer la suite</span><span class="num muted">—</span></div>
+          <div class="mate" data-m="revue"><span class="st wait"></span><span class="who">revue</span><span class="what">confrontera le diff à l'ADR 0017</span><span class="num muted">—</span></div>
+        </div>
+        <div class="queued" id="queued"></div>
+        <div id="composer"></div>
+      </div>
+    </div>
+  </div>
+
+  <aside class="panel" id="panel" aria-label="Panneau de session">
+    <div class="ph"><b>Session</b><button class="btn ghost icon" type="button" id="panel-close" title="Fermer" data-ico="x"></button></div>
+    <section>
+      <div class="label">Todos</div>
+      <div id="todos">
+        <div class="todo done"><span class="st ok"></span>Trouver où les blocs sont perdus</div>
+        <div class="todo done"><span class="st ok"></span>Garder le reste du tampon</div>
+        <div class="todo done"><span class="st ok"></span>Test des blocs coupés</div>
+        <div class="todo now" data-t="utf8"><span class="st run"></span>Cas UTF-8 coupé</div>
+        <div class="todo" data-t="clippy"><span class="st wait"></span>clippy sur le workspace</div>
+      </div>
+    </section>
+    <section id="tree-sec">
+      <div class="label">Équipe</div>
+      <ul class="tree">
+        <li><div class="node"><span class="st run" data-tn="main"></span><span class="who">agent</span><span class="what">opus-5.5 · high</span></div>
+          <ul>
+            <li><div class="node"><span class="st wait" data-tn="explore"></span><span class="who">explore</span><span class="what">haiku-5.5 · lecture seule</span></div></li>
+            <li><div class="node"><span class="st wait" data-tn="tests"></span><span class="who">tests</span><span class="what">sonnet-5.5 · cargo test</span></div></li>
+            <li><div class="node"><span class="st wait" data-tn="revue"></span><span class="who">revue</span><span class="what">sonnet-5.5 · ADR 0017</span></div>
+              <ul><li><div class="node"><span class="st wait" data-tn="lint"></span><span class="who">clippy</span><span class="what">outil, lancé par la revue</span></div></li></ul>
+            </li>
+          </ul>
+        </li>
+      </ul>
+    </section>
+    <section>
+      <div class="label">Fichiers modifiés <span class="n" id="nfiles">2</span></div>
+      <div class="files" id="files">
+        <button type="button" data-open="crates/tmrw-provider/src/gemini/wire.rs"><code>crates/tmrw-provider/src/gemini/wire.rs</code><span class="plus" id="wire-plus">+8</span><span class="minus" id="wire-minus">−3</span></button>
+        <button type="button" data-open="crates/tmrw-provider/tests/gemini.rs"><code>crates/tmrw-provider/tests/gemini.rs</code><span class="plus" id="test-plus">+34</span></button>
+      </div>
+    </section>
+    <section>
+      <div class="label">Contexte <span class="sp"></span><span class="num" id="ctx-used" style="text-transform:none;letter-spacing:0"></span></div>
+      <div class="tmap" id="tmap"></div>
+      <p class="muted" style="font-size:var(--fs-xs);margin:0">Cache 91 % · compaction vers 160k · survole une case</p>
+    </section>
+    <section>
+      <div class="label">Détails</div>
+      <div class="kv">
+        <span>Worktree</span><span id="kv-wt">~/.tmrw/wt/fix-gemini-sse</span>
+        <span>Journal</span><span>sess_01JDQ7…4KX</span>
+        <span>Hôte</span><span>atlas</span>
+        <span>Ticket</span><span id="kv-tk">#88</span>
+      </div>
+    </section>
+  </aside>
+</div>
+
+<div class="sheet-scrim" id="sheet" hidden>
+  <div class="sheet" role="dialog" aria-label="Aperçu de fichier">
+    <div class="sheet-head"><code id="sheet-path"></code><span class="tag" id="sheet-tag"></span><button class="btn ghost icon" type="button" data-close-sheet title="Fermer (Échap)" data-ico="x"></button></div>
+    <div class="code-view" id="sheet-code"></div>
+  </div>
+</div>
+
+<script>
+  const { icon, toast, composer, typeInto, pulse } = window.TMRW;
+  document.querySelectorAll("[data-ico]").forEach(el => el.insertAdjacentHTML("afterbegin", icon(el.dataset.ico)));
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+  // ---------- Panneau ----------
+  const sess = document.getElementById("sess");
+  const panel = document.getElementById("panel");
+  let panelOpen = (() => { try { const v = localStorage.getItem("tmrw-panel"); return innerWidth >= 1280 && v !== "0"; } catch (e) { return innerWidth >= 1280; } })();
+  function setPanel(open, remember = true) {
+    panelOpen = open; panel.hidden = !open; sess.classList.toggle("with-panel", open);
+    if (remember) try { localStorage.setItem("tmrw-panel", open ? "1" : "0"); } catch (e) {}
+  }
+  setPanel(panelOpen, false);
+  document.getElementById("panel-btn").onclick = () => setPanel(!panelOpen);
+  document.getElementById("panel-close").onclick = () => setPanel(false);
+
+  // ---------- Carte du contexte ----------
+  function renderCtx(groups, free) {
+    document.getElementById("tmap").innerHTML = groups.map(g => {
+      const tot = g.items.reduce((a, [, v]) => a + v, 0);
+      return `<div class="col" style="flex:${tot} 1 0">${g.items.map(([n, v]) =>
+        `<div class="cell ${g.c}" style="flex:${v} 1 0" data-tip="<b>${n}</b><div class='row'><span>${g.name}</span><span>${v}k tokens</span></div>">${v >= 15 ? n : ""}</div>`).join("")}</div>`;
+    }).join("") + `<div class="col" style="flex:${free} 1 0"><div class="cell free" style="flex:1" data-tip="<b>Libre</b><div class='row'><span>avant compaction</span><span>${free - 40}k</span></div><div class='row'><span>fenêtre totale</span><span>${free}k</span></div>"></div></div>`;
+    document.getElementById("ctx-used").textContent = `${200 - free}k / 200k`;
+  }
+  renderCtx([
+    { name: "Système", c: "c0", items: [["prompt système", 5], ["CLAUDE.md", 3]] },
+    { name: "Outils", c: "c1", items: [["définitions d'outils", 9], ["MCP chrome-devtools", 3]] },
+    { name: "Historique", c: "c2", items: [["tour 1", 26], ["tour 2", 15]] },
+    { name: "Fichiers lus", c: "c3", items: [["gemini/wire.rs", 11], ["gemini/mod.rs", 8], ["tests/gemini.rs", 7], ["autres", 5]] },
+  ], 108);
+
+  // ---------- Diff : unifié ou côte à côte ----------
+  function enhanceDiff(pre) {
+    if (pre.dataset.enh) return; pre.dataset.enh = 1;
+    const lines = [...pre.children].filter(s => !s.classList.contains("hunk"));
+    const L = [], R = [];
+    for (let k = 0; k < lines.length;) {
+      if (!lines[k].className) { L.push(["", lines[k].innerHTML]); R.push(["", lines[k].innerHTML]); k++; continue; }
+      const d = [], a = [];
+      while (k < lines.length && lines[k].className === "d") d.push(lines[k++].innerHTML);
+      while (k < lines.length && lines[k].className === "a") a.push(lines[k++].innerHTML);
+      for (let m = 0; m < Math.max(d.length, a.length); m++) {
+        L.push(d[m] !== undefined ? ["d", d[m].replace(/^-/, " ")] : ["e", ""]);
+        R.push(a[m] !== undefined ? ["a", a[m].replace(/^\+/, " ")] : ["e", ""]);
+      }
+    }
+    const split = document.createElement("div");
+    split.className = "split"; split.hidden = true;
+    split.innerHTML = [L, R].map(side => `<div>${side.map(([c, h]) => `<span class="${c}">${h}</span>`).join("")}</div>`).join("");
+    const tools = document.createElement("div");
+    tools.className = "diff-tools";
+    tools.innerHTML = `<div class="seg" role="group" aria-label="Vue du diff"><button type="button" aria-pressed="true" data-v="u">Unifié</button><button type="button" aria-pressed="false" data-v="s">Côte à côte</button></div>`;
+    tools.addEventListener("click", e => {
+      const b = e.target.closest("[data-v]"); if (!b) return;
+      tools.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+      pre.hidden = b.dataset.v === "s"; split.hidden = b.dataset.v !== "s";
+    });
+    pre.before(tools); pre.after(split);
+  }
+  document.querySelectorAll("pre.diff").forEach(enhanceDiff);
+
+  // ---------- Aperçu de fichier ----------
+  const SRC = {
+    "crates/tmrw-provider/src/gemini/wire.rs": { start: 124, chg: [130, 131, 134, 135, 136, 137, 138, 139], lines: [
+      "/// Décodeur SSE de l'API Gemini : découpe le flux en événements `data:`.",
+      "impl SseDecoder {",
+      "    pub(crate) fn decode(&mut self, chunk: &[u8]) -> Vec<Part> {",
+      "        self.buf.extend_from_slice(chunk);",
+      "        // Seules les lignes complètes sont décodées.",
+      "        let end = match self.buf.iter().rposition(|b| *b == b'\\n') {",
+      "            Some(i) => i + 1,",
+      "            // Pas de fin de ligne : le bloc continue au chunk suivant.",
+      "            None => return Vec::new(),",
+      "        };",
+      "        let rest = self.buf.split_off(end);",
+      "        let ready = std::mem::replace(&mut self.buf, rest);",
+      "        let text = match std::str::from_utf8(&ready) {",
+      "            Ok(t) => t,",
+      "            Err(e) => return self.keep_tail(ready, e.valid_up_to()),",
+      "        };",
+      "        text.lines().filter_map(parse_data_line).collect()",
+      "    }",
+      "}",
+    ] },
+    "crates/tmrw-provider/tests/gemini.rs": { start: 210, chg: [212, 213, 214, 215, 216, 217, 218, 219, 220], lines: [
+      "",
+      "#[test]",
+      "fn thought_split_across_chunks() {",
+      "    let body = sse(&[r#\"{\"thought\":true,\"text\":\"je réfléchis\"}\"#]);",
+      "    for cut in 1..body.len() {",
+      "        let mut d = SseDecoder::default();",
+      "        let mut parts = d.decode(&body[..cut]);",
+      "        parts.extend(d.decode(&body[cut..]));",
+      "        assert_eq!(thinking_text(&parts), \"je réfléchis\", \"coupure à {cut}\");",
+      "    }",
+      "}",
+    ] },
+  };
+  const hl = s => esc(s)
+    .replace(/(\/\/.*)$/, '<span class="c">$1</span>')
+    .replace(/\b(fn|let|mut|match|return|impl|pub|for|in|crate|Some|None|Ok|Err)\b/g, '<span class="k">$1</span>');
+  function openFile(path) {
+    const f = SRC[path]; if (!f) return;
+    document.getElementById("sheet-path").textContent = path;
+    document.getElementById("sheet-tag").textContent = `${f.chg.length} lignes modifiées`;
+    document.getElementById("sheet-code").innerHTML = f.lines.map((l, k) => {
+      const n = f.start + k;
+      return `<div class="l ${f.chg.includes(n) ? "chg" : ""}"><i>${n}</i><span>${hl(l) || " "}</span></div>`;
+    }).join("");
+    document.getElementById("sheet").hidden = false;
+  }
+  document.addEventListener("click", e => {
+    const o = e.target.closest("[data-open]"); if (o) { e.preventDefault(); openFile(o.dataset.open); }
+    if (e.target.closest("[data-close-sheet]") || e.target.id === "sheet") document.getElementById("sheet").hidden = true;
+  });
+
+  // ---------- Composer ----------
+  const steers = [];
+  function renderQueued() {
+    document.getElementById("queued").innerHTML = steers.map(s => `<span class="tag">${icon("right")}${esc(s.length > 48 ? s.slice(0, 48) + "…" : s)}</span>`).join("");
+  }
+  const MODELS = [{ label: "opus-5.5 · high" }, { label: "opus-5.5 · medium" }, { label: "sonnet-5.5 · high" }, { label: "gpt-5.3-codex · high" }];
+  const ACCOUNTS = [{ label: "perso", note: "87 % de 5 h", icon: "claude" }, { label: "pro", note: "23 % de 5 h", icon: "claude" }, { label: "openai-api", note: "18,40 $", icon: "openai" }];
+  const PERMS = [{ label: "Demander", note: "chaque action risquée" }, { label: "Auto", note: "juge + règles" }, { label: "Plan", note: "proposer avant d'agir" }];
+  const cmp = composer(document.getElementById("composer"), {
+    placeholder: "Réorienter l'agent… il en tient compte au prochain point d'arrêt",
+    pills: [
+      { id: "model", icon: "bot", title: "Modèle et effort", options: MODELS },
+      { id: "account", icon: "user", title: "Compte", options: ACCOUNTS },
+      { id: "perm", icon: "lock", title: "Permissions", options: PERMS },
+    ],
+    sendModes: true,
+    onChange: (id, it) => {
+      if (id === "model") toast(`${it.label} au prochain tour · le cache est gardé jusque-là`);
+      if (id === "account") toast(`Bascule sur ${it.label} au prochain pas`);
+      if (id === "perm") toast(`Permissions : ${it.label}`, { ms: 1800 });
+    },
+    onSubmit: (text, files, state) => {
+      if (stopped || i >= events.length) { addUserTurn(text, files); toast("Message envoyé · nouveau tour"); return; }
+      steers.push(text || files.map(f => f.name).join(", "));
+      renderQueued();
+      toast(state.send === "queue" ? "Mis en file · envoyé à la fin du tour" : "Réorientation envoyée · prise en compte au prochain point d'arrêt");
+    },
+  });
+  function addUserTurn(text, files) {
+    const t = document.createElement("div");
+    t.className = "turn fade-in";
+    t.innerHTML = `<div class="you">${esc(text)}${files.length ? `<div class="files">${files.map(f => `<span class="atch">${f.url ? `<img src="${f.url}" alt="">` : `<span class="att-ico">${icon("file")}</span>`}<span class="att-name"><b>${esc(f.name)}</b></span></span>`).join("")}</div>` : ""}</div><div class="you-meta">toi · maintenant</div>
+      <div class="waiting"><span class="st run"></span><span><b>lit ta demande</b></span></div>`;
+    document.getElementById("feed").append(t);
+    t.scrollIntoView({ behavior: "smooth", block: "end" });
+  }
+
+  // ---------- Flux simulé du tour en cours ----------
+  const live = document.getElementById("live");
+  const waitWhat = document.getElementById("wait-what");
+  const waitT = document.getElementById("wait-t");
+  function mate(m, st, what, t) {
+    const el = document.querySelector(`[data-m="${m}"]`);
+    if (el) { const s = el.querySelector(".st"); s.className = "st " + st; pulse(s); el.querySelector(".what").textContent = what; el.querySelector(".num").textContent = t; teamSum(); }
+    const tn = document.querySelector(`[data-tn="${m}"]`);
+    if (tn) { tn.className = "st " + st; pulse(tn); }
+  }
+  function teamSum() {
+    const ms = [...document.querySelectorAll(".team .mate")], c = k => ms.filter(m => m.querySelector(".st").classList.contains(k)).length;
+    const parts = [[c("run"), "au travail"], [c("ok"), "fini"], [c("wait"), "en attente"], [c("bad"), "en échec"]].filter(([n]) => n).map(([n, l]) => `${n} ${l}${n > 1 && l === "fini" ? "s" : ""}`);
+    const now = ms.find(m => m.querySelector(".st").classList.contains("run"));
+    document.getElementById("team-sum").textContent = parts.join(" · ") + (now ? ` — ${now.querySelector(".who").textContent} ${now.querySelector(".what").textContent}` : "");
+  }
+  teamSum(); document.getElementById("team-h").insertAdjacentHTML("beforeend", icon("down"));
+  document.getElementById("team-h").onclick = e => { const t = document.getElementById("team"); t.classList.toggle("open"); e.currentTarget.setAttribute("aria-expanded", String(t.classList.contains("open"))); };
+  function todo(id, st) {
+    const el = document.querySelector(`[data-t="${id}"]`);
+    if (!el) return;
+    el.querySelector(".st").className = "st " + st; pulse(el.querySelector(".st"));
+    el.classList.toggle("now", st === "run"); el.classList.toggle("done", st === "ok");
+  }
+  const T1 = ["running 42 tests", "test gemini::stream_text_only ... ok", "test gemini::stream_tool_call ... ok", "test gemini::thought_split_across_chunks ... ok",
+    "test gemini::usage_metadata ... ok", "test openai::stream_text_only ... ok", "test compat::ollama_profile ... ok"];
+  let events = [
+    { type: "p", html: `<p class="intent">Couvre la coupure au milieu d'un caractère UTF-8, puis vérifie avec clippy.</p>`, wait: "lance 3 sous-agents" },
+    { html: `<details class="z"><summary><span class="what">Sous-agents lancés · <code>explore</code>, <code>tests</code>, <code>revue</code></span><span class="side num">3</span></summary><div class="body"><p>explore cherche les autres décodeurs, tests attend le correctif, revue relira le diff.</p></div></details>`,
+      wait: "attend explore", run: () => mate("explore", "run", "cherche les autres décodeurs SSE du dépôt", "0 s") },
+    { html: `<details class="z"><summary><span class="what">Sous-agent <code>explore</code> · autres décodeurs SSE</span><span class="side"><span class="ok">fini</span><span class="num">18 s</span></span></summary><div class="body"><p>OpenAI et Anthropic gardent déjà le reste du tampon. Seul Gemini était concerné.</p></div></details>`,
+      wait: "écrit le test UTF-8", run: () => mate("explore", "ok", "aucun autre décodeur concerné", "18 s") },
+    { html: `<details class="z"><summary><span class="what">Edit <code>tests/gemini.rs</code> · test <code>thought_split_inside_utf8_char</code></span><span class="side"><span class="plus">+21</span></span></summary><div class="body"><p>Coupe « é » et « 🦀 » entre deux chunks.</p></div></details>`,
+      wait: "lance les tests", run: () => { mate("tests", "run", "cargo test -p tmrw-provider", "0 s"); document.getElementById("test-plus").textContent = "+55"; } },
+    { term: { cmd: "cargo test -p tmrw-provider", lines: T1.concat(["test gemini::thought_split_inside_utf8_char ... FAILED", "", "thread panicked at 'byte index 3 is not a char boundary'", "test result: FAILED. 41 passed; 1 failed"]), result: `<span class="bad">1 échec</span><span class="num">36 s</span>` },
+      wait: "analyse l'échec", run: () => mate("tests", "bad", "1 échec : coupure dans un caractère", "36 s") },
+    { type: "p", html: `<p>Le décodage UTF-8 se fait avant la découpe en lignes. Je ne décode que la partie complète du tampon et je garde la fin pour le chunk suivant.</p>`, wait: "corrige le décodage" },
+    { html: `<details class="z" open><summary><span class="what">Edit <code>gemini/wire.rs</code></span><span class="side"><span class="plus">+5</span><span class="minus">−2</span></span></summary><div class="body"><pre class="diff"><span class="hunk">@@ -143,6 +143,9 @@ impl SseDecoder</span><span class="d">-    let text = String::from_utf8_lossy(&amp;ready);</span><span class="d">-    for line in text.lines() {</span><span class="a">+    let text = match std::str::from_utf8(&amp;ready) {</span><span class="a">+        Ok(t) =&gt; t,</span><span class="a">+        Err(e) =&gt; return self.keep_tail(ready, e.valid_up_to()),</span><span class="a">+    };</span><span class="a">+    for line in text.lines() {</span><span>         if let Some(p) = parse_data_line(line) {</span></pre></div></details>`,
+      wait: "relance les tests", run: () => { mate("tests", "run", "cargo test -p tmrw-provider", "0 s"); document.getElementById("wire-plus").textContent = "+13"; document.getElementById("wire-minus").textContent = "−5"; } },
+    { term: { cmd: "cargo test -p tmrw-provider", lines: T1.concat(["test gemini::thought_split_inside_utf8_char ... ok", "test result: ok. 42 passed; 0 failed"]), result: `<span class="ok">42 verts</span><span class="num">35 s</span>` },
+      wait: "lance clippy sur le workspace", run: () => { mate("tests", "ok", "42 tests verts", "35 s"); mate("revue", "run", "confronte le diff à l'ADR 0017", "0 s"); mate("lint", "run", "", ""); todo("utf8", "ok"); todo("clippy", "run"); } },
+    { term: { cmd: "cargo clippy --workspace --all-targets -- -D warnings", lines: ["    Checking tmrw-provider v0.1.0", "    Checking tmrw-core v0.1.0", "    Checking tmrw v0.1.0", "    Finished `dev` profile in 51.8s"], result: `<span class="ok">propre</span><span class="num">52 s</span>` },
+      wait: "attend la revue", run: () => { mate("lint", "ok", "", ""); mate("revue", "ok", "ADR 0017 respectée", "41 s"); todo("clippy", "ok"); } },
+    { type: "p", html: `<p>Les deux cas de coupure sont couverts et le workspace est propre. La revue ne relève aucun écart à l'ADR 0017.</p>` },
+    { html: `<div class="recap"><b>Bilan</b><span>2 fichiers modifiés</span><span class="ok">42 tests verts</span><span class="ok">clippy propre</span><span class="num">4 min 05 s</span><span class="num muted">2 % de 5 h</span></div>`, done: true },
+  ];
+
+  function runTerm(ev) {
+    return new Promise(res => {
+      const d = document.createElement("details");
+      d.className = "z fade-in"; d.open = true;
+      d.innerHTML = `<summary><span class="what">Bash <code>${esc(ev.term.cmd)}</code></span><span class="side"><span class="muted">en cours…</span></span></summary>
+        <div class="body"><div class="term-head"><span class="st run"></span>sortie en direct</div><pre class="code term"></pre></div>`;
+      live.append(d);
+      const out = d.querySelector("pre"); let k = 0;
+      const tick = setInterval(() => {
+        if (stopped) { clearInterval(tick); return; }
+        const l = ev.term.lines[k++];
+        const cls = /FAILED|panicked/.test(l) ? "ln-bad" : /\bok\b|Finished|passed; 0 failed/.test(l) ? "ln-ok" : /Checking|running/.test(l) ? "ln-dim" : "";
+        out.insertAdjacentHTML("beforeend", `<span class="${cls}">${esc(l)}</span>\n`);
+        out.scrollTop = out.scrollHeight;
+        if (k >= ev.term.lines.length) {
+          clearInterval(tick);
+          d.querySelector(".side").innerHTML = ev.term.result;
+          d.querySelector(".term-head").remove();
+          setTimeout(() => { d.open = ev.term.lines.some(x => /FAILED/.test(x)); res(); }, 700);
+        }
+      }, 160);
+    });
+  }
+
+  let i = 0, secs = 0, stopped = false;
+  const timer = setInterval(() => { if (!stopped && waitT.isConnected) { secs++; waitT.textContent = secs + " s"; } }, 1000);
+  async function step() {
+    if (stopped || i >= events.length) return;
+    const ev = events[i++];
+    if (steers.length) {
+      const s = steers.shift();
+      live.insertAdjacentHTML("beforeend", `<div class="steer fade-in">${icon("right")}<span>Pris en compte : « ${esc(s)} »</span></div>`);
+      renderQueued();
+    }
+    if (ev.term) await runTerm(ev);
+    if (ev.html) {
+      const wrap = document.createElement("div");
+      wrap.innerHTML = ev.html;
+      for (const c of [...wrap.children]) {
+        c.classList.add("fade-in"); live.append(c);
+        c.querySelectorAll("pre.diff").forEach(enhanceDiff);
+        if (ev.type === "p") await typeInto(c);
+      }
+    }
+    ev.run?.();
+    if (ev.done) { finish(); return; }
+    if (ev.ask) { ask(ev.ask); return; }
+    waitWhat.textContent = ev.wait; secs = 0; waitT.textContent = "0 s";
+    setTimeout(step, ev.type === "p" ? 900 : 2200);
+  }
+  function finish() {
+    clearInterval(timer);
+    document.getElementById("waiting")?.remove();
+    const st = document.getElementById("s-state"); st.className = "st wait"; pulse(st);
+    mate("main", "ok", "", "");
+    document.getElementById("team").hidden = true;
+    document.querySelector(".logo")?.classList.remove("busy"); window.TMRW.favicon(false);
+    cmp.setPlaceholder("Répondre à l'agent…");
+  }
+  function ask(html) {
+    clearInterval(timer);
+    document.getElementById("waiting").outerHTML = `<div class="askbox fade-in" id="waiting">${html}</div>`;
+    const st = document.getElementById("s-state"); st.className = "st att"; pulse(st);
+    document.querySelector(".logo")?.classList.remove("busy"); window.TMRW.favicon(false);
+    cmp.setPlaceholder("Réponds, ou réoriente l'agent…");
+    i = events.length;
+  }
+
+  // ---------- Contrôles ----------
+  function interrupt() {
+    if (stopped || i >= events.length) return;
+    stopped = true;
+    clearInterval(timer);
+    document.getElementById("waiting").outerHTML = `<div class="interrupted fade-in" id="waiting">Interrompu par toi pendant « ${esc(waitWhat.textContent)} ». L'agent attend ta consigne.</div>`;
+    const st = document.getElementById("s-state"); st.className = "st pause"; pulse(st);
+    document.querySelectorAll(".team .st.run, .tree .st.run").forEach(s => s.className = "st pause");
+    toast("Tour interrompu · les sous-agents sont arrêtés");
+  }
+  document.getElementById("stop-btn").onclick = interrupt;
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") {
+      const sh = document.getElementById("sheet");
+      if (!sh.hidden) { sh.hidden = true; return; }
+      if (document.getElementById("palette")?.hidden !== false && !e.target.closest("textarea")) interrupt();
+    }
+    if (e.key === "p" && !e.target.closest("input, textarea, select")) setPanel(!panelOpen);
+  });
+  document.getElementById("undo-btn").onclick = () => {
+    const turn = document.getElementById("turn2");
+    stopped = true; clearInterval(timer);
+    turn.style.transition = "opacity var(--t)"; turn.style.opacity = ".35";
+    toast("Tour annulé · fichiers restaurés depuis le journal", {
+      undo: () => { turn.style.opacity = ""; toast("Annulation défaite · fichiers rétablis"); },
+      ms: 6000,
+    });
+  };
+
+  // ---------- Démarrage depuis l'accueil (session.html?new) ----------
+  if (location.search.includes("new")) {
+    let n = { text: "Corrige le test cassé de tmrw-store et ouvre la PR", files: [], repo: "tomorrow-code", mode: 0, account: "Compte auto" };
+    try { n = JSON.parse(sessionStorage.getItem("tmrw-new")) || n; } catch (e) {}
+    const title = n.text.length > 64 ? n.text.slice(0, 64) + "…" : n.text;
+    const slug = n.text.toLowerCase().normalize("NFD").replace(/[^a-z0-9 ]/g, "").trim().split(/\s+/).slice(0, 3).join("-");
+    document.title = title + " · tmrw";
+    document.getElementById("s-title").textContent = title;
+    document.getElementById("s-meta").innerHTML = `<span class="tag mono">${icon("branch")}tmrw/${esc(slug)}</span><span class="tag mono hide-m">${esc(n.repo)}</span><span class="tag">${esc(n.mode || "Équilibré")}</span><span class="sb"><span>contexte <b>9 %</b></span><span>cache <b>—</b></span><span>coût <b>0 %</b></span></span>`;
+    document.getElementById("turn1").remove();
+    document.querySelector("#turn2 .you").innerHTML = esc(n.text) + (n.files.length ? `<div class="files">${n.files.map(f => `<span class="atch"><span class="att-ico">${icon("file")}</span><span class="att-name"><b>${esc(f.name)}</b></span></span>`).join("")}</div>` : "");
+    document.querySelector("#turn2 .you-meta").textContent = "toi · maintenant";
+    document.getElementById("team").hidden = true;
+    document.getElementById("tree-sec").hidden = true;
+    document.getElementById("todos").innerHTML = `<div class="todo now"><span class="st run"></span>Comprendre la demande</div>`;
+    document.getElementById("files").innerHTML = `<p class="muted" style="font-size:var(--fs-xs);margin:0">Aucun pour l'instant.</p>`;
+    document.getElementById("nfiles").textContent = "0";
+    document.getElementById("kv-wt").textContent = `~/.tmrw/wt/${slug}`;
+    document.getElementById("kv-tk").textContent = "—";
+    document.querySelector(".panel .muted").textContent = "Cache froid au premier tour · survole une case";
+    renderCtx([
+      { name: "Système", c: "c0", items: [["prompt système", 5], ["CLAUDE.md", 3]] },
+      { name: "Outils", c: "c1", items: [["définitions d'outils", 9]] },
+      { name: "Historique", c: "c2", items: [["ta demande", 1]] },
+      { name: "Fichiers lus", c: "c3", items: [["decisions.md", 6]] },
+    ], 176);
+    events = [
+      { type: "p", html: `<p class="intent">Je prépare le terrain avant de toucher au code.</p>`, wait: "crée le worktree" },
+      { html: `<details class="z"><summary><span class="what">Worktree neuf depuis <code>main</code></span><span class="side num">0,4 s</span></summary><div class="body"><p><code>~/.tmrw/wt/${esc(slug)}</code>, journal ouvert.</p></div></details>`, wait: "lit le contexte" },
+      { html: `<details class="z"><summary><span class="what">Read <code>CLAUDE.md</code>, <code>docs/decisions.md</code></span><span class="side num">2 fichiers</span></summary><div class="body"><p>Commandes de vérification, pièges, ADR 0017.</p></div></details>`, wait: "rédige le plan" },
+      n.mode
+        ? { type: "p", html: `<p>J'ai 3 questions avant de partir seul. Elles sont groupées dans l'inbox ; dès que tu as répondu, j'avance et je te soumets la livraison avec ses preuves.</p>`,
+            ask: `<span><b class="strong">3 questions de cadrage</b> t'attendent dans l'inbox.</span><a class="btn primary" href="index.html">Répondre</a>` }
+        : { type: "p", html: `<p>Voici mon plan : reproduire le problème, corriger, prouver (tests, clippy), puis ouvrir la PR. Je pars, ou tu me réorientes ?</p>`,
+            ask: `<span><b class="strong">Plan prêt</b> · 4 étapes, environ 15 min.</span><button class="btn primary" type="button" data-go>Lancer</button><button class="btn ghost" type="button" data-steer>Réorienter</button>` },
+    ];
+    document.addEventListener("click", e => {
+      if (e.target.closest("[data-go]")) { toast("C'est parti · l'agent reproduit le problème"); e.target.closest(".askbox").remove(); }
+      if (e.target.closest("[data-steer]")) cmp.focus();
+    });
+  }
+
+  setTimeout(step, 900);
+</script>
+</body>
+</html>

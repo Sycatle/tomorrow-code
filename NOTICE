@@ -20,3 +20,12 @@ the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0):
 
 Files derived from these projects keep their original copyright notices and
 are distributed under the Apache License, Version 2.0.
+
+The web mockups (web/mockups/) embed the following fonts and icons:
+
+- Inter, Copyright The Inter Project Authors, SIL Open Font License 1.1
+  https://github.com/rsms/inter
+- JetBrains Mono, Copyright The JetBrains Mono Project Authors, SIL Open Font
+  License 1.1  https://github.com/JetBrains/JetBrainsMono
+- Lucide icons (inline SVG paths), Copyright Lucide Contributors, ISC License
+  https://lucide.dev

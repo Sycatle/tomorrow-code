@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sessions · tmrw</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/kit.js"></script>
+<style>
+  .places { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+  .pl { display: grid; grid-template-columns: auto auto; gap: 4px 10px; align-items: center; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: var(--fs-sm); min-width: 170px; }
+  .pl b { display: flex; align-items: center; gap: 6px; color: var(--strong); font-weight: 500; }
+  .pl .num { justify-self: end; color: var(--muted); }
+  .pl .num.full { color: var(--warn); }
+  .pl .slots { grid-column: 1 / -1; display: flex; gap: 3px; }
+  .pl .slots i { flex: 1; height: 5px; border-radius: 2px; background: var(--border); }
+  .pl .slots i.on { background: var(--run); }
+  .pl a { grid-column: 1 / -1; font-size: var(--fs-xs); color: var(--muted); }
+  .bar-f { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+  .bar-f .sp { flex: 1; }
+  .grp-h { display: flex; align-items: baseline; gap: 8px; margin: 22px 2px 8px; }
+  .grp-h b { color: var(--strong); font-weight: 600; }
+  .grp-h small { color: var(--muted); font-size: var(--fs-xs); }
+  .grp-h:first-of-type { margin-top: 0; }
+  .ses { display: grid; grid-template-columns: 16px minmax(0, 1fr) 150px 110px 64px 190px; gap: 12px; align-items: center; padding: 9px 14px; border-top: 1px solid var(--border); text-decoration: none; color: inherit; }
+  .ses:first-child { border-top: 0; }
+  .ses:hover { background: var(--hover); }
+  .ses { cursor: pointer; }
+  .ses .tx { min-width: 0; }
+  .ses .tx b { display: block; color: var(--strong); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ses .tx small { display: block; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ses .tx small .pdot { display: inline-block; margin-right: 5px; vertical-align: 1px; }
+  .ses .acc { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+  .ses .acc .i { width: 14px; height: 14px; }
+  .ses .br { font: var(--fs-xs) var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ses .num { text-align: right; color: var(--muted); font-size: var(--fs-xs); }
+  .ses .sa { display: flex; justify-content: flex-end; gap: 4px; opacity: 0; transition: opacity var(--t); }
+  .ses:hover .sa, .ses:focus-within .sa { opacity: 1; }
+  .ses.att .tx b { font-weight: 600; }
+  .ses .why { color: var(--text); }
+  .ses .why.warn { color: var(--warn); } .ses .why.bad { color: var(--bad); }
+  .qpos { font: 600 var(--fs-xs) var(--mono); color: var(--muted); }
+  @media (max-width: 900px) { .ses { grid-template-columns: 16px minmax(0, 1fr) 64px; } .ses .acc, .ses .br, .ses .sa { display: none; } }
+</style>
+</head>
+<body data-page="sessions">
+<main class="page">
+  <header class="page-head">
+    <div><h1>Sessions</h1><p id="sub"></p></div>
+    <div class="actions"><a class="btn primary" href="nouvelle.html">Nouvelle session</a></div>
+  </header>
+
+  <div class="places" id="places"></div>
+
+  <div class="bar-f">
+    <div class="chips" role="group" aria-label="État" id="chips"></div>
+    <span class="sp"></span>
+    <select class="select" id="acc" aria-label="Compte" style="width:auto;height:28px;font-size:var(--fs-sm)"><option value="">Tous les comptes</option></select>
+  </div>
+
+  <div id="groups"></div>
+</main>
+
+<script>
+  const { D, icon, toast, scope } = window.TMRW;
+  const inP = s => !scope || s.repo === scope;
+  const OBJ = Object.fromEntries(D.objectives.map(o => [o.id, o.name.split(" :")[0].split(" (")[0]]));
+  const ACC = Object.fromEntries(D.accounts.map(a => [a.id, a]));
+  const EXTRA = [
+    { id: "q1", title: "Banc comparatif contre Claude Code", repo: "tomorrow-code", branch: "—", state: "wait", status: "en file · démarre vers 15:10", account: "pro", cost: "—", dur: "—", ticket: "#87", obj: "t2" },
+    { id: "q2", title: "Règles .claude/rules dans le préfixe", repo: "tomorrow-code", branch: "—", state: "wait", status: "en file · après #79", account: "pro", cost: "—", dur: "—", ticket: "#80", obj: "t2" },
+    { id: "q3", title: "Import glTF : normales inversées", repo: "lowpoly-engine", branch: "—", state: "wait", status: "cette nuit · créneau 1 h–7 h", account: "openai-api", cost: "—", dur: "—", ticket: "#41", obj: null },
+    { id: "d1", title: "Journal SQLite en service", repo: "tomorrow-code", branch: "feat/journal", state: "ok", status: "livrée · PR #91 fusionnée", account: "perso", cost: "6 % de 5 h", dur: "1 h 02", ticket: "#91", obj: "perf" },
+    { id: "d2", title: "Router natif : mesure du taux de hit", repo: "tomorrow-code", branch: "feat/router-hit", state: "bad", status: "échec · clippy, 2 avertissements", account: "pro", cost: "2 % de 5 h", dur: "18 min", ticket: "#71", obj: "t4" },
+  ];
+  const ALL = [...D.sessions, ...EXTRA].filter(inP);
+  const G = [
+    ["att", "T'attendent", "une décision de toi et elles repartent"],
+    ["run", "Au travail", "dans leur worktree, sur leur compte"],
+    ["wait", "En file", "partent dès qu'une place se libère, dans cet ordre"],
+    ["pause", "En pause", "quota, créneau ou pause manuelle"],
+    ["bad", "À relancer", "échec ; l'agent a laissé son diagnostic"],
+    ["ok", "Finies aujourd'hui", ""],
+  ];
+  let st = "all";
+  const runs = ALL.filter(s => s.state === "run").length;
+  document.getElementById("sub").textContent = `${runs} au travail · ${ALL.filter(s => s.state === "att").length} t'attendent · ${ALL.filter(s => s.state === "wait").length} en file`;
+
+  // Places d'agents par projet : le plafond se règle dans Réglages, ici on voit qui l'occupe.
+  const CAP = { "tomorrow-code": 3, "sycode-v1": 1, "lowpoly-engine": 2 };
+  document.getElementById("places").innerHTML = D.projects.filter(p => !scope || p.id === scope).map(p => {
+    const used = D.sessions.filter(s => s.repo === p.id && s.state === "run").length, cap = CAP[p.id], u = Math.min(used, cap);
+    return `<div class="pl"><b><span class="pdot ${p.color}"></span>${p.id}</b><span class="num ${u >= cap ? "full" : ""}">${u} / ${cap} places${used > cap ? ` · +${used - cap}` : ""}</span><span class="slots">${Array.from({ length: cap }, (_, i) => `<i class="${i < u ? "on" : ""}"></i>`).join("")}</span><a href="reglages.html?s=${p.id}#agents">${used > cap ? `plein · ${used - cap} lancée au-delà, à la main` : u >= cap ? "plein · la file attend" : "régler le plafond"}</a></div>`;
+  }).join("") + `<div class="pl"><b>${icon("server")}atlas</b><span class="num">${runs} / 8 au total</span><span class="slots">${Array.from({ length: 8 }, (_, i) => `<i class="${i < runs ? "on" : ""}"></i>`).join("")}</span><a href="securite.html#hotes">46 % du processeur</a></div>`;
+
+  document.getElementById("chips").innerHTML = [["all", "Toutes"], ...G.map(([k, l]) => [k, l])].map(([k, l]) => { const n = k === "all" ? ALL.length : ALL.filter(s => s.state === k).length; return n || k === "all" ? `<button class="chip" type="button" aria-pressed="${k === st}" data-st="${k}">${l} <span class="muted">${n}</span></button>` : ""; }).join("");
+  const accSel = document.getElementById("acc");
+  accSel.innerHTML += D.accounts.map(a => `<option value="${a.id}">${a.name}</option>`).join("");
+
+  function row(s, i) {
+    const p = D.projects.find(x => x.id === s.repo), a = ACC[s.account];
+    const why = s.state === "pause" || s.state === "wait" ? "warn" : s.state === "bad" ? "bad" : "";
+    const acts = s.state === "run" ? `<button class="btn sm ghost" data-a="pause" type="button">Pause</button><a class="btn sm ghost" href="projet.html?p=${s.repo}">Terminal</a>`
+      : s.state === "wait" ? `<button class="btn sm ghost" data-a="up" type="button" title="Monter dans la file">↑</button><button class="btn sm ghost" data-a="now" type="button">Lancer maintenant</button>`
+      : s.state === "pause" ? `<button class="btn sm" data-a="resume" type="button">Reprendre</button>`
+      : s.state === "bad" ? `<button class="btn sm" data-a="retry" type="button">Relancer</button>`
+      : s.state === "att" ? `<a class="btn sm primary" href="index.html">Trancher</a>` : "";
+    return `<div class="ses ${s.state === "att" ? "att" : ""}" role="link" tabindex="0" data-href="${s.state === "ok" ? "livraison.html" : "session.html"}" data-id="${s.id}">
+      ${s.state === "wait" ? `<span class="qpos">${i + 1}</span>` : `<span class="st ${s.state}"></span>`}
+      <span class="tx"><b>${s.title}</b><small>${p ? `<span class="pdot ${p.color}"></span>` : ""}${scope ? "" : s.repo + " · "}${s.ticket || ""}${s.obj ? " · " + OBJ[s.obj] : ""} · <span class="why ${why}">${s.status}</span></small></span>
+      <span class="br" title="worktree">${s.branch}</span>
+      <span class="acc">${a ? icon(a.logo) + a.name : ""}</span>
+      <span class="num">${s.dur}</span>
+      <span class="sa">${acts}</span></div>`;
+  }
+  function render() {
+    const list = ALL.filter(s => (st === "all" || s.state === st) && (!accSel.value || s.account === accSel.value));
+    document.getElementById("groups").innerHTML = G.map(([k, l, hint]) => {
+      const xs = list.filter(s => s.state === k); if (!xs.length) return "";
+      return `<div class="grp-h"><b>${l}</b><span class="muted">${xs.length}</span><small>${hint}</small></div><div class="list">${xs.map(row).join("")}</div>`;
+    }).join("") || `<div class="card empty"><b>Aucune session</b>Rien ne correspond à ces filtres.</div>`;
+  }
+  document.getElementById("chips").addEventListener("click", e => { const c = e.target.closest("[data-st]"); if (!c) return; st = c.dataset.st; document.querySelectorAll("[data-st]").forEach(x => x.setAttribute("aria-pressed", String(x === c))); render(); });
+  accSel.onchange = render;
+  document.getElementById("groups").addEventListener("click", e => {
+    const b = e.target.closest("[data-a]");
+    if (!b) { const r = e.target.closest(".ses"); if (r && !e.target.closest("a")) location.href = r.dataset.href; return; }
+    e.preventDefault();
+    const s = ALL.find(x => x.id === b.closest("[data-id]").dataset.id);
+    const M = { pause: `${s.title} en pause au prochain point sûr`, up: `${s.title} monte dans la file`, now: `${s.title} démarre au-delà du plafond (une fois)`, resume: `${s.title} reprend sur pro`, retry: `${s.title} relancée avec le diagnostic de l'échec` };
+    toast(M[b.dataset.a], { undo: () => toast("Annulé") });
+  });
+  render();
+</script>
+</body>
+</html>

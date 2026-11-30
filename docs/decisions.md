@@ -619,3 +619,192 @@ l'ADR 0010.
 - **Login Gemini CLI (#65) :** gardé et marqué expérimental. L'identifiant OAuth et la forme de
   l'API Code Assist sont vérifiés dans le code source de Gemini CLI. Même position que pour
   l'OAuth Claude vis-à-vis des conditions du fournisseur.
+
+## Cadrage de la suite (2026-11-29, second tour)
+
+- **Suivi :** GitHub Project « Tomorrow Code » (n° 10). Le champ `Ordre` donne la séquence, le champ
+  `Bloc` le regroupement. « Go » prend le plus petit `Ordre` encore en `Todo`.
+- **Banc comparatif (#87) après #59 et #79 :** mesurer avant que le contexte soit borné et que
+  `CLAUDE.md` soit chargé pénaliserait tmrw sur les tâches longues et fausserait la comparaison.
+- **Critères de la tranche 2 sans ticket :** ouverts en #79 à #86. #79 (`CLAUDE.md` dans le préfixe,
+  absent jusqu'ici) part avec #59, avant le banc. Les autres suivent le banc, avant la sécurité.
+- **#58 conditionnel :** fait seulement si le rapport de #87 montre une allocation ou un temps par
+  tour au-delà d'une cible.
+
+## Client web : direction et maquettes (2026-11-29)
+
+État en vigueur, consolidé et tenu à jour : `docs/specs/2-web.md`. Les sections ci-dessous restent l'historique.
+
+- **Maquettes :** `web/mockups/`, HTML avec données factices et flux SSE simulé, sans build ni
+  dépendance. Écrans : cockpit, inbox, session, nouvelle session, historique, livraison, comptes,
+  objectifs, sécurité. Planches comparées : `directions.html`, `couleurs.html`.
+- **Direction :** « Instrument », dense et précise, palette monochrome (neutres zinc). Elle remplace
+  pour le web la règle « palette ANSI du terminal », qui reste celle du TUI.
+- **Couleur :** seulement quand elle informe. Vert pour un succès, rouge pour un échec ou un geste
+  irréversible, ambre pour un avertissement (quota ≥ 85 %, budget). Une décision en attente se
+  repère par une pastille pleine, un titre en gras et un fond éclairci, sans couleur.
+- **Typographie et icônes :** Inter et JetBrains Mono embarquées en woff2 (OFL), icônes Lucide
+  inline (ISC). Dense sur desktop, cibles de 44 px et texte de 15 px sous 640 px.
+- **Navigation :** rail sur desktop, onglets en bas sur mobile, palette Ctrl-K partout. Un hôte par
+  page avec un sélecteur ; hors ligne, un bandeau et le dernier état grisé.
+- **Cockpit :** liste groupée (À décider, En cours, Livré aujourd'hui replié) plutôt que des
+  colonnes, pour tenir 50 sessions et rester identique sur téléphone.
+- **Inbox :** boutons sur la carte, avec quelques secondes pour annuler.
+- **Session :** interrompre, annuler le tour, réorienter, changer de modèle, d'effort, de compte et
+  de mode de permission. Les sous-agents forment un bloc « Équipe » au-dessus de la saisie, et le
+  panneau latéral est ouvert à partir de 1280 px.
+- **Lancement :** le web peut lancer une session (intention, dépôt, mode, compte). Le web reste un
+  cockpit de supervision, pas un second client complet.
+- **Tickets :** registre tmrw, avec un lien vers l'issue ou la PR GitHub.
+- **Notifications :** onglet ouvert et canaux, aucun service push tiers.
+- **Appairage :** QR code à usage unique (`tmrw web pair`), avec un écran pour révoquer les appareils.
+
+### Audit et pilotage (2026-11-30)
+
+- Gabarit commun centré, deux largeurs : 1180 px pour les écrans de supervision, 860 px pour les
+  écrans de lecture.
+- Menu en trois groupes (Travail, Pilotage, Système) pour tenir dix écrans.
+- Cockpit « attention d'abord » : une seule liste de sessions portant chacune son couloir de temps ;
+  la frise et les listes ne se répètent plus.
+- Inbox en liste + détail, tri au clavier et décisions par lot ; actions groupées aussi au cockpit.
+- Pilotage dans la durée : page Bilan (jour/semaine/mois, export Markdown), objectifs avec tendance et
+  date estimée, qualité par modèle et par compte dans la page Router.
+
+### Refonte : pilotage par exception et projets (2026-11-30)
+
+Remplace « Audit et pilotage » ci-dessus pour le menu et le cockpit.
+
+- tmrw web vise à remplacer VSCode : navigation dans les fichiers d'un projet et lancement des TUI
+  d'agents (terminaux persistants servis par le daemon), en plus de la supervision.
+- Projet = dossier local, dépôt GitHub facultatif ; hiérarchie hôte → projet → objectif → ticket → session.
+- Pilotage par exception : chaque objectif porte une enveloppe (autonomie, ce qui revient à l'humain,
+  budget, comptes, parallélisme, échéance) ; pilote automatique qui enchaîne les tickets dedans.
+- Menu : Aujourd'hui (file d'attention unique par impact + flotte), Objectifs (cartes, calendrier,
+  prévisions), Capacité, Journal ; Système en pied ; projets en dessous.
+- Couleur : accent noir et blanc (ce qui attend l'humain, action principale) ; couleurs de signal là où
+  elles informent (vert livré ou dans les temps, ambre risque ou quota, rouge bloqué ou échec, sarcelle
+  agents au travail) ; une couleur par projet ; le reste en neutres zinc.
+- Charge cognitive minimale : une question par écran, résumé par défaut et détail à la demande, une
+  action principale par élément, écran calme quand rien ne cloche.
+- Pas de bordure ou barre colorée sur le côté pour signaler un état ou une sélection : teinte de fond
+  ou couleur de l'icône à la place.
+
+## Objectifs et tickets : tmrw ne devient pas un tracker (2026-11-30)
+
+- Source des tickets : là où le projet vit. Adaptateurs en lecture et écriture : fichier du dépôt par
+  défaut (backlog, specs), GitHub Issues/Projects en premier adaptateur, Linear ensuite. Un projet sans
+  GitHub fonctionne.
+- Objectif = jalon existant du tracker (milestone, itération, projet Linear, section du backlog). tmrw
+  n'ajoute qu'une surcouche : enveloppe, pilote auto, prévision.
+- Avancement = tickets livrés avec preuves (PR fusionnée, critères vérifiés). Prévision = rythme 14 j
+  appliqué au reste, sans estimation à saisir.
+- Découpage : tmrw n'impose aucun processus. Chacun s'organise comme il veut (skills, à la main,
+  agent) ; tmrw lit le résultat et ne rentre pas en conflit avec les skills de l'utilisateur.
+
+## Simplifier par l'UX (2026-11-30)
+
+- Trois concepts au quotidien : projet, travail, décision. Objectif = regroupement venu du tracker
+  (un filtre, pas une page à gérer) ; session = détail d'un ticket ; compte choisi par le Router.
+- Autonomie par confiance gagnée : défaut prudent par projet ; tmrw observe les décisions et propose
+  d'élargir (« 12 fusions vertes acceptées sans retouche : je fusionne seul ? »), oui ou non. Le
+  formulaire d'enveloppe reste accessible, rarement utile.
+- Entrée unique : la page Aujourd'hui (90 % des visites) et une barre d'intention en tête (commande ou
+  question : « lance #87 », « pause perso », « où en est la tranche 2 ? »). Capacité, Journal, Système
+  passent en exploration (pied du menu, palette).
+- Avancement en tableau de bord : indicateurs, jauges et graphiques visibles d'emblée, vocabulaire
+  courant.
+- Tout est configurable, sans exception (autonomie, bascule de compte, Router, pilote auto, créneaux,
+  notifications, permissions…), avec une portée héritée : utilisateur → hôte → projet → objectif → session.
+- Extensions dynamiques par contexte : skills, agents, MCP, hooks et règles sont découverts dans
+  `~/.claude`, le `.claude/` du dépôt et les plugins ; l'interface ne propose que ceux du projet courant
+  (barre d'intention : `/` pour les skills, `@` pour les agents).
+- Sélecteur de contexte en tête du menu : « Tous les projets » par défaut (vue globale), puis les projets
+  regroupés par hôte ; il remplace le sélecteur d'hôte et la liste de projets du menu. Le contexte choisi
+  filtre toutes les pages (décisions, travail, comptes, extensions).
+- Nouveau projet : créer un dossier dans le dossier workspace (réglable), ouvrir un dossier existant ou
+  cloner depuis GitHub. tmrw détecte git, le dépôt GitHub, `.claude/` (skills, agents, MCP), CLAUDE.md,
+  le backlog et les milestones.
+- Réglages : thèmes + sélecteur de portée (global, projet, objectif) + recherche ; chaque réglage dit
+  « hérité » ou « modifié ici ». Parallélisme : auto par défaut, plafonds global, projet et objectif,
+  créneaux. Extensions : dans le contexte (/ et @, saisie de session, panneau projet) et listées dans
+  Réglages avec leur source.
+
+## Espace projet (lot B, 2026-11-30)
+
+- Plein écran, rail compact forcé : arbre (Fichiers, Recherche, Git avec commit), onglets centraux en
+  deux groupes au plus (fichier, terminal, diff, session ; Ctrl-\ découpe), panneau projet à droite
+  (sessions, objectifs, skills et agents du dépôt, dépôt, réglages). Ctrl-P ouvre un fichier,
+  Ctrl-` un shell, Ctrl-Maj-F cherche.
+- Éditeur léger : coloration, numéros, Ctrl-S ; pas de LSP. Un fichier qu'une session modifie porte un
+  point sarcelle et un bandeau : l'agent travaille dans son worktree, l'utilisateur dans sa copie,
+  aucun conflit avant la fusion ; « voir sa version » ouvre le diff.
+- Terminaux persistants servis par le daemon (claude, codex, tmrw, shell) ; fermer l'onglet masque le
+  terminal sans l'arrêter ; un terminal peut être rattaché à une session.
+- Sélecteur de worktree : copie de travail par défaut, worktrees des sessions en lecture seule.
+
+## Lot C : Capacité, Journal, Système, téléphone, états (2026-11-30)
+
+- Capacité parle en part de capacité (% de la semaine), pas en dollars, sauf pour les clés API ;
+  prévision de fin de semaine par compte, répartition par projet, charge par jour empilée par projet.
+- Journal = Bilan (jour, semaine, mois comparés à la période précédente ; export Markdown, envoi
+  sur un canal) + Sessions (recherche dans le journal complet).
+- Système = Hôtes (ressources, places d'agents, version, nettoyage des worktrees, hôte hors ligne
+  sans perte), Appareils, Maintenance (mise à jour au repos, sauvegarde, rétention, diagnostic
+  sans secrets), Journal de sécurité. Un hôte rejoint la flotte par un code à 6 chiffres.
+- Téléphone : l'espace projet garde l'éditeur plein écran, arbre et panneau en tiroirs.
+- États simulés dans toutes les maquettes (`?etat=chargement|vide|erreur|hors-ligne`, palette) ;
+  le premier lancement reprend compte et habitudes de Claude Code avant de demander un projet.
+- Nouvelle session : projet du contexte, objectif, autonomie héritée du projet (dérogeable pour la
+  session), compte ; si le plafond d'agents du projet est atteint, la session part en file et le dit.
+- Session : le bloc Équipe se replie en une ligne de synthèse et disparaît quand le panneau
+  (qui la montre déjà) est ouvert.
+- Sous forte charge, T'attend montre les 7 décisions à plus fort impact, puis regroupe le reste en
+  lots par type tranchables d'un coup, et propose d'en faire une règle quand elles se répètent.
+- Logo retenu : Horizon (un « t » dont la barre est l'horizon, un soleil qui se lève ; sarcelle
+  et qui monte quand un agent travaille), appliqué au menu, au rail compact et au favicon vivant.
+
+### Menu, Vue et saisie unique (maquettes web, 2026-11-30)
+
+- Menu : même squelette dans les deux contextes. Piloter (Vue, Objectifs, Tickets, Sessions) ; en vue globale,
+  les projets listés avec leur état ; dans un projet, Construire (Code, Pull requests, Extensions) et Projet
+  (journal, réglages), puis Capacité et Système en pied sous « Global ».
+- Nouvelles pages : Sessions (places par projet, file), Tickets (là où vit le projet), Pull requests
+  (contrôles, fusion auto si accordée), Extensions (skills, agents, MCP, hooks, instructions, par projet).
+- « Aujourd'hui » devient « Vue » : période Aujourd'hui (par défaut, non mémorisée), Depuis ta visite, 7 j,
+  30 j. La période change les chiffres, le livré et le fil ; T'attend, Travail et Comptes restent en direct.
+- La barre d'intention de la Vue est le composant de Nouvelle session, replié jusqu'au focus : pastilles
+  Projet, Objectif, Autonomie, Compte selon le contexte. En vue globale le projet est déduit du texte, sinon
+  demandé ; « Tout le workspace » lance sur le dossier racine. Un seul champ : question ou commande, réponse
+  sur place ; sinon, session. Une ligne sous le champ dit ce qui va se passer. La page Nouvelle session reste.
+
+### Stack du client web (2026-11-30)
+
+Remplace « pas de build JS séparé » (Cadrage détaillé, 2026-11-28) : l'espace projet a besoin de
+CodeMirror et de xterm.js, donc d'un bundler. Le binaire reste unique, le front y est embarqué.
+
+- Serveur Rust (`axum`, crate `tmrw-web` appelée par le daemon) ; front TypeScript + Solid compilé par
+  Vite et embarqué. Solid pour sa réactivité fine : un delta SSE ne touche que son nœud.
+- SSE pour les événements, POST pour les commandes, WebSocket pour les terminaux.
+- Le daemon local fédère les autres hôtes : le navigateur et le téléphone ne parlent qu'à lui.
+- Types TS générés depuis le core (`ts-rs`). Sans front compilé, le binaire se construit sans le web.
+- Calendrier : après la TUI quotidienne, avec le daemon (tranche 4). Détail : `docs/specs/2-web.md` § 1.
+
+### Construction du client web (2026-11-30)
+
+- Front construit avant le daemon, sur un contrat `ts-rs` figé et un faux serveur SSE/POST ; branchement réel
+  en tranche 4. Premier lot : squelette puis Vue. Maquettes réécrites en composants Solid, écarts corrigés
+  au portage.
+- PWA installable (manifest, service worker écrit à la main, hors ligne = état du § 6.3), sans Web Push.
+- Légèreté en priorité : budgets durcis et bloquants au build (Vue ≤ 40 Ko JS, ≤ 10 Ko CSS), banc front
+  à côté de `bench/baseline/perf.json`.
+- Feuille « Plus » sur téléphone ; règles allow/deny dans Réglages > Permissions et sécurité ; « Renvoyer… »
+  ouvre un champ de consigne ; planches de choix dans `web/mockups/archive/`.
+- Conventions (même jour) : contrat dans la crate `tmrw-web-types` ; protocole instantané + deltas numérotés ;
+  faux serveur Node ; pnpm, Biome, Vitest, Obscura au lieu de Playwright (spike W0, Chromium en repli pour
+  LCP et tas) ; i18n dès W1 ; une PR par lot ; fidélité aux maquettes vérifiée à la main. Détail : spec § 13.
+- Spike Solid contre Leptos (2026-11-30, liste de 50 sessions, Chrome headless local, `wasm-opt -Oz`) :
+  - Solid : 13,5 Ko bruts, 5,4 Ko gzip ; premier rendu 36-44 ms ; 50 mises à jour en ≤ 0,2 ms ; tas 1,5 Mo.
+  - Leptos CSR : 63 Ko de WASM + 24,5 Ko de JS, 31,5 Ko gzip ; premier rendu 56-100 ms ; 50 mises à jour en
+    ≤ 0,1 ms ; tas 1,2 Mo.
+  - Le rendu des deltas est équivalent, mais Leptos consomme 80 % du budget de 40 Ko avant la première
+    fonctionnalité, et le WASM grossit avec l'application. Solid est confirmé.

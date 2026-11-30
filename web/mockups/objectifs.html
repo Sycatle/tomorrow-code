@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Objectifs · tmrw</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/kit.js"></script>
+<style>
+  .bar-f { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 18px; }
+  .bar-f .sp { flex: 1; }
+  .chip .pdot { margin-right: 6px; vertical-align: 0; }
+  .lede { color: var(--muted); margin: 0 0 18px; }
+  .lede b { color: var(--strong); font-weight: 500; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .cards[hidden] { display: none; }
+  .oc { display: grid; gap: 10px; align-content: start; padding: 14px 15px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: inherit; text-decoration: none; transition: border-color var(--t); }
+  .oc:hover { border-color: var(--border-strong); }
+  .oc.risk { background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); }
+  .oc.blocked { background: var(--bad-bg); border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); }
+  .oc .top { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--muted); }
+  .oc .top .pn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .au { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; padding: 2px 0; }
+  .au .sw { width: 22px; height: 13px; border-radius: 99px; background: var(--border-strong); position: relative; }
+  .au .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--strong); transition: left var(--t); }
+  .au.on { color: var(--run); }
+  .au.on .sw { background: var(--run); }
+  .au.on .sw::after { left: 11px; background: #fff; }
+  .oc b { font-size: var(--fs-lg); color: var(--strong); font-weight: 600; line-height: 1.3; }
+  .pb { position: relative; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+  .pb i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--ok); }
+  .risk .pb i { background: var(--warn); } .blocked .pb i { background: var(--bad); }
+  .pb i.fc { background: var(--hatch); }
+  .oc .row { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); color: var(--muted); }
+  .oc .h { font-weight: 500; }
+  .oc.ok .h { color: var(--ok); } .oc.risk .h { color: var(--warn); } .oc.blocked .h { color: var(--bad); }
+  .oc .why { font-size: var(--fs-sm); color: var(--text); }
+  .oc .why .i { width: 14px; height: 14px; vertical-align: -2px; margin-right: 4px; }
+  .oc.risk .why .i { color: var(--warn); } .oc.blocked .why .i { color: var(--bad); }
+
+  .cal { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 12px 16px 14px; }
+  .cal[hidden] { display: none; }
+  .g-ax, .g-row { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px; align-items: center; }
+  .g-ax { height: 22px; }
+  .g-ax .tk, .g-row .tr { position: relative; height: 100%; }
+  .g-ax .tk span { position: absolute; transform: translateX(-50%); font: 10.5px var(--mono); color: var(--faint); white-space: nowrap; }
+  .g-ax .tk span.today { color: var(--strong); }
+  .g-row { height: 34px; border-top: 1px solid var(--border); color: inherit; text-decoration: none; }
+  .g-row:hover { background: var(--hover); }
+  .g-row .n { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-sm); }
+  .g-row .n span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .g-row .tr i { position: absolute; top: 50%; height: 10px; transform: translateY(-50%); border-radius: 3px; }
+  .g-row .tr .done { background: var(--ok); opacity: .8; }
+  .g-row.risk .tr .done { background: var(--warn); } .g-row.blocked .tr .done { background: var(--bad); }
+  .g-row .tr .fc { background: var(--hatch); border: 1px solid var(--border-strong); }
+  .g-row .tr .dl { width: 2px; height: 20px; background: var(--strong); border-radius: 1px; }
+  .g-row .tr .dl.late { background: var(--bad); }
+  .g-row .tr .tod { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--strong); opacity: .35; }
+  .cap { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .cap .label { margin-bottom: 6px; }
+  .cap svg { width: 100%; height: 64px; display: block; }
+  .cal-leg { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; font-size: var(--fs-xs); color: var(--muted); }
+  .cal-leg span { display: inline-flex; align-items: center; gap: 6px; }
+  .cal-leg i { width: 16px; height: 8px; border-radius: 3px; display: inline-block; }
+  @media (max-width: 760px) { .g-ax, .g-row { grid-template-columns: 120px minmax(0, 1fr); } }
+</style>
+</head>
+<body data-page="objectifs">
+<main class="page">
+  <header class="page-head">
+    <div><h1>Objectifs</h1><p id="sub"></p></div>
+    <div class="actions">
+      <div class="seg" role="group" aria-label="Vue">
+        <button type="button" aria-pressed="true" data-view="cards">Cartes</button>
+        <button type="button" aria-pressed="false" data-view="cal">Calendrier</button>
+      </div>
+      <button class="btn" type="button" id="new-obj">Nouvel objectif</button>
+    </div>
+  </header>
+
+  <div class="bar-f">
+    <div class="chips" role="group" aria-label="Projet" id="pf"></div>
+    <span class="sp"></span>
+    <div class="chips" role="group" aria-label="Filtre">
+      <button class="chip" type="button" aria-pressed="true" data-f="active">Actifs</button>
+      <button class="chip" type="button" aria-pressed="false" data-f="all">Tous</button>
+    </div>
+  </div>
+
+  <p class="lede" id="lede"></p>
+  <div class="cards" id="cards"></div>
+  <div class="cal" id="cal" hidden></div>
+</main>
+
+<script>
+  const { D, icon, toast } = window.TMRW;
+  const P = Object.fromEntries(D.projects.map(p => [p.id, p]));
+  const HEALTH = { ok: "dans les temps", risk: "à risque", blocked: "bloqué" };
+  const AUTO = { on: "auto", night: "nuit", off: "manuel" };
+  const objs = D.objectives.map(o => ({ ...o }));
+  let proj = window.TMRW.scope || "", filter = "active", view = "cards";
+
+  document.getElementById("pf").innerHTML = `<button class="chip" type="button" aria-pressed="${!proj}" data-p="">Tous les projets</button>`
+    + D.projects.map(p => `<button class="chip" type="button" aria-pressed="${proj === p.id}" data-p="${p.id}"><span class="pdot ${p.color}"></span>${p.id}</button>`).join("");
+
+  const visible = () => objs.filter(o => (!proj || o.project === proj) && (filter === "all" || o.autopilot !== "off" || o.health !== "ok"));
+  const rank = { blocked: 0, risk: 1, ok: 2 };
+  const short = o => o.name.split(" :")[0].split(" (")[0];
+
+  function why(o) {
+    if (o.health === "blocked") return `${icon("alert")}${o.blocker}`;
+    if (o.health === "risk") return `${icon("zap")}${o.lever}`;
+    if (o.agents) return `<span class="sig-run">${o.agents} agent${o.agents > 1 ? "s" : ""} au travail</span>`;
+    return o.autopilot === "off" ? `<span class="muted">En attente de lancement</span>` : `<span class="muted">Prochain ticket au prochain créneau</span>`;
+  }
+  function renderCards() {
+    document.getElementById("cards").innerHTML = visible().sort((a, b) => rank[a.health] - rank[b.health]).map(o => {
+      const pct = o.done / o.total * 100;
+      const dates = o.eta && o.eta !== "—" ? `prévu ${o.eta}${o.due ? ` · cible ${o.due}` : ""}` : o.due ? `cible ${o.due}` : "sans échéance";
+      return `<a class="oc ${o.health}" href="objectif.html?id=${o.id}">
+        <span class="top"><span class="pdot ${P[o.project].color}"></span><span class="pn">${o.project}</span>
+          <button class="au ${o.autopilot !== "off" ? "on" : ""}" type="button" data-auto="${o.id}" title="Pilote automatique">${AUTO[o.autopilot]}<span class="sw"></span></button></span>
+        <b>${o.name}</b>
+        <span class="pb">${o.health === "risk" ? `<i class="fc" style="width:${Math.min(100, pct + 22)}%"></i>` : ""}<i style="width:${pct}%"></i></span>
+        <span class="row"><span class="h">${HEALTH[o.health]}</span><span class="num">${o.done}/${o.total} tickets</span></span>
+        <span class="row"><span>${dates}</span></span>
+        <span class="why">${why(o)}</span></a>`;
+    }).join("");
+  }
+
+  // Calendrier : 17 nov → 29 déc ; aujourd'hui = 29 nov (jour 12).
+  const DAY0 = new Date(2026, 10, 17), DAYS = 42, TODAY = 12;
+  const dayOf = s => { if (!s || s === "—") return null; if (s.startsWith("mi-janv")) return 59; const m = s.match(/(\d+) (nov|déc|janv)/); if (!m) return null; return Math.round((new Date(2026, { nov: 10, "déc": 11, janv: 12 }[m[2]], +m[1]) - DAY0) / 864e5); };
+  const X = d => Math.min(100, Math.max(0, d / DAYS * 100));
+  const label = d => new Date(DAY0.getTime() + d * 864e5).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+  function renderCal() {
+    let html = `<div class="g-ax"><span></span><span class="tk">${[0, 7, 21, 28, 35].map(d => `<span style="left:${X(d)}%">${label(d)}</span>`).join("")}<span class="today" style="left:${X(TODAY)}%">aujourd'hui</span></span></div>`;
+    html += visible().sort((a, b) => rank[a.health] - rank[b.health]).map(o => {
+      const start = Math.max(0, TODAY - Math.max(1, Math.round(o.done * 2.2))), eta = dayOf(o.eta), due = dayOf(o.due);
+      const fc = eta !== null ? `<i class="fc" style="left:${X(TODAY)}%;width:${X(eta) - X(TODAY)}%" data-tip="<b>${short(o)}</b><div class='row'><span>fin prévue</span><span>${o.eta}</span></div>"></i>` : "";
+      const dl = due !== null ? `<i class="dl ${eta !== null && eta > due ? "late" : ""}" style="left:${X(due)}%" data-tip="<b>${short(o)}</b><div class='row'><span>cible</span><span>${o.due}</span></div>"></i>` : "";
+      return `<a class="g-row ${o.health}" href="objectif.html?id=${o.id}"><span class="n"><span class="pdot ${P[o.project].color}"></span><span>${o.name}</span></span>
+        <span class="tr"><i class="tod" style="left:${X(TODAY)}%"></i><i class="done" style="left:${X(start)}%;width:${X(TODAY) - X(start)}%" data-tip="<b>${short(o)}</b><div class='row'><span>fait</span><span>${o.done}/${o.total}</span></div>"></i>${fc}${dl}</span></a>`;
+    }).join("");
+    let s = 11; const r = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+    const bars = Array.from({ length: DAYS }, (_, i) => {
+      const past = i <= TODAY, h = past ? 18 + r() * 34 : 26 + r() * 18;
+      return `<rect x="${i * 1000 / DAYS + 2}" y="${64 - h}" width="${1000 / DAYS - 5}" height="${h}" rx="2" fill="${past ? "var(--run)" : "var(--border-strong)"}" opacity="${past ? .75 : 1}" data-tip="<b>${label(i)}</b><div class='row'><span>${past ? "consommé" : "prévu"}</span><span>${Math.round(h / 64 * 100)} % de la capacité</span></div>"/>`;
+    }).join("");
+    html += `<div class="cap"><div class="label">Capacité des comptes par jour</div>
+      <svg viewBox="0 0 1000 64" preserveAspectRatio="none" role="img" aria-label="Capacité par jour">${bars}<line x1="0" x2="1000" y1="8" y2="8" stroke="var(--warn)" stroke-dasharray="6 5" stroke-width="1"/></svg></div>
+      <div class="cal-leg"><span><i style="background:var(--ok);opacity:.8"></i>fait</span><span><i style="background:var(--hatch);border:1px solid var(--border-strong)"></i>prévision</span><span><i style="background:var(--strong);width:2px;height:12px"></i>cible</span><span><i style="background:var(--bad);width:2px;height:12px"></i>cible dépassée</span><span><i style="background:var(--run);opacity:.75"></i>capacité consommée</span><span><i style="border-top:1px dashed var(--warn);height:0"></i>plafond</span></div>`;
+    document.getElementById("cal").innerHTML = html;
+  }
+
+  function render() {
+    const list = visible();
+    const n = k => list.filter(o => o.health === k).length;
+    document.getElementById("sub").textContent = `${list.length} objectifs · rythme global 9 tickets par semaine`;
+    document.getElementById("lede").innerHTML = n("risk") + n("blocked")
+      ? `<b class="sig-ok">${n("ok")} dans les temps</b>${n("risk") ? `, <b class="sig-warn">${n("risk")} à risque</b>` : ""}${n("blocked") ? `, <b class="sig-bad">${n("blocked")} bloqué</b>` : ""}. Ce qui cloche passe en premier.`
+      : `<b class="sig-ok">Tout est dans les temps.</b>`;
+    document.getElementById("cards").hidden = view !== "cards";
+    document.getElementById("cal").hidden = view !== "cal";
+    view === "cards" ? renderCards() : renderCal();
+  }
+
+  document.addEventListener("click", e => {
+    const a = e.target.closest("[data-auto]");
+    if (a) {
+      e.preventDefault();
+      const o = objs.find(x => x.id === a.dataset.auto), prev = o.autopilot;
+      o.autopilot = prev === "off" ? "on" : "off";
+      render();
+      toast(o.autopilot === "on" ? `Pilote auto activé : ${short(o)} enchaîne ses tickets dans l'enveloppe` : `Pilote auto coupé : ${short(o)}`, { undo: () => { o.autopilot = prev; render(); } });
+      return;
+    }
+    const p = e.target.closest("[data-p]");
+    if (p) { proj = p.dataset.p; document.querySelectorAll("[data-p]").forEach(x => x.setAttribute("aria-pressed", String(x === p))); render(); }
+    const f = e.target.closest("[data-f]");
+    if (f) { filter = f.dataset.f; document.querySelectorAll("[data-f]").forEach(x => x.setAttribute("aria-pressed", String(x === f))); render(); }
+    const v = e.target.closest("[data-view]");
+    if (v) { view = v.dataset.view; document.querySelectorAll("[data-view]").forEach(x => x.setAttribute("aria-pressed", String(x === v))); render(); }
+  });
+  document.getElementById("new-obj").onclick = () => toast("Création d'objectif : au lot suivant", { ms: 2000 });
+  if (location.hash && objs.some(o => o.id === location.hash.slice(1))) location.replace(`objectif.html?id=${location.hash.slice(1)}`);
+  render();
+</script>
+</body>
+</html>

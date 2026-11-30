@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tickets · tmrw</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/kit.js"></script>
+<style>
+  .src { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .src span { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; font-size: var(--fs-xs); color: var(--muted); }
+  .src span b { color: var(--text); font-weight: 500; }
+  .src .i { width: 13px; height: 13px; }
+  .bar-f { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+  .bar-f .sp { flex: 1; }
+  .bar-f .input { width: 240px; height: 28px; font-size: var(--fs-sm); }
+  .bar-f .select { width: auto; height: 28px; font-size: var(--fs-sm); padding-top: 0; padding-bottom: 0; }
+  .grp-h { display: flex; align-items: baseline; gap: 8px; margin: 22px 2px 8px; }
+  .grp-h b { color: var(--strong); font-weight: 600; }
+  .grp-h:first-child { margin-top: 0; }
+  .tr { display: grid; grid-template-columns: 16px 46px minmax(0, 1fr) 150px 130px auto; gap: 12px; align-items: center; padding: 8px 14px; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+  .tr:first-child { border-top: 0; }
+  .tr:hover { background: var(--hover); }
+  .tr .id { font: var(--fs-xs) var(--mono); color: var(--muted); }
+  .tr .tx { min-width: 0; }
+  .tr .tx b { display: block; color: var(--strong); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tr .tx small { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; }
+  .tr .lb { padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; font-size: 10.5px; }
+  .tr .ob { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tr .who { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+  .tr .who .i { width: 14px; height: 14px; }
+  .tr .who.me { color: var(--strong); }
+  .tr .act { display: flex; gap: 4px; justify-content: flex-end; min-width: 120px; }
+  .note { margin-top: 18px; font-size: var(--fs-xs); color: var(--muted); }
+  @media (max-width: 900px) { .tr { grid-template-columns: 16px 40px minmax(0, 1fr); } .tr .ob, .tr .who, .tr .act { display: none; } .bar-f .input { width: 100%; } }
+</style>
+</head>
+<body data-page="tickets">
+<main class="page">
+  <header class="page-head">
+    <div><h1>Tickets</h1><p id="sub"></p></div>
+    <div class="actions"><button class="btn" type="button" id="sync">Synchroniser</button><button class="btn primary" type="button" id="new">Nouveau ticket</button></div>
+  </header>
+  <div class="src" id="src"></div>
+  <div class="bar-f">
+    <input class="input" id="q" type="search" placeholder="Filtrer : titre, #numéro, label…" aria-label="Filtrer">
+    <select class="select" id="obj" aria-label="Objectif"><option value="">Tous les objectifs</option></select>
+    <span class="sp"></span>
+    <div class="chips" role="group" aria-label="Qui"><button class="chip" aria-pressed="true" data-w="all" type="button">Tous</button><button class="chip" aria-pressed="false" data-w="agent" type="button">Agents</button><button class="chip" aria-pressed="false" data-w="me" type="button">Toi</button></div>
+  </div>
+  <div id="groups"></div>
+  <p class="note">tmrw lit et écrit les tickets là où vit le projet ; il ne les copie pas. Une étiquette, un jalon ou une fermeture faits sur GitHub apparaissent ici à la synchronisation suivante.</p>
+</main>
+
+<script>
+  const { D, icon, toast, scope } = window.TMRW;
+  const OBJ = Object.fromEntries(D.objectives.map(o => [o.id, o]));
+  const SESS = Object.fromEntries(D.sessions.map(s => [s.id, s]));
+  // Tickets : ceux des données, complétés pour atteindre le volume d'un vrai dépôt.
+  const T = D.tickets.map(t => ({ ...t, project: "tomorrow-code", labels: [] }));
+  const more = [
+    ["#60", "Compaction proactive à 80 % du budget", "perf", "todo", ["contexte"]], ["#61", "Micro-banc de la sérialisation SSE", "perf", "ok", ["perf"]],
+    ["#63", "Allocations du chemin chaud de l'historique", "perf", "todo", ["perf"]], ["#72", "Router : repli quand un compte sature", "t4", "todo", ["router"]],
+    ["#73", "Daemon : redémarrage sans perdre les terminaux", "t4", "todo", ["daemon"]], ["#74", "Inbox : décisions groupées par type", "t4", "todo", ["ux"]],
+    ["#75", "Cockpit web : flux SSE des sessions", "t4", "todo", ["web"]], ["#76", "Appairage par QR code", "t4", "todo", ["web", "sécurité"]],
+    ["#78", "Outil Grep : respect de .gitignore", "t2", "ok", ["outils"]], ["#80", "Règles .claude/rules dans le préfixe", "t2", "todo", ["contexte"]],
+    ["#81", "Cache de préfixe : clé stable entre sessions", "t2", "todo", ["cache"]], ["#82", "Outil Edit : diff minimal", "t2", "ok", ["outils"]],
+    ["#83", "Journal : export Markdown d'une session", "t2", "todo", ["journal"]], ["#85", "ACP : handshake et capacités", "t6", "todo", ["acp"]],
+    ["#89", "Canaux : ntfy et e-mail", "t6", "todo", ["canaux"]], ["#90", "Remote : session sur un hôte distant", "t6", "todo", ["remote"]],
+    ["#92", "Doc : guide de migration depuis Claude Code", null, "todo", ["doc"]], ["#95", "Mesurer la latence de première saisie sur ARM", "perf", "todo", ["perf"]],
+    ["#96", "Licence des polices embarquées", null, "att", ["légal"]], ["#97", "Thème contraste élevé du TUI", null, "todo", ["tui"]], ["#98", "Bug : Ctrl-C pendant une compaction", null, "todo", ["bug"]],
+  ].map(([id, title, obj, state, labels]) => ({ id, title, obj, state, labels, project: "tomorrow-code", gh: "issue " + id, session: null, me: id === "#96" || id === "#92" }));
+  const others = [
+    ["sycode-v1", [["#12", "Récapitulatif du devis en centimes", "run"], ["#13", "Webhook Stripe : signature en local", "todo"], ["#14", "Formulaire de devis accessible", "todo"], ["#9", "Montants en centimes partout", "ok"], ["#15", "RLS sur la table quotes", "todo"], ["#16", "Page tarifs : textes", "todo"]]],
+    ["lowpoly-engine", [["#41", "Import glTF : normales inversées", "todo"], ["#38", "Ombres en cascade", "run"], ["#39", "Profilage du rendu", "todo"], ["#40", "Scène de test glTF", "todo"], ["#35", "Shader toon", "ok"], ["#42", "Export Web", "todo"], ["#43", "Hot reload des shaders", "todo"], ["#44", "Physique : capsules", "todo"], ["#45", "CI Windows", "pause"]]],
+  ].flatMap(([project, xs]) => xs.map(([id, title, state]) => ({ id, title, state, project, obj: null, labels: [], gh: "issue " + id, session: null, me: project === "sycode-v1" && id === "#16" })));
+  const ALL = [...T, ...more, ...others].filter(t => !scope || t.project === scope);
+  const G = [["att", "T'attendent"], ["run", "En cours"], ["pause", "En pause"], ["todo", "À faire"], ["wait", "À faire"], ["ok", "Livrés"]];
+  const norm = s => s === "wait" ? "todo" : s;
+  let who = "all";
+
+  const repoOf = id => D.projects.find(p => p.id === id)?.repo || id;
+  document.getElementById("sub").textContent = `${ALL.length} tickets · ${ALL.filter(t => norm(t.state) === "todo").length} à faire · ${ALL.filter(t => t.state === "ok").length} livrés ce mois`;
+  document.getElementById("src").innerHTML = D.projects.filter(p => !scope || p.id === scope).map(p => p.github
+    ? `<span>${icon("github")}<b>${p.repo}</b> · Issues · synchronisé il y a 2 min</span>`
+    : `<span>${icon("file")}<b>${p.id}</b> · docs/backlog.md · lu à l'instant</span>`).join("");
+  const objSel = document.getElementById("obj");
+  objSel.innerHTML += D.objectives.filter(o => !scope || o.project === scope).map(o => `<option value="${o.id}">${o.name.split(" :")[0].split(" (")[0]}</option>`).join("");
+
+  function row(t) {
+    const p = D.projects.find(x => x.id === t.project), s = t.session && SESS[t.session], st = norm(t.state);
+    const whoH = t.me ? `<span class="who me">${icon("user")}toi</span>` : s ? `<span class="who">${icon("bot")}${s.account}</span>` : st === "todo" ? `<span class="who">—</span>` : `<span class="who">${icon("bot")}agent</span>`;
+    const act = st === "todo" && !t.me ? `<button class="btn sm" type="button" data-give="${t.id}">Confier à un agent</button>` : s ? `<a class="btn sm ghost" href="session.html">Session</a>` : st === "att" ? `<a class="btn sm primary" href="index.html">Trancher</a>` : "";
+    return `<div class="tr"><span class="st ${st === "todo" ? "wait" : st}"></span><span class="id">${t.id}</span>
+      <span class="tx"><b>${t.title}</b><small>${scope ? "" : `<span class="pdot ${p.color}"></span>${t.project}`}${t.labels.map(l => `<span class="lb">${l}</span>`).join("")}${t.gh ? `<span>${icon("github")}${t.gh}</span>` : ""}</small></span>
+      <span class="ob">${t.obj ? OBJ[t.obj]?.name.split(" :")[0].split(" (")[0] : '<span class="muted">sans objectif</span>'}</span>${whoH}<span class="act">${act}</span></div>`;
+  }
+  function render() {
+    const q = document.getElementById("q").value.toLowerCase();
+    const xs = ALL.filter(t => (!q || (t.id + " " + t.title + " " + t.labels.join(" ")).toLowerCase().includes(q)) && (!objSel.value || t.obj === objSel.value) && (who === "all" || (who === "me" ? t.me : !t.me)));
+    const seen = new Set();
+    document.getElementById("groups").innerHTML = G.filter(([k]) => { if (seen.has(norm(k))) return false; seen.add(norm(k)); return true; }).map(([k, l]) => {
+      const g = xs.filter(t => norm(t.state) === norm(k)); if (!g.length) return "";
+      return `<div class="grp-h"><b>${l}</b><span class="muted">${g.length}</span></div><div class="list">${g.map(row).join("")}</div>`;
+    }).join("") || `<div class="card empty"><b>Aucun ticket</b>Rien ne correspond à ces filtres.</div>`;
+  }
+  document.getElementById("q").oninput = render; objSel.onchange = render;
+  document.querySelectorAll("[data-w]").forEach(c => c.onclick = () => { who = c.dataset.w; document.querySelectorAll("[data-w]").forEach(x => x.setAttribute("aria-pressed", String(x === c))); render(); });
+  document.getElementById("groups").addEventListener("click", e => { const g = e.target.closest("[data-give]"); if (g) toast(`${g.dataset.give} confié à un agent · en file, démarre dès qu'une place se libère`, { undo: () => toast("Annulé") }); });
+  document.getElementById("sync").onclick = () => toast("Synchronisé · 2 tickets fermés sur GitHub, 1 nouveau");
+  document.getElementById("new").onclick = () => toast(scope && D.projects.find(p => p.id === scope)?.github ? "Nouvelle issue créée sur GitHub (maquette)" : "Ajouté à docs/backlog.md (maquette)");
+  render();
+</script>
+</body>
+</html>

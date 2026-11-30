@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pull requests · tmrw</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/kit.js"></script>
+<style>
+  .auto { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 18px; border-radius: 10px; background: var(--ok-bg); font-size: var(--fs-sm); }
+  .auto .i { color: var(--ok); }
+  .auto span { flex: 1; }
+  .grp-h { display: flex; align-items: baseline; gap: 8px; margin: 22px 2px 8px; }
+  .grp-h b { color: var(--strong); font-weight: 600; }
+  .grp-h small { color: var(--muted); font-size: var(--fs-xs); }
+  .grp-h:first-of-type { margin-top: 0; }
+  .pr { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 6px 12px; padding: 12px 14px; border-top: 1px solid var(--border); }
+  .pr:first-child { border-top: 0; }
+  .pr > .i { margin-top: 2px; color: var(--ok); }
+  .pr.draft > .i { color: var(--muted); } .pr.red > .i { color: var(--bad); }
+  .pr .tx b { color: var(--strong); font-weight: 500; }
+  .pr .tx b a { color: inherit; text-decoration: none; } .pr .tx b a:hover { text-decoration: underline; }
+  .pr .tx small { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--muted); font-size: var(--fs-xs); margin-top: 3px; }
+  .pr .tx small .pdot { display: inline-block; margin-right: 4px; vertical-align: 1px; }
+  .checks { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; }
+  .ck { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 99px; font-size: 11.5px; border: 1px solid var(--border); color: var(--text); }
+  .ck::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+  .ck.ok::before { background: var(--ok); } .ck.bad { border-color: color-mix(in srgb, var(--bad) 40%, var(--border)); } .ck.bad::before { background: var(--bad); }
+  .ck.run::before { background: var(--run); animation: beat 2s infinite; }
+  .pr .acts { grid-row: 1 / 3; grid-column: 3; display: flex; align-items: flex-start; gap: 6px; }
+  .pr .diff { font: var(--fs-xs) var(--mono); white-space: nowrap; }
+  @media (max-width: 760px) { .pr { grid-template-columns: 18px minmax(0, 1fr); } .pr .acts { grid-row: auto; grid-column: 2; } }
+</style>
+</head>
+<body data-page="prs">
+<main class="page">
+  <header class="page-head">
+    <div><h1>Pull requests</h1><p id="sub"></p></div>
+    <div class="actions"><a class="btn ghost" id="gh" href="#">${gh}</a></div>
+  </header>
+  <div class="auto" id="auto" hidden></div>
+  <div id="groups"></div>
+</main>
+
+<script>
+  const { D, icon, toast, scope } = window.TMRW;
+  const PRS = [
+    { n: 93, title: "Isolation des sessions et journal en service", repo: "tomorrow-code", branch: "shared-history", by: "agent · Isolation des sessions", ticket: "#55", diff: "+1 284 −611", age: "14 min", state: "ready",
+      checks: [["ok", "CI 412 tests"], ["ok", "clippy, fmt"], ["ok", "garde de perf"], ["ok", "revue ADR 0017"]], href: "livraison.html" },
+    { n: 94, title: "Borne du contexte par session", repo: "tomorrow-code", branch: "feat/ctx-bound", by: "agent · au travail", ticket: "#59", diff: "+18 −4", age: "4 min", state: "draft",
+      checks: [["run", "CI en cours"], ["", "revue à venir"]] },
+    { n: 92, title: "Hooks PreToolUse (délégué à Codex)", repo: "tomorrow-code", branch: "feat/hooks", by: "agent · codex", ticket: "#84", diff: "+402 −37", age: "1 h", state: "red",
+      checks: [["bad", "clippy : 2 avertissements"], ["ok", "tests"], ["", "garde de perf"]] },
+    { n: 12, title: "Récapitulatif du devis en centimes", repo: "sycode-v1", branch: "feat/devis-recap", by: "agent · sonnet", ticket: "#12", diff: "+96 −12", age: "3 h", state: "review",
+      checks: [["ok", "CI"], ["ok", "Stripe : montants entiers"], ["", "ta relecture"]] },
+  ].filter(p => !scope || p.repo === scope);
+  const G = [["ready", "Prêtes à fusionner", "tout est vert ; la fusion te revient"], ["review", "Attendent ta relecture", "ce projet est en autonomie prudente"], ["red", "Bloquées", "l'agent a laissé son diagnostic"], ["draft", "En cours", "brouillons des sessions au travail"]];
+  const P = id => D.projects.find(p => p.id === id);
+  document.getElementById("sub").textContent = `${PRS.length} ouvertes · ${PRS.filter(p => p.state === "ready").length} prête${PRS.filter(p => p.state === "ready").length > 1 ? "s" : ""} à fusionner`;
+  const gh = document.getElementById("gh");
+  const cp = scope && P(scope);
+  gh.innerHTML = cp?.github ? `${icon("github")}Ouvrir sur GitHub` : `${icon("github")}GitHub`;
+  if (cp && !cp.github) gh.hidden = true;
+  if (!scope || scope === "tomorrow-code") { const a = document.getElementById("auto"); a.hidden = false; a.innerHTML = `${icon("check")}<span><b>Fusion des PR vertes accordée</b> sur tomorrow-code depuis le 30 nov. : elles fusionnent seules une fois tous les contrôles verts.</span><a class="btn sm ghost" href="reglages.html?s=tomorrow-code#autonomie">Régler</a>`; }
+
+  function row(p) {
+    const pj = P(p.repo);
+    const ico = p.state === "draft" ? "pr" : p.state === "red" ? "x" : "pr";
+    const acts = p.state === "ready" ? `<button class="btn sm primary" type="button" data-m="${p.n}">Fusionner</button><a class="btn sm" href="${p.href || "livraison.html"}">Voir</a>`
+      : p.state === "red" ? `<button class="btn sm" type="button" data-fix="${p.n}">Relancer l'agent sur l'échec</button>`
+      : p.state === "review" ? `<a class="btn sm primary" href="livraison.html">Relire</a>`
+      : `<a class="btn sm ghost" href="session.html">Session</a>`;
+    return `<div class="pr ${p.state}">${icon(ico)}
+      <span class="tx"><b><a href="${p.href || "livraison.html"}">${p.title}</a></b><small><span class="mono">#${p.n}</span>${scope ? "" : `<span><span class="pdot ${pj.color}"></span>${p.repo}</span>`}<span class="mono">${p.branch} → main</span><span>${p.ticket}</span><span>${p.by}</span><span class="diff"><span class="sig-ok">${p.diff.split(" ")[0]}</span> <span class="sig-bad">${p.diff.split(" ")[1]}</span></span><span>${p.age}</span></small></span>
+      <span class="acts">${acts}</span>
+      <span class="checks">${p.checks.map(([c, l]) => `<span class="ck ${c}">${l}</span>`).join("")}</span></div>`;
+  }
+  document.getElementById("groups").innerHTML = G.map(([k, l, h]) => { const xs = PRS.filter(p => p.state === k); return xs.length ? `<div class="grp-h"><b>${l}</b><span class="muted">${xs.length}</span><small>${h}</small></div><div class="list">${xs.map(row).join("")}</div>` : ""; }).join("")
+    || `<div class="card empty"><b>Aucune pull request ouverte</b>${cp && !cp.github ? "Ce projet n'est pas relié à GitHub : les livraisons se font en branches locales." : "Les sessions en ouvrent une à chaque livraison."}</div>`;
+  document.getElementById("groups").addEventListener("click", e => {
+    const m = e.target.closest("[data-m]"); if (m) toast(`PR #${m.dataset.m} fusionnée dans main · 2 tickets débloqués`, { undo: () => toast("Fusion annulée (revert préparé)") });
+    const f = e.target.closest("[data-fix]"); if (f) toast(`L'agent reprend #${f.dataset.fix} avec les 2 avertissements clippy`);
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="fr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tmrw · palettes Instrument</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    font: 13px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--page-bg); color: var(--page-text);
+    --page-bg: #0e0e0f; --page-text: #e6e6e6; --page-muted: #8a8a8a; --page-border: #2a2a2a;
+  }
+  html[data-theme="light"] body { --page-bg: #ededeb; --page-text: #1b1b1b; --page-muted: #666; --page-border: #d0d0cc; }
+  html[data-theme="contrast"] body { --page-bg: #000; --page-text: #fff; --page-muted: #ddd; --page-border: #fff; }
+
+  .top {
+    position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 12px 24px;
+    align-items: center; justify-content: space-between; padding: 14px 24px;
+    background: var(--page-bg); border-bottom: 1px solid var(--page-border);
+  }
+  .top h1 { margin: 0; font-size: 15px; font-weight: 600; }
+  .top p { margin: 2px 0 0; color: var(--page-muted); }
+  .switch { display: inline-flex; border: 1px solid var(--page-border); border-radius: 8px; overflow: hidden; }
+  .switch button { font: inherit; padding: 6px 12px; border: 0; background: transparent; color: var(--page-muted); cursor: pointer; }
+  .switch button[aria-pressed="true"] { background: var(--page-text); color: var(--page-bg); }
+
+  .grid {
+    display: grid; gap: 1px; background: var(--page-border);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+  }
+
+  .pal { background: var(--bg); color: var(--text); padding: 24px; min-width: 0; }
+  .pal code, .pal pre, .num { font-family: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace; }
+  .num { font-variant-numeric: tabular-nums; font-size: 12px; }
+  .muted { color: var(--muted); }
+
+  .head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+  .head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+  .n { font: 600 11px ui-monospace, monospace; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; }
+  .pitch { margin: 0 0 12px; color: var(--muted); }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 16px; font-size: 11.5px; color: var(--muted); }
+  .chips span { display: inline-flex; align-items: center; gap: 5px; }
+  .sw { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--border); }
+  .chips .hex { font-family: ui-monospace, monospace; }
+
+  .box { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+  .box + .box { margin-top: 10px; }
+  .box-title { display: flex; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+  .box-title b { color: var(--text); font-weight: 560; }
+  .badge { background: var(--accent); color: var(--ink); border-radius: 99px; padding: 0 7px; font: 600 11px/18px ui-monospace, monospace; }
+
+  .line { display: grid; grid-template-columns: 18px 1fr auto; gap: 8px; align-items: center; padding: 0 12px; min-height: 34px; border-bottom: 1px solid var(--border); }
+  .line:last-child { border-bottom: 0; }
+  .line .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .line .t small { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .line.att { background: var(--accent-soft); }
+  .line.att .t small { color: var(--accent-text); }
+
+  .st { width: 12px; height: 12px; display: inline-grid; place-items: center; }
+  .st.att { border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); width: 8px; height: 8px; }
+  .st.run { border-radius: 50%; border: 1.5px dashed var(--muted); animation: spin 2.4s linear infinite; }
+  .st.ok, .st.bad { font: 700 12px/1 system-ui, sans-serif; }
+  .st.ok { color: var(--ok); } .st.bad { color: var(--bad); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .st.run { animation: none; } }
+
+  .dec { padding: 12px; }
+  .dec h3 { margin: 0; font-size: 14px; font-weight: 560; }
+  .dec .ctx { color: var(--muted); font-size: 12px; margin: 1px 0 10px; }
+  .dec pre { margin: 0 0 10px; padding: 8px 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; font-size: 12px; overflow-x: auto; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .btn { font: 550 12.5px system-ui, sans-serif; padding: 5px 11px; min-height: 30px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; }
+  .btn.primary { background: var(--accent); color: var(--ink); border-color: var(--accent); }
+  .btn.ghost { background: transparent; }
+  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .kbd { margin-left: auto; color: var(--muted); font: 11px ui-monospace, monospace; }
+  .link { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; font-size: 12px; }
+
+  .gauge { padding: 10px 12px; }
+  .g-top { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 5px; }
+  .bar { height: 5px; background: var(--surface-2); border-radius: 99px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  .bar.calm i { background: var(--muted); }
+  .warn { color: var(--accent-text); }
+
+  @media (max-width: 560px) {
+    .top { padding: 12px 16px; }
+    .pal { padding: 20px 16px; }
+    .line { min-height: 44px; }
+    .btn { min-height: 40px; font-size: 14px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div>
+    <h1>tmrw · palettes pour Instrument</h1>
+    <p>Même mise en page, accents et neutres différents. L'accent signale ce qui demande ton attention.</p>
+  </div>
+  <div class="switch" role="group" aria-label="Thème">
+    <button data-set="system">Système</button>
+    <button data-set="dark">Sombre</button>
+    <button data-set="light">Clair</button>
+    <button data-set="contrast">Contraste</button>
+  </div>
+</header>
+
+<main class="grid" id="grid"></main>
+
+<template id="sample">
+  <div class="box">
+    <div class="box-title"><b>Sessions</b><span class="badge">2</span></div>
+    <div class="line att"><span class="st att"></span><span class="t">Banc de charge 50 sessions<small>attend ta décision</small></span><span class="num muted">2 min</span></div>
+    <div class="line"><span class="st run"></span><span class="t">Corrige le parseur SSE Gemini<small>lance les tests</small></span><span class="num muted">12 min</span></div>
+    <div class="line"><span class="st ok">✓</span><span class="t">Journal SQLite en service<small>livré · PR #91</small></span><span class="num muted">0,42 $</span></div>
+    <div class="line"><span class="st bad">✕</span><span class="t">Router natif<small>échec · clippy</small></span><span class="num muted">1 h</span></div>
+  </div>
+  <div class="box dec">
+    <h3>Exécuter une commande</h3>
+    <div class="ctx">Banc de charge 50 sessions · il y a 2 min · <a class="link" href="#" onclick="return false">voir la session</a></div>
+    <pre>$ bench/perf.sh baseline</pre>
+    <div class="actions">
+      <button class="btn primary">Oui</button>
+      <button class="btn">Oui, toujours</button>
+      <button class="btn ghost">Non…</button>
+      <span class="kbd">o · t · n</span>
+    </div>
+  </div>
+  <div class="box gauge">
+    <div class="g-top"><span>perso (Max) · fenêtre 5 h</span><span class="num warn">87 % · réinit. 0 h 41</span></div>
+    <div class="bar"><i style="width:87%"></i></div>
+    <div class="g-top" style="margin-top:8px"><span>pro (Max) · fenêtre 5 h</span><span class="num muted">23 %</span></div>
+    <div class="bar calm"><i style="width:23%"></i></div>
+  </div>
+</template>
+
+<script>
+  const NEUTRALS = {
+    zinc:  { dark: ["#09090b", "#111113", "#18181b", "#27272a", "#e4e4e7", "#8b8b94"],
+             light: ["#fafafa", "#ffffff", "#f4f4f5", "#e4e4e7", "#18181b", "#71717a"] },
+    slate: { dark: ["#0b0d12", "#11141b", "#181c25", "#262b36", "#e2e6ee", "#8a93a6"],
+             light: ["#f7f8fa", "#ffffff", "#eef1f5", "#dde2ea", "#141821", "#677084"] },
+    stone: { dark: ["#0c0a09", "#141210", "#1c1917", "#2c2724", "#e7e5e4", "#8f8984"],
+             light: ["#fafaf9", "#ffffff", "#f5f5f4", "#e7e5e4", "#1c1917", "#78716c"] },
+  };
+  const CONTRAST = ["#000000", "#000000", "#111111", "#e5e5e5", "#ffffff", "#d4d4d4"];
+  const STATUS = {
+    dark: { ok: "#4ade80", bad: "#f87171" },
+    light: { ok: "#15803d", bad: "#b91c1c" },
+    contrast: { ok: "#86efac", bad: "#fca5a5" },
+  };
+
+  // fill : fond des boutons et pastilles ; ink : texte sur fill ; text : accent utilisé comme texte.
+  const PALETTES = [
+    { name: "Ambre", neutral: "zinc", pitch: "La base choisie : chaud sur gris neutre, très lisible en sombre.",
+      dark: ["#f59e0b", "#1c1303", "#fbbf24"], light: ["#f59e0b", "#1c1303", "#b45309"], contrast: ["#ffbf2e", "#000", "#ffcf5c"] },
+    { name: "Ambre sur ardoise", neutral: "slate", pitch: "Même ambre, neutres bleutés : plus froid, plus « outil ».",
+      dark: ["#f5a524", "#1c1303", "#fbbf24"], light: ["#f59e0b", "#1c1303", "#b45309"], contrast: ["#ffbf2e", "#000", "#ffcf5c"] },
+    { name: "Corail", neutral: "stone", pitch: "Orange rosé, énergique. Attention : proche du rouge d'erreur.",
+      dark: ["#ff7a59", "#1f0a04", "#ff9a7f"], light: ["#f0582a", "#ffffff", "#c2410c"], contrast: ["#ff9a7f", "#000", "#ffb29d"] },
+    { name: "Indigo", neutral: "slate", pitch: "Calme et technique, classique des outils dev. Aucun conflit avec vert et rouge.",
+      dark: ["#8b8bff", "#0b0b26", "#a5a5ff"], light: ["#5b5bf0", "#ffffff", "#4747d6"], contrast: ["#b4b4ff", "#000", "#c8c8ff"] },
+    { name: "Cyan", neutral: "slate", pitch: "Net et froid, très visible en sombre. Un peu plus terne en clair.",
+      dark: ["#22d3ee", "#031418", "#67e8f9"], light: ["#0891b2", "#ffffff", "#0e7490"], contrast: ["#5eeaff", "#000", "#8ff1ff"] },
+    { name: "Chartreuse", neutral: "zinc", pitch: "Vert-jaune acide, très « terminal récent ». Proche du vert de succès.",
+      dark: ["#c6f432", "#141a00", "#d4f75c"], light: ["#c6f432", "#141a00", "#4d7c0f"], contrast: ["#d9ff5c", "#000", "#e4ff85"] },
+    { name: "Magenta", neutral: "zinc", pitch: "Rose vif, singulier et repérable. Plus de caractère, moins sobre.",
+      dark: ["#f472b6", "#2a0517", "#f9a8d4"], light: ["#db2777", "#ffffff", "#be185d"], contrast: ["#ff9ccd", "#000", "#ffbade"] },
+    { name: "Monochrome", neutral: "zinc", pitch: "Pas de couleur : l'attention passe par l'inversion noir/blanc. Ultra sobre.",
+      dark: ["#fafafa", "#09090b", "#ffffff"], light: ["#18181b", "#ffffff", "#18181b"], contrast: ["#ffffff", "#000", "#ffffff"] },
+  ];
+
+  const root = document.documentElement;
+  const grid = document.getElementById("grid");
+  const tpl = document.getElementById("sample");
+  const media = matchMedia("(prefers-color-scheme: light)");
+  let choice = "system";
+  try { choice = localStorage.getItem("tmrw-pal-theme") || "system"; } catch (e) {}
+
+  PALETTES.forEach((p, i) => {
+    const s = document.createElement("section");
+    s.className = "pal";
+    s.innerHTML = `<div class="head"><span class="n">${i + 1}</span><h2>${p.name}</h2></div>
+      <p class="pitch">${p.pitch}</p><div class="chips"></div>`;
+    s.append(tpl.content.cloneNode(true));
+    s._p = p;
+    grid.append(s);
+  });
+
+  function soft(hex, a) {
+    const n = parseInt(hex.slice(1).padEnd(6, "0"), 16);
+    return `rgba(${n >> 16 & 255}, ${n >> 8 & 255}, ${n & 255}, ${a})`;
+  }
+
+  function apply() {
+    const theme = choice === "system" ? (media.matches ? "light" : "dark") : choice;
+    root.dataset.theme = theme;
+    document.querySelectorAll(".switch button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.set === choice)));
+    grid.querySelectorAll(".pal").forEach(s => {
+      const p = s._p;
+      const [bg, surface, surface2, border, text, muted] = theme === "contrast" ? CONTRAST : NEUTRALS[p.neutral][theme];
+      const [fill, ink, atext] = p[theme];
+      const vars = { bg, surface, "surface-2": surface2, border, text, muted, accent: fill, ink, "accent-text": atext,
+        "accent-soft": soft(fill, theme === "light" ? .12 : .14), ok: STATUS[theme].ok, bad: STATUS[theme].bad };
+      Object.entries(vars).forEach(([k, v]) => s.style.setProperty("--" + k, v));
+      s.querySelector(".chips").innerHTML =
+        [["accent", fill], ["accent texte", atext], ["fond", bg], ["texte", text]]
+          .map(([l, v]) => `<span><i class="sw" style="background:${v}"></i>${l} <span class="hex">${v}</span></span>`).join("")
+        + `<span>neutres ${p.neutral}</span>`;
+    });
+  }
+
+  document.querySelector(".switch").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    choice = b.dataset.set;
+    try { localStorage.setItem("tmrw-pal-theme", choice); } catch (e) {}
+    apply();
+  });
+  media.addEventListener("change", () => { if (choice === "system") apply(); });
+  apply();
+</script>
+</body>
+</html>

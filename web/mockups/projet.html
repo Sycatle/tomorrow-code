@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Espace projet · tmrw</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/data.js"></script>
+<script src="assets/projet-files.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/kit.js"></script>
+<style>
+  /* L'espace projet occupe tout l'écran : c'est un outil, pas une page à lire. */
+  .ide { display: grid; grid-template-columns: var(--tree, 248px) minmax(0, 1fr) var(--pp, 288px); grid-template-rows: 44px minmax(0, 1fr) 24px; height: 100vh; }
+  .hide-desk { display: none; }
+  .tree-pane { grid-column: 1; grid-row: 2; } .center { grid-column: 2; grid-row: 2; } .pp { grid-column: 3; grid-row: 2; }
+  .ide.no-panel { --pp: 0px; }
+  .ide.no-tree { --tree: 0px; }
+  .ide.no-panel .pp, .ide.no-tree .tree-pane { display: none; }
+
+  .itop { grid-column: 1 / -1; overflow: hidden; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--border); min-width: 0; }
+  .itop .pn { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--strong); white-space: nowrap; }
+  .itop .pn small { font: 400 var(--fs-xs) var(--mono); color: var(--muted); }
+  .pill-b { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: var(--fs-xs); cursor: pointer; white-space: nowrap; }
+  .pill-b:hover { border-color: var(--border-strong); color: var(--strong); }
+  .pill-b .i { width: 14px; height: 14px; }
+  .pill-b .ahead { font-family: var(--mono); color: var(--muted); }
+  .pill-b.wt { color: var(--run); border-color: color-mix(in srgb, var(--run) 40%, var(--border)); }
+  .itop .sp { flex: 1; }
+  .qo { display: inline-flex; align-items: center; gap: 8px; height: 28px; width: min(340px, 30vw); padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--faint); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+  .qo:hover { border-color: var(--border-strong); }
+  .qo kbd { margin-left: auto; }
+  .ib { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; background: none; color: var(--muted); cursor: pointer; }
+  .ib:hover, .ib[aria-pressed="true"] { background: var(--hover); color: var(--strong); }
+  .ib svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .menu-w { position: relative; }
+  .dd { position: absolute; right: 0; top: 34px; z-index: 40; width: 280px; padding: 4px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); box-shadow: 0 12px 32px rgba(0,0,0,.35); }
+  .dd[hidden] { display: none; }
+  .dd button { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 10px; width: 100%; padding: 7px 8px; border: 0; border-radius: 6px; background: none; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+  .dd button:hover { background: var(--hover); }
+  .dd button b { font-size: var(--fs-sm); font-weight: 500; color: var(--strong); }
+  .dd button small { grid-column: 2; font-size: var(--fs-xs); color: var(--muted); }
+  .dd .sep { height: 1px; margin: 4px; background: var(--border); }
+  .dd .i { width: 16px; height: 16px; margin-top: 1px; }
+
+  /* Arbre */
+  .tree-pane { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .tp-tabs { display: flex; gap: 2px; padding: 8px 8px 6px; }
+  .tp-tabs button { flex: 1; height: 26px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+  .tp-tabs button[aria-pressed="true"] { background: var(--surface-2); color: var(--strong); }
+  .tp-tabs .n { color: var(--warn); margin-left: 3px; font-family: var(--mono); }
+  .tp-body { flex: 1; overflow: auto; padding: 0 6px 12px; font-size: var(--fs-sm); }
+  .tn { display: grid; grid-template-columns: 14px 16px minmax(0, 1fr) auto; gap: 4px; align-items: center; height: 26px; padding-right: 6px; border-radius: 5px; cursor: pointer; color: var(--text); user-select: none; }
+  .tn:hover { background: var(--hover); }
+  .tn.on { background: var(--surface-2); color: var(--strong); }
+  .tn .car { width: 10px; height: 10px; color: var(--faint); transition: transform var(--t); }
+  .tn.open .car { transform: rotate(90deg); }
+  .tn .fi { width: 14px; height: 14px; color: var(--muted); }
+  .tn .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tn .gs { font: 500 10.5px var(--mono); }
+  .tn .gs.M { color: var(--warn); } .tn .gs.A, .tn .gs.U { color: var(--ok); } .tn .gs.D { color: var(--bad); }
+  .tn.M .nm { color: var(--warn); } .tn.U .nm { color: var(--ok); }
+  .tn .ag { width: 7px; height: 7px; border-radius: 50%; background: var(--run); animation: beat 2s infinite; }
+  .tn.dir .nm { color: var(--text); }
+  .git-l { display: grid; gap: 1px; }
+  .git-l .tn { grid-template-columns: 16px minmax(0, 1fr) auto; padding-left: 6px; }
+  .git-l small { color: var(--faint); margin-left: 4px; }
+  .commit { display: grid; gap: 6px; margin: 4px 2px 12px; }
+  .commit textarea { min-height: 56px; resize: vertical; padding: 7px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--strong); font: inherit; font-size: var(--fs-xs); }
+  .commit .row { display: flex; gap: 6px; }
+  .commit .row .btn { flex: 1; }
+  .sr-in { width: 100%; height: 28px; margin-bottom: 8px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--strong); font: inherit; font-size: var(--fs-xs); outline: none; }
+  .sr-f { margin: 8px 2px 2px; font-size: var(--fs-xs); color: var(--muted); display: flex; gap: 6px; align-items: center; }
+  .sr-f b { color: var(--text); font-weight: 500; }
+  .sr-h { display: block; padding: 3px 6px 3px 14px; border-radius: 5px; font: var(--fs-xs) var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .sr-h:hover { background: var(--hover); color: var(--text); }
+  .sr-h mark { background: var(--warn-bg); color: var(--strong); }
+
+  /* Centre : groupes d'onglets */
+  .center { display: grid; grid-template-columns: repeat(var(--groups, 1), minmax(0, 1fr)); min-height: 0; min-width: 0; }
+  .grp { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .grp + .grp { border-left: 1px solid var(--border); }
+  .tabs { display: flex; align-items: stretch; height: 36px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; flex: none; }
+  .tab-i { display: inline-flex; align-items: center; gap: 7px; padding: 0 8px 0 12px; border-right: 1px solid var(--border); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; cursor: pointer; user-select: none; }
+  .tab-i:hover { color: var(--text); background: var(--hover); }
+  .tab-i.on { color: var(--strong); background: var(--surface); box-shadow: inset 0 -2px 0 var(--strong); }
+  .tab-i .i { width: 13px; height: 13px; }
+  .tab-i .x { display: grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 4px; background: none; color: var(--faint); cursor: pointer; font-size: 13px; line-height: 1; }
+  .tab-i .x:hover { background: var(--hover); color: var(--strong); }
+  .tab-i .dirty { width: 7px; height: 7px; border-radius: 50%; background: var(--strong); }
+  .tab-i .live { width: 7px; height: 7px; border-radius: 50%; background: var(--run); animation: beat 2s infinite; }
+  .tabs .tools { margin-left: auto; display: flex; align-items: center; gap: 2px; padding: 0 6px; position: sticky; right: 0; background: var(--bg); }
+  .view { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+
+  /* Éditeur : textarea transparente sur un pre coloré */
+  .crumbs { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 14px; font-size: var(--fs-xs); color: var(--muted); flex: none; }
+  .crumbs b { color: var(--text); font-weight: 500; }
+  .agent-note { display: flex; align-items: center; gap: 8px; margin: 0 12px 6px; padding: 7px 10px; border-radius: 8px; background: var(--run-bg); color: var(--text); font-size: var(--fs-xs); flex: none; }
+  .agent-note .d { width: 7px; height: 7px; border-radius: 50%; background: var(--run); animation: beat 2s infinite; flex: none; }
+  .agent-note .sp { flex: 1; }
+  .agent-note button { border: 0; background: none; color: var(--strong); text-decoration: underline; cursor: pointer; font: inherit; padding: 0; }
+  .ed { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: auto minmax(0, 1fr); font: 13px/20px var(--mono); }
+  .ed .gut { padding: 8px 12px 40px 14px; text-align: right; color: var(--faint); user-select: none; white-space: pre; }
+  .ed .gut .cur { color: var(--strong); }
+  .ed .wrap { position: relative; min-width: 0; }
+  .ed pre, .ed textarea { margin: 0; padding: 8px 24px 40px 4px; font: inherit; white-space: pre; tab-size: 4; border: 0; }
+  .ed pre { color: var(--text); pointer-events: none; }
+  .ed textarea { position: absolute; inset: 0; width: 100%; height: 100%; resize: none; background: none; color: transparent; caret-color: var(--strong); outline: none; overflow: hidden; }
+  .ed textarea::selection { background: color-mix(in srgb, var(--strong) 22%, transparent); }
+  .tk-c { color: var(--faint); font-style: italic; } .tk-s { color: var(--ok); } .tk-k { color: var(--strong); font-weight: 600; }
+  .tk-t { color: #7dd3fc; } .tk-n { color: var(--warn); } .tk-a { color: var(--muted); } .tk-h { color: var(--strong); font-weight: 600; } .tk-f { color: #c4b5fd; }
+  :root[data-theme="light"] .tk-t { color: #0369a1; } :root[data-theme="light"] .tk-f { color: #6d28d9; }
+  @media (prefers-color-scheme: light) { :root:not([data-theme]) .tk-t { color: #0369a1; } :root:not([data-theme]) .tk-f { color: #6d28d9; } }
+
+  /* Terminal persistant */
+  .term-v { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #0b0b0d; color: #d4d4d8; font: 12.5px/18px var(--mono); }
+  :root[data-theme="light"] .term-v { background: #18181b; }
+  .term-h { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid #27272a; color: #a1a1aa; font-size: var(--fs-xs); flex: none; }
+  .term-h .i { width: 14px; height: 14px; }
+  .term-h b { color: #fafafa; font-weight: 500; }
+  .term-h { white-space: nowrap; }
+  .term-h .meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .term-h .meta a { color: inherit; }
+  .term-h .sp { flex: 1; }
+  .term-h .badge { padding: 1px 7px; border: 1px solid #3f3f46; border-radius: 99px; }
+  .term-h .badge.run { color: #2dd4bf; border-color: rgba(45,212,191,.4); }
+  .term-h button { border: 0; background: none; color: #a1a1aa; cursor: pointer; font: inherit; text-decoration: underline; padding: 0; }
+  .term-o { flex: 1; overflow: auto; padding: 10px 14px; white-space: pre-wrap; word-break: break-word; }
+  .term-o .dim { color: #71717a; } .term-o .ok { color: #4ade80; } .term-o .bad { color: #f87171; } .term-o .acc { color: #fafafa; font-weight: 600; } .term-o .run { color: #2dd4bf; } .term-o .warn { color: #fbbf24; }
+  .term-o .box { display: block; margin: 6px 0; padding: 6px 10px; border: 1px solid #3f3f46; border-radius: 6px; }
+  .term-in { display: flex; align-items: center; gap: 8px; padding: 6px 14px 10px; flex: none; }
+  .term-in span { color: #2dd4bf; }
+  .term-in input { flex: 1; min-width: 0; border: 0; background: none; color: #fafafa; font: inherit; outline: none; }
+
+  /* Diff et session */
+  .diff-v { flex: 1; overflow: auto; padding: 10px 0; font: 12.5px/19px var(--mono); }
+  .diff-v div { padding: 0 14px; white-space: pre; }
+  .diff-v .h { color: var(--muted); background: var(--surface); margin: 6px 0; }
+  .diff-v .a { background: var(--ok-bg); color: var(--text); } .diff-v .a::before { content: "+ "; color: var(--ok); }
+  .diff-v .d { background: var(--bad-bg); color: var(--text); } .diff-v .d::before { content: "- "; color: var(--bad); }
+  .diff-v .c::before { content: "  "; }
+  .diff-bar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); flex: none; }
+  .diff-bar .sp { flex: 1; }
+  .sess-v { flex: 1; overflow: auto; padding: 18px 20px; }
+  .sess-v h3 { margin: 0 0 4px; color: var(--strong); font-size: var(--fs-lg); }
+  .sess-v .ev { display: grid; grid-template-columns: 44px 16px minmax(0, 1fr); gap: 8px; padding: 5px 0; font-size: var(--fs-sm); }
+  .sess-v .ev .num { color: var(--faint); font-size: var(--fs-xs); }
+  .empty-v { flex: 1; display: grid; place-items: center; color: var(--muted); text-align: center; font-size: var(--fs-sm); }
+  .empty-v .k { display: grid; gap: 6px; margin-top: 12px; font-size: var(--fs-xs); }
+
+  /* Panneau projet */
+  .pp { border-left: 1px solid var(--border); overflow: auto; padding: 12px 12px 24px; min-width: 0; }
+  .pp h4 { display: flex; align-items: baseline; gap: 6px; margin: 16px 2px 6px; font-size: var(--fs-xs); font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .pp h4:first-child { margin-top: 0; }
+  .pp h4 a { margin-left: auto; text-transform: none; letter-spacing: 0; color: var(--faint); font-weight: 400; }
+  .pp .it { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 6px; border-radius: 6px; font-size: var(--fs-sm); cursor: pointer; color: inherit; text-decoration: none; }
+  .pp .it:hover { background: var(--hover); }
+  .pp .it .tx { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pp .it small { color: var(--muted); font-size: var(--fs-xs); }
+  .pp .ob { padding: 6px; display: grid; gap: 5px; font-size: var(--fs-sm); }
+  .pp .ob .row { display: flex; justify-content: space-between; gap: 8px; }
+  .pp .ob .row span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pb { position: relative; height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
+  .pb i { position: absolute; inset: 0 auto 0 0; background: var(--ok); }
+  .pb.risk i { background: var(--warn); } .pb.blocked i { background: var(--bad); }
+  .pp .chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px; }
+  .pp .chips button { height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: none; color: var(--text); font: var(--fs-xs) var(--mono); cursor: pointer; }
+  .pp .chips button:hover { border-color: var(--border-strong); color: var(--strong); }
+  .pp .repo { display: grid; gap: 4px; padding: 4px 6px; font-size: var(--fs-sm); }
+  .pp .repo div { display: flex; align-items: center; gap: 8px; }
+  .pp .repo .i { width: 14px; height: 14px; }
+
+  .sbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; padding: 0 12px; border-top: 1px solid var(--border); font: var(--fs-xs) var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .sbar .sp { flex: 1; }
+  .sbar .run { color: var(--run); }
+
+  /* Ouverture rapide */
+  .qo-list { max-height: 360px; overflow: auto; padding: 4px; }
+  .qo-list div { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: var(--fs-sm); }
+  .qo-list div[aria-selected="true"], .qo-list div:hover { background: var(--hover); }
+  .qo-list small { margin-left: auto; color: var(--faint); font: var(--fs-xs) var(--mono); }
+  .qo-list .i { width: 14px; height: 14px; color: var(--muted); }
+
+  @media (max-width: 1280px) { .ide { --pp: 0px; } .ide .pp { display: none; } .ide.show-panel { --pp: 288px; } .ide.show-panel .pp { display: block; } }
+  @media (max-width: 900px) {
+    .ide { --tree: 0px; } .ide .tree-pane { display: none; }
+    .hide-desk { display: grid; }
+    .ide.show-tree .tree-pane { display: flex; position: fixed; left: 0; top: 44px; bottom: 0; width: min(300px, 84vw); z-index: 30; background: var(--bg); box-shadow: 12px 0 32px rgba(0,0,0,.4); }
+    .qo { width: auto; } .qo span, .qo kbd { display: none; }
+    .itop .pn small, .pill-b .lbl { display: none; }
+    .ide.show-panel { --pp: 0px; } .ide.show-panel .pp { position: fixed; right: 0; top: 44px; bottom: 0; width: min(320px, 88vw); z-index: 30; background: var(--bg); box-shadow: -12px 0 32px rgba(0,0,0,.4); }
+    .center { --groups: 1 !important; } .center .grp + .grp { display: none; }
+  }
+  @media (max-width: 640px) { .ide.show-tree .tree-pane, .ide.show-panel .pp { bottom: calc(64px + env(safe-area-inset-bottom)); } #wt, .itop .btn.primary, .itop .pn small { display: none; } .itop { gap: 6px; padding: 0 8px; } .ide { height: calc(100vh - 64px - env(safe-area-inset-bottom)); } .sbar { display: none; } .ide { grid-template-rows: 44px minmax(0, 1fr); } }
+</style>
+</head>
+<body data-page="projet" class="compact-rail">
+<div class="ide" id="ide">
+  <header class="itop">
+    <button class="ib hide-desk" type="button" id="t-tree" title="Fichiers"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+    <span class="pn" id="pn"></span>
+    <button class="pill-b" type="button" id="branch" title="Branche"></button>
+    <button class="pill-b" type="button" id="wt" title="Worktree affiché"></button>
+    <span class="sp"></span>
+    <button class="qo" type="button" id="qo-btn"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span>Ouvrir un fichier…</span><kbd>⌃P</kbd></button>
+    <span class="menu-w">
+      <button class="pill-b" type="button" id="term-btn" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg><span class="lbl">Terminal</span></button>
+      <div class="dd" id="term-dd" role="menu" hidden></div>
+    </span>
+    <a class="btn primary sm" href="nouvelle.html">Session</a>
+    <button class="ib" type="button" id="t-panel" title="Panneau projet"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
+  </header>
+
+  <aside class="tree-pane" aria-label="Fichiers">
+    <div class="tp-tabs" role="tablist">
+      <button type="button" aria-pressed="true" data-tp="files">Fichiers</button>
+      <button type="button" aria-pressed="false" data-tp="search">Recherche</button>
+      <button type="button" aria-pressed="false" data-tp="git">Git<span class="n" id="git-n"></span></button>
+    </div>
+    <div class="tp-body" id="tp"></div>
+  </aside>
+
+  <main class="center" id="center"></main>
+
+  <aside class="pp" id="pp" aria-label="Projet"></aside>
+
+  <footer class="sbar" id="sbar"></footer>
+</div>
+
+<script>
+  const { D, icon, toast, scope, store } = window.TMRW;
+  const FILES = window.TMRW_FILES;
+  const PID = new URLSearchParams(location.search).get("p") || scope || "tomorrow-code";
+  const PR = D.projects.find(p => p.id === PID) || D.projects[0];
+  document.title = `${PR.id} · tmrw`;
+  const SV = {
+    split: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
+    chev: '<path d="m9 6 6 6-6 6"/>',
+  };
+  const svg = (n, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round">${SV[n]}</svg>`;
+
+  // ---------- Arbre du dépôt (statut git, sessions qui touchent un fichier) ----------
+  const TREE = [
+    ["crates", [
+      ["tmrw", [["src", [["main.rs"], ["bench", [["perf.rs"]]]]], ["Cargo.toml"]]],
+      ["tmrw-context", [["src", [["lib.rs", "", "ctx"]]], ["Cargo.toml"]]],
+      ["tmrw-core", [["src", [["agent.rs"], ["lib.rs"], ["subagent.rs"], ["history", [["mod.rs"], ["repair.rs"]]]]]]],
+      ["tmrw-provider", [["src", [["anthropic.rs"], ["gemini", [["mod.rs", "", "sse"], ["wire.rs", "", "sse"]]], ["sse.rs"], ["quota.rs"]]]]],
+      ["tmrw-tui", [["src", [["lib.rs"]]]]],
+    ]],
+    ["docs", [["adr", [["0017-object-design.md"]]], ["decisions.md", "M"], ["parity.md", "M"], ["specs", [["1-tomorrow-code.md"]]]]],
+    ["bench", [["perf.sh"], ["baseline", [["perf.json"]]]]],
+    ["web", [["mockups", [["index.html", "U"], ["projet.html", "U"], ["assets", [["style.css", "U"], ["app.js", "U"]]]]]], "U"],
+    ["CLAUDE.md"], ["Cargo.toml"], ["NOTICE", "M"],
+  ];
+  const open = new Set(store.get("tmrw-tree-open", ["crates", "crates/tmrw-context", "crates/tmrw-context/src", "docs"]));
+  const SESS = Object.fromEntries(D.sessions.map(s => [s.id, s]));
+  function treeHtml(nodes, base = "", depth = 0) {
+    return nodes.map(n => {
+      const [name, kids] = n, isDir = Array.isArray(kids), path = base ? `${base}/${name}` : name;
+      const gs = isDir ? (n[2] || "") : (kids || ""), ag = !isDir && n[2];
+      const pad = `style="padding-left:${6 + depth * 12}px"`;
+      if (isDir) {
+        const o = open.has(path);
+        return `<div class="tn dir ${o ? "open" : ""} ${gs}" data-dir="${path}" ${pad}>${svg("chev", "car")}${icon("folder", "fi")}<span class="nm">${name}</span>${gs ? `<span class="gs ${gs}">${gs}</span>` : ""}</div>` + (o ? treeHtml(kids, path, depth + 1) : "");
+      }
+      return `<div class="tn ${gs} ${path === activePath() ? "on" : ""}" data-file="${path}" ${pad} title="${ag ? `${SESS[ag]?.title || "Une session"} modifie ce fichier dans son worktree` : path}"><span></span>${icon("file", "fi")}<span class="nm">${name}</span>${ag ? `<span class="ag"></span>` : gs ? `<span class="gs ${gs}">${gs}</span>` : ""}</div>`;
+    }).join("");
+  }
+  const flat = (nodes, base = "") => nodes.flatMap(n => { const p = base ? `${base}/${n[0]}` : n[0]; return Array.isArray(n[1]) ? flat(n[1], p) : [p]; });
+  const ALL = flat(TREE);
+  const CHANGES = [["M", "NOTICE"], ["M", "docs/decisions.md"], ["M", "docs/parity.md"], ["U", "web/mockups/", "17 fichiers"]];
+  let tpTab = "files";
+  function renderTP() {
+    const el = document.getElementById("tp");
+    document.getElementById("git-n").textContent = CHANGES.length;
+    if (tpTab === "files") el.innerHTML = treeHtml(TREE);
+    else if (tpTab === "search") {
+      el.innerHTML = `<input class="sr-in" id="sr" placeholder="Chercher dans le projet" value="Family" spellcheck="false">
+        <div class="sr-f">${icon("file")}<b>tmrw-context/src/lib.rs</b><span>6</span></div>
+        ${["pub enum <mark>Family</mark> {", "impl <mark>Family</mark> {", "/// The family a model name belongs to.", "pub fn of(model: &str) -> Self {", "/// The family of the models a provider serves."].map(l => `<span class="sr-h" data-file="crates/tmrw-context/src/lib.rs">${l}</span>`).join("")}
+        <div class="sr-f">${icon("file")}<b>docs/adr/0017-object-design.md</b><span>2</span></div>
+        <span class="sr-h" data-file="docs/adr/0017-object-design.md">le profil de <mark>Family</mark> reste un objet valeur</span>
+        <div class="sr-f">${icon("file")}<b>tmrw-provider/src/gemini/mod.rs</b><span>1</span></div>
+        <span class="sr-h" data-file="crates/tmrw-provider/src/gemini/mod.rs">use tmrw_context::<mark>Family</mark>;</span>`;
+    } else {
+      el.innerHTML = `<div class="commit"><textarea id="cmsg" placeholder="Message de commit"></textarea>
+        <div class="row"><button class="btn sm" type="button" id="cgen">${icon("bot")}Rédiger</button><button class="btn primary sm" type="button" id="cgo">Commit</button></div></div>
+        <div class="label" style="margin:0 2px 4px">Modifications · ${PR.branch}</div>
+        <div class="git-l">${CHANGES.map(([g, p, n]) => `<div class="tn ${g}" data-file="${p}"><span class="gs ${g}">${g}</span><span class="nm">${p}${n ? `<small>${n}</small>` : ""}</span><span></span></div>`).join("")}</div>
+        <div class="label" style="margin:14px 2px 4px">Worktrees des sessions</div>
+        <div class="git-l">${D.sessions.filter(s => s.repo === PR.id && s.state !== "wait").slice(0, 4).map(s => `<div class="tn" data-sess="${s.id}"><span class="st ${s.state}"></span><span class="nm">${s.branch}<small>${s.title}</small></span><span></span></div>`).join("")}</div>`;
+    }
+  }
+  document.querySelector(".tp-tabs").onclick = e => {
+    const b = e.target.closest("[data-tp]"); if (!b) return;
+    tpTab = b.dataset.tp;
+    document.querySelectorAll("[data-tp]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    renderTP();
+  };
+  document.getElementById("tp").addEventListener("click", e => {
+    const d = e.target.closest("[data-dir]");
+    if (d) { open.has(d.dataset.dir) ? open.delete(d.dataset.dir) : open.add(d.dataset.dir); store.set("tmrw-tree-open", [...open]); renderTP(); return; }
+    const f = e.target.closest("[data-file]"); if (f) { openFile(f.dataset.file); ide.classList.remove("show-tree"); return; }
+    const s = e.target.closest("[data-sess]"); if (s) { openTab({ kind: "session", id: "s:" + s.dataset.sess, sess: s.dataset.sess }); return; }
+    if (e.target.closest("#cgen")) { document.getElementById("cmsg").value = "docs(decisions): cadrage de l'interface web (objectifs, réglages, projets)"; return; }
+    if (e.target.closest("#cgo")) toast("Commit créé sur " + PR.branch, { undo: () => toast("Commit annulé (reset --soft)") });
+  });
+
+  // ---------- Onglets et groupes ----------
+  // Un onglet : fichier, terminal, diff ou session. Deux groupes au plus (découpage vertical).
+  const tabs = {};
+  const groups = [{ list: [], active: null }];
+  let focusG = 0;
+  function activePath() { const t = tabs[groups[focusG]?.active]; return t?.kind === "file" ? t.path : null; }
+  function openTab(t, g = focusG) {
+    if (!tabs[t.id]) tabs[t.id] = t;
+    const owner = groups.findIndex(x => x.list.includes(t.id));
+    if (owner >= 0) g = owner; else groups[g].list.push(t.id);
+    groups[g].active = t.id; focusG = g;
+    render();
+  }
+  function openFile(path) {
+    if (!(path in FILES)) FILES[path] = placeholder(path);
+    openTab({ kind: "file", id: "f:" + path, path, text: FILES[path], saved: FILES[path] });
+  }
+  function closeTab(id, g) {
+    const G = groups[g], i = G.list.indexOf(id);
+    if (tabs[id].kind === "term" && tabs[id].live) toast(`Terminal masqué : il tourne toujours sur ${hostName()}. Rouvre-le depuis Terminal.`, { ms: 3500 });
+    G.list.splice(i, 1);
+    if (G.active === id) G.active = G.list[Math.max(0, i - 1)] || null;
+    if (!G.list.length && groups.length > 1) { groups.splice(g, 1); focusG = 0; }
+    render();
+  }
+  function split() {
+    const G = groups[focusG]; if (!G.active) return;
+    if (groups.length === 1) groups.push({ list: [], active: null });
+    const other = focusG === 0 ? 1 : 0, id = G.active;
+    if (G.list.length > 1) { G.list.splice(G.list.indexOf(id), 1); G.active = G.list[G.list.length - 1]; }
+    if (!groups[other].list.includes(id)) groups[other].list.push(id);
+    groups[other].active = id; focusG = other; render();
+  }
+  const hostName = () => (D.hosts.find(h => h.id === PR.host) || D.hosts[0]).name;
+  const tabIcon = t => t.kind === "file" ? icon("file") : t.kind === "term" ? (t.tool === "claude" ? icon("claude") : t.tool === "codex" ? icon("openai") : icon("terminal")) : t.kind === "diff" ? icon("branch") : icon("bot");
+  const tabName = t => t.kind === "file" ? t.path.split("/").pop() : t.name;
+
+  function render() {
+    const c = document.getElementById("center");
+    c.style.setProperty("--groups", groups.length);
+    c.innerHTML = groups.map((G, g) => `<section class="grp" data-g="${g}">
+      <div class="tabs" role="tablist">${G.list.map(id => { const t = tabs[id]; return `<div class="tab-i ${id === G.active ? "on" : ""}" role="tab" data-tab="${id}" title="${t.path || t.name}">${tabIcon(t)}<span>${tabName(t)}</span>${t.live ? '<span class="live"></span>' : ""}${t.kind === "file" && t.text !== t.saved ? '<span class="dirty" title="Non enregistré"></span>' : `<button class="x" type="button" data-close="${id}" title="Fermer">×</button>`}</div>`; }).join("")}
+        <span class="tools"><button class="ib" type="button" data-split title="Découper à droite">${svg("split")}</button></span></div>
+      <div class="view" data-view="${g}"></div></section>`).join("");
+    groups.forEach((G, g) => mountView(c.querySelector(`[data-view="${g}"]`), tabs[G.active], g));
+    renderTP(); renderBar();
+  }
+  document.getElementById("center").addEventListener("click", e => {
+    const g = +(e.target.closest("[data-g]")?.dataset.g ?? focusG);
+    const x = e.target.closest("[data-close]"); if (x) { e.stopPropagation(); closeTab(x.dataset.close, g); return; }
+    const t = e.target.closest("[data-tab]"); if (t) { groups[g].active = t.dataset.tab; focusG = g; render(); return; }
+    if (e.target.closest("[data-split]")) { focusG = g; split(); return; }
+    const ds = e.target.closest("[data-show-diff]"); if (ds) { openTab(diffTab(), groups.length > 1 ? 1 - g : g); return; }
+    const at = e.target.closest("[data-attach]"); if (at) { openTab(termTab("claude", at.dataset.attach)); }
+  });
+  document.getElementById("center").addEventListener("focusin", e => { const g = e.target.closest("[data-g]"); if (g) focusG = +g.dataset.g; });
+
+  // ---------- Vues ----------
+  function mountView(el, t, g) {
+    if (!t) { el.innerHTML = `<div class="empty-v"><div>Aucun onglet ouvert<div class="k"><span><kbd>⌃P</kbd> ouvrir un fichier</span><span><kbd>⌃\`</kbd> nouveau terminal</span><span><kbd>⌃\\</kbd> découper</span></div></div></div>`; return; }
+    if (t.kind === "file") return editorView(el, t);
+    if (t.kind === "term") return termView(el, t);
+    if (t.kind === "diff") return diffView(el, t);
+    return sessView(el, t);
+  }
+
+  // Éditeur léger : coloration, numéros, Ctrl-S. Pas de LSP.
+  const LANG = p => p.endsWith(".rs") ? "rs" : p.endsWith(".md") ? "md" : p.endsWith(".sh") ? "sh" : p.endsWith(".toml") ? "toml" : "txt";
+  const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  function hl(src, lang) {
+    if (lang === "md") return src.split("\n").map(l => /^#{1,6} /.test(l) ? `<span class="tk-h">${esc(l)}</span>` : esc(l).replace(/`([^`]+)`/g, '<span class="tk-s">`$1`</span>').replace(/\*\*([^*]+)\*\*/g, '<span class="tk-k">**$1**</span>')).join("\n");
+    const R = lang === "rs"
+      ? /(\/\/[^\n]*)|("(?:\\.|[^"\\])*")|(#\[[^\]]*\])|\b(pub|fn|let|mut|impl|enum|struct|use|match|if|else|return|for|in|Self|self|const|mod|where|trait|as|Some|None|Ok|Err|true|false|unwrap_or)\b|\b([A-Z][A-Za-z0-9_]*)\b|\b(\d+(?:\.\d+)?)\b|\b([a-z_][a-z0-9_]*)(?=\()/g
+      : lang === "sh" || lang === "toml"
+      ? /(#[^\n]*)|("(?:\\.|[^"\\])*"|'[^']*')|(\[[^\]\n]*\])|\b(if|then|else|fi|for|do|done|in|case|esac|exit|set|local|function|true|false)\b|()\b(\d+(?:\.\d+)?)\b|(\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)/g
+      : null;
+    if (!R) return esc(src);
+    let out = "", last = 0;
+    src.replace(R, (m, c, s, a, k, ty, n, f, off) => {
+      out += esc(src.slice(last, off)); last = off + m.length;
+      const cls = c ? "c" : s ? "s" : a ? "a" : k ? "k" : ty ? "t" : n ? "n" : f ? "f" : "";
+      out += cls ? `<span class="tk-${cls}">${esc(m)}</span>` : esc(m);
+      return m;
+    });
+    return out + esc(src.slice(last));
+  }
+  function editorView(el, t) {
+    const parts = t.path.split("/");
+    const agent = t.path === "crates/tmrw-context/src/lib.rs" ? SESS.ctx : (t.path.includes("gemini/") ? SESS.sse : null);
+    el.innerHTML = `<div class="crumbs">${parts.map((p, i) => i === parts.length - 1 ? `<b>${p}</b>` : `<span>${p}</span><span>›</span>`).join("")}</div>
+      ${agent ? `<div class="agent-note"><span class="d"></span><span><b>${agent.title}</b> modifie ce fichier dans son worktree. Tu édites ta copie : aucun conflit avant la fusion.</span><span class="sp"></span><button type="button" data-show-diff>Voir sa version</button></div>` : ""}
+      <div class="ed"><div class="gut"></div><div class="wrap"><pre></pre><textarea spellcheck="false" autocapitalize="off" aria-label="${t.path}"></textarea></div></div>`;
+    const ta = el.querySelector("textarea"), pre = el.querySelector("pre"), gut = el.querySelector(".gut");
+    const paint = () => {
+      pre.innerHTML = hl(t.text, LANG(t.path)) + "\n";
+      const ln = t.text.split("\n").length, cur = t.text.slice(0, ta.selectionStart).split("\n").length;
+      gut.innerHTML = Array.from({ length: ln }, (_, i) => i + 1 === cur ? `<span class="cur">${i + 1}</span>` : i + 1).join("\n");
+      ta.style.height = pre.offsetHeight + "px";
+      ta.style.width = Math.max(pre.scrollWidth, el.clientWidth) + "px";
+      renderBar(cur, ta.selectionStart - t.text.lastIndexOf("\n", ta.selectionStart - 1));
+    };
+    ta.value = t.text;
+    ta.setSelectionRange(0, 0);
+    ta.addEventListener("input", () => {
+      const was = t.text !== t.saved; t.text = ta.value; paint();
+      if (was !== (t.text !== t.saved)) refreshTabs();
+    });
+    ta.addEventListener("keyup", paint); ta.addEventListener("click", paint);
+    ta.addEventListener("keydown", e => {
+      if (e.key === "Tab") { e.preventDefault(); ta.setRangeText("    ", ta.selectionStart, ta.selectionEnd, "end"); ta.dispatchEvent(new Event("input")); }
+      if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); t.saved = t.text; FILES[t.path] = t.text; refreshTabs(); toast(`Enregistré · ${t.path}`, { ms: 1800 }); }
+    });
+    requestAnimationFrame(paint);
+  }
+  function refreshTabs() {
+    groups.forEach((G, g) => G.list.forEach(id => {
+      const t = tabs[id], tab = document.querySelector(`[data-g="${g}"] [data-tab="${CSS.escape(id)}"]`); if (!tab || t.kind !== "file") return;
+      const dirty = t.text !== t.saved, mark = tab.querySelector(".dirty, .x");
+      mark.outerHTML = dirty ? '<span class="dirty" title="Non enregistré"></span>' : `<button class="x" type="button" data-close="${id}" title="Fermer">×</button>`;
+    }));
+  }
+  function placeholder(p) {
+    const L = LANG(p);
+    if (L === "rs") return `//! ${p.split("/").pop()}\n\nuse crate::Event;\n\npub fn run() -> Result<(), Error> {\n    Ok(())\n}\n`;
+    if (L === "md") return `# ${p.split("/").pop().replace(".md", "")}\n\nContenu du fichier.\n`;
+    return "";
+  }
+
+  // Terminal persistant servi par le daemon : survit à la fermeture de l'onglet et du navigateur.
+  const SCRIPT = {
+    claude: [["dim", "╭─ Claude Code · opus-5.5 · ~/Workspace/tomorrow-code/.worktrees/ctx-bound"], ["dim", "╰─ compte pro · 23 % de 5 h"], ["", ""], ["acc", "> Borne le contexte de chaque session à la fenêtre du modèle"], ["", ""], ["run", "● Read(crates/tmrw-context/src/lib.rs)"], ["dim", "  ⎿ 412 lignes"], ["run", "● Grep(\"context_window\", crates/)"], ["dim", "  ⎿ 6 occurrences dans 3 fichiers"], ["", "Je propose une borne proportionnelle : 80 % de la fenêtre, plancher 32k."], ["run", "● Edit(crates/tmrw-context/src/lib.rs)"], ["ok", "  ⎿ +18 −4"], ["run", "● Bash(cargo test -p tmrw-context)"], ["ok", "  ⎿ test result: ok. 47 passed; 0 failed"], ["", ""], ["box", "? Borne fixe (160k) ou proportionnelle à la fenêtre ?\n  ❯ 1. Proportionnelle (recommandé)\n    2. Fixe à 160k"]],
+    codex: [["dim", "codex · gpt-5.3-codex · high · workspace-write"], ["", ""], ["acc", "› Hooks PreToolUse : appeler les hooks avant chaque outil"], ["run", "• Exploring crates/tmrw-policy"], ["run", "• Ran cargo check -p tmrw-policy"], ["ok", "  └ Finished in 4.2s"], ["", "Plan : 1) type HookEvent 2) appel avant dispatch 3) tests."]],
+    tmrw: [["acc", "tmrw 0.7.0 · session « Parseur SSE Gemini » · sonnet-5.5"], ["", ""], ["run", "▸ lit crates/tmrw-provider/src/gemini/wire.rs"], ["run", "▸ lance cargo test -p tmrw-provider gemini"], ["bad", "  ✗ thought_split_across_chunks"], ["", "Le bloc thought est coupé entre deux chunks SSE ; je bufferise jusqu'à la fin du part."], ["run", "▸ modifie wire.rs (+11 −3)"], ["ok", "  ✓ 23 tests verts"]],
+    shell: [["dim", `${PR.branch} · ${PR.path}`]],
+  };
+  function termTab(tool, sess) {
+    const n = Object.values(tabs).filter(x => x.kind === "term" && x.tool === tool).length;
+    const s = sess && SESS[sess];
+    return { kind: "term", id: `t:${tool}:${sess || n}`, tool, sess, live: tool !== "shell" || false, name: s ? `${tool} · ${s.title.split(" ").slice(0, 3).join(" ")}` : `${tool}${n ? " " + (n + 1) : ""}`, out: [], step: 0 };
+  }
+  function termView(el, t) {
+    const s = t.sess && SESS[t.sess];
+    el.innerHTML = `<div class="term-v"><div class="term-h">${tabIcon(t)}<b>${t.tool}</b><span class="meta">${hostName()}${s ? ` · rattaché à <a href="session.html">${s.title}</a>` : ""}</span><span class="badge ${t.live ? "run" : ""}" title="Le processus tourne dans le daemon tmrw, pas dans le navigateur">persistant</span>${t.tool === "shell" ? "" : `<button type="button" data-detach>détacher</button>`}</div>
+      <div class="term-o" role="log" aria-live="polite"></div><label class="term-in"><span>${t.tool === "shell" ? "$" : "›"}</span><input type="text" spellcheck="false" aria-label="Entrée du terminal" placeholder="${t.tool === "shell" ? "" : "écrire à l'agent…"}"></label></div>`;
+    const o = el.querySelector(".term-o"), inp = el.querySelector("input");
+    const line = ([c, x]) => c === "box" ? `<span class="box">${esc(x)}</span>` : `<span class="${c}">${esc(x)}</span>\n`;
+    o.innerHTML = t.out.map(line).join("");
+    const L = SCRIPT[t.tool] || [];
+    clearInterval(t.timer);
+    if (t.step < L.length) t.timer = setInterval(() => {
+      if (t.step >= L.length) { clearInterval(t.timer); return; }
+      const l = L[t.step++]; t.out.push(l);
+      if (document.body.contains(o)) { o.insertAdjacentHTML("beforeend", line(l)); o.scrollTop = o.scrollHeight; }
+    }, 450);
+    o.scrollTop = o.scrollHeight;
+    inp.addEventListener("keydown", e => {
+      if (e.key !== "Enter" || !inp.value.trim()) return;
+      const v = inp.value; inp.value = "";
+      const add = l => { t.out.push(l); o.insertAdjacentHTML("beforeend", line(l)); o.scrollTop = o.scrollHeight; };
+      if (t.tool !== "shell") { add(["acc", "> " + v]); setTimeout(() => add(["dim", "  (pris en compte au prochain point d'arrêt)"]), 300); return; }
+      add(["", "$ " + v]);
+      const OUT = { "git status": [["", `Sur la branche ${PR.branch}`], ["warn", "\tmodifié :   NOTICE\n\tmodifié :   docs/decisions.md\n\tmodifié :   docs/parity.md"], ["ok", "\tweb/"]], ls: [["", "bench  Cargo.lock  Cargo.toml  CLAUDE.md  crates  docs  NOTICE  web"]], "cargo test -p tmrw-context": [["dim", "   Compiling tmrw-context v0.7.0"], ["ok", "test result: ok. 47 passed; 0 failed; finished in 1.84s"]] };
+      (OUT[v.trim()] || [["dim", `${v.split(" ")[0]} : exécuté`]]).forEach((l, i) => setTimeout(() => add(l), 120 * (i + 1)));
+    });
+    el.querySelector("[data-detach]")?.addEventListener("click", () => toast("Détaché : la session continue sans terminal visible"));
+    if (t.tool === "shell") setTimeout(() => inp.focus(), 0);
+  }
+
+  function diffTab() { return { kind: "diff", id: "d:ctx", name: "lib.rs ↔ ctx-bound", sess: "ctx" }; }
+  function diffView(el, t) {
+    el.innerHTML = `<div class="diff-bar">${icon("branch")}<span class="mono">${PR.branch}</span><span>↔</span><span class="mono">${SESS.ctx.branch}</span><span class="sp"></span><span class="mono"><span class="ok">+18</span> <span class="bad">−4</span></span><a class="btn sm" href="session.html">Ouvrir la session</a></div>
+      <div class="diff-v">${[["h", "@@ crates/tmrw-context/src/lib.rs:212 @@ impl Budget"], ["c", "    pub fn for_model(model: &str) -> Self {"], ["d", "        Self { max: 160_000 }"], ["a", "        let window = context_window(model);"], ["a", "        // 80 % de la fenêtre, plancher 32k : la marge sert à la compaction."], ["a", "        Self { max: (window * 4 / 5).max(32_000) }"], ["c", "    }"], ["h", "@@ crates/tmrw-context/src/lib.rs:318 @@ mod tests"], ["a", "    #[test]"], ["a", "    fn budget_is_proportional_to_the_window() {"], ["a", "        assert_eq!(Budget::for_model(\"claude-opus-5-5\").max, 160_000);"], ["a", "        assert_eq!(Budget::for_model(\"ollama/qwen3:8b\").max, 32_000);"], ["a", "    }"]].map(([c, x]) => `<div class="${c}">${esc(x)}</div>`).join("")}</div>`;
+  }
+  function sessView(el, t) {
+    const s = SESS[t.sess];
+    el.innerHTML = `<div class="sess-v"><h3>${s.title}</h3><p class="muted" style="margin:0 0 14px"><span class="st ${s.state}"></span> ${s.status} · ${s.branch} · ${s.dur}</p>
+      ${[["14:31", "run", "Lit crates/tmrw-context (14 fichiers)"], ["14:33", "run", "Modifie lib.rs : borne proportionnelle"], ["14:35", "ok", "47 tests verts"], ["14:36", "att", "Question : fixe ou proportionnelle ?"]].map(([h, st, x]) => `<div class="ev"><span class="num">${h}</span><span class="st ${st}"></span><span>${x}</span></div>`).join("")}
+      <div style="display:flex;gap:8px;margin-top:16px"><button class="btn sm" type="button" data-attach="${s.id}">${icon("terminal")}Ouvrir son terminal</button><button class="btn sm" type="button" data-show-diff>Voir son diff</button><a class="btn sm" href="session.html">Récit complet</a></div></div>`;
+  }
+
+  // ---------- Panneau projet ----------
+  function renderPanel() {
+    const ss = D.sessions.filter(s => s.repo === PR.id);
+    const os = D.objectives.filter(o => o.project === PR.id && o.done < o.total && (o.autopilot !== "off" || o.health !== "ok"));
+    const X = D.extensions, mine = x => x.scope === PR.id;
+    document.getElementById("pp").innerHTML = `
+      <h4>Sessions <a href="index.html?p=${PR.id}">Aujourd'hui</a></h4>
+      ${ss.filter(s => s.state !== "wait").map(s => `<div class="it" data-sess="${s.id}"><span class="st ${s.state}"></span><span class="tx">${s.title}</span><small>${s.dur}</small></div>`).join("")}
+      <h4>Objectifs <a href="objectifs.html">Tous</a></h4>
+      ${os.map(o => `<a class="ob" href="objectif.html?id=${o.id}" style="color:inherit;text-decoration:none"><span class="row"><span>${o.name.split(" :")[0].split(" (")[0]}</span><span class="num muted">${o.done}/${o.total}</span></span><span class="pb ${o.health}"><i style="width:${o.done / o.total * 100}%"></i></span></a>`).join("") || `<div class="it muted">Aucun objectif actif</div>`}
+      <h4>Skills du dépôt</h4><div class="chips">${X.skills.filter(mine).map(x => `<button type="button" data-run="/${x.name}" title="${x.desc}">/${x.name}</button>`).join("") || '<span class="muted" style="font-size:12px">aucun</span>'}</div>
+      <h4>Agents du dépôt</h4><div class="chips">${X.agents.filter(mine).map(x => `<button type="button" data-run="@${x.name}" title="${x.desc} · ${x.model}">@${x.name}</button>`).join("") || '<span class="muted" style="font-size:12px">aucun</span>'}</div>
+      <h4>Dépôt</h4><div class="repo">${PR.github ? `<div>${icon("github")}<span class="mono">${PR.repo}</span></div><div>${icon("pr")}<span>PR #93 · CI verte</span></div>` : `<div class="muted">${icon("folder")}Dossier local, sans GitHub</div><div><button class="btn sm" type="button" data-gh>Publier sur GitHub</button></div>`}<div>${icon("branch")}<span class="mono">${PR.branch}</span><span class="muted">↑2</span></div></div>
+      <h4>Réglages <a href="reglages.html?s=${PR.id}">Ouvrir</a></h4>
+      <div class="repo"><div class="muted">Autonome · 3 agents au plus · pro puis perso</div></div>`;
+  }
+  document.getElementById("pp").addEventListener("click", e => {
+    const s = e.target.closest("[data-sess]"); if (s) openTab({ kind: "session", id: "s:" + s.dataset.sess, sess: s.dataset.sess, name: SESS[s.dataset.sess].title.split(" ").slice(0, 3).join(" ") });
+    const r = e.target.closest("[data-run]"); if (r) { sessionStorage.setItem("tmrw-new", JSON.stringify({ text: r.dataset.run + " ", repo: PR.id, mode: "Direct" })); location.href = "session.html?new"; }
+    if (e.target.closest("[data-gh]")) toast("Dépôt créé sur GitHub et remote ajouté");
+  });
+
+  // ---------- Barre du haut, menus, raccourcis ----------
+  document.getElementById("pn").innerHTML = `<span class="pdot ${PR.color}"></span>${PR.id}<small>${PR.path}</small>`;
+  document.getElementById("branch").innerHTML = `${icon("branch")}<span class="lbl">${PR.branch}</span><span class="ahead">↑2</span>`;
+  const WTS = [{ id: "main", name: PR.branch, sub: "ta copie de travail" }, ...D.sessions.filter(s => s.repo === PR.id && s.state !== "wait").map(s => ({ id: s.id, name: s.branch, sub: s.title }))];
+  let wt = "main";
+  const paintWt = () => { const w = WTS.find(x => x.id === wt); const b = document.getElementById("wt"); b.className = "pill-b" + (wt === "main" ? "" : " wt"); b.innerHTML = `${icon("folder")}<span class="lbl">${wt === "main" ? "copie de travail" : w.name}</span>`; };
+  paintWt();
+  document.getElementById("wt").onclick = () => { const i = WTS.findIndex(x => x.id === wt); wt = WTS[(i + 1) % WTS.length].id; paintWt(); toast(wt === "main" ? "Tu vois ta copie de travail" : `Tu vois le worktree de « ${WTS.find(x => x.id === wt).sub} » (lecture seule)`, { ms: 2200 }); };
+  document.getElementById("branch").onclick = () => toast("Changer de branche : liste des branches et PR (maquette)", { ms: 2000 });
+
+  const dd = document.getElementById("term-dd");
+  dd.innerHTML = [["claude", "claude", "Claude Code", "TUI officiel, compte choisi par le Router"], ["codex", "openai", "Codex", "CLI OpenAI"], ["tmrw", "terminal", "tmrw", "TUI tmrw sur ce projet"], ["shell", "terminal", "Shell", "bash dans " + PR.path]]
+    .map(([k, ic, n, d]) => `<button type="button" data-term="${k}">${icon(ic)}<b>${n}</b><small>${d}</small></button>`).join("")
+    + `<div class="sep"></div>` + D.sessions.filter(s => s.repo === PR.id && s.state === "run").slice(0, 3).map(s => `<button type="button" data-term="claude" data-s="${s.id}">${icon("bot")}<b>Rattacher : ${s.title}</b><small>terminal de la session, ${s.dur}</small></button>`).join("");
+  document.getElementById("term-btn").onclick = e => { e.stopPropagation(); dd.hidden = !dd.hidden; };
+  dd.onclick = e => { const b = e.target.closest("[data-term]"); if (!b) return; dd.hidden = true; openTab(termTab(b.dataset.term, b.dataset.s)); };
+  document.addEventListener("click", e => { if (!e.target.closest(".menu-w")) dd.hidden = true; });
+
+  const ide = document.getElementById("ide");
+  document.getElementById("t-panel").onclick = e => { const narrow = innerWidth <= 1280; ide.classList.toggle(narrow ? "show-panel" : "no-panel"); e.currentTarget.setAttribute("aria-pressed", String(narrow ? ide.classList.contains("show-panel") : !ide.classList.contains("no-panel"))); };
+  document.getElementById("t-tree").onclick = () => ide.classList.toggle("show-tree");
+
+  // Ouverture rapide (Ctrl-P) : recherche floue sur les chemins.
+  document.getElementById("qo-btn").onclick = quickOpen;
+  function quickOpen() {
+    document.getElementById("qo")?.remove();
+    document.body.insertAdjacentHTML("beforeend", `<div class="scrim" id="qo"><div class="palette" role="dialog" aria-label="Ouvrir un fichier"><input type="text" placeholder="Nom de fichier…" aria-label="Fichier"><div class="qo-list" role="listbox"></div></div></div>`);
+    const root = document.getElementById("qo"), inp = root.querySelector("input"), list = root.querySelector(".qo-list");
+    let sel = 0, res = [];
+    const fuzzy = (q, s) => { let i = 0; for (const ch of s.toLowerCase()) if (ch === q[i]) i++; return i === q.length; };
+    const draw = () => {
+      const q = inp.value.toLowerCase().replace(/\s/g, "");
+      res = ALL.filter(p => !q || fuzzy(q, p)).sort((a, b) => a.split("/").pop().toLowerCase().includes(q) ? -1 : b.split("/").pop().toLowerCase().includes(q) ? 1 : 0).slice(0, 12);
+      sel = Math.min(sel, res.length - 1);
+      list.innerHTML = res.map((p, i) => `<div role="option" aria-selected="${i === sel}" data-p="${p}">${icon("file")}<span>${p.split("/").pop()}</span><small>${p.split("/").slice(0, -1).join("/")}</small></div>`).join("") || `<div class="muted">Aucun fichier</div>`;
+    };
+    inp.addEventListener("input", () => { sel = 0; draw(); });
+    inp.addEventListener("keydown", e => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); sel = (sel + (e.key === "ArrowDown" ? 1 : -1) + res.length) % res.length; draw(); }
+      if (e.key === "Enter" && res[sel]) { root.remove(); openFile(res[sel]); }
+      if (e.key === "Escape") root.remove();
+    });
+    root.addEventListener("click", e => { const o = e.target.closest("[data-p]"); if (o) { root.remove(); openFile(o.dataset.p); } else if (e.target === root) root.remove(); });
+    draw(); inp.focus();
+  }
+  document.addEventListener("keydown", e => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === "p") { e.preventDefault(); quickOpen(); }
+    if (mod && e.key === "`") { e.preventDefault(); openTab(termTab("shell")); }
+    if (mod && e.key === "\\") { e.preventDefault(); split(); }
+    if (mod && e.shiftKey && e.key.toLowerCase() === "f") { e.preventDefault(); document.querySelector('[data-tp="search"]').click(); }
+  });
+
+  function renderBar(ln, col) {
+    const t = tabs[groups[focusG]?.active];
+    const terms = Object.values(tabs).filter(x => x.kind === "term").length;
+    document.getElementById("sbar").innerHTML = `<span>${icon("branch")} ${PR.branch} ↑2</span><span>${hostName()}</span><span class="run">● ${D.sessions.filter(s => s.repo === PR.id && s.state === "run").length} agents</span><span>${terms > 1 ? `${terms} terminaux persistants` : `${terms} terminal persistant`}</span><span class="sp"></span>${t?.kind === "file" ? `<span>Ln ${ln || 1}, Col ${col || 1}</span><span>${{ rs: "Rust", md: "Markdown", sh: "Shell", toml: "TOML", txt: "Texte" }[LANG(t.path)]}</span><span>UTF-8 · LF</span>` : ""}`;
+  }
+
+  // État de départ : le fichier qu'une session modifie, à côté de son terminal.
+  renderPanel();
+  openFile("crates/tmrw-context/src/lib.rs");
+  openFile("CLAUDE.md");
+  groups[0].active = "f:crates/tmrw-context/src/lib.rs";
+  groups.push({ list: [], active: null });
+  openTab(termTab("claude", "ctx"), 1);
+  openTab(termTab("shell"), 1);
+  groups[1].active = "t:claude:ctx";
+  focusG = 0; render();
+</script>
+</body>
+</html>

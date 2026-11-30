@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Couleurs stratégiques · tmrw</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+  body { background: var(--bg); }
+  .wrap { max-width: 1400px; margin: 0 auto; padding: 28px 28px 80px; }
+  h1 { margin: 0; font-size: 24px; font-weight: 600; color: var(--strong); letter-spacing: -.02em; }
+  .lede { color: var(--muted); max-width: 900px; margin: 6px 0 0; line-height: 1.6; }
+  .where { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 22px; }
+  .v { border: 1px solid var(--border); border-radius: 14px; padding: 16px; background: var(--bg); }
+  .v.reco { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc); }
+  .vh { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+  .vh b { font-size: 16px; color: var(--strong); }
+  .vh .k { font: 600 12px var(--mono); width: 22px; height: 22px; display: inline-grid; place-items: center; border-radius: 6px; background: var(--fill); color: var(--ink); }
+  .vd { color: var(--muted); font-size: var(--fs-sm); margin-bottom: 10px; min-height: 40px; }
+  .sw { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; font-size: var(--fs-xs); color: var(--muted); }
+  .sw span { display: inline-flex; align-items: center; gap: 5px; }
+  .sw i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+
+  .scr { display: grid; grid-template-columns: 150px minmax(0, 1fr); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--bg); }
+  .rl { border-right: 1px solid var(--border); padding: 10px 8px; font-size: var(--fs-xs); display: grid; gap: 2px; align-content: start; }
+  .rl .lg { font: 500 13px var(--mono); color: var(--strong); margin: 0 4px 8px; display: flex; align-items: center; gap: 1px; }
+  .rl .lg i { width: 6px; height: 13px; background: var(--acc-on, var(--strong)); display: inline-block; margin-left: 2px; }
+  .rl a { display: flex; align-items: center; gap: 7px; padding: 5px 7px; border-radius: 6px; color: var(--muted); }
+  .rl a.on { background: var(--sel-bg, var(--surface-2)); color: var(--sel-fg, var(--strong)); box-shadow: inset 2px 0 0 var(--sel-bar, transparent); }
+  .rl a .c { margin-left: auto; font: 600 10px/16px var(--mono); padding: 0 5px; border-radius: 99px; background: var(--badge-bg, var(--fill)); color: var(--badge-fg, var(--ink)); }
+  .rl .gp { margin: 10px 7px 3px; font-size: 10px; text-transform: uppercase; letter-spacing: .07em; color: var(--faint); }
+  .rl .pd { width: 8px; height: 8px; border-radius: 3px; flex: none; }
+  .rl small { margin-left: auto; font-family: var(--mono); color: var(--faint); }
+  .mn { padding: 12px 14px; min-width: 0; display: grid; gap: 10px; }
+  .brief { font-size: var(--fs-xs); color: var(--muted); }
+  .brief b { color: var(--strong); font-weight: 500; }
+  .q { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+  .q .r { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; gap: 9px; align-items: center; padding: 7px 9px; border-top: 1px solid var(--border); font-size: var(--fs-xs); }
+  .q .r:first-child { border-top: 0; }
+  .q .r b { color: var(--strong); font-weight: 500; font-size: var(--fs-sm); display: block; }
+  .q .r small { color: var(--muted); }
+  .q .r.att { box-shadow: inset 2px 0 0 var(--att-bar, transparent); background: var(--att-bg, var(--lift)); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .imp { font-size: 10px; padding: 1px 6px; border-radius: 99px; border: 1px solid var(--border-strong); color: var(--text); white-space: nowrap; }
+  .imp.hot { color: var(--wc); border-color: color-mix(in srgb, var(--wc) 50%, var(--border)); }
+  .b1 { height: 24px; padding: 0 9px; border-radius: 6px; border: 0; font: 600 11px var(--sans); background: var(--pri-bg); color: var(--pri-fg); }
+  .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .card { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 9px 10px; font-size: var(--fs-xs); display: grid; gap: 6px; }
+  .card .t { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .card .t b { color: var(--strong); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hl { font-size: 10px; padding: 1px 6px; border-radius: 99px; white-space: nowrap; }
+  .gb { height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; position: relative; }
+  .gb i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; }
+  .gb .fc { background: var(--hatch); opacity: .9; }
+  .fl { display: flex; gap: 3px; align-items: center; }
+  .fl i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+  .live { display: grid; grid-template-columns: 8px minmax(0, 1fr) 120px; gap: 8px; align-items: center; font-size: var(--fs-xs); }
+  .live .tr { position: relative; height: 8px; }
+  .live .tr i { position: absolute; top: 0; height: 8px; border-radius: 4px; }
+  .live .tr .nw { width: 1px; top: -4px; height: 16px; background: var(--strong); border-radius: 0; }
+  .pulse { animation: pl 1.6s ease-in-out infinite; }
+  @keyframes pl { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+  .theme { position: fixed; top: 12px; right: 14px; z-index: 5; }
+  @media (max-width: 1100px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 560px) { .scr { grid-template-columns: minmax(0, 1fr); } .rl { display: none; } .row2 { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<div class="seg theme" role="group" aria-label="Thème">
+  <button type="button" aria-pressed="true" data-t="">Système</button><button type="button" aria-pressed="false" data-t="dark">Sombre</button><button type="button" aria-pressed="false" data-t="light">Clair</button>
+</div>
+<div class="wrap">
+  <h1>Couleur aux endroits stratégiques</h1>
+  <p class="lede">La base reste monochrome (zinc). La couleur ne va qu'aux endroits où elle porte une information ou une action. Même extrait d'écran « Aujourd'hui » dans quatre variantes ; bascule sombre et clair en haut à droite.</p>
+  <div class="where"><span class="tag">ce qui t'attend</span><span class="tag">agents au travail</span><span class="tag">santé des objectifs</span><span class="tag">quotas</span><span class="tag">action principale et focus</span><span class="tag">identité des projets</span></div>
+  <div class="grid" id="grid"></div>
+</div>
+<script>
+  // Chaque variante : couleurs en sombre puis en clair.
+  const V = [
+    { k: "A", name: "Accent indigo", desc: "Un seul accent pour tout ce qui demande ton geste : décisions, action principale, sélection, focus. Le reste en gris, plus les couleurs d'état (succès, échec, alerte).",
+      d: { acc: "#818cf8", att: "#818cf8", run: "#a1a1aa", ok: "#4ade80", bad: "#f87171", warn: "#fbbf24", proj: ["#a1a1aa", "#a1a1aa", "#a1a1aa"], priFg: "#0b0b1a" },
+      l: { acc: "#4f46e5", att: "#4f46e5", run: "#71717a", ok: "#16a34a", bad: "#dc2626", warn: "#d97706", proj: ["#71717a", "#71717a", "#71717a"], priFg: "#ffffff" } },
+    { k: "B", name: "États en couleur", desc: "Pas d'accent de marque : la couleur dit l'état. Orange = t'attend, bleu = travaille, vert = livré, rouge = échec. Les boutons restent noir et blanc.",
+      d: { acc: "#fafafa", att: "#fb923c", run: "#60a5fa", ok: "#4ade80", bad: "#f87171", warn: "#fbbf24", proj: ["#a1a1aa", "#a1a1aa", "#a1a1aa"], priFg: "#09090b" },
+      l: { acc: "#18181b", att: "#ea580c", run: "#2563eb", ok: "#16a34a", bad: "#dc2626", warn: "#d97706", proj: ["#71717a", "#71717a", "#71717a"], priFg: "#ffffff" } },
+    { k: "C", name: "Accent + vivant + projets", reco: true, desc: "Indigo pour ce qui t'attend et l'action principale, sarcelle pour les agents au travail (pouls), une couleur par projet pour s'orienter entre dossiers. Santé et quotas en couleurs d'état.",
+      d: { acc: "#818cf8", att: "#818cf8", run: "#2dd4bf", ok: "#4ade80", bad: "#f87171", warn: "#fbbf24", proj: ["#818cf8", "#f472b6", "#fbbf24"], priFg: "#0b0b1a" },
+      l: { acc: "#4f46e5", att: "#4f46e5", run: "#0d9488", ok: "#16a34a", bad: "#dc2626", warn: "#d97706", proj: ["#4f46e5", "#db2777", "#d97706"], priFg: "#ffffff" } },
+    { k: "D", name: "Signal chaud", desc: "Orange vif réservé à ce qui t'attend (décisions, badge, action principale) ; cyan discret pour les agents au travail. Très lisible, plus « alerte ».",
+      d: { acc: "#fb923c", att: "#fb923c", run: "#22d3ee", ok: "#4ade80", bad: "#f87171", warn: "#facc15", proj: ["#a1a1aa", "#a1a1aa", "#a1a1aa"], priFg: "#1a0d04" },
+      l: { acc: "#ea580c", att: "#ea580c", run: "#0891b2", ok: "#16a34a", bad: "#dc2626", warn: "#ca8a04", proj: ["#71717a", "#71717a", "#71717a"], priFg: "#ffffff" } },
+  ];
+  function dark() {
+    const t = document.documentElement.dataset.theme;
+    return t ? t !== "light" : matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+  function sample(c) {
+    const mix = (col, p) => `color-mix(in srgb, ${col} ${p}%, transparent)`;
+    const style = [`--acc:${c.acc}`, `--wc:${c.warn}`, `--pri-bg:${c.acc}`, `--pri-fg:${c.priFg}`, `--badge-bg:${c.att}`, `--badge-fg:${c.priFg}`,
+      `--sel-bg:${mix(c.acc, 14)}`, `--sel-fg:var(--strong)`, `--sel-bar:${c.acc}`, `--att-bar:${c.att}`, `--att-bg:${mix(c.att, 7)}`, `--acc-on:${c.run}`].join(";");
+    const proj = [["tomorrow-code", "3"], ["sycode-v1", "1"], ["lowpoly-engine", ""]];
+    return `<div class="scr" style="${style}">
+      <div class="rl"><div class="lg">tmrw<i class="pulse"></i></div>
+        <a class="on">Aujourd'hui <span class="c">4</span></a><a>Objectifs</a><a>Capacité</a><a>Journal</a>
+        <div class="gp">Projets</div>
+        ${proj.map(([n, k], i) => `<a><span class="pd" style="background:${c.proj[i]}"></span>${n}${k ? `<small style="color:${c.run}">${k}</small>` : ""}</a>`).join("")}
+      </div>
+      <div class="mn">
+        <div class="brief">Depuis 19:40 : <b>3 livrées</b>, <b style="color:${c.bad}">1 échec</b> relancé · il te faut environ <b>9 min</b></div>
+        <div class="q">
+          <div class="r att"><span class="dot" style="background:${c.att}"></span><span><b>PR #93 prête à fusionner</b><small><span class="pd" style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${c.proj[0]};margin-right:4px"></span>tomorrow-code · <span style="color:${c.ok}">412 tests verts</span></small></span><span class="imp">débloque 2 tickets</span><button class="b1">Fusionner</button></div>
+          <div class="r att"><span class="dot" style="background:${c.att}"></span><span><b>perso à 87 % de sa fenêtre 5 h</b><small>plein dans 25 min</small></span><span class="imp hot">brûle du quota</span><button class="b1" style="background:none;color:var(--text);border:1px solid var(--border-strong)">Basculer</button></div>
+          <div class="r"><span class="dot" style="background:${c.bad}"></span><span><b>Router : mesure du hit</b><small><span class="pd" style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${c.proj[0]};margin-right:4px"></span>échec clippy · relancé seul</small></span><span class="imp">dans l'enveloppe</span><span class="num muted">info</span></div>
+        </div>
+        <div class="live"><span class="dot pulse" style="background:${c.run}"></span><span>Corrige le parseur SSE Gemini <span class="muted">· lance les tests</span></span>
+          <span class="tr"><i style="left:0;width:70%;background:${c.run};opacity:.85"></i><i style="left:72%;width:20%;background:${c.att}"></i><i class="nw" style="left:93%"></i></span></div>
+        <div class="row2">
+          <div class="card"><div class="t"><b>Tranche 2</b><span class="hl" style="color:${c.warn};border:1px solid ${mix(c.warn, 50)}">à risque</span></div>
+            <div class="gb"><i class="fc" style="width:86%"></i><i style="width:64%;background:${c.acc}"></i></div>
+            <span class="muted">prévu <b class="strong">14 déc</b> · cible 10 déc · 3 agents</span></div>
+          <div class="card"><div class="t"><b>perso · fenêtre 5 h</b><span class="num" style="color:${c.warn}">87 %</span></div>
+            <div class="gb"><i style="width:87%;background:${c.warn}"></i></div>
+            <span class="fl"><i style="background:${c.att}"></i><i style="background:${c.att}"></i><i style="background:${c.run}"></i><i style="background:${c.run}"></i><i style="background:${c.run}"></i><i style="border:1px dashed var(--muted)"></i><i style="background:${c.ok}"></i><i style="background:${c.bad}"></i><span class="muted" style="margin-left:6px">flotte</span></span></div>
+        </div>
+      </div>
+    </div>`;
+  }
+  function render() {
+    const dk = dark();
+    document.getElementById("grid").innerHTML = V.map(v => {
+      const c = dk ? v.d : v.l;
+      return `<section class="v ${v.reco ? "reco" : ""}" style="--acc:${c.acc}">
+        <div class="vh"><span class="k">${v.k}</span><b>${v.name}</b>${v.reco ? `<span class="tag" style="color:${c.acc};border-color:${c.acc}">recommandé</span>` : ""}</div>
+        <div class="vd">${v.desc}</div>
+        <div class="sw"><span><i style="background:${c.att}"></i>t'attend</span><span><i style="background:${c.run}"></i>travaille</span><span><i style="background:${c.ok}"></i>livré</span><span><i style="background:${c.bad}"></i>échec</span><span><i style="background:${c.warn}"></i>alerte</span>${new Set(c.proj).size > 1 ? `<span><i style="background:${c.proj[0]}"></i><i style="background:${c.proj[1]}"></i><i style="background:${c.proj[2]}"></i>projets</span>` : ""}</div>
+        ${sample(c)}</section>`;
+    }).join("");
+  }
+  document.querySelectorAll("[data-t]").forEach(b => b.onclick = () => {
+    if (b.dataset.t) document.documentElement.dataset.theme = b.dataset.t; else delete document.documentElement.dataset.theme;
+    document.querySelectorAll("[data-t]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    render();
+  });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+  render();
+</script>
+</body>
+</html>

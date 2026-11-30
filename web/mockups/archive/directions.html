@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="fr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tmrw · directions artistiques</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--page-bg); color: var(--page-text);
+    --page-bg: #0e0e0f; --page-text: #e6e6e6; --page-muted: #8a8a8a; --page-border: #2a2a2a;
+  }
+  html[data-theme="light"] body { --page-bg: #ededeb; --page-text: #1b1b1b; --page-muted: #666; --page-border: #d0d0cc; }
+  html[data-theme="contrast"] body { --page-bg: #000; --page-text: #fff; --page-muted: #ddd; --page-border: #fff; }
+
+  .top {
+    position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 12px 24px;
+    align-items: center; justify-content: space-between; padding: 14px 24px;
+    background: var(--page-bg); border-bottom: 1px solid var(--page-border);
+  }
+  .top h1 { margin: 0; font-size: 15px; font-weight: 600; }
+  .top p { margin: 2px 0 0; color: var(--page-muted); font-size: 13px; }
+  .switch { display: inline-flex; border: 1px solid var(--page-border); border-radius: 8px; overflow: hidden; }
+  .switch button {
+    font: inherit; font-size: 13px; padding: 6px 12px; border: 0; background: transparent;
+    color: var(--page-muted); cursor: pointer;
+  }
+  .switch button[aria-pressed="true"] { background: var(--page-text); color: var(--page-bg); }
+
+  .grid {
+    display: grid; gap: 1px; background: var(--page-border);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr));
+  }
+
+  /* ---------- Jetons par direction ---------- */
+
+  /* A. Aube : neutres chauds, aéré, arrondi */
+  .dir-a {
+    --bg: #1a1614; --surface: #241f1b; --surface-2: #2d2722; --border: #3b332c;
+    --text: #f3ece6; --muted: #a8998c; --accent: #f59e0b; --accent-ink: #1f1404;
+    --accent-soft: rgba(245, 158, 11, .14); --ok: #7cc68d; --bad: #ef8a7a;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-head: var(--font); --font-num: var(--font);
+    --head-weight: 650; --head-size: 17px; --radius: 12px; --pad: 20px; --gap: 18px;
+    --label-case: none; --label-spacing: 0; --label-size: 12.5px;
+    --shadow: 0 1px 2px rgba(0,0,0,.25), 0 6px 20px rgba(0,0,0,.18); --rule: transparent;
+  }
+  html[data-theme="light"] .dir-a {
+    --bg: #faf6f1; --surface: #ffffff; --surface-2: #f4ede5; --border: #ebe1d6;
+    --text: #2a211b; --muted: #7d6d60; --accent: #f59e0b; --accent-ink: #2a1a03;
+    --accent-soft: rgba(245, 158, 11, .16); --ok: #2f8a45; --bad: #c2412d;
+    --shadow: 0 1px 2px rgba(80,50,20,.06), 0 6px 18px rgba(80,50,20,.07);
+  }
+  html[data-theme="contrast"] .dir-a {
+    --bg: #000; --surface: #0d0a08; --surface-2: #1a1410; --border: #f3ece6;
+    --text: #fff; --muted: #e6dcd2; --accent: #ffb020; --accent-ink: #000;
+    --accent-soft: rgba(255, 176, 32, .25); --ok: #8cf0a0; --bad: #ff9a8a; --shadow: none;
+  }
+
+  /* B. Instrument : neutres froids, dense, chiffres tabulaires */
+  .dir-b {
+    --bg: #09090b; --surface: #111113; --surface-2: #18181b; --border: #27272a;
+    --text: #e4e4e7; --muted: #8b8b94; --accent: #f59e0b; --accent-ink: #18120a;
+    --accent-soft: rgba(245, 158, 11, .10); --ok: #4ade80; --bad: #f87171;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-head: var(--font);
+    --font-num: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --head-weight: 560; --head-size: 14px; --radius: 6px; --pad: 12px; --gap: 10px;
+    --label-case: none; --label-spacing: 0; --label-size: 12px;
+    --shadow: none; --rule: transparent;
+  }
+  html[data-theme="light"] .dir-b {
+    --bg: #fafafa; --surface: #ffffff; --surface-2: #f4f4f5; --border: #e4e4e7;
+    --text: #18181b; --muted: #71717a; --accent: #f59e0b; --accent-ink: #1c1303;
+    --accent-soft: rgba(245, 158, 11, .12); --ok: #15803d; --bad: #b91c1c;
+  }
+  html[data-theme="contrast"] .dir-b {
+    --bg: #000; --surface: #000; --surface-2: #111; --border: #e4e4e7;
+    --text: #fff; --muted: #d4d4d8; --accent: #ffbf2e; --accent-ink: #000;
+    --accent-soft: rgba(255, 191, 46, .22); --ok: #86efac; --bad: #fca5a5;
+  }
+
+  /* C. Papier : éditorial, serif pour les titres, filets fins */
+  .dir-c {
+    --bg: #191714; --surface: #1f1c18; --surface-2: #27231e; --border: #3a342c;
+    --text: #ede6da; --muted: #a59a8a; --accent: #ea7a3f; --accent-ink: #1b0d05;
+    --accent-soft: rgba(234, 122, 63, .13); --ok: #9cc58a; --bad: #e88a7a;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-head: "Iowan Old Style", "Charter", "Bitstream Charter", "Source Serif Pro", Georgia, serif;
+    --font-num: var(--font);
+    --head-weight: 600; --head-size: 21px; --radius: 3px; --pad: 26px; --gap: 26px;
+    --label-case: uppercase; --label-spacing: .09em; --label-size: 11px;
+    --shadow: none; --rule: var(--border);
+  }
+  html[data-theme="light"] .dir-c {
+    --bg: #f6f1e7; --surface: #fbf8f2; --surface-2: #efe8da; --border: #dcd1bf;
+    --text: #1f1a14; --muted: #6f6558; --accent: #c2410c; --accent-ink: #fff8f1;
+    --accent-soft: rgba(194, 65, 12, .09); --ok: #3f7a2c; --bad: #a8321d;
+  }
+  html[data-theme="contrast"] .dir-c {
+    --bg: #000; --surface: #000; --surface-2: #14110d; --border: #ede6da;
+    --text: #fff; --muted: #e8e0d2; --accent: #ff9a5c; --accent-ink: #000;
+    --accent-soft: rgba(255, 154, 92, .22); --ok: #b4f0a0; --bad: #ffa898;
+  }
+
+  /* D. Console moderne : noir profond, mono pour titres et chiffres */
+  .dir-d {
+    --bg: #050505; --surface: #0b0b0b; --surface-2: #131313; --border: #222222;
+    --text: #e8e6e3; --muted: #7f7b75; --accent: #ffb000; --accent-ink: #120c00;
+    --accent-soft: rgba(255, 176, 0, .10); --ok: #6ee7a0; --bad: #ff7a6b;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-head: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --font-num: var(--font-head);
+    --head-weight: 600; --head-size: 15px; --radius: 2px; --pad: 16px; --gap: 14px;
+    --label-case: uppercase; --label-spacing: .12em; --label-size: 11px;
+    --shadow: none; --rule: var(--border);
+  }
+  html[data-theme="light"] .dir-d {
+    --bg: #f3f2ef; --surface: #ffffff; --surface-2: #ebe9e4; --border: #d6d3cc;
+    --text: #111110; --muted: #6b6760; --accent: #b37400; --accent-ink: #fffaf0;
+    --accent-soft: rgba(179, 116, 0, .10); --ok: #19803f; --bad: #b42318;
+  }
+  html[data-theme="contrast"] .dir-d {
+    --bg: #000; --surface: #000; --surface-2: #101010; --border: #e8e6e3;
+    --text: #fff; --muted: #dedad4; --accent: #ffc233; --accent-ink: #000;
+    --accent-soft: rgba(255, 194, 51, .22); --ok: #9af5bf; --bad: #ffa59a;
+  }
+
+  /* ---------- Composants communs, pilotés par les jetons ---------- */
+
+  .dir { background: var(--bg); color: var(--text); font-family: var(--font); padding: 28px 28px 32px; min-width: 0; }
+  .dir code, .dir pre { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; font-size: .92em; }
+  .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+
+  .dir-head { display: flex; gap: 14px; align-items: baseline; margin-bottom: 6px; }
+  .dir-letter {
+    font-family: var(--font-head); font-weight: 700; color: var(--accent-ink); background: var(--accent);
+    border-radius: var(--radius); min-width: 28px; height: 28px; display: inline-grid; place-items: center;
+    font-size: 14px; transform: translateY(-3px);
+  }
+  .dir-name { font-family: var(--font-head); font-size: calc(var(--head-size) + 7px); font-weight: var(--head-weight); margin: 0; letter-spacing: -.01em; }
+  .dir-pitch { margin: 0 0 16px; color: var(--muted); max-width: 60ch; }
+  .tokens { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 22px; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }
+  .tokens li { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--border); display: inline-block; }
+  .tokens .hex { font-family: ui-monospace, Menlo, monospace; }
+
+  .sample { display: grid; gap: var(--gap); }
+  .block {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: var(--pad); box-shadow: var(--shadow); min-width: 0;
+  }
+  .dir-c .block, .dir-d .block { background: transparent; border-width: 1px 0 0; border-radius: 0; padding-left: 0; padding-right: 0; padding-bottom: 0; }
+  .label {
+    font-size: var(--label-size); text-transform: var(--label-case); letter-spacing: var(--label-spacing);
+    color: var(--muted); margin-bottom: 10px; font-weight: 500;
+  }
+  .label b { color: var(--accent); font-weight: 600; }
+  .dir-d .label { font-family: var(--font-head); }
+
+  .row { display: flex; gap: 12px; align-items: flex-start; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-top: 7px; flex: none; box-shadow: 0 0 0 4px var(--accent-soft); }
+  .dir-d .dot { border-radius: 0; }
+  .row-main { flex: 1; min-width: 0; }
+  .row-title { font-family: var(--font-head); font-weight: var(--head-weight); font-size: var(--head-size); line-height: 1.3; }
+  .row-sub { color: var(--muted); font-size: 13px; margin-top: 3px; }
+  .row-meta { display: grid; justify-items: end; gap: 2px; font-size: 12.5px; white-space: nowrap; }
+
+  .dec-title { font-family: var(--font-head); font-size: var(--head-size); font-weight: var(--head-weight); margin: 0; }
+  .dec-ctx { color: var(--muted); font-size: 12.5px; margin: 2px 0 12px; }
+  .code, .diff {
+    margin: 0; padding: 10px 12px; background: var(--surface-2); border-radius: calc(var(--radius) * .6);
+    overflow-x: auto; line-height: 1.55; border: 1px solid var(--border);
+  }
+  .dec-note { font-size: 13px; color: var(--muted); margin: 10px 0 14px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .btn {
+    font: inherit; font-size: 13.5px; font-weight: 550; padding: 8px 14px; cursor: pointer;
+    border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+    min-height: 36px;
+  }
+  .dir-b .btn { padding: 5px 11px; min-height: 30px; font-size: 13px; }
+  .dir-d .btn { font-family: var(--font-head); font-size: 12.5px; }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .btn.ghost { background: transparent; }
+  .btn:hover { filter: brightness(1.08); }
+  .btn:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .rule { margin-top: 12px; font-size: 12.5px; color: var(--muted); }
+  .rule code { color: var(--text); background: var(--accent-soft); padding: 1px 6px; border-radius: 4px; outline: none; }
+
+  .intent { margin: 0 0 10px; font-size: 14.5px; }
+  .step { border-top: 1px solid var(--border); }
+  .step:last-of-type { border-bottom: 1px solid var(--border); }
+  .step summary {
+    list-style: none; cursor: pointer; padding: 7px 0; display: flex; gap: 8px; align-items: baseline;
+    font-size: 13.5px; min-width: 0;
+  }
+  .step summary::-webkit-details-marker { display: none; }
+  .step summary::before { content: "›"; color: var(--muted); width: 10px; transition: transform .12s; display: inline-block; }
+  .step[open] summary::before { transform: rotate(90deg); }
+  .step summary .sp { flex: 1; }
+  .step > p, .step > pre { margin: 0 0 10px 18px; }
+  .step > p { color: var(--muted); font-size: 13px; }
+  .add { color: var(--ok); } .del { color: var(--bad); }
+  .diff .add, .diff .del { display: block; }
+  .diff .add { background: color-mix(in srgb, var(--ok) 12%, transparent); }
+  .diff .del { background: color-mix(in srgb, var(--bad) 12%, transparent); }
+  .recap {
+    margin-top: 12px; padding: 10px 12px; border-radius: calc(var(--radius) * .6);
+    background: var(--accent-soft); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 12px;
+  }
+  .dir-c .recap, .dir-d .recap { background: transparent; border-left: 2px solid var(--accent); border-radius: 0; }
+  .recap b { color: var(--text); }
+  .ok { color: var(--ok); }
+
+  .gauge { margin-top: 10px; }
+  .gauge-top { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; margin-bottom: 6px; }
+  .bar { height: 6px; background: var(--surface-2); border-radius: 99px; overflow: hidden; border: 1px solid var(--border); }
+  .dir-d .bar, .dir-c .bar { border-radius: 0; }
+  .bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+  .bar.calm i { background: var(--muted); }
+
+  @media (max-width: 560px) {
+    .top { padding: 12px 16px; }
+    .dir { padding: 22px 16px 26px; }
+    .row { flex-wrap: wrap; }
+    .row-meta { justify-items: start; grid-auto-flow: column; gap: 10px; width: 100%; padding-left: 20px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div>
+    <h1>tmrw · directions artistiques</h1>
+    <p>Même contenu, quatre directions. Accent ambre unique, polices système, aucune dépendance.</p>
+  </div>
+  <div class="switch" role="group" aria-label="Thème">
+    <button data-set="system">Système</button>
+    <button data-set="dark">Sombre</button>
+    <button data-set="light">Clair</button>
+    <button data-set="contrast">Contraste</button>
+  </div>
+</header>
+
+<main class="grid">
+  <section class="dir dir-a" data-meta="Sans-serif système|Rayon 12 px|Densité aérée|Ombres douces">
+    <div class="dir-head"><span class="dir-letter">A</span><h2 class="dir-name">Aube</h2></div>
+    <p class="dir-pitch">Chaleureux et calme. Neutres brun-gris, cartes arrondies et ombrées, beaucoup d'air. L'ambre éclaire comme une lumière du matin.</p>
+  </section>
+  <section class="dir dir-b" data-meta="Sans-serif + chiffres mono|Rayon 6 px|Densité élevée|Bordures 1 px, sans ombre">
+    <div class="dir-head"><span class="dir-letter">B</span><h2 class="dir-name">Instrument</h2></div>
+    <p class="dir-pitch">Outil de précision. Neutres froids, tout tient en peu de place, chiffres alignés. L'ambre ne sert qu'aux actions et aux alertes.</p>
+  </section>
+  <section class="dir dir-c" data-meta="Serif pour les titres|Rayon 3 px|Grandes marges|Filets fins, sans cartes">
+    <div class="dir-head"><span class="dir-letter">C</span><h2 class="dir-name">Papier</h2></div>
+    <p class="dir-pitch">Éditorial. Le récit se lit comme un compte rendu : titres en serif, fond crème en clair, filets plutôt que cartes. Ambre brûlé.</p>
+  </section>
+  <section class="dir dir-d" data-meta="Mono pour titres et chiffres|Rayon 2 px|Densité moyenne|Étiquettes capitales espacées">
+    <div class="dir-head"><span class="dir-letter">D</span><h2 class="dir-name">Console moderne</h2></div>
+    <p class="dir-pitch">Rappel du TUI sans en être une copie. Noir profond, titres et chiffres en mono, séparateurs fins. Ambre phosphore.</p>
+  </section>
+</main>
+
+<template id="sample">
+  <ul class="tokens"></ul>
+  <div class="sample">
+    <div class="block">
+      <div class="label"><b>Cockpit</b> · En cours</div>
+      <div class="row">
+        <span class="dot"></span>
+        <div class="row-main">
+          <div class="row-title">Corrige le parseur SSE Gemini</div>
+          <div class="row-sub">Lance les tests de <code>tmrw-provider</code> · 2 sous-agents</div>
+        </div>
+        <div class="row-meta"><span class="num">12 min</span><span class="num muted">4 % de 5 h</span></div>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="label"><b>À décider</b> · Permission</div>
+      <h3 class="dec-title">Exécuter une commande</h3>
+      <div class="dec-ctx">Banc de charge 50 sessions · il y a 2 min</div>
+      <pre class="code">$ bench/perf.sh baseline</pre>
+      <p class="dec-note">Réécrit <code>bench/baseline/perf.json</code>, à committer ensuite.</p>
+      <div class="actions">
+        <button class="btn primary">Oui</button>
+        <button class="btn">Oui, toujours</button>
+        <button class="btn ghost">Non…</button>
+      </div>
+      <div class="rule">Règle proposée : <code contenteditable="true" spellcheck="false">Bash(bench/perf.sh *)</code></div>
+    </div>
+
+    <div class="block">
+      <div class="label"><b>Session</b> · récit</div>
+      <p class="intent">Corrige le parseur : un bloc <code>thought</code> coupé sur deux chunks était perdu.</p>
+      <details class="step"><summary>Raisonnement<span class="sp"></span><span class="muted num">14 s</span></summary>
+        <p>Le décodeur vide son tampon à chaque événement ; un bloc incomplet doit rester en attente jusqu'au suivant.</p></details>
+      <details class="step"><summary>Read <code>gemini/wire.rs</code><span class="sp"></span><span class="muted num">212 lignes</span></summary>
+        <pre class="code">pub(crate) fn decode(&amp;mut self, chunk: &amp;[u8]) -&gt; Vec&lt;Part&gt; {</pre></details>
+      <details class="step" open><summary>Edit <code>gemini/wire.rs</code><span class="sp"></span><span class="num add">+8</span> <span class="num del">−3</span></summary>
+        <pre class="diff"><span class="del">-    self.buf.clear();</span><span class="add">+    let rest = self.buf.split_off(end);</span><span class="add">+    self.buf = rest;</span></pre></details>
+      <div class="recap"><b>Bilan</b><span>2 fichiers modifiés</span><span class="ok">41 tests verts</span><span class="num">3 min 12 s</span><span class="num">0,38 $ équiv.</span></div>
+    </div>
+
+    <div class="block">
+      <div class="label"><b>Compte</b> · perso (Max)</div>
+      <div class="gauge">
+        <div class="gauge-top"><span>Fenêtre 5 h</span><span class="num">62 % · réinit. 1 h 48</span></div>
+        <div class="bar"><i style="width:62%"></i></div>
+      </div>
+      <div class="gauge">
+        <div class="gauge-top"><span>Fenêtre 7 j</span><span class="num muted">41 %</span></div>
+        <div class="bar calm"><i style="width:41%"></i></div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+  const root = document.documentElement;
+  const media = matchMedia("(prefers-color-scheme: light)");
+  const swatches = [["--bg", "fond"], ["--surface", "surface"], ["--text", "texte"], ["--muted", "atténué"], ["--accent", "accent"]];
+  let choice = "system";
+  try { choice = localStorage.getItem("tmrw-dir-theme") || "system"; } catch (e) {}
+
+  const tpl = document.getElementById("sample");
+  document.querySelectorAll(".dir").forEach(dir => {
+    dir.append(tpl.content.cloneNode(true));
+    const list = dir.querySelector(".tokens");
+    swatches.forEach(([v, name]) => {
+      list.insertAdjacentHTML("beforeend",
+        `<li><span class="sw" style="background:var(${v})"></span>${name} <span class="hex" data-var="${v}"></span></li>`);
+    });
+    dir.dataset.meta.split("|").forEach(m => list.insertAdjacentHTML("beforeend", `<li>${m}</li>`));
+  });
+
+  function apply() {
+    const theme = choice === "system" ? (media.matches ? "light" : "dark") : choice;
+    root.dataset.theme = theme;
+    document.querySelectorAll(".switch button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.set === choice)));
+    document.querySelectorAll(".dir").forEach(dir => {
+      const cs = getComputedStyle(dir);
+      dir.querySelectorAll(".hex").forEach(h => { h.textContent = cs.getPropertyValue(h.dataset.var).trim(); });
+    });
+  }
+  document.querySelector(".switch").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    choice = b.dataset.set;
+    try { localStorage.setItem("tmrw-dir-theme", choice); } catch (e) {}
+    apply();
+  });
+  media.addEventListener("change", () => { if (choice === "system") apply(); });
+  apply();
+</script>
+</body>
+</html>

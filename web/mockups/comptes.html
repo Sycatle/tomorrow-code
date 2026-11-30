@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Capacité · tmrw</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/kit.js"></script>
+<style>
+  .alert { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 20px; border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: var(--warn-bg); }
+  .alert .i { color: var(--warn); }
+  .alert span { flex: 1 1 260px; color: var(--strong); }
+  .accs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .acc { padding: 14px 16px; }
+  .acc-head { display: flex; align-items: center; gap: 8px; min-height: 24px; margin-bottom: 12px; }
+  .acc-head b { color: var(--strong); font-size: var(--fs-lg); font-weight: 600; }
+  .acc-head small { color: var(--muted); }
+  .acc-head .i { width: 18px; height: 18px; }
+  .acc-head .tag { margin-left: auto; }
+  .hist { margin-top: 16px; }
+  .hist .top { display: flex; justify-content: space-between; font-size: var(--fs-xs); color: var(--muted); margin-bottom: 6px; }
+  .bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; align-items: end; height: 56px; }
+  .bars i { display: block; background: var(--border-strong); border-radius: 2px 2px 0 0; min-height: 2px; }
+  .bars i.today { background: var(--run); }
+  .fc-line { display: flex; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: var(--fs-xs); color: var(--muted); }
+  .fc-line b { font-weight: 500; color: var(--text); } .fc-line b.warn { color: var(--warn); }
+  .say { font-size: var(--fs-lg); margin: 0 0 18px; color: var(--text); } .say b { color: var(--strong); font-weight: 600; } .say b.sig-warn { color: var(--warn); }
+  .projs { display: grid; gap: 2px; padding: 6px 0; }
+  .pj { display: grid; grid-template-columns: 170px minmax(0, 1fr) 64px minmax(0, 220px); gap: 14px; align-items: center; padding: 8px 16px; font-size: var(--fs-sm); }
+  .pj .nm { display: flex; align-items: center; gap: 8px; color: var(--strong); font-weight: 500; white-space: nowrap; overflow: hidden; }
+  .pj .tr { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+  .pj .tr i { display: block; height: 100%; border-radius: 4px; }
+  .pj .num { text-align: right; color: var(--strong); }
+  .pj small { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--fs-xs); color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 10px; height: 10px; border-radius: 3px; }
+  .seg-bar { stroke: var(--surface); stroke-width: 1; }
+  .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-top: 4px; font: 10.5px var(--mono); color: var(--faint); text-align: center; }
+  table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+  th { text-align: left; font-weight: 500; color: var(--muted); font-size: var(--fs-xs); padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  td { padding: 0 12px; height: var(--row); border-top: 1px solid var(--border); white-space: nowrap; }
+  tr:first-child td { border-top: 0; }
+  td.n, th.n { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  td a { color: var(--strong); text-decoration: none; }
+  td a:hover { text-decoration: underline; }
+  .tbl { overflow-x: auto; }
+  .accs > .card, .charts > .card { margin-top: 0; }
+  .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 900px) { .accs, .charts { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 640px) { .col-hide { display: none; } .pj { grid-template-columns: 120px minmax(0, 1fr) 48px; } .pj small { display: none; } }
+</style>
+</head>
+<body data-page="comptes">
+<main class="page">
+  <header class="page-head">
+    <div><h1>Capacité</h1><p>Ce que tes comptes peuvent encore porter</p></div>
+    <div class="actions"><a class="btn ghost" href="reglages.html#comptes">Ordre et bascule</a><button class="btn" type="button" id="add">Ajouter un compte</button></div>
+  </header>
+
+  <div class="card alert">${alert}<span><b>perso</b> est à 87 % de sa fenêtre 5 h avec 3 sessions dessus. La bascule automatique les passera sur <b>pro</b> à 90 %.</span><button class="btn sm" type="button" id="now">Basculer maintenant</button></div>
+
+  <p class="say" id="say"></p>
+  <div class="label">Comptes <span class="n">4</span></div>
+  <div class="accs" id="accs"></div>
+
+  <div class="section">
+    <div class="label">Par projet · 7 jours</div>
+    <div class="card projs" id="projs"></div>
+  </div>
+
+  <div class="section">
+    <div class="label">30 derniers jours</div>
+    <div class="charts">
+      <div class="card card-pad">
+        <div class="chart-head"><b>Charge par jour</b><span class="num" id="c-total"></span></div>
+        <div class="legend" id="c-leg" style="margin:-4px 0 8px"></div>
+        <div class="chart" id="c-cost"></div>
+      </div>
+      <div class="card card-pad">
+        <div class="chart-head"><b>Taux de hit du cache</b><span class="num" id="h-avg"></span></div>
+        <div class="chart" id="c-hit"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="label">Sessions les plus gourmandes · 7 jours</div>
+    <div class="list tbl"><table>
+      <thead><tr><th>Session</th><th class="col-hide">Compte</th><th class="n">Part</th><th class="n col-hide">Durée</th><th class="n col-hide">Cache</th></tr></thead>
+      <tbody>
+        <tr><td><a href="livraison.html">Isolation des sessions et journal en service</a></td><td class="col-hide muted">perso</td><td class="n">6 % sem.</td><td class="n col-hide">2 h 14</td><td class="n col-hide">93 %</td></tr>
+        <tr><td><a href="historique.html">Gemini et endpoints compatibles OpenAI</a></td><td class="col-hide muted">perso</td><td class="n">3 % sem.</td><td class="n col-hide">4 h 05</td><td class="n col-hide">88 %</td></tr>
+        <tr><td><a href="historique.html">Banc de charge 50 sessions et garde bloquante</a></td><td class="col-hide muted">pro</td><td class="n">5 % sem.</td><td class="n col-hide">3 h 12</td><td class="n col-hide">90 %</td></tr>
+        <tr><td><a href="historique.html">Garde de performance par instructions</a></td><td class="col-hide muted">perso</td><td class="n">2 % sem.</td><td class="n col-hide">2 h 40</td><td class="n col-hide">94 %</td></tr>
+        <tr><td><a href="session.html">Hooks PreToolUse (délégué à Codex)</a></td><td class="col-hide muted">openai-api</td><td class="n">1,12 $ <span class="tag" style="margin-left:4px">facturé</span></td><td class="n col-hide">47 min</td><td class="n col-hide">71 %</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</main>
+
+<script>
+  const { D, icon, toast } = window.TMRW;
+  const al = document.querySelector(".alert");
+  al.innerHTML = al.innerHTML.replace("${alert}", icon("alert"));
+  const DAYS = ["dim", "lun", "mar", "mer", "jeu", "ven", "sam"];
+  const fmt = n => n.toFixed(2).replace(".", ",");
+  const gauge = (label, pct, right) => {
+    const cls = pct >= 95 ? "full" : pct >= 85 ? "hot" : "";
+    return `<div class="gauge"><div class="top"><span>${label}</span><span class="num ${cls ? "warn" : "muted"}">${right}</span></div><div class="bar ${cls}"><i style="width:${Math.min(pct, 100)}%"></i></div></div>`;
+  };
+  document.getElementById("accs").innerHTML = D.accounts.map(a => {
+    let body, unit, total;
+    if (a.kind === "sub") {
+      body = gauge("Fenêtre 5 h", a.w5, `${a.w5} % · réinit. ${a.w5reset}`) + gauge("Fenêtre 7 j", a.w7, `${a.w7} % · réinit. ${a.w7reset}`);
+      unit = "% de la semaine"; total = `${a.w7} % de la semaine`;
+      const fc = Math.round(a.w7 * 7 / 4.6);
+      body += `<div class="fc-line"><span>Fin de semaine prévue</span><b class="${fc >= 85 ? "warn" : ""}">${Math.min(fc, 100)} %${fc >= 100 ? " · plein jeudi" : ""}</b></div>`;
+    } else if (a.kind === "api") {
+      body = gauge("Dépense de novembre", Math.round(a.spent / a.budget * 100), `${fmt(a.spent)} / ${a.budget} $`) +
+        `<p class="muted" style="font-size:var(--fs-xs);margin:8px 0 0">Aujourd'hui ${a.today} · arrêt automatique à 50 $</p>`;
+      unit = "$"; total = `${fmt(a.week.reduce((x, y) => x + y, 0))} $`;
+    } else {
+      body = gauge("Requêtes aujourd'hui", Math.round(a.used / a.limit * 100), `${a.used} / ${a.limit} · réinit. ${a.reset}`);
+      unit = "req."; total = `${a.week.reduce((x, y) => x + y, 0)} req.`;
+    }
+    const max = Math.max(...a.week, 1);
+    return `<div class="card acc">
+      <div class="acc-head">${icon(a.logo)}<b>${a.name}</b><small>${a.provider} · ${a.plan}</small>${a.id === "perso" ? '<span class="tag">par défaut</span>' : ""}</div>
+      ${body}
+      <div class="hist"><div class="top"><span>7 derniers jours</span><span class="num">${total}</span></div>
+        <div class="bars">${a.week.map((v, i) => `<i class="${i === 6 ? "today" : ""}" style="height:${Math.max(3, v / max * 100)}%" data-tip="<b>${DAYS[i]}${i === 6 ? " (aujourd'hui)" : ""}</b><div class='row'><span>${a.kind === "sub" ? "part de la semaine" : a.kind === "api" ? "dépense" : "requêtes"}</span><span>${a.kind === "sub" ? Math.round(v / 6) + " %" : a.kind === "api" ? fmt(v) + " $" : v}</span></div>"></i>`).join("")}</div>
+        <div class="days">${a.week.map((_, i) => `<span>${DAYS[(i + 0) % 7]}</span>`).join("")}</div>
+      </div>
+    </div>`;
+  }).join("");
+  document.getElementById("add").onclick = () => toast("Ajout d'un compte : <code>tmrw login</code> sur l'hôte, puis il apparaît ici");
+  // ---------- Graphiques 30 jours (niveaux de gris, une seule échelle chacun) ----------
+  const NDAYS = 30;
+  let seed = 42; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  const PJ = D.projects.map(p => ({ id: p.id, c: `var(--${p.color})` }));
+  const daysData = Array.from({ length: NDAYS }, (_, k) => {
+    const wk = (k + 1) % 7 === 0 || (k + 2) % 7 === 0;
+    const share = [wk ? 6 + rnd() * 10 : 28 + rnd() * 26, wk ? rnd() * 4 : 4 + rnd() * 12, wk ? 8 + rnd() * 14 : rnd() * 6].map(v => Math.round(v));
+    const hit = Math.min(97, 78 + k * .35 + rnd() * 8);
+    const d = new Date(2026, 10, 29 - (NDAYS - 1 - k));
+    return { label: d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" }), share, total: share.reduce((x, y) => x + y, 0), hit };
+  });
+
+  function costChart() {
+    const el = document.getElementById("c-cost");
+    const W = 520, H = 160, P = { l: 34, r: 4, t: 8, b: 20 }, max = 100;
+    const bw = (W - P.l - P.r) / NDAYS;
+    const y = v => H - P.b - v / max * (H - P.t - P.b);
+    const grid = [0, 50, 100].map(v => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/>`).join("");
+    const ylab = [0, 50, 100].map(v => `<text x="${P.l - 6}" y="${y(v) + 3}" text-anchor="end">${v} %</text>`).join("");
+    const xlab = [0, 10, 20, NDAYS - 1].map(k => `<text x="${P.l + k * bw + bw / 2}" y="${H - 4}" text-anchor="${k ? k === NDAYS - 1 ? "end" : "middle" : "start"}">${k === NDAYS - 1 ? "auj." : daysData[k].label}</text>`).join("");
+    const bars = daysData.map((d, k) => {
+      let acc = 0;
+      const segs = d.share.map((v, j) => { const y0 = y(acc), y1 = y(acc + v); acc += v; return v ? `<rect class="seg-bar" x="${P.l + k * bw + 1}" y="${y1}" width="${bw - 2}" height="${y0 - y1}" rx="1.5" fill="${PJ[j].c}" opacity="${k === NDAYS - 1 ? 1 : .8}"/>` : ""; }).join("");
+      const tip = `<b>${d.label}</b>${d.share.map((v, j) => `<div class='row'><span>${PJ[j].id}</span><span>${v} %</span></div>`).join("")}<div class='row'><span>total</span><span>${d.total} % de la capacité</span></div>`;
+      return `<g data-tip="${tip}"><rect class="hit" x="${P.l + k * bw}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}"/>${segs}</g>`;
+    }).join("");
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Charge des comptes par jour sur 30 jours, par projet"><g class="grid">${grid}</g><g class="axis">${ylab}${xlab}</g>${bars}</svg>`;
+    document.getElementById("c-leg").innerHTML = PJ.map(p => `<span><i style="background:${p.c}"></i>${p.id}</span>`).join("");
+    document.getElementById("c-total").textContent = `moyenne ${Math.round(daysData.reduce((s, d) => s + d.total, 0) / NDAYS)} %`;
+  }
+
+  // Par projet : part de la capacité consommée sur 7 jours.
+  const PROJ7 = [["tomorrow-code", 46, "Tranche 2 · 18 %, Bloc performance · 14 %"], ["sycode-v1", 9, "Tarifs en centimes · 9 %"], ["lowpoly-engine", 7, "la nuit, sur openai-api"]];
+  document.getElementById("projs").innerHTML = PROJ7.map(([id, v, n]) => { const p = D.projects.find(x => x.id === id); return `<div class="pj"><span class="nm"><span class="pdot ${p.color}"></span>${id}</span><span class="tr"><i style="width:${v}%;background:var(--${p.color})"></i></span><span class="num">${v} %</span><small>${n}</small></div>`; }).join("");
+  document.getElementById("say").innerHTML = `Cette semaine, <b>41 %</b> de la capacité est consommée. À ce rythme, elle finit à <b class="sig-warn">78 %</b> et <b>perso</b> sera plein jeudi : la bascule prendra le relais sur pro.`;
+  document.getElementById("now").onclick = () => toast("3 sessions basculent sur pro au prochain pas", { undo: () => toast("Annulé") });
+
+  function hitChart() {
+    const el = document.getElementById("c-hit");
+    const W = 520, H = 160, P = { l: 34, r: 4, t: 8, b: 20 };
+    const lo = 70, hi = 100;
+    const x = k => P.l + k / (NDAYS - 1) * (W - P.l - P.r);
+    const y = v => H - P.b - (v - lo) / (hi - lo) * (H - P.t - P.b);
+    const pts = daysData.map((d, k) => `${x(k).toFixed(1)},${y(d.hit).toFixed(1)}`);
+    const grid = [70, 85, 100].map(v => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/>`).join("");
+    const ylab = [70, 85, 100].map(v => `<text x="${P.l - 6}" y="${y(v) + 3}" text-anchor="end">${v} %</text>`).join("");
+    const xlab = [0, 10, 20, NDAYS - 1].map(k => `<text x="${x(k)}" y="${H - 4}" text-anchor="${k ? k === NDAYS - 1 ? "end" : "middle" : "start"}">${daysData[k].label}</text>`).join("");
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Taux de hit du cache sur 30 jours" data-tip-manual>
+      <g class="grid">${grid}</g><g class="axis">${ylab}${xlab}</g>
+      <line class="ref" x1="${P.l}" x2="${W - P.r}" y1="${y(85)}" y2="${y(85)}"/><text class="ref-label" x="${W - P.r}" y="${y(85) - 4}" text-anchor="end">cible 85 %</text>
+      <path class="area" d="M${pts[0]} L${pts.join(" L")} L${x(NDAYS - 1)},${H - P.b} L${x(0)},${H - P.b} Z"/>
+      <polyline class="line" points="${pts.join(" ")}"/>
+      <line class="cross" y1="${P.t}" y2="${H - P.b}" visibility="hidden"/><circle class="dot" r="4" visibility="hidden"/>
+      <rect class="hit" x="${P.l}" y="${P.t}" width="${W - P.l - P.r}" height="${H - P.t - P.b}"/></svg>`;
+    const svg = el.querySelector("svg"), cross = svg.querySelector(".cross"), dot = svg.querySelector(".dot");
+    svg.querySelector("rect.hit").addEventListener("pointermove", e => {
+      const r = svg.getBoundingClientRect();
+      const vx = (e.clientX - r.left) / r.width * W;
+      const k = Math.max(0, Math.min(NDAYS - 1, Math.round((vx - P.l) / (W - P.l - P.r) * (NDAYS - 1))));
+      const d = daysData[k];
+      cross.setAttribute("x1", x(k)); cross.setAttribute("x2", x(k)); cross.setAttribute("visibility", "visible");
+      dot.setAttribute("cx", x(k)); dot.setAttribute("cy", y(d.hit)); dot.setAttribute("visibility", "visible");
+      TMRW.showTip(`<b>${d.label}</b><div class='row'><span>hit du cache</span><span>${d.hit.toFixed(1).replace(".", ",")} %</span></div>`, e.clientX, e.clientY);
+    });
+    svg.querySelector("rect.hit").addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); TMRW.hideTip(); });
+    const avg = daysData.reduce((s, d) => s + d.hit, 0) / NDAYS;
+    document.getElementById("h-avg").textContent = `moyenne ${avg.toFixed(1).replace(".", ",")} %`;
+  }
+  costChart(); hitChart();
+</script>
+</body>
+</html>

@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Objectif · tmrw</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/kit.js"></script>
+<style>
+  .crumb { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); text-decoration: none; font-size: var(--fs-sm); margin-bottom: 8px; }
+  .crumb:hover { color: var(--strong); }
+  .crumb .i { width: 14px; height: 14px; }
+  .o-top { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--muted); }
+  .o-h { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 6px 0 14px; }
+  .o-h h1 { margin: 0; font-size: var(--fs-xl); font-weight: 600; color: var(--strong); letter-spacing: -.015em; flex: 1 1 360px; }
+  .badge { font-size: var(--fs-xs); font-weight: 500; padding: 2px 9px; border-radius: 99px; border: 1px solid; }
+  .badge.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); background: var(--ok-bg); }
+  .badge.risk { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); background: var(--warn-bg); }
+  .badge.blocked { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--border)); background: var(--bad-bg); }
+  .auto { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px 0 10px; border: 1px solid var(--border); border-radius: 99px; background: none; color: var(--text); cursor: pointer; font-size: var(--fs-sm); }
+  .auto .sw { width: 26px; height: 15px; border-radius: 99px; background: var(--border-strong); position: relative; }
+  .auto .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--strong); transition: left var(--t); }
+  .auto[aria-pressed="true"] { color: var(--run); }
+  .auto[aria-pressed="true"] .sw { background: var(--run); }
+  .auto[aria-pressed="true"] .sw::after { left: 13px; background: #fff; }
+  .say { font-size: var(--fs-lg); line-height: 1.6; margin: 0; }
+  .say b { color: var(--strong); font-weight: 600; }
+  .pb { position: relative; height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; margin-top: 14px; }
+  .pb i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--ok); }
+  .risk .pb i { background: var(--warn); } .blocked .pb i { background: var(--bad); }
+  .pb i.fc { background: var(--hatch); }
+  .sec { margin-top: 30px; }
+  .sec-h { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+  .sec-h h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; color: var(--strong); }
+  .sec-h .r { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); }
+  .levers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .lever { display: grid; gap: 6px; padding: 12px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+  .lever b { color: var(--strong); font-weight: 500; }
+  .lever small { color: var(--muted); font-size: var(--fs-xs); }
+  .lever .res { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+  .lever .res .num { color: var(--ok); font-weight: 500; }
+  .lever .res .num.mid { color: var(--warn); }
+  .pace { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 12px 14px; }
+  .pace svg { width: 100%; height: 70px; display: block; }
+  .pace .ax { display: flex; justify-content: space-between; font: 10.5px var(--mono); color: var(--faint); margin-top: 4px; }
+  .list { border-radius: 10px; }
+  .tg { padding: 10px 14px 4px; font-size: var(--fs-xs); font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); border-top: 1px solid var(--border); }
+  .tg:first-child { border-top: 0; }
+  .tg .n { color: var(--strong); letter-spacing: 0; margin-left: 4px; }
+  .tk { display: grid; grid-template-columns: 16px 40px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 38px; padding: 0 14px; color: inherit; text-decoration: none; }
+  .tk:hover { background: var(--hover); }
+  .tk .id { font: var(--fs-xs) var(--mono); color: var(--muted); }
+  .tk .tx { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tk .tx b { color: var(--strong); font-weight: 500; }
+  .tk .tx small { color: var(--muted); margin-left: 6px; }
+  .tk .tag .i { width: 12px; height: 12px; }
+  .more-done { display: block; width: 100%; padding: 9px 14px; border: 0; border-top: 1px solid var(--border); background: none; color: var(--muted); text-align: left; cursor: pointer; font: inherit; font-size: var(--fs-sm); }
+  .more-done:hover { color: var(--strong); }
+  .env { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+  .env .row { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 12px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+  .env .row:first-child { border-top: 0; }
+  .env .row > span:first-child { color: var(--muted); }
+  .env .row { grid-template-columns: 170px minmax(0, 1fr) auto; }
+  .env .inh { font-size: var(--fs-xs); color: var(--faint); white-space: nowrap; text-decoration: none; }
+  .env .inh.mod { color: var(--run); }
+  .env .learned > span:first-child { display: inline-flex; align-items: center; gap: 6px; color: var(--ok); }
+  .env .learned .i { width: 14px; height: 14px; }
+  .feed { display: grid; gap: 2px; }
+  .fd { display: grid; grid-template-columns: 44px 10px minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 4px 0; font-size: var(--fs-sm); }
+  .fd .num { color: var(--faint); font-size: var(--fs-xs); }
+  .hdot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .hdot.ok { background: var(--ok); } .hdot.warn { background: var(--warn); } .hdot.bad { background: var(--bad); } .hdot.att { background: var(--strong); } .hdot.run { background: var(--run); }
+  @media (max-width: 760px) {
+    .levers { grid-template-columns: minmax(0, 1fr); }
+    .env .row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .tk { grid-template-columns: 16px 40px minmax(0, 1fr); }
+    .tk .tag { display: none; }
+  }
+</style>
+</head>
+<body data-page="objectif">
+<main class="page read" id="main">
+  <a class="crumb" href="objectifs.html" id="crumb"></a>
+  <div class="o-top" id="o-top"></div>
+  <div class="o-h"><h1 id="name"></h1><span class="badge" id="health"></span><button class="auto" type="button" id="auto"><span class="sw"></span><span id="auto-l"></span></button></div>
+  <p class="say" id="say"></p>
+  <div class="pb" id="pb"></div>
+
+  <section class="sec" id="levers-sec" hidden>
+    <div class="sec-h"><h2>Leviers</h2><span class="r">du moins coûteux au plus coûteux</span></div>
+    <div class="levers" id="levers"></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><h2>Rythme</h2><span class="r" id="pace-r"></span></div>
+    <div class="pace"><svg viewBox="0 0 700 70" preserveAspectRatio="none" id="pace" role="img" aria-label="Tickets fermés par jour sur 14 jours"></svg><div class="ax"><span>il y a 14 j</span><span>il y a 7 j</span><span>aujourd'hui</span></div></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><h2>Tickets</h2><span class="r" id="tk-r"></span></div>
+    <div class="list" id="tickets"></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><h2>Règles</h2><span class="r">ce que les agents font seuls ici</span><a class="btn sm" id="edit" href="reglages.html" style="margin-left:12px">Régler</a></div>
+    <div class="env" id="env"></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><h2>Fil d'avancée</h2></div>
+    <div class="feed" id="feed"></div>
+  </section>
+</main>
+
+<script>
+  const { D, icon, toast } = window.TMRW;
+  const id = new URLSearchParams(location.search).get("id") || "t2";
+  const o = { ...(D.objectives.find(x => x.id === id) || D.objectives[1]) };
+  const P = Object.fromEntries(D.projects.map(p => [p.id, p]));
+  const HEALTH = { ok: "dans les temps", risk: "à risque", blocked: "bloqué" };
+  document.title = `${o.name.split(" :")[0]} · tmrw`;
+  document.getElementById("main").classList.add(o.health);
+  document.getElementById("crumb").innerHTML = `${icon("left")}Objectifs`;
+  document.getElementById("o-top").innerHTML = `<span class="pdot ${P[o.project].color}"></span>${o.project}${P[o.project].github ? ` · ${icon("github")}<span>GitHub</span>` : ""}`;
+  document.getElementById("name").textContent = o.name;
+  const h = document.getElementById("health"); h.className = "badge " + o.health; h.textContent = HEALTH[o.health];
+
+  // Pilote automatique
+  const autoBtn = document.getElementById("auto");
+  function paintAuto() {
+    autoBtn.setAttribute("aria-pressed", String(o.autopilot !== "off"));
+    document.getElementById("auto-l").textContent = { on: "Pilote auto", night: "Pilote auto la nuit", off: "Pilote auto coupé" }[o.autopilot];
+  }
+  autoBtn.onclick = () => { const prev = o.autopilot; o.autopilot = prev === "off" ? "on" : "off"; paintAuto(); toast(o.autopilot === "on" ? "Pilote auto activé : les tickets s'enchaînent dans l'enveloppe" : "Pilote auto coupé : les sessions finissent leur pas", { undo: () => { o.autopilot = prev; paintAuto(); } }); };
+  paintAuto();
+
+  // Phrase de synthèse + barre
+  const pct = o.done / o.total * 100;
+  const say = {
+    risk: `<b>${o.done} tickets sur ${o.total}.</b> Fin prévue le <b class="sig-warn">${o.eta}</b> pour une cible au <b>${o.due}</b> : le rythme est passé de 1,4 à 0,6 ticket par jour cette semaine.`,
+    blocked: `<b>${o.done} tickets sur ${o.total}.</b> <b class="sig-bad">Bloqué</b> : ${o.blocker}. Rien n'avance tant que tu n'as pas répondu.`,
+    ok: `<b>${o.done} tickets sur ${o.total}.</b> ${o.eta && o.eta !== "—" ? `Fin prévue le <b class="sig-ok">${o.eta}</b>${o.due ? `, avant la cible du ${o.due}` : ""}.` : "Pas d'échéance."} ${o.agents ? `<span class="sig-run">${o.agents} agent${o.agents > 1 ? "s" : ""} au travail.</span>` : ""}`,
+  }[o.health];
+  document.getElementById("say").innerHTML = say + (o.health === "blocked" ? ` <a class="btn sm" href="index.html">Répondre</a>` : "");
+  document.getElementById("pb").innerHTML = (o.health === "risk" ? `<i class="fc" style="width:${Math.min(100, pct + 22)}%"></i>` : "") + `<i style="width:${pct}%"></i>`;
+
+  // Leviers
+  if (o.health === "risk") {
+    document.getElementById("levers-sec").hidden = false;
+    const L = [["Mettre gemini sur les tests", "libère pro pour le code · quota gemini à 31 %", "11 déc", ""], ["4 sessions en parallèle au lieu de 3", "+8 % de la semaine de pro", "12 déc", "mid"], ["Repousser la cible", "aucun coût", "14 déc", "mid"]];
+    document.getElementById("levers").innerHTML = L.map(([t, s, d, c], k) => `<div class="lever"><b>${t}</b><small>${s}</small><span class="res"><span class="num ${c}">fin ${d}</span><button class="btn sm ${k ? "" : "primary"}" type="button" data-lever="${d}">Appliquer</button></span></div>`).join("");
+    document.getElementById("levers").addEventListener("click", e => { const b = e.target.closest("[data-lever]"); if (b) toast(`Levier appliqué · fin prévue le ${b.dataset.lever}`, { undo: () => toast("Levier annulé") }); });
+  }
+
+  // Rythme sur 14 jours
+  const pace = o.pace, mx = Math.max(2, ...pace), bw = 700 / pace.length;
+  const avg = pace.reduce((a, b) => a + b, 0) / pace.length;
+  document.getElementById("pace").innerHTML = pace.map((v, k) => {
+    const hh = v / mx * 60;
+    return `<g data-tip="<b>il y a ${pace.length - 1 - k} j</b><div class='row'><span>tickets fermés</span><span>${v}</span></div>"><rect x="${k * bw}" y="0" width="${bw}" height="70" fill="transparent"/><rect x="${k * bw + 4}" y="${68 - hh}" width="${bw - 8}" height="${Math.max(2, hh)}" rx="3" fill="${v ? (k >= 7 && o.health === "risk" ? "var(--warn)" : "var(--ok)") : "var(--border)"}"/></g>`;
+  }).join("") + `<line x1="0" x2="700" y1="${68 - avg / mx * 60}" y2="${68 - avg / mx * 60}" stroke="var(--muted)" stroke-dasharray="4 4" stroke-width="1"/>`;
+  document.getElementById("pace-r").textContent = `moyenne ${avg.toFixed(1).replace(".", ",")} ticket par jour`;
+
+  // Tickets par statut
+  const T = D.tickets.filter(t => t.obj === o.id);
+  const extra = o.id === "t2" ? [{ id: "#80", title: "Règles .claude/rules dans le préfixe", state: "wait", gh: "issue #80" }, { id: "#90", title: "Compaction pilotée par le cache", state: "wait", gh: "issue #90" }] : [];
+  const all = [...T, ...extra];
+  const SESS = Object.fromEntries(D.sessions.map(s => [s.id, s]));
+  const G = [["att", "T'attend"], ["run", "En cours"], ["pause", "En pause"], ["wait", "À faire"], ["ok", "Livrés"]];
+  document.getElementById("tickets").innerHTML = G.map(([k, name]) => {
+    const list = all.filter(t => t.state === k);
+    if (!list.length) return "";
+    return `<div class="tg">${name}<span class="n">${list.length}</span></div>` + list.map(t => {
+      const s = t.session && SESS[t.session];
+      const sub = s ? s.status : k === "wait" ? (o.autopilot !== "off" ? "le pilote auto le prendra ensuite" : "à lancer") : "";
+      return `<a class="tk" href="${k === "att" ? "index.html" : s ? "session.html" : "#"}"><span class="st ${k}"></span><span class="id">${t.id}</span><span class="tx"><b>${t.title}</b>${sub ? `<small>${sub}</small>` : ""}</span><span class="tag mono">${icon("github")}${t.gh}</span></a>`;
+    }).join("");
+  }).join("") + (o.done > all.filter(t => t.state === "ok").length ? `<button class="more-done" type="button">${o.done - all.filter(t => t.state === "ok").length} autres tickets livrés</button>` : "");
+  document.getElementById("tk-r").textContent = `${o.total - o.done} restants`;
+
+  // Règles effectives : lecture seule, on règle dans Réglages avec la portée de l'objectif.
+  const E = o.env, mod = new Set(o.id === "t2" ? ["par", "accounts"] : o.id === "t6" ? ["par", "accounts", "slot"] : []);
+  const R = [
+    ["par", "Agents simultanés", `${E.par} au plus`],
+    ["accounts", "Comptes", E.accounts],
+    ["slot", "Pilote auto", o.autopilot === "night" ? "la nuit, 22:00 → 07:00" : o.autopilot === "off" ? "coupé" : "à toute heure"],
+    ["level", "Autonomie", { "Direct": "Prudent", "Autonome encadré": "Équilibré", "Autonome": "Autonome" }[E.autonomy]],
+    ["mine", "Te revient toujours", E.mine.join(", ")],
+  ];
+  document.getElementById("env").innerHTML = R.map(([k, l, v]) => `<div class="row"><span>${l}</span><span>${v}</span><span class="inh ${mod.has(k) ? "mod" : ""}">${mod.has(k) ? "modifié ici" : `hérité de ${o.project}`}</span></div>`).join("")
+    + (o.project === "tomorrow-code" ? `<div class="row learned"><span>${icon("check")}Appris</span><span>Fusion des PR vertes accordée le 30 nov, après 12 décisions acceptées sans retouche</span><a class="inh" href="reglages.html?s=tomorrow-code#autonomie">revenir dessus</a></div>` : "");
+  document.getElementById("edit").href = `reglages.html?s=o:${o.id}`;
+
+  // Fil
+  const F = D.feed.filter(f => f.obj === o.id);
+  document.getElementById("feed").innerHTML = (F.length ? F : [{ t: "—", kind: "att", text: "Aucun événement récent" }]).map(f => `<div class="fd"><span class="num">${f.t}</span><span class="hdot ${f.kind}"></span><span>${f.text}</span></div>`).join("");
+</script>
+</body>
+</html>

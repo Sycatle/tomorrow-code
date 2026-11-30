@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nouvelle session · tmrw</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/kit.js"></script>
+<style>
+  .home { max-width: 820px; min-height: calc(100vh - 40px); display: flex; flex-direction: column; justify-content: center; padding-top: 48px; padding-bottom: 96px; }
+  .hello { text-align: center; margin-bottom: 28px; }
+  .hello h1 { margin: 0; font-size: 30px; font-weight: 500; letter-spacing: -.02em; color: var(--strong); }
+  .hello h1 span { color: var(--muted); }
+  .hello p { margin: 10px 0 0; color: var(--muted); font-size: var(--fs-sm); }
+  .hello p a { color: var(--text); }
+  .what-next { display: flex; align-items: center; gap: 8px; justify-content: center; margin-top: 12px; color: var(--muted); font-size: var(--fs-xs); text-align: center; }
+  .what-next .i { width: 14px; height: 14px; }
+  .what-next.full { color: var(--warn); }
+  .what-next a { color: inherit; }
+  .starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 28px; }
+  .starter[hidden] { display: none; }
+  .starter { display: grid; gap: 3px; text-align: left; padding: 11px 13px; border: 1px solid var(--border); border-radius: 12px; background: none; color: var(--text); cursor: pointer; transition: border-color var(--t), background var(--t); }
+  .starter:hover { border-color: var(--border-strong); background: var(--surface); }
+  .starter small { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-xs); }
+  .starter small .i { width: 13px; height: 13px; }
+  .starter b { color: var(--strong); font-weight: 500; }
+  .starter span { color: var(--muted); font-size: var(--fs-sm); }
+  .tips { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; margin-top: 18px; color: var(--faint); font-size: var(--fs-xs); }
+  @media (max-width: 640px) {
+    .home { justify-content: flex-start; padding-top: 28px; }
+    .hello h1 { font-size: 24px; }
+    .starters { grid-template-columns: 1fr; }
+    .tips { display: none; }
+  }
+</style>
+</head>
+<body data-page="nouvelle">
+<main class="page home">
+  <div class="hello">
+    <h1 id="greet"></h1>
+    <p id="hello-sub"></p>
+  </div>
+
+  <div id="composer"></div>
+  <div class="what-next" id="next"></div>
+
+  <div class="starters" id="starters"></div>
+  <div class="tips"><span><kbd>@</kbd> mentionner un fichier</span><span><kbd>/</kbd> commandes et skills</span><span>glisser une capture ou un log</span><span><kbd>↵</kbd> lancer · <kbd>⇧</kbd><kbd>↵</kbd> ligne</span></div>
+</main>
+
+<script>
+  const { D, icon, toast, composer } = window.TMRW;
+  const h = new Date().getHours();
+  document.getElementById("greet").innerHTML = `${h >= 5 && h < 18 ? "Bonjour" : "Bonsoir"}. <span>On attaque quoi ?</span>`;
+
+  const scope = window.TMRW.scope;
+  const PAR = { "tomorrow-code": [3, 3], "sycode-v1": [0, 1], "lowpoly-engine": [1, 2] };
+  const AUTO = { "tomorrow-code": 2, "sycode-v1": 0, "lowpoly-engine": 1 };
+  const REPOS = D.repos.map(r => { const p = D.projects.find(x => x.id === r.id); return { id: r.id, label: r.id, note: r.branch + (r.dirty ? ` · ${r.dirty} modifiés` : ""), color: p?.color }; });
+  const repoIdx = Math.max(0, REPOS.findIndex(r => r.id === scope));
+  const LEVELS = [
+    { label: "Prudent", note: "tu valides chaque action risquée" },
+    { label: "Équilibré", note: "questions groupées, puis seul dans les règles" },
+    { label: "Autonome", note: "seul jusqu'à la livraison, sauf ce qui te revient" },
+  ];
+  const objOf = id => [{ label: "Sans objectif", note: "travail ponctuel" }, ...D.objectives.filter(o => o.project === id && o.done < o.total).map(o => ({ label: o.name.split(" :")[0].split(" (")[0], note: `${o.done}/${o.total} · fin ${o.eta}` }))];
+  let OBJS = objOf(REPOS[repoIdx].id);
+  const ACCOUNTS = [
+    { label: "Compte auto", note: "Router · pro, perso est à 87 %" },
+    { label: "perso", note: "Claude Max 20× · 87 % de 5 h", icon: "claude" },
+    { label: "pro", note: "Claude Max 5× · 23 % de 5 h", icon: "claude" },
+    { label: "openai-api", note: "18,40 / 50 $", icon: "openai" },
+    { label: "gemini", note: "312 / 1000 req.", icon: "gemini" },
+  ];
+  const NEXT = [
+    "Worktree neuf depuis main · tu suis le travail · chaque action risquée te sera demandée",
+    "Quelques questions groupées dans T'attend · puis l'agent avance seul dans les règles · livraison avec preuves",
+    "L'agent avance seul jusqu'à la livraison · seuls la fusion et ce que tu as réservé te reviennent",
+  ];
+
+  const c = composer(document.getElementById("composer"), {
+    placeholder: "Décris ce que l'agent doit faire…",
+    rows: 3,
+    pills: [
+      { id: "repo", icon: "folder", title: "Projet", options: REPOS, value: repoIdx },
+      { id: "obj", icon: "target", title: "Objectif", options: OBJS },
+      { id: "level", icon: "shield", title: "Autonomie", options: LEVELS, value: AUTO[REPOS[repoIdx].id] },
+      { id: "account", icon: "user", title: "Compte", options: ACCOUNTS },
+    ],
+    more: [
+      { id: "model", title: "Modèle", options: [{ label: "Choisi par le Router" }, { label: "opus-5.5" }, { label: "sonnet-5.5" }, { label: "gpt-5.3-codex" }] },
+      { id: "effort", title: "Effort", options: [{ label: "Adaptatif" }, { label: "low" }, { label: "medium" }, { label: "high" }, { label: "max" }] },
+      { id: "budget", title: "Arrêter au-delà de", options: [{ label: "Règle du projet (20 % de 5 h)" }, { label: "15 % de la fenêtre 5 h" }, { label: "30 %" }, { label: "Sans limite" }] },
+      { id: "wt", title: "Worktree", options: [{ label: "Neuf depuis main" }, { label: "Branche courante" }] },
+      { id: "when", title: "Quand", options: [{ label: "Maintenant ou dès qu'une place se libère" }, { label: "Cette nuit (créneau 1 h–7 h)" }, { label: "Après la session en cours du ticket" }] },
+    ],
+    dictation: "corrige les deux avertissements clippy dans router.rs et relance la garde de perf",
+    onChange: (id) => { if (id === "repo") { const r = REPOS[c.state.repo]; OBJS.splice(0, OBJS.length, ...objOf(r.id)); c.state.obj = 0; c.state.level = AUTO[r.id]; c.refresh?.(); } paintNext(); },
+    onSubmit: (text, files, state) => {
+      try {
+        sessionStorage.setItem("tmrw-new", JSON.stringify({
+          text, files: files.map(f => ({ name: f.name, size: f.size })),
+          repo: REPOS[state.repo].label, mode: LEVELS[state.level].label, account: ACCOUNTS[state.account].label,
+        }));
+      } catch (e) {}
+      location.href = "session.html?new";
+    },
+  });
+  function paintNext() {
+    const r = REPOS[c.state.repo], [used, cap] = PAR[r.id], full = used >= cap;
+    const inh = c.state.level === AUTO[r.id] ? " (réglage du projet)" : " (pour cette session)";
+    const n = document.getElementById("next");
+    n.classList.toggle("full", full);
+    n.innerHTML = full
+      ? `${icon("pause")}<span>Les ${cap} places de ${r.id} sont prises : elle démarre dès qu'une se libère (vers 15:10). <a href="reglages.html?s=${r.id}#agents">Changer le plafond</a></span>`
+      : `${icon("right")}<span>${LEVELS[c.state.level].label}${inh} · ${NEXT[c.state.level]}</span>`;
+    const running = D.sessions.filter(s => s.state === "run" && (!scope || s.repo === scope)).length;
+    document.getElementById("hello-sub").innerHTML = `${scope ? `<span class="pdot ${r.color}"></span> <span class="strong">${scope}</span>` : `<span class="strong">Tous les projets</span>`} · ${running} sessions au travail · <a href="index.html">${window.TMRW.pending()} décisions t'attendent</a>`;
+  }
+  paintNext();
+  c.focus();
+
+  const STARTERS = [
+    { repo: "tomorrow-code", kind: "pause", ico: "pause", tag: "Reprendre · en pause", title: "Limite de taille WebFetch", sub: "Arrêtée à 87 % de la fenêtre 5 h", text: "Reprends #86 : borne la taille des réponses WebFetch et ajoute le test" },
+    { repo: "tomorrow-code", kind: "ticket", ico: "target", tag: "Ticket en file · #87", title: "Banc comparatif contre Claude Code", sub: "Tranche 2 · après #59 et #79", text: "#87 : lance le banc comparatif contre claude -p sur le corpus et rédige le rapport" },
+    { repo: "tomorrow-code", kind: "fail", ico: "x", tag: "Échec ce matin", title: "Router natif : mesure du taux de hit", sub: "2 avertissements clippy dans router.rs", text: "Corrige les 2 avertissements clippy de @crates/tmrw-core/src/router.rs puis relance" },
+    { repo: "tomorrow-code", kind: "ticket", ico: "target", tag: "Ticket en file · #80", title: "Règles .claude/rules dans le préfixe", sub: "Tranche 2 · écosystème .claude", text: "#80 : charge .claude/rules dans le préfixe de cache, avec un test de non-régression du hit" },
+    { repo: "sycode-v1", kind: "ticket", ico: "target", tag: "Ticket en file · #14", title: "Tarifs en centimes : récapitulatif du devis", sub: "Tarifs en centimes · 1/3", text: "#14 : affiche le récapitulatif du devis à partir des montants en centimes, avec les tests Stripe" },
+    { repo: "sycode-v1", kind: "fail", ico: "x", tag: "Échec hier", title: "Webhook Stripe : signature refusée en local", sub: "stripe listen non lancé", text: "Le webhook Stripe refuse la signature en local : vérifie constructEvent et le secret de stripe listen" },
+    { repo: "lowpoly-engine", kind: "ticket", ico: "target", tag: "Ticket en file · #41", title: "Import glTF : normales inversées", sub: "studio-workflow · issue avant tout travail", text: "#41 : corrige les normales inversées à l'import glTF et ajoute une scène de test" },
+  ];
+  document.getElementById("starters").innerHTML = STARTERS.map((s, i) => `
+    <button class="starter" type="button" data-i="${i}" ${scope ? (s.repo !== scope ? "hidden" : "") : ([0, 2, 4, 6].includes(i) ? "" : "hidden")}><small>${icon(s.ico)}${s.tag}</small><b>${s.title}</b><span>${scope ? "" : `<span class="pdot ${D.projects.find(p => p.id === s.repo).color}"></span> ${s.repo} · `}${s.sub}</span></button>`).join("");
+  document.getElementById("starters").addEventListener("click", e => {
+    const b = e.target.closest(".starter"); if (!b) return;
+    const s = STARTERS[+b.dataset.i];
+    c.textarea.value = s.text; c.textarea.dispatchEvent(new Event("input")); c.focus();
+  });
+</script>
+</body>
+</html>
