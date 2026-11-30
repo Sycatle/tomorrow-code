@@ -2,6 +2,7 @@
 id: 0005
 title: Tomorrow Code parle Claude Code, avec les mêmes outils, surfaces de config et sortie headless, en ajoutant sa propre config
 status: accepted
+amended_by: 0019
 spec: 1
 paths: ["crates/tmrw-config/**", "crates/tmrw-tools/**", "crates/tmrw/src/headless/**"]
 ---
