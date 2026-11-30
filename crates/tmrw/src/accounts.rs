@@ -22,10 +22,10 @@ pub struct Paths {
 }
 
 impl Paths {
-    pub fn from_env() -> Self {
+    pub fn from_env(dirs: &tmrw_config::Dirs) -> Self {
         Self {
-            registry: tmrw_config::accounts_path(),
-            config_dir: tmrw_config::config_dir(),
+            registry: dirs.accounts_registry(),
+            config_dir: dirs.config().to_path_buf(),
             tmrw_auth: AuthStore::default_path(),
             fork_auth: tmrw_provider::fork_auth_path(),
             claude_credentials: tmrw_provider::claude_credentials_path(),
@@ -78,12 +78,16 @@ pub fn plan(
     let state = registry.load().map_err(|error| error.message)?;
     let chosen = match cli_account {
         Some(name) => Some(name.to_owned()),
-        None => tmrw_config::account(cwd, &paths.config_dir)?.filter(|name| {
-            state.get(provider, name).is_some()
-                || PROVIDERS
-                    .iter()
-                    .all(|other| state.get(other, name).is_none())
-        }),
+        None => tmrw_config::Config::load(cwd, &paths.config_dir)
+            .account()
+            .map_err(ToString::to_string)?
+            .filter(|name| {
+                state.get(provider, name).is_some()
+                    || PROVIDERS
+                        .iter()
+                        .all(|other| state.get(other, name).is_none())
+            })
+            .map(str::to_owned),
     };
     let chain = state.plan(provider, chosen.as_deref())?;
     Ok(AccountPlan::new(chain, registry))

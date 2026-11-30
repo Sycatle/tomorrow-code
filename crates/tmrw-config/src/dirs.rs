@@ -1,0 +1,151 @@
+use std::ffi::OsString;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+/// A directory of tmrw could not be placed: no XDG variable names it and `HOME` is unset or empty.
+/// Falling back on the working directory would put the login and the journal in the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoHome;
+
+impl fmt::Display for NoHome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(
+            "HOME is not set: set it, or XDG_DATA_HOME, XDG_STATE_HOME and XDG_CONFIG_HOME, \
+             so that tmrw knows where to keep its files",
+        )
+    }
+}
+
+impl std::error::Error for NoHome {}
+
+/// Where tmrw keeps its files, found once: the XDG directories, each with a `tmrw` segment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dirs {
+    data: PathBuf,
+    state: PathBuf,
+    config: PathBuf,
+}
+
+impl Dirs {
+    /// From `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME` (each when set and not empty),
+    /// else from `HOME`: `~/.local/share`, `~/.local/state`, `~/.config`.
+    pub fn from_env() -> Result<Self, NoHome> {
+        Self::resolve(|var| std::env::var_os(var))
+    }
+
+    fn resolve(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Self, NoHome> {
+        let xdg = |var: &str, fallback: &[&str]| -> Result<PathBuf, NoHome> {
+            let base = match lookup(var).filter(|dir| !dir.is_empty()) {
+                Some(dir) => PathBuf::from(dir),
+                None => {
+                    let home = lookup("HOME")
+                        .filter(|home| !home.is_empty())
+                        .ok_or(NoHome)?;
+                    fallback
+                        .iter()
+                        .fold(PathBuf::from(home), |path, segment| path.join(segment))
+                }
+            };
+            Ok(base.join("tmrw"))
+        };
+        Ok(Self {
+            data: xdg("XDG_DATA_HOME", &[".local", "share"])?,
+            state: xdg("XDG_STATE_HOME", &[".local", "state"])?,
+            config: xdg("XDG_CONFIG_HOME", &[".config"])?,
+        })
+    }
+
+    /// Where the login and the journal live.
+    pub fn data(&self) -> &Path {
+        &self.data
+    }
+
+    /// Where the log file lives.
+    pub fn state(&self) -> &Path {
+        &self.state
+    }
+
+    /// Where the user's `tmrw.jsonc` and the account registry live.
+    pub fn config(&self) -> &Path {
+        &self.config
+    }
+
+    pub fn journal(&self) -> PathBuf {
+        self.data.join("journal.db")
+    }
+
+    /// The registry of named accounts (0600). It holds no token, only where each account's tokens
+    /// are.
+    pub fn accounts_registry(&self) -> PathBuf {
+        self.config.join("accounts.json")
+    }
+
+    /// Where `tmrw login --account <name>` keeps the tokens it obtained.
+    pub fn accounts_dir(&self) -> PathBuf {
+        self.data.join("accounts")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lookup(vars: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {
+        let vars = vars.to_vec();
+        move |name| {
+            vars.iter()
+                .find(|(var, _)| *var == name)
+                .map(|(_, value)| OsString::from(value))
+        }
+    }
+
+    #[test]
+    fn home_places_the_three_directories() {
+        let dirs = Dirs::resolve(lookup(&[("HOME", "/home/a")])).unwrap();
+        assert_eq!(dirs.data(), Path::new("/home/a/.local/share/tmrw"));
+        assert_eq!(dirs.state(), Path::new("/home/a/.local/state/tmrw"));
+        assert_eq!(dirs.config(), Path::new("/home/a/.config/tmrw"));
+        assert_eq!(
+            dirs.journal(),
+            Path::new("/home/a/.local/share/tmrw/journal.db")
+        );
+        assert_eq!(
+            dirs.accounts_registry(),
+            Path::new("/home/a/.config/tmrw/accounts.json")
+        );
+        assert_eq!(
+            dirs.accounts_dir(),
+            Path::new("/home/a/.local/share/tmrw/accounts")
+        );
+    }
+
+    #[test]
+    fn a_non_empty_xdg_variable_wins_and_an_empty_one_is_ignored() {
+        let dirs = Dirs::resolve(lookup(&[
+            ("HOME", "/home/a"),
+            ("XDG_DATA_HOME", "/data"),
+            ("XDG_STATE_HOME", ""),
+            ("XDG_CONFIG_HOME", "/conf"),
+        ]))
+        .unwrap();
+        assert_eq!(dirs.data(), Path::new("/data/tmrw"));
+        assert_eq!(dirs.state(), Path::new("/home/a/.local/state/tmrw"));
+        assert_eq!(dirs.config(), Path::new("/conf/tmrw"));
+    }
+
+    #[test]
+    fn without_home_the_directories_are_an_error_unless_xdg_names_them_all() {
+        assert_eq!(Dirs::resolve(lookup(&[])), Err(NoHome));
+        assert_eq!(Dirs::resolve(lookup(&[("HOME", "")])), Err(NoHome));
+        assert_eq!(
+            Dirs::resolve(lookup(&[("XDG_DATA_HOME", "/data")])),
+            Err(NoHome)
+        );
+        let all = [
+            ("XDG_DATA_HOME", "/d"),
+            ("XDG_STATE_HOME", "/s"),
+            ("XDG_CONFIG_HOME", "/c"),
+        ];
+        assert!(Dirs::resolve(lookup(&all)).is_ok());
+    }
+}

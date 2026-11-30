@@ -79,9 +79,12 @@ async fn run() -> ExitCode {
             ..
         }) => login(api_key).await,
         Some(Command::Auth(args)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
             let code = accounts::run(
                 args,
-                &accounts::Paths::from_env(),
+                &accounts::Paths::from_env(&dirs),
                 &mut io::stdout(),
                 &mut io::stderr(),
             )
@@ -112,6 +115,9 @@ async fn run() -> ExitCode {
                 }
                 _ => None,
             };
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
             let cwd = std::env::current_dir().unwrap_or_default();
             let model = cli.model_name();
             // The model decides the provider, unless `--provider` says otherwise.
@@ -121,7 +127,7 @@ async fn run() -> ExitCode {
             let mut local = false;
             let (plan, provider): (_, Arc<dyn Provider>) = match provider {
                 COMPAT => {
-                    let compat = match compat(&cwd, &model) {
+                    let compat = match compat(&cwd, dirs.config(), &model) {
                         Ok((compat, is_local)) => {
                             local = is_local;
                             compat
@@ -139,7 +145,7 @@ async fn run() -> ExitCode {
                         name,
                         cli.account.as_deref(),
                         &cwd,
-                        &accounts::Paths::from_env(),
+                        &accounts::Paths::from_env(&dirs),
                     ) {
                         Ok(plan) => plan,
                         Err(message) => {
@@ -167,7 +173,7 @@ async fn run() -> ExitCode {
             };
             let env = Env {
                 cwd,
-                journal: tmrw_config::journal_path(),
+                journal: dirs.journal(),
                 stdin,
                 vars: std::env::vars().collect(),
                 account: plan,
@@ -194,12 +200,15 @@ fn init_logging() {
         .ok()
         .and_then(|spec| spec.parse::<Targets>().ok())
         .unwrap_or_else(|| Targets::new().with_default(LevelFilter::INFO));
-    let dir = tmrw_config::state_dir();
+    let Ok(dirs) = tmrw_config::Dirs::from_env() else {
+        return;
+    };
+    let dir = dirs.state();
     let path = dir.join("tmrw.log");
     if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_LIMIT) {
         let _ = std::fs::rename(&path, dir.join("tmrw.log.1"));
     }
-    let Ok(file) = std::fs::create_dir_all(&dir)
+    let Ok(file) = std::fs::create_dir_all(dir)
         .and_then(|()| OpenOptions::new().create(true).append(true).open(&path))
     else {
         return;
@@ -214,9 +223,22 @@ fn init_logging() {
         .init();
 }
 
-fn compat(cwd: &std::path::Path, model: &str) -> Result<(CompatProvider, bool), String> {
-    let endpoints =
-        tmrw_provider::endpoints(&tmrw_config::endpoints(cwd, &tmrw_config::config_dir())?)?;
+/// The directories of tmrw; without one, says why on stderr.
+fn dirs() -> Option<tmrw_config::Dirs> {
+    tmrw_config::Dirs::from_env()
+        .inspect_err(|error| eprintln!("Error: {error}"))
+        .ok()
+}
+
+fn compat(
+    cwd: &std::path::Path,
+    config_dir: &std::path::Path,
+    model: &str,
+) -> Result<(CompatProvider, bool), String> {
+    let configured = tmrw_config::Config::load(cwd, config_dir)
+        .endpoints()
+        .map_err(ToString::to_string)?;
+    let endpoints = tmrw_provider::endpoints(&configured)?;
     let local = tmrw_provider::split_endpoint(model)
         .and_then(|(name, _)| endpoints.iter().find(|endpoint| endpoint.name == name))
         .is_some_and(|endpoint| endpoint.local);
@@ -279,8 +301,11 @@ async fn login(api_key: bool) -> ExitCode {
 
 /// `tmrw login --account <name>`: the login becomes a named account with tokens of its own.
 async fn login_account(provider: LoginProvider, name: &str, api_key: bool) -> ExitCode {
-    let registry = AccountRegistry::new(tmrw_config::accounts_path());
-    let accounts_dir = tmrw_config::accounts_dir();
+    let Some(dirs) = dirs() else {
+        return ExitCode::FAILURE;
+    };
+    let registry = AccountRegistry::new(dirs.accounts_registry());
+    let accounts_dir = dirs.accounts_dir();
     let result = if api_key {
         tmrw_provider::login_account_api_key_for(
             &registry,
