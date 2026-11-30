@@ -166,6 +166,10 @@ impl Journal for MemoryJournal {
     fn account_switch(&self, _: &SessionId, _: &AccountSwitch) -> BoxFuture<'static, ()> {
         Box::pin(async {})
     }
+
+    fn edit(&self, _: &SessionId, _: &tmrw_core::ContextEdit) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
 }
 
 struct Harness {
@@ -191,7 +195,7 @@ impl Harness {
 
     fn resume(core: &Core, id: SessionId, history: Vec<Message>) -> Self {
         let rows = history.iter().map(row).collect();
-        let history = ResumedHistory::parse(&id, rows).expect("a readable journal");
+        let history = ResumedHistory::replay(&id, rows, Vec::new()).expect("a readable journal");
         let (commands, events) = core.open(id, history);
         Self { commands, events }
     }
@@ -893,7 +897,7 @@ async fn a_session_does_not_start_on_a_message_it_cannot_read() {
     };
 
     for json in ["not json", r#"[{"type":"hologram"}]"#] {
-        let error = ResumedHistory::parse(&sid(), vec![ok.clone(), broken(json)])
+        let error = ResumedHistory::replay(&sid(), vec![ok.clone(), broken(json)], Vec::new())
             .err()
             .expect("the history is refused");
         let message = error.to_string();

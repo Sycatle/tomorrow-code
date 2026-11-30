@@ -1,0 +1,42 @@
+//! The edits a session makes to what it sends the model (ADR 0007). The journal keeps every
+//! message whole; an edit is a journaled event that changes the projection of it, and a resume
+//! replays the edits over the messages, in order, to rebuild what the model last saw.
+
+use serde::{Deserialize, Serialize};
+
+/// What set a compaction off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactTrigger {
+    /// The conversation reached the threshold of the window.
+    Auto,
+    /// `Command::Compact`.
+    Manual,
+}
+
+/// A change of the projection. The positions are those of the projected conversation at the
+/// moment of the edit, which a replay has reached by the same edits before it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ContextEdit {
+    /// The big text outputs of the tools in the first `upto` messages are replaced by a stub that
+    /// names the call, which the journal still holds whole.
+    Mask { upto: usize },
+    /// The conversation is replaced by the project context block if it has one, the summary, and
+    /// the last `kept` messages as they were.
+    Compact {
+        summary: String,
+        kept: usize,
+        trigger: CompactTrigger,
+        tokens_before: u64,
+        tokens_after: u64,
+    },
+}
+
+/// An edit as the journal holds it: the JSON of a [`ContextEdit`], and the number of messages of
+/// the session that were committed before it, which says where it applies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournaledEdit {
+    pub after_messages: usize,
+    pub json: String,
+}

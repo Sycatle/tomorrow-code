@@ -33,14 +33,18 @@ use futures::stream::{BoxStream, SelectAll};
 use serde::{Deserialize, Serialize};
 use tmrw_core::{AgentConfig, Command, Core, Event, JournaledMessage, ResumedHistory, SessionId};
 use tmrw_provider::{
-    ContentBlock, Message, Provider, ProviderError, Request, Role, SharedMessage, StopReason,
-    StreamEvent, Usage,
+    Capabilities, ContentBlock, Message, Provider, ProviderError, Request, Role, SharedMessage,
+    StopReason, StreamEvent, Usage,
 };
 use tmrw_store::{Journal, Writer};
 use tmrw_tools::ToolRegistry;
 
 use crate::instr::Instructions;
 use crate::{alloc, workload};
+
+/// Why a point is refused when a session compacted or masked: the window of the bench is
+/// unbounded, so what it measured was not the conversation it was asked to.
+const COMPACTED: &str = "a session masked or compacted its conversation during the measure";
 
 /// One `(sessions, turns)` measurement.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,6 +123,15 @@ impl Provider for Scripted {
         };
         futures::stream::iter(events).boxed()
     }
+
+    /// An unbounded window, whatever the model: the point measures a long conversation as the
+    /// session holds it, not its masking or its compaction.
+    fn capabilities(&self, _model: &str) -> Capabilities {
+        Capabilities {
+            max_context: u64::MAX,
+            ..Capabilities::default()
+        }
+    }
 }
 
 /// Measures one point in this process. Run it in a fresh process, with the counting allocator
@@ -183,7 +196,9 @@ pub async fn run_point(
                     json: message.content_json().to_owned(),
                 })
                 .collect();
-            let history = ResumedHistory::parse(id, rows).map_err(|error| error.to_string())?;
+            // A history made by the bench has never been edited.
+            let history =
+                ResumedHistory::replay(id, rows, Vec::new()).map_err(|error| error.to_string())?;
             let (tx, mut rx) = core.open(id.clone(), history);
             commands.push(tx);
             events.push(futures::stream::poll_fn(move |cx| rx.poll_recv(cx)).boxed());
@@ -208,6 +223,7 @@ pub async fn run_point(
         let at = solo.elapsed().as_secs_f64() * 1000.0;
         match event {
             Event::Error { message, .. } => return Err(format!("session error: {message}")),
+            Event::Compacted { .. } => return Err(COMPACTED.into()),
             Event::TextDelta { .. } | Event::ToolCall { .. } => {
                 solo_first.get_or_insert(at);
             }
@@ -236,6 +252,7 @@ pub async fn run_point(
         let at = started.elapsed().as_secs_f64() * 1000.0;
         let session = match &event {
             Event::Error { message, .. } => return Err(format!("session error: {message}")),
+            Event::Compacted { .. } => return Err(COMPACTED.into()),
             Event::TextDelta { session_id, .. }
             | Event::ToolCall { session_id, .. }
             | Event::TurnEnd { session_id, .. } => session_id,
@@ -257,6 +274,18 @@ pub async fn run_point(
     }
     settle().await;
     let active = Memory::now();
+
+    // Masking is silent but journaled: a point that masked measured another conversation.
+    let journal = Journal::open(&journal_path).map_err(|error| error.to_string())?;
+    for id in &ids {
+        let edits = journal
+            .context_edits(&id.0)
+            .map_err(|error| error.to_string())?;
+        if !edits.is_empty() {
+            return Err(format!("{}: {COMPACTED}", id.0));
+        }
+    }
+    drop(journal);
 
     let per_session = |end: &Memory, field: fn(&Memory) -> f64| {
         (field(end) - field(&start)) / sessions.max(1) as f64

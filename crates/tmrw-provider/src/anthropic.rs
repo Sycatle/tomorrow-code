@@ -2,13 +2,14 @@
 
 use crate::accounts::{Account, AccountPlan, Method};
 use crate::auth::{self, AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential, TokenFile};
+use crate::claude::ClaudeModel;
 use crate::quota::{self, Exhausted, Quota};
 use crate::secret::Secret;
 use crate::shared::{Assembly, Body, Items, SharedMessage, canonical};
 use crate::sse::{Decoder, SseParser, WireError};
 use crate::{
-    AccountSwitch, ErrorKind, Provider, ProviderError, Request, Role, StreamEvent, ToolSpec,
-    Transcript, Usage,
+    AccountSwitch, Capabilities, ErrorKind, Provider, ProviderError, Request, Role, StreamEvent,
+    ToolSpec, Transcript, Usage,
 };
 use bytes::Bytes;
 use futures::StreamExt;
@@ -129,6 +130,15 @@ impl Default for AnthropicProvider {
 }
 
 impl Provider for AnthropicProvider {
+    /// Only the context window is declared: 1M tokens, with no header, for the models that have
+    /// it by default (ADR 0018), 200 000 for the others and the names nothing is known of.
+    fn capabilities(&self, model: &str) -> Capabilities {
+        Capabilities {
+            max_context: ClaudeModel::parse(model).map_or(200_000, |model| model.window()),
+            ..Capabilities::default()
+        }
+    }
+
     fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
         let inner = self.inner.clone();
         let request = Arc::new(request);
@@ -471,6 +481,12 @@ pub(crate) fn prepare(request: &Request, oauth: bool) -> Prepared {
         "max_tokens": request.max_tokens,
         "stream": true,
     });
+    // The API checks the prefix the signed reasoning blocks were written on. A divergence nothing
+    // here foresaw (an old session resumed, an account changed) costs the block, not a 400
+    // (ADR 0018).
+    if ClaudeModel::parse(&request.model).is_some_and(|model| model.preserves_thinking()) {
+        body["prefix_mismatch_behavior"] = json!("drop_block");
+    }
     let mut rebuilt = Rebuilt::default();
     let moved_at = write_system(&mut body, request, oauth, first_user, &mut rebuilt);
     write_tools(&mut body, request);

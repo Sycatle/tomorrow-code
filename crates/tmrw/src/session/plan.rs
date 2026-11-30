@@ -2,7 +2,7 @@
 //! can show the past of the session before anything else of the session is wired.
 
 use tmrw_context::Instructions;
-use tmrw_core::{JournaledMessage, ResumedHistory, SessionId};
+use tmrw_core::{JournaledEdit, JournaledMessage, ResumedHistory, SessionId};
 use tmrw_provider::{ContentBlock, Message};
 use tmrw_store::{Journal, Writer};
 
@@ -16,6 +16,8 @@ pub struct SessionPlan {
     journal: Journal,
     /// The messages of the resumed session, as the journal holds them; none for a new one.
     rows: Vec<JournaledMessage>,
+    /// The context edits of the resumed session, in the order they were made.
+    edits: Vec<JournaledEdit>,
 }
 
 /// What a plan becomes once the session is opened in the journal.
@@ -58,14 +60,17 @@ impl SessionPlan {
                 cwd,
                 journal,
                 rows: Vec::new(),
+                edits: Vec::new(),
             });
         };
         let rows = journal.messages(&id).map_err(store_error)?;
+        let edits = journal.context_edits(&id).map_err(store_error)?;
         Ok(Self {
             id,
             cwd,
             journal,
             rows,
+            edits,
         })
     }
 
@@ -75,7 +80,7 @@ impl SessionPlan {
 
     /// The messages of the resumed session without the context message, which the user never
     /// wrote; empty for a new session. A row that cannot be read stops the resume right after, in
-    /// [`ResumedHistory::parse`], so it is skipped here.
+    /// [`ResumedHistory::replay`], so it is skipped here.
     pub fn past(&self) -> Vec<Message> {
         self.rows
             .iter()
@@ -103,9 +108,10 @@ impl SessionPlan {
             cwd,
             journal,
             rows,
+            edits,
         } = self;
         // Before anything is written: a journal that cannot be read leaves no trace.
-        let history = ResumedHistory::parse(&SessionId(id.clone()), rows)
+        let history = ResumedHistory::replay(&SessionId(id.clone()), rows, edits)
             .map_err(|error| format!("cannot read the journal: {error}"))?;
         journal
             .open_session_as(&id, &cwd, env.account.as_deref())

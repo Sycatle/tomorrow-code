@@ -5,14 +5,15 @@ use std::time::Instant;
 use futures::{StreamExt, stream};
 use serde_json::Value;
 use tmrw_provider::{
-    ContentBlock, Effort, ErrorKind, Message, Provider, Request, Role, StopReason, StreamEvent,
-    ToolContent, ToolSpec, Usage,
+    AccountSwitch, ContentBlock, Effort, ErrorKind, Message, Provider, Request, Role, StopReason,
+    StreamEvent, ToolContent, ToolSpec, Usage,
 };
 use tmrw_tools::{CALLER, Caller, Failure, Finished, ToolRegistry};
 use tokio::sync::mpsc;
 
+use crate::context::ContextBudget;
 use crate::history::History;
-use crate::{Command, Event, Journal, ResumedHistory, SessionId, ansi};
+use crate::{Command, CompactTrigger, Event, Journal, ResumedHistory, SessionId, ansi};
 
 const CHANNEL_CAPACITY: usize = 256;
 pub(crate) const MAX_TOKENS: u32 = 32_000;
@@ -60,7 +61,7 @@ impl Core {
     }
 
     /// Starts session `id` on the current tokio runtime, from `history`, read from the journal
-    /// beforehand ([`ResumedHistory::parse`]). Its channels are its own: a client slow to read
+    /// beforehand ([`ResumedHistory::replay`]). Its channels are its own: a client slow to read
     /// its events holds back no other session. The session stops once the command sender is
     /// dropped and its turns are over, or once nobody receives its events.
     pub fn open(
@@ -93,6 +94,10 @@ impl Core {
             journal: config.journal.clone(),
             max_turns: config.max_turns,
             calls: 0,
+            budget: ContextBudget::new(
+                &config.model,
+                config.provider.capabilities(&config.model).max_context,
+            ),
         };
         tokio::spawn(run_session(session, command_rx));
         (command_tx, event_rx)
@@ -125,40 +130,79 @@ pub(crate) struct Session {
     pub(crate) max_turns: Option<u32>,
     /// The model calls made so far.
     pub(crate) calls: u32,
+    /// The size of the conversation against the window of the model.
+    pub(crate) budget: ContextBudget,
 }
 
 /// The event receiver was dropped: nobody listens, so the session stops.
 pub(crate) struct Closed;
 
+/// What a session was told to do and has not started.
+enum Queued {
+    Prompt(String),
+    Compact(Option<String>),
+}
+
+/// Runs `work` until it ends, or until an `Interrupt` cancels it (`None`): dropping it cancels
+/// what it runs. What else arrives meanwhile is queued.
+async fn until_interrupted<T>(
+    work: impl Future<Output = T>,
+    commands: &mut mpsc::Receiver<Command>,
+    queued: &mut VecDeque<Queued>,
+    commands_open: &mut bool,
+) -> Option<T> {
+    tokio::pin!(work);
+    loop {
+        tokio::select! {
+            outcome = &mut work => break Some(outcome),
+            command = commands.recv(), if *commands_open => match command {
+                Some(Command::Prompt { text }) => queued.push_back(Queued::Prompt(text)),
+                Some(Command::Compact { instructions }) => {
+                    queued.push_back(Queued::Compact(instructions));
+                }
+                Some(Command::Interrupt) => break None,
+                None => *commands_open = false,
+            },
+        }
+    }
+}
+
 async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>) {
     let mut queued = VecDeque::new();
     let mut commands_open = true;
     loop {
-        let text = match queued.pop_front() {
-            Some(text) => text,
+        let next = match queued.pop_front() {
+            Some(next) => next,
             None if !commands_open => return,
             None => match commands.recv().await {
-                Some(Command::Prompt { text }) => text,
+                Some(Command::Prompt { text }) => Queued::Prompt(text),
+                Some(Command::Compact { instructions }) => Queued::Compact(instructions),
                 Some(Command::Interrupt) => continue,
                 None => return,
             },
         };
-        session.record_prompt(text).await;
 
-        let outcome = {
-            // Dropping the turn cancels what it runs: the model call, the tools, the subagents
-            // in the foreground and the commands they started.
-            let turn = session.run_turn();
-            tokio::pin!(turn);
-            loop {
-                tokio::select! {
-                    outcome = &mut turn => break Some(outcome),
-                    command = commands.recv(), if commands_open => match command {
-                        Some(Command::Prompt { text }) => queued.push_back(text),
-                        Some(Command::Interrupt) => break None,
-                        None => commands_open = false,
-                    },
-                }
+        // Dropping a turn cancels what it runs: the model call, the tools, the subagents in the
+        // foreground and the commands they started.
+        let outcome = match next {
+            Queued::Prompt(text) => {
+                session.record_prompt(text).await;
+                until_interrupted(
+                    session.run_turn(),
+                    &mut commands,
+                    &mut queued,
+                    &mut commands_open,
+                )
+                .await
+            }
+            Queued::Compact(instructions) => {
+                until_interrupted(
+                    session.compact(CompactTrigger::Manual, instructions),
+                    &mut commands,
+                    &mut queued,
+                    &mut commands_open,
+                )
+                .await
             }
         };
 
@@ -199,6 +243,11 @@ impl Session {
             if self.max_turns.is_some_and(|max| self.calls >= max) {
                 return Ok(self.error(ErrorKind::InvalidRequest, MAX_TURNS.into()));
             }
+            // The summary a compaction asks for is billed to the turn that needed it.
+            match self.make_room().await? {
+                Ok(summary_usage) => usage = usage + summary_usage,
+                Err(error) => return Ok(error),
+            }
             self.calls += 1;
             self.refresh_specs();
             let started = Instant::now();
@@ -230,16 +279,7 @@ impl Session {
                         })
                         .await?
                     }
-                    Ok(StreamEvent::AccountSwitch(switch)) => {
-                        if let Some(journal) = &self.journal {
-                            journal.account_switch(&self.id, &switch).await;
-                        }
-                        self.emit(Event::AccountSwitch {
-                            session_id: self.id.clone(),
-                            switch,
-                        })
-                        .await?
-                    }
+                    Ok(StreamEvent::AccountSwitch(switch)) => self.switched(switch).await?,
                     Ok(StreamEvent::MessageDone {
                         message,
                         usage,
@@ -268,6 +308,7 @@ impl Session {
                 })
                 .collect::<Vec<_>>();
             self.record(message.clone()).await;
+            self.budget.observe(&call_usage, self.history.bytes());
             self.emit(Event::AssistantMessage {
                 session_id: self.id.clone(),
                 message,
@@ -448,11 +489,23 @@ impl Session {
         CALLER.scope(caller, tool.call_content(input)).await
     }
 
-    async fn emit(&self, event: Event) -> Result<(), Closed> {
+    /// The request moved to another account: the journal and the host are told.
+    pub(crate) async fn switched(&self, switch: AccountSwitch) -> Result<(), Closed> {
+        if let Some(journal) = &self.journal {
+            journal.account_switch(&self.id, &switch).await;
+        }
+        self.emit(Event::AccountSwitch {
+            session_id: self.id.clone(),
+            switch,
+        })
+        .await
+    }
+
+    pub(crate) async fn emit(&self, event: Event) -> Result<(), Closed> {
         self.events.send(event).await.map_err(|_| Closed)
     }
 
-    fn error(&self, kind: ErrorKind, message: String) -> Event {
+    pub(crate) fn error(&self, kind: ErrorKind, message: String) -> Event {
         Event::Error {
             session_id: self.id.clone(),
             kind,

@@ -517,6 +517,52 @@ async fn prefix_is_identical_byte_for_byte_between_two_turns() {
 }
 
 #[tokio::test]
+async fn a_model_that_preserves_its_reasoning_drops_a_block_instead_of_failing_on_a_mismatch() {
+    let models = [
+        "claude-fable-5-1",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "claude-sonnet-4-5",
+    ];
+    let replies = models.iter().map(|_| Reply::sse(TOOLS_SSE)).collect();
+    let (server, _dir, provider) = with_fork_login(replies).await;
+    let requests = models
+        .iter()
+        .map(|model| Request {
+            model: (*model).into(),
+            ..conversation(1)
+        })
+        .collect();
+
+    let bodies = sent_bodies(&provider, &server, requests).await;
+
+    let behavior = |body: &String| {
+        let body: Value = serde_json::from_str(body).unwrap();
+        body.get("prefix_mismatch_behavior").cloned()
+    };
+    for body in &bodies[..4] {
+        assert_eq!(behavior(body), Some(json!("drop_block")));
+    }
+    assert_eq!(behavior(&bodies[4]), None);
+}
+
+#[tokio::test]
+async fn the_window_follows_the_model_with_no_header() {
+    let provider = AnthropicProvider::new();
+    for model in ["claude-fable-5-1", "claude-opus-4-6", "claude-haiku-5-5"] {
+        assert_eq!(
+            provider.capabilities(model).max_context,
+            1_000_000,
+            "{model}"
+        );
+    }
+    for model in ["claude-sonnet-4-5", "claude-opus-4-5", "unknown"] {
+        assert_eq!(provider.capabilities(model).max_context, 200_000, "{model}");
+    }
+}
+
+#[tokio::test]
 async fn the_messages_before_the_tail_go_out_with_the_same_bytes_at_the_next_turn() {
     let (server, _dir, provider) =
         with_fork_login(vec![Reply::sse(TOOLS_SSE), Reply::sse(TOOLS_SSE)]).await;

@@ -1,0 +1,1043 @@
+//! A long conversation stays inside the window of its model (ADR 0007): the old tool outputs are
+//! masked, the conversation is compacted at the threshold or on demand, the journal keeps every
+//! message whole, and a resume rebuilds what the model last saw.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::StreamExt;
+use futures::future::BoxFuture;
+use futures::stream::BoxStream;
+use serde_json::{Value, json};
+use tmrw_core::{
+    AgentConfig, Command, CompactTrigger, ContextEdit, Core, Event, Journal, JournaledEdit,
+    JournaledMessage, ResumedHistory, SessionId,
+};
+use tmrw_provider::{
+    AccountSwitch, Capabilities, ContentBlock, ErrorKind, Message, Provider, ProviderError,
+    Request, Role, SharedMessage, StopReason, StreamEvent, ToolSpec, Usage,
+};
+use tmrw_tools::{Tool, ToolRegistry};
+use tokio::sync::mpsc;
+
+/// The window of the simulated model, in tokens. The compaction starts at 80 % of it, the
+/// masking at five eighths of that.
+const WINDOW: u64 = 8_000;
+/// The bytes of the output of each call of the tool.
+const OUTPUT: usize = 3_000;
+
+/// A model that calls the `Dump` tool on every prompt, answers once it has the result, writes a
+/// summary when asked for one, and counts its input like an API would.
+struct Simulated {
+    window: u64,
+    requests: Mutex<Vec<Request>>,
+    /// The tokens of each request, as the usage it reports.
+    tokens: Mutex<Vec<u64>>,
+    calls: AtomicUsize,
+    /// What the model answers to a request for a summary.
+    summaries: Mutex<Summaries>,
+    /// Whether the usage of a call says how many tokens it held, as a provider that counts does.
+    reports_usage: AtomicBool,
+    /// A model that signs its reasoning, as the Anthropic ones that preserve it: what each of its
+    /// blocks was written on, by signature. `None` for a model that writes none.
+    signed: Option<Mutex<HashMap<String, Vec<String>>>>,
+}
+
+/// How the simulated model answers when asked for a summary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Summaries {
+    Written,
+    /// The call fails.
+    Fail,
+    /// The call never answers.
+    Hang,
+    /// The reply stops at `max_tokens`, inside the tag.
+    CutShort,
+}
+
+impl Simulated {
+    fn new(window: u64) -> Arc<Self> {
+        Arc::new(Self {
+            window,
+            requests: Mutex::default(),
+            tokens: Mutex::default(),
+            calls: AtomicUsize::new(0),
+            summaries: Mutex::new(Summaries::Written),
+            reports_usage: AtomicBool::new(true),
+            signed: None,
+        })
+    }
+
+    /// A model that signs its reasoning, and that the API refuses a request to when a message
+    /// before a block it holds is not the one the block was written after.
+    fn reasoning(window: u64) -> Arc<Self> {
+        let mut model = Arc::into_inner(Self::new(window)).expect("a new provider is not shared");
+        model.signed = Some(Mutex::default());
+        Arc::new(model)
+    }
+
+    /// The API's check of the signed blocks of a request.
+    fn check_prefix(&self, request: &Request) -> Result<(), ProviderError> {
+        let Some(signed) = &self.signed else {
+            return Ok(());
+        };
+        let signed = signed.lock().unwrap();
+        let sent = prefixes(request);
+        for (at, message) in request.messages.messages().iter().enumerate() {
+            for block in &message.message().content {
+                if let ContentBlock::Thinking { signature, .. } = block
+                    && signed.get(signature) != Some(&sent[..at].to_vec())
+                {
+                    return Err(ProviderError {
+                        kind: ErrorKind::InvalidRequest,
+                        message: "400: the thinking blocks do not match the prefix".into(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn summaries(&self, summaries: Summaries) {
+        *self.summaries.lock().unwrap() = summaries;
+    }
+
+    fn summary_requests(&self) -> usize {
+        self.requests()
+            .iter()
+            .filter(|request| asks_for_a_summary(request))
+            .count()
+    }
+
+    fn requests(&self) -> Vec<Request> {
+        self.requests.lock().unwrap().clone()
+    }
+
+    fn tokens(&self) -> Vec<u64> {
+        self.tokens.lock().unwrap().clone()
+    }
+}
+
+/// The messages of a request, each as the bytes the API would hash.
+fn prefixes(request: &Request) -> Vec<String> {
+    request
+        .messages
+        .messages()
+        .iter()
+        .map(|message| format!("{:?}:{}", message.role(), message.content_json()))
+        .collect()
+}
+
+fn asks_for_a_summary(request: &Request) -> bool {
+    request
+        .messages
+        .last()
+        .is_some_and(|last| last.content_json().contains("Primary Request and Intent"))
+}
+
+fn ends_on_a_result(request: &Request) -> bool {
+    request.messages.last().is_some_and(|last| {
+        last.role() == Role::User && last.content_json().contains("\"type\":\"tool_result\"")
+    })
+}
+
+impl Provider for Simulated {
+    fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
+        let bytes = request.system.len()
+            + request
+                .messages
+                .messages()
+                .iter()
+                .map(|message| message.content_json().len())
+                .sum::<usize>();
+        let input_tokens = bytes as u64 / 4;
+        let n = self.calls.fetch_add(1, Ordering::Relaxed);
+        let summary = *self.summaries.lock().unwrap();
+        let asked = asks_for_a_summary(&request);
+        self.tokens.lock().unwrap().push(input_tokens);
+        self.requests.lock().unwrap().push(request.clone());
+        if let Err(error) = self.check_prefix(&request) {
+            return futures::stream::iter([Err(error)]).boxed();
+        }
+        if asked && summary == Summaries::Fail {
+            let error = ProviderError {
+                kind: ErrorKind::Server,
+                message: "the summary failed".into(),
+            };
+            return futures::stream::iter([Err(error)]).boxed();
+        }
+        if asked && summary == Summaries::Hang {
+            return futures::stream::pending().boxed();
+        }
+        let (content, stop_reason) = if asked && summary == Summaries::CutShort {
+            let text = "<analysis>thinking</analysis><summary>1. Primary Request and".to_owned();
+            (ContentBlock::Text { text }, StopReason::MaxTokens)
+        } else if asked {
+            let text = format!("<analysis>thinking</analysis><summary>summary {n}</summary>");
+            (ContentBlock::Text { text }, StopReason::EndTurn)
+        } else if ends_on_a_result(&request) {
+            let text = format!("answer {n}");
+            (ContentBlock::Text { text }, StopReason::EndTurn)
+        } else {
+            let call = ContentBlock::ToolUse {
+                id: format!("toolu_{n}"),
+                name: "Dump".into(),
+                input: json!({ "n": n }),
+            };
+            (call, StopReason::ToolUse)
+        };
+        let usage = match self.reports_usage.load(Ordering::Relaxed) {
+            true => Usage {
+                input_tokens,
+                output_tokens: 10,
+                ..Usage::default()
+            },
+            false => Usage::default(),
+        };
+        let mut blocks = vec![content];
+        if let (Some(signed), false) = (&self.signed, asked) {
+            let signature = format!("signature {n}");
+            signed
+                .lock()
+                .unwrap()
+                .insert(signature.clone(), prefixes(&request));
+            blocks.insert(
+                0,
+                ContentBlock::Thinking {
+                    thinking: String::new(),
+                    signature,
+                },
+            );
+        }
+        futures::stream::iter([Ok(StreamEvent::MessageDone {
+            message: Message {
+                role: Role::Assistant,
+                content: blocks,
+            },
+            usage,
+            stop_reason,
+        })])
+        .boxed()
+    }
+
+    fn capabilities(&self, _model: &str) -> Capabilities {
+        Capabilities {
+            max_context: self.window,
+            ..Capabilities::default()
+        }
+    }
+}
+
+struct Dump;
+
+impl Tool for Dump {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            defer_loading: false,
+            name: "Dump".into(),
+            description: String::new(),
+            input_schema: json!({ "type": "object" }),
+        }
+    }
+
+    fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move {
+            let head = format!("output {} ", input["n"]);
+            Ok(format!("{head}{}", "x".repeat(OUTPUT - head.len())))
+        })
+    }
+}
+
+/// The messages and the edits the core wrote, in order, as a journal holds them.
+#[derive(Default)]
+struct RecordingJournal {
+    messages: Mutex<Vec<SharedMessage>>,
+    edits: Mutex<Vec<JournaledEdit>>,
+}
+
+impl RecordingJournal {
+    fn rows(&self) -> Vec<JournaledMessage> {
+        self.messages
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|message| JournaledMessage {
+                role: message.role(),
+                json: message.content_json().to_owned(),
+            })
+            .collect()
+    }
+
+    fn edits(&self) -> Vec<JournaledEdit> {
+        self.edits.lock().unwrap().clone()
+    }
+
+    fn parsed_edits(&self) -> Vec<ContextEdit> {
+        self.edits()
+            .iter()
+            .map(|edit| serde_json::from_str(&edit.json).unwrap())
+            .collect()
+    }
+}
+
+impl Journal for RecordingJournal {
+    fn append(&self, _: &SessionId, message: &SharedMessage) -> BoxFuture<'static, ()> {
+        self.messages.lock().unwrap().push(message.clone());
+        Box::pin(async {})
+    }
+
+    fn open_child(&self, _: &SessionId, _: &SessionId) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+
+    fn account_switch(&self, _: &SessionId, _: &AccountSwitch) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+
+    fn edit(&self, _: &SessionId, edit: &ContextEdit) -> BoxFuture<'static, ()> {
+        let after_messages = self.messages.lock().unwrap().len();
+        self.edits.lock().unwrap().push(JournaledEdit {
+            after_messages,
+            json: serde_json::to_string(edit).unwrap(),
+        });
+        Box::pin(async {})
+    }
+}
+
+fn sid() -> SessionId {
+    SessionId("long".into())
+}
+
+fn core(provider: Arc<Simulated>, journal: Arc<RecordingJournal>) -> Core {
+    core_on("test-model", provider, journal)
+}
+
+fn core_on(model: &str, provider: Arc<Simulated>, journal: Arc<RecordingJournal>) -> Core {
+    Core::new(AgentConfig {
+        provider,
+        tools: Arc::new(|| {
+            let mut tools = ToolRegistry::new();
+            tools.register(Dump);
+            tools
+        }),
+        model: model.into(),
+        system: "test system".into(),
+        context: None,
+        allowed_tools: None,
+        effort: None,
+        journal: Some(journal),
+        max_turns: None,
+    })
+}
+
+struct Harness {
+    commands: mpsc::Sender<Command>,
+    events: mpsc::Receiver<Event>,
+}
+
+impl Harness {
+    fn open(core: &Core, history: ResumedHistory) -> Self {
+        let (commands, events) = core.open(sid(), history);
+        Self { commands, events }
+    }
+
+    async fn send(&self, command: Command) {
+        self.commands.send(command).await.unwrap();
+    }
+
+    async fn next(&mut self) -> Event {
+        tokio::time::timeout(Duration::from_secs(10), self.events.recv())
+            .await
+            .expect("no event within 10 s")
+            .expect("event channel closed")
+    }
+
+    /// The events of a prompt, up to the one that closes the turn.
+    async fn turn(&mut self, prompt: &str) -> Vec<Event> {
+        self.send(Command::Prompt {
+            text: prompt.into(),
+        })
+        .await;
+        let mut events = Vec::new();
+        loop {
+            let event = self.next().await;
+            let closes = matches!(event, Event::TurnEnd { .. } | Event::Error { .. });
+            events.push(event);
+            if closes {
+                return events;
+            }
+        }
+    }
+
+    /// Like [`Harness::turn`], for a model that hangs on the summary: the events of the prompt up
+    /// to the end of the turn, or up to the moment the model is asked for a summary and never
+    /// answers (`None`).
+    async fn turn_until_summary(
+        &mut self,
+        provider: &Simulated,
+        prompt: &str,
+    ) -> Option<Vec<Event>> {
+        self.send(Command::Prompt {
+            text: prompt.into(),
+        })
+        .await;
+        let mut events = Vec::new();
+        loop {
+            if provider.summary_requests() > 0 {
+                return None;
+            }
+            let Ok(event) =
+                tokio::time::timeout(Duration::from_millis(5), self.events.recv()).await
+            else {
+                continue;
+            };
+            let event = event.expect("event channel closed");
+            let closes = matches!(event, Event::TurnEnd { .. } | Event::Error { .. });
+            events.push(event);
+            if closes {
+                return Some(events);
+            }
+        }
+    }
+
+    /// The event a `Command::Compact` ends on.
+    async fn compact(&mut self, instructions: Option<&str>) -> Event {
+        self.send(Command::Compact {
+            instructions: instructions.map(str::to_owned),
+        })
+        .await;
+        loop {
+            let event = self.next().await;
+            if matches!(event, Event::Compacted { .. } | Event::Error { .. }) {
+                return event;
+            }
+        }
+    }
+}
+
+fn compactions(events: &[Event]) -> usize {
+    events
+        .iter()
+        .filter(|event| matches!(event, Event::Compacted { .. }))
+        .count()
+}
+
+fn text_of(message: &SharedMessage) -> String {
+    message
+        .message()
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.clone()),
+            ContentBlock::ToolResult { content, .. } => Some(content.text()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[tokio::test]
+async fn a_two_hundred_turn_session_stays_under_the_window_and_resumes_the_same() {
+    let provider = Simulated::new(WINDOW);
+    let journal = Arc::new(RecordingJournal::default());
+    let core = core(provider.clone(), journal.clone());
+    let mut live = Harness::open(&core, ResumedHistory::default());
+
+    // Past 200 turns, up to the turn that ends on a compaction: the conversation is small there,
+    // so that a resume decides nothing more than the live session did.
+    let (mut turns, mut compacted, mut mid_turn) = (0, 0, 0);
+    loop {
+        turns += 1;
+        let events = live.turn(&format!("prompt {turns}")).await;
+        assert!(
+            matches!(events.last(), Some(Event::TurnEnd { .. })),
+            "turn {turns}: {:?}",
+            events.last()
+        );
+        let now = compactions(&events);
+        compacted += now;
+        // The simulated model calls its tool again when the summary is all it has to go on.
+        if let Some(at) = events
+            .iter()
+            .position(|event| matches!(event, Event::Compacted { .. }))
+            && events[..at]
+                .iter()
+                .any(|event| matches!(event, Event::ToolResult { .. }))
+        {
+            mid_turn += 1;
+        }
+        if turns >= 200 && now > 0 {
+            break;
+        }
+        assert!(turns < 400, "no compaction after {turns} turns");
+    }
+
+    // Every request, the summaries included, fits the window.
+    let requests = provider.requests();
+    assert!(
+        provider.tokens().iter().all(|tokens| *tokens < WINDOW),
+        "the largest request is {} tokens",
+        provider.tokens().iter().max().unwrap()
+    );
+    let asked = requests.iter().filter(|r| asks_for_a_summary(r)).count();
+    assert_eq!(asked, compacted, "one summary request per compaction");
+    assert!(compacted >= 3, "{compacted} compactions");
+
+    // The journal holds every message, whole: four a turn, and the call and result more of the
+    // turns that compacted in the middle. None of them is a stub.
+    let rows = journal.rows();
+    assert_eq!(rows.len(), turns * 4 + mid_turn * 2);
+    assert!(
+        rows.iter()
+            .all(|row| !row.json.contains("masked to save context"))
+    );
+    assert!(
+        rows[2]
+            .json
+            .contains(&format!("output 0 x{}", "x".repeat(OUTPUT - 20))),
+        "the first output is whole in the journal"
+    );
+
+    // The model saw stubs that name the call, and the journal still holds what they stand for.
+    let stub = requests
+        .iter()
+        .flat_map(|request| request.messages.messages())
+        .map(|message| text_of(&message))
+        .find(|text| text.contains("masked to save context"))
+        .expect("an output was masked");
+    assert!(stub.contains("Dump") && stub.contains("toolu_"), "{stub}");
+    let edits = journal.parsed_edits();
+    assert!(
+        edits
+            .iter()
+            .any(|edit| matches!(edit, ContextEdit::Mask { .. }))
+    );
+    assert_eq!(
+        edits
+            .iter()
+            .filter(|edit| matches!(
+                edit,
+                ContextEdit::Compact {
+                    trigger: CompactTrigger::Auto,
+                    ..
+                }
+            ))
+            .count(),
+        compacted
+    );
+
+    // A resume from the journal sends what the live session sends next.
+    let resumed_provider = Simulated::new(WINDOW);
+    let resumed_core = self::core(
+        resumed_provider.clone(),
+        Arc::new(RecordingJournal::default()),
+    );
+    let history = ResumedHistory::replay(&sid(), rows, journal.edits()).unwrap();
+    let mut resumed = Harness::open(&resumed_core, history);
+    live.turn("after").await;
+    resumed.turn("after").await;
+    assert_eq!(
+        resumed_provider.requests()[0].messages,
+        provider.requests()[requests.len()].messages,
+        "the first request after the resume"
+    );
+}
+
+#[tokio::test]
+async fn a_manual_compaction_follows_the_instructions_and_keeps_the_recent_turns() {
+    let provider = Simulated::new(200_000);
+    let journal = Arc::new(RecordingJournal::default());
+    let core = core(provider.clone(), journal.clone());
+    let mut session = Harness::open(&core, ResumedHistory::default());
+    for turn in 1..=4 {
+        session.turn(&format!("prompt {turn}")).await;
+    }
+
+    let event = session.compact(Some("keep the file names")).await;
+    let Event::Compacted {
+        trigger,
+        tokens_before,
+        tokens_after,
+        usage,
+        ..
+    } = event
+    else {
+        panic!("{event:?}");
+    };
+    assert_eq!(trigger, CompactTrigger::Manual);
+    assert!(
+        tokens_after < tokens_before,
+        "{tokens_after} < {tokens_before}"
+    );
+    assert!(usage.input_tokens > 0);
+
+    // The request is the conversation as it was, then the ask with the instructions.
+    let requests = provider.requests();
+    let ask = requests.last().unwrap();
+    assert!(asks_for_a_summary(ask));
+    let last = text_of(ask.messages.last().unwrap());
+    assert!(last.ends_with("Additional instructions for this summary:\nkeep the file names"));
+    assert!(
+        last.contains("stay as they are"),
+        "the recent turns are kept"
+    );
+    assert_eq!(requests[requests.len() - 2].cache_key, ask.cache_key);
+
+    // The next request starts from the summary, then the two last turns.
+    session.turn("next").await;
+    let next = provider.requests().pop().unwrap();
+    let sent = next.messages.messages();
+    assert!(text_of(&sent[0]).contains("summary"));
+    let all = sent.iter().map(text_of).collect::<Vec<_>>().join("\n");
+    assert!(all.contains("prompt 3") && all.contains("prompt 4"));
+    assert!(!all.contains("prompt 2"));
+
+    let edits = journal.parsed_edits();
+    assert!(matches!(
+        edits.as_slice(),
+        [ContextEdit::Compact {
+            trigger: CompactTrigger::Manual,
+            kept: 8,
+            ..
+        }]
+    ));
+    assert_eq!(journal.rows().len(), 4 * 4 + 4, "nothing was removed");
+}
+
+#[tokio::test]
+async fn a_conversation_with_nothing_to_summarize_is_not_compacted() {
+    let provider = Simulated::new(200_000);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    let Event::Error { message, .. } = session.compact(None).await else {
+        panic!("an error was expected");
+    };
+    assert_eq!(message, "Not enough messages to compact");
+    assert!(provider.requests().is_empty() && journal.edits().is_empty());
+}
+
+/// The text of the messages of a request, to say what the model was told.
+fn told(request: &Request) -> String {
+    request
+        .messages
+        .messages()
+        .iter()
+        .map(text_of)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn compaction_edits(journal: &RecordingJournal) -> usize {
+    journal
+        .parsed_edits()
+        .iter()
+        .filter(|edit| matches!(edit, ContextEdit::Compact { .. }))
+        .count()
+}
+
+#[tokio::test]
+async fn the_summary_request_replays_the_last_request_byte_for_byte_and_asks_after_it() {
+    let provider = Simulated::new(200_000);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    for turn in 1..=3 {
+        session.turn(&format!("prompt {turn}")).await;
+    }
+    session.compact(None).await;
+
+    let requests = provider.requests();
+    let (last, ask) = (&requests[requests.len() - 2], requests.last().unwrap());
+    assert_eq!(ask.model, last.model);
+    assert_eq!(*ask.system, *last.system);
+    assert_eq!(
+        serde_json::to_string(&*ask.tools).unwrap(),
+        serde_json::to_string(&*last.tools).unwrap()
+    );
+    assert_eq!(ask.cache_key, last.cache_key);
+    let (sent, asked) = (last.messages.messages(), ask.messages.messages());
+    assert!(asked.len() > sent.len());
+    for (at, message) in sent.iter().enumerate() {
+        assert_eq!(
+            message.content_json(),
+            asked[at].content_json(),
+            "message {at} of the prefix differs"
+        );
+        assert_eq!(message.role(), asked[at].role());
+    }
+}
+
+#[tokio::test]
+async fn an_automatic_compaction_in_the_middle_of_a_turn_bills_the_turn_and_goes_on() {
+    let provider = Simulated::new(WINDOW);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+
+    // The first turn whose compaction comes after a tool result: the model was working.
+    for turn in 1..=200 {
+        let events = session.turn(&format!("prompt {turn}")).await;
+        let compacted = events
+            .iter()
+            .position(|event| matches!(event, Event::Compacted { .. }));
+        let Some(compacted) = compacted else { continue };
+        let result = events
+            .iter()
+            .position(|event| matches!(event, Event::ToolResult { .. }));
+        if result.is_none_or(|result| result > compacted) {
+            continue;
+        }
+
+        assert!(
+            matches!(
+                events.last(),
+                Some(Event::TurnEnd {
+                    stop_reason: StopReason::EndTurn,
+                    ..
+                })
+            ),
+            "the turn goes on from the summary: {:?}",
+            events.last()
+        );
+        assert!(
+            events[compacted..]
+                .iter()
+                .any(|event| matches!(event, Event::AssistantMessage { .. })),
+            "the model answers after the compaction"
+        );
+        let billed = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::AssistantMessage { usage, .. } | Event::Compacted { usage, .. } => {
+                    Some(*usage)
+                }
+                _ => None,
+            })
+            .fold(Usage::default(), |sum, usage| sum + usage);
+        let Some(Event::TurnEnd { usage, .. }) = events.last() else {
+            unreachable!()
+        };
+        assert_eq!(*usage, billed, "the TurnEnd counts the summary request");
+        return;
+    }
+    panic!("no turn compacted after a tool result");
+}
+
+#[tokio::test]
+async fn a_failed_summary_below_the_window_does_not_stop_the_session_and_is_not_retried_at_each_call()
+ {
+    const BIG: u64 = 16_000;
+    let provider = Simulated::new(BIG);
+    provider.summaries(Summaries::Fail);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+
+    let (mut failures, mut turns_after, mut stopped) = (0, 0, None);
+    for turn in 1..=600 {
+        let events = session.turn(&format!("prompt {turn}")).await;
+        failures += events
+            .iter()
+            .filter(|event| matches!(event, Event::CompactionFailed { .. }))
+            .count();
+        if let Some(Event::Error { message, .. }) = events.last() {
+            stopped = Some(message.clone());
+            break;
+        }
+        if failures > 0 {
+            turns_after += 1;
+        }
+    }
+
+    assert!(failures >= 1, "the failure was announced");
+    assert!(turns_after >= 1, "the turn that announced it went on");
+    assert_eq!(
+        stopped.as_deref(),
+        Some("the summary failed"),
+        "only a conversation that no longer fits stops"
+    );
+    let attempts = provider.summary_requests();
+    assert_eq!(
+        attempts,
+        failures + 1,
+        "one request per announcement, and the last"
+    );
+    assert!(
+        attempts <= turns_after / 4 + 2,
+        "{attempts} attempts in {turns_after} turns"
+    );
+    assert_eq!(compaction_edits(&journal), 0);
+
+    // The session is not stuck: the next prompt tries again, and gets its summary.
+    provider.summaries(Summaries::Written);
+    let events = session.turn("again").await;
+    assert_eq!(compactions(&events), 1);
+    assert!(matches!(events.last(), Some(Event::TurnEnd { .. })));
+    assert_eq!(compaction_edits(&journal), 1);
+}
+
+#[tokio::test]
+async fn a_summary_that_was_cut_short_is_refused_and_the_conversation_stays_as_it_was() {
+    let provider = Simulated::new(200_000);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    session.turn("prompt 1").await;
+    session.turn("prompt 2").await;
+
+    provider.summaries(Summaries::CutShort);
+    let Event::Error { message, .. } = session.compact(None).await else {
+        panic!("a summary cut at max_tokens was accepted");
+    };
+    assert!(message.contains("cut short"), "{message}");
+    assert!(journal.edits().is_empty(), "nothing was journaled");
+
+    session.turn("prompt 3").await;
+    let told = told(&provider.requests().pop().unwrap());
+    assert!(
+        told.contains("prompt 1") && told.contains("prompt 2") && told.contains("prompt 3"),
+        "{told}"
+    );
+    assert!(!told.contains("continued from a previous conversation"));
+    assert!(!told.contains("Primary Request and"));
+}
+
+#[tokio::test]
+async fn an_interrupt_during_the_summary_of_a_manual_compaction_changes_nothing() {
+    let provider = Simulated::new(200_000);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    session.turn("prompt 1").await;
+    session.turn("prompt 2").await;
+    let rows = journal.rows().len();
+
+    provider.summaries(Summaries::Hang);
+    session.send(Command::Compact { instructions: None }).await;
+    while provider.summary_requests() == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    session.send(Command::Interrupt).await;
+    assert!(matches!(session.next().await, Event::Interrupted { .. }));
+    assert!(journal.edits().is_empty());
+    assert_eq!(journal.rows().len(), rows);
+
+    provider.summaries(Summaries::Written);
+    session.turn("prompt 3").await;
+    let told = told(&provider.requests().pop().unwrap());
+    assert!(
+        told.contains("prompt 1") && told.contains("prompt 2"),
+        "{told}"
+    );
+    assert!(!told.contains("continued from a previous conversation"));
+}
+
+#[tokio::test]
+async fn an_interrupt_during_the_summary_of_the_threshold_leaves_the_turn_to_be_asked_again() {
+    let provider = Simulated::new(WINDOW);
+    provider.summaries(Summaries::Hang);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    let mut turns = 0;
+    loop {
+        turns += 1;
+        assert!(turns < 200, "the threshold was never reached");
+        if session
+            .turn_until_summary(&provider, &format!("prompt {turns}"))
+            .await
+            .is_none()
+        {
+            break;
+        }
+    }
+    let rows = journal.rows().len();
+    session.send(Command::Interrupt).await;
+    loop {
+        if matches!(session.next().await, Event::Interrupted { .. }) {
+            break;
+        }
+    }
+    assert_eq!(compaction_edits(&journal), 0);
+    assert_eq!(
+        journal.rows().len(),
+        rows,
+        "the messages are in the journal as they were"
+    );
+
+    provider.summaries(Summaries::Written);
+    let events = session.turn("again").await;
+    assert_eq!(
+        compactions(&events),
+        1,
+        "the conversation is compacted by the next turn"
+    );
+    assert!(matches!(events.last(), Some(Event::TurnEnd { .. })));
+}
+
+#[tokio::test]
+async fn a_provider_that_reports_no_usage_is_estimated_from_the_bytes() {
+    let provider = Simulated::new(WINDOW);
+    provider.reports_usage.store(false, Ordering::Relaxed);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    let mut compacted = 0;
+    for turn in 1..=80 {
+        let events = session.turn(&format!("prompt {turn}")).await;
+        assert!(matches!(events.last(), Some(Event::TurnEnd { .. })));
+        compacted += compactions(&events);
+    }
+    assert!(
+        compacted >= 1,
+        "an estimate anchored on zero never reaches the threshold"
+    );
+}
+
+/// The models whose reasoning the API keeps from turn to turn, and OpenAI's (ADR 0018).
+const NOT_REWRITTEN: [&str; 6] = [
+    "claude-fable-5-1",
+    "claude-mythos-5-2",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "gpt-5.6",
+];
+
+fn masks(journal: &RecordingJournal) -> usize {
+    journal
+        .parsed_edits()
+        .iter()
+        .filter(|edit| matches!(edit, ContextEdit::Mask { .. }))
+        .count()
+}
+
+#[tokio::test]
+async fn the_simulated_api_refuses_a_conversation_masked_after_signed_reasoning() {
+    let provider = Simulated::reasoning(WINDOW);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    let mut refused = None;
+    for turn in 1..=40 {
+        let events = session.turn(&format!("prompt {turn}")).await;
+        if let Some(Event::Error { kind, .. }) = events.last() {
+            refused = Some(*kind);
+            break;
+        }
+    }
+    assert_eq!(refused, Some(ErrorKind::InvalidRequest));
+    assert!(masks(&journal) > 0, "the refusal follows a masking");
+}
+
+#[tokio::test]
+async fn a_model_that_keeps_its_reasoning_is_never_masked_nor_compacted_with_a_kept_turn() {
+    for model in NOT_REWRITTEN {
+        let provider = Simulated::reasoning(WINDOW);
+        let journal = Arc::new(RecordingJournal::default());
+        let core = core_on(model, provider.clone(), journal.clone());
+        let mut live = Harness::open(&core, ResumedHistory::default());
+
+        let mut compacted = 0;
+        for turn in 1..=60 {
+            let events = live.turn(&format!("prompt {turn}")).await;
+            assert!(
+                matches!(events.last(), Some(Event::TurnEnd { .. })),
+                "{model}, turn {turn}: {:?}",
+                events.last()
+            );
+            compacted += compactions(&events);
+        }
+        assert!(compacted >= 3, "{model}: {compacted} compactions");
+
+        // On demand too: the recent turns stay out of it, and the next turn is accepted.
+        let event = live.compact(None).await;
+        assert!(
+            matches!(event, Event::Compacted { .. }),
+            "{model}: {event:?}"
+        );
+        let events = live.turn("after the manual compaction").await;
+        assert!(
+            matches!(events.last(), Some(Event::TurnEnd { .. })),
+            "{model}: {:?}",
+            events.last()
+        );
+
+        assert_eq!(masks(&journal), 0, "{model}");
+        let edits = journal.parsed_edits();
+        assert!(edits.iter().any(|edit| matches!(
+            edit,
+            ContextEdit::Compact {
+                trigger: CompactTrigger::Manual,
+                ..
+            }
+        )));
+        for edit in &edits {
+            if let ContextEdit::Compact { kept, .. } = edit {
+                assert_eq!(*kept, 0, "{model}: a compaction kept {kept} messages");
+            }
+        }
+        assert!(
+            provider
+                .requests()
+                .iter()
+                .all(|request| !told(request).contains("masked to save context")),
+            "{model}: the model was shown a stub"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_masking_already_in_the_journal_is_replayed_as_it_was_on_a_model_that_is_not_rewritten() {
+    let provider = Simulated::new(WINDOW);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    let mut turns = 0;
+    while masks(&journal) == 0 {
+        turns += 1;
+        assert!(turns < 40, "no masking after {turns} turns");
+        session.turn(&format!("prompt {turn}", turn = turns)).await;
+    }
+
+    for model in NOT_REWRITTEN {
+        let resumed = Simulated::reasoning(WINDOW);
+        let after = Arc::new(RecordingJournal::default());
+        let history = ResumedHistory::replay(&sid(), journal.rows(), journal.edits()).unwrap();
+        let mut session = Harness::open(&core_on(model, resumed.clone(), after.clone()), history);
+        let events = session.turn("after the resume").await;
+        assert!(
+            matches!(events.last(), Some(Event::TurnEnd { .. })),
+            "{model}: {:?}",
+            events.last()
+        );
+        assert!(
+            told(&resumed.requests()[0]).contains("masked to save context"),
+            "{model}: the stub of the journal is replayed"
+        );
+        assert_eq!(masks(&after), 0, "{model}");
+    }
+}

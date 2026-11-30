@@ -8,7 +8,10 @@
 //! profile) and the cache breakpoints are placed by the adapters of `tmrw-provider`. Masking and
 //! compaction are not implemented yet.
 
+mod compaction;
 mod instructions;
+mod rewrite;
+mod window;
 
 pub use instructions::{Instructions, MAX_IMPORT_DEPTH};
 use tmrw_provider::{ANTHROPIC, Effort, GEMINI, OPENAI, is_local_endpoint, route, split_endpoint};
@@ -17,6 +20,10 @@ use tmrw_provider::{ANTHROPIC, Effort, GEMINI, OPENAI, is_local_endpoint, route,
 const CLAUDE_FETCH_MODEL: &str = "claude-haiku-4-5";
 /// The small model `WebFetch` reads a page with on Gemini.
 const GEMINI_FETCH_MODEL: &str = "gemini-2.5-flash";
+
+pub use compaction::{Summary, continuation, masked_output, summary_request};
+pub use rewrite::RewritePolicy;
+pub use window::{BYTES_PER_TOKEN, ContextMeter, ContextWindow};
 
 /// A model family: models of one family share a prompt, an edit format and an effort scale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

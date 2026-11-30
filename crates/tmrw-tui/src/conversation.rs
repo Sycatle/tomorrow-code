@@ -225,6 +225,20 @@ impl Conversation {
                     switch.from, switch.provider, switch.reason, switch.to
                 ),
             ),
+            Event::Compacted {
+                tokens_before,
+                tokens_after,
+                ..
+            } => self.notice(
+                Level::Info,
+                format!("Conversation compacted: {tokens_before} tokens down to {tokens_after}"),
+            ),
+            Event::CompactionFailed { message, .. } => self.notice(
+                Level::Warning,
+                format!(
+                    "The conversation could not be compacted, going on with it as it is: {message}"
+                ),
+            ),
             Event::Interrupted { .. } => {
                 self.close_turn();
                 self.notice(Level::Info, "Interrupted");

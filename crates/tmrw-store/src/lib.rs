@@ -13,7 +13,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use tmrw_provider::{AccountSwitch, Role, SharedMessage};
 
 pub use tmrw_core::INTERRUPTED;
-use tmrw_core::JournaledMessage;
+use tmrw_core::{ContextEdit, JournaledEdit, JournaledMessage};
 pub use writer::Writer;
 
 /// Messages read per query when a session is loaded: memory stays bounded by the page.
@@ -31,7 +31,9 @@ pub enum Error {
 /// `user_version`; a migration adds tables or columns and never rewrites rows. Version 2 adds
 /// `sessions.parent_id`, the session that launched a subagent. Version 3 adds `sessions.account`,
 /// the account the session started on, and `account_switches`, the moves to another account of
-/// the same provider when a subscription window ran out.
+/// the same provider when a subscription window ran out. Version 4 adds `context_edits`, the
+/// masking and compaction events: `after_messages` is the number of messages of the session
+/// committed before the edit, which tells a resume where to apply it.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -56,6 +58,18 @@ CREATE TABLE IF NOT EXISTS account_switches (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS account_switches_by_session ON account_switches(session_id, seq);
+CREATE TABLE IF NOT EXISTS context_edits (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    after_messages INTEGER NOT NULL,
+    edit TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS context_edits_by_session ON context_edits(session_id, seq);
+CREATE TRIGGER IF NOT EXISTS context_edits_no_update BEFORE UPDATE ON context_edits
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS context_edits_no_delete BEFORE DELETE ON context_edits
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS account_switches_no_update BEFORE UPDATE ON account_switches
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS account_switches_no_delete BEFORE DELETE ON account_switches
@@ -188,7 +202,8 @@ impl Journal {
 
     /// The messages of a session in the order they were appended, as the journal holds them: a
     /// session killed mid-call has a `tool_use` without its `tool_result`. The session repairs
-    /// them when it reads them back (`ResumedHistory::parse` in `tmrw-core`).
+    /// them when it reads them back, with the edits of [`Journal::context_edits`]
+    /// (`ResumedHistory::replay` in `tmrw-core`).
     ///
     /// The rows are not parsed here: the session reads each one when it opens, and refuses to
     /// start on one it cannot read. A message keeps the text it was stored with, which the
@@ -224,6 +239,31 @@ impl Journal {
                 return Ok(messages);
             }
         }
+    }
+
+    /// Records a change of the projection of the conversation, after the messages written so far.
+    pub fn record_edit(&self, session_id: &str, edit: &ContextEdit) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT INTO context_edits (session_id, after_messages, edit, created_at)
+             VALUES (?1, (SELECT COUNT(*) FROM messages WHERE session_id = ?1), ?2, ?3)",
+            params![session_id, edit_json(edit), now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// The context edits of a session in the order they were made, as the journal holds them. A
+    /// resume replays them over the messages (`ResumedHistory::replay` in `tmrw-core`).
+    pub fn context_edits(&self, session_id: &str) -> Result<Vec<JournaledEdit>, Error> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT after_messages, edit FROM context_edits WHERE session_id = ?1 ORDER BY seq",
+        )?;
+        let rows = statement.query_map([session_id], |row| {
+            Ok(JournaledEdit {
+                after_messages: usize::try_from(row.get::<_, i64>(0)?).unwrap_or(usize::MAX),
+                json: row.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// The session of `cwd` that received the most recent message. Subagent sessions are not
@@ -282,12 +322,21 @@ fn migrate(conn: &Connection) -> Result<(), Error> {
         }
         conn.pragma_update(None, "user_version", 3)?;
     }
+    if version < 4 {
+        // `context_edits` is created with the schema.
+        conn.pragma_update(None, "user_version", 4)?;
+    }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(
         "CREATE INDEX IF NOT EXISTS sessions_by_cwd ON sessions(cwd, parent_id)",
         [],
     )?;
     Ok(())
+}
+
+/// The JSON an edit is stored as.
+fn edit_json(edit: &ContextEdit) -> String {
+    serde_json::to_string(edit).expect("an edit is plain data")
 }
 
 fn role_name(role: Role) -> &'static str {

@@ -11,6 +11,7 @@ mod auth;
 #[cfg(any(test, feature = "bench"))]
 #[doc(hidden)]
 pub mod bench;
+mod claude;
 mod compat;
 mod gemini;
 mod openai;
@@ -35,6 +36,7 @@ pub use auth::{
     AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential, claude_credentials_path,
     codex_auth_path, fork_auth_path, gemini_cli_path, login, login_api_key, login_with,
 };
+pub use claude::ClaudeModel;
 pub use compat::{CompatConfig, CompatProvider, Endpoint, Probed, endpoints, is_local_endpoint};
 pub use gemini::{GeminiConfig, GeminiProvider};
 pub use openai::{OpenAiConfig, OpenAiProvider};
@@ -421,6 +423,12 @@ impl std::ops::Add for Usage {
 }
 
 impl Usage {
+    /// What the request of this usage held, in tokens: the input, whether it was read from the
+    /// cache, written to it or neither. Every adapter counts the three apart.
+    pub fn context_tokens(&self) -> u64 {
+        self.input_tokens + self.cache_read_input_tokens + self.cache_creation_input_tokens
+    }
+
     /// List-price cost in USD, searches included, or `None` for a model whose prices are unknown.
     pub fn cost_usd(&self, model: &str) -> Option<f64> {
         let (input, output, cached) = list_prices(model)?;

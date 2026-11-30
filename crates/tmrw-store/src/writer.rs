@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
 use rusqlite::{Connection, params};
-use tmrw_core::SessionId;
+use tmrw_core::{ContextEdit, SessionId};
 use tmrw_provider::{AccountSwitch, SharedMessage};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::{Error, connect, now_ms, role_name};
+use crate::{Error, connect, edit_json, now_ms, role_name};
 
 /// Rows waiting for the thread; a session that finds it full waits for room.
 const CAPACITY: usize = 1024;
@@ -44,6 +44,10 @@ enum Op {
     Switch {
         session: String,
         switch: AccountSwitch,
+    },
+    Edit {
+        session: String,
+        edit: ContextEdit,
     },
 }
 
@@ -87,14 +91,26 @@ impl Writer {
             .take()
     }
 
+    /// Queues `op` now, and returns what resolves once it is committed. A session cancelled
+    /// while it waits for the commit (an interrupt drops its turn) has queued the row all the
+    /// same, so that what it already did to its conversation is in the journal. Only a full queue
+    /// leaves the queuing to the returned future.
     fn send(&self, op: Op) -> BoxFuture<'static, ()> {
-        let tx = self.tx.clone();
-        Box::pin(async move {
-            let (done, committed) = oneshot::channel();
-            if tx.send(Pending { op, done }).await.is_ok() {
+        let (done, committed) = oneshot::channel();
+        match self.tx.try_send(Pending { op, done }) {
+            Ok(()) => Box::pin(async move {
                 let _ = committed.await;
+            }),
+            Err(mpsc::error::TrySendError::Full(pending)) => {
+                let tx = self.tx.clone();
+                Box::pin(async move {
+                    if tx.send(pending).await.is_ok() {
+                        let _ = committed.await;
+                    }
+                })
             }
-        })
+            Err(mpsc::error::TrySendError::Closed(_)) => Box::pin(async {}),
+        }
     }
 }
 
@@ -137,6 +153,15 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
                     now_ms()
                 ])?;
             }
+            // The count is taken at commit, in the order of the queue: the messages sent before
+            // the edit are in, the ones after are not.
+            Op::Edit { session, edit } => {
+                tx.prepare_cached(
+                    "INSERT INTO context_edits (session_id, after_messages, edit, created_at)
+                     VALUES (?1, (SELECT COUNT(*) FROM messages WHERE session_id = ?1), ?2, ?3)",
+                )?
+                .execute(params![session, edit_json(edit), now_ms()])?;
+            }
         }
     }
     tx.commit()?;
@@ -167,6 +192,13 @@ impl tmrw_core::Journal for Writer {
         self.send(Op::Switch {
             session: session.0.clone(),
             switch: switch.clone(),
+        })
+    }
+
+    fn edit(&self, session: &SessionId, edit: &ContextEdit) -> BoxFuture<'static, ()> {
+        self.send(Op::Edit {
+            session: session.0.clone(),
+            edit: edit.clone(),
         })
     }
 }

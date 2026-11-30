@@ -4,14 +4,19 @@
 //! A session adds each message with [`History::record`] and takes a request's messages with
 //! [`History::request`]: handles of the shared bytes, however long the conversation, and the
 //! results that close it when it ends on unanswered calls.
+//!
+//! The journal keeps every message whole. What the session sends is a projection of it: the
+//! context edits of the journal (masked outputs, compactions, see [`ContextEdit`]) replayed over
+//! the messages, in the order they were made.
 
+mod projection;
 mod repair;
 
 use std::fmt;
 
 use tmrw_provider::{ContentBlock, Message, Recorded, Role, SharedMessage, Transcript};
 
-use crate::SessionId;
+use crate::{ContextEdit, JournaledEdit, SessionId};
 pub use repair::INTERRUPTED;
 
 /// A message as the journal holds it: its role and its blocks as the JSON text it was stored
@@ -22,21 +27,33 @@ pub struct JournaledMessage {
     pub json: String,
 }
 
-/// A journal message that cannot be read, which stops the session from resuming: dropping it
-/// would resume a conversation the user never had.
+/// What a journal row that cannot be read is.
+#[derive(Debug, Clone, Copy)]
+enum Row {
+    Message,
+    Edit,
+}
+
+/// A journal row that cannot be read, which stops the session from resuming: dropping it would
+/// resume a conversation the user never had.
 #[derive(Debug)]
 pub struct HistoryError {
     session: String,
-    /// Position in the journal of the session, counted from 1.
+    row: Row,
+    /// Position in the rows of its kind in the journal of the session, counted from 1.
     rank: usize,
     source: serde_json::Error,
 }
 
 impl fmt::Display for HistoryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let row = match self.row {
+            Row::Message => "message",
+            Row::Edit => "context edit",
+        };
         write!(
             f,
-            "session {}: message {} of the journal cannot be read: {}",
+            "session {}: {row} {} of the journal cannot be read: {}",
             self.session, self.rank, self.source
         )
     }
@@ -54,15 +71,19 @@ impl std::error::Error for HistoryError {
 pub struct ResumedHistory(History);
 
 impl ResumedHistory {
-    /// The history of `session` from the messages the journal holds for it, in order.
+    /// The history of `session` as it was when it stopped: its messages, and the context edits
+    /// (`edits`, in the order they were made) applied where they were made, so that the
+    /// conversation is the one the model last saw.
     ///
     /// # Errors
-    /// The first message that is not an array of known content blocks.
-    pub fn parse(
+    /// The first message that is not an array of known content blocks, or the first edit that
+    /// does not read.
+    pub fn replay(
         session: &SessionId,
         journaled: Vec<JournaledMessage>,
+        edits: Vec<JournaledEdit>,
     ) -> Result<Self, HistoryError> {
-        History::open(session, journaled).map(Self)
+        History::open(session, journaled, edits).map(Self)
     }
 
     pub(crate) fn into_history(self) -> History {
@@ -71,29 +92,80 @@ impl ResumedHistory {
 }
 
 /// A conversation valid for the API but for its closing results, which only a request adds. The
-/// journal keeps the messages as they were produced; this is what they make once repaired.
+/// journal keeps the messages as they were produced; this is what they make once repaired and
+/// edited.
 #[derive(Default)]
-pub(crate) struct History(Transcript);
+pub(crate) struct History {
+    transcript: Transcript,
+    /// The bytes of the messages of the transcript, kept as they are added: the size of the
+    /// conversation costs nothing to ask.
+    bytes: u64,
+}
 
 impl History {
-    /// The history of the messages of `session` as the journal holds them, in order.
+    /// The history of the messages of `session` as the journal holds them, in order, with the
+    /// `edits` made along the way: each one applies once the number of messages it follows has
+    /// been added.
     ///
     /// # Errors
-    /// The first message that is not an array of known content blocks.
+    /// The first message that is not an array of known content blocks, or the first edit that
+    /// does not read.
     pub(crate) fn open(
         session: &SessionId,
         journaled: Vec<JournaledMessage>,
+        edits: Vec<JournaledEdit>,
     ) -> Result<Self, HistoryError> {
+        let error = |row, rank, source| HistoryError {
+            session: session.0.clone(),
+            row,
+            rank,
+            source,
+        };
+        let mut edits = edits
+            .into_iter()
+            .enumerate()
+            .map(|(at, edit)| {
+                serde_json::from_str::<ContextEdit>(&edit.json)
+                    .map(|parsed| (edit.after_messages, parsed))
+                    .map_err(|source| error(Row::Edit, at + 1, source))
+            })
+            .collect::<Result<std::collections::VecDeque<_>, _>>()?;
         let mut history = Self::default();
         for (at, row) in journaled.into_iter().enumerate() {
-            let recorded = Recorded::parse(row.role, row.json).map_err(|source| HistoryError {
-                session: session.0.clone(),
-                rank: at + 1,
-                source,
-            })?;
+            while edits.front().is_some_and(|(after, _)| *after <= at) {
+                if let Some((_, edit)) = edits.pop_front() {
+                    history.apply(&edit);
+                }
+            }
+            let recorded = Recorded::parse(row.role, row.json)
+                .map_err(|source| error(Row::Message, at + 1, source))?;
             history.fold(recorded);
         }
+        for (_, edit) in edits {
+            history.apply(&edit);
+        }
         Ok(history)
+    }
+
+    fn push(&mut self, message: SharedMessage) {
+        self.bytes += size(&message);
+        self.transcript.push(message);
+    }
+
+    fn replace_last(&mut self, message: SharedMessage) {
+        let replaced = self.transcript.last().map_or(0, size);
+        self.bytes = self.bytes - replaced + size(&message);
+        self.transcript.replace_last(message);
+    }
+
+    /// The number of messages of the conversation.
+    pub(crate) fn len(&self) -> usize {
+        self.transcript.len()
+    }
+
+    /// The bytes of the messages of the conversation.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.bytes
     }
 
     /// Adds `message` and returns its bytes, which the journal writes as they are. A message the
@@ -110,19 +182,19 @@ impl History {
     /// however long the conversation is.
     pub(crate) fn request(&self) -> Transcript {
         match self.closing() {
-            Some(closing) => self.0.closed_with(closing),
-            None => self.0.clone(),
+            Some(closing) => self.transcript.closed_with(closing),
+            None => self.transcript.clone(),
         }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.transcript.is_empty()
     }
 
     /// Whether the first message opens with a project context message: the conversation started
     /// with one, and a resume goes on with it. Reads the first message once, at the start.
     pub(crate) fn opens_with_context(&self) -> bool {
-        self.0.first().is_some_and(|first| {
+        self.transcript.first().is_some_and(|first| {
             first.role() == Role::User
                 && matches!(
                     first.message().content.first(),
@@ -131,9 +203,20 @@ impl History {
         })
     }
 
+    /// The messages of a request that asks `message` after the conversation, as a session that
+    /// had recorded it would: the history is not changed.
+    pub(crate) fn request_after(&self, message: Message) -> Transcript {
+        let mut asked = Self {
+            transcript: self.transcript.clone(),
+            bytes: self.bytes,
+        };
+        asked.fold(Recorded::new(message));
+        asked.request()
+    }
+
     /// The text of the last assistant message, its text blocks joined by newlines.
     pub(crate) fn last_text(&self) -> String {
-        self.0
+        self.transcript
             .last_matching(|message| message.role() == Role::Assistant)
             .map(|message| {
                 message
@@ -149,6 +232,11 @@ impl History {
             })
             .unwrap_or_default()
     }
+}
+
+/// The bytes a message weighs in a request.
+fn size(message: &SharedMessage) -> u64 {
+    message.content_json().len() as u64
 }
 
 #[cfg(test)]
@@ -228,7 +316,7 @@ mod tests {
     fn the_journaled_bytes_are_kept_as_they_are() {
         // Key order and spacing of a row written before #58: not canonical, and not rewritten.
         let legacy = r#"[ {"type":"text", "text":"hi"} ]"#;
-        let history = History::open(&session(), vec![row(Role::User, legacy)]).unwrap();
+        let history = History::open(&session(), vec![row(Role::User, legacy)], Vec::new()).unwrap();
         let request = history.request();
         assert_eq!(request.len(), 1);
         assert_eq!(request[0].content_json(), legacy);
@@ -244,7 +332,9 @@ mod tests {
             ),
             row(Role::User, "[ {\"type\":\"text\",\"text\":\"again\"} ]"),
         ];
-        let request = History::open(&session(), rows).unwrap().request();
+        let request = History::open(&session(), rows, Vec::new())
+            .unwrap()
+            .request();
 
         assert_eq!(request.len(), 3);
         let last = request[2].message();
@@ -288,7 +378,9 @@ mod tests {
             text(Role::Assistant, "  "),
         ];
         let rows = journal.iter().map(journaled).collect();
-        let request = History::open(&session(), rows).unwrap().request();
+        let request = History::open(&session(), rows, Vec::new())
+            .unwrap()
+            .request();
         assert_eq!(request.len(), 1);
         assert_eq!(request[0].message().content.len(), 2);
     }
@@ -300,7 +392,9 @@ mod tests {
             journaled(&text(Role::Assistant, "ok")),
             row(Role::User, "not json"),
         ];
-        let error = History::open(&session(), rows).err().expect("an error");
+        let error = History::open(&session(), rows, Vec::new())
+            .err()
+            .expect("an error");
         let message = error.to_string();
         assert!(message.contains("s1"), "{message}");
         assert!(message.contains("message 3"), "{message}");
@@ -312,10 +406,88 @@ mod tests {
             journaled(&text(Role::User, "go")),
             row(Role::Assistant, r#"[{"type":"hologram","depth":3}]"#),
         ];
-        let error = History::open(&session(), rows).err().expect("an error");
+        let error = History::open(&session(), rows, Vec::new())
+            .err()
+            .expect("an error");
         let message = error.to_string();
         assert!(message.contains("message 2"), "{message}");
         assert!(message.contains("hologram"), "{message}");
+    }
+
+    #[test]
+    fn the_edits_of_the_journal_apply_where_they_were_made() {
+        /// A session and the journal it writes.
+        #[derive(Default)]
+        struct Live {
+            history: History,
+            messages: Vec<JournaledMessage>,
+            edits: Vec<JournaledEdit>,
+        }
+        impl Live {
+            fn record(&mut self, message: Message) {
+                self.messages.push(journaled(&message));
+                self.history.record(message);
+            }
+
+            fn edit(&mut self, edit: &ContextEdit) {
+                self.history.apply(edit);
+                self.edits.push(JournaledEdit {
+                    after_messages: self.messages.len(),
+                    json: serde_json::to_string(edit).unwrap(),
+                });
+            }
+        }
+
+        let mut live = Live::default();
+        live.record(text(Role::User, "go"));
+        for at in 0..5 {
+            let id = format!("c{at}");
+            live.record(call(&id));
+            live.record(Message {
+                role: Role::User,
+                content: vec![ContentBlock::ToolResult {
+                    tool_use_id: id,
+                    content: ToolContent::Text("x".repeat(3_000)),
+                    is_error: false,
+                }],
+            });
+        }
+        let upto = live.history.mask_plan().expect("a plan").upto;
+        live.edit(&ContextEdit::Mask { upto });
+        live.record(text(Role::Assistant, "done"));
+        live.edit(&ContextEdit::Compact {
+            summary: "the summary".into(),
+            kept: 0,
+            trigger: crate::CompactTrigger::Auto,
+            tokens_before: 1,
+            tokens_after: 1,
+        });
+        live.record(text(Role::User, "next"));
+
+        // Replayed one edit short, the resume is not the live conversation: the edits count.
+        let Live {
+            history,
+            messages,
+            mut edits,
+        } = live;
+        let resumed = History::open(&session(), messages.clone(), edits.clone()).unwrap();
+        assert_eq!(resumed.request(), history.request());
+        assert_eq!(resumed.bytes(), history.bytes());
+        edits.pop();
+        let short = History::open(&session(), messages, edits).unwrap();
+        assert_ne!(short.request(), history.request());
+    }
+
+    #[test]
+    fn an_edit_that_does_not_read_stops_the_resume_and_says_which() {
+        let edits = vec![JournaledEdit {
+            after_messages: 0,
+            json: r#"{"type":"shrink"}"#.into(),
+        }];
+        let error = History::open(&session(), Vec::new(), edits)
+            .err()
+            .expect("an error");
+        assert!(error.to_string().contains("context edit 1"), "{error}");
     }
 
     #[test]

@@ -150,6 +150,18 @@ impl Transcript {
             .find(|message| wanted(message))
     }
 
+    /// Handles on the messages, first to last, sharing their bytes. Costs the length of the
+    /// transcript: only a rewrite of the conversation (masking, compaction) calls it, a request
+    /// does not.
+    pub fn messages(&self) -> Vec<SharedMessage> {
+        let mut messages: Vec<_> = self
+            .cells_back(0)
+            .map(|cell| cell.message.clone())
+            .collect();
+        messages.reverse();
+        messages
+    }
+
     /// The messages, first to last. Costs the length of the transcript: a request does not call
     /// it.
     #[cfg(any(test, feature = "bench"))]

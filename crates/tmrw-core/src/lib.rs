@@ -4,6 +4,8 @@
 
 mod agent;
 mod ansi;
+mod context;
+mod edit;
 mod history;
 mod subagent;
 
@@ -15,6 +17,7 @@ use tmrw_provider::{
 };
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
+pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory};
 pub use subagent::{Child, SubagentHost, Subagents};
 
@@ -26,7 +29,15 @@ pub struct SessionId(pub String);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
-    Prompt { text: String },
+    Prompt {
+        text: String,
+    },
+    /// Summarizes the conversation now, as the threshold of the window would, and goes on from the
+    /// summary. `instructions` say what the summary must keep. Queued like a prompt; an
+    /// `Interrupt` cancels it.
+    Compact {
+        instructions: Option<String>,
+    },
     Interrupt,
 }
 
@@ -41,6 +52,9 @@ pub trait Journal: Send + Sync {
     fn open_child(&self, session: &SessionId, parent: &SessionId) -> BoxFuture<'static, ()>;
     fn account_switch(&self, session: &SessionId, switch: &AccountSwitch)
     -> BoxFuture<'static, ()>;
+    /// Records a change of the projection of the conversation, after the messages committed so
+    /// far. Resolves once it is committed.
+    fn edit(&self, session: &SessionId, edit: &ContextEdit) -> BoxFuture<'static, ()>;
 }
 
 /// A turn runs tools until the model stops asking for them; `TurnEnd` closes it with the usage
@@ -97,6 +111,24 @@ pub enum Event {
     AccountSwitch {
         session_id: SessionId,
         switch: AccountSwitch,
+    },
+    /// The conversation was replaced by a summary, at the threshold of the window or on
+    /// `Command::Compact`. `usage` is that of the summary request; the journal has the edit. The
+    /// `TurnEnd` of the turn that compacted at the threshold counts it in its own `usage`.
+    Compacted {
+        session_id: SessionId,
+        trigger: CompactTrigger,
+        tokens_before: u64,
+        tokens_after: u64,
+        usage: Usage,
+    },
+    /// The summary the threshold asked for could not be had. The conversation still fits the
+    /// window, so the turn goes on with it as it is, and tries again once it has grown by a batch;
+    /// one that no longer fits ends with the `Error` instead.
+    CompactionFailed {
+        session_id: SessionId,
+        kind: ErrorKind,
+        message: String,
     },
     /// Closes a turn cut short by `Command::Interrupt`; no `TurnEnd` follows.
     Interrupted {

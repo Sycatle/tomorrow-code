@@ -37,10 +37,15 @@ struct Index {
     /// Whether a block can carry `cache_control`: thinking blocks cannot, and neither can empty
     /// text.
     cacheable: bool,
+    /// Whether a block is a `tool_result`.
+    results: bool,
 }
 
 impl Index {
     fn of(blocks: &[ContentBlock]) -> Self {
+        let results = blocks
+            .iter()
+            .any(|block| matches!(block, ContentBlock::ToolResult { .. }));
         let cacheable = blocks.iter().any(|block| match block {
             ContentBlock::Text { text } => !text.is_empty(),
             ContentBlock::ToolUse { .. } | ContentBlock::ToolResult { .. } => true,
@@ -72,6 +77,7 @@ impl Index {
             calls,
             references,
             cacheable,
+            results,
         }
     }
 
@@ -79,6 +85,7 @@ impl Index {
     fn then(&self, next: &Index) -> Self {
         Self {
             cacheable: self.cacheable || next.cacheable,
+            results: self.results || next.results,
             calls: self.calls.iter().chain(&next.calls).cloned().collect(),
             references: self
                 .references
@@ -236,6 +243,11 @@ impl SharedMessage {
         !self.0.index.calls.is_empty()
     }
 
+    /// Whether the message holds a `tool_result` block.
+    pub fn has_tool_results(&self) -> bool {
+        self.0.index.results
+    }
+
     /// The ids of the `tool_use` blocks of the message, in order.
     pub fn tool_call_ids(&self) -> impl Iterator<Item = &str> {
         self.0.index.calls.iter().map(ToolCall::id)
@@ -358,6 +370,28 @@ mod tests {
             "a text that looks like a call is not one"
         );
         assert!(plain.references().is_empty());
+        assert!(!plain.has_tool_results());
+    }
+
+    #[test]
+    fn a_result_is_read_from_the_blocks_not_from_a_text_that_quotes_one() {
+        let result = ContentBlock::ToolResult {
+            tool_use_id: "t1".into(),
+            content: ToolContent::Text("ok".into()),
+            is_error: false,
+        };
+        let answer = SharedMessage::new(&Message {
+            role: Role::User,
+            content: vec![result],
+        });
+        assert!(answer.has_tool_results());
+        let quoted = SharedMessage::new(&text(Role::User, r#""type":"tool_result""#));
+        assert!(!quoted.has_tool_results());
+        assert!(
+            answer
+                .joined(&SharedMessage::new(&text(Role::User, "more")))
+                .has_tool_results()
+        );
     }
 
     #[test]

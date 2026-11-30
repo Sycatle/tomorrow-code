@@ -11,6 +11,7 @@ use tmrw_tools::{Background, MAX_DEPTH, Started, SubagentRun, SubagentRunner, To
 use tokio::sync::mpsc;
 
 use crate::agent::Session;
+use crate::context::ContextBudget;
 use crate::history::History;
 use crate::{Event, Journal, SessionId};
 
@@ -115,6 +116,7 @@ impl SubagentRunner for Subagents {
                 .host
                 .effort()
                 .or(tmrw_context::Profile::of(&model).effort()),
+            budget: ContextBudget::new(&model, capabilities.max_context),
             model,
             system: child.system.into(),
             context: self.host.context(),

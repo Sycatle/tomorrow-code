@@ -38,20 +38,20 @@ impl History {
         let pending = self.pending();
         match recorded.role() {
             Role::Assistant => {
-                match self.0.last() {
+                match self.transcript.last() {
                     // The conversation starts with the user.
                     None => return,
                     Some(last) if last.role() == Role::Assistant && pending.is_empty() => {
                         let joined = last.joined(recorded.shared());
-                        self.0.replace_last(joined);
+                        self.replace_last(joined);
                         return;
                     }
                     Some(_) => {}
                 }
                 if !pending.is_empty() {
-                    self.0.push(interrupted(&pending));
+                    self.push(interrupted(&pending));
                 }
-                self.0.push(recorded.into_shared());
+                self.push(recorded.into_shared());
             }
             Role::User if answers_exactly(&recorded.message().content, &pending) => {
                 self.append(recorded.into_shared());
@@ -95,12 +95,12 @@ impl History {
 
     /// Adds a user message, merged into the last one when it is a user message too.
     fn append(&mut self, message: SharedMessage) {
-        match self.0.last() {
+        match self.transcript.last() {
             Some(last) if last.role() == message.role() => {
                 let joined = last.joined(&message);
-                self.0.replace_last(joined);
+                self.replace_last(joined);
             }
-            _ => self.0.push(message),
+            _ => self.push(message),
         }
     }
 
@@ -112,7 +112,7 @@ impl History {
 
     /// The ids of the calls of the last message, when it is an assistant message.
     fn pending(&self) -> Vec<String> {
-        self.0
+        self.transcript
             .last()
             .filter(|message| message.role() == Role::Assistant)
             .into_iter()

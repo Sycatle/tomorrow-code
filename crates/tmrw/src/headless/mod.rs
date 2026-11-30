@@ -224,6 +224,12 @@ async fn drive(
                     }
                 }
             }
+            // The summary request is billed like any call.
+            Event::Compacted { usage, .. } => stats.usage = stats.usage + usage,
+            Event::CompactionFailed { message, .. } => writeln!(
+                err,
+                "Warning: the conversation could not be compacted, going on with it as it is: {message}"
+            )?,
             Event::AccountSwitch { switch, .. } => writeln!(
                 err,
                 "Warning: account '{}' of {}: {}; switching to '{}'. The prompt cache of this conversation is read again on the new account.",

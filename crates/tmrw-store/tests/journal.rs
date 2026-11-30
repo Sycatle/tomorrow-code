@@ -1,5 +1,5 @@
 use serde_json::json;
-use tmrw_core::{Journal as _, JournaledMessage, SessionId};
+use tmrw_core::{CompactTrigger, ContextEdit, Journal as _, JournaledMessage, SessionId};
 use tmrw_provider::{AccountSwitch, ContentBlock, Message, Recorded, Role, SharedMessage};
 use tmrw_store::{Journal, Writer};
 
@@ -367,6 +367,136 @@ async fn the_writer_keeps_every_message_of_concurrent_sessions() {
             .collect::<Vec<_>>();
         assert_eq!(texts, (0..100).map(|n| n.to_string()).collect::<Vec<_>>());
     }
+}
+
+#[test]
+fn context_edits_keep_the_count_of_messages_before_them_and_are_append_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    journal.open_session("s1", "/work").unwrap();
+    journal.open_session("s2", "/work").unwrap();
+    let mask = ContextEdit::Mask { upto: 4 };
+    let compact = ContextEdit::Compact {
+        summary: "so far".into(),
+        kept: 2,
+        trigger: CompactTrigger::Manual,
+        tokens_before: 90,
+        tokens_after: 10,
+    };
+    journal.append("s1", &user("a")).unwrap();
+    journal.append("s2", &user("elsewhere")).unwrap();
+    journal.append("s1", &user("b")).unwrap();
+    journal.record_edit("s1", &mask).unwrap();
+    journal.append("s1", &user("c")).unwrap();
+    journal.record_edit("s1", &compact).unwrap();
+
+    let edits = journal.context_edits("s1").unwrap();
+    assert_eq!(
+        edits
+            .iter()
+            .map(|edit| edit.after_messages)
+            .collect::<Vec<_>>(),
+        [2, 3]
+    );
+    let parsed = |at: usize| serde_json::from_str::<ContextEdit>(&edits[at].json).unwrap();
+    assert_eq!((parsed(0), parsed(1)), (mask, compact));
+    assert!(journal.context_edits("s2").unwrap().is_empty());
+    assert_eq!(
+        journal.messages("s1").unwrap().len(),
+        3,
+        "the messages are untouched"
+    );
+    drop(journal);
+
+    let raw = rusqlite_connection(&dir.path().join("nested").join("journal.db"));
+    assert!(
+        raw.execute("UPDATE context_edits SET edit = 'x'", [])
+            .is_err()
+    );
+    assert!(raw.execute("DELETE FROM context_edits", []).is_err());
+}
+
+#[test]
+fn a_version_3_journal_gains_the_context_edits_and_keeps_its_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let before = user("written before the edits existed");
+    {
+        let raw = rusqlite_connection(&path);
+        raw.execute_batch(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT NOT NULL, created_at INTEGER NOT NULL, parent_id TEXT, account TEXT);
+             CREATE TABLE messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id), role TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL);
+             CREATE TABLE account_switches (seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id), provider TEXT NOT NULL, from_account TEXT NOT NULL, to_account TEXT NOT NULL, reason TEXT NOT NULL, created_at INTEGER NOT NULL);
+             INSERT INTO sessions VALUES ('old', '/work', 1, NULL, NULL);
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
+        raw.execute(
+            "INSERT INTO messages (session_id, role, content, created_at) VALUES ('old', 'user', ?1, 1)",
+            [before.content_json()],
+        )
+        .unwrap();
+    }
+
+    let journal = Journal::open(&path).unwrap();
+    assert!(journal.context_edits("old").unwrap().is_empty());
+    assert_eq!(journal.messages("old").unwrap(), [row(&before)]);
+    let mask = ContextEdit::Mask { upto: 1 };
+    journal.record_edit("old", &mask).unwrap();
+    journal.append("old", &user("after")).unwrap();
+    let edits = journal.context_edits("old").unwrap();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].after_messages, 1);
+    assert_eq!(
+        serde_json::from_str::<ContextEdit>(&edits[0].json).unwrap(),
+        mask
+    );
+    drop(journal);
+
+    let version: i64 = rusqlite_connection(&path)
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 4);
+}
+
+#[tokio::test]
+async fn the_writer_counts_the_messages_committed_before_an_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    journal.open_session("s1", "/work").unwrap();
+    let writer = Writer::start(&path).unwrap();
+    let id = SessionId("s1".into());
+
+    writer.append(&id, &user("a")).await;
+    writer.edit(&id, &ContextEdit::Mask { upto: 1 }).await;
+    writer.append(&id, &user("b")).await;
+
+    let edits = journal.context_edits("s1").unwrap();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].after_messages, 1);
+    assert_eq!(journal.messages("s1").unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_row_is_queued_when_asked_even_if_the_caller_never_waits_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    journal.open_session("s1", "/work").unwrap();
+    let writer = Writer::start(&path).unwrap();
+    let id = SessionId("s1".into());
+
+    // A turn dropped by an interrupt drops the wait it was in, polled or not.
+    drop(writer.append(&id, &user("a")));
+    drop(writer.edit(&id, &ContextEdit::Mask { upto: 1 }));
+    writer.append(&id, &user("b")).await;
+
+    assert_eq!(
+        journal.messages("s1").unwrap(),
+        [row(&user("a")), row(&user("b"))]
+    );
+    assert_eq!(journal.context_edits("s1").unwrap().len(), 1);
 }
 
 #[tokio::test]
