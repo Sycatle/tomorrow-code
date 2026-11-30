@@ -19,7 +19,7 @@ import type { Key } from "../../i18n";
 import { t } from "../../i18n";
 import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
-import { openDecision, setOpenDecision } from "./Drawer";
+import { openDecision, setOpenDecision } from "./openDecision";
 
 const ROW = 61;
 const TOP_DESKTOP = 7;

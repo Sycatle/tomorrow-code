@@ -13,7 +13,7 @@ interface Entry {
   run: () => void;
 }
 
-export function Palette() {
+export default function Palette() {
   const [query, setQuery] = createSignal("");
   const [index, setIndex] = createSignal(0);
   const close = () => setPaletteOpen(false);

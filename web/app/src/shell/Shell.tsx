@@ -1,19 +1,30 @@
-import { type Component, createEffect, lazy, Match, onCleanup, onMount, Suspense, Switch } from "solid-js";
+import {
+  type Component,
+  createEffect,
+  lazy,
+  Match,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+  Switch,
+} from "solid-js";
 import { loadState, online, waiting, working } from "../data";
 import { loadStrings, type Namespace, t } from "../i18n";
 import { ALL_PAGES } from "../nav";
 import View from "../pages/view/View";
 import { navigate, path } from "../router";
 import { cycleTheme } from "../theme";
-import { setContextOpen, setMoreOpen, setPaletteOpen } from "../ui";
+import { paletteOpen, setContextOpen, setMoreOpen, setPaletteOpen } from "../ui";
 import { Banners } from "./Banners";
 import { setFavicon } from "./favicon";
 import { MoreSheet } from "./MoreSheet";
-import { Palette } from "./Palette";
+
 import { Rail } from "./Rail";
 import { TabBar } from "./TabBar";
 import { Toasts } from "./Toasts";
 
+const Palette = lazy(() => import("./Palette"));
 const Stub = lazy(() => import("../pages/Stub"));
 /** A lazy page: its code and its strings arrive together. */
 const page = (ns: Namespace | Namespace[], load: () => Promise<{ default: Component }>) =>
@@ -142,7 +153,9 @@ export function Shell() {
         <TabBar />
       </div>
       <MoreSheet />
-      <Palette />
+      <Show when={paletteOpen()}>
+        <Palette />
+      </Show>
       <Toasts />
     </div>
   );

@@ -6,8 +6,7 @@ import type { Decision } from "../../gen/Decision";
 import { t } from "../../i18n";
 import { navigate } from "../../router";
 import { Icon, ProviderLogo } from "../../shell/Icon";
-
-export const [openDecision, setOpenDecision] = createSignal<string | null>(null);
+import { openDecision, setOpenDecision } from "./openDecision";
 
 const short = (name: string) => name.split(" :")[0]?.split(" (")[0] ?? name;
 
@@ -181,7 +180,7 @@ function Body(props: { d: Decision }) {
 }
 
 /** Side drawer (full screen on a phone): its content depends on the kind of decision. */
-export function Drawer() {
+export default function Drawer() {
   const decision = createMemo(() => queue().find((d) => d.id === openDecision()));
   const [sendingBack, setSendingBack] = createSignal(false);
   const [note, setNote] = createSignal("");

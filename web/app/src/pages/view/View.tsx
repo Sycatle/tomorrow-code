@@ -1,12 +1,13 @@
-import { createMemo, Show } from "solid-js";
+import { createMemo, lazy, Show } from "solid-js";
 import { state } from "../../data";
 import { t } from "../../i18n";
 import { Lazy } from "../../lazy";
 import { navigate, project } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { Composer } from "./Composer";
-import { Drawer } from "./Drawer";
+
 import { Kpis } from "./Kpis";
+import { openDecision } from "./openDecision";
 import { PeriodMenu } from "./PeriodMenu";
 import { PilotSwitch } from "./PilotSwitch";
 import { labels, summary } from "./period";
@@ -14,6 +15,8 @@ import { Bulk, Queue } from "./Queue";
 import { Accounts, Feed } from "./Side";
 import { Work } from "./Work";
 import "./view.css";
+
+const Drawer = lazy(() => import("./Drawer"));
 
 export default function View() {
   const scoped = createMemo(() => state.projects.find((p) => p.id === project()));
@@ -62,7 +65,9 @@ export default function View() {
         </aside>
       </div>
       <Bulk />
-      <Drawer />
+      <Show when={openDecision()}>
+        <Drawer />
+      </Show>
     </main>
   );
 }
