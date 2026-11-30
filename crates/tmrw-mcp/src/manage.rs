@@ -6,14 +6,81 @@ use std::io::{self, Write};
 
 use serde_json::{Value, json};
 
-use crate::config::{self, Remote, Scope, Transport};
+use crate::config::{self, Scope};
 use crate::manager::{Manager, Settings, Status};
+use crate::transport::{self, HttpServer, ServerTransport, SseServer, StdioServer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Stdio,
     Http,
     Sse,
+}
+
+impl Kind {
+    /// The transport that `tmrw mcp add` declares from what it was given.
+    fn build(
+        self,
+        command_or_url: String,
+        args: Vec<String>,
+        env: &[String],
+        headers: &[String],
+    ) -> Result<Box<dyn ServerTransport>, String> {
+        match self {
+            Self::Stdio => Ok(Box::new(StdioServer::new(
+                command_or_url,
+                args,
+                env.iter()
+                    .map(|pair| {
+                        pair.split_once('=')
+                            .map(|(key, value)| (key.to_string(), value.to_string()))
+                            .ok_or_else(|| {
+                                format!(
+                                    "Invalid environment variable format: {pair}, environment \
+                                     variables should be added as: -e KEY1=value1 -e KEY2=value2"
+                                )
+                            })
+                    })
+                    .collect::<Result<_, _>>()?,
+            ))),
+            Self::Http => {
+                no_arguments("http", &args)?;
+                Ok(Box::new(HttpServer::new(
+                    command_or_url,
+                    header_map(headers)?,
+                )))
+            }
+            Self::Sse => {
+                no_arguments("sse", &args)?;
+                Ok(Box::new(SseServer::new(
+                    command_or_url,
+                    header_map(headers)?,
+                )))
+            }
+        }
+    }
+}
+
+fn no_arguments(kind: &str, args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Unexpected arguments for a {kind} server: {}",
+        args.join(" ")
+    ))
+}
+
+fn header_map(headers: &[String]) -> Result<BTreeMap<String, String>, String> {
+    headers
+        .iter()
+        .map(|header| {
+            header
+                .split_once(':')
+                .map(|(name, value)| (name.trim().to_string(), value.trim().to_string()))
+                .ok_or_else(|| format!("Invalid header format: {header}. Use \"Name: value\"."))
+        })
+        .collect()
 }
 
 #[derive(Debug)]
@@ -61,7 +128,8 @@ pub async fn run(
             kind,
             env,
             headers,
-        } => build(kind, command_or_url, args, &env, &headers)
+        } => kind
+            .build(command_or_url, args, &env, &headers)
             .and_then(|transport| add(&settings, &name, scope, transport.to_json())),
         Command::AddJson { name, json, scope } => {
             parse_json(&json).and_then(|entry| add(&settings, &name, scope, entry))
@@ -82,65 +150,11 @@ pub async fn run(
     }
 }
 
-fn build(
-    kind: Kind,
-    command_or_url: String,
-    args: Vec<String>,
-    env: &[String],
-    headers: &[String],
-) -> Result<Transport, String> {
-    if kind != Kind::Stdio {
-        if !args.is_empty() {
-            return Err(format!(
-                "Unexpected arguments for a {} server: {}",
-                if kind == Kind::Http { "http" } else { "sse" },
-                args.join(" ")
-            ));
-        }
-        let remote = Remote {
-            url: command_or_url,
-            headers: headers
-                .iter()
-                .map(|header| {
-                    header
-                        .split_once(':')
-                        .map(|(name, value)| (name.trim().to_string(), value.trim().to_string()))
-                        .ok_or_else(|| {
-                            format!("Invalid header format: {header}. Use \"Name: value\".")
-                        })
-                })
-                .collect::<Result<_, _>>()?,
-            headers_helper: None,
-        };
-        return Ok(if kind == Kind::Http {
-            Transport::Http(remote)
-        } else {
-            Transport::Sse(remote)
-        });
-    }
-    Ok(Transport::Stdio {
-        command: command_or_url,
-        args,
-        env: env
-            .iter()
-            .map(|pair| {
-                pair.split_once('=')
-                    .map(|(key, value)| (key.to_string(), value.to_string()))
-                    .ok_or_else(|| {
-                        format!(
-                            "Invalid environment variable format: {pair}, environment variables \
-                             should be added as: -e KEY1=value1 -e KEY2=value2"
-                        )
-                    })
-            })
-            .collect::<Result<_, _>>()?,
-    })
-}
-
 fn parse_json(text: &str) -> Result<Value, String> {
     let entry =
         serde_json::from_str::<Value>(text).map_err(|error| format!("Invalid JSON: {error}"))?;
-    config::parse(&entry).map_err(|error| format!("Invalid MCP server configuration: {error}"))?;
+    transport::parse(&entry)
+        .map_err(|error| format!("Invalid MCP server configuration: {error}"))?;
     Ok(entry)
 }
 
@@ -161,20 +175,11 @@ fn add(settings: &Settings, name: &str, scope: Scope, entry: Value) -> Result<St
             scope.name()
         ));
     }
-    let transport = config::parse(&entry)?;
+    let transport = transport::parse(&entry)?;
     config::write_server(paths, scope, name, Some(entry))?;
-    let what = match &transport {
-        Transport::Stdio { command, args, .. } => {
-            format!(
-                "stdio MCP server {name} with command: {}",
-                join(command, args)
-            )
-        }
-        Transport::Http(remote) => format!("HTTP MCP server {name} with URL: {}", remote.url),
-        Transport::Sse(remote) => format!("SSE MCP server {name} with URL: {}", remote.url),
-    };
     Ok(format!(
-        "Added {what} to {} config\n{}",
+        "Added {} to {} config\n{}",
+        transport.announce(name),
         scope.name(),
         modified(settings, scope)
     ))
@@ -256,10 +261,8 @@ async fn list(settings: Settings, out: &mut impl Write) -> io::Result<i32> {
     writeln!(out, "Checking MCP server health...\n")?;
     let statuses = statuses(settings).await;
     for (name, (_, raw)) in &declared {
-        let shown = match config::parse(raw) {
-            Ok(Transport::Stdio { command, args, .. }) => join(&command, &args),
-            Ok(Transport::Http(remote)) => format!("{} (HTTP)", remote.url),
-            Ok(Transport::Sse(remote)) => format!("{} (SSE)", remote.url),
+        let shown = match transport::parse(raw) {
+            Ok(transport) => transport.summary(),
             Err(error) => format!("(invalid: {error})"),
         };
         writeln!(out, "{name}: {shown} - {}", describe(statuses.get(name)))?;
@@ -296,18 +299,8 @@ async fn get(
     writeln!(out, "{name}:")?;
     writeln!(out, "  Scope: {}", scope.describe())?;
     writeln!(out, "  Status: {}", describe(status.get(name)))?;
-    match config::parse(&raw) {
-        Ok(Transport::Stdio { command, args, env }) => {
-            writeln!(out, "  Type: stdio\n  Command: {command}")?;
-            writeln!(out, "  Args: {}", args.join(" "))?;
-            if !env.is_empty() {
-                writeln!(out, "  Environment:")?;
-                env.iter()
-                    .try_for_each(|(key, value)| writeln!(out, "    {key}={value}"))?;
-            }
-        }
-        Ok(Transport::Http(remote)) => remote_lines(out, "http", &remote)?,
-        Ok(Transport::Sse(remote)) => remote_lines(out, "sse", &remote)?,
+    match transport::parse(&raw) {
+        Ok(transport) => write!(out, "{}", transport.details())?,
         Err(error) => writeln!(out, "  Invalid configuration: {error}")?,
     }
     writeln!(
@@ -318,25 +311,13 @@ async fn get(
     Ok(0)
 }
 
-fn remote_lines(out: &mut impl Write, kind: &str, remote: &Remote) -> io::Result<()> {
-    writeln!(out, "  Type: {kind}\n  URL: {}", remote.url)?;
-    if !remote.headers.is_empty() {
-        writeln!(out, "  Headers:")?;
-        remote
-            .headers
-            .iter()
-            .try_for_each(|(key, value)| writeln!(out, "    {key}: {value}"))?;
-    }
-    Ok(())
-}
-
 async fn statuses(settings: Settings) -> BTreeMap<String, Status> {
     match Manager::start(settings).await {
         Ok(manager) => {
             let statuses = manager
                 .servers()
                 .into_iter()
-                .map(|(name, _, status)| (name, status))
+                .map(|server| (server.name, server.status))
                 .collect();
             manager.shutdown().await;
             statuses
@@ -349,13 +330,6 @@ fn describe(status: Option<&Status>) -> String {
     match status {
         Some(Status::Connected) => "✓ Connected".into(),
         Some(Status::Failed(why)) => format!("✗ Failed to connect: {why}"),
-        _ => "✗ Failed to connect".into(),
+        Some(Status::Reconnecting | Status::Disabled) | None => "✗ Failed to connect".into(),
     }
-}
-
-fn join(command: &str, args: &[String]) -> String {
-    std::iter::once(command)
-        .chain(args.iter().map(String::as_str))
-        .collect::<Vec<_>>()
-        .join(" ")
 }

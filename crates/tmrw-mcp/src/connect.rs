@@ -12,109 +12,137 @@ use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig
 use rmcp::transport::{StreamableHttpClientTransport, TokioChildProcess};
 use rmcp::{RoleClient, ServiceExt};
 use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::task::JoinHandle;
 
-use crate::config::{Remote, Transport};
 use crate::sse::SseTransport;
+use crate::transport::{Remote, ServerTransport};
 
-pub type Client = RunningService<RoleClient, ClientConfig>;
+pub(crate) type Client = RunningService<RoleClient, ClientConfig>;
 
-pub struct Connected {
-    pub client: Client,
-    pub tools: Vec<Tool>,
+pub(crate) struct Connected {
+    pub(crate) client: Client,
+    pub(crate) tools: Vec<Tool>,
 }
 
 const HELPER_TIMEOUT: Duration = Duration::from_secs(10);
 const STDERR_LINES: usize = 8;
+const STDERR_DRAIN: Duration = Duration::from_millis(200);
 
 /// Connects within `timeout` (`MCP_TIMEOUT`), which covers the start, the handshake and the tool list.
-pub async fn connect(
+pub(crate) async fn connect(
     name: &str,
-    transport: &Transport,
+    transport: &dyn ServerTransport,
     timeout: Duration,
 ) -> Result<Connected, String> {
-    tokio::time::timeout(timeout, open(name, transport))
-        .await
-        .map_err(|_| {
-            format!(
-                "timed out after {} ms (raise MCP_TIMEOUT)",
-                timeout.as_millis()
-            )
-        })?
+    tokio::time::timeout(timeout, async {
+        let client = transport.open(name).await?;
+        let tools = client
+            .peer()
+            .list_all_tools()
+            .await
+            .map_err(|error| format!("cannot list the tools: {error}"))?;
+        Ok(Connected { client, tools })
+    })
+    .await
+    .map_err(|_| {
+        format!(
+            "timed out after {} ms (raise MCP_TIMEOUT)",
+            timeout.as_millis()
+        )
+    })?
 }
 
-async fn open(name: &str, transport: &Transport) -> Result<Connected, String> {
-    let info = ClientConfig::new(
+fn info() -> ClientConfig {
+    ClientConfig::new(
         ClientCapabilities::default(),
         Implementation::new("tmrw", env!("CARGO_PKG_VERSION")),
-    );
-    let http = reqwest::Client::builder()
+    )
+}
+
+fn http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
         .build()
-        .map_err(|error| error.to_string())?;
-    let client = match transport {
-        Transport::Stdio { command, args, env } => {
-            let mut process = tokio::process::Command::new(command);
-            process.args(args).envs(env).kill_on_drop(true);
-            let (child, stderr) = TokioChildProcess::builder(process)
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|error| format!("cannot start `{command}`: {error}"))?;
-            let tail = tail_of(stderr);
-            info.serve(child)
-                .await
-                .map_err(|error| with_stderr(error.to_string(), &tail))?
-        }
-        Transport::Http(remote) => {
-            let headers = headers(name, remote).await?;
-            let config = StreamableHttpClientTransportConfig::with_uri(remote.url.as_str())
-                .custom_headers(headers.into_iter().collect::<HashMap<_, _>>());
-            info.serve(StreamableHttpClientTransport::with_client(http, config))
-                .await
-                .map_err(|error| error.to_string())?
-        }
-        Transport::Sse(remote) => {
-            let headers = headers(name, remote)
-                .await?
-                .into_iter()
-                .collect::<HeaderMap>();
-            let sse = SseTransport::connect(http, &remote.url, headers).await?;
-            info.serve(sse).await.map_err(|error| error.to_string())?
-        }
-    };
-    let tools = client
-        .peer()
-        .list_all_tools()
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) async fn stdio(
+    command: &str,
+    args: &[String],
+    env: &BTreeMap<String, String>,
+) -> Result<Client, String> {
+    let mut process = tokio::process::Command::new(command);
+    process.args(args).envs(env).kill_on_drop(true);
+    let (child, stderr) = TokioChildProcess::builder(process)
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("cannot start `{command}`: {error}"))?;
+    let tail = StderrTail::follow(stderr);
+    match info().serve(child).await {
+        Ok(client) => Ok(client),
+        Err(error) => Err(tail.explain(error.to_string()).await),
+    }
+}
+
+pub(crate) async fn http(name: &str, remote: &Remote) -> Result<Client, String> {
+    let http = http_client()?;
+    let headers = headers(name, remote).await?;
+    let config = StreamableHttpClientTransportConfig::with_uri(remote.url.as_str())
+        .custom_headers(headers.into_iter().collect::<HashMap<_, _>>());
+    info()
+        .serve(StreamableHttpClientTransport::with_client(http, config))
         .await
-        .map_err(|error| format!("cannot list the tools: {error}"))?;
-    Ok(Connected { client, tools })
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) async fn sse(name: &str, remote: &Remote) -> Result<Client, String> {
+    let http = http_client()?;
+    let headers = headers(name, remote)
+        .await?
+        .into_iter()
+        .collect::<HeaderMap>();
+    let sse = SseTransport::connect(http, &remote.url, headers).await?;
+    info().serve(sse).await.map_err(|error| error.to_string())
 }
 
 /// The last lines a server wrote on stderr, which say why it failed to start.
-fn tail_of(stderr: Option<tokio::process::ChildStderr>) -> Arc<Mutex<VecDeque<String>>> {
-    let tail = Arc::new(Mutex::new(VecDeque::new()));
-    if let Some(stderr) = stderr {
-        let tail = tail.clone();
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let mut tail = tail.lock().unwrap_or_else(PoisonError::into_inner);
-                tail.push_back(line);
-                if tail.len() > STDERR_LINES {
-                    tail.pop_front();
-                }
-            }
-        });
-    }
-    tail
+struct StderrTail {
+    lines: Arc<Mutex<VecDeque<String>>>,
+    reader: Option<JoinHandle<()>>,
 }
 
-fn with_stderr(error: String, tail: &Mutex<VecDeque<String>>) -> String {
-    let tail = tail.lock().unwrap_or_else(PoisonError::into_inner);
-    if tail.is_empty() {
-        return error;
+impl StderrTail {
+    fn follow(stderr: Option<tokio::process::ChildStderr>) -> Self {
+        let lines = Arc::new(Mutex::new(VecDeque::new()));
+        let reader = stderr.map(|stderr| {
+            let lines = lines.clone();
+            tokio::spawn(async move {
+                let mut input = BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = input.next_line().await {
+                    let mut lines = lines.lock().unwrap_or_else(PoisonError::into_inner);
+                    lines.push_back(line);
+                    if lines.len() > STDERR_LINES {
+                        lines.pop_front();
+                    }
+                }
+            })
+        });
+        Self { lines, reader }
     }
-    let lines = tail.iter().map(String::as_str).collect::<Vec<_>>();
-    format!("{error}; stderr: {}", lines.join(" | "))
+
+    /// The error with what the server said before it failed. A server that died has closed its
+    /// stderr, so the reader is done within moments; one still alive is not waited for longer.
+    async fn explain(self, error: String) -> String {
+        if let Some(reader) = self.reader {
+            let _ = tokio::time::timeout(STDERR_DRAIN, reader).await;
+        }
+        let lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        if lines.is_empty() {
+            return error;
+        }
+        let lines = lines.iter().map(String::as_str).collect::<Vec<_>>();
+        format!("{error}; stderr: {}", lines.join(" | "))
+    }
 }
 
 /// The configured headers, plus those printed by `headersHelper` (which win).

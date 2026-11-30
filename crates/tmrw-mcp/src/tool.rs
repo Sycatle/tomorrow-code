@@ -1,0 +1,101 @@
+//! A tool of an MCP server, exposed to the model as a deferred `mcp__<server>__<tool>` tool.
+
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+use rmcp::model::CallToolRequestParams;
+use serde_json::Value;
+use tmrw_provider::ToolSpec;
+use tmrw_tools::Tool;
+
+use crate::manager::Limits;
+use crate::output;
+use crate::server::Server;
+
+/// Claude Code cuts tool descriptions here.
+const MAX_DESCRIPTION_CHARS: usize = 2_048;
+
+/// A tool of an MCP server, named `mcp__<server>__<tool>`.
+#[derive(Clone)]
+pub struct McpTool {
+    server: Arc<Server>,
+    /// The name the server knows.
+    original: String,
+    spec: ToolSpec,
+    limits: Limits,
+}
+
+impl McpTool {
+    pub(crate) fn new(server: &Arc<Server>, limits: Limits, tool: &rmcp::model::Tool) -> Self {
+        let description = tool.description.as_deref().unwrap_or_default();
+        Self {
+            server: server.clone(),
+            original: tool.name.to_string(),
+            spec: ToolSpec {
+                defer_loading: false,
+                name: format!(
+                    "mcp__{}__{}",
+                    normalize(server.name()),
+                    normalize(&tool.name)
+                ),
+                description: description.chars().take(MAX_DESCRIPTION_CHARS).collect(),
+                input_schema: Value::Object((*tool.input_schema).clone()),
+            },
+            limits,
+        }
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.spec.name
+    }
+
+    pub(crate) fn belongs_to(&self, server: &str) -> bool {
+        self.server.name() == server
+    }
+}
+
+/// Claude Code keeps letters, digits, `_` and `-` in the names, and turns the rest into `_`.
+fn normalize(name: &str) -> String {
+    name.chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+impl Tool for McpTool {
+    fn spec(&self) -> ToolSpec {
+        self.spec.clone()
+    }
+
+    fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move {
+            let peer = self.server.peer()?;
+            let mut params = CallToolRequestParams::new(self.original.clone());
+            params.arguments = match input {
+                Value::Object(arguments) => Some(arguments),
+                Value::Null => None,
+                _ => return Err("The tool input must be a JSON object.".into()),
+            };
+            let call = peer.call_tool(params);
+            let result = match self.limits.tool_timeout {
+                Some(limit) => tokio::time::timeout(limit, call).await.map_err(|_| {
+                    format!(
+                        "{} timed out after {} ms",
+                        self.spec.name,
+                        limit.as_millis()
+                    )
+                })?,
+                None => call.await,
+            }
+            .map_err(|error| format!("{} failed: {error}", self.spec.name))?;
+            let (text, is_error) = output::render(&result);
+            let text = output::limit(text, self.limits.max_tokens).await;
+            if is_error { Err(text) } else { Ok(text) }
+        })
+    }
+}

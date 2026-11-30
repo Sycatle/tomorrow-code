@@ -6,8 +6,12 @@ mod connect;
 mod manage;
 mod manager;
 mod output;
+mod server;
 mod sse;
+mod tool;
+mod transport;
 
 pub use config::{Paths, Scope};
 pub use manage::{Command, Kind, run};
-pub use manager::{Manager, McpTool, Settings, Status};
+pub use manager::{Manager, ServerInfo, Settings, Status};
+pub use tool::McpTool;

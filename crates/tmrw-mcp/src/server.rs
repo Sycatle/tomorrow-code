@@ -1,0 +1,237 @@
+//! One declared server: the state of its connection, and the supervisor that brings it back.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use rmcp::RoleClient;
+use rmcp::service::{Peer, RunningServiceCancellationToken};
+use tokio::sync::Notify;
+
+use crate::config::Scope;
+use crate::connect::{Client, connect};
+use crate::transport::ServerTransport;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    Connected,
+    /// The server died and is being brought back.
+    Reconnecting,
+    /// Holds why: it never started, or could not be brought back.
+    Failed(String),
+    /// Cut on purpose: it stays cut.
+    Disabled,
+}
+
+/// The connection of a server. Only a live one holds its peer and the means to close it, and
+/// `Disabled` is final: no transition leaves it.
+enum Link {
+    Connected {
+        peer: Peer<RoleClient>,
+        cancel: RunningServiceCancellationToken,
+    },
+    Reconnecting,
+    Failed(String),
+    Disabled,
+}
+
+impl Link {
+    fn live(client: &Client) -> Self {
+        Self::Connected {
+            peer: client.peer().clone(),
+            cancel: client.cancellation_token(),
+        }
+    }
+
+    fn status(&self) -> Status {
+        match self {
+            Self::Connected { .. } => Status::Connected,
+            Self::Reconnecting => Status::Reconnecting,
+            Self::Failed(why) => Status::Failed(why.clone()),
+            Self::Disabled => Status::Disabled,
+        }
+    }
+}
+
+pub(crate) struct Server {
+    name: String,
+    scope: Scope,
+    link: Mutex<Link>,
+    /// Wakes the supervisor out of its wait when the server is stopped.
+    wake: Notify,
+}
+
+impl Server {
+    /// A server as it stands after its first attempt to connect.
+    pub(crate) fn new(name: String, scope: Scope, outcome: Result<&Client, String>) -> Self {
+        Self {
+            name,
+            scope,
+            link: Mutex::new(match outcome {
+                Ok(client) => Link::live(client),
+                Err(why) => Link::Failed(why),
+            }),
+            wake: Notify::new(),
+        }
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    pub(crate) fn status(&self) -> Status {
+        self.link().status()
+    }
+
+    /// The peer to call, or why there is none.
+    pub(crate) fn peer(&self) -> Result<Peer<RoleClient>, String> {
+        match &*self.link() {
+            Link::Connected { peer, .. } => Ok(peer.clone()),
+            Link::Reconnecting => Err(format!(
+                "MCP server {} died and is being reconnected. Try again in a few seconds.",
+                self.name
+            )),
+            Link::Failed(why) => Err(format!("MCP server {} is not connected: {why}", self.name)),
+            Link::Disabled => Err(format!("MCP server {} is disabled.", self.name)),
+        }
+    }
+
+    /// Cuts the server on purpose and wakes its supervisor.
+    pub(crate) fn stop(&self) {
+        let previous = std::mem::replace(&mut *self.link(), Link::Disabled);
+        if let Link::Connected { cancel, .. } = previous {
+            cancel.cancel();
+        }
+        self.wake.notify_one();
+    }
+
+    fn is_stopped(&self) -> bool {
+        matches!(*self.link(), Link::Disabled)
+    }
+
+    /// Takes a live connection. A server stopped meanwhile closes it instead and returns `false`.
+    fn connected(&self, client: &Client) -> bool {
+        let mut link = self.link();
+        if matches!(*link, Link::Disabled) {
+            client.cancellation_token().cancel();
+            return false;
+        }
+        *link = Link::live(client);
+        true
+    }
+
+    /// Returns `false`, and changes nothing, when the server was stopped.
+    fn reconnecting(&self) -> bool {
+        self.leave(Link::Reconnecting)
+    }
+
+    fn failed(&self, why: impl Into<String>) {
+        self.leave(Link::Failed(why.into()));
+    }
+
+    /// Replaces the link, unless the server is stopped: `Disabled` stays.
+    fn leave(&self, next: Link) -> bool {
+        let mut link = self.link();
+        if matches!(*link, Link::Disabled) {
+            return false;
+        }
+        *link = next;
+        true
+    }
+
+    fn link(&self) -> MutexGuard<'_, Link> {
+        self.link.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Waits for the connection of a server to end. A stdio server that dies is brought back after
+/// each of the configured delays (2 s, 10 s, 30 s); one that was cut on purpose is not.
+pub(crate) struct Supervisor {
+    server: Arc<Server>,
+    transport: Box<dyn ServerTransport>,
+    startup_timeout: Duration,
+    delays: Arc<[Duration]>,
+}
+
+impl Supervisor {
+    pub(crate) fn new(
+        server: Arc<Server>,
+        transport: Box<dyn ServerTransport>,
+        startup_timeout: Duration,
+        delays: Arc<[Duration]>,
+    ) -> Self {
+        Self {
+            server,
+            transport,
+            startup_timeout,
+            delays,
+        }
+    }
+
+    pub(crate) async fn run(self, mut client: Client) {
+        let server = &self.server;
+        loop {
+            let _ = client.waiting().await;
+            if !self.transport.reconnectable() {
+                server.failed("the connection closed");
+                return;
+            }
+            if !server.reconnecting() {
+                return;
+            }
+            let mut last = String::new();
+            let mut revived = None;
+            for delay in self.delays.iter() {
+                tokio::select! {
+                    () = tokio::time::sleep(*delay) => {}
+                    () = server.wake.notified() => {}
+                }
+                if server.is_stopped() {
+                    return;
+                }
+                match connect(server.name(), &*self.transport, self.startup_timeout).await {
+                    Ok(connected) => {
+                        revived = Some(connected.client);
+                        break;
+                    }
+                    Err(error) => last = error,
+                }
+            }
+            let Some(next) = revived else {
+                server.failed(format!(
+                    "the server died and {} attempts to reconnect failed: {last}",
+                    self.delays.len()
+                ));
+                return;
+            };
+            if !server.connected(&next) {
+                return;
+            }
+            client = next;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stopped_server_stays_disabled() {
+        let server = Server::new("fake".into(), Scope::Project, Err("never started".into()));
+        assert_eq!(server.status(), Status::Failed("never started".into()));
+        assert_eq!(
+            server.peer().unwrap_err(),
+            "MCP server fake is not connected: never started"
+        );
+
+        server.stop();
+        assert!(!server.reconnecting());
+        server.failed("late failure");
+        assert_eq!(server.status(), Status::Disabled);
+        assert_eq!(server.peer().unwrap_err(), "MCP server fake is disabled.");
+    }
+}

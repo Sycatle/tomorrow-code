@@ -140,7 +140,7 @@ async fn scopes_merge_with_local_over_project_over_user() {
     let servers = manager
         .servers()
         .into_iter()
-        .map(|(name, scope, status)| (name, scope.name(), status))
+        .map(|server| (server.name, server.scope.name(), server.status))
         .collect::<Vec<_>>();
     assert_eq!(
         servers,
@@ -178,7 +178,7 @@ async fn mcp_config_adds_servers_and_strict_drops_the_others() {
         manager
             .servers()
             .into_iter()
-            .map(|(name, scope, _)| (name, scope))
+            .map(|server| (server.name, server.scope))
             .collect::<Vec<_>>()
     };
     assert_eq!(

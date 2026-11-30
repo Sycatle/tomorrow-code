@@ -175,11 +175,12 @@ async fn run_inner(
         Ok(manager) => mcp.insert(manager),
         Err(message) => return fail(err, &message),
     };
-    for warning in &manager.warnings {
+    for warning in manager.warnings() {
         writeln!(err, "Warning: {warning}")?;
     }
-    for (name, _, status) in manager.servers() {
-        if let Status::Failed(why) = status {
+    for server in manager.servers() {
+        if let Status::Failed(why) = server.status {
+            let name = server.name;
             writeln!(err, "Warning: MCP server {name} failed to connect: {why}")?;
         }
     }

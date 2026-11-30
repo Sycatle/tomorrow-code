@@ -91,7 +91,7 @@ pub async fn limit(text: String, max_tokens: usize) -> String {
 
 async fn save(text: &str) -> std::io::Result<PathBuf> {
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!("tmrw-{}", std::process::id()));
+    let dir = tmrw_tools::scratch_dir();
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     // The output may hold data the server holds back from other users.
