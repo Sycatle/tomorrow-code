@@ -3225,4 +3225,10 @@ body.compact-rail .rail-foot .btn {
   position: sticky;
   top: 0;
   z-index: 45;
+  background: color-mix(in srgb, var(--bad) 22%, var(--bg));
+  border-bottom-color: color-mix(in srgb, var(--bad) 40%, var(--border));
+}
+.banner.err {
+  background: color-mix(in srgb, var(--warn) 22%, var(--bg));
+  border-bottom-color: color-mix(in srgb, var(--warn) 40%, var(--border));
 }
