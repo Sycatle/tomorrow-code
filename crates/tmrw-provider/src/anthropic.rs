@@ -127,10 +127,12 @@ impl Default for AnthropicProvider {
 }
 
 impl Provider for AnthropicProvider {
-    /// Only the context window is declared: 1M tokens, with no header, for the models that have
-    /// it by default (ADR 0018), 200 000 for the others and the names nothing is known of.
+    /// The context window: 1M tokens, with no header, for the models that have it by default
+    /// (ADR 0018), 200 000 for the others and the names nothing is known of. Every Claude model
+    /// reads images.
     fn capabilities(&self, model: &str) -> Capabilities {
         Capabilities {
+            images: true,
             max_context: ClaudeModel::parse(model).map_or(200_000, |model| model.window()),
             ..Capabilities::default()
         }

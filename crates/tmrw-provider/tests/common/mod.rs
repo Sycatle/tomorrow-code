@@ -280,6 +280,39 @@ pub fn request() -> Request {
     }
 }
 
+/// The bytes of [`pasted`]: not a real picture, the adapters never look inside.
+pub const PICTURE: &[u8] = b"\x89PNG not really";
+
+/// A request whose only message is an image followed by a question, as the core records a prompt.
+pub fn pasted(model: &str) -> Request {
+    Request {
+        model: model.into(),
+        messages: vec![
+            Message {
+                role: Role::User,
+                content: vec![
+                    ContentBlock::Image {
+                        source: tmrw_provider::ImageSource::base64("image/png", PICTURE),
+                    },
+                    ContentBlock::Text {
+                        text: "What is this?".into(),
+                    },
+                ],
+            }
+            .into(),
+        ]
+        .into(),
+        ..request()
+    }
+}
+
+/// [`PICTURE`] in base64.
+pub fn picture_base64() -> String {
+    tmrw_provider::ImageSource::base64("image/png", PICTURE)
+        .data()
+        .to_owned()
+}
+
 pub async fn collect(provider: &AnthropicProvider) -> Vec<Result<StreamEvent, ProviderError>> {
     provider.stream(request()).collect().await
 }

@@ -214,6 +214,7 @@ pub async fn run_point(
     commands[0]
         .send(Command::Prompt {
             text: PROMPT.into(),
+            images: Vec::new(),
         })
         .await
         .map_err(|error| error.to_string())?;
@@ -241,6 +242,7 @@ pub async fn run_point(
     for tx in &commands {
         tx.send(Command::Prompt {
             text: PROMPT.into(),
+            images: Vec::new(),
         })
         .await
         .map_err(|error| error.to_string())?;

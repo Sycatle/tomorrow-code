@@ -202,6 +202,9 @@ fn parts(message: &Message, gemini_3: bool) -> Fragment {
     for block in &message.content {
         let mut part = match block {
             ContentBlock::Text { text } if !text.is_empty() => json!({ "text": text }),
+            ContentBlock::Image { source } => json!({
+                "inlineData": { "mimeType": source.media_type(), "data": source.data() },
+            }),
             ContentBlock::Thinking {
                 thinking,
                 signature,

@@ -5,8 +5,8 @@ use std::time::Instant;
 use futures::{StreamExt, stream};
 use serde_json::Value;
 use tmrw_provider::{
-    AccountSwitch, ContentBlock, Effort, ErrorKind, Message, Provider, Request, Role, StopReason,
-    StreamEvent, ToolContent, ToolSpec, Usage,
+    AccountSwitch, ContentBlock, Effort, ErrorKind, ImageSource, Message, Provider, Request, Role,
+    StopReason, StreamEvent, ToolContent, ToolSpec, Usage,
 };
 use tmrw_tools::{APPROVER, Approver, CALLER, Caller, Failure, Finished, SHELF, ToolRegistry};
 use tokio::sync::mpsc;
@@ -115,6 +115,7 @@ impl Core {
             calls: 0,
             budget: ContextBudget::new(&config.model, capabilities.max_context),
             cache: CacheLedger::resumed(&config.model, &capabilities, &cache_turns),
+            reads_images: capabilities.images,
         };
         tokio::spawn(run_session(session, command_rx, desk));
         (command_tx, event_rx)
@@ -155,6 +156,8 @@ pub(crate) struct Session {
     pub(crate) outputs: ToolOutputs,
     /// What the prompt cache did on each call.
     pub(crate) cache: CacheLedger,
+    /// The model of the session reads images: a prompt that carries some is refused otherwise.
+    pub(crate) reads_images: bool,
 }
 
 /// The event receiver was dropped: nobody listens, so the session stops.
@@ -162,7 +165,7 @@ pub(crate) struct Closed;
 
 /// What a session was told to do and has not started.
 enum Queued {
-    Prompt(String),
+    Prompt(String, Vec<ImageSource>),
     Compact(Option<String>),
     Context,
 }
@@ -182,7 +185,9 @@ async fn until_interrupted<T>(
         tokio::select! {
             outcome = &mut work => break Some(outcome),
             command = commands.recv(), if *commands_open => match command {
-                Some(Command::Prompt { text }) => queued.push_back(Queued::Prompt(text)),
+                Some(Command::Prompt { text, images }) => {
+                    queued.push_back(Queued::Prompt(text, images));
+                }
                 Some(Command::Compact { instructions }) => {
                     queued.push_back(Queued::Compact(instructions));
                 }
@@ -203,7 +208,7 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
             Some(next) => next,
             None if !commands_open => return,
             None => match commands.recv().await {
-                Some(Command::Prompt { text }) => Queued::Prompt(text),
+                Some(Command::Prompt { text, images }) => Queued::Prompt(text, images),
                 Some(Command::Compact { instructions }) => Queued::Compact(instructions),
                 Some(Command::Context) => Queued::Context,
                 Some(Command::Interrupt) => continue,
@@ -218,17 +223,20 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
         // Dropping a turn cancels what it runs: the model call, the tools, the subagents in the
         // foreground and the commands they started.
         let outcome = match next {
-            Queued::Prompt(text) => {
-                session.record_prompt(text).await;
-                until_interrupted(
-                    session.run_turn(),
-                    &mut commands,
-                    &mut queued,
-                    &mut commands_open,
-                    &desk,
-                )
-                .await
-            }
+            Queued::Prompt(text, images) => match session.check_images(&images) {
+                Err(message) => Some(Ok(session.error(ErrorKind::InvalidRequest, message))),
+                Ok(()) => {
+                    session.record_prompt(text, images).await;
+                    until_interrupted(
+                        session.run_turn(),
+                        &mut commands,
+                        &mut queued,
+                        &mut commands_open,
+                        &desk,
+                    )
+                    .await
+                }
+            },
             Queued::Compact(instructions) => {
                 until_interrupted(
                     session.compact(CompactTrigger::Manual, instructions),
@@ -399,9 +407,33 @@ impl Session {
         }
     }
 
-    /// Records the prompt of a turn. The first prompt of a new conversation follows the context
-    /// message, which is written first, once; the history merges the two into one user message.
-    pub(crate) async fn record_prompt(&mut self, text: String) {
+    /// Whether the session can send `images`: the model reads them, each is a known format, valid
+    /// and within the size limit.
+    ///
+    /// # Errors
+    /// The message of the error that refuses the prompt.
+    pub(crate) fn check_images(&self, images: &[ImageSource]) -> Result<(), String> {
+        if images.is_empty() {
+            return Ok(());
+        }
+        if !self.reads_images {
+            return Err(format!(
+                "the model {} does not read images: send the prompt without them, or switch to \
+                 a model that does",
+                self.model
+            ));
+        }
+        images.iter().enumerate().try_for_each(|(at, image)| {
+            image
+                .check()
+                .map_err(|reason| format!("image {} of the prompt: {reason}", at + 1))
+        })
+    }
+
+    /// Records the prompt of a turn: its images, then its text, in one user message. The first
+    /// prompt of a new conversation follows the context message, which is written first, once;
+    /// the history merges the two into one user message.
+    pub(crate) async fn record_prompt(&mut self, text: String, images: Vec<ImageSource>) {
         if self.history.is_empty()
             && let Some(context) = self.context.clone()
         {
@@ -412,9 +444,14 @@ impl Session {
             .await;
             self.frozen_head = true;
         }
+        let content = images
+            .into_iter()
+            .map(|source| ContentBlock::Image { source })
+            .chain(std::iter::once(ContentBlock::Text { text }))
+            .collect();
         self.record(Message {
             role: Role::User,
-            content: vec![ContentBlock::Text { text }],
+            content,
         })
         .await;
     }

@@ -12,8 +12,8 @@ use tmrw_core::{
 };
 use tmrw_provider::{
     AccountSwitch, CacheMiss, CacheMode, CacheTurn, Capabilities, ContentBlock, Effort, ErrorKind,
-    Message, Provider, ProviderError, Request, Role, SharedMessage, StopReason, StreamEvent,
-    ToolSpec, Usage,
+    ImageSource, Message, Provider, ProviderError, Request, Role, SharedMessage, StopReason,
+    StreamEvent, ToolSpec, Usage,
 };
 use tmrw_tools::{Answer, Question, Tool, ToolRegistry, ask_user};
 use tokio::sync::mpsc;
@@ -213,7 +213,20 @@ impl Harness {
 
     async fn prompt(&self, text: &str) {
         self.commands
-            .send(Command::Prompt { text: text.into() })
+            .send(Command::Prompt {
+                text: text.into(),
+                images: Vec::new(),
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn prompt_with(&self, text: &str, images: Vec<ImageSource>) {
+        self.commands
+            .send(Command::Prompt {
+                text: text.into(),
+                images,
+            })
             .await
             .unwrap();
     }
@@ -1283,4 +1296,162 @@ async fn the_context_command_reports_the_parts_and_the_cache() {
         2,
         "the report does not call the model"
     );
+}
+
+/// A scripted provider whose model reads images.
+struct Seeing(Arc<ScriptedProvider>);
+
+impl Provider for Seeing {
+    fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
+        self.0.stream(request)
+    }
+
+    fn capabilities(&self, _: &str) -> Capabilities {
+        Capabilities {
+            images: true,
+            ..Capabilities::default()
+        }
+    }
+}
+
+fn picture(bytes: usize) -> ImageSource {
+    ImageSource::base64("image/png", &vec![7; bytes])
+}
+
+#[tokio::test]
+async fn a_prompt_with_an_image_is_one_message_journaled_once_and_replayed_with_the_same_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripted =
+        ScriptedProvider::new(vec![text_reply("a cat", 1, 1), text_reply("still", 1, 1)]);
+    let journal = Arc::new(MemoryJournal::default());
+    let configured = || AgentConfig {
+        journal: Some(journal.clone()),
+        ..config(Arc::new(Seeing(scripted.clone())), dir.path())
+    };
+    let image = picture(4_000);
+    let mut core = Harness::open(configured());
+
+    core.prompt_with("what is it?", vec![image.clone()]).await;
+    core.turn().await;
+
+    let journaled = journal.bytes_of(&sid());
+    assert_eq!(
+        journaled[0].message().content,
+        [
+            ContentBlock::Image {
+                source: image.clone()
+            },
+            ContentBlock::Text {
+                text: "what is it?".into()
+            },
+        ]
+    );
+    assert!(std::ptr::eq(
+        scripted.requests()[0].messages[0].content_json(),
+        journaled[0].content_json()
+    ));
+
+    // A resume reads the rows back: the next request holds the same bytes, so the cache holds.
+    let rows = journaled
+        .iter()
+        .map(|message| JournaledMessage {
+            role: message.message().role,
+            json: message.content_json().to_owned(),
+        })
+        .collect();
+    let history = ResumedHistory::replay(&sid(), rows, Vec::new()).expect("a readable journal");
+    let (commands, events) = Core::new(configured()).open(sid(), history);
+    let mut resumed = Harness { commands, events };
+    resumed.prompt("and now?").await;
+    resumed.turn().await;
+
+    let again = &scripted.requests()[1];
+    assert_eq!(
+        again.messages[0].content_json(),
+        journaled[0].content_json()
+    );
+    assert_eq!(again.messages.len(), 3);
+    assert_eq!(
+        journal
+            .bytes_of(&sid())
+            .iter()
+            .filter(|message| message.image_count() > 0)
+            .count(),
+        1,
+        "the image is written once"
+    );
+}
+
+#[tokio::test]
+async fn a_prompt_with_an_image_is_refused_before_anything_is_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        // The model does not read images.
+        (false, picture(10), "does not read images"),
+        (
+            true,
+            picture(ImageSource::MAX_BYTES + 1),
+            "over the 5 MB limit",
+        ),
+        (
+            true,
+            ImageSource::base64("image/tiff", b"x"),
+            "unsupported image type",
+        ),
+    ];
+    for (sees, image, reason) in cases {
+        let scripted = ScriptedProvider::new(vec![text_reply("ok", 1, 1)]);
+        let provider: Arc<dyn Provider> = if sees {
+            Arc::new(Seeing(scripted.clone()))
+        } else {
+            scripted.clone()
+        };
+        let journal = Arc::new(MemoryJournal::default());
+        let mut core = Harness::open(AgentConfig {
+            journal: Some(journal.clone()),
+            ..config(provider, dir.path())
+        });
+
+        core.prompt_with("look", vec![image]).await;
+        let events = core.turn().await;
+
+        let [
+            Event::Error {
+                kind: ErrorKind::InvalidRequest,
+                message,
+                ..
+            },
+        ] = &events[..]
+        else {
+            panic!("{events:?}");
+        };
+        assert!(message.contains(reason), "{message}");
+        assert!(journal.bytes_of(&sid()).is_empty());
+        assert!(scripted.requests().is_empty());
+
+        // The session is still usable.
+        core.prompt("hi").await;
+        assert!(matches!(
+            core.turn().await.last(),
+            Some(Event::TurnEnd { .. })
+        ));
+    }
+}
+
+#[tokio::test]
+async fn an_image_weighs_its_tokens_in_the_context_and_not_its_base64() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripted = ScriptedProvider::new(vec![text_reply("big", 1, 1)]);
+    let mut core = Harness::open(config(Arc::new(Seeing(scripted)), dir.path()));
+
+    core.prompt_with("look", vec![picture(ImageSource::MAX_BYTES)])
+        .await;
+    core.turn().await;
+    core.commands.send(Command::Context).await.unwrap();
+    let Event::Context { report, .. } = core.next().await else {
+        panic!("the report comes next");
+    };
+
+    // 5 MB of base64 is about 7 million characters: the image counts for far less.
+    assert!(report.parts.history < 100_000, "{:?}", report.parts);
 }

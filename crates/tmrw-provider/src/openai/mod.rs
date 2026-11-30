@@ -159,7 +159,7 @@ impl Provider for OpenAiProvider {
             server_tools: false,
             effort: reasoning,
             thinking: reasoning,
-            images: false,
+            images: reads_images(&model),
             max_context: if model.starts_with("gpt-4.1") {
                 1_047_576
             } else if reasoning && !model.starts_with('o') {
@@ -546,6 +546,21 @@ fn is_reasoning(model: &str) -> bool {
             .is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()))
 }
 
+/// Whether the model takes images: the families since GPT-4o, and the reasoning models that are
+/// not the small text-only ones (`o1-mini`, `o3-mini`, `o1-preview`). `model` is lowercase.
+fn reads_images(model: &str) -> bool {
+    let text_only = ["o1-mini", "o1-preview", "o3-mini"];
+    if text_only.iter().any(|name| model.starts_with(name)) {
+        return false;
+    }
+    [
+        "gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "gpt-6", "o1", "o3", "o4",
+    ]
+    .iter()
+    .any(|family| model.starts_with(family))
+        || model.contains("codex")
+}
+
 /// The effort the model accepts: the asked one, lowered to the highest the model has.
 /// gpt-5 and its Codex and mini variants stop at `high`; `xhigh` came with gpt-5.2 and
 /// gpt-5.1-codex-max; `max` with gpt-5.6 and gpt-6.
@@ -608,6 +623,10 @@ fn input(message: &Message) -> String {
     for block in &message.content {
         match block {
             ContentBlock::Text { text: part } => text.push(json!({ "type": kind, "text": part })),
+            ContentBlock::Image { source } => text.push(json!({
+                "type": "input_image",
+                "image_url": source.data_url(),
+            })),
             ContentBlock::Thinking { signature, .. } => {
                 if let Some(item) = signature
                     .strip_prefix(REASONING_PREFIX)

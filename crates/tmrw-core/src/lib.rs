@@ -16,7 +16,8 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tmrw_provider::{
-    AccountSwitch, CacheTurn, ErrorKind, Message, SharedMessage, StopReason, ToolContent, Usage,
+    AccountSwitch, CacheTurn, ErrorKind, ImageSource, Message, SharedMessage, StopReason,
+    ToolContent, Usage,
 };
 pub use tmrw_tools::{Answer, Question};
 
@@ -38,6 +39,12 @@ pub struct SessionId(pub String);
 pub enum Command {
     Prompt {
         text: String,
+        /// The images that go with the prompt: they reach the model in the same user message,
+        /// ahead of the text, and the journal keeps them with it. A prompt whose image cannot be
+        /// sent (too big, not an image, a model that reads none) is refused with an
+        /// [`Event::Error`] and nothing is recorded.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ImageSource>,
     },
     /// Summarizes the conversation now, as the threshold of the window would, and goes on from the
     /// summary. `instructions` say what the summary must keep. Queued like a prompt; an

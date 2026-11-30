@@ -45,6 +45,7 @@ pub use openai::{OpenAiConfig, OpenAiProvider};
 pub use secret::Secret;
 pub use shared::{Recorded, SharedMessage, Transcript};
 
+use base64::Engine;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
@@ -293,6 +294,90 @@ pub enum ContentBlock {
         tool_use_id: String,
         content: Value,
     },
+    /// An image the user attached to a prompt. The bytes travel inside the block, as base64, so
+    /// that the journal keeps them once and a resume sends the very same text.
+    Image {
+        source: ImageSource,
+    },
+}
+
+/// Where the bytes of an image are: the `source` of an Anthropic `image` block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ImageSource {
+    Base64 { media_type: String, data: String },
+}
+
+impl ImageSource {
+    /// The most bytes an image may have, before base64.
+    pub const MAX_BYTES: usize = 5 * 1024 * 1024;
+    /// The formats every adapter that takes images takes.
+    pub const MEDIA_TYPES: [&'static str; 4] =
+        ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+    pub fn base64(media_type: &str, bytes: &[u8]) -> Self {
+        Self::Base64 {
+            media_type: media_type.to_owned(),
+            data: base64::engine::general_purpose::STANDARD.encode(bytes),
+        }
+    }
+
+    pub fn media_type(&self) -> &str {
+        match self {
+            Self::Base64 { media_type, .. } => media_type,
+        }
+    }
+
+    /// The base64 text of the image.
+    pub fn data(&self) -> &str {
+        match self {
+            Self::Base64 { data, .. } => data,
+        }
+    }
+
+    /// The image as a `data:` URL, which OpenAI and the servers that copy it take.
+    pub(crate) fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.media_type(), self.data())
+    }
+
+    /// Whether the image can be sent: a known format, valid base64, at most [`Self::MAX_BYTES`]
+    /// once decoded.
+    ///
+    /// # Errors
+    /// A message for the user that says what is wrong.
+    pub fn check(&self) -> Result<(), String> {
+        let media_type = self.media_type();
+        if !Self::MEDIA_TYPES.contains(&media_type) {
+            return Err(format!(
+                "unsupported image type '{media_type}': use {}",
+                Self::MEDIA_TYPES.join(", ")
+            ));
+        }
+        let data = self.data();
+        let megabytes = |bytes: usize| bytes as f64 / (1024.0 * 1024.0);
+        // Four characters make three bytes: refuse before decoding what is far too big.
+        if data.len() / 4 * 3 > Self::MAX_BYTES + 3 {
+            return Err(format!(
+                "the image is about {:.1} MB, over the {} MB limit",
+                megabytes(data.len() / 4 * 3),
+                Self::MAX_BYTES / (1024 * 1024)
+            ));
+        }
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|error| format!("the image is not valid base64: {error}"))?;
+        if decoded.len() > Self::MAX_BYTES {
+            return Err(format!(
+                "the image is {:.1} MB, over the {} MB limit",
+                megabytes(decoded.len()),
+                Self::MAX_BYTES / (1024 * 1024)
+            ));
+        }
+        if decoded.is_empty() {
+            return Err("the image is empty".to_owned());
+        }
+        Ok(())
+    }
 }
 
 /// What a `tool_result` holds. Text is a plain string, as the journal has always stored it; blocks
@@ -664,6 +749,54 @@ pub enum ErrorKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn image(media_type: &str, data: &str) -> ImageSource {
+        ImageSource::Base64 {
+            media_type: media_type.into(),
+            data: data.into(),
+        }
+    }
+
+    #[test]
+    fn an_image_is_checked_for_its_type_its_base64_and_its_size() {
+        assert_eq!(ImageSource::base64("image/webp", b"bytes").check(), Ok(()));
+
+        let svg = ImageSource::base64("image/svg+xml", b"bytes")
+            .check()
+            .unwrap_err();
+        assert!(
+            svg.contains("unsupported image type 'image/svg+xml'"),
+            "{svg}"
+        );
+        let garbled = image("image/png", "not base64!").check().unwrap_err();
+        assert!(garbled.contains("not valid base64"), "{garbled}");
+        assert_eq!(
+            image("image/png", "").check(),
+            Err("the image is empty".to_owned())
+        );
+
+        let limit = vec![1; ImageSource::MAX_BYTES];
+        assert_eq!(ImageSource::base64("image/png", &limit).check(), Ok(()));
+        let over = vec![1; ImageSource::MAX_BYTES + 1];
+        let message = ImageSource::base64("image/png", &over).check().unwrap_err();
+        assert!(message.contains("over the 5 MB limit"), "{message}");
+    }
+
+    #[test]
+    fn an_image_is_written_as_the_anthropic_source_it_is_read_from() {
+        let block = ContentBlock::Image {
+            source: ImageSource::base64("image/png", b"abc"),
+        };
+        let json = serde_json::to_value(&block).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "type": "image",
+                "source": { "type": "base64", "media_type": "image/png", "data": "YWJj" },
+            })
+        );
+        assert_eq!(serde_json::from_value::<ContentBlock>(json).unwrap(), block);
+    }
 
     #[test]
     fn cost_follows_list_prices_and_the_cache_write_ttl() {

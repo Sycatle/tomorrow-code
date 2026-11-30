@@ -687,3 +687,60 @@ fn capabilities_assume_nothing_a_server_did_not_declare() {
     assert_eq!(provider.capabilities("ghost/x").cache, CacheMode::None);
     assert_eq!(COMPAT, "compat");
 }
+
+#[tokio::test]
+async fn a_pasted_image_goes_out_as_typed_parts_and_a_plain_message_stays_a_string() {
+    let server =
+        TestServer::start(vec![Reply::sse(&fixture_text("compat_deepseek_text.sse"))]).await;
+    let provider = provider(vec![endpoint("ollama", &server)], &[]);
+    let mut asked = common::pasted("ollama/llava");
+    asked.messages.push(
+        Message {
+            role: Role::User,
+            content: vec![ContentBlock::Text {
+                text: "Again?".into(),
+            }],
+        }
+        .into(),
+    );
+
+    done(&run(&provider, asked).await);
+
+    let (_, body, _) = sent(&server);
+    assert_eq!(
+        body["messages"],
+        json!([
+            { "role": "system", "content": "Be brief." },
+            { "role": "user", "content": [
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": format!("data:image/png;base64,{}", common::picture_base64()),
+                    },
+                },
+                { "type": "text", "text": "What is this?" },
+            ] },
+            { "role": "user", "content": "Again?" },
+        ])
+    );
+}
+
+#[test]
+fn an_endpoint_reads_images_only_when_its_configuration_says_so() {
+    let sees = Endpoint {
+        name: "vision".into(),
+        base_url: "http://localhost:1/v1".into(),
+        images: true,
+        ..Endpoint::default()
+    };
+    let blind = Endpoint {
+        name: "text".into(),
+        base_url: "http://localhost:1/v1".into(),
+        ..Endpoint::default()
+    };
+    let provider = provider(vec![sees, blind], &[]);
+
+    assert!(provider.capabilities("vision/llava").images);
+    assert!(!provider.capabilities("text/qwen3").images);
+    assert!(!provider.capabilities("ghost/x").images);
+}

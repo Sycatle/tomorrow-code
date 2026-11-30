@@ -575,7 +575,7 @@ mod tests {
 
         // The model hears of it with the next prompt, and the screen shows only what was typed.
         let command = submit(&mut app, "go on");
-        let Some(tmrw_core::Command::Prompt { text }) = command else {
+        let Some(tmrw_core::Command::Prompt { text, .. }) = command else {
             panic!("no prompt");
         };
         assert!(text.contains("/undo") && text.ends_with("go on"), "{text}");
@@ -586,7 +586,7 @@ mod tests {
         app.on_event(&tmrw_core::Event::Interrupted {
             session_id: tmrw_core::SessionId("s".into()),
         });
-        let Some(tmrw_core::Command::Prompt { text }) = submit(&mut app, "again") else {
+        let Some(tmrw_core::Command::Prompt { text, .. }) = submit(&mut app, "again") else {
             panic!("no prompt");
         };
         assert_eq!(text, "again", "the note is told once");

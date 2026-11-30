@@ -202,6 +202,7 @@ impl Conversation {
         for block in blocks {
             match block {
                 ContentBlock::Text { text } => self.say(text.clone()),
+                ContentBlock::Image { source } => self.say(format!("[{}]", source.media_type())),
                 ContentBlock::ToolResult {
                     tool_use_id,
                     content,

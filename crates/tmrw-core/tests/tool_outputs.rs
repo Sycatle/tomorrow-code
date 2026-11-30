@@ -250,6 +250,7 @@ async fn turn(
     commands
         .send(Command::Prompt {
             text: prompt.into(),
+            images: Vec::new(),
         })
         .await
         .unwrap();
@@ -327,7 +328,10 @@ async fn the_context_report_counts_the_outputs_that_were_cut() {
     let mut shown = None;
     let mut report = None;
     commands
-        .send(Command::Prompt { text: "go".into() })
+        .send(Command::Prompt {
+            text: "go".into(),
+            images: Vec::new(),
+        })
         .await
         .unwrap();
     while report.is_none() {

@@ -719,7 +719,10 @@ mod tests {
         assert_eq!(app.header().session_id, "fresh");
         assert_eq!(
             new_commands_out.try_recv().ok(),
-            Some(Command::Prompt { text: "hi".into() })
+            Some(Command::Prompt {
+                text: "hi".into(),
+                images: Vec::new(),
+            })
         );
         assert!(
             old_commands.try_recv().is_err(),

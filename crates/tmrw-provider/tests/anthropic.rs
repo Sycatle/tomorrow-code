@@ -995,3 +995,33 @@ async fn a_request_without_a_frozen_context_has_no_extra_breakpoint() {
 
     assert_eq!(breakpoints_of(&bodies[0]).len(), 3);
 }
+
+#[tokio::test]
+async fn a_pasted_image_goes_out_as_a_base64_image_block_before_the_text() {
+    let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
+
+    let bodies = sent_bodies(
+        &provider,
+        &server,
+        vec![common::pasted("claude-sonnet-4-5")],
+    )
+    .await;
+
+    let body: Value = serde_json::from_str(&bodies[0]).unwrap();
+    // An OAuth request carries the system prompt in its first block.
+    let blocks = &body["messages"][0]["content"];
+    assert_eq!(blocks[0]["text"], "Be brief.\n\n");
+    assert_eq!(
+        blocks[1],
+        json!({
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": "image/png",
+                "data": common::picture_base64(),
+            },
+        })
+    );
+    assert_eq!(blocks[2]["text"], "What is this?");
+    assert!(provider.capabilities("claude-sonnet-4-5").images);
+}

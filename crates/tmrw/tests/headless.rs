@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use tmrw::cli::Cli;
 use tmrw::headless::{Env, run};
 use tmrw_provider::{
-    CacheMode, Capabilities, ContentBlock, Effort, ErrorKind, Message, Provider, ProviderError,
-    Recorded, Request, Role, SharedMessage, StopReason, StreamEvent, Usage,
+    CacheMode, Capabilities, ContentBlock, Effort, ErrorKind, ImageSource, Message, Provider,
+    ProviderError, Recorded, Request, Role, SharedMessage, StopReason, StreamEvent, Usage,
 };
 
 #[path = "../../tmrw-mcp/tests/support/mod.rs"]
@@ -1126,6 +1126,157 @@ async fn the_prompt_can_come_from_stdin() {
     ));
 }
 
+fn user_line(content: Value) -> String {
+    format!(
+        "{}\n",
+        json!({ "type": "user", "message": { "role": "user", "content": content } })
+    )
+}
+
+fn png_block() -> Value {
+    json!({
+        "type": "image",
+        "source": { "type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo=" },
+    })
+}
+
+#[tokio::test]
+async fn a_stream_json_message_brings_its_images_to_the_model() {
+    let sandbox = Sandbox::new();
+    let seeing = Capabilities {
+        images: true,
+        ..Capabilities::default()
+    };
+    let cases = [
+        user_line(json!([
+            { "type": "text", "text": "what is it?" },
+            png_block(),
+        ])),
+        // Claude Code writes a line per message, with blank lines tolerated.
+        format!(
+            "\n{}\n",
+            user_line(json!([png_block(), { "type": "text", "text": "what is it?" }]))
+        ),
+    ];
+    for stdin in cases {
+        let provider = Scripted::declaring(vec![text_reply("a cat")], seeing);
+
+        let outcome = sandbox
+            .run_with_stdin(&["--input-format", "stream-json"], Some(&stdin), &provider)
+            .await;
+
+        assert_eq!(outcome.code, 0, "{}", outcome.err);
+        let blocks: Vec<ContentBlock> = messages_of(&provider.requests()[0])
+            .into_iter()
+            .flat_map(|message| message.content)
+            .collect();
+        assert!(
+            blocks.contains(&ContentBlock::Image {
+                source: ImageSource::Base64 {
+                    media_type: "image/png".into(),
+                    data: "iVBORw0KGgo=".into(),
+                },
+            }),
+            "{blocks:?}"
+        );
+        assert!(
+            blocks.contains(&ContentBlock::Text {
+                text: "what is it?".into()
+            }),
+            "{blocks:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_stream_json_message_may_be_a_plain_text() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![text_reply("ok")]);
+
+    let outcome = sandbox
+        .run_with_stdin(
+            &["--input-format", "stream-json"],
+            Some(&user_line(json!("just text"))),
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert!(matches!(
+        messages_of(&provider.requests()[0])[0].content.last(),
+        Some(ContentBlock::Text { text }) if text == "just text"
+    ));
+}
+
+#[tokio::test]
+async fn a_stream_json_input_that_tmrw_cannot_take_is_refused_without_calling_the_model() {
+    let sandbox = Sandbox::new();
+    let seeing = Capabilities {
+        images: true,
+        ..Capabilities::default()
+    };
+    let two = format!("{}{}", user_line(json!("one")), user_line(json!("two")));
+    let assistant = json!({ "type": "assistant", "message": { "content": "x" } }).to_string();
+    let garbled = user_line(json!([{
+        "type": "image",
+        "source": { "type": "base64", "media_type": "image/gif", "data": "!!!" },
+    }]));
+    let url = user_line(json!([{
+        "type": "image",
+        "source": { "type": "url", "url": "https://example.com/a.png" },
+    }]));
+    let cases = [
+        (two, "one user message"),
+        (assistant, "only messages of type \"user\""),
+        ("not json\n".to_owned(), "line 1: not valid JSON"),
+        (garbled, "not valid base64"),
+        (url, "base64 source"),
+        (
+            user_line(json!([{ "type": "tool_result", "tool_use_id": "t" }])),
+            "unsupported content block tool_result",
+        ),
+        (String::new(), "Input must be provided"),
+    ];
+    for (stdin, message) in cases {
+        let provider = Scripted::declaring(vec![], seeing);
+
+        let outcome = sandbox
+            .run_with_stdin(&["--input-format", "stream-json"], Some(&stdin), &provider)
+            .await;
+
+        assert_eq!(outcome.code, 1, "{stdin}");
+        assert!(outcome.err.starts_with("Error: "), "{}", outcome.err);
+        assert!(outcome.err.contains(message), "{stdin}: {}", outcome.err);
+        assert!(provider.requests().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_image_for_a_model_that_does_not_read_images_is_an_error_result() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![text_reply("never")]);
+
+    let outcome = sandbox
+        .run_with_stdin(
+            &["--input-format", "stream-json", "--output-format", "json"],
+            Some(&user_line(json!([png_block()]))),
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 1);
+    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    assert_eq!(result["is_error"], true);
+    assert!(
+        result["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("does not read images"),
+        "{result}"
+    );
+    assert!(provider.requests().is_empty());
+}
+
 #[tokio::test]
 async fn model_and_system_prompt_options_reach_the_provider() {
     let sandbox = Sandbox::new();
@@ -1277,7 +1428,10 @@ async fn argument_errors_exit_one_without_calling_the_model() {
             "No conversation found to continue",
         ),
         (&["x", "--session-id", "nope"][..], "Invalid session ID"),
-        (&["x", "--input-format", "stream-json"][..], "not supported"),
+        (
+            &["x", "--input-format", "stream-json"][..],
+            "Input must be provided",
+        ),
     ];
     for (args, message) in cases {
         let outcome = sandbox.run(args, &provider).await;

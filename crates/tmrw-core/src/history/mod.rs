@@ -14,6 +14,7 @@ mod repair;
 
 use std::fmt;
 
+use tmrw_context::BYTES_PER_TOKEN;
 use tmrw_provider::{CacheTurn, ContentBlock, Message, Recorded, Role, SharedMessage, Transcript};
 
 use crate::{ContextEdit, JournaledEdit, SessionId};
@@ -249,9 +250,18 @@ impl History {
     }
 }
 
-/// The bytes a message weighs in a request.
+/// What an image weighs in a request, in tokens: the API counts it by its pixels, about this much
+/// for a large one, whatever the length of its base64 text.
+pub(crate) const IMAGE_TOKENS: u64 = 1_600;
+
+/// What an image weighs in the size of the conversation, in bytes.
+pub(crate) const IMAGE_BYTES: u64 = IMAGE_TOKENS * BYTES_PER_TOKEN;
+
+/// The bytes a message weighs in a request, an image counting for [`IMAGE_BYTES`] and not for its
+/// text: a few megabytes of base64 would otherwise look like a conversation past the window.
 fn size(message: &SharedMessage) -> u64 {
-    message.content_json().len() as u64
+    let text = message.content_json().len() as u64 - message.image_data_len();
+    text + message.image_count() * IMAGE_BYTES
 }
 
 #[cfg(test)]

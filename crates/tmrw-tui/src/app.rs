@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use tmrw_config::{Lang, Report, SettingsStore};
 use tmrw_core::{Answer, Command, Event};
-use tmrw_provider::{Message, Usage};
+use tmrw_provider::{ImageSource, Message, Usage};
 
 use crate::cache::LineCache;
 use crate::composer::Composer;
@@ -164,6 +164,8 @@ pub struct App {
     attachments: Attachments,
     /// The prompt whose mentioned files the loop of the screen has to read.
     mentions: Option<mentions::Job>,
+    /// The images of the prompt that waits for its mentioned files.
+    mentioning_images: Vec<ImageSource>,
 }
 
 impl std::fmt::Debug for dyn PermissionControl {
@@ -214,6 +216,7 @@ impl App {
             since: Instant::now(),
             attachments: Attachments::default(),
             mentions: None,
+            mentioning_images: Vec::new(),
         }
     }
 
@@ -640,6 +643,11 @@ impl App {
     /// Starts a turn with `text`, as if the user had typed and sent it. `None` when the agent
     /// cannot take it.
     pub fn send(&mut self, text: String) -> Option<Command> {
+        self.send_with(text, Vec::new())
+    }
+
+    /// Like [`App::send`], with the images that go with the prompt.
+    fn send_with(&mut self, text: String, images: Vec<ImageSource>) -> Option<Command> {
         if self.stopped || self.is_running() || text.trim().is_empty() {
             return None;
         }
@@ -654,20 +662,21 @@ impl App {
         if !mentions::mentioned(&text).is_empty() {
             let root = PathBuf::from(&self.header.cwd);
             self.mentions = Some(mentions::Job::new(root, text, self.control.clone()));
+            self.mentioning_images = images;
             return None;
         }
-        Some(self.prompt(text))
+        Some(self.prompt(text, images))
     }
 
-    /// The prompt, with the notes that wait for it before it.
-    fn prompt(&mut self, text: String) -> Command {
+    /// The prompt and its images, with the notes that wait for it before it.
+    fn prompt(&mut self, text: String, images: Vec<ImageSource>) -> Command {
         let text = if self.notes.is_empty() {
             text
         } else {
             let notes = self.notes.drain(..).map(|note| format!("[tmrw] {note}"));
             format!("{}\n\n{text}", notes.collect::<Vec<_>>().join("\n"))
         };
-        Command::Prompt { text }
+        Command::Prompt { text, images }
     }
 
     /// The reading of mentioned files to start, once.
@@ -678,7 +687,8 @@ impl App {
     /// The files are read: `text` is the prompt followed by them, and goes out. `None` when the
     /// agent stopped in the meantime.
     pub(crate) fn finish_mentions(&mut self, text: String) -> Option<Command> {
-        (!self.stopped).then(|| self.prompt(text))
+        let images = std::mem::take(&mut self.mentioning_images);
+        (!self.stopped).then(|| self.prompt(text, images))
     }
 
     /// Takes an event of the core.
@@ -1089,23 +1099,7 @@ impl App {
         }
         let text = self.composer.take();
         let attached = self.attachments.take_in(&text);
-        let command = self.send(text);
-        if (command.is_some() || self.mentions.is_some()) && !attached.is_empty() {
-            // The images are read and kept; the core takes text only for now. Once a prompt can
-            // carry them, they go with this command.
-            self.notice(
-                Level::Warning,
-                format!(
-                    "{} not sent: the agent takes text prompts only for now.",
-                    attached
-                        .iter()
-                        .map(images::Image::chip)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            );
-        }
-        command
+        self.send_with(text, attached.iter().map(images::Image::source).collect())
     }
 
     /// A `!` line: `command` runs in the shell of the project. It waits for a turn to end, as the
@@ -1180,7 +1174,8 @@ mod tests {
         assert_eq!(
             command,
             Some(Command::Prompt {
-                text: "hello".into()
+                text: "hello".into(),
+                images: Vec::new(),
             })
         );
         assert!(app.is_running());
@@ -1570,7 +1565,7 @@ mod tests {
         assert!(app.is_running());
         let read = app.take_mentions().unwrap().run();
         assert!(app.take_mentions().is_none());
-        let Some(Command::Prompt { text }) = app.finish_mentions(read) else {
+        let Some(Command::Prompt { text, .. }) = app.finish_mentions(read) else {
             panic!("a prompt goes out");
         };
 
@@ -1684,7 +1679,7 @@ mod tests {
             app.conversation().entries(),
             [Entry::Command { output: Some(done), .. }] if done.text == "hi\n"
         ));
-        let Some(Command::Prompt { text }) = app.send("and now?".into()) else {
+        let Some(Command::Prompt { text, .. }) = app.send("and now?".into()) else {
             panic!("a prompt goes out");
         };
         assert!(text.starts_with("[tmrw] The user ran `echo hi` in the shell: it succeeded."));
@@ -1707,7 +1702,7 @@ mod tests {
             [Entry::Command { output: Some(done), .. }] if !done.ok && done.text == "Interrupted"
         ));
         app.finish_shell(output(true, "late"));
-        let Some(Command::Prompt { text }) = app.send("next".into()) else {
+        let Some(Command::Prompt { text, .. }) = app.send("next".into()) else {
             panic!("a prompt goes out");
         };
         assert_eq!(text, "next", "the cut command is not told to the model");
@@ -1719,7 +1714,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pasted_image_path_becomes_a_chip_and_the_warning_says_it_is_not_sent() {
+    fn a_pasted_image_path_becomes_a_chip_and_the_image_goes_with_the_prompt() {
         let dir = tempfile::tempdir().unwrap();
         png_in(dir.path(), "shot.png");
         let mut app = App::new(Header {
@@ -1733,7 +1728,14 @@ mod tests {
         app.apply(Action::Paste("shot.png".into()));
 
         assert_eq!(app.composer().text(), "see [Image #1]");
-        app.apply(Action::Submit);
+        let command = app.apply(Action::Submit);
+        assert_eq!(
+            command,
+            Some(Command::Prompt {
+                text: "see [Image #1]".into(),
+                images: vec![ImageSource::base64("image/png", b"\x89PNG\r\n\x1a\nrest")],
+            })
+        );
         let notices: Vec<&str> = app
             .conversation()
             .entries()
@@ -1748,9 +1750,34 @@ mod tests {
             "{notices:?}"
         );
         assert!(
-            notices
-                .iter()
-                .any(|text| text.contains("[Image #1] not sent"))
+            !notices.iter().any(|text| text.contains("not sent")),
+            "{notices:?}"
+        );
+    }
+
+    #[test]
+    fn the_image_of_a_prompt_that_mentions_files_waits_with_it_and_goes_out_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        png_in(dir.path(), "shot.png");
+        std::fs::write(dir.path().join("a.txt"), "alpha").unwrap();
+        let mut app = App::new(Header {
+            model: "m".into(),
+            session_id: "s".into(),
+            permission_mode: "default".into(),
+            cwd: dir.path().to_string_lossy().into_owned(),
+        });
+        type_text(&mut app, "@a.txt ");
+        app.apply(Action::Paste("shot.png".into()));
+
+        assert_eq!(app.apply(Action::Submit), None);
+        let read = app.take_mentions().unwrap().run();
+        let Some(Command::Prompt { images, .. }) = app.finish_mentions(read) else {
+            panic!("a prompt goes out");
+        };
+
+        assert_eq!(
+            images,
+            [ImageSource::base64("image/png", b"\x89PNG\r\n\x1a\nrest")]
         );
     }
 

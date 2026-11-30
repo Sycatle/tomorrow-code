@@ -171,7 +171,8 @@ impl Provider for GeminiProvider {
             server_tools: false,
             effort: thinks,
             thinking: thinks,
-            images: false,
+            // Every Gemini model is multimodal; the open Gemma models the API also serves are not.
+            images: model.starts_with("gemini") || model.contains("/gemini"),
             max_context: match model.contains("1.5-pro") {
                 true => 2_097_152,
                 false => 1_048_576,

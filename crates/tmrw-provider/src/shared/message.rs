@@ -39,10 +39,20 @@ struct Index {
     cacheable: bool,
     /// Whether a block is a `tool_result`.
     results: bool,
+    /// How many `image` blocks, and the length of their base64 text.
+    images: u64,
+    image_data: u64,
 }
 
 impl Index {
     fn of(blocks: &[ContentBlock]) -> Self {
+        let (images, image_data) = blocks
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Image { source } => Some(source.data().len() as u64),
+                _ => None,
+            })
+            .fold((0, 0), |(count, bytes), data| (count + 1, bytes + data));
         let results = blocks
             .iter()
             .any(|block| matches!(block, ContentBlock::ToolResult { .. }));
@@ -78,6 +88,8 @@ impl Index {
             references,
             cacheable,
             results,
+            images,
+            image_data,
         }
     }
 
@@ -86,6 +98,8 @@ impl Index {
         Self {
             cacheable: self.cacheable || next.cacheable,
             results: self.results || next.results,
+            images: self.images + next.images,
+            image_data: self.image_data + next.image_data,
             calls: self.calls.iter().chain(&next.calls).cloned().collect(),
             references: self
                 .references
@@ -246,6 +260,17 @@ impl SharedMessage {
     /// Whether the message holds a `tool_result` block.
     pub fn has_tool_results(&self) -> bool {
         self.0.index.results
+    }
+
+    /// How many `image` blocks the message holds.
+    pub fn image_count(&self) -> u64 {
+        self.0.index.images
+    }
+
+    /// The length of the base64 text of the images of the message: what its bytes weigh more
+    /// than their share of the context, which an image counts by its pixels and not by its text.
+    pub fn image_data_len(&self) -> u64 {
+        self.0.index.image_data
     }
 
     /// The ids of the `tool_use` blocks of the message, in order.

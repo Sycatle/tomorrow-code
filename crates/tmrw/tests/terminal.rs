@@ -225,7 +225,10 @@ async fn turn(connection: &mut Connection) -> Vec<Event> {
 async fn say(connection: &mut Connection, text: &str) -> Vec<Event> {
     connection
         .commands
-        .send(Command::Prompt { text: text.into() })
+        .send(Command::Prompt {
+            text: text.into(),
+            images: Vec::new(),
+        })
         .await
         .unwrap();
     turn(connection).await
@@ -248,6 +251,7 @@ async fn an_interrupt_ends_the_turn_and_the_journal_keeps_the_prompt_without_a_p
         .commands
         .send(Command::Prompt {
             text: "say something long".into(),
+            images: Vec::new(),
         })
         .await
         .unwrap();
@@ -422,7 +426,10 @@ struct Asked {
 async fn say_and_reply(connection: &mut Connection, text: &str, reply: &Answer) -> Asked {
     connection
         .commands
-        .send(Command::Prompt { text: text.into() })
+        .send(Command::Prompt {
+            text: text.into(),
+            images: Vec::new(),
+        })
         .await
         .unwrap();
     let mut questions = Vec::new();

@@ -276,6 +276,7 @@ impl Core {
         self.commands
             .send(Command::Prompt {
                 text: prompt.into(),
+                images: Vec::new(),
             })
             .await
             .unwrap();

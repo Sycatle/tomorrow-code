@@ -362,6 +362,7 @@ impl Harness {
     async fn turn(&mut self, prompt: &str) -> Vec<Event> {
         self.send(Command::Prompt {
             text: prompt.into(),
+            images: Vec::new(),
         })
         .await;
         let mut events = Vec::new();
@@ -385,6 +386,7 @@ impl Harness {
     ) -> Option<Vec<Event>> {
         self.send(Command::Prompt {
             text: prompt.into(),
+            images: Vec::new(),
         })
         .await;
         let mut events = Vec::new();

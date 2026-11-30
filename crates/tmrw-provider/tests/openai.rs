@@ -973,3 +973,43 @@ async fn an_api_key_account_lives_in_tmrws_own_openai_file() {
     );
     assert!(!account.path.exists());
 }
+
+#[tokio::test]
+async fn a_pasted_image_goes_out_as_an_input_image_with_a_data_url() {
+    let server = TestServer::start(vec![Reply::sse(&fixture_text("openai_text.sse"))]).await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    done(&run(&provider, common::pasted("gpt-5.5")).await);
+
+    let (body, _) = body(&server);
+    let message = body["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["role"] == "user")
+        .expect("the user message");
+    assert_eq!(
+        message["content"],
+        json!([
+            {
+                "type": "input_image",
+                "image_url": format!("data:image/png;base64,{}", common::picture_base64()),
+            },
+            { "type": "input_text", "text": "What is this?" },
+        ])
+    );
+}
+
+#[tokio::test]
+async fn only_the_models_that_see_are_said_to_read_images() {
+    let provider =
+        OpenAiProvider::with_config(config(&TestServer::start(vec![]).await, &TempDir::new()));
+
+    for model in ["gpt-5.5", "gpt-4o-mini", "o3", "gpt-5-codex"] {
+        assert!(provider.capabilities(model).images, "{model}");
+    }
+    for model in ["o3-mini", "o1-mini", "gpt-3.5-turbo", "text-embedding-3"] {
+        assert!(!provider.capabilities(model).images, "{model}");
+    }
+}

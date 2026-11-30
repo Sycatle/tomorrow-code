@@ -16,6 +16,7 @@ use tmrw_provider::{
 use crate::Event;
 use crate::agent::{Closed, Session};
 use crate::context::json_len;
+use crate::history::IMAGE_BYTES;
 use crate::outputs::BoundedOutputs;
 
 /// How a request divides, in tokens estimated from the bytes (what the provider counts is the
@@ -246,6 +247,7 @@ impl Session {
                         parts.tool_outputs += content.text().len() as u64;
                     }
                     ContentBlock::Text { text } if head => parts.instructions += text.len() as u64,
+                    ContentBlock::Image { .. } => parts.history += IMAGE_BYTES,
                     block => {
                         parts.history +=
                             serde_json::to_string(block).map_or(0, |json| json.len() as u64);

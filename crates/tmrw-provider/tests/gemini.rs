@@ -874,7 +874,8 @@ fn capabilities_are_declared_by_model() {
     let flash = provider.capabilities("gemini-2.5-flash");
     assert_eq!(flash.cache, CacheMode::Automatic);
     assert!(flash.effort && flash.thinking);
-    assert!(!flash.deferred_tools && !flash.server_tools && !flash.images);
+    assert!(!flash.deferred_tools && !flash.server_tools && flash.images);
+    assert!(!provider.capabilities("gemma-3-27b-it").images);
     assert_eq!(flash.max_context, 1_048_576);
     let old = provider.capabilities("gemini-2.0-flash");
     assert_eq!(old.cache, CacheMode::None);
@@ -924,4 +925,22 @@ async fn a_gemini_cli_login_is_imported_and_an_api_key_account_lives_in_tmrws_ow
         serde_json::from_str(&std::fs::read_to_string(&keyed.path).unwrap()).unwrap();
     assert_eq!(stored["gemini"]["type"], "api");
     assert_eq!(common::mode(&keyed.path), 0o600);
+}
+
+#[tokio::test]
+async fn a_pasted_image_goes_out_as_inline_data() {
+    let server = TestServer::start(vec![Reply::sse(&fixture_text("gemini_text.sse"))]).await;
+    let dir = TempDir::new();
+    let provider = keyed(&server, &dir);
+
+    done(&run(&provider, common::pasted("gemini-2.5-flash")).await);
+
+    let (_, body, _) = sent(&server);
+    assert_eq!(
+        body["contents"][0]["parts"],
+        json!([
+            { "inlineData": { "mimeType": "image/png", "data": common::picture_base64() } },
+            { "text": "What is this?" },
+        ])
+    );
 }

@@ -48,6 +48,9 @@ pub struct Endpoint {
     pub cache: bool,
     /// The server wants tool call ids of nine letters and digits (Mistral).
     pub short_tool_ids: bool,
+    /// The models of the endpoint read images (`image_url` parts). Off unless the configuration
+    /// says so: nothing is assumed of a model nobody has described.
+    pub images: bool,
 }
 
 /// The endpoints a user does not have to configure.
@@ -297,7 +300,8 @@ impl Provider for CompatProvider {
                 false => CacheMode::None,
             },
             // Nothing is assumed of a model nobody has described: no effort, no tools run by the
-            // server, no images.
+            // server, and images only where the endpoint declares them.
+            images: endpoint.is_some_and(|endpoint| endpoint.images),
             max_context: probed
                 .and_then(|probed| probed.context)
                 .unwrap_or(match local {
@@ -547,6 +551,9 @@ fn messages(short_ids: bool, message: &Message) -> String {
         }
     }
     match message.role {
+        Role::User if message.content.iter().any(is_image) => {
+            messages.push(json!({ "role": "user", "content": user_parts(message) }));
+        }
         Role::User if !text.is_empty() => {
             messages.push(json!({ "role": "user", "content": text.join("\n\n") }));
         }
@@ -560,6 +567,29 @@ fn messages(short_ids: bool, message: &Message) -> String {
         _ => {}
     }
     joined(messages)
+}
+
+fn is_image(block: &ContentBlock) -> bool {
+    matches!(block, ContentBlock::Image { .. })
+}
+
+/// The text and the images of a user message as the typed parts Chat Completions takes, in the
+/// order of the blocks.
+fn user_parts(message: &Message) -> Vec<Value> {
+    message
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } if !text.is_empty() => {
+                Some(json!({ "type": "text", "text": text }))
+            }
+            ContentBlock::Image { source } => Some(json!({
+                "type": "image_url",
+                "image_url": { "url": source.data_url() },
+            })),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Nine letters and digits derived from the id, the same each time it is asked.

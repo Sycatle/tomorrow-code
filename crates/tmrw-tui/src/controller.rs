@@ -88,7 +88,13 @@ mod tests {
 
         let command = handle(&mut app, &plain(KeyCode::Enter));
 
-        assert_eq!(command, Some(Command::Prompt { text: "hi".into() }));
+        assert_eq!(
+            command,
+            Some(Command::Prompt {
+                text: "hi".into(),
+                images: Vec::new(),
+            })
+        );
     }
 
     #[test]
@@ -197,7 +203,8 @@ mod tests {
         assert_eq!(
             command,
             Some(Command::Prompt {
-                text: "hi\nx".into()
+                text: "hi\nx".into(),
+                images: Vec::new(),
             })
         );
     }

@@ -1,7 +1,8 @@
 use serde_json::json;
 use tmrw_core::{CompactTrigger, ContextEdit, Journal as _, JournaledMessage, SessionId};
 use tmrw_provider::{
-    AccountSwitch, CacheTurn, ContentBlock, Message, MissCause, Recorded, Role, SharedMessage,
+    AccountSwitch, CacheTurn, ContentBlock, ImageSource, Message, MissCause, Recorded, Role,
+    SharedMessage,
 };
 use tmrw_store::{Journal, Writer};
 
@@ -85,6 +86,40 @@ fn messages_round_trip_in_order_with_every_block_kind() {
     assert_eq!(parsed(1), assistant);
     assert_eq!(parsed(2), result);
     assert!(journal.messages("other").unwrap().is_empty());
+}
+
+#[test]
+fn an_image_is_stored_once_in_its_message_and_comes_back_with_the_same_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    journal.open_session("s1", "/work").unwrap();
+    let picture: Vec<u8> = (0..=255).cycle().take(100_000).collect();
+    let asked = SharedMessage::new(&Message {
+        role: Role::User,
+        content: vec![
+            ContentBlock::Image {
+                source: ImageSource::base64("image/png", &picture),
+            },
+            ContentBlock::Text {
+                text: "what is it?".into(),
+            },
+        ],
+    });
+    journal.append("s1", &asked).unwrap();
+    journal.append("s1", &user("and then?")).unwrap();
+
+    let read = journal.messages("s1").unwrap();
+
+    assert_eq!(read[0], row(&asked));
+    let message = Recorded::parse(read[0].role, read[0].json.clone())
+        .unwrap()
+        .into_message();
+    let ContentBlock::Image { source } = &message.content[0] else {
+        panic!("the image comes first: {message:?}");
+    };
+    assert_eq!(source, &ImageSource::base64("image/png", &picture));
+    // The next message does not carry it again.
+    assert!(read[1].json.len() < 100);
 }
 
 /// A row written before #58 may not list its keys in the canonical order: it is returned

@@ -10,8 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// The largest image taken, in bytes.
-const MAX_BYTES: usize = 5 * 1024 * 1024;
+use tmrw_provider::ImageSource;
+
+/// The largest image taken, in bytes: what the core accepts.
+const MAX_BYTES: usize = ImageSource::MAX_BYTES;
 /// How long the clipboard tool has to answer.
 const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(1);
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -28,6 +30,11 @@ impl Image {
     /// What the input shows in the image's place.
     pub(crate) fn chip(&self) -> String {
         chip(self.number)
+    }
+
+    /// The image as the core takes it.
+    pub(crate) fn source(&self) -> ImageSource {
+        ImageSource::base64(self.mime, &self.data)
     }
 
     /// `[Image #1] image/png, 12.3 KB`.

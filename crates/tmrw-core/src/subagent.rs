@@ -145,6 +145,7 @@ impl SubagentRunner for Subagents {
             journal: self.journal.clone(),
             max_turns: None,
             calls: 0,
+            reads_images: capabilities.images,
         };
         let parent = SessionId(run.parent.session);
         let prompt = run.prompt;
@@ -154,7 +155,7 @@ impl SubagentRunner for Subagents {
             if let Some(journal) = &session.journal {
                 journal.open_child(&session.id, &parent).await;
             }
-            session.record_prompt(prompt).await;
+            session.record_prompt(prompt, Vec::new()).await;
             let outcome = session.run_turn().await;
             let text = session.history.last_text();
             match outcome {

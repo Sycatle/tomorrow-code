@@ -38,7 +38,9 @@
 //!   as a message of its own, which a resume reads back unchanged; the Anthropic adapter puts a 1 h
 //!   cache breakpoint on it. Subagents get it too. The `# currentDate` part is not sent.
 //! - The prompt is read from stdin only when no prompt argument is given.
-//! - `--input-format stream-json` is refused; only `text` is supported.
+//! - `--input-format stream-json` reads stdin as one `user` message (a text, or `text` and base64
+//!   `image` blocks, at most 5 MB each: the way to send images); a second message, another type
+//!   of line or another block is refused. `claude -p` takes a conversation of messages.
 //! - `total_cost_usd` and `costUSD` are 0 (no price list); `apiKeySource` is `none`;
 //!   `slash_commands`, `skills`, `plugins`, `agents` and `mcp_servers` are empty; `usage` holds
 //!   the four token counters only; `timestamp`, `tool_use_result` and `tool_result_meta` are
@@ -69,7 +71,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 use tmrw_core::{Command, Event, MAX_TURNS};
-use tmrw_provider::{ContentBlock, Message, Provider, StopReason, Usage};
+use tmrw_provider::{ContentBlock, ImageSource, Message, Provider, StopReason, Usage};
 
 use crate::cli::{Cli, InputFormat, OutputFormat};
 use crate::session::{
@@ -88,8 +90,8 @@ pub async fn run(
     err: &mut impl Write,
 ) -> i32 {
     let started = Instant::now();
-    let prompt = match check_args(cli, &env) {
-        Ok(prompt) => prompt,
+    let input = match check_args(cli, &env) {
+        Ok(input) => input,
         Err(message) => return fail(err, &message).unwrap_or(1),
     };
     let plan = match SessionPlan::resolve(cli, &env) {
@@ -126,7 +128,7 @@ pub async fn run(
     let warned = show_warnings(err, &warnings).and_then(|()| show_warnings(err, &problems));
     let code = match warned {
         Ok(()) => {
-            let job = Job { prompt, started };
+            let job = Job { input, started };
             drive(cli, &harness, &info, connection, job, out, err)
                 .await
                 .unwrap_or(1)
@@ -138,9 +140,9 @@ pub async fn run(
     code
 }
 
-/// What the run is for: the prompt, and when the clock of the result started.
+/// What the run is for: the input, and when the clock of the result started.
 struct Job {
-    prompt: String,
+    input: Input,
     started: Instant,
 }
 
@@ -159,7 +161,7 @@ async fn drive(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<i32> {
-    let Job { prompt, started } = job;
+    let Job { input, started } = job;
     let Connection {
         commands,
         mut events,
@@ -168,7 +170,10 @@ async fn drive(
     let cwd = info.cwd.as_str();
     let model = info.model.clone();
     if commands
-        .send(Command::Prompt { text: prompt })
+        .send(Command::Prompt {
+            text: input.text,
+            images: input.images,
+        })
         .await
         .is_err()
     {
@@ -344,11 +349,88 @@ async fn drive(
     Ok(i32::from(outcome.is_error))
 }
 
-/// Validates the options and returns the prompt.
-fn check_args(cli: &Cli, env: &Env) -> Result<String, String> {
-    if cli.input_format == InputFormat::StreamJson {
-        return Err("--input-format=stream-json is not supported by tmrw yet".into());
+/// What the user asks: a text, and the images that go with it.
+#[derive(Debug, PartialEq, Eq)]
+struct Input {
+    text: String,
+    images: Vec<ImageSource>,
+}
+
+impl Input {
+    fn text(text: String) -> Self {
+        Self {
+            text,
+            images: Vec::new(),
+        }
     }
+
+    /// The prompt of a `--input-format stream-json` run: one `user` message per line, as Claude
+    /// Code reads them, whose `content` is a text or blocks of `text` and base64 `image`.
+    ///
+    /// # Errors
+    /// A message for the user: a line that is no JSON, a message that is not a `user` one, a block
+    /// other than text and base64 image, an image that cannot be sent, or more than one message.
+    fn from_stream(lines: &str) -> Result<Self, String> {
+        let mut messages = lines
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| !line.trim().is_empty());
+        let Some((at, line)) = messages.next() else {
+            return Err(NO_INPUT.into());
+        };
+        if messages.next().is_some() {
+            return Err(
+                "--input-format=stream-json takes one user message in tmrw: a conversation is \
+                 not read from stdin"
+                    .into(),
+            );
+        }
+        let line_number = at + 1;
+        let invalid = |reason: &str| format!("stream-json input, line {line_number}: {reason}");
+        let value = serde_json::from_str::<Value>(line)
+            .map_err(|error| invalid(&format!("not valid JSON ({error})")))?;
+        if value["type"] != "user" {
+            return Err(invalid("only messages of type \"user\" are supported"));
+        }
+        let mut input = Self::text(String::new());
+        match &value["message"]["content"] {
+            Value::String(text) => input.text.clone_from(text),
+            Value::Array(blocks) => {
+                let mut texts = Vec::new();
+                for block in blocks {
+                    match block["type"].as_str() {
+                        Some("text") => texts.push(block["text"].as_str().unwrap_or_default()),
+                        Some("image") => {
+                            let image =
+                                serde_json::from_value::<ImageSource>(block["source"].clone())
+                                    .map_err(|_| invalid("an image must have a base64 source"))?;
+                            image.check().map_err(|reason| invalid(&reason))?;
+                            input.images.push(image);
+                        }
+                        other => {
+                            return Err(invalid(&format!(
+                                "unsupported content block {}: only text and image",
+                                other.unwrap_or("without type")
+                            )));
+                        }
+                    }
+                }
+                input.text = texts.join("\n");
+            }
+            _ => return Err(invalid("message.content must be a string or an array")),
+        }
+        if input.text.trim().is_empty() && input.images.is_empty() {
+            return Err(NO_INPUT.into());
+        }
+        Ok(input)
+    }
+}
+
+const NO_INPUT: &str =
+    "Input must be provided either through stdin or as a prompt argument when using --print";
+
+/// Validates the options and returns the prompt.
+fn check_args(cli: &Cli, env: &Env) -> Result<Input, String> {
     if cli.output_format == OutputFormat::StreamJson && !cli.verbose {
         return Err("When using --print, --output-format=stream-json requires --verbose".into());
     }
@@ -364,14 +446,16 @@ fn check_args(cli: &Cli, env: &Env) -> Result<String, String> {
             );
         }
     }
+    if cli.input_format == InputFormat::StreamJson {
+        // The prompt comes from stdin, as in `claude -p`; an argument is not read.
+        return Input::from_stream(env.stdin.as_deref().unwrap_or_default());
+    }
     cli.prompt
         .clone()
         .or_else(|| env.stdin.clone())
         .filter(|prompt| !prompt.trim().is_empty())
-        .ok_or_else(|| {
-            "Input must be provided either through stdin or as a prompt argument when using --print"
-                .into()
-        })
+        .map(Input::text)
+        .ok_or_else(|| NO_INPUT.into())
 }
 
 /// What the run cost so far, summed over its model calls.
