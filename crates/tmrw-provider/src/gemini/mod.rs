@@ -160,10 +160,11 @@ impl Provider for GeminiProvider {
     fn capabilities(&self, model: &str) -> Capabilities {
         let thinks = wire::thinks(model);
         let model = model.to_ascii_lowercase();
+        let fourth = model.contains("gemini-4");
         Capabilities {
             // Implicit caching came with the 2.5 models: a repeated prefix is read from the
             // cache with nothing to send.
-            cache: match thinks {
+            cache: match thinks || fourth {
                 true => CacheMode::Automatic,
                 false => CacheMode::None,
             },
@@ -176,6 +177,14 @@ impl Provider for GeminiProvider {
             max_context: match model.contains("1.5-pro") {
                 true => 2_097_152,
                 false => 1_048_576,
+            },
+            server_compaction: false,
+            // Gemini 4 caches a turn only when it adds 2 050 tokens: a shorter one has the last
+            // 2 050 tokens of its request processed again, at the full price. There is no
+            // explicit cache to avoid it, so the cost is reported (`CacheTurn::reprocessed`).
+            min_cached_turn: match fourth {
+                true => 2_050,
+                false => 0,
             },
         }
     }

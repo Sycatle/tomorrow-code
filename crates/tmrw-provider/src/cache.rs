@@ -93,6 +93,13 @@ pub struct CacheTurn {
     pub input: u64,
     pub miss: Option<MissCause>,
     pub idle_secs: Option<u64>,
+    /// The part of `input` that the cache would have served had the call added enough to it:
+    /// a provider that caches a turn only from a minimum (Gemini 4: 2 050 tokens) processes the
+    /// last tokens of a shorter one again at the full price. Not counted by the provider: the
+    /// session works it out from the size of the call and of the one before it
+    /// ([`CacheTurn::short_by`]).
+    #[serde(default)]
+    pub reprocessed: u64,
 }
 
 impl CacheTurn {
@@ -106,6 +113,34 @@ impl CacheTurn {
             input: usage.input_tokens,
             miss: miss.map(|miss| miss.cause),
             idle_secs: miss.and_then(|miss| miss.idle_secs),
+            reprocessed: 0,
+        }
+    }
+
+    /// This call, which follows `previous` in the conversation, set against the `step` the
+    /// provider caches an addition by: what it reprocesses at the full price. A call that adds
+    /// `step` tokens or more is cached whole, and so is one that adds nothing (a retry); one that
+    /// adds `added` less has the last `step` tokens of its request processed again, `step - added`
+    /// of which the cache held. A call that read nothing, or that shrank the conversation (a
+    /// compaction), starts a prefix, which no step applies to.
+    #[must_use]
+    pub fn short_by(self, previous: Option<&CacheTurn>, step: u64) -> Self {
+        let reprocessed = match previous {
+            Some(previous) if step > 0 && self.read > 0 => {
+                let added = self
+                    .context_tokens()
+                    .saturating_sub(previous.context_tokens());
+                match added {
+                    0 => 0,
+                    added if added >= step => 0,
+                    added => (step - added).min(previous.context_tokens()),
+                }
+            }
+            _ => 0,
+        };
+        Self {
+            reprocessed,
+            ..self
         }
     }
 
@@ -482,5 +517,58 @@ mod tests {
         assert_eq!(long.ttl_secs(), Some(3600));
         assert_eq!(CacheTurn::new(&Usage::default(), None).hit_rate(), None);
         assert_eq!(CacheTurn::new(&Usage::default(), None).ttl_secs(), None);
+    }
+
+    fn turn_of(read: u64, input: u64) -> CacheTurn {
+        CacheTurn::new(
+            &Usage {
+                input_tokens: input,
+                cache_read_input_tokens: read,
+                ..Usage::default()
+            },
+            None,
+        )
+    }
+
+    #[test]
+    fn a_turn_shorter_than_the_step_has_its_last_tokens_processed_again() {
+        let before = turn_of(6_000, 400);
+        // 6 400 tokens, then 6 700: 300 added, 1 750 of the 2 050 last ones were cached.
+        let short = turn_of(4_650, 2_050).short_by(Some(&before), 2_050);
+        assert_eq!(short.context_tokens(), 6_700);
+        assert_eq!(short.reprocessed, 1_750);
+
+        let long = turn_of(6_000, 2_500).short_by(Some(&before), 2_050);
+        assert_eq!(long.reprocessed, 0, "2 100 added: cached as it is");
+        let exact = turn_of(6_000, 2_450).short_by(Some(&before), 2_050);
+        assert_eq!(exact.reprocessed, 0, "2 050 added is the step");
+    }
+
+    #[test]
+    fn nothing_is_reprocessed_without_a_step_a_warm_prefix_or_growth() {
+        let before = turn_of(6_000, 400);
+        let short = turn_of(4_650, 2_050);
+
+        assert_eq!(short.short_by(Some(&before), 0).reprocessed, 0, "no step");
+        assert_eq!(short.short_by(None, 2_050).reprocessed, 0, "first call");
+        assert_eq!(
+            turn_of(0, 6_700).short_by(Some(&before), 2_050).reprocessed,
+            0,
+            "nothing was read: a new prefix"
+        );
+        assert_eq!(
+            turn_of(2_000, 300)
+                .short_by(Some(&before), 2_050)
+                .reprocessed,
+            0,
+            "the conversation shrank"
+        );
+        assert_eq!(
+            turn_of(6_000, 400)
+                .short_by(Some(&before), 2_050)
+                .reprocessed,
+            0,
+            "a retry adds nothing"
+        );
     }
 }

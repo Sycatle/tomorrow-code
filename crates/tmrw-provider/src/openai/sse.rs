@@ -4,7 +4,7 @@
 //! the `response.output_item.done` events, which carry each item whole, so no argument or text
 //! fragment is ever reassembled here.
 
-use super::{ApiError, REASONING_PREFIX, map_error};
+use super::{ApiError, COMPACTION_PREFIX, REASONING_PREFIX, map_error};
 use crate::{
     ContentBlock, ErrorKind, Message, ProviderError, Role, StopReason, StreamEvent, Usage,
 };
@@ -115,6 +115,9 @@ impl Decoder {
                     signature: format!("{REASONING_PREFIX}{carried}"),
                 });
             }
+            // What the server compaction wrote: kept as it is, to be sent back in place of the
+            // conversation it replaces.
+            "compaction" => self.blocks.push(compaction_block(item)),
             _ => {}
         }
         Ok(())
@@ -146,8 +149,17 @@ impl Decoder {
     }
 }
 
+/// The block that keeps an item of the server compaction whole: it has no text, and its
+/// signature holds the item for [`super::carried_item`] to send back.
+pub(super) fn compaction_block(item: &Value) -> ContentBlock {
+    ContentBlock::Thinking {
+        thinking: String::new(),
+        signature: format!("{COMPACTION_PREFIX}{item}"),
+    }
+}
+
 /// `input_tokens` includes the cached ones; the contract counts them apart.
-fn usage(usage: &Value) -> Usage {
+pub(super) fn usage(usage: &Value) -> Usage {
     let count = |value: &Value| value.as_u64().unwrap_or_default();
     let cached = count(&usage["input_tokens_details"]["cached_tokens"]);
     Usage {

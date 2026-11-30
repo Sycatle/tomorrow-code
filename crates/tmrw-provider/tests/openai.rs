@@ -12,10 +12,11 @@ use common::{FAR, Reply, TempDir, TestServer, fixture_text, now_ms, request, wri
 use futures::StreamExt;
 use serde_json::{Value, json};
 use tmrw_provider::{
-    Account, AccountPlan, AccountRegistry, AuthStore, CacheMode, ContentBlock, Effort, ErrorKind,
-    Message, Method, OPENAI, OpenAiConfig, OpenAiProvider, Provider, ProviderError, Request,
-    ResultBlock, Role, Secret, SharedMessage, Source, StopReason, StreamEvent, TokenState,
-    ToolContent, ToolSpec, Usage, import_account, login_account_api_key_for, logout_account, route,
+    Account, AccountPlan, AccountRegistry, AuthStore, CacheMode, CacheTtl, Compaction,
+    ContentBlock, Effort, ErrorKind, ExplicitCache, Message, Method, OPENAI, OpenAiConfig,
+    OpenAiProvider, Provider, ProviderError, Request, ResultBlock, Role, Secret, SharedMessage,
+    Source, StopReason, StreamEvent, TokenState, ToolContent, ToolSpec, Usage, import_account,
+    login_account_api_key_for, logout_account, route,
 };
 
 type Events = Vec<Result<StreamEvent, ProviderError>>;
@@ -30,6 +31,7 @@ fn config(server: &TestServer, dir: &TempDir) -> OpenAiConfig {
         fork_auth_path: dir.join("fork/auth.json"),
         accounts: None,
         cache_retention: None,
+        explicit_cache: None,
     }
 }
 
@@ -420,6 +422,249 @@ async fn a_model_that_does_not_reason_gets_no_reasoning_parameters() {
 
     let (sent, _) = body(&server);
     assert!(sent.get("reasoning").is_none() && sent.get("include").is_none());
+}
+
+fn compacting(compaction: Compaction) -> Request {
+    Request {
+        compaction,
+        ..gpt()
+    }
+}
+
+fn compaction_stream() -> String {
+    let item = r#"{"type":"compaction","id":"cmp_1","encrypted_content":"opaque"}"#;
+    format!(
+        "event: response.output_item.done\n\
+         data: {{\"type\":\"response.output_item.done\",\"item\":{item}}}\n\n\
+         event: response.completed\n\
+         data: {{\"type\":\"response.completed\",\"response\":{{\"output\":[],\
+         \"usage\":{{\"input_tokens\":50,\"output_tokens\":2}}}}}}\n\n"
+    )
+}
+
+#[tokio::test]
+async fn the_threshold_of_a_compaction_goes_to_the_api_as_context_management() {
+    let server = TestServer::start(vec![Reply::sse(&fixture_text("openai_text.sse"))]).await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    run(&provider, compacting(Compaction::Threshold(180_000))).await;
+
+    let (sent, _) = body(&server);
+    assert_eq!(
+        sent["context_management"],
+        json!([{"type": "compaction", "compact_threshold": 180_000}])
+    );
+    assert!(provider.capabilities("gpt-5.5").server_compaction);
+}
+
+#[tokio::test]
+async fn a_compaction_item_in_the_reply_is_a_block_of_the_message_and_goes_back_as_it_came() {
+    let server = TestServer::start(vec![
+        Reply::sse(&compaction_stream()),
+        Reply::sse(&fixture_text("openai_text.sse")),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let events = run(&provider, compacting(Compaction::Trigger)).await;
+
+    let (message, usage, _) = done(&events);
+    assert_eq!(usage.input_tokens, 50);
+    assert!(matches!(message.content.as_slice(), [block] if block.is_compaction()));
+    let (sent, _) = body(&server);
+    assert_eq!(
+        sent["input"].as_array().unwrap().last().unwrap(),
+        &json!({"type": "compaction_trigger"}),
+        "the order ends the input"
+    );
+
+    let mut next = gpt();
+    next.messages = vec![SharedMessage::new(message)].into();
+    run(&provider, next).await;
+    let (sent, _) = body(&server);
+    assert_eq!(
+        sent["input"][0],
+        json!({"type": "compaction", "id": "cmp_1", "encrypted_content": "opaque"})
+    );
+}
+
+#[tokio::test]
+async fn a_request_the_api_refuses_for_its_compaction_goes_again_without_it_and_never_carries_it_again()
+ {
+    let server = TestServer::start(vec![
+        Reply::api_error(
+            400,
+            "invalid_request_error",
+            "Unknown parameter: 'context_management'.",
+        ),
+        Reply::sse(&fixture_text("openai_text.sse")),
+        Reply::sse(&fixture_text("openai_text.sse")),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let first = run(&provider, compacting(Compaction::Threshold(1_000))).await;
+    run(&provider, compacting(Compaction::Threshold(1_000))).await;
+
+    done(&first);
+    let sent: Vec<Value> = server
+        .requests()
+        .iter()
+        .map(|recorded| serde_json::from_str(&recorded.body).unwrap())
+        .collect();
+    assert_eq!(sent.len(), 3);
+    assert!(sent[0].get("context_management").is_some());
+    assert!(sent[1].get("context_management").is_none());
+    assert!(sent[2].get("context_management").is_none());
+    assert!(!provider.capabilities("gpt-5.5").server_compaction);
+}
+
+#[tokio::test]
+async fn an_order_to_compact_the_api_refuses_is_an_error_for_the_session_to_summarize_instead() {
+    let server = TestServer::start(vec![Reply::api_error(
+        400,
+        "invalid_request_error",
+        "Unsupported input item type: compaction_trigger.",
+    )])
+    .await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let events = run(&provider, compacting(Compaction::Trigger)).await;
+
+    assert_eq!(error(&events).kind, ErrorKind::InvalidRequest);
+    assert!(
+        error(&events)
+            .message
+            .contains("refused the server compaction")
+    );
+    assert_eq!(server.requests().len(), 1, "it is not sent again without");
+}
+
+#[tokio::test]
+async fn the_compact_endpoint_answers_with_the_items_and_what_it_consumed() {
+    let server = TestServer::start(vec![Reply::json(
+        200,
+        r#"{"output":[{"type":"compaction","id":"cmp_1","encrypted_content":"opaque"}],
+            "usage":{"input_tokens":120,"output_tokens":5}}"#,
+    )])
+    .await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let compacted = provider.compact(gpt()).await.unwrap();
+
+    assert!(matches!(compacted.blocks.as_slice(), [block] if block.is_compaction()));
+    assert_eq!(compacted.usage.input_tokens, 120);
+    let recorded = server.requests().pop().unwrap();
+    assert!(
+        recorded.path.ends_with("/responses/compact"),
+        "{}",
+        recorded.path
+    );
+    let sent: Value = serde_json::from_str(&recorded.body).unwrap();
+    assert_eq!(sent["model"], "gpt-5.5");
+    assert!(sent["input"].is_array());
+    for field in [
+        "stream",
+        "context_management",
+        "configuration_update",
+        "tools",
+    ] {
+        assert!(
+            sent.get(field).is_none(),
+            "{field} was sent to the endpoint"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_compact_endpoint_the_api_does_not_have_is_an_error_to_summarize_after_and_is_not_asked_again()
+ {
+    let server = TestServer::start(vec![Reply::api_error(
+        404,
+        "invalid_request_error",
+        "Not found.",
+    )])
+    .await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let first = provider.compact(gpt()).await.unwrap_err();
+    let second = provider.compact(gpt()).await.unwrap_err();
+
+    assert_eq!(first.kind, ErrorKind::InvalidRequest);
+    assert_eq!(second.kind, ErrorKind::InvalidRequest);
+    assert_eq!(server.requests().len(), 1);
+    assert!(!provider.capabilities("gpt-5.5").server_compaction);
+}
+
+#[tokio::test]
+async fn the_explicit_cache_marks_the_breakpoint_and_asks_for_the_long_ttl() {
+    let server = TestServer::start(vec![Reply::sse(&fixture_text("openai_text.sse"))]).await;
+    let dir = TempDir::new();
+    let mut config = config(&server, &dir);
+    write_codex(&config.codex_auth_path, &jwt(FAR, "plus"), "rt_codex");
+    config.explicit_cache = Some(ExplicitCache {
+        ttl: CacheTtl::Long,
+    });
+    let provider = OpenAiProvider::with_config(config);
+
+    run(&provider, gpt()).await;
+
+    let (sent, _) = body(&server);
+    assert_eq!(sent["prompt_cache_options"]["mode"], "explicit");
+    assert_eq!(sent["prompt_cache_options"]["ttl"], "12h");
+    assert!(sent["prompt_cache_options"].get("prewarm").is_none());
+    let last = sent["input"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string();
+    assert!(last.contains("prompt_cache_breakpoint"), "{last}");
+}
+
+#[tokio::test]
+async fn a_prewarm_only_writes_the_cache_and_a_refused_cache_option_goes_again_without() {
+    let server = TestServer::start(vec![
+        Reply::api_error(
+            400,
+            "invalid_request_error",
+            "Unknown parameter: 'prompt_cache_options'.",
+        ),
+        Reply::sse(&fixture_text("openai_text.sse")),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let mut config = config(&server, &dir);
+    write_codex(&config.codex_auth_path, &jwt(FAR, "plus"), "rt_codex");
+    config.explicit_cache = Some(ExplicitCache {
+        ttl: CacheTtl::Standard,
+    });
+    let provider = OpenAiProvider::with_config(config);
+
+    run(
+        &provider,
+        Request {
+            prewarm: true,
+            ..gpt()
+        },
+    )
+    .await;
+
+    let sent: Vec<Value> = server
+        .requests()
+        .iter()
+        .map(|recorded| serde_json::from_str(&recorded.body).unwrap())
+        .collect();
+    assert_eq!(sent[0]["prompt_cache_options"]["prewarm"], true);
+    assert!(sent[0]["prompt_cache_options"].get("ttl").is_none());
+    assert!(sent[1].get("prompt_cache_options").is_none());
+    assert!(!sent[1].to_string().contains("prompt_cache_breakpoint"));
 }
 
 #[tokio::test]

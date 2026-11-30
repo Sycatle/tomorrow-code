@@ -348,6 +348,8 @@ impl Journal {
                 idle_secs: row
                     .get::<_, Option<i64>>(5)?
                     .and_then(|secs| u64::try_from(secs).ok()),
+                // Not journaled: the ledger works it out again when the session resumes.
+                reprocessed: 0,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

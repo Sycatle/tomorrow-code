@@ -5,7 +5,7 @@ use std::time::Instant;
 use futures::{StreamExt, stream};
 use serde_json::Value;
 use tmrw_provider::{
-    AccountSwitch, ContentBlock, Effort, ErrorKind, ImageSource, Message, Provider, Request, Role,
+    AccountSwitch, ContentBlock, Effort, ErrorKind, ImageSource, Message, Provider, Role,
     StopReason, StreamEvent, ToolContent, ToolSpec, Usage,
 };
 use tmrw_tools::{APPROVER, Approver, CALLER, Caller, Failure, Finished, SHELF, ToolRegistry};
@@ -113,7 +113,8 @@ impl Core {
             journal: config.journal.clone(),
             max_turns: config.max_turns,
             calls: 0,
-            budget: ContextBudget::new(&config.model, capabilities.max_context),
+            budget: ContextBudget::new(&config.model, capabilities.max_context)
+                .with_server_compaction(capabilities.server_compaction),
             cache: CacheLedger::resumed(&config.model, &capabilities, &cache_turns),
             reads_images: capabilities.images,
         };
@@ -296,17 +297,9 @@ impl Session {
             self.calls += 1;
             self.refresh_specs();
             let started = Instant::now();
-            let mut stream = self.provider.stream(Request {
-                model: self.model.clone(),
-                system: self.system.clone(),
-                messages: self.history.request(),
-                tools: self.specs.clone(),
-                max_tokens: MAX_TOKENS,
-                effort: self.effort,
-                // One conversation is one cache key: its turns share their prefix.
-                cache_key: Some(self.id.0.clone()),
-                frozen_head: self.frozen_head,
-            });
+            let mut stream = self
+                .provider
+                .stream(self.request(self.history.request(), self.budget.compaction()));
             let mut done = None;
             while let Some(item) = stream.next().await {
                 match item {
@@ -353,6 +346,12 @@ impl Session {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
+            let compaction = message
+                .content
+                .iter()
+                .filter(|block| block.is_compaction())
+                .cloned()
+                .collect::<Vec<_>>();
             self.record(message.clone()).await;
             self.budget.observe(&call_usage, self.history.bytes());
             self.cache_call(&call_usage).await?;
@@ -364,6 +363,11 @@ impl Session {
                 api_ms,
             })
             .await?;
+            // The provider compacted the conversation on its own side, within this call.
+            if !compaction.is_empty() {
+                let event = self.adopt_compaction(compaction).await?;
+                self.emit(event).await?;
+            }
             // A server tool (web search) that ran long: the API gives the turn back, and sending
             // the history as it is, assistant message last, resumes it.
             if stop_reason == StopReason::PauseTurn && tool_uses.is_empty() {

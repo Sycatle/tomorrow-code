@@ -3,6 +3,7 @@
 //! replays the edits over the messages, in order, to rebuild what the model last saw.
 
 use serde::{Deserialize, Serialize};
+use tmrw_provider::ContentBlock;
 
 /// What set a compaction off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,7 +17,7 @@ pub enum CompactTrigger {
 
 /// A change of the projection. The positions are those of the projected conversation at the
 /// moment of the edit, which a replay has reached by the same edits before it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContextEdit {
     /// The big text outputs of the tools in the first `upto` messages are replaced by a stub that
@@ -31,6 +32,30 @@ pub enum ContextEdit {
         tokens_before: u64,
         tokens_after: u64,
     },
+    /// The conversation is replaced by the project context block if it has one, the opaque
+    /// items the provider wrote of it (`blocks`, OpenAI's compaction), and the last `kept`
+    /// messages less what the items stand for: in each one, the blocks up to its last item of
+    /// compaction. The items are sent back as they are, and the reasoning that follows them
+    /// stays valid, which a summary of the client would not keep. How long the provider
+    /// honors them is not known: the journal holds what they replaced whole.
+    Opaque {
+        blocks: Vec<ContentBlock>,
+        kept: usize,
+        trigger: CompactTrigger,
+        tokens_before: u64,
+        tokens_after: u64,
+    },
+}
+
+impl ContextEdit {
+    /// This compaction, with the size of the conversation it left.
+    #[must_use]
+    pub(crate) fn leaving(mut self, tokens: u64) -> Self {
+        if let Self::Compact { tokens_after, .. } | Self::Opaque { tokens_after, .. } = &mut self {
+            *tokens_after = tokens;
+        }
+        self
+    }
 }
 
 /// An edit as the journal holds it: the JSON of a [`ContextEdit`], and the number of messages of

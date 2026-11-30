@@ -3,7 +3,15 @@
 //! A ChatGPT login talks to the Codex backend (`chatgpt.com/backend-api/codex`), which wants a
 //! stateless request (`store: false`, encrypted reasoning carried back by the caller) and takes no
 //! `max_output_tokens`. An API key talks to `api.openai.com/v1`.
+//!
+//! Three things the endpoint may refuse ride on a request and are given up on the first refusal,
+//! the request going again without them: the server compaction (`context_management`, the
+//! `compaction_trigger` item and `/responses/compact`), and the explicit cache
+//! (`prompt_cache_options` and the breakpoint on the last item). The reasoning items and the
+//! compaction items are carried back as the API wrote them.
 
+#[cfg(test)]
+mod simulator;
 mod sse;
 
 use crate::accounts::{Account, AccountPlan, Method};
@@ -14,19 +22,21 @@ use crate::secret::Secret;
 use crate::shared::{Body, Fragment, Plain, WireFormat, joined};
 use crate::sse::SseParser;
 use crate::{
-    AccountSwitch, CacheMode, Capabilities, ContentBlock, Effort, ErrorKind, Message, Provider,
-    ProviderError, Request, Role, StreamEvent, ToolSpec,
+    AccountSwitch, CacheMode, Capabilities, Compacted, Compaction, ContentBlock, Effort, ErrorKind,
+    Message, Provider, ProviderError, Request, Role, StreamEvent, ToolSpec,
 };
+use bytes::Bytes;
 use futures::StreamExt;
+use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sse::Decoder;
+use sse::{Decoder, compaction_block};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// The Codex CLI's public OAuth client, which the ChatGPT subscription login belongs to.
@@ -36,6 +46,13 @@ const REFRESH_MARGIN_MS: u64 = 60_000;
 /// Marks a `Thinking` block that carries an OpenAI reasoning item, whose JSON follows. A block
 /// without it (Anthropic's) is not sent to OpenAI.
 pub(crate) const REASONING_PREFIX: &str = "openai-reasoning:";
+/// Marks a `Thinking` block that carries an item of the server compaction, whose JSON follows:
+/// opaque and encrypted, sent back as the API wrote it.
+pub(crate) const COMPACTION_PREFIX: &str = "openai-compaction:";
+/// The input item that has the server compact the conversation now.
+const COMPACTION_TRIGGER: &str = r#"{"type":"compaction_trigger"}"#;
+/// The lifetime of an explicit cache write that is not the default one.
+const LONG_TTL: &str = "12h";
 /// The Codex backend refuses an empty `instructions`.
 const FALLBACK_INSTRUCTIONS: &str = "You are a coding agent running in a terminal.";
 
@@ -56,6 +73,39 @@ pub struct OpenAiConfig {
     pub accounts: Option<AccountPlan>,
     /// `prompt_cache_retention` (`24h`) of an API-key request; unset keeps the API default.
     pub cache_retention: Option<String>,
+    /// The cache written at the places the client chooses, instead of the prefix the API caches
+    /// by itself; unset keeps the implicit cache. It replaces `cache_retention`.
+    pub explicit_cache: Option<ExplicitCache>,
+}
+
+/// How long an explicit cache write is kept, and what it costs: the default one (30 minutes,
+/// written at 1.25 times the input price) or the long one (12 hours, 2.5 times).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheTtl {
+    Standard,
+    Long,
+}
+
+/// The explicit cache of the Responses API (`prompt_cache_options.mode`): the end of the
+/// conversation is the breakpoint of each request, which writes the cache up to there. The
+/// API keeps at most four writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExplicitCache {
+    pub ttl: CacheTtl,
+}
+
+impl ExplicitCache {
+    /// The `prompt_cache_options` of a request; with `prewarm` the call only writes the cache.
+    fn options(&self, prewarm: bool) -> Value {
+        let mut options = json!({ "mode": "explicit" });
+        if self.ttl == CacheTtl::Long {
+            options["ttl"] = LONG_TTL.into();
+        }
+        if prewarm {
+            options["prewarm"] = true.into();
+        }
+        options
+    }
 }
 
 impl Default for OpenAiConfig {
@@ -75,6 +125,7 @@ impl Default for OpenAiConfig {
             fork_auth_path: auth::fork_auth_path(),
             accounts: None,
             cache_retention: None,
+            explicit_cache: None,
         }
     }
 }
@@ -90,6 +141,39 @@ struct Inner {
     http: reqwest::Client,
     /// The index in the account chain that served the last request: the next one starts there.
     active: AtomicUsize,
+    /// What the endpoint refused so far.
+    refused: Refused,
+}
+
+/// The optional parts of a request, and whether the endpoint has refused them: once it has, no
+/// later request carries them, and the capabilities say so.
+#[derive(Debug, Default)]
+struct Refused {
+    compaction: AtomicBool,
+    cache_options: AtomicBool,
+}
+
+/// What a request carries beyond what every endpoint of the API takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Extras {
+    compaction: bool,
+    cache_options: bool,
+}
+
+/// What a request is sent to: the stream of the model, or the compaction of the conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Endpoint {
+    Responses,
+    Compact,
+}
+
+impl Endpoint {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Responses => "responses",
+            Self::Compact => "responses/compact",
+        }
+    }
 }
 
 enum Credential {
@@ -115,6 +199,7 @@ impl OpenAiProvider {
                 config,
                 http,
                 active: AtomicUsize::new(0),
+                refused: Refused::default(),
             }),
         }
     }
@@ -122,7 +207,8 @@ impl OpenAiProvider {
     /// The body of an API request, for the benches and the tests.
     #[cfg(any(test, feature = "bench"))]
     pub(crate) fn api_body(&self, request: &Request) -> Body {
-        self.inner.body(request, false)
+        let extras = self.inner.extras(request, Endpoint::Responses);
+        self.inner.body(request, false, extras)
     }
 }
 
@@ -137,7 +223,9 @@ impl Provider for OpenAiProvider {
         let inner = self.inner.clone();
         stream::once(async move {
             let mut switches = Vec::new();
-            let opened = inner.open(&request, &mut switches).await;
+            let opened = inner
+                .open(&request, Endpoint::Responses, &mut switches)
+                .await;
             (switches, opened)
         })
         .flat_map(|(switches, opened)| {
@@ -167,7 +255,35 @@ impl Provider for OpenAiProvider {
             } else {
                 128_000
             },
+            // The reasoning of the model is what a compaction of the client would lose.
+            server_compaction: reasoning && !self.inner.refused.compaction(),
+            min_cached_turn: 0,
         }
+    }
+
+    fn compact(&self, request: Request) -> BoxFuture<'static, Result<Compacted, ProviderError>> {
+        let inner = self.inner.clone();
+        Box::pin(async move { inner.compact(&request).await })
+    }
+}
+
+/// What a caller that asked for the compaction itself gets when the endpoint does not do it:
+/// without its trigger the request would be an ordinary one, and the model would answer it.
+/// The caller summarizes by itself.
+fn compaction_refused() -> ProviderError {
+    ProviderError {
+        kind: ErrorKind::InvalidRequest,
+        message: "the endpoint refused the server compaction".into(),
+    }
+}
+
+impl Refused {
+    fn compaction(&self) -> bool {
+        self.compaction.load(Ordering::Relaxed)
+    }
+
+    fn cache_options(&self) -> bool {
+        self.cache_options.load(Ordering::Relaxed)
     }
 }
 
@@ -176,6 +292,9 @@ impl Provider for OpenAiProvider {
 struct Failure {
     error: ProviderError,
     exhausted: Option<Exhausted>,
+    /// The endpoint turned the request down as malformed: what it carried beyond the plain ones
+    /// may be the reason.
+    refused: bool,
 }
 
 impl Inner {
@@ -183,16 +302,18 @@ impl Inner {
     async fn open(
         &self,
         request: &Request,
+        endpoint: Endpoint,
         switches: &mut Vec<AccountSwitch>,
     ) -> Result<reqwest::Response, ProviderError> {
         let Some(plan) = &self.config.accounts else {
             let credential = self.credential().await?;
             return self
-                .send(request, &credential, None)
+                .send(request, endpoint, &credential, None)
                 .await
                 .map_err(|failure| failure.error);
         };
-        self.open_with_accounts(request, plan, switches).await
+        self.open_with_accounts(request, endpoint, plan, switches)
+            .await
     }
 
     /// Tries the accounts of the chain from the one that served last. A request moves to the
@@ -201,6 +322,7 @@ impl Inner {
     async fn open_with_accounts(
         &self,
         request: &Request,
+        endpoint: Endpoint,
         plan: &AccountPlan,
         switches: &mut Vec<AccountSwitch>,
     ) -> Result<reqwest::Response, ProviderError> {
@@ -214,7 +336,10 @@ impl Inner {
                 .account_credential(account)
                 .await
                 .map_err(|error| in_account(account, error))?;
-            let failure = match self.send(request, &credential, Some((plan, account))).await {
+            let sent = self
+                .send(request, endpoint, &credential, Some((plan, account)))
+                .await;
+            let failure = match sent {
                 Ok(response) => {
                     self.active.store(index, Ordering::Relaxed);
                     return Ok(response);
@@ -377,25 +502,65 @@ impl Inner {
         ))
     }
 
-    /// Sends the request. With an account, the quota the response reports is stored for it,
-    /// whether the request went through or not.
+    /// Sends the request; one the endpoint refuses as malformed goes again without the extras it
+    /// refused, except where the extra is the point of it (the compaction). With an account, the
+    /// quota the response reports is stored for it, whether the request went through or not.
     async fn send(
         &self,
         request: &Request,
+        endpoint: Endpoint,
         credential: &Credential,
         account: Option<(&AccountPlan, &Account)>,
+    ) -> Result<reqwest::Response, Failure> {
+        let extras = self.extras(request, endpoint);
+        if request.compaction == Compaction::Trigger
+            && endpoint == Endpoint::Responses
+            && !extras.compaction
+        {
+            return Err(failed(compaction_refused()));
+        }
+        let failure = match self
+            .send_once(request, endpoint, credential, account, extras)
+            .await
+        {
+            Err(failure) if failure.refused && (extras.compaction || extras.cache_options) => {
+                failure
+            }
+            sent => return sent,
+        };
+        let blamed = self.refuse(extras, &failure.error);
+        let compaction_lost = blamed.compaction
+            && (endpoint == Endpoint::Compact || request.compaction == Compaction::Trigger);
+        if compaction_lost {
+            return Err(failed(compaction_refused()));
+        }
+        let extras = self.extras(request, endpoint);
+        self.send_once(request, endpoint, credential, account, extras)
+            .await
+    }
+
+    async fn send_once(
+        &self,
+        request: &Request,
+        endpoint: Endpoint,
+        credential: &Credential,
+        account: Option<(&AccountPlan, &Account)>,
+        extras: Extras,
     ) -> Result<reqwest::Response, Failure> {
         let subscription = matches!(credential, Credential::ChatGpt { .. });
         let base = match subscription {
             true => &self.config.chatgpt_base_url,
             false => &self.config.api_base_url,
         };
-        let response = self
-            .body(request, subscription)
+        let body = match endpoint {
+            Endpoint::Responses => self.body(request, subscription, extras),
+            Endpoint::Compact => self.compact_body(request),
+        };
+        let response = body
             .attach(
                 self.http
-                    .post(format!("{base}/responses"))
-                    .headers(headers(credential, request)),
+                    .post(format!("{base}/{}", endpoint.path()))
+                    .headers(headers(credential, request, endpoint)),
             )
             .send()
             .await
@@ -432,13 +597,102 @@ impl Inner {
         if exhausted.is_some() {
             mapped.kind = ErrorKind::QuotaExhausted;
         }
+        let status = status.as_u16();
         Err(Failure {
             error: mapped,
             exhausted,
+            // A conversation too long for the model is no fault of the extras.
+            refused: (status == 400 && error.name() != "context_length_exceeded")
+                || (endpoint == Endpoint::Compact && matches!(status, 404 | 405 | 422)),
         })
     }
 
-    fn body(&self, request: &Request, subscription: bool) -> Body {
+    /// What `request` carries beyond the plain ones, minus what the endpoint refused.
+    fn extras(&self, request: &Request, endpoint: Endpoint) -> Extras {
+        match endpoint {
+            Endpoint::Compact => Extras {
+                compaction: !self.refused.compaction(),
+                cache_options: false,
+            },
+            Endpoint::Responses => Extras {
+                compaction: request.compaction != Compaction::Off && !self.refused.compaction(),
+                cache_options: self.config.explicit_cache.is_some()
+                    && !self.refused.cache_options(),
+            },
+        }
+    }
+
+    /// Gives up on what the refusal `error` of a request that carried `carried` blames: what its
+    /// message names, else all of it. Returns what was given up.
+    fn refuse(&self, carried: Extras, error: &ProviderError) -> Extras {
+        let message = error.message.to_ascii_lowercase();
+        let names = |words: &[&str]| words.iter().any(|word| message.contains(word));
+        let named = Extras {
+            compaction: carried.compaction
+                && names(&["context_management", "compaction", "compact_threshold"]),
+            cache_options: carried.cache_options && names(&["prompt_cache", "breakpoint"]),
+        };
+        let blamed = match named.compaction || named.cache_options {
+            true => named,
+            false => carried,
+        };
+        if blamed.compaction {
+            self.refused.compaction.store(true, Ordering::Relaxed);
+        }
+        if blamed.cache_options {
+            self.refused.cache_options.store(true, Ordering::Relaxed);
+        }
+        blamed
+    }
+
+    /// The conversation compacted by `/responses/compact`: what the model keeps of it, as the
+    /// items to send back in its place.
+    async fn compact(&self, request: &Request) -> Result<Compacted, ProviderError> {
+        if self.refused.compaction() {
+            return Err(compaction_refused());
+        }
+        let mut switches = Vec::new();
+        let response = self.open(request, Endpoint::Compact, &mut switches).await?;
+        let text = response.text().await.map_err(network_error)?;
+        let reply: Value = serde_json::from_str(&text).map_err(|error| ProviderError {
+            kind: ErrorKind::Server,
+            message: format!("the compaction is not JSON: {error}"),
+        })?;
+        let blocks: Vec<ContentBlock> = reply["output"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(compaction_block)
+            .collect();
+        if blocks.is_empty() {
+            return Err(ProviderError {
+                kind: ErrorKind::Server,
+                message: "the compaction came back with no item".into(),
+            });
+        }
+        Ok(Compacted {
+            blocks,
+            usage: sse::usage(&reply["usage"]),
+        })
+    }
+
+    /// The body of `/responses/compact`: the instructions and the conversation, with nothing
+    /// that changes the configuration of the session.
+    fn compact_body(&self, request: &Request) -> Body {
+        let top = json!({
+            "model": request.model,
+            "instructions": match request.system.is_empty() {
+                true => FALLBACK_INSTRUCTIONS,
+                false => &request.system,
+            },
+        });
+        let input = request
+            .messages
+            .prefix(&Plain(Responses), None, request.messages.len());
+        Body::new(top, "input", |body| body.runs(&input.runs))
+    }
+
+    fn body(&self, request: &Request, subscription: bool, extras: Extras) -> Body {
         let reasoning = is_reasoning(&request.model);
         let tools: Vec<Value> = request
             .tools
@@ -471,19 +725,52 @@ impl Inner {
         if let Some(key) = &request.cache_key {
             body["prompt_cache_key"] = key.as_str().into();
         }
+        if let (Compaction::Threshold(at), true) = (request.compaction, extras.compaction) {
+            body["context_management"] = json!([{ "type": "compaction", "compact_threshold": at }]);
+        }
+        let explicit = self.config.explicit_cache.filter(|_| extras.cache_options);
+        if let Some(cache) = explicit {
+            body["prompt_cache_options"] = cache.options(request.prewarm);
+        }
         if !subscription {
             if request.max_tokens > 0 {
                 body["max_output_tokens"] = request.max_tokens.into();
             }
-            if let Some(retention) = &self.config.cache_retention {
+            if let (Some(retention), None) =
+                (&self.config.cache_retention, &self.config.explicit_cache)
+            {
                 body["prompt_cache_retention"] = retention.as_str().into();
             }
         }
-        let input = request
-            .messages
-            .prefix(&Plain(Responses), None, request.messages.len());
-        Body::new(body, "input", |body| body.runs(&input.runs))
+        // The breakpoint is the end of the conversation: the last message goes apart, to mark
+        // its last item, and the messages before it keep the bytes they already are.
+        let end = request.messages.len();
+        let marked = explicit
+            .and(request.messages.last())
+            .map(|last| breakpoint(items(&last.message())));
+        let head =
+            request
+                .messages
+                .prefix(&Plain(Responses), None, end - usize::from(marked.is_some()));
+        let trigger = request.compaction == Compaction::Trigger && extras.compaction;
+        Body::new(body, "input", |body| {
+            body.runs(&head.runs);
+            if let Some(last) = marked {
+                body.item([Bytes::from(joined(last))]);
+            }
+            if trigger {
+                body.item([Bytes::from_static(COMPACTION_TRIGGER.as_bytes())]);
+            }
+        })
     }
+}
+
+/// `items` with the cache breakpoint on the last one.
+fn breakpoint(mut items: Vec<Value>) -> Vec<Value> {
+    if let Some(last) = items.last_mut() {
+        last["prompt_cache_breakpoint"] = true.into();
+    }
+    items
 }
 
 fn chatgpt(file: &TokenFile, token: Secret) -> Credential {
@@ -497,6 +784,7 @@ fn failed(error: ProviderError) -> Failure {
     Failure {
         error,
         exhausted: None,
+        refused: false,
     }
 }
 
@@ -504,7 +792,7 @@ fn user_agent() -> String {
     format!("tmrw/{}", env!("CARGO_PKG_VERSION"))
 }
 
-fn headers(credential: &Credential, request: &Request) -> HeaderMap {
+fn headers(credential: &Credential, request: &Request, endpoint: Endpoint) -> HeaderMap {
     let mut headers = HeaderMap::new();
     let mut set = |name: &'static str, value: &str, sensitive: bool| {
         // A value that is not valid is sent empty and the API answers 401 instead of this
@@ -514,7 +802,14 @@ fn headers(credential: &Credential, request: &Request) -> HeaderMap {
         headers.insert(HeaderName::from_static(name), value);
     };
     set("content-type", "application/json", false);
-    set("accept", "text/event-stream", false);
+    set(
+        "accept",
+        match endpoint {
+            Endpoint::Responses => "text/event-stream",
+            Endpoint::Compact => "application/json",
+        },
+        false,
+    );
     set("user-agent", &user_agent(), false);
     match credential {
         Credential::ApiKey(key) => {
@@ -602,13 +897,22 @@ impl WireFormat for Responses {
     fn variant(&self) {}
 
     fn translate(&self, message: &Message) -> Fragment {
-        input(message).into()
+        joined(items(message)).into()
     }
 }
 
-/// A message as Responses input items, comma-separated. Text of one turn is grouped in one
-/// message item; tool calls and results are items of their own.
-fn input(message: &Message) -> String {
+/// The item a `Thinking` block carries: a reasoning item or an item of the compaction, which
+/// go back as the API wrote them. A signature of another provider carries none.
+fn carried_item(signature: &str) -> Option<Value> {
+    signature
+        .strip_prefix(REASONING_PREFIX)
+        .or_else(|| signature.strip_prefix(COMPACTION_PREFIX))
+        .and_then(|json| serde_json::from_str::<Value>(json).ok())
+}
+
+/// A message as Responses input items. Text of one turn is grouped in one message item; tool
+/// calls and results are items of their own.
+fn items(message: &Message) -> Vec<Value> {
     let mut items = Vec::new();
     let (role, kind) = match message.role {
         Role::User => ("user", "input_text"),
@@ -628,10 +932,7 @@ fn input(message: &Message) -> String {
                 "image_url": source.data_url(),
             })),
             ContentBlock::Thinking { signature, .. } => {
-                if let Some(item) = signature
-                    .strip_prefix(REASONING_PREFIX)
-                    .and_then(|json| serde_json::from_str::<Value>(json).ok())
-                {
+                if let Some(item) = carried_item(signature) {
                     flush(&mut text, &mut items);
                     items.push(item);
                 }
@@ -662,7 +963,7 @@ fn input(message: &Message) -> String {
         }
     }
     flush(&mut text, &mut items);
-    joined(items)
+    items
 }
 
 /// What the API reports about a failure, in any of the shapes it uses: the `error` object of an
@@ -878,5 +1179,221 @@ mod tests {
     #[test]
     fn a_form_value_is_percent_encoded() {
         assert_eq!(form_encode("a b+c/d=e.f-g_h~"), "a%20b%2Bc%2Fd%3De.f-g_h~");
+    }
+
+    fn provider(explicit_cache: Option<ExplicitCache>) -> OpenAiProvider {
+        OpenAiProvider::with_config(OpenAiConfig {
+            explicit_cache,
+            cache_retention: Some("24h".into()),
+            ..OpenAiConfig::default()
+        })
+    }
+
+    fn asking(compaction: Compaction) -> Request {
+        let say = |role, text: &str| -> crate::SharedMessage {
+            Message {
+                role,
+                content: vec![ContentBlock::Text { text: text.into() }],
+            }
+            .into()
+        };
+        Request {
+            model: "gpt-5.5".into(),
+            system: "Be brief.".into(),
+            messages: vec![
+                say(Role::User, "one"),
+                say(Role::Assistant, "two"),
+                say(Role::User, "three"),
+            ]
+            .into(),
+            compaction,
+            ..Request::default()
+        }
+    }
+
+    fn sent(provider: &OpenAiProvider, request: &Request) -> Value {
+        serde_json::from_str(&provider.api_body(request).text()).expect("the body is JSON")
+    }
+
+    #[test]
+    fn a_request_without_extras_carries_none() {
+        let body = sent(&provider(None), &asking(Compaction::Off));
+
+        for name in ["context_management", "prompt_cache_options"] {
+            assert!(body.get(name).is_none(), "{name}");
+        }
+        assert_eq!(body["input"].as_array().map(Vec::len), Some(3));
+        assert!(body.to_string().find("prompt_cache_breakpoint").is_none());
+        assert_eq!(body["prompt_cache_retention"], "24h");
+    }
+
+    #[test]
+    fn a_threshold_has_the_server_compact_by_itself() {
+        let body = sent(&provider(None), &asking(Compaction::Threshold(200_000)));
+
+        assert_eq!(
+            body["context_management"],
+            json!([{ "type": "compaction", "compact_threshold": 200_000 }])
+        );
+        assert_eq!(body["input"].as_array().map(Vec::len), Some(3));
+    }
+
+    #[test]
+    fn a_trigger_ends_the_input_and_names_no_threshold() {
+        let body = sent(&provider(None), &asking(Compaction::Trigger));
+
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input.len(), 4);
+        assert_eq!(input[3], json!({ "type": "compaction_trigger" }));
+        assert!(body.get("context_management").is_none());
+    }
+
+    #[test]
+    fn the_explicit_cache_marks_the_end_of_the_conversation() {
+        let cache = ExplicitCache {
+            ttl: CacheTtl::Standard,
+        };
+        let request = asking(Compaction::Off);
+        let plain = sent(&provider(None), &request);
+        let body = sent(&provider(Some(cache)), &request);
+
+        assert_eq!(body["prompt_cache_options"], json!({ "mode": "explicit" }));
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input[2]["prompt_cache_breakpoint"], true);
+        assert_eq!(&input[..2], &plain["input"].as_array().unwrap()[..2]);
+        let mut last = input[2].clone();
+        last.as_object_mut()
+            .unwrap()
+            .remove("prompt_cache_breakpoint");
+        assert_eq!(last, plain["input"][2], "only the breakpoint is added");
+        assert!(
+            body.get("prompt_cache_retention").is_none(),
+            "the explicit cache replaces the retention"
+        );
+    }
+
+    #[test]
+    fn the_long_ttl_and_the_prewarm_ride_on_the_options() {
+        let cache = ExplicitCache {
+            ttl: CacheTtl::Long,
+        };
+        let request = Request {
+            prewarm: true,
+            ..asking(Compaction::Off)
+        };
+
+        let body = sent(&provider(Some(cache)), &request);
+
+        assert_eq!(
+            body["prompt_cache_options"],
+            json!({ "mode": "explicit", "ttl": "12h", "prewarm": true })
+        );
+    }
+
+    #[test]
+    fn the_trigger_comes_after_the_breakpoint() {
+        let cache = ExplicitCache {
+            ttl: CacheTtl::Standard,
+        };
+
+        let body = sent(&provider(Some(cache)), &asking(Compaction::Trigger));
+
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input[2]["prompt_cache_breakpoint"], true);
+        assert_eq!(input[3], json!({ "type": "compaction_trigger" }));
+    }
+
+    #[test]
+    fn what_the_endpoint_refused_is_not_sent_again() {
+        let cache = ExplicitCache {
+            ttl: CacheTtl::Standard,
+        };
+        let provider = provider(Some(cache));
+        let request = asking(Compaction::Threshold(1_000));
+        let carried = provider.inner.extras(&request, Endpoint::Responses);
+        assert_eq!(
+            carried,
+            Extras {
+                compaction: true,
+                cache_options: true
+            }
+        );
+        let error = |message: &str| ProviderError {
+            kind: ErrorKind::InvalidRequest,
+            message: message.into(),
+        };
+
+        let blamed = provider
+            .inner
+            .refuse(carried, &error("Unknown parameter: context_management"));
+
+        assert_eq!(
+            blamed,
+            Extras {
+                compaction: true,
+                cache_options: false
+            }
+        );
+        let body = sent(&provider, &request);
+        assert!(body.get("context_management").is_none());
+        assert!(body.get("prompt_cache_options").is_some());
+        assert!(!provider.capabilities("gpt-5.5").server_compaction);
+
+        let blamed = provider.inner.refuse(
+            provider.inner.extras(&request, Endpoint::Responses),
+            &error("bad request"),
+        );
+        assert!(
+            blamed.cache_options,
+            "no word names it: all that was carried"
+        );
+        assert!(
+            sent(&provider, &request)
+                .get("prompt_cache_options")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn only_a_reasoning_model_compacts_on_the_server() {
+        let provider = provider(None);
+
+        assert!(provider.capabilities("gpt-5.5").server_compaction);
+        assert!(!provider.capabilities("gpt-4.1").server_compaction);
+        assert_eq!(provider.capabilities("gpt-5.5").min_cached_turn, 0);
+    }
+
+    #[test]
+    fn the_body_of_the_compaction_never_changes_the_configuration() {
+        let provider = provider(None);
+        let request = asking(Compaction::Off);
+
+        let body: Value =
+            serde_json::from_str(&provider.inner.compact_body(&request).text()).unwrap();
+
+        assert_eq!(
+            body.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["input", "instructions", "model"]
+        );
+        assert!(!body.to_string().contains("configuration_update"));
+        assert_eq!(body["input"].as_array().map(Vec::len), Some(3));
+    }
+
+    #[test]
+    fn a_compaction_item_goes_back_as_the_api_wrote_it() {
+        let item = json!({ "type": "compaction", "id": "cmp_1", "encrypted_content": "opaque" });
+        let block = compaction_block(&item);
+
+        assert!(block.is_compaction());
+        let kept = items(&Message {
+            role: Role::User,
+            content: vec![block],
+        });
+        assert_eq!(kept, [item]);
+        let other = ContentBlock::Thinking {
+            thinking: String::new(),
+            signature: format!("{REASONING_PREFIX}{{}}"),
+        };
+        assert!(!other.is_compaction());
     }
 }

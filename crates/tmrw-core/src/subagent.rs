@@ -130,7 +130,8 @@ impl SubagentRunner for Subagents {
                 .host
                 .effort()
                 .or(tmrw_context::Profile::of(&model).effort()),
-            budget: ContextBudget::new(&model, capabilities.max_context),
+            budget: ContextBudget::new(&model, capabilities.max_context)
+                .with_server_compaction(capabilities.server_compaction),
             outputs: ToolOutputs::new(
                 SessionId(id.clone()),
                 self.tool_output.clone(),

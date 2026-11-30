@@ -37,6 +37,7 @@ impl History {
                 self.replace_all(masking.messages);
             }
             ContextEdit::Compact { summary, kept, .. } => self.compact(summary, *kept),
+            ContextEdit::Opaque { blocks, kept, .. } => self.compact_opaque(blocks, *kept),
         }
     }
 
@@ -107,6 +108,35 @@ impl History {
         });
         for message in tail {
             next.fold(Recorded::new(message.message()));
+        }
+        *self = next;
+    }
+
+    /// The conversation as the provider's compaction begins it: the project context if the first
+    /// message has it, the message that holds `items`, then the last `kept` messages from what
+    /// follows the items they hold.
+    pub(crate) fn compact_opaque(&mut self, items: &[ContentBlock], kept: usize) {
+        let messages = self.transcript.messages();
+        let tail = &messages[messages.len() - kept.min(messages.len())..];
+        let mut next = History::default();
+        if let Some(head) = messages.first().and_then(context_block) {
+            next.record(Message {
+                role: Role::User,
+                content: vec![head],
+            });
+        }
+        next.record(Message {
+            role: Role::User,
+            content: items.to_vec(),
+        });
+        for message in tail {
+            let Message { role, mut content } = message.message();
+            if let Some(last) = content.iter().rposition(ContentBlock::is_compaction) {
+                content.drain(..=last);
+            }
+            if !content.is_empty() {
+                next.fold(Recorded::new(Message { role, content }));
+            }
         }
         *self = next;
     }
@@ -421,6 +451,91 @@ mod tests {
             "the prompt joins it"
         );
         assert_eq!(sent.len(), 8, "the first of the eight messages is joined");
+    }
+
+    fn item(body: &str) -> ContentBlock {
+        ContentBlock::Thinking {
+            thinking: String::new(),
+            signature: format!("openai-compaction:{body}"),
+        }
+    }
+
+    fn compacted_by_the_provider(history: &mut History, blocks: Vec<ContentBlock>, kept: usize) {
+        history.apply(&ContextEdit::Opaque {
+            blocks,
+            kept,
+            trigger: CompactTrigger::Auto,
+            tokens_before: 0,
+            tokens_after: 0,
+        });
+    }
+
+    #[test]
+    fn the_items_of_a_provider_compaction_replace_the_conversation_and_keep_the_context() {
+        let mut history = History::default();
+        let context = "<system-reminder>\nAs you answer the user's questions, you can use the \
+                       following context:\n# claudeMd\nrules\n</system-reminder>";
+        history.record(Message {
+            role: Role::User,
+            content: vec![
+                ContentBlock::Text {
+                    text: context.into(),
+                },
+                ContentBlock::Text {
+                    text: "first prompt".into(),
+                },
+            ],
+        });
+        history.record(text(Role::Assistant, "answer"));
+        compacted_by_the_provider(&mut history, vec![item("a"), item("b")], 0);
+
+        // The context and the items are consecutive user blocks: one message.
+        let sent = history.request().messages();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].role(), Role::User);
+        let content = sent[0].message().content;
+        assert!(matches!(&content[0], ContentBlock::Text { text } if text == context));
+        assert_eq!(content[1..], [item("a"), item("b")]);
+        assert!(!sent[0].content_json().contains("first prompt"));
+        assert_eq!(history.bytes(), sent.iter().map(size).sum::<u64>());
+    }
+
+    #[test]
+    fn the_message_that_carries_the_compaction_goes_on_after_its_items() {
+        let mut history = session(2, 100);
+        history.record(text(Role::User, "next"));
+        // The reply of a call that compacted: the item, the reasoning after it, then the answer.
+        let reasoning = ContentBlock::Thinking {
+            thinking: String::new(),
+            signature: "openai-reasoning:r".into(),
+        };
+        history.record(Message {
+            role: Role::Assistant,
+            content: vec![
+                item("a"),
+                reasoning.clone(),
+                ContentBlock::Text { text: "ok".into() },
+            ],
+        });
+        compacted_by_the_provider(&mut history, vec![item("a")], 1);
+
+        let sent = history.request().messages();
+        assert_eq!(sent.len(), 2, "the items, then what the model said");
+        assert_eq!(sent[0].message().content, vec![item("a")]);
+        let content = sent[1].message().content;
+        assert_eq!(content.len(), 2, "the item itself is not repeated");
+        assert_eq!(content[0], reasoning, "the reasoning after it is kept");
+    }
+
+    #[test]
+    fn a_message_that_held_only_the_item_leaves_nothing_after_it() {
+        let mut history = session(1, 100);
+        history.record(Message {
+            role: Role::Assistant,
+            content: vec![item("a")],
+        });
+        compacted_by_the_provider(&mut history, vec![item("a")], 1);
+        assert_eq!(history.request().messages().len(), 1);
     }
 
     #[test]

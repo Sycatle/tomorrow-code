@@ -588,6 +588,7 @@ fn cache_turn(read: u64, miss: Option<MissCause>) -> CacheTurn {
         input: 7,
         miss,
         idle_secs: miss.map(|_| 3_700),
+        reprocessed: 0,
     }
 }
 

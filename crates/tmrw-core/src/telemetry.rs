@@ -55,6 +55,11 @@ pub struct CacheSummary {
     /// What the cache saved against the same calls without one, in USD; `None` for a model
     /// without a known price.
     pub saved_usd: Option<f64>,
+    /// The input tokens the cache would have served had the short calls added more to the
+    /// conversation: the provider caches a call only from a minimum of tokens added (Gemini 4:
+    /// 2 050) and processes the last ones of a shorter call again at the full price.
+    #[serde(default)]
+    pub reprocessed: u64,
 }
 
 impl CacheSummary {
@@ -92,6 +97,10 @@ pub(crate) struct CacheLedger {
     misses: BTreeMap<MissCause, u64>,
     total: Usage,
     last: Option<CacheTurn>,
+    /// What a call must add for the provider to cache the addition (`min_cached_turn`).
+    step: u64,
+    /// The tokens the short calls had processed again.
+    reprocessed: u64,
 }
 
 impl CacheLedger {
@@ -106,6 +115,8 @@ impl CacheLedger {
             misses: BTreeMap::new(),
             total: Usage::default(),
             last: None,
+            step: capabilities.min_cached_turn,
+            reprocessed: 0,
         }
     }
 
@@ -114,7 +125,8 @@ impl CacheLedger {
     pub(crate) fn resumed(model: &str, capabilities: &Capabilities, turns: &[CacheTurn]) -> Self {
         let mut ledger = Self::new(model, capabilities);
         for turn in turns {
-            ledger.record(*turn);
+            // The journal does not hold what the short calls cost: it is worked out again.
+            ledger.record(turn.short_by(ledger.last.as_ref(), ledger.step));
             ledger.total = ledger.total
                 + Usage {
                     input_tokens: turn.input,
@@ -130,6 +142,7 @@ impl CacheLedger {
     /// Counts `turn`, but for what it adds to `total`.
     fn record(&mut self, turn: CacheTurn) {
         self.turns += 1;
+        self.reprocessed += turn.reprocessed;
         if let Some(cause) = turn.miss {
             *self.misses.entry(cause).or_default() += 1;
         }
@@ -183,7 +196,7 @@ impl CacheLedger {
             },
             ..miss
         });
-        let turn = CacheTurn::new(usage, miss);
+        let turn = CacheTurn::new(usage, miss).short_by(self.last.as_ref(), self.step);
         self.record(turn);
         self.total = self.total + cache_part(usage);
         Some(turn)
@@ -198,6 +211,7 @@ impl CacheLedger {
             input: self.total.input_tokens,
             last: self.last,
             saved_usd: self.total.cache_saving_usd(&self.model),
+            reprocessed: self.reprocessed,
         }
     }
 
@@ -351,6 +365,48 @@ mod tests {
         let again = ledger.finish(&usage(10, 0, 900)).unwrap();
         assert_eq!(again.miss, Some(MissCause::Unknown));
         assert_eq!(ledger.summary().turns, 3);
+    }
+
+    #[test]
+    fn the_calls_too_short_to_be_cached_are_summed_and_worked_out_again_on_resume() {
+        let capabilities = Capabilities {
+            cache: CacheMode::Automatic,
+            min_cached_turn: 2_050,
+            ..Capabilities::default()
+        };
+        let mut ledger = CacheLedger::new("gemini-4-pro", &capabilities);
+        let calls = [
+            usage(5_100, 0, 0),
+            usage(300, 5_000, 0),
+            usage(3_000, 5_300, 0),
+            usage(100, 8_300, 0),
+        ];
+        let turns: Vec<_> = calls
+            .iter()
+            .map(|call| ledger.finish(call).unwrap())
+            .collect();
+
+        // 200 added: the last 2 050 tokens are processed again, 2 050 - 200 of them held.
+        assert_eq!(turns[1].reprocessed, 1_850);
+        assert_eq!(turns[2].reprocessed, 0, "3 000 added are cached whole");
+        assert_eq!(turns[3].reprocessed, 1_950);
+        assert_eq!(ledger.summary().reprocessed, 3_800);
+
+        // The journal keeps no such figure: the ledger of a resume finds it again.
+        let journaled: Vec<_> = turns
+            .iter()
+            .map(|turn| CacheTurn {
+                reprocessed: 0,
+                ..*turn
+            })
+            .collect();
+        let resumed = CacheLedger::resumed("gemini-4-pro", &capabilities, &journaled);
+        assert_eq!(resumed.summary().reprocessed, 3_800);
+
+        // A provider with no minimum never has any.
+        let mut plain = CacheLedger::new("gemini-4-pro", &Capabilities::default());
+        plain.finish(&calls[0]);
+        assert_eq!(plain.finish(&calls[1]).unwrap().reprocessed, 0);
     }
 
     #[test]

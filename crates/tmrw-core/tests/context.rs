@@ -16,8 +16,8 @@ use tmrw_core::{
     JournaledMessage, ResumedHistory, SessionId,
 };
 use tmrw_provider::{
-    AccountSwitch, Capabilities, ContentBlock, ErrorKind, Message, Provider, ProviderError,
-    Request, Role, SharedMessage, StopReason, StreamEvent, ToolSpec, Usage,
+    AccountSwitch, Capabilities, Compacted, Compaction, ContentBlock, ErrorKind, Message, Provider,
+    ProviderError, Request, Role, SharedMessage, StopReason, StreamEvent, ToolSpec, Usage,
 };
 use tmrw_tools::{Tool, ToolRegistry};
 use tokio::sync::mpsc;
@@ -43,6 +43,23 @@ struct Simulated {
     /// A model that signs its reasoning, as the Anthropic ones that preserve it: what each of its
     /// blocks was written on, by signature. `None` for a model that writes none.
     signed: Option<Mutex<HashMap<String, Vec<String>>>>,
+    /// How the model compacts on its own side, as the OpenAI ones do.
+    server: Server,
+}
+
+/// What the simulated provider does of the compaction of the Responses API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Server {
+    /// None: the provider declares no compaction of its own.
+    None,
+    /// It compacts once the request holds the tokens it was asked for, at an order, or at the
+    /// endpoint; its items replace the conversation.
+    Compacts,
+    /// It compacts at an order or at the endpoint, and lets the threshold go unserved.
+    OnOrder,
+    /// It declares the compaction, leaves the threshold unserved and refuses the order to compact
+    /// and the endpoint.
+    Declines,
 }
 
 /// How the simulated model answers when asked for a summary.
@@ -67,7 +84,15 @@ impl Simulated {
             summaries: Mutex::new(Summaries::Written),
             reports_usage: AtomicBool::new(true),
             signed: None,
+            server: Server::None,
         })
+    }
+
+    /// A model of OpenAI, which writes its reasoning at each call and compacts as `server` says.
+    fn openai(window: u64, server: Server) -> Arc<Self> {
+        let mut model = Arc::into_inner(Self::new(window)).expect("a new provider is not shared");
+        model.server = server;
+        Arc::new(model)
     }
 
     /// A model that signs its reasoning, and that the API refuses a request to when a message
@@ -130,6 +155,21 @@ fn prefixes(request: &Request) -> Vec<String> {
         .collect()
 }
 
+/// An item of the compaction of the provider, as its adapter hands it to the core.
+fn item(n: usize) -> ContentBlock {
+    ContentBlock::Thinking {
+        thinking: String::new(),
+        signature: format!("openai-compaction:{n}"),
+    }
+}
+
+fn reasoning_of(n: usize) -> ContentBlock {
+    ContentBlock::Thinking {
+        thinking: String::new(),
+        signature: format!("openai-reasoning:{n}"),
+    }
+}
+
 fn asks_for_a_summary(request: &Request) -> bool {
     request
         .messages
@@ -161,6 +201,10 @@ impl Provider for Simulated {
         if let Err(error) = self.check_prefix(&request) {
             return futures::stream::iter([Err(error)]).boxed();
         }
+        let ordered = request.compaction == Compaction::Trigger;
+        if ordered && !self.compacts_on_order() {
+            return futures::stream::iter([Err(self.refusal())]).boxed();
+        }
         if asked && summary == Summaries::Fail {
             let error = ProviderError {
                 kind: ErrorKind::Server,
@@ -171,7 +215,9 @@ impl Provider for Simulated {
         if asked && summary == Summaries::Hang {
             return futures::stream::pending().boxed();
         }
-        let (content, stop_reason) = if asked && summary == Summaries::CutShort {
+        let (content, stop_reason) = if ordered {
+            (item(n), StopReason::EndTurn)
+        } else if asked && summary == Summaries::CutShort {
             let text = "<analysis>thinking</analysis><summary>1. Primary Request and".to_owned();
             (ContentBlock::Text { text }, StopReason::MaxTokens)
         } else if asked {
@@ -197,6 +243,15 @@ impl Provider for Simulated {
             false => Usage::default(),
         };
         let mut blocks = vec![content];
+        if self.server != Server::None && !asked && !ordered {
+            blocks.insert(0, reasoning_of(n));
+            // Over the threshold it was given, the provider compacts ahead of what it says.
+            if self.server == Server::Compacts
+                && matches!(request.compaction, Compaction::Threshold(at) if input_tokens >= at)
+            {
+                blocks.insert(0, item(n));
+            }
+        }
         if let (Some(signed), false) = (&self.signed, asked) {
             let signature = format!("signature {n}");
             signed
@@ -222,10 +277,42 @@ impl Provider for Simulated {
         .boxed()
     }
 
+    fn compact(&self, request: Request) -> BoxFuture<'static, Result<Compacted, ProviderError>> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.requests.lock().unwrap().push(request);
+        let reply = match self.compacts_on_order() {
+            true => Ok(Compacted {
+                blocks: vec![item(0)],
+                usage: Usage {
+                    input_tokens: 100,
+                    output_tokens: 10,
+                    ..Usage::default()
+                },
+            }),
+            false => Err(self.refusal()),
+        };
+        Box::pin(async move { reply })
+    }
+
     fn capabilities(&self, _model: &str) -> Capabilities {
         Capabilities {
             max_context: self.window,
+            server_compaction: self.server != Server::None,
             ..Capabilities::default()
+        }
+    }
+}
+
+impl Simulated {
+    fn compacts_on_order(&self) -> bool {
+        matches!(self.server, Server::Compacts | Server::OnOrder)
+    }
+
+    /// What a provider that refuses the compaction answers.
+    fn refusal(&self) -> ProviderError {
+        ProviderError {
+            kind: ErrorKind::InvalidRequest,
+            message: "the endpoint refused the server compaction".into(),
         }
     }
 }
@@ -1046,4 +1133,262 @@ async fn a_masking_already_in_the_journal_is_replayed_as_it_was_on_a_model_that_
         );
         assert_eq!(masks(&after), 0, "{model}");
     }
+}
+
+const GPT: &str = "gpt-5.6";
+
+fn opaque_edits(journal: &RecordingJournal) -> Vec<ContextEdit> {
+    journal
+        .parsed_edits()
+        .into_iter()
+        .filter(|edit| matches!(edit, ContextEdit::Opaque { .. }))
+        .collect()
+}
+
+/// Whether `after` is the conversation of `before` with something added at the end.
+fn extends(before: &Request, after: &Request) -> bool {
+    let (before, after) = (before.messages.messages(), after.messages.messages());
+    before.len() <= after.len()
+        && before
+            .iter()
+            .zip(&after)
+            .all(|(a, b)| a.role() == b.role() && a.content_json() == b.content_json())
+}
+
+/// Whether the message after the items of a request starts with the reasoning written by the call
+/// that compacted.
+fn reasoning_follows_the_items(request: &Request) -> bool {
+    let sent = request.messages.messages();
+    let Some(at) = sent.iter().position(|message| {
+        message
+            .message()
+            .content
+            .iter()
+            .any(ContentBlock::is_compaction)
+    }) else {
+        return false;
+    };
+    let ContentBlock::Thinking { signature, .. } = &sent[at].message().content[0] else {
+        return false;
+    };
+    let n = signature.trim_start_matches("openai-compaction:");
+    sent.get(at + 1).is_some_and(|next| {
+        next.message().content.first() == Some(&reasoning_of(n.parse().unwrap()))
+    })
+}
+
+#[tokio::test]
+async fn an_openai_session_is_compacted_by_the_provider_with_no_drift_and_resumes_the_same() {
+    let provider = Simulated::openai(WINDOW, Server::Compacts);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut live = Harness::open(
+        &core_on(GPT, provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    let mut compacted = 0;
+    for turn in 1..=60 {
+        let events = live.turn(&format!("prompt {turn}")).await;
+        assert!(
+            matches!(events.last(), Some(Event::TurnEnd { .. })),
+            "turn {turn}: {:?}",
+            events.last()
+        );
+        compacted += compactions(&events);
+    }
+    assert!(compacted >= 3, "{compacted} compactions");
+
+    // The provider did it at the threshold: no summary, no order, no masking.
+    let requests = provider.requests();
+    assert_eq!(provider.summary_requests(), 0);
+    assert!(
+        requests
+            .iter()
+            .all(|request| matches!(request.compaction, Compaction::Threshold(_)))
+    );
+    assert_eq!(masks(&journal), 0);
+    assert_eq!(opaque_edits(&journal).len(), compacted);
+    assert_eq!(journal.parsed_edits().len(), compacted);
+    assert!(
+        provider.tokens().iter().all(|tokens| *tokens < WINDOW),
+        "the largest request is {} tokens",
+        provider.tokens().iter().max().unwrap()
+    );
+
+    // The client rewrites nothing of its own: a request is the one before it and what came after,
+    // except at the compactions, where the items stand for everything before.
+    let breaks: Vec<_> = requests
+        .windows(2)
+        .filter(|pair| !extends(&pair[0], &pair[1]))
+        .collect();
+    assert_eq!(breaks.len(), compacted, "drift outside of the compactions");
+    // The reasoning of the call that compacted goes on after its items.
+    for pair in &breaks {
+        assert!(reasoning_follows_the_items(&pair[1]));
+    }
+
+    // A resume from the journal sends what the live session sends next.
+    let resumed_provider = Simulated::openai(WINDOW, Server::Compacts);
+    let history = ResumedHistory::replay(&sid(), journal.rows(), journal.edits()).unwrap();
+    let mut resumed = Harness::open(
+        &core_on(
+            GPT,
+            resumed_provider.clone(),
+            Arc::new(RecordingJournal::default()),
+        ),
+        history,
+    );
+    live.turn("after").await;
+    resumed.turn("after").await;
+    assert_eq!(
+        resumed_provider.requests()[0].messages,
+        provider.requests()[requests.len()].messages,
+        "the first request after the resume"
+    );
+}
+
+#[tokio::test]
+async fn the_order_to_compact_replaces_the_summary_when_the_provider_does_not_serve_the_threshold()
+{
+    let provider = Simulated::openai(WINDOW, Server::OnOrder);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core_on(GPT, provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    let mut compacted = 0;
+    for turn in 1..=60 {
+        let events = session.turn(&format!("prompt {turn}")).await;
+        assert!(
+            matches!(events.last(), Some(Event::TurnEnd { .. })),
+            "turn {turn}: {:?}",
+            events.last()
+        );
+        compacted += compactions(&events);
+    }
+    assert!(compacted >= 3, "{compacted} compactions");
+    let orders = provider
+        .requests()
+        .iter()
+        .filter(|request| request.compaction == Compaction::Trigger)
+        .count();
+    assert_eq!(orders, compacted, "one order per compaction");
+    assert_eq!(provider.summary_requests(), 0);
+    assert_eq!(opaque_edits(&journal).len(), compacted);
+    assert_eq!(masks(&journal), 0);
+    assert!(provider.tokens().iter().all(|tokens| *tokens < WINDOW));
+}
+
+#[tokio::test]
+async fn a_manual_compaction_on_openai_goes_through_the_endpoint_and_keeps_nothing_but_the_items() {
+    let provider = Simulated::openai(200_000, Server::Compacts);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core_on(GPT, provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    for turn in 1..=3 {
+        session.turn(&format!("prompt {turn}")).await;
+    }
+    let Event::Compacted {
+        trigger,
+        tokens_before,
+        tokens_after,
+        usage,
+        ..
+    } = session.compact(None).await
+    else {
+        panic!("a compaction was expected");
+    };
+    assert_eq!(trigger, CompactTrigger::Manual);
+    assert!(tokens_after < tokens_before);
+    assert_eq!(usage.input_tokens, 100, "what the endpoint consumed");
+    assert_eq!(provider.summary_requests(), 0);
+    assert!(matches!(
+        opaque_edits(&journal).as_slice(),
+        [ContextEdit::Opaque {
+            kept: 0,
+            trigger: CompactTrigger::Manual,
+            ..
+        }]
+    ));
+
+    session.turn("next").await;
+    let next = provider.requests().pop().unwrap();
+    let sent = next.messages.messages();
+    // The prompt joins the items, which are consecutive user blocks.
+    assert_eq!(sent[0].message().content.first(), Some(&item(0)));
+    assert!(told(&next).contains("next") && !told(&next).contains("prompt 3"));
+}
+
+#[tokio::test]
+async fn instructions_for_the_summary_are_not_served_by_the_provider_compaction() {
+    let provider = Simulated::openai(200_000, Server::Compacts);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core_on(GPT, provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    for turn in 1..=3 {
+        session.turn(&format!("prompt {turn}")).await;
+    }
+    assert!(matches!(
+        session.compact(Some("keep the file names")).await,
+        Event::Compacted { .. }
+    ));
+    assert_eq!(provider.summary_requests(), 1);
+    assert_eq!(compaction_edits(&journal), 1);
+    assert!(opaque_edits(&journal).is_empty());
+}
+
+#[tokio::test]
+async fn an_openai_model_that_refuses_its_compaction_is_summarized_by_the_session_and_not_asked_again()
+ {
+    let provider = Simulated::openai(WINDOW, Server::Declines);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core_on(GPT, provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    let mut compacted = 0;
+    for turn in 1..=60 {
+        let events = session.turn(&format!("prompt {turn}")).await;
+        assert!(
+            matches!(events.last(), Some(Event::TurnEnd { .. })),
+            "turn {turn}: {:?}",
+            events.last()
+        );
+        compacted += compactions(&events);
+    }
+    assert!(compacted >= 3, "{compacted} compactions");
+    let requests = provider.requests();
+    let orders = requests
+        .iter()
+        .filter(|request| request.compaction == Compaction::Trigger)
+        .count();
+    assert_eq!(
+        orders, 1,
+        "refused once, then the session goes on by itself"
+    );
+    assert_eq!(provider.summary_requests(), compacted);
+    assert_eq!(compaction_edits(&journal), compacted);
+    assert!(opaque_edits(&journal).is_empty());
+    assert_eq!(requests.last().unwrap().compaction, Compaction::Off);
+}
+
+#[tokio::test]
+async fn a_provider_without_compaction_is_never_asked_for_one() {
+    let provider = Simulated::new(WINDOW);
+    let mut session = Harness::open(
+        &core(provider.clone(), Arc::new(RecordingJournal::default())),
+        ResumedHistory::default(),
+    );
+    for turn in 1..=20 {
+        session.turn(&format!("prompt {turn}")).await;
+    }
+    assert!(
+        provider
+            .requests()
+            .iter()
+            .all(|request| request.compaction == Compaction::Off)
+    );
 }

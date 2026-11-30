@@ -771,8 +771,10 @@ mod tests {
                         input: 100,
                         miss: None,
                         idle_secs: None,
+                        reprocessed: 0,
                     }),
                     saved_usd: Some(0.0213),
+                    reprocessed: 0,
                 },
                 bounded: BoundedOutputs {
                     count: 2,

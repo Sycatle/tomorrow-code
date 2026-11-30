@@ -554,6 +554,9 @@ un résumé ; un chapitre laisse l'historique au journal).
    avec l'en-tête bêta `thinking-binding-controls-2026-08-01`, envoyé seulement si la réflexion est
    active ; la réponse signale l'écart par `input_transformations`.
 3. **Durée de vie des items de compaction OpenAI** et reprise (`-c`) d'un chapitre opaque (lot 6).
+   Les items sont gardés au journal et rejoués tels quels à la reprise ; leur durée de vie reste
+   inconnue. Un item que l'API refuserait à la reprise n'a pas de repli automatique : la
+   compaction suivante le remplace.
 4. **Forme de `q` et valeur de `P_q`.** Un terme linéaire à `κ = 1` est un point de départ ; le banc
    (tâches à contexte croissant) calibre.
 5. **Loi des écarts a priori** (`π = 0,3`, `p` du retour) et conservation des écarts au journal (donnée

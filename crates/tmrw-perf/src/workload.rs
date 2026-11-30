@@ -6,7 +6,7 @@
 //! an agent reading files and running commands produces.
 
 use serde_json::json;
-use tmrw_provider::{ContentBlock, Message, Request, Role, SharedMessage};
+use tmrw_provider::{Compaction, ContentBlock, Message, Request, Role, SharedMessage};
 use tmrw_tools::ToolRegistry;
 
 /// A xorshift generator: the bench must not depend on `rand` and must replay identically.
@@ -170,6 +170,8 @@ pub fn request(turns: usize) -> Request {
         effort: None,
         cache_key: Some("session-0".into()),
         frozen_head: false,
+        compaction: Compaction::Off,
+        prewarm: false,
     }
 }
 

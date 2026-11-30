@@ -886,6 +886,20 @@ fn capabilities_are_declared_by_model() {
     );
 }
 
+#[test]
+fn gemini_4_caches_by_itself_and_declares_what_a_call_must_add_to_be_cached() {
+    let provider = GeminiProvider::with_config(GeminiConfig::default());
+    let gemini4 = provider.capabilities("gemini-4-pro");
+    assert_eq!(gemini4.cache, CacheMode::Automatic);
+    assert_eq!(gemini4.min_cached_turn, 2_050);
+    assert!(!gemini4.server_compaction);
+    assert_eq!(
+        provider.capabilities("gemini-2.5-flash").min_cached_turn,
+        0,
+        "no minimum is known for the others"
+    );
+}
+
 #[tokio::test]
 async fn a_gemini_cli_login_is_imported_and_an_api_key_account_lives_in_tmrws_own_file() {
     let dir = TempDir::new();

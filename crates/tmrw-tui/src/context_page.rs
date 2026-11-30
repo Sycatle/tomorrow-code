@@ -100,6 +100,13 @@ impl fmt::Display for ContextPage<'_> {
             )?,
             None => writeln!(f, "  Cost avoided: unknown, no price for this model")?,
         }
+        if cache.reprocessed > 0 {
+            writeln!(
+                f,
+                "  Processed again at the full price: {} tokens (calls too short to be cached)",
+                grouped(cache.reprocessed)
+            )?;
+        }
         if cache.misses.is_empty() {
             writeln!(f, "  Misses: none")?;
         } else {
@@ -145,8 +152,10 @@ mod tests {
                     input: 1_000,
                     miss: None,
                     idle_secs: None,
+                    reprocessed: 0,
                 }),
                 saved_usd: Some(0.2431),
+                reprocessed: 0,
             },
             bounded: BoundedOutputs {
                 count: 3,

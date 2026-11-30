@@ -41,12 +41,13 @@ pub use cache::{CacheMiss, CacheTurn, MissCause};
 pub use claude::ClaudeModel;
 pub use compat::{CompatConfig, CompatProvider, Endpoint, Probed, endpoints, is_local_endpoint};
 pub use gemini::{GeminiConfig, GeminiProvider};
-pub use openai::{OpenAiConfig, OpenAiProvider};
+pub use openai::{CacheTtl, ExplicitCache, OpenAiConfig, OpenAiProvider};
 pub use secret::Secret;
 pub use shared::{Recorded, SharedMessage, Transcript};
 
 use base64::Engine;
 use futures::StreamExt;
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -124,6 +125,14 @@ pub struct Capabilities {
     pub images: bool,
     /// Context window, in tokens.
     pub max_context: u64,
+    /// Compacts the conversation on its own side (OpenAI): [`Request::compaction`] is honored and
+    /// [`Provider::compact`] answers. What it keeps is opaque and encrypted, and the reasoning
+    /// survives it; a summary the client writes would not.
+    pub server_compaction: bool,
+    /// The least a call must add to what the cache holds for the addition to be cached; below it
+    /// the last tokens of the request are processed again at the full price (Gemini 4 caches a
+    /// turn only when it adds 2 050 tokens). 0 where no such step exists.
+    pub min_cached_turn: u64,
 }
 
 impl Default for Capabilities {
@@ -137,6 +146,8 @@ impl Default for Capabilities {
             thinking: false,
             images: false,
             max_context: 128_000,
+            server_compaction: false,
+            min_cached_turn: 0,
         }
     }
 }
@@ -192,6 +203,41 @@ pub trait Provider: Send + Sync {
     fn capabilities(&self, _model: &str) -> Capabilities {
         Capabilities::default()
     }
+
+    /// Has the provider compact the conversation of `request` on its own side, in a call of its
+    /// own. Only an adapter whose [`Capabilities::server_compaction`] holds answers; the error of
+    /// the others is an `InvalidRequest`, the one a refusal of the endpoint is too, and the caller
+    /// then summarizes by itself.
+    fn compact(&self, _request: Request) -> BoxFuture<'static, Result<Compacted, ProviderError>> {
+        Box::pin(async {
+            Err(ProviderError {
+                kind: ErrorKind::InvalidRequest,
+                message: "this provider has no compaction of its own".into(),
+            })
+        })
+    }
+}
+
+/// What a provider keeps of a conversation it compacted: opaque items, to be sent back as they
+/// are in place of what they replace. Each one is a [`ContentBlock::is_compaction`] block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Compacted {
+    pub blocks: Vec<ContentBlock>,
+    /// What the call of the compaction consumed.
+    pub usage: Usage,
+}
+
+/// Whether a request has the provider compact the conversation (OpenAI), and how.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Compaction {
+    #[default]
+    Off,
+    /// The provider compacts by itself once the request holds this many tokens: the compaction
+    /// item is part of the reply, ahead of what the model says.
+    Threshold(u64),
+    /// The request ends with the order to compact now. The reply holds the compaction item and
+    /// nothing the model decided.
+    Trigger,
 }
 
 /// The stream of a request that moved between accounts before it was served: one
@@ -244,6 +290,13 @@ pub struct Request {
     /// the same bytes for the whole conversation and its resumes. An adapter with explicit
     /// breakpoints ends a long-lived cached region on that block; the others ignore it.
     pub frozen_head: bool,
+    /// Has the provider compact the conversation; an adapter without
+    /// [`Capabilities::server_compaction`] ignores it.
+    pub compaction: Compaction,
+    /// The call only writes the cache for the conversation, and says nothing: the warm-up before
+    /// a fan-out or the first turn of a cold session. An adapter without an explicit cache
+    /// ignores it.
+    pub prewarm: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -377,6 +430,14 @@ impl ImageSource {
             return Err("the image is empty".to_owned());
         }
         Ok(())
+    }
+}
+
+impl ContentBlock {
+    /// An item the provider's own compaction wrote: opaque, encrypted, sent back as it is. It
+    /// replaces the conversation before it and keeps the reasoning that follows valid.
+    pub fn is_compaction(&self) -> bool {
+        matches!(self, Self::Thinking { signature, .. } if signature.starts_with(openai::COMPACTION_PREFIX))
     }
 }
 

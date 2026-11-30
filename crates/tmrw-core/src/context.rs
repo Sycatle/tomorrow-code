@@ -13,7 +13,8 @@ use tmrw_context::{
     BYTES_PER_TOKEN, ContextMeter, ContextWindow, RewritePolicy, Summary, summary_request,
 };
 use tmrw_provider::{
-    ContentBlock, ErrorKind, Message, Request, Role, StopReason, StreamEvent, ToolSpec, Usage,
+    Compaction, ContentBlock, ErrorKind, Message, ProviderError, Request, Role, StopReason,
+    StreamEvent, ToolSpec, Transcript, Usage,
 };
 
 use crate::agent::{Closed, MAX_TOKENS, Session};
@@ -22,6 +23,19 @@ use crate::{CompactTrigger, ContextEdit, Event};
 
 /// Message of the error of a compaction asked of a conversation with nothing to summarize.
 pub const NOT_ENOUGH_MESSAGES: &str = "Not enough messages to compact";
+
+/// What the compaction on the provider's side came to.
+enum Served {
+    /// The provider kept the conversation in these items.
+    Kept {
+        blocks: Vec<ContentBlock>,
+        usage: Usage,
+    },
+    /// The provider cannot, or would not: the session summarizes by itself.
+    Declined,
+    /// The call failed for a reason a summary would not mend: the `Error` to give.
+    Failed(Event),
+}
 
 /// What a session knows of the size of its conversation against the window of its model.
 pub(crate) struct ContextBudget {
@@ -38,6 +52,9 @@ pub(crate) struct ContextBudget {
     /// same reason: a window too small for its own summary, or a model that cannot write one,
     /// costs one attempt, not one at each call.
     compacted_at: Option<u64>,
+    /// The provider compacts the conversation on its own side, at the threshold of the window:
+    /// the session only steps in later, as the net under it.
+    server_compaction: bool,
 }
 
 impl ContextBudget {
@@ -50,6 +67,44 @@ impl ContextBudget {
             fixed_bytes: None,
             mask_checked_at: 0,
             compacted_at: None,
+            server_compaction: false,
+        }
+    }
+
+    /// With the compaction of the provider, where it has one.
+    #[must_use]
+    pub(crate) fn with_server_compaction(mut self, available: bool) -> Self {
+        self.server_compaction = available;
+        self
+    }
+
+    /// Whether the provider compacts on its own side: what its requests ask, and what a
+    /// compaction of the session asks it first.
+    pub(crate) fn server_compaction(&self) -> bool {
+        self.server_compaction
+    }
+
+    /// The provider turned its compaction down: the session summarizes by itself from now on.
+    pub(crate) fn server_compaction_declined(&mut self) {
+        self.server_compaction = false;
+    }
+
+    /// What a request asks of the provider's compaction: the threshold of the window, where the
+    /// cost model of the session will put its own.
+    pub(crate) fn compaction(&self) -> Compaction {
+        match self.server_compaction {
+            true => Compaction::Threshold(self.window.compact_at()),
+            false => Compaction::Off,
+        }
+    }
+
+    /// Where the session compacts by itself: at the threshold, or half way from it to the window
+    /// when the provider compacts at the threshold and has not.
+    fn compact_threshold(&self) -> u64 {
+        let at = self.window.compact_at();
+        match self.server_compaction {
+            true => at + self.window.size().saturating_sub(at) / 2,
+            false => at,
         }
     }
 
@@ -110,7 +165,7 @@ impl ContextBudget {
     }
 
     fn wants_compaction(&self, tokens: u64, history_bytes: u64) -> bool {
-        tokens >= self.window.compact_at()
+        tokens >= self.compact_threshold()
             && self
                 .compacted_at
                 .is_none_or(|at| history_bytes >= at.saturating_add(self.batch_bytes()))
@@ -200,6 +255,10 @@ impl Session {
     /// asks for the summary: with the same model, system, tools and cache key, it reads the
     /// prefix the session has already paid for from the cache.
     ///
+    /// Where the provider compacts on its own side and no `instructions` ask for another summary,
+    /// it does: the reasoning of the model survives its compaction, and a summary of the session
+    /// would drop it. The session writes the summary itself when the provider cannot or will not.
+    ///
     /// Returns `Compacted`, or the `Error` that says why not, the history unchanged.
     pub(crate) async fn compact(
         &mut self,
@@ -210,6 +269,23 @@ impl Session {
             return Ok(self.error(ErrorKind::InvalidRequest, NOT_ENOUGH_MESSAGES.into()));
         }
         let tokens_before = self.tokens();
+        if instructions.is_none() && self.budget.server_compaction() {
+            match self.compact_on_server(trigger).await? {
+                Served::Kept { blocks, usage } => {
+                    // Everything the provider saw is in its items: no message stays.
+                    let edit = ContextEdit::Opaque {
+                        blocks,
+                        kept: 0,
+                        trigger,
+                        tokens_before,
+                        tokens_after: 0,
+                    };
+                    return self.commit(edit, trigger, tokens_before, usage).await;
+                }
+                Served::Failed(error) => return Ok(error),
+                Served::Declined => self.budget.server_compaction_declined(),
+            }
+        }
         let kept = match trigger {
             // In the middle of a turn: what the turn is doing is in the summary.
             CompactTrigger::Auto => 0,
@@ -220,25 +296,30 @@ impl Session {
             Err(error) => return Ok(error),
         };
 
-        let mut edit = ContextEdit::Compact {
+        let edit = ContextEdit::Compact {
             summary: summary.into_text(),
             kept,
             trigger,
             tokens_before,
             tokens_after: 0,
         };
+        self.commit(edit, trigger, tokens_before, usage).await
+    }
+
+    /// Applies the compaction `edit` to the history, journals it and tells the host. `usage` is
+    /// what the call that made it consumed.
+    async fn commit(
+        &mut self,
+        edit: ContextEdit,
+        trigger: CompactTrigger,
+        tokens_before: u64,
+        usage: Usage,
+    ) -> Result<Event, Closed> {
         self.history.apply(&edit);
         self.cache.edited();
         self.budget.compacted(self.history.bytes());
         let tokens_after = self.tokens();
-        if let ContextEdit::Compact {
-            tokens_after: after,
-            ..
-        } = &mut edit
-        {
-            *after = tokens_after;
-        }
-        self.journal_edit(&edit).await;
+        self.journal_edit(&edit.leaving(tokens_after)).await;
         Ok(Event::Compacted {
             session_id: self.id.clone(),
             trigger,
@@ -246,6 +327,107 @@ impl Session {
             tokens_after,
             usage,
         })
+    }
+
+    /// The provider answered a request with its own compaction in it (`blocks`, the items), which
+    /// came ahead of what the model said: the conversation goes on from the items, and from what
+    /// follows them in the message, which is the last one. Returns `Compacted`, to be told after
+    /// the message.
+    pub(crate) async fn adopt_compaction(
+        &mut self,
+        blocks: Vec<ContentBlock>,
+    ) -> Result<Event, Closed> {
+        let tokens_before = self.tokens();
+        let edit = ContextEdit::Opaque {
+            blocks,
+            kept: 1,
+            trigger: CompactTrigger::Auto,
+            tokens_before,
+            tokens_after: 0,
+        };
+        // What the call consumed was counted with the message.
+        self.commit(edit, CompactTrigger::Auto, tokens_before, Usage::default())
+            .await
+    }
+
+    /// Has the provider compact the conversation: with its own endpoint for a compaction asked
+    /// for, with the trigger of a request in the middle of a turn, where the call is already
+    /// the one that goes on after.
+    async fn compact_on_server(&mut self, trigger: CompactTrigger) -> Result<Served, Closed> {
+        let compaction = match trigger {
+            CompactTrigger::Auto => Compaction::Trigger,
+            CompactTrigger::Manual => Compaction::Off,
+        };
+        let request = self.request(self.history.request(), compaction);
+        let outcome = match trigger {
+            CompactTrigger::Manual => self
+                .provider
+                .compact(request)
+                .await
+                .map(|compacted| (compacted.blocks, compacted.usage)),
+            CompactTrigger::Auto => match self.collect(request).await? {
+                Ok((message, usage, _)) => {
+                    self.cache_call(&usage).await?;
+                    let blocks = message
+                        .content
+                        .into_iter()
+                        .filter(ContentBlock::is_compaction)
+                        .collect();
+                    Ok((blocks, usage))
+                }
+                Err(error) => Err(error),
+            },
+        };
+        Ok(match outcome {
+            Ok((blocks, usage)) if !blocks.is_empty() => Served::Kept { blocks, usage },
+            // A reply with no item was no compaction: the provider took the request for another.
+            Ok(_) => Served::Declined,
+            Err(error) if error.kind == ErrorKind::InvalidRequest => Served::Declined,
+            Err(error) => Served::Failed(self.error(error.kind, error.message)),
+        })
+    }
+
+    /// The request of a call of the session over `messages`.
+    pub(crate) fn request(&self, messages: Transcript, compaction: Compaction) -> Request {
+        Request {
+            model: self.model.clone(),
+            system: self.system.clone(),
+            messages,
+            tools: self.specs.clone(),
+            max_tokens: MAX_TOKENS,
+            effort: self.effort,
+            // One conversation is one cache key: its calls share their prefix.
+            cache_key: Some(self.id.0.clone()),
+            frozen_head: self.frozen_head,
+            compaction,
+            prewarm: false,
+        }
+    }
+
+    /// Streams `request` to its end, telling the host of the account moves on the way.
+    async fn collect(
+        &mut self,
+        request: Request,
+    ) -> Result<Result<(Message, Usage, StopReason), ProviderError>, Closed> {
+        let mut stream = self.provider.stream(request);
+        let mut reply = None;
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(StreamEvent::AccountSwitch(switch)) => self.switched(switch).await?,
+                Ok(StreamEvent::CacheMiss(miss)) => self.cache.diagnosed(miss),
+                Ok(StreamEvent::MessageDone {
+                    message,
+                    usage,
+                    stop_reason,
+                }) => reply = Some((message, usage, stop_reason)),
+                Ok(_) => {}
+                Err(error) => return Ok(Err(error)),
+            }
+        }
+        Ok(reply.ok_or_else(|| ProviderError {
+            kind: ErrorKind::Network,
+            message: "the provider stream ended before the reply was complete".into(),
+        }))
     }
 
     /// Asks the model for the summary of the conversation, `kept` last messages of which stay as
@@ -264,35 +446,10 @@ impl Session {
                 text: summary_request(instructions, kept > 0),
             }],
         };
-        let mut stream = self.provider.stream(Request {
-            model: self.model.clone(),
-            system: self.system.clone(),
-            messages: self.history.request_after(asked),
-            tools: self.specs.clone(),
-            max_tokens: MAX_TOKENS,
-            effort: self.effort,
-            cache_key: Some(self.id.0.clone()),
-            frozen_head: self.frozen_head,
-        });
-        let mut reply = None;
-        while let Some(item) = stream.next().await {
-            match item {
-                Ok(StreamEvent::AccountSwitch(switch)) => self.switched(switch).await?,
-                Ok(StreamEvent::CacheMiss(miss)) => self.cache.diagnosed(miss),
-                Ok(StreamEvent::MessageDone {
-                    message,
-                    usage,
-                    stop_reason,
-                }) => reply = Some((message, usage, stop_reason)),
-                Ok(_) => {}
-                Err(err) => return Ok(Err(self.error(err.kind, err.message))),
-            }
-        }
-        let Some((message, usage, stop_reason)) = reply else {
-            return Ok(Err(self.error(
-                ErrorKind::Network,
-                "the provider stream ended before the summary was complete".into(),
-            )));
+        let request = self.request(self.history.request_after(asked), Compaction::Off);
+        let (message, usage, stop_reason) = match self.collect(request).await? {
+            Ok(reply) => reply,
+            Err(error) => return Ok(Err(self.error(error.kind, error.message))),
         };
         self.cache_call(&usage).await?;
         let text = message
