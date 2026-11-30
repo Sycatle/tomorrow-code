@@ -136,7 +136,7 @@ impl Core {
                 capabilities.max_context,
                 (*self.context).clone(),
             )
-            .with_server_compaction(capabilities.server_compaction),
+            .with_provider(&capabilities),
             reads_images: capabilities.images,
         };
         tokio::spawn(run_session(session, command_rx, desk));
@@ -375,6 +375,7 @@ impl Session {
                     }
                     Ok(StreamEvent::AccountSwitch(switch)) => self.switched(switch).await?,
                     Ok(StreamEvent::CacheMiss(miss)) => self.cache.diagnosed(miss),
+                    Ok(StreamEvent::Declined { feature }) => self.declined(feature),
                     Ok(StreamEvent::MessageDone {
                         message,
                         usage,

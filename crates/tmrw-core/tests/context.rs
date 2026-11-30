@@ -19,7 +19,7 @@ use tmrw_core::{
 };
 use tmrw_provider::{
     AccountSwitch, CacheMode, CacheTurn, Capabilities, Compacted, Compaction, ContentBlock,
-    ErrorKind, Message, MissCause, Provider, ProviderError, Request, Role, SharedMessage,
+    ErrorKind, Feature, Message, MissCause, Provider, ProviderError, Request, Role, SharedMessage,
     StopReason, StreamEvent, ToolSpec, Usage,
 };
 use tmrw_tools::{Tool, ToolRegistry};
@@ -48,6 +48,18 @@ struct Simulated {
     signed: Option<Mutex<HashMap<String, Vec<String>>>>,
     /// How the model compacts on its own side, as the OpenAI ones do.
     server: Server,
+    /// The context management of the Anthropic API, where the provider declares it.
+    anthropic: Option<Anthropic>,
+}
+
+/// What the simulated Anthropic API does of the clearing and of the compaction at a threshold
+/// that a request asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Anthropic {
+    /// It takes them.
+    Accepts,
+    /// It refuses their betas and answers the request without them, saying so.
+    Declines,
 }
 
 /// What the simulated provider does of the compaction of the Responses API.
@@ -88,7 +100,16 @@ impl Simulated {
             reports_usage: AtomicBool::new(true),
             signed: None,
             server: Server::None,
+            anthropic: None,
         })
+    }
+
+    /// A model that signs its reasoning behind the context management of the Anthropic API.
+    fn managed(window: u64, anthropic: Anthropic) -> Arc<Self> {
+        let mut model =
+            Arc::into_inner(Self::reasoning(window)).expect("a new provider is not shared");
+        model.anthropic = Some(anthropic);
+        Arc::new(model)
     }
 
     /// A model of OpenAI, which writes its reasoning at each call and compacts as `server` says.
@@ -269,15 +290,28 @@ impl Provider for Simulated {
                 },
             );
         }
-        futures::stream::iter([Ok(StreamEvent::MessageDone {
+        let mut events = Vec::new();
+        if self.anthropic == Some(Anthropic::Declines) {
+            if matches!(request.compaction, Compaction::Threshold(_)) {
+                events.push(Ok(StreamEvent::Declined {
+                    feature: Feature::Compaction,
+                }));
+            }
+            if !request.clearing.is_empty() {
+                events.push(Ok(StreamEvent::Declined {
+                    feature: Feature::Clearing,
+                }));
+            }
+        }
+        events.push(Ok(StreamEvent::MessageDone {
             message: Message {
                 role: Role::Assistant,
                 content: blocks,
             },
             usage,
             stop_reason,
-        })])
-        .boxed()
+        }));
+        futures::stream::iter(events).boxed()
     }
 
     fn compact(&self, request: Request) -> BoxFuture<'static, Result<Compacted, ProviderError>> {
@@ -301,6 +335,8 @@ impl Provider for Simulated {
         Capabilities {
             max_context: self.window,
             server_compaction: self.server != Server::None,
+            threshold_compaction: self.anthropic.is_some(),
+            server_clearing: self.anthropic.is_some(),
             cache: CacheMode::Breakpoints,
             ..Capabilities::default()
         }
@@ -1600,4 +1636,184 @@ async fn autocompact_off_leaves_the_masking_alone_and_only_the_ceiling_compacts(
             .all(|decision| decision.reason == Reason::Ceiling)
     );
     assert!(provider.tokens().iter().all(|tokens| *tokens < WINDOW));
+}
+
+/// [`core_on`] for a session that expects to end at the next turn: a summary costs more than it
+/// saves, and clearing the old outputs is what pays.
+fn core_ending(model: &str, provider: Arc<Simulated>, journal: Arc<RecordingJournal>) -> Core {
+    core_with(
+        model,
+        ContextPolicy {
+            prices: PriceOverride {
+                read: Some(1.0),
+                write: Some(1.0),
+                output: Some(4.0),
+                ttl: None,
+            },
+            horizon_turns: Some(1),
+            ..ContextPolicy::default()
+        },
+        provider,
+        journal,
+    )
+}
+
+/// The requests of a conversation, the ones that ask for a summary left out.
+fn calls_of(provider: &Simulated) -> Vec<Request> {
+    provider
+        .requests()
+        .into_iter()
+        .filter(|request| !asks_for_a_summary(request))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_old_results_of_a_model_that_keeps_its_reasoning_are_cleared_by_the_api_as_decided() {
+    let provider = Simulated::managed(WINDOW, Anthropic::Accepts);
+    let journal = Arc::new(RecordingJournal::default());
+    let core = core_ending("claude-opus-5-5", provider.clone(), journal.clone());
+    let mut live = Harness::open(&core, ResumedHistory::default());
+
+    for turn in 1..=40 {
+        let events = live.turn(&format!("prompt {turn}")).await;
+        assert!(
+            matches!(events.last(), Some(Event::TurnEnd { .. })),
+            "turn {turn}: {:?}",
+            events.last()
+        );
+    }
+
+    let calls = calls_of(&provider);
+    let armed = calls
+        .iter()
+        .position(|request| !request.clearing.is_empty())
+        .unwrap_or_else(|| {
+            panic!(
+                "the cost model decided on a clearing: {:#?}",
+                journal
+                    .decisions()
+                    .iter()
+                    .map(|decision| (decision.action, decision.reason, decision.inputs))
+                    .collect::<Vec<_>>()
+            )
+        });
+    assert!(armed > 0, "nothing is asked before the cost model decides");
+    // From then on the same value at each request: the API clears the same results each time.
+    let asked = calls[armed].clearing.clone();
+    assert!(
+        calls[armed..]
+            .iter()
+            .all(|request| request.clearing == asked)
+    );
+    let tool_uses = asked.tool_uses.expect("tool results are cleared");
+    assert_eq!(tool_uses.keep, 3);
+    assert!(
+        tool_uses
+            .exclude_tools
+            .iter()
+            .any(|tool| tool == "TodoWrite")
+    );
+    assert!(tool_uses.trigger_tokens > 0);
+    assert_eq!(
+        tool_uses.clear_at_least, 0,
+        "a cache that costs nothing to break asks for no least"
+    );
+    assert_eq!(asked.thinking, Some(tmrw_provider::ThinkingKeep::All));
+    // The decision is the journal's, the history is not touched, and the ceiling is the API's.
+    assert!(
+        journal
+            .decisions()
+            .iter()
+            .any(|decision| decision.action == Action::Mask)
+    );
+    assert_eq!(masks(&journal), 0);
+    assert!(
+        calls
+            .iter()
+            .all(|request| matches!(request.compaction, Compaction::Threshold(_)))
+    );
+    assert!(
+        calls
+            .iter()
+            .all(|request| !told(request).contains("masked to save context"))
+    );
+}
+
+#[tokio::test]
+async fn a_provider_that_declines_the_clearing_and_the_compaction_is_not_asked_again() {
+    let provider = Simulated::managed(WINDOW, Anthropic::Declines);
+    let journal = Arc::new(RecordingJournal::default());
+    let core = core_ending("claude-opus-5-5", provider.clone(), journal.clone());
+    let mut live = Harness::open(&core, ResumedHistory::default());
+
+    for turn in 1..=40 {
+        let events = live.turn(&format!("prompt {turn}")).await;
+        assert!(
+            matches!(events.last(), Some(Event::TurnEnd { .. })),
+            "turn {turn}: {:?}",
+            events.last()
+        );
+    }
+
+    let calls = calls_of(&provider);
+    assert!(matches!(calls[0].compaction, Compaction::Threshold(_)));
+    assert!(
+        calls[1..]
+            .iter()
+            .all(|request| request.compaction == Compaction::Off),
+        "the compaction is declined once"
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|request| !request.clearing.is_empty())
+            .count(),
+        1,
+        "the clearing is asked once, then declined"
+    );
+    assert_eq!(masks(&journal), 0);
+}
+
+#[tokio::test]
+async fn the_end_of_the_conversation_takes_the_long_lifetime_once_the_prefix_dwarfs_what_a_call_adds()
+ {
+    let provider = Simulated::reasoning(WINDOW * 10);
+    let journal = Arc::new(RecordingJournal::default());
+    let core = core_with(
+        "claude-opus-5-5",
+        ContextPolicy::default(),
+        provider.clone(),
+        journal.clone(),
+    );
+    let mut live = Harness::open(&core, ResumedHistory::default());
+
+    for turn in 1..=12 {
+        live.turn(&format!("prompt {turn}")).await;
+    }
+
+    let calls = calls_of(&provider);
+    assert!(!calls[0].long_turn, "the first call writes all it holds");
+    assert!(
+        calls.iter().any(|request| request.long_turn),
+        "a prefix far larger than what a call adds is kept for the hour"
+    );
+}
+
+#[tokio::test]
+async fn a_cache_with_one_lifetime_never_asks_for_the_long_one() {
+    let provider = Simulated::new(WINDOW * 10);
+    let journal = Arc::new(RecordingJournal::default());
+    let core = core_with(
+        "gpt-6.1",
+        ContextPolicy::default(),
+        provider.clone(),
+        journal.clone(),
+    );
+    let mut live = Harness::open(&core, ResumedHistory::default());
+
+    for turn in 1..=12 {
+        live.turn(&format!("prompt {turn}")).await;
+    }
+
+    assert!(provider.requests().iter().all(|request| !request.long_turn));
 }

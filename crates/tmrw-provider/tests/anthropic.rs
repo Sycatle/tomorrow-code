@@ -4,8 +4,9 @@ use common::{FAR, Reply, TempDir, TestServer, collect, config, request, write_cl
 use futures::StreamExt;
 use serde_json::{Value, json};
 use tmrw_provider::{
-    AnthropicProvider, ContentBlock, ErrorKind, Message, Provider, Recorded, Request, ResultBlock,
-    Role, Secret, SharedMessage, StopReason, StreamEvent, ToolContent, ToolSpec, Usage,
+    AnthropicProvider, Compaction, ContentBlock, ErrorKind, Feature, Message, Provider, Recorded,
+    Request, ResultBlock, Role, Secret, ServerClearing, SharedMessage, StopReason, StreamEvent,
+    ThinkingKeep, ToolContent, ToolSpec, ToolUseClearing, Usage,
 };
 
 const TOOLS_SSE: &str = include_str!("fixtures/message_tools.sse");
@@ -502,7 +503,7 @@ async fn prefix_is_identical_byte_for_byte_between_two_turns() {
     let (server, _dir, provider) =
         with_fork_login(vec![Reply::sse(TOOLS_SSE), Reply::sse(TOOLS_SSE)]).await;
 
-    let bodies = sent_bodies(&provider, &server, vec![conversation(1), conversation(2)]).await;
+    let bodies = sent_bodies(&provider, &server, vec![conversation(3), conversation(4)]).await;
 
     // Keys are sorted, so `system` and `tools` close the body: that tail is the cached prefix.
     let prefix = |body: &String| body[body.find(r#""system":"#).unwrap()..].to_owned();
@@ -590,13 +591,14 @@ async fn the_messages_before_the_tail_go_out_with_the_same_bytes_at_the_next_tur
     let (server, _dir, provider) =
         with_fork_login(vec![Reply::sse(TOOLS_SSE), Reply::sse(TOOLS_SSE)]).await;
 
-    let bodies = sent_bodies(&provider, &server, vec![conversation(1), conversation(2)]).await;
+    let bodies = sent_bodies(&provider, &server, vec![conversation(3), conversation(4)]).await;
 
-    // The tail of the first request carries the 5 min breakpoint; the second one resends the
-    // messages before it as they were, then goes on.
+    // The tail of the first request starts at the message that ends the previous turn, which
+    // carries a 5 min breakpoint; the second one resends the messages before it as they were,
+    // then goes on.
     let (short, long) = (&bodies[0], &bodies[1]);
     let history = short.find(r#""messages":["#).unwrap();
-    let tail = short.rfind(r#",{"content":[{"cache_control""#).unwrap();
+    let tail = short.find(r#",{"content":[{"cache_control""#).unwrap();
     assert_eq!(long.find(r#""messages":["#), Some(history));
     assert!(tail > history);
     assert!(long[history..].starts_with(&short[history..tail]));
@@ -609,15 +611,20 @@ async fn a_message_that_is_not_rebuilt_goes_out_exactly_as_it_was_given() {
     let odd = r#"[ {"type" : "text",  "text":"odd" } ]"#;
     let mut req = request();
     req.messages.push(legacy(Role::Assistant, odd));
-    req.messages.push(
-        Message {
-            role: Role::User,
-            content: vec![ContentBlock::Text {
-                text: "and then?".into(),
-            }],
-        }
-        .into(),
-    );
+    // Three messages follow it: it is before the tail.
+    for (role, text) in [
+        (Role::User, "and then?"),
+        (Role::Assistant, "ok"),
+        (Role::User, "go"),
+    ] {
+        req.messages.push(
+            Message {
+                role,
+                content: vec![ContentBlock::Text { text: text.into() }],
+            }
+            .into(),
+        );
+    }
 
     let bodies = sent_bodies(&provider, &server, vec![req]).await;
 
@@ -628,9 +635,10 @@ async fn a_message_that_is_not_rebuilt_goes_out_exactly_as_it_was_given() {
     );
 }
 
-/// A message read from a journal row that is not canonical: sent as it is, except when it ends the
-/// conversation, where it is rebuilt to carry the breakpoint. The next turn sends it as it is again,
-/// so the bytes before the breakpoint differ once: one cache miss after the upgrade.
+/// A message read from a journal row that is not canonical: sent as it is, except when it is in the
+/// tail, the last messages that are rebuilt to carry the breakpoints. Once it leaves the tail it is
+/// sent as it is again, so the bytes before the breakpoint differ once: one cache miss after the
+/// upgrade.
 #[tokio::test]
 async fn a_legacy_tail_message_is_rebuilt_then_sent_as_it_was_stored() {
     let (server, _dir, provider) =
@@ -639,13 +647,19 @@ async fn a_legacy_tail_message_is_rebuilt_then_sent_as_it_was_stored() {
     let mut first = request();
     first.messages.push(legacy(Role::User, odd));
     let mut second = first.clone();
-    second.messages.push(
-        Message {
-            role: Role::Assistant,
-            content: vec![ContentBlock::Text { text: "ok".into() }],
-        }
-        .into(),
-    );
+    for (role, text) in [
+        (Role::Assistant, "ok"),
+        (Role::User, "go"),
+        (Role::Assistant, "done"),
+    ] {
+        second.messages.push(
+            Message {
+                role,
+                content: vec![ContentBlock::Text { text: text.into() }],
+            }
+            .into(),
+        );
+    }
     let stored = format!(r#"{{"content":{odd},"role":"user"}}"#);
 
     let bodies = sent_bodies(&provider, &server, vec![first, second]).await;
@@ -694,9 +708,10 @@ async fn oauth_breakpoints_cover_tools_moved_system_and_last_block() {
         breakpoints_of(&bodies[0]),
         vec![
             // The moved system prompt, so the point covers tools, `system` and that block.
-            ("/messages/0/content/0".to_owned(), one_hour.clone()),
+            ("/messages/0/content/0".to_owned(), one_hour),
+            // The end of the previous turn, then the end of this one.
+            ("/messages/2/content/0".to_owned(), five_min.clone()),
             ("/messages/4/content/0".to_owned(), five_min),
-            ("/tools/1".to_owned(), one_hour),
         ]
     );
     let body: Value = serde_json::from_str(&bodies[0]).unwrap();
@@ -738,11 +753,6 @@ async fn deferred_tools_follow_the_last_breakpoint_and_carry_none() {
         breakpoints_of(&bodies[0])
             .iter()
             .all(|(path, _)| path != "/tools/2" && path != "/tools/3")
-    );
-    assert!(
-        breakpoints_of(&bodies[0])
-            .iter()
-            .any(|(path, _)| path == "/tools/1")
     );
     assert_eq!(
         body["messages"][2]["content"][0]["content"],
@@ -792,11 +802,11 @@ async fn a_server_tool_is_sent_as_its_definition_and_its_blocks_come_back_unchan
     assert_eq!(body["tools"][1]["type"], "web_search_20250305");
     assert_eq!(body["tools"][1]["name"], "web_search");
     assert_eq!(body["tools"][1]["max_uses"], 8);
-    // The breakpoint stays on the last client tool, after the server one.
+    // The tools are covered by the breakpoint that follows the system prompt.
     assert!(
         breakpoints_of(&bodies[0])
             .iter()
-            .any(|(path, _)| path == "/tools/2")
+            .all(|(path, _)| !path.starts_with("/tools"))
     );
     let last = body["messages"].as_array().unwrap().last().unwrap();
     assert_eq!(last["content"][0]["type"], "server_tool_use");
@@ -850,10 +860,7 @@ async fn the_tail_point_skips_thinking_blocks() {
         .into_iter()
         .map(|(path, _)| path)
         .collect();
-    assert_eq!(
-        paths,
-        ["/messages/0/content/0", "/messages/1/content/0", "/tools/1"]
-    );
+    assert_eq!(paths, ["/messages/0/content/0", "/messages/1/content/0"]);
 }
 
 #[tokio::test]
@@ -874,11 +881,14 @@ async fn api_key_requests_cache_the_system_as_a_block() {
         breakpoints_of(&bodies[0]),
         vec![
             (
+                "/messages/0/content/0".to_owned(),
+                json!({"type": "ephemeral", "ttl": "5m"})
+            ),
+            (
                 "/messages/2/content/0".to_owned(),
                 json!({"type": "ephemeral", "ttl": "5m"})
             ),
-            ("/system/0".to_owned(), one_hour.clone()),
-            ("/tools/1".to_owned(), one_hour),
+            ("/system/0".to_owned(), one_hour),
         ]
     );
 }
@@ -915,12 +925,15 @@ async fn a_frozen_context_carries_a_1h_breakpoint_after_the_moved_system_prompt(
         breakpoints_of(&bodies[0]),
         vec![
             ("/messages/0/content/0".to_owned(), one_hour.clone()),
-            ("/messages/0/content/1".to_owned(), one_hour.clone()),
+            ("/messages/0/content/1".to_owned(), one_hour),
+            (
+                "/messages/0/content/2".to_owned(),
+                json!({"type": "ephemeral", "ttl": "5m"})
+            ),
             (
                 "/messages/2/content/0".to_owned(),
                 json!({"type": "ephemeral", "ttl": "5m"})
             ),
-            ("/tools/1".to_owned(), one_hour),
         ]
     );
     let body: Value = serde_json::from_str(&bodies[0]).unwrap();
@@ -929,10 +942,9 @@ async fn a_frozen_context_carries_a_1h_breakpoint_after_the_moved_system_prompt(
         body["messages"][0]["content"][1]["text"],
         "<system-reminder>project</system-reminder>"
     );
-    assert!(
-        body["messages"][0]["content"][2]
-            .get("cache_control")
-            .is_none()
+    assert_eq!(
+        body["messages"][0]["content"][2]["cache_control"]["ttl"], "5m",
+        "the end of the previous turn"
     );
 }
 
@@ -970,17 +982,20 @@ async fn an_api_key_request_puts_the_frozen_context_between_the_system_and_the_h
         vec![
             ("/messages/0/content/0".to_owned(), one_hour.clone()),
             (
+                "/messages/0/content/1".to_owned(),
+                json!({"type": "ephemeral", "ttl": "5m"})
+            ),
+            (
                 "/messages/2/content/0".to_owned(),
                 json!({"type": "ephemeral", "ttl": "5m"})
             ),
-            ("/system/0".to_owned(), one_hour.clone()),
-            ("/tools/1".to_owned(), one_hour),
+            ("/system/0".to_owned(), one_hour),
         ]
     );
-    // The first message goes out with the same bytes at the next request.
+    // The frozen context goes out with the same bytes at the next request.
     let head = |body: &String| {
         let body: Value = serde_json::from_str(body).unwrap();
-        serde_json::to_string(&body["messages"][0]).unwrap()
+        serde_json::to_string(&body["messages"][0]["content"][0]).unwrap()
     };
     assert_eq!(head(&bodies[0]), head(&bodies[1]));
 }
@@ -1024,4 +1039,225 @@ async fn a_pasted_image_goes_out_as_a_base64_image_block_before_the_text() {
     );
     assert_eq!(blocks[2]["text"], "What is this?");
     assert!(provider.capabilities("claude-sonnet-4-5").images);
+}
+
+fn clearing() -> ServerClearing {
+    ServerClearing {
+        tool_uses: Some(ToolUseClearing {
+            trigger_tokens: 100_000,
+            clear_at_least: 20_000,
+            keep: 3,
+            exclude_tools: vec!["TodoWrite".into()],
+        }),
+        thinking: Some(ThinkingKeep::All),
+    }
+}
+
+/// A request that asks for the clearing and the compaction of the API.
+fn managed(turns: usize) -> Request {
+    Request {
+        model: "claude-opus-5-5".into(),
+        compaction: Compaction::Threshold(900_000),
+        clearing: clearing(),
+        ..conversation(turns)
+    }
+}
+
+fn betas(sent: &common::Recorded) -> Vec<String> {
+    sent.headers
+        .get("anthropic-beta")
+        .map(|betas| betas.split(',').map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+fn edits(sent: &common::Recorded) -> Vec<String> {
+    let body: Value = serde_json::from_str(&sent.body).unwrap();
+    body["context_management"]["edits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|edit| edit["type"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_request_asks_for_the_clearing_and_the_compaction_with_their_betas() {
+    let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
+
+    let events: Vec<_> = provider.stream(managed(2)).collect().await;
+
+    assert!(events.iter().all(Result::is_ok), "{events:?}");
+    let sent = &server.requests()[0];
+    assert_eq!(
+        edits(sent),
+        [
+            "clear_thinking_20251015",
+            "clear_tool_uses_20250919",
+            "compact_20260112"
+        ]
+    );
+    let betas = betas(sent);
+    for beta in ["context-management-2025-06-27", "compact-2026-01-12"] {
+        assert!(betas.iter().any(|sent| sent == beta), "{beta}: {betas:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_server_edit_leaves_the_messages_and_the_prefix_as_they_were() {
+    let (server, _dir, provider) =
+        with_fork_login(vec![Reply::sse(TOOLS_SSE), Reply::sse(TOOLS_SSE)]).await;
+    let plain = Request {
+        compaction: Compaction::Off,
+        clearing: ServerClearing::default(),
+        ..managed(3)
+    };
+
+    let bodies = sent_bodies(&provider, &server, vec![plain, managed(3)]).await;
+
+    let (before, after): (Value, Value) = (
+        serde_json::from_str(&bodies[0]).unwrap(),
+        serde_json::from_str(&bodies[1]).unwrap(),
+    );
+    for part in ["messages", "system", "tools", "thinking"] {
+        assert_eq!(before[part], after[part], "{part}");
+    }
+    assert!(before.get("context_management").is_none());
+}
+
+#[tokio::test]
+async fn a_refused_beta_header_falls_back_without_the_beta_and_without_an_error() {
+    let (server, _dir, provider) = with_fork_login(vec![
+        Reply::api_error(
+            400,
+            "invalid_request_error",
+            "Unexpected value(s) `compact-2026-01-12` for the `anthropic-beta` header",
+        ),
+        Reply::sse(TOOLS_SSE),
+        Reply::sse(TOOLS_SSE),
+    ])
+    .await;
+
+    let first: Vec<_> = provider.stream(managed(2)).collect().await;
+    let second: Vec<_> = provider.stream(managed(2)).collect().await;
+
+    for events in [&first, &second] {
+        assert!(events.iter().all(Result::is_ok), "{events:?}");
+        assert!(matches!(
+            events.last(),
+            Some(Ok(StreamEvent::MessageDone { .. }))
+        ));
+        let declined: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                Ok(StreamEvent::Declined { feature }) => Some(*feature),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(declined, [Feature::Compaction]);
+    }
+    let sent = server.requests();
+    assert_eq!(sent.len(), 3, "the refusal is learned once");
+    assert_eq!(edits(&sent[0]).len(), 3);
+    for after in &sent[1..] {
+        assert_eq!(
+            edits(after),
+            ["clear_thinking_20251015", "clear_tool_uses_20250919"]
+        );
+        assert!(!betas(after).iter().any(|beta| beta.starts_with("compact-")));
+        assert!(
+            betas(after)
+                .iter()
+                .any(|beta| beta == "context-management-2025-06-27")
+        );
+    }
+    assert!(
+        !provider
+            .capabilities("claude-opus-5-5")
+            .threshold_compaction
+    );
+    assert!(provider.capabilities("claude-opus-5-5").server_clearing);
+}
+
+#[tokio::test]
+async fn a_request_refused_for_another_reason_still_fails() {
+    let (server, _dir, provider) = with_fork_login(vec![Reply::api_error(
+        400,
+        "invalid_request_error",
+        "max_tokens: must be greater than zero",
+    )])
+    .await;
+
+    let events: Vec<_> = provider.stream(managed(1)).collect().await;
+
+    assert!(matches!(
+        events.last(),
+        Some(Err(error)) if error.kind == ErrorKind::InvalidRequest
+    ));
+    assert_eq!(server.requests().len(), 1);
+    assert!(
+        provider
+            .capabilities("claude-opus-5-5")
+            .threshold_compaction
+    );
+}
+
+#[tokio::test]
+async fn a_compaction_block_the_api_wrote_goes_back_as_it_came() {
+    let compacted = [
+        r#"event: message_start"#,
+        r#"data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"usage":{"input_tokens":60000,"output_tokens":1}}}"#,
+        "",
+        r#"event: content_block_start"#,
+        r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"compaction","content":null}}"#,
+        "",
+        r#"event: content_block_delta"#,
+        r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"compaction_delta","content":"Summary."}}"#,
+        "",
+        r#"event: content_block_stop"#,
+        r#"data: {"type":"content_block_stop","index":0}"#,
+        "",
+        r#"event: content_block_start"#,
+        r#"data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}"#,
+        "",
+        r#"event: content_block_delta"#,
+        r#"data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"On it."}}"#,
+        "",
+        r#"event: content_block_stop"#,
+        r#"data: {"type":"content_block_stop","index":1}"#,
+        "",
+        r#"event: message_delta"#,
+        r#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}"#,
+        "",
+        r#"event: message_stop"#,
+        r#"data: {"type":"message_stop"}"#,
+        "",
+        "",
+    ]
+    .join("\n");
+    let (server, _dir, provider) =
+        with_fork_login(vec![Reply::sse(&compacted), Reply::sse(TOOLS_SSE)]).await;
+
+    let events: Vec<_> = provider.stream(managed(1)).collect().await;
+    let Some(Ok(StreamEvent::MessageDone { message, .. })) = events.last() else {
+        panic!("no message: {events:?}");
+    };
+    let mut next = managed(1);
+    next.messages.push(message.clone().into());
+    next.messages.push(
+        Message {
+            role: Role::User,
+            content: vec![ContentBlock::Text { text: "go".into() }],
+        }
+        .into(),
+    );
+    let _: Vec<_> = provider.stream(next).collect().await;
+
+    let body: Value = serde_json::from_str(&server.requests()[1].body).unwrap();
+    let sent = &body["messages"].as_array().unwrap()[3];
+    assert_eq!(sent["role"], "assistant");
+    assert_eq!(
+        sent["content"][0],
+        json!({ "type": "compaction", "content": "Summary." })
+    );
+    assert_eq!(sent["content"][1]["text"], "On it.");
 }

@@ -475,6 +475,10 @@ mod tests {
         /// Thinking blocks sent back on a prefix that is not the one they were signed on.
         stale_thinking: usize,
         messages: Transcript,
+        /// The API cleared tool results of its own accord, which the client does not see in its
+        /// messages: the tokens that come before the first one it cleared, which are all the
+        /// entry can still serve. `tokens` counts the request as it is after the clearing.
+        server_edit: Option<u64>,
     }
 
     impl Simulator {
@@ -489,10 +493,13 @@ mod tests {
             });
             let cacheable = call.tokens >= MIN_CACHEABLE_TOKENS;
             let (read, written) = match (live.is_some(), cacheable) {
-                (true, _) => (
-                    self.covered.min(call.tokens),
-                    call.tokens.saturating_sub(self.covered),
-                ),
+                (true, _) => {
+                    let served = self
+                        .covered
+                        .min(call.tokens)
+                        .min(call.server_edit.unwrap_or(u64::MAX));
+                    (served, call.tokens - served)
+                }
                 (false, true) => (0, call.tokens),
                 (false, false) => (0, 0),
             };
@@ -535,6 +542,7 @@ mod tests {
             tokens,
             stale_thinking: 0,
             messages: Transcript::new(),
+            server_edit: None,
         }
     }
 
@@ -654,6 +662,59 @@ mod tests {
             causes,
             [Some(MissCause::FirstTurn), Some(MissCause::BelowMinimum)]
         );
+    }
+
+    /// A call that comes after the API cleared tool results on its side: `tokens` is what the
+    /// request counts now, `kept` what precedes the first result it cleared.
+    fn cleared(tokens: u64, kept: u64) -> Call {
+        Call {
+            server_edit: Some(kept),
+            ..call(1, 1, tokens)
+        }
+    }
+
+    #[test]
+    fn an_edit_of_the_api_is_no_miss_and_no_prefix_mismatch_at_any_turn() {
+        let causes = run(&[
+            (0, call(1, 1, 100_000)),
+            (1, call(1, 1, 104_000)),
+            // The API cleared 48k tokens of results past the first 40k: the prefix before them
+            // is read, what follows is written again.
+            (2, cleared(60_000, 40_000)),
+            (3, call(1, 1, 64_000)),
+            (4, call(1, 1, 68_000)),
+        ]);
+
+        assert_eq!(causes, [Some(MissCause::FirstTurn), None, None, None, None]);
+    }
+
+    #[test]
+    fn the_turn_after_an_edit_of_the_api_reads_more_than_a_cold_turn_does() {
+        let start = Instant::now();
+        let at = |minutes: u64| start + Duration::from_secs(minutes * 60);
+        let rate = |usage: Usage| CacheTurn::new(&usage, None).hit_rate().unwrap();
+        let mut edited = Simulator::default();
+        edited.serve(&call(1, 1, 100_000), at(0));
+        let edit = rate(edited.serve(&cleared(60_000, 40_000), at(1)).0);
+        let after = rate(edited.serve(&call(1, 1, 64_000), at(2)).0);
+
+        let mut cold = Simulator::default();
+        cold.serve(&short(1, 1, 100_000), at(0));
+        let expired = rate(cold.serve(&short(1, 1, 104_000), at(30)).0);
+
+        assert!(edit > 0.6, "{edit}: the prefix before the edit is read");
+        assert!(after > 0.9, "{after}");
+        assert_eq!(expired, 0.0);
+        assert!(after > expired);
+    }
+
+    #[test]
+    fn an_edit_of_the_api_that_keeps_nothing_reads_nothing_and_is_not_blamed_on_the_client() {
+        // The clearing began at the first message: nothing of the entry is left, which the
+        // diagnosis cannot tell from an eviction. It is `unknown`, never a cause of the client's.
+        let causes = run(&[(0, call(1, 1, 50_000)), (1, cleared(30_000, 0))]);
+
+        assert_eq!(causes[1], Some(MissCause::Unknown));
     }
 
     #[test]

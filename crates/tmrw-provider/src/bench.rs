@@ -63,7 +63,7 @@ impl Preparer {
 
     pub(crate) fn body(&self, request: &Request) -> Body {
         match self.adapter {
-            Adapter::Anthropic => prepare(request, true).body,
+            Adapter::Anthropic => prepare(request, true, &[]).body,
             Adapter::OpenAi => self.openai.api_body(request),
             Adapter::Gemini => gemini::api_key_body(request),
             Adapter::Compat => compat::request_body(&self.endpoint, &request.model, request),

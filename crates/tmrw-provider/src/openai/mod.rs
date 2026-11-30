@@ -299,6 +299,8 @@ impl Provider for OpenAiProvider {
             },
             // The reasoning of the model is what a compaction of the client would lose.
             server_compaction: reasoning && !self.inner.refused.compaction(),
+            threshold_compaction: false,
+            server_clearing: false,
             min_cached_turn: 0,
             min_cacheable: 0,
         }
@@ -1329,8 +1331,10 @@ fn items(message: &Message, updates: bool) -> Vec<Value> {
                     "output": content.text(),
                 }));
             }
-            // Tools the API ran itself belong to Anthropic's conversation.
-            ContentBlock::ServerToolUse { .. } | ContentBlock::WebSearchToolResult { .. } => {}
+            // Tools the API ran itself and its summary belong to Anthropic's conversation.
+            ContentBlock::ServerToolUse { .. }
+            | ContentBlock::WebSearchToolResult { .. }
+            | ContentBlock::Compaction { .. } => {}
         }
     }
     flush(&mut text, &mut items);

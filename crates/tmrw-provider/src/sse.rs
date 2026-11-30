@@ -1,5 +1,6 @@
 //! Server-sent events framing and decoding of the Anthropic streaming wire format.
 
+use crate::context_management::AppliedEdit;
 use crate::{
     ContentBlock, ErrorKind, Message, ProviderError, Role, StopReason, StreamEvent, Usage,
 };
@@ -66,6 +67,9 @@ enum Wire {
         usage: WireUsage,
         /// After a mid-stream fallback, the one that counts.
         input_transformations: Option<Vec<Value>>,
+        /// What the API did to the context it read, with the `context-management` beta.
+        #[serde(default)]
+        context_management: Value,
     },
     MessageStop,
     Ping,
@@ -132,6 +136,12 @@ enum WireBlock {
         tool_use_id: String,
         content: Value,
     },
+    /// The summary of the compaction at a threshold: empty here, in one `compaction_delta`
+    /// after, `null` when the compaction wrote none.
+    Compaction {
+        #[serde(default)]
+        content: Option<String>,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -150,6 +160,11 @@ enum WireDelta {
     },
     InputJsonDelta {
         partial_json: String,
+    },
+    /// The whole summary, in one delta.
+    CompactionDelta {
+        #[serde(default)]
+        content: Option<String>,
     },
     #[serde(other)]
     Unknown,
@@ -186,6 +201,7 @@ enum Partial {
         name: String,
         json: String,
     },
+    Compaction(Option<String>),
     Done(ContentBlock),
     Skipped,
 }
@@ -197,6 +213,7 @@ pub(crate) struct Decoder {
     partials: BTreeMap<usize, Partial>,
     blocks: Vec<ContentBlock>,
     prefix_mismatches: usize,
+    applied_edits: Vec<AppliedEdit>,
     pub(crate) done: bool,
 }
 
@@ -217,6 +234,12 @@ impl Decoder {
     /// them. Zero without the beta header.
     pub(crate) fn prefix_mismatches(&self) -> usize {
         self.prefix_mismatches
+    }
+
+    /// What the API did to the context it read: the edits of `context_management`, from the last
+    /// `message_delta`. Empty when it did nothing, or without the beta.
+    pub(crate) fn applied_edits(&self) -> &[AppliedEdit] {
+        &self.applied_edits
     }
 
     pub(crate) fn feed(&mut self, data: &str) -> Result<Vec<StreamEvent>, ProviderError> {
@@ -258,6 +281,7 @@ impl Decoder {
                         tool_use_id,
                         content,
                     }),
+                    WireBlock::Compaction { content } => Partial::Compaction(content),
                     WireBlock::Unknown => Partial::Skipped,
                 };
                 self.partials.insert(index, partial);
@@ -283,6 +307,10 @@ impl Decoder {
                         Some(Partial::ToolUse { json, .. } | Partial::ServerToolUse { json, .. }),
                         WireDelta::InputJsonDelta { partial_json },
                     ) => json.push_str(&partial_json),
+                    (
+                        Some(Partial::Compaction(summary)),
+                        WireDelta::CompactionDelta { content },
+                    ) => *summary = content,
                     _ => {}
                 }
             }
@@ -304,6 +332,9 @@ impl Decoder {
                         let input = tool_input(&name, &json)?;
                         Some(ContentBlock::ServerToolUse { id, name, input })
                     }
+                    Some(Partial::Compaction(content)) => {
+                        Some(ContentBlock::Compaction { content })
+                    }
                     Some(Partial::Done(block)) => Some(block),
                     Some(Partial::Skipped) | None => None,
                 };
@@ -313,9 +344,13 @@ impl Decoder {
                 delta,
                 usage,
                 input_transformations,
+                context_management,
             } => {
                 if let Some(entries) = input_transformations {
                     self.prefix_mismatches = prefix_mismatches(&entries);
+                }
+                if !context_management.is_null() {
+                    self.applied_edits = AppliedEdit::of(&context_management);
                 }
                 self.merge_usage(usage);
                 self.stop_reason = delta.stop_reason.as_deref().map(stop_reason);
@@ -513,6 +548,72 @@ mod tests {
                     }],
                 },
             ])
+        );
+    }
+
+    #[test]
+    fn a_compaction_block_comes_back_whole_and_the_edits_applied_are_read_without_a_mismatch() {
+        let events = [
+            r#"{"type":"message_start","message":{"usage":{"input_tokens":50000,"output_tokens":1}}}"#,
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"compaction","content":null}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"compaction_delta","content":"Summary of the work."}}"#,
+            r#"{"type":"content_block_stop","index":0}"#,
+            r#"{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}"#,
+            r#"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Going on."}}"#,
+            r#"{"type":"content_block_stop","index":1}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":40},"context_management":{"applied_edits":[
+                {"type":"clear_tool_uses_20250919","cleared_tool_uses":4,"cleared_input_tokens":21000},
+                {"type":"clear_thinking_20251015","cleared_thinking_turns":0,"cleared_input_tokens":0},
+                {"type":"an_edit_not_known_yet"}]}}"#,
+            r#"{"type":"message_stop"}"#,
+        ];
+        let mut decoder = Decoder::default();
+        let events = events
+            .iter()
+            .flat_map(|data| decoder.feed(data).unwrap())
+            .collect::<Vec<_>>();
+        let Some(StreamEvent::MessageDone { message, .. }) = events.last() else {
+            panic!("no message: {events:?}");
+        };
+
+        assert_eq!(
+            serde_json::to_value(&message.content).unwrap(),
+            serde_json::json!([
+                { "type": "compaction", "content": "Summary of the work." },
+                { "type": "text", "text": "Going on." },
+            ])
+        );
+        assert_eq!(decoder.applied_edits().len(), 3);
+        assert_eq!(
+            decoder
+                .applied_edits()
+                .iter()
+                .map(crate::context_management::AppliedEdit::cleared_tokens)
+                .sum::<u64>(),
+            21_000
+        );
+        assert_eq!(decoder.prefix_mismatches(), 0);
+    }
+
+    #[test]
+    fn a_compaction_that_wrote_no_summary_keeps_its_null() {
+        let mut decoder = Decoder::default();
+        let events = [
+            r#"{"type":"message_start","message":{"usage":{"input_tokens":10}}}"#,
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"compaction","content":null}}"#,
+            r#"{"type":"content_block_stop","index":0}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"compaction"}}"#,
+            r#"{"type":"message_stop"}"#,
+        ]
+        .iter()
+        .flat_map(|data| decoder.feed(data).unwrap())
+        .collect::<Vec<_>>();
+        let Some(StreamEvent::MessageDone { message, .. }) = events.last() else {
+            panic!("no message: {events:?}");
+        };
+        assert_eq!(
+            serde_json::to_value(&message.content).unwrap(),
+            serde_json::json!([{ "type": "compaction", "content": null }])
         );
     }
 }

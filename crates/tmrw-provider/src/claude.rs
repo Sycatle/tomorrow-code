@@ -71,6 +71,17 @@ impl ClaudeModel {
         }
     }
 
+    /// Whether the API takes `role: "system"` messages in the conversation: Fable and Mythos 5
+    /// and later, Opus 4.8 and later, Sonnet and Haiku 5.5 and later. Sonnet 5 does not.
+    /// <https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages>
+    pub fn mid_conversation_system(&self) -> bool {
+        match self.line {
+            Line::Fable | Line::Mythos => self.at_least(5, 0),
+            Line::Opus => self.at_least(4, 8),
+            Line::Sonnet | Line::Haiku => self.at_least(5, 5),
+        }
+    }
+
     /// The window the model has by default, with no beta header: 1 M tokens for Fable and
     /// Mythos, Opus and Sonnet 4.6 and later, and Haiku 5.5; 200 000 for the others.
     pub fn window(&self) -> u64 {

@@ -4,13 +4,14 @@ use crate::accounts::{Account, AccountPlan, Method};
 use crate::auth::{self, AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential, TokenFile};
 use crate::cache::{CacheMiss, CacheTracker, MissCause, PREFIX_TTL, Segments, TURN_TTL, Turn};
 use crate::claude::ClaudeModel;
+use crate::context_management::{self, AppliedEdit};
 use crate::quota::{self, Exhausted, Quota};
 use crate::secret::Secret;
 use crate::shared::{Assembly, Body, Items, SharedMessage, canonical};
 use crate::sse::{Decoder, SseParser, WireError};
 use crate::{
-    AccountSwitch, Capabilities, ErrorKind, Provider, ProviderError, Request, Role, StreamEvent,
-    ToolSpec, Transcript, Usage,
+    AccountSwitch, Capabilities, Compaction, ErrorKind, Feature, Provider, ProviderError, Request,
+    Role, StreamEvent, ToolSpec, Transcript, Usage,
 };
 use bytes::Bytes;
 use futures::StreamExt;
@@ -18,11 +19,11 @@ use futures::stream::{self, BoxStream};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::error::Error;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Claude Code version the subscription endpoint expects to see.
@@ -92,6 +93,9 @@ struct Inner {
     /// The index in the account chain that served the last request: the next one starts there,
     /// so an exhausted account is not asked again on every turn (and the cache stays warm).
     active: AtomicUsize,
+    /// The betas each account was refused (ADR 0018): the account is not sent them again. The
+    /// key is the name of the account, empty for a login that is not one of the registry.
+    refused: Mutex<HashSet<(String, Feature)>>,
 }
 
 enum Credential {
@@ -115,6 +119,7 @@ impl AnthropicProvider {
                 http,
                 cache: CacheTracker::default(),
                 active: AtomicUsize::new(0),
+                refused: Mutex::new(HashSet::new()),
             }),
         }
     }
@@ -129,11 +134,14 @@ impl Default for AnthropicProvider {
 impl Provider for AnthropicProvider {
     /// The context window: 1M tokens, with no header, for the models that have it by default
     /// (ADR 0018), 200 000 for the others and the names nothing is known of. Every Claude model
-    /// reads images.
+    /// reads images. The API clears its own context and compacts it at a threshold, as long as
+    /// no account of this process was refused the betas.
     fn capabilities(&self, model: &str) -> Capabilities {
         Capabilities {
             images: true,
             max_context: ClaudeModel::parse(model).map_or(200_000, |model| model.window()),
+            threshold_compaction: !self.inner.refused_everywhere(Feature::Compaction),
+            server_clearing: !self.inner.refused_everywhere(Feature::Clearing),
             ..Capabilities::default()
         }
     }
@@ -146,12 +154,18 @@ impl Provider for AnthropicProvider {
             let opened = inner.open(&request, &mut switches).await;
             (
                 switches,
-                opened.map(|(response, turn)| (response, turn, inner)),
+                opened.map(|(response, turn, declined)| (response, turn, declined, inner)),
             )
         })
         .flat_map(|(switches, opened)| {
             let rest = match opened {
-                Ok((response, turn, inner)) => decode(response, turn, inner).boxed(),
+                Ok((response, turn, declined, inner)) => stream::iter(
+                    declined
+                        .into_iter()
+                        .map(|feature| Ok(StreamEvent::Declined { feature })),
+                )
+                .chain(decode(response, turn, inner))
+                .boxed(),
                 Err(error) => stream::once(async move { Err(error) }).boxed(),
             };
             crate::with_switches(switches, rest)
@@ -160,11 +174,17 @@ impl Provider for AnthropicProvider {
     }
 }
 
+/// A request that was served: the response, what the cache diagnostics need of the request, and
+/// the betas the account was refused, so that the request went without them.
+type Opened = (reqwest::Response, Turn, Vec<Feature>);
+
 /// A failed request: the error to report, and the exhausted window when the response says the
 /// subscription ran out.
 struct Failure {
     error: ProviderError,
     exhausted: Option<Exhausted>,
+    /// The beta the response refused, when it is one the request can go without.
+    declined: Option<Feature>,
 }
 
 impl Inner {
@@ -173,7 +193,7 @@ impl Inner {
         &self,
         request: &Arc<Request>,
         switches: &mut Vec<AccountSwitch>,
-    ) -> Result<(reqwest::Response, Turn), ProviderError> {
+    ) -> Result<Opened, ProviderError> {
         let Some(plan) = &self.config.accounts else {
             let credential = self.credential().await?;
             return self
@@ -193,7 +213,7 @@ impl Inner {
         request: &Arc<Request>,
         plan: &AccountPlan,
         switches: &mut Vec<AccountSwitch>,
-    ) -> Result<(reqwest::Response, Turn), ProviderError> {
+    ) -> Result<Opened, ProviderError> {
         let chain = &plan.chain;
         let start = self.active.load(Ordering::Relaxed) % chain.len();
         let mut hits = Vec::new();
@@ -305,20 +325,85 @@ impl Inner {
         Ok(Credential::OAuth(renewed.access))
     }
 
+    /// The betas `account` was refused.
+    fn refused_by(&self, account: &str) -> Vec<Feature> {
+        let refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        Feature::ALL
+            .into_iter()
+            .filter(|feature| refused.contains(&(account.to_owned(), *feature)))
+            .collect()
+    }
+
+    /// Whether every account the requests may go to was refused `feature`.
+    fn refused_everywhere(&self, feature: Feature) -> bool {
+        let refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        match &self.config.accounts {
+            Some(plan) => plan
+                .chain
+                .iter()
+                .all(|account| refused.contains(&(account.name.clone(), feature))),
+            None => refused.contains(&(String::new(), feature)),
+        }
+    }
+
     /// Sends the request. With an account, the quota the response reports is stored for it,
     /// whether the request went through or not.
+    ///
+    /// A 400 that refuses a beta the request asked for is remembered for the account, and the
+    /// request is sent again without it, at most once per beta: a refusal is no error (ADR 0018).
+    /// The betas the account was refused, before or now, are returned with the response.
     async fn send(
         &self,
         request: &Arc<Request>,
         credential: &Credential,
         account: Option<(&AccountPlan, &Account)>,
+    ) -> Result<Opened, Failure> {
+        let name = account.map_or("", |(_, account)| account.name.as_str());
+        let mut refused = self.refused_by(name);
+        let mut declined: Vec<Feature> = wanted(request)
+            .into_iter()
+            .filter(|feature| refused.contains(feature))
+            .collect();
+        loop {
+            match self.send_once(request, credential, account, &refused).await {
+                Ok((response, turn)) => return Ok((response, turn, declined)),
+                Err(Failure {
+                    declined: Some(feature),
+                    ..
+                }) => {
+                    self.refused
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert((name.to_owned(), feature));
+                    tracing::warn!(
+                        target: "tmrw_provider::context",
+                        account = name,
+                        feature = feature.name(),
+                        "the API refused a beta: sent again without it"
+                    );
+                    refused.push(feature);
+                    declined.push(feature);
+                }
+                Err(failure) => return Err(failure),
+            }
+        }
+    }
+
+    /// One attempt, without the betas of `refused`.
+    async fn send_once(
+        &self,
+        request: &Arc<Request>,
+        credential: &Credential,
+        account: Option<(&AccountPlan, &Account)>,
+        refused: &[Feature],
     ) -> Result<(reqwest::Response, Turn), Failure> {
         let oauth = matches!(credential, Credential::OAuth(_));
         // Assembling the body walks the history, and parses the messages that carry a breakpoint:
         // off the async workers.
         let prepared = {
             let request = request.clone();
-            tokio::task::spawn_blocking(move || prepare(&request, oauth))
+            let refused = refused.to_vec();
+            tokio::task::spawn_blocking(move || prepare(&request, oauth, &refused))
                 .await
                 .map_err(|error| {
                     failed(ProviderError {
@@ -327,12 +412,14 @@ impl Inner {
                     })
                 })?
         };
+        let betas = prepared.betas();
+        let features = prepared.features;
         let response = prepared
             .body
             .attach(
                 self.http
                     .post(format!("{}/v1/messages", self.config.base_url))
-                    .headers(headers(credential, prepared.binds_thinking)),
+                    .headers(headers(credential, &betas)),
             )
             .send()
             .await
@@ -366,9 +453,14 @@ impl Inner {
         if exhausted.is_some() {
             mapped.kind = ErrorKind::QuotaExhausted;
         }
+        let declined = match status.as_u16() {
+            400 => declined_beta(&features, &error.message),
+            _ => None,
+        };
         Err(Failure {
             error: mapped,
             exhausted,
+            declined,
         })
     }
 }
@@ -377,7 +469,47 @@ fn failed(error: ProviderError) -> Failure {
     Failure {
         error,
         exhausted: None,
+        declined: None,
     }
+}
+
+/// The betas the request asks for, as the request says.
+fn wanted(request: &Request) -> Vec<Feature> {
+    let mut wanted = Vec::new();
+    if !request.clearing.is_empty() {
+        wanted.push(Feature::Clearing);
+    }
+    if matches!(request.compaction, Compaction::Threshold(_)) {
+        wanted.push(Feature::Compaction);
+    }
+    wanted
+}
+
+/// The beta of `features`, the ones the request carried, that a 400 with `message` refuses: the
+/// one whose header value or edit it names, or the first when it only speaks of the header or of
+/// `context_management`. `None` for an error that is no refusal of a beta.
+///
+/// The text of the refusal is the API's (`Unexpected value(s) `compact-2026-01-12` for the
+/// `anthropic-beta` header`); a request is sent again without one beta at a time until it goes
+/// through or no beta is left.
+fn declined_beta(features: &[Feature], message: &str) -> Option<Feature> {
+    let message = message.to_ascii_lowercase();
+    features
+        .iter()
+        .copied()
+        .find(|feature| {
+            feature
+                .markers()
+                .iter()
+                .any(|marker| message.contains(marker))
+        })
+        .or_else(|| {
+            ["anthropic-beta", "context_management", "context management"]
+                .iter()
+                .any(|marker| message.contains(marker))
+                .then(|| features.first().copied())
+                .flatten()
+        })
 }
 
 /// The subscription refusal that points at the API-key opt-in; any other error as it is.
@@ -414,9 +546,9 @@ pub(crate) fn describe(hit: &Exhausted) -> String {
     }
 }
 
-/// The request headers; `binds_thinking` adds the beta that `thinking.block_binding` needs to the
-/// others the credential sends.
-fn headers(credential: &Credential, binds_thinking: bool) -> HeaderMap {
+/// The request headers; `extra` are the betas the body needs, which join the ones the credential
+/// sends.
+fn headers(credential: &Credential, extra: &[&str]) -> HeaderMap {
     let mut headers = HeaderMap::new();
     let mut set = |name: &'static str, value: &str, sensitive: bool| {
         // Values are ASCII tokens and keys; one that is not valid is sent empty and the API
@@ -443,14 +575,13 @@ fn headers(credential: &Credential, binds_thinking: bool) -> HeaderMap {
             set("user-agent", USER_AGENT, false);
         }
     }
-    let betas = match (credential, binds_thinking) {
-        (Credential::OAuth(_), true) => Some(format!("{OAUTH_BETAS},{BINDING_BETA}")),
-        (Credential::OAuth(_), false) => Some(OAUTH_BETAS.to_owned()),
-        (Credential::ApiKey(_), true) => Some(BINDING_BETA.to_owned()),
-        (Credential::ApiKey(_), false) => None,
+    let mut betas = match credential {
+        Credential::OAuth(_) => vec![OAUTH_BETAS],
+        Credential::ApiKey(_) => Vec::new(),
     };
-    if let Some(betas) = betas {
-        set("anthropic-beta", &betas, false);
+    betas.extend_from_slice(extra);
+    if !betas.is_empty() {
+        set("anthropic-beta", &betas.join(","), false);
     }
     headers
 }
@@ -461,6 +592,20 @@ pub(crate) struct Prepared {
     turn: Turn,
     /// The body carries `thinking.block_binding`, so the request needs [`BINDING_BETA`].
     pub(crate) binds_thinking: bool,
+    /// The betas of the context management the body carries.
+    features: Vec<Feature>,
+}
+
+impl Prepared {
+    /// The values of `anthropic-beta` the body needs, besides the credential's.
+    fn betas(&self) -> Vec<&'static str> {
+        let mut betas = Vec::new();
+        if self.binds_thinking {
+            betas.push(BINDING_BETA);
+        }
+        betas.extend(self.features.iter().map(|feature| feature.beta()));
+        betas
+    }
 }
 
 /// What the API does with a thinking block it was sent back after the prefix it was signed on
@@ -488,25 +633,38 @@ fn bind_thinking(body: &mut Value, model: &str) -> bool {
 /// Builds the request body. Every object is serialized with sorted keys, so the same request
 /// always yields the same bytes; array order (tools, messages) is the caller's and is kept.
 ///
-/// Cache breakpoints, at most the four allowed, longest TTL first (ADR 0007, 0015): the last
-/// tool and the end of the system region at 1 h, the frozen context of the session at 1 h when
-/// the request has one ([`Request::frozen_head`]), the last usable block of the conversation at
-/// 5 min. With OAuth the caller's system prompt travels in the first user message, so the system
-/// breakpoint sits on that moved block, which also covers the tools and the two `system` blocks.
+/// Cache breakpoints, at most the four allowed, longest TTL first (ADR 0007, 0015, 0018):
+/// 1. the end of the system region, which covers the tools before it, at 1 h (the last tool, when
+///    the request has no system);
+/// 2. the frozen context of the session at 1 h, when the request has one
+///    ([`Request::frozen_head`]);
+/// 3. the end of the previous turn: the last usable block of the message three from the end, which
+///    is where the previous request ended. It reads the entry that request wrote even when more
+///    than the lookback of the API was added since;
+/// 4. the last usable block of the conversation.
+///
+/// The last two live 5 min, or 1 h when [`Request::long_turn`] says the entry pays. With OAuth the
+/// caller's system prompt travels in the first user message, so the system breakpoint sits on that
+/// moved block, which also covers the tools and the two `system` blocks.
+///
+/// `context_management` (the edits the API makes of its own context, and its compaction at a
+/// threshold) is a field of the body and nothing else: the messages go out as they are, so the
+/// bytes of the prefix do not change when an edit comes or goes. `refused` are the betas the
+/// account was refused, which the body leaves out.
 ///
 /// The messages go out as the bytes they were serialized to when added. Only the ones that carry a
 /// breakpoint are rebuilt: the first user message when the system prompt moves into it or it
-/// holds the frozen context, and the one that ends the conversation.
+/// holds the frozen context, and the ones that end the previous turn and the conversation.
 ///
 /// Residual per-request costs, which do not grow with the history, besides the messages added
 /// since the previous request:
 /// - the first user message (hashed, and rebuilt when it carries the system prompt or the frozen
 ///   context);
-/// - the messages from the last one that can carry a breakpoint to the end (the last one, unless
-///   it holds only thinking);
+/// - the messages from the end of the previous turn to the end (the three last ones, unless one
+///   holds only thinking);
 /// - when the conversation opens with an assistant message, the messages before the first user
 ///   one.
-pub(crate) fn prepare(request: &Request, oauth: bool) -> Prepared {
+pub(crate) fn prepare(request: &Request, oauth: bool, refused: &[Feature]) -> Prepared {
     let messages = &request.messages;
     let first_user = messages.first_user();
     let mut body = json!({
@@ -518,6 +676,7 @@ pub(crate) fn prepare(request: &Request, oauth: bool) -> Prepared {
     // here foresaw (an old session resumed, an account changed) costs the block, not a 400
     // (ADR 0018); the response counts it.
     let binds_thinking = bind_thinking(&mut body, &request.model);
+    let features = write_context_management(&mut body, request, refused);
     let mut rebuilt = Rebuilt::default();
     let moved_at = write_system(&mut body, request, oauth, first_user, &mut rebuilt);
     write_tools(&mut body, request);
@@ -525,19 +684,60 @@ pub(crate) fn prepare(request: &Request, oauth: bool) -> Prepared {
     let frozen_at = freeze_head(request, first_user, moved_at.is_some(), &mut rebuilt);
     // The first message is rebuilt when it carries the moved system prompt or the frozen context.
     let head_at = moved_at.or(frozen_at);
+    let turn_ttl = match request.long_turn {
+        true => PREFIX_TTL,
+        false => TURN_TTL,
+    };
     let tail = Tail::choose(messages, head_at);
-    tail.rebuild(messages, &mut rebuilt);
+    tail.rebuild(messages, &mut rebuilt, turn_ttl);
     let turn = Turn {
         key: turn_key(&request.model, first_user.map(|(_, message)| message)),
         segments: segments(&body, &rebuilt, head_at),
         messages: messages.clone(),
-        ttl: longest_ttl(&body, &rebuilt, head_at),
+        ttl: longest_ttl(&body, &rebuilt, head_at, turn_ttl),
     };
     Prepared {
         body: assemble(body, messages, head_at, &tail, rebuilt),
         turn,
         binds_thinking,
+        features,
     }
+}
+
+/// Writes `context_management`: the edits the session armed ([`Request::clearing`]) and the
+/// compaction at the threshold the request asks for, less what the account was refused. The
+/// reasoning is only kept or cleared where the request has it on. Returns the betas the body
+/// needs for them.
+///
+/// <https://platform.claude.com/docs/en/build-with-claude/context-editing>
+fn write_context_management(
+    body: &mut Value,
+    request: &Request,
+    refused: &[Feature],
+) -> Vec<Feature> {
+    let mut features = Vec::new();
+    let mut edits = Vec::new();
+    if !refused.contains(&Feature::Clearing) {
+        let thinking_on = matches!(
+            body["thinking"]["type"].as_str(),
+            Some("adaptive" | "enabled")
+        );
+        let cleared = request.clearing.edits(thinking_on);
+        if !cleared.is_empty() {
+            features.push(Feature::Clearing);
+            edits.extend(cleared);
+        }
+    }
+    if let Compaction::Threshold(at) = request.compaction
+        && !refused.contains(&Feature::Compaction)
+    {
+        features.push(Feature::Compaction);
+        edits.push(context_management::compaction_edit(at));
+    }
+    if !edits.is_empty() {
+        body["context_management"] = json!({ "edits": edits });
+    }
+    features
 }
 
 /// The 1 h breakpoint on the frozen context, the first block of the first message (the second
@@ -643,15 +843,21 @@ fn write_tools(body: &mut Value, request: &Request) {
     }
 }
 
-/// The 1 h breakpoints: the last tool, and the end of `system` unless the system prompt moved
-/// into the first message, which then carries it.
+/// The 1 h breakpoint on the end of the shared prefix: the end of `system`, which the tools come
+/// before, unless the system prompt moved into the first message, which then carries it. A request
+/// with no system has it on its last tool.
 fn mark_prefix_breakpoints(body: &mut Value, system_moved: bool) {
-    // A deferred tool cannot carry `cache_control`: the breakpoint sits on the last tool that is not.
-    if let Some(last) = body["tools"].as_array_mut().and_then(|tools| {
-        tools
-            .iter_mut()
-            .rfind(|tool| tool.get("defer_loading").is_none())
-    }) {
+    let has_system = body["system"]
+        .as_array()
+        .is_some_and(|system| !system.is_empty());
+    if !has_system
+        // A deferred tool cannot carry `cache_control`: the breakpoint sits on the last tool that is not.
+        && let Some(last) = body["tools"].as_array_mut().and_then(|tools| {
+            tools
+                .iter_mut()
+                .rfind(|tool| tool.get("defer_loading").is_none())
+        })
+    {
         last["cache_control"] = cache_control(PREFIX_TTL);
     }
     if !system_moved
@@ -663,10 +869,12 @@ fn mark_prefix_breakpoints(body: &mut Value, system_moved: bool) {
     }
 }
 
-/// The end of the conversation: the messages from the last one that can carry a breakpoint,
-/// which are rebuilt, and the 5 min breakpoint on that one.
+/// The end of the conversation: the messages from the one that ends the previous turn, which are
+/// rebuilt, and the breakpoints on that one and on the last.
 struct Tail {
     last: Option<usize>,
+    /// The message that ends the previous turn, which the request before this one ended on.
+    previous: Option<usize>,
     /// The index of the first message of the tail: the count of the conversation when none can
     /// carry a breakpoint.
     from: usize,
@@ -677,37 +885,54 @@ impl Tail {
     /// message. A first message that is rebuilt (`moved_at`: the system prompt moved into it, or
     /// it holds the frozen context) can, whatever it was before.
     fn choose(messages: &Transcript, moved_at: Option<usize>) -> Self {
+        let carries = |index: usize, message: &SharedMessage| {
+            message.has_cacheable_block() || Some(index) == moved_at
+        };
         let last = messages
-            .rfind(|index, message| message.has_cacheable_block() || Some(index) == moved_at)
+            .rfind(|index, message| carries(index, message))
             .map(|(index, _)| index);
+        // The agent loop adds an assistant message and a user one to what the last request ended
+        // on, so that is the message three from the end, or the last one before it that can.
+        let previous = last
+            .zip(messages.len().checked_sub(3))
+            .and_then(|(last, end)| {
+                let floor = moved_at.unwrap_or(0);
+                messages
+                    .rfind(|index, message| {
+                        index <= end && index < last && index >= floor && carries(index, message)
+                    })
+                    .map(|(index, _)| index)
+            });
         Self {
             last,
-            from: last.unwrap_or(messages.len()),
+            previous,
+            from: previous.or(last).unwrap_or(messages.len()),
         }
     }
 
-    /// Rebuilds the messages of the tail as JSON, the one that ends the history with its
-    /// breakpoint.
-    fn rebuild(&self, messages: &Transcript, rebuilt: &mut Rebuilt) {
+    /// Rebuilds the messages of the tail as JSON, the ones that end the previous turn and the
+    /// history with their breakpoints, which live `ttl`.
+    fn rebuild(&self, messages: &Transcript, rebuilt: &mut Rebuilt, ttl: Duration) {
         let count = messages.len();
         for (index, message) in (self.from..count).zip(messages.range(self.from, count)) {
             if !rebuilt.contains(index) {
                 rebuilt.insert(index, json!(message.message()));
             }
         }
-        if let Some(last) = self.last
-            && let Some(value) = rebuilt.get_mut(last)
-            && let Some(block) = value["content"]
-                .as_array_mut()
-                .into_iter()
-                .flatten()
-                .rev()
-                .find(|block| is_cacheable(block))
-        {
-            // The tail block may already be the system breakpoint (a lone moved block): the 1 h
-            // point stays.
-            if block.get("cache_control").is_none() {
-                block["cache_control"] = cache_control(TURN_TTL);
+        for index in self.previous.into_iter().chain(self.last) {
+            if let Some(value) = rebuilt.get_mut(index)
+                && let Some(block) = value["content"]
+                    .as_array_mut()
+                    .into_iter()
+                    .flatten()
+                    .rev()
+                    .find(|block| is_cacheable(block))
+            {
+                // The block may already be a breakpoint (a lone moved block, the frozen
+                // context): the 1 h point stays.
+                if block.get("cache_control").is_none() {
+                    block["cache_control"] = cache_control(ttl);
+                }
             }
         }
     }
@@ -759,8 +984,13 @@ fn segments(body: &Value, rebuilt: &Rebuilt, head_at: Option<usize>) -> Segments
 }
 
 /// The lifetime of the longest entry the request writes: the hour when a breakpoint sits on its
-/// tools, its system or its frozen context, the 5 min of the conversation tail otherwise.
-fn longest_ttl(body: &Value, rebuilt: &Rebuilt, head_at: Option<usize>) -> Duration {
+/// tools, its system or its frozen context, that of the conversation tail (`turn_ttl`) otherwise.
+fn longest_ttl(
+    body: &Value,
+    rebuilt: &Rebuilt,
+    head_at: Option<usize>,
+    turn_ttl: Duration,
+) -> Duration {
     let in_tools = body["tools"]
         .as_array()
         .is_some_and(|tools| tools.iter().any(is_long));
@@ -771,7 +1001,7 @@ fn longest_ttl(body: &Value, rebuilt: &Rebuilt, head_at: Option<usize>) -> Durat
     if in_tools || in_system || in_head {
         PREFIX_TTL
     } else {
-        TURN_TTL
+        turn_ttl
     }
 }
 
@@ -833,7 +1063,7 @@ impl Assembly for Messages {
 }
 
 fn cache_control(ttl: Duration) -> Value {
-    json!({ "type": "ephemeral", "ttl": if ttl == PREFIX_TTL { "1h" } else { "5m" } })
+    json!({ "type": "ephemeral", "ttl": if ttl >= PREFIX_TTL { "1h" } else { "5m" } })
 }
 
 /// Thinking blocks cannot carry `cache_control`, and neither can empty text.
@@ -953,11 +1183,13 @@ impl Decoding {
                 Ok(events) => {
                     for event in events {
                         // The miss comes before the message it belongs to.
-                        if let StreamEvent::MessageDone { usage, .. } = &event
-                            && let Some(miss) =
+                        if let StreamEvent::MessageDone { usage, .. } = &event {
+                            self.log_edits();
+                            if let Some(miss) =
                                 self.log_cache(usage, self.decoder.prefix_mismatches())
-                        {
-                            self.queue.push_back(Ok(StreamEvent::CacheMiss(miss)));
+                            {
+                                self.queue.push_back(Ok(StreamEvent::CacheMiss(miss)));
+                            }
                         }
                         self.queue.push_back(Ok(event));
                     }
@@ -973,6 +1205,20 @@ impl Decoding {
 }
 
 impl Decoding {
+    /// Says what the API cleared of the context it read, when it did.
+    fn log_edits(&self) {
+        let edits = self.decoder.applied_edits();
+        if edits.is_empty() {
+            return;
+        }
+        tracing::info!(
+            target: "tmrw_provider::context",
+            edits = edits.len(),
+            cleared_input_tokens = edits.iter().map(AppliedEdit::cleared_tokens).sum::<u64>(),
+            "the API edited its context"
+        );
+    }
+
     /// Records the call in the tracker, logs what the cache did and returns the miss, if any.
     fn log_cache(&self, usage: &Usage, prefix_mismatches: usize) -> Option<CacheMiss> {
         let miss = self
@@ -1110,8 +1356,9 @@ mod tests {
             json!({ "tools": [{ "name": "Read", "cache_control": cache_control(PREFIX_TTL) }] });
         let short = json!({ "tools": [{ "name": "Read" }], "system": [{ "type": "text" }] });
 
-        assert_eq!(longest_ttl(&long, &rebuilt, None), PREFIX_TTL);
-        assert_eq!(longest_ttl(&short, &rebuilt, None), TURN_TTL);
+        assert_eq!(longest_ttl(&long, &rebuilt, None, TURN_TTL), PREFIX_TTL);
+        assert_eq!(longest_ttl(&short, &rebuilt, None, TURN_TTL), TURN_TTL);
+        assert_eq!(longest_ttl(&short, &rebuilt, None, PREFIX_TTL), PREFIX_TTL);
     }
 
     #[test]
@@ -1163,26 +1410,309 @@ mod tests {
     }
 
     #[test]
-    fn the_binding_beta_joins_the_others_the_credential_sends() {
-        let beta = |credential: &Credential, binds: bool| {
-            headers(credential, binds)
+    fn the_betas_of_the_body_join_the_others_the_credential_sends() {
+        let beta = |credential: &Credential, extra: &[&str]| {
+            headers(credential, extra)
                 .get("anthropic-beta")
                 .map(|value| value.to_str().unwrap().to_owned())
         };
         let oauth = Credential::OAuth(Secret::new("token"));
         let key = Credential::ApiKey(Secret::new("key"));
+        let both = [BINDING_BETA, "compact-2026-01-12"];
 
-        assert_eq!(beta(&oauth, false).as_deref(), Some(OAUTH_BETAS));
+        assert_eq!(beta(&oauth, &[]).as_deref(), Some(OAUTH_BETAS));
         assert_eq!(
-            beta(&oauth, true),
+            beta(&oauth, &both),
             Some(format!(
-                "{OAUTH_BETAS},thinking-binding-controls-2026-08-01"
+                "{OAUTH_BETAS},thinking-binding-controls-2026-08-01,compact-2026-01-12"
             ))
         );
-        assert_eq!(beta(&key, false), None);
+        assert_eq!(beta(&key, &[]), None);
         assert_eq!(
-            beta(&key, true).as_deref(),
-            Some("thinking-binding-controls-2026-08-01")
+            beta(&key, &both).as_deref(),
+            Some("thinking-binding-controls-2026-08-01,compact-2026-01-12")
         );
+    }
+
+    mod context {
+        use super::*;
+        use crate::{
+            ContentBlock, Message, ServerClearing, ThinkingKeep, ToolContent, ToolUseClearing,
+        };
+
+        fn message(role: Role, content: Vec<ContentBlock>) -> SharedMessage {
+            SharedMessage::new(&Message { role, content })
+        }
+
+        /// A user prompt, then `turns` of a tool use and its result.
+        fn working(turns: usize) -> Vec<SharedMessage> {
+            let mut messages = vec![message(
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "fix the build".into(),
+                }],
+            )];
+            for turn in 0..turns {
+                messages.push(message(
+                    Role::Assistant,
+                    vec![ContentBlock::ToolUse {
+                        id: format!("toolu_{turn}"),
+                        name: "Read".into(),
+                        input: json!({ "file_path": format!("/src/{turn}.rs") }),
+                    }],
+                ));
+                messages.push(message(
+                    Role::User,
+                    vec![ContentBlock::ToolResult {
+                        tool_use_id: format!("toolu_{turn}"),
+                        content: ToolContent::Text(format!("contents of {turn}")),
+                        is_error: false,
+                    }],
+                ));
+            }
+            messages
+        }
+
+        fn request(model: &str, messages: Vec<SharedMessage>) -> Request {
+            Request {
+                model: model.into(),
+                system: "You are tmrw.".into(),
+                messages: messages.into(),
+                tools: vec![ToolSpec {
+                    name: "Read".into(),
+                    description: "Reads".into(),
+                    input_schema: json!({ "type": "object" }),
+                    defer_loading: false,
+                }]
+                .into(),
+                max_tokens: 1024,
+                ..Request::default()
+            }
+        }
+
+        fn body(request: &Request, oauth: bool, refused: &[Feature]) -> Value {
+            serde_json::from_str(&prepare(request, oauth, refused).body.text()).unwrap()
+        }
+
+        /// Where the breakpoints are, in the order of the request, with their lifetime.
+        fn breakpoints(body: &Value) -> Vec<(String, String)> {
+            let mut found = Vec::new();
+            let mut visit = |path: String, block: &Value| {
+                if let Some(ttl) = block["cache_control"]["ttl"].as_str() {
+                    found.push((path, ttl.to_owned()));
+                }
+            };
+            for (at, tool) in body["tools"].as_array().into_iter().flatten().enumerate() {
+                visit(format!("tools.{at}"), tool);
+            }
+            for (at, block) in body["system"].as_array().into_iter().flatten().enumerate() {
+                visit(format!("system.{at}"), block);
+            }
+            for (m, message) in body["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                for (b, block) in message["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    visit(format!("messages.{m}.content.{b}"), block);
+                }
+            }
+            found
+        }
+
+        fn clearing() -> ServerClearing {
+            ServerClearing {
+                tool_uses: Some(ToolUseClearing {
+                    trigger_tokens: 120_000,
+                    clear_at_least: 20_000,
+                    keep: 3,
+                    exclude_tools: vec!["TodoWrite".into()],
+                }),
+                thinking: Some(ThinkingKeep::All),
+            }
+        }
+
+        #[test]
+        fn the_four_breakpoints_are_the_system_the_frozen_context_the_previous_turn_and_the_end() {
+            let mut messages = working(3);
+            messages[0] = message(
+                Role::User,
+                vec![
+                    ContentBlock::Text {
+                        text: "<context>".into(),
+                    },
+                    ContentBlock::Text {
+                        text: "fix the build".into(),
+                    },
+                ],
+            );
+            let request = Request {
+                frozen_head: true,
+                ..request("claude-opus-5-5", messages)
+            };
+
+            assert_eq!(
+                breakpoints(&body(&request, true, &[])),
+                [
+                    ("messages.0.content.0".to_owned(), "1h".to_owned()),
+                    ("messages.0.content.1".to_owned(), "1h".to_owned()),
+                    ("messages.4.content.0".to_owned(), "5m".to_owned()),
+                    ("messages.6.content.0".to_owned(), "5m".to_owned()),
+                ]
+            );
+        }
+
+        #[test]
+        fn the_system_covers_the_tools_and_a_request_without_one_marks_its_last_tool() {
+            let request = request("claude-opus-5-5", working(1));
+            let with_system = breakpoints(&body(&request, false, &[]));
+            assert_eq!(with_system[0], ("system.0".to_owned(), "1h".to_owned()));
+            assert!(
+                with_system
+                    .iter()
+                    .all(|(path, _)| !path.starts_with("tools"))
+            );
+
+            let bare = Request {
+                system: "".into(),
+                ..request
+            };
+            assert_eq!(
+                breakpoints(&body(&bare, false, &[]))[0],
+                ("tools.0".to_owned(), "1h".to_owned())
+            );
+        }
+
+        #[test]
+        fn a_long_turn_gives_the_hour_to_the_two_last_points_and_no_more_than_four_exist() {
+            for turns in [0, 1, 2, 5, 30] {
+                let request = Request {
+                    long_turn: true,
+                    ..request("claude-opus-5-5", working(turns))
+                };
+                let points = breakpoints(&body(&request, true, &[]));
+                assert!(points.len() <= 4, "{turns}: {points:?}");
+                assert!(
+                    points.iter().all(|(_, ttl)| ttl == "1h"),
+                    "{turns}: {points:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn the_short_points_never_come_before_a_long_one() {
+            for turns in 0..8 {
+                let points = breakpoints(&body(
+                    &request("claude-opus-5-5", working(turns)),
+                    true,
+                    &[],
+                ));
+                let first_short = points.iter().position(|(_, ttl)| ttl == "5m");
+                if let Some(first_short) = first_short {
+                    assert!(
+                        points[first_short..].iter().all(|(_, ttl)| ttl == "5m"),
+                        "{turns}: {points:?}"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn an_edit_of_the_api_leaves_every_message_with_the_bytes_it_had() {
+            let plain = request("claude-opus-5-5", working(6));
+            let edited = Request {
+                clearing: clearing(),
+                ..plain.clone()
+            };
+
+            let (before, after) = (body(&plain, true, &[]), body(&edited, true, &[]));
+
+            assert_eq!(before["messages"], after["messages"]);
+            assert_eq!(before["system"], after["system"]);
+            assert_eq!(before["tools"], after["tools"]);
+            assert!(before.get("context_management").is_none());
+            let edits = after["context_management"]["edits"].as_array().unwrap();
+            assert_eq!(edits[0]["type"], "clear_thinking_20251015");
+            assert_eq!(edits[1]["type"], "clear_tool_uses_20250919");
+        }
+
+        #[test]
+        fn the_reasoning_edit_needs_a_model_that_reasons_by_default() {
+            let request = Request {
+                clearing: clearing(),
+                ..request("claude-sonnet-4-5", working(2))
+            };
+            let edits = body(&request, true, &[])["context_management"]["edits"].clone();
+            assert_eq!(edits.as_array().unwrap().len(), 1);
+            assert_eq!(edits[0]["type"], "clear_tool_uses_20250919");
+        }
+
+        #[test]
+        fn the_compaction_goes_in_at_the_threshold_with_its_beta_and_a_refusal_removes_it() {
+            let request = Request {
+                compaction: Compaction::Threshold(900_000),
+                clearing: clearing(),
+                ..request("claude-opus-5-5", working(2))
+            };
+
+            let all = prepare(&request, true, &[]);
+            assert_eq!(all.features, [Feature::Clearing, Feature::Compaction]);
+            assert_eq!(
+                all.betas(),
+                [
+                    BINDING_BETA,
+                    "context-management-2025-06-27",
+                    "compact-2026-01-12"
+                ]
+            );
+            let edits = serde_json::from_str::<Value>(&all.body.text()).unwrap()
+                ["context_management"]["edits"]
+                .clone();
+            assert_eq!(edits[2]["type"], "compact_20260112");
+            assert_eq!(edits[2]["trigger"]["value"], 900_000);
+
+            let without = prepare(&request, true, &[Feature::Compaction]);
+            assert_eq!(without.features, [Feature::Clearing]);
+            let bare = prepare(&request, true, &[Feature::Compaction, Feature::Clearing]);
+            assert!(bare.features.is_empty());
+            assert_eq!(bare.betas(), [BINDING_BETA]);
+            assert!(
+                serde_json::from_str::<Value>(&bare.body.text()).unwrap()["context_management"]
+                    .is_null()
+            );
+        }
+
+        #[test]
+        fn a_refusal_names_the_beta_that_the_api_did_not_accept() {
+            let both = [Feature::Clearing, Feature::Compaction];
+            for (message, wanted) in [
+                (
+                    "Unexpected value(s) `compact-2026-01-12` for the `anthropic-beta` header.",
+                    Some(Feature::Compaction),
+                ),
+                (
+                    "Unexpected value(s) `context-management-2025-06-27` for the `anthropic-beta` header.",
+                    Some(Feature::Clearing),
+                ),
+                (
+                    "context_management.edits.1.type: unknown edit clear_tool_uses_20250919",
+                    Some(Feature::Clearing),
+                ),
+                (
+                    "Unexpected value for the anthropic-beta header",
+                    Some(Feature::Clearing),
+                ),
+                ("max_tokens: must be positive", None),
+            ] {
+                assert_eq!(declined_beta(&both, message), wanted, "{message}");
+            }
+            assert_eq!(declined_beta(&[], "anthropic-beta"), None);
+        }
     }
 }

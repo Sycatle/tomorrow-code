@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::Prices;
 
+/// `π`: the odds, before any gap is observed, that the wait before the next turn falls between
+/// the short lifetime of the cache and the long one.
+const LONG_TTL_ODDS: f64 = 0.3;
+
 /// What the session can do to its context before the next request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -223,6 +227,17 @@ impl CostModel {
         ((write - read).max(0.0) * tail as f64 / (read * turns.max(1) as f64)).ceil() as u64
     }
 
+    /// Whether the entry that holds the end of the conversation takes the long lifetime:
+    /// `π · (W_short − r) · P > (W_long − W_short) · ΔP`, with `prompt` the tokens `P` the entry
+    /// holds and `written` the `ΔP` this call writes new. Where the cache has one lifetime, never.
+    pub fn long_ttl(&self, prompt: u64, written: u64) -> bool {
+        let Some(long) = self.prices.write_long() else {
+            return false;
+        };
+        let (read, write) = (self.prices.read(), self.prices.write());
+        LONG_TTL_ODDS * (write - read) * prompt as f64 > (long - write) * written as f64
+    }
+
     fn options(&self, i: &CostInputs) -> Vec<Candidate> {
         let mut options = vec![Candidate {
             action: Action::Continue,
@@ -406,6 +421,30 @@ mod tests {
         // The margin asks for a quarter more than the break-even.
         assert_eq!(model.decide(&at(least)).action, Action::Continue);
         assert_eq!(model.decide(&at(least * 5 / 4 + 1)).action, Action::Mask);
+    }
+
+    #[test]
+    fn the_long_lifetime_goes_to_a_prefix_far_larger_than_what_the_call_writes() {
+        let model = sonnet();
+        // 0,3 · (1,25 − 0,05) = 0,36 per prefix token against 0,75 per token written.
+        for (prompt, written, long) in [
+            (100_000, 1_000, true),
+            (100_000, 47_000, true),
+            (100_000, 49_000, false),
+            (100_000, 100_000, false),
+            (0, 0, false),
+            (1_000, 0, true),
+        ] {
+            assert_eq!(model.long_ttl(prompt, written), long, "{prompt}/{written}");
+        }
+    }
+
+    #[test]
+    fn a_cache_with_a_single_lifetime_never_takes_the_long_one() {
+        for name in ["gpt-6.1", "gemini-3.1-pro", "ollama/qwen3:8b"] {
+            let model = CostModel::new(Prices::of(name), CostParams::default());
+            assert!(!model.long_ttl(1_000_000, 0), "{name}");
+        }
     }
 
     #[test]

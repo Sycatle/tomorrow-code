@@ -20,8 +20,9 @@ use tmrw_context::{
     CostModel, Decision, Reason, RewritePolicy, Summary, summary_request,
 };
 use tmrw_provider::{
-    Compaction, ContentBlock, ErrorKind, Message, ProviderError, Request, Role, StopReason,
-    StreamEvent, ToolSpec, Transcript, Usage,
+    Capabilities, Compaction, ContentBlock, ErrorKind, Feature, KEPT_TOOL_USES, Message,
+    ProviderError, Request, Role, ServerClearing, StopReason, StreamEvent, ThinkingKeep, ToolSpec,
+    ToolUseClearing, Transcript, Usage,
 };
 
 use crate::agent::{Closed, MAX_TOKENS, Session};
@@ -53,6 +54,9 @@ const SUMMARY_TOKENS: u64 = 8_000;
 const CARRIED_FLOOR_TOKENS: u64 = 500;
 /// The decisions `/context` shows.
 const RECENT_DECISIONS: usize = 3;
+/// The tools whose results the provider never clears: what they say is state the session keeps
+/// using, not output it has read.
+const KEPT_TOOLS: [&str; 2] = ["TodoWrite", "AskUserQuestion"];
 
 /// What a session knows of the size of its conversation against the window of its model, and how
 /// it weighs rewriting it.
@@ -80,6 +84,16 @@ pub(crate) struct ContextBudget {
     /// The provider compacts the conversation on its own side, at the ceiling of the window: the
     /// session only steps in later, as the net under it.
     server_compaction: bool,
+    /// The provider compacts at a threshold it is given with each request (Anthropic).
+    threshold_compaction: bool,
+    /// The provider clears old tool results on its own side when asked to.
+    server_clearing: bool,
+    /// What the session asked the provider to clear, once the cost model decided on it: sent as
+    /// it is with each request from then on, so that the API clears the same results each time
+    /// and the prefix it caches stays stable.
+    clearing: Option<ServerClearing>,
+    /// The bytes of the conversation when the last call counted it.
+    observed_bytes: u64,
     /// The last decisions, for `/context`.
     recent: VecDeque<Decision>,
 }
@@ -102,19 +116,31 @@ impl ContextBudget {
             cold_seen: false,
             compacted_at: None,
             server_compaction: false,
+            threshold_compaction: false,
+            server_clearing: false,
+            clearing: None,
+            observed_bytes: 0,
             recent: VecDeque::new(),
         }
     }
 
-    /// With the compaction of the provider, where it has one.
+    /// With what the provider does on its own side: compacting, and clearing old tool results.
     #[must_use]
-    pub(crate) fn with_server_compaction(mut self, available: bool) -> Self {
-        self.server_compaction = available;
+    pub(crate) fn with_provider(mut self, capabilities: &Capabilities) -> Self {
+        self.server_compaction = capabilities.server_compaction;
+        self.threshold_compaction = capabilities.threshold_compaction;
+        self.server_clearing = capabilities.server_clearing;
         self
     }
 
-    /// Whether the provider compacts on its own side: what its requests ask, and what a
-    /// compaction of the session asks it first.
+    /// Whether the provider compacts on its own side at the ceiling of the window, whichever
+    /// way it is asked to.
+    fn compacts_at_ceiling(&self) -> bool {
+        self.server_compaction || self.threshold_compaction
+    }
+
+    /// Whether the provider compacts on its own side with a call of its own: what a compaction
+    /// of the session asks it first.
     pub(crate) fn server_compaction(&self) -> bool {
         self.server_compaction
     }
@@ -122,21 +148,74 @@ impl ContextBudget {
     /// The provider turned its compaction down: the session summarizes by itself from now on.
     pub(crate) fn server_compaction_declined(&mut self) {
         self.server_compaction = false;
+        self.threshold_compaction = false;
+    }
+
+    /// The provider turned its clearing down: the session does not ask for it again.
+    pub(crate) fn clearing_declined(&mut self) {
+        self.server_clearing = false;
+        self.clearing = None;
     }
 
     /// What a request asks of the provider's compaction: the hard ceiling of the window.
     pub(crate) fn compaction(&self) -> Compaction {
-        match self.server_compaction {
+        match self.compacts_at_ceiling() {
             true => Compaction::Threshold(self.window.hard_at()),
             false => Compaction::Off,
         }
+    }
+
+    /// What a request asks the provider to clear: nothing until the cost model decided on it.
+    pub(crate) fn clearing(&self) -> ServerClearing {
+        self.clearing.clone().unwrap_or_default()
+    }
+
+    /// Whether old tool results may be cleared by the provider instead of by the session: the
+    /// models that keep their reasoning are not masked by the session, and the provider clears
+    /// without touching it.
+    pub(crate) fn clears_on_server(&self) -> bool {
+        self.server_clearing && !self.rewrite.allows_masking()
+    }
+
+    /// Asks the provider to clear the old tool results from now on, as `decision` weighed it:
+    /// from the context it has now, freeing at least what pays for the cache it breaks. Does
+    /// nothing once asked.
+    pub(crate) fn arm_clearing(&mut self, decision: &Decision) {
+        if self.clearing.is_some() {
+            return;
+        }
+        let inputs = &decision.inputs;
+        self.clearing = Some(ServerClearing {
+            tool_uses: Some(ToolUseClearing {
+                trigger_tokens: inputs.prompt,
+                clear_at_least: self.cost.least_freed(inputs.tail, inputs.turns),
+                keep: KEPT_TOOL_USES,
+                exclude_tools: KEPT_TOOLS.iter().map(|name| (*name).to_owned()).collect(),
+            }),
+            thinking: Some(ThinkingKeep::All),
+        });
+    }
+
+    /// Whether the provider is already asked to clear.
+    pub(crate) fn clearing_armed(&self) -> bool {
+        self.clearing.is_some()
+    }
+
+    /// Whether the end of the conversation goes in the long-lived cache entry: the entry holds
+    /// the conversation as it is and this call writes what it gained since the last one.
+    pub(crate) fn long_turn(&self, history_bytes: u64) -> bool {
+        self.cost.long_ttl(
+            self.meter.tokens_of(history_bytes),
+            self.meter
+                .tokens_of(history_bytes.saturating_sub(self.observed_bytes)),
+        )
     }
 
     /// Where the session compacts by itself whatever it costs: at the hard ceiling, or half way
     /// from it to the window when the provider compacts at the ceiling and has not.
     fn ceiling(&self) -> u64 {
         let at = self.window.hard_at();
-        match self.server_compaction {
+        match self.compacts_at_ceiling() {
             true => at + self.window.size().saturating_sub(at) / 2,
             false => at,
         }
@@ -151,6 +230,7 @@ impl ContextBudget {
         if usage.context_tokens() == 0 {
             return;
         }
+        self.observed_bytes = history_bytes;
         self.meter
             .observe(usage.context_tokens() + usage.output_tokens, history_bytes);
     }
@@ -313,6 +393,7 @@ impl ContextBudget {
     /// the last call counted still describes the rest of it.
     fn masked(&mut self, freed_bytes: u64, history_bytes: u64) {
         self.meter.shrunk(freed_bytes);
+        self.observed_bytes = self.observed_bytes.saturating_sub(freed_bytes);
         self.looked_at = history_bytes;
     }
 
@@ -320,6 +401,7 @@ impl ContextBudget {
     /// counted of it no longer holds.
     fn compacted(&mut self, history_bytes: u64) {
         self.meter.forget();
+        self.observed_bytes = 0;
         self.looked_at = history_bytes;
         self.compacted_at = Some(history_bytes);
     }
@@ -355,7 +437,17 @@ impl Session {
                 self.budget.looked(bytes, cold);
             }
             match (decision.action, plan) {
-                (Action::Mask, Some(plan)) => self.mask(plan, decision).await?,
+                (Action::Mask, Some(plan)) if self.budget.may_mask() => {
+                    self.mask(plan, decision).await?
+                }
+                // The provider clears on its side, the conversation of the session stays whole.
+                (Action::Mask, Some(_)) => {
+                    if !self.budget.clearing_armed() {
+                        self.log_decision(&decision).await?;
+                        self.budget.arm_clearing(&decision);
+                    }
+                    break;
+                }
                 (Action::Compact, _) => {
                     let outcome = self.auto_compact(tokens, decision).await;
                     self.budget.looked(self.history.bytes(), cold);
@@ -410,9 +502,10 @@ impl Session {
     }
 
     /// Weighs the options for the conversation as it is: the plan of the masking, if the model
-    /// may be masked, is made here, once.
+    /// may be masked or the provider clears for it, is made here, once. In the second case it
+    /// only sizes what the provider would clear: the history is not touched.
     fn decide(&mut self, tokens: u64, cold: bool) -> (Decision, Option<MaskPlan>) {
-        let plan = match self.budget.may_mask() {
+        let plan = match self.budget.may_mask() || self.budget.clears_on_server() {
             true => self.history.mask_plan(),
             false => None,
         };
@@ -644,6 +737,17 @@ impl Session {
             frozen_head: self.frozen_head,
             compaction,
             prewarm: false,
+            clearing: self.budget.clearing(),
+            long_turn: self.budget.long_turn(self.history.bytes()),
+        }
+    }
+
+    /// The provider turned a feature the request asked for down and went on without it: the
+    /// session does not ask for it again.
+    pub(crate) fn declined(&mut self, feature: Feature) {
+        match feature {
+            Feature::Compaction => self.budget.server_compaction_declined(),
+            Feature::Clearing => self.budget.clearing_declined(),
         }
     }
 
@@ -658,6 +762,7 @@ impl Session {
             match item {
                 Ok(StreamEvent::AccountSwitch(switch)) => self.switched(switch).await?,
                 Ok(StreamEvent::CacheMiss(miss)) => self.cache.diagnosed(miss),
+                Ok(StreamEvent::Declined { feature }) => self.declined(feature),
                 Ok(StreamEvent::MessageDone {
                     message,
                     usage,
@@ -780,6 +885,97 @@ mod tests {
             output_tokens: 10,
             ..Usage::default()
         }
+    }
+
+    /// Opus 5.5 behind a provider that clears and compacts on its side: `r = 0,05`, `W = 1,25`.
+    fn claude() -> ContextBudget {
+        ContextBudget::new("claude-opus-5-5", 1_000_000, ContextPolicy::default()).with_provider(
+            &Capabilities {
+                threshold_compaction: true,
+                server_clearing: true,
+                ..Capabilities::default()
+            },
+        )
+    }
+
+    #[test]
+    fn the_clearing_asked_of_the_api_is_what_the_cost_model_found_to_pay_and_never_changes() {
+        let mut budget = claude();
+        assert!(budget.clears_on_server(), "its reasoning is not rewritten");
+        assert!(budget.clearing().is_empty());
+        let inputs = CostInputs {
+            prompt: 200_000,
+            tail: 20_000,
+            freed: 150_000,
+            summary: 8_000,
+            kept: 8_000,
+            turns: 8,
+            cold: false,
+            quality: 100_000,
+            hard: 900_000,
+        };
+
+        budget.arm_clearing(&budget.decide(&inputs));
+        let asked = budget.clearing();
+        let tool_uses = asked.tool_uses.clone().expect("the results are cleared");
+
+        assert_eq!(tool_uses.trigger_tokens, 200_000);
+        assert_eq!(
+            tool_uses.clear_at_least, 60_000,
+            "(1,25 − 0,05) · 20k / (0,05 · 8)"
+        );
+        assert_eq!(tool_uses.keep, KEPT_TOOL_USES);
+        assert_eq!(asked.thinking, Some(ThinkingKeep::All));
+        let later = CostInputs {
+            prompt: 300_000,
+            tail: 5_000,
+            ..inputs
+        };
+        budget.arm_clearing(&budget.decide(&later));
+        assert_eq!(budget.clearing(), asked, "the same value at each request");
+
+        budget.clearing_declined();
+        assert!(budget.clearing().is_empty());
+        assert!(!budget.clears_on_server());
+    }
+
+    #[test]
+    fn a_model_that_may_be_masked_is_masked_by_the_session_not_cleared_by_the_api() {
+        let budget = ContextBudget::new("claude-sonnet-4-5", 200_000, ContextPolicy::default())
+            .with_provider(&Capabilities {
+                server_clearing: true,
+                ..Capabilities::default()
+            });
+        assert!(budget.may_mask());
+        assert!(!budget.clears_on_server());
+    }
+
+    #[test]
+    fn the_long_lifetime_follows_how_little_a_call_adds_to_what_the_entry_holds() {
+        let mut budget = claude();
+        budget.observe(&usage(100_000), 400_000);
+
+        assert!(budget.long_turn(404_000), "1k tokens added to 101k");
+        assert!(!budget.long_turn(1_000_000), "150k added to 250k");
+
+        budget.compacted(40_000);
+        assert!(
+            !budget.long_turn(44_000),
+            "a conversation just rewritten is written whole"
+        );
+    }
+
+    #[test]
+    fn the_threshold_of_the_api_moves_the_ceiling_of_the_session_like_the_compaction_of_openai() {
+        let plain = ContextBudget::new("claude-opus-5-5", 1_000_000, ContextPolicy::default());
+        let served = claude();
+        assert_eq!(plain.compaction(), Compaction::Off);
+        assert!(matches!(served.compaction(), Compaction::Threshold(_)));
+        assert!(served.ceiling() > plain.ceiling());
+        assert!(
+            !served.server_compaction(),
+            "no call of its own to compact with"
+        );
     }
 
     #[test]

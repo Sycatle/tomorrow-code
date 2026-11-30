@@ -172,6 +172,8 @@ pub fn request(turns: usize) -> Request {
         frozen_head: false,
         compaction: Compaction::Off,
         prewarm: false,
+        clearing: Default::default(),
+        long_turn: false,
     }
 }
 

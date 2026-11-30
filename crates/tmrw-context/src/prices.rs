@@ -16,6 +16,8 @@ pub const PRICES_DATE: &str = "2026-11-30";
 
 /// What Anthropic bills a write of the cache at, for the short (5 minutes) lifetime.
 const ANTHROPIC_WRITE: f64 = 1.25;
+/// What it bills a write for the long (1 hour) lifetime at.
+const ANTHROPIC_WRITE_LONG: f64 = 2.0;
 /// What it bills an output token at, against an input token.
 const ANTHROPIC_OUTPUT: f64 = 5.0;
 const ANTHROPIC_TTL: Duration = Duration::from_secs(5 * 60);
@@ -36,6 +38,8 @@ const UNKNOWN_OUTPUT: f64 = 4.0;
 pub struct Prices {
     read: f64,
     write: f64,
+    /// Writing for the long lifetime, where the cache has two.
+    write_long: Option<f64>,
     output: f64,
     ttl: Option<Duration>,
 }
@@ -47,6 +51,7 @@ impl Prices {
         let uncached = Self {
             read: 1.0,
             write: 1.0,
+            write_long: None,
             output: UNKNOWN_OUTPUT,
             ttl: None,
         };
@@ -57,6 +62,7 @@ impl Prices {
             Family::Claude => Self {
                 read: ClaudeModel::parse(model).map_or(0.1, |model| model.cache_read_ratio()),
                 write: ANTHROPIC_WRITE,
+                write_long: Some(ANTHROPIC_WRITE_LONG),
                 output: ANTHROPIC_OUTPUT,
                 ttl: Some(ANTHROPIC_TTL),
             },
@@ -64,12 +70,14 @@ impl Prices {
                 Some(version) if version >= (5, 6) => Self {
                     read: if version >= (6, 1) { 0.05 } else { OPENAI_READ },
                     write: OPENAI_WRITE,
+                    write_long: None,
                     output: OPENAI_OUTPUT,
                     ttl: Some(OPENAI_TTL),
                 },
                 _ => Self {
                     read: OPENAI_READ,
                     write: 1.0,
+                    write_long: None,
                     output: OPENAI_OUTPUT,
                     ttl: None,
                 },
@@ -77,6 +85,7 @@ impl Prices {
             Family::Gemini => Self {
                 read: GEMINI_READ,
                 write: 1.0,
+                write_long: None,
                 output: GEMINI_OUTPUT,
                 ttl: None,
             },
@@ -99,6 +108,7 @@ impl Prices {
         Self {
             read: change.read.unwrap_or(self.read),
             write: change.write.unwrap_or(self.write),
+            write_long: self.write_long,
             output: change.output.unwrap_or(self.output),
             ttl: change.ttl.or(self.ttl),
         }
@@ -112,6 +122,11 @@ impl Prices {
     /// Writing a token to the cache, for the short lifetime.
     pub fn write(&self) -> f64 {
         self.write
+    }
+
+    /// Writing a token to the cache for the long lifetime; `None` where there is only one.
+    pub fn write_long(&self) -> Option<f64> {
+        self.write_long
     }
 
     /// An output token, against an input token: `o`.
@@ -136,6 +151,7 @@ impl Prices {
         Self {
             read: self.read * factor,
             write: self.write * factor,
+            write_long: self.write_long.map(|write| write * factor),
             ..self
         }
     }
@@ -168,6 +184,7 @@ mod tests {
             let prices = Prices::of(model);
             assert_eq!(prices.read(), read, "{model}");
             assert_eq!(prices.write(), 1.25, "{model}");
+            assert_eq!(prices.write_long(), Some(2.0), "{model}");
             assert_eq!(prices.output(), 5.0, "{model}");
             assert_eq!(prices.ttl(), Some(Duration::from_secs(300)), "{model}");
             assert!(prices.caches(), "{model}");

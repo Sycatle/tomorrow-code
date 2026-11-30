@@ -14,6 +14,7 @@ pub mod bench;
 mod cache;
 mod claude;
 mod compat;
+mod context_management;
 mod gemini;
 mod openai;
 #[cfg(test)]
@@ -40,6 +41,10 @@ pub use auth::{
 pub use cache::{CacheMiss, CacheTurn, MissCause};
 pub use claude::ClaudeModel;
 pub use compat::{CompatConfig, CompatProvider, Endpoint, Probed, endpoints, is_local_endpoint};
+pub use context_management::{
+    CLEAR_AT_BETA, ClearAt, Feature, INLINE_TOOLS_BETA, KEPT_TOOL_USES, ServerClearing,
+    SystemNotice, ThinkingKeep, ToolChange, ToolUseClearing,
+};
 pub use gemini::{GeminiConfig, GeminiProvider};
 pub use openai::{CacheTtl, ExplicitCache, OpenAiConfig, OpenAiProvider, effort_update};
 pub use secret::Secret;
@@ -129,6 +134,15 @@ pub struct Capabilities {
     /// [`Provider::compact`] answers. What it keeps is opaque and encrypted, and the reasoning
     /// survives it; a summary the client writes would not.
     pub server_compaction: bool,
+    /// Compacts the conversation on its own side once a request is over a threshold, and nowhere
+    /// else (Anthropic): [`Request::compaction`] with a `Threshold` is honored, there is no call
+    /// of its own for [`Provider::compact`] and no item to keep. The reply carries the summary,
+    /// the history of the client stays whole, and the API ignores what precedes it.
+    pub threshold_compaction: bool,
+    /// Drops the oldest tool results, and the reasoning, from what it reads, where
+    /// [`Request::clearing`] says so, and leaves the messages of the client as they are
+    /// (Anthropic context editing).
+    pub server_clearing: bool,
     /// The least a call must add to what the cache holds for the addition to be cached; below it
     /// the last tokens of the request are processed again at the full price (Gemini 4: the last
     /// 2 050 tokens of the request, when the call adds fewer). 0 where no such step exists.
@@ -152,6 +166,8 @@ impl Default for Capabilities {
             images: false,
             max_context: 128_000,
             server_compaction: false,
+            threshold_compaction: false,
+            server_clearing: false,
             min_cached_turn: 0,
             min_cacheable: 0,
         }
@@ -319,6 +335,14 @@ pub struct Request {
     /// Has the provider compact the conversation; an adapter without
     /// [`Capabilities::server_compaction`] ignores it.
     pub compaction: Compaction,
+    /// What the API drops of its own context before it reads it; an adapter without
+    /// [`Capabilities::server_clearing`] ignores it.
+    pub clearing: ServerClearing,
+    /// The entries the conversation writes to the cache live an hour, not the 5 minutes: the
+    /// session worked out that the wait before its next call is likely to outlast them and that
+    /// the longer entry pays (ADR 0018). The prefix entries are an hour whatever this says; an
+    /// adapter without explicit breakpoints ignores it.
+    pub long_turn: bool,
     /// The call only writes the cache for the conversation, and says nothing: the warm-up before
     /// a fan-out or the first turn of a cold session. An adapter without an explicit cache
     /// ignores it.
@@ -377,6 +401,15 @@ pub enum ContentBlock {
     /// that the journal keeps them once and a resume sends the very same text.
     Image {
         source: ImageSource,
+    },
+    /// The summary the Anthropic API wrote at its threshold (`compact_20260112`), opening the
+    /// reply. Sent back as it is: the API ignores what precedes the last one, so the history of
+    /// the client stays whole and the context shrinks on its side. `None` when the compaction
+    /// produced no summary (the API then ignores the block). Not [`ContentBlock::is_compaction`]:
+    /// nothing of the history is replaced here.
+    /// <https://platform.claude.com/docs/en/build-with-claude/compaction-threshold>
+    Compaction {
+        content: Option<String>,
     },
 }
 
@@ -842,6 +875,12 @@ pub enum StreamEvent {
     /// The prompt cache missed what it was expected to read, and why. Sent just before the
     /// `MessageDone` it belongs to; an adapter that cannot tell never sends it.
     CacheMiss(CacheMiss),
+    /// The API refused the beta `feature` of the request, and the request was sent again without
+    /// it: the answer that follows is served, and the session does without the feature from
+    /// now on. Comes before anything else of the stream, like [`StreamEvent::AccountSwitch`].
+    Declined {
+        feature: Feature,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
