@@ -122,8 +122,9 @@ impl Policy {
 
     /// Reads the three settings files of Claude Code: `settings.json` in `config_dir`
     /// (`~/.claude`), then `.claude/settings.json` and `.claude/settings.local.json` of the
-    /// working directory, and `.tmrw/tmrw.local.jsonc` of tmrw. A missing file is skipped; an
-    /// unreadable or invalid one blocks every call, since its deny rules cannot be known.
+    /// working directory, and `.tmrw/tmrw.jsonc` and `.tmrw/tmrw.local.jsonc` of tmrw. A missing
+    /// file is skipped; an unreadable or invalid one blocks every call, since its deny rules
+    /// cannot be known.
     pub fn load_settings(&mut self, config_dir: &Path) {
         let found = SettingsFiles::read(self.workspace.cwd(), config_dir);
         if let Some(unreadable) = found.unreadable {

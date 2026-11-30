@@ -47,8 +47,8 @@ struct Live {
 }
 
 /// The rules of `~/.claude/settings.json`, `.claude/settings.json` and
-/// `.claude/settings.local.json`, `.tmrw/tmrw.local.jsonc`, `--allowedTools`, `--disallowedTools` and the permission mode,
-/// evaluated by `tmrw-policy` (ADR 0010). The clones share the rules and the mode: what a person
+/// `.claude/settings.local.json`, `.tmrw/tmrw.jsonc`, `.tmrw/tmrw.local.jsonc`, `--allowedTools`,
+/// `--disallowedTools` and the permission mode, evaluated by `tmrw-policy` (ADR 0010). The clones share the rules and the mode: what a person
 /// allows or switches applies to every tool at once.
 #[derive(Debug, Clone)]
 pub struct Permissions {

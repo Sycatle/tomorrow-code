@@ -1035,6 +1035,44 @@ fn the_local_file_of_tmrw_is_read_as_jsonc_beside_the_settings_of_claude_code() 
 }
 
 #[test]
+fn the_shared_file_of_tmrw_is_read_and_merged_with_the_local_one_as_claude_code_does() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".tmrw")).unwrap();
+    std::fs::write(
+        dir.path().join(".tmrw/tmrw.jsonc"),
+        "{\n  // shared\n  \"permissions\": { \"allow\": [\"Bash(git log:*)\", \"Bash(make:*)\"], \"deny\": [\"Bash(rm:*)\"], \"ask\": [\"Bash(git push:*)\"] },\n}\n",
+    )
+    .unwrap();
+    let load = || {
+        let mut policy = Policy::new(Mode::Default, dir.path(), None);
+        policy.load_settings(&dir.path().join("nothing"));
+        policy
+    };
+    let policy = load();
+    assert!(is_allow(&bash(&policy, "git log -3")));
+    assert!(is_deny(&bash(&policy, "rm x")));
+    assert!(is_ask(&bash(&policy, "git push")));
+
+    // The personal file adds to the shared one; a deny of either still wins over an allow.
+    std::fs::write(
+        dir.path().join(".tmrw/tmrw.local.jsonc"),
+        r#"{ "permissions": { "allow": ["Bash(rm:*)", "Bash(ls:*)"], "deny": ["Bash(make:*)"] } }"#,
+    )
+    .unwrap();
+    let policy = load();
+    assert!(is_allow(&bash(&policy, "ls")));
+    assert!(is_allow(&bash(&policy, "git log")));
+    assert!(is_deny(&bash(&policy, "rm x")));
+    assert!(is_deny(&bash(&policy, "make all")));
+
+    std::fs::write(dir.path().join(".tmrw/tmrw.jsonc"), "{ nope").unwrap();
+    let Decision::Deny(reason) = read(&load(), "a") else {
+        panic!("a broken file blocks");
+    };
+    assert!(reason.contains("tmrw.jsonc"), "{reason}");
+}
+
+#[test]
 fn missing_files_and_missing_keys_are_fine() {
     let dir = tempfile::tempdir().unwrap();
     let mut policy = Policy::new(Mode::Default, dir.path(), None);

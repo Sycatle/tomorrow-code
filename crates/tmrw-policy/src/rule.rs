@@ -21,7 +21,7 @@ pub enum Source {
     Cli,
     /// `.claude/settings.local.json` and `.tmrw/tmrw.local.jsonc`.
     Local,
-    /// `.claude/settings.json`.
+    /// `.claude/settings.json` and `.tmrw/tmrw.jsonc`.
     Project,
     /// `~/.claude/settings.json`.
     User,

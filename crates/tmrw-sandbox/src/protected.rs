@@ -11,8 +11,8 @@ use crate::scope::{NotAbsolute, absolute_all};
 pub(crate) struct ProtectedPaths(Vec<PathBuf>);
 
 impl ProtectedPaths {
-    /// The protected paths of the project in `cwd`, plus the Claude Code config directory and
-    /// `~/.claude.json` when they are known.
+    /// The protected paths of the project in `cwd`, plus the Claude Code config directory,
+    /// `~/.claude.json` and `~/.agents` when they are known.
     pub fn for_project(
         cwd: &Path,
         home: Option<&Path>,
@@ -21,6 +21,7 @@ impl ProtectedPaths {
         let names = [
             ".claude",
             ".tmrw",
+            ".agents",
             ".mcp.json",
             ".env",
             ".gitconfig",
@@ -52,6 +53,7 @@ impl ProtectedPaths {
             .chain(git_files)
             .chain(config_dir.map(Path::to_path_buf))
             .chain(home.map(|home| home.join(".claude.json")))
+            .chain(home.map(|home| home.join(".agents")))
             .collect::<Vec<_>>();
         absolute_all(&paths).map(Self)
     }
@@ -85,6 +87,7 @@ mod tests {
         for name in [
             ".claude",
             ".tmrw",
+            ".agents",
             ".env",
             ".env.local",
             ".git/hooks",
@@ -113,6 +116,11 @@ mod tests {
             protected
                 .iter()
                 .any(|path| path == Path::new("/home/user/.claude.json"))
+        );
+        assert!(
+            protected
+                .iter()
+                .any(|path| path == Path::new("/home/user/.agents"))
         );
     }
 
