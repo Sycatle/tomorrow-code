@@ -519,15 +519,17 @@ async fn prefix_is_identical_byte_for_byte_between_two_turns() {
 #[tokio::test]
 async fn a_model_that_preserves_its_reasoning_drops_a_block_instead_of_failing_on_a_mismatch() {
     let models = [
+        "claude-fable-5-2",
         "claude-fable-5-1",
         "claude-opus-5-5",
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
+        "claude-opus-5",
         "claude-sonnet-4-5",
     ];
     let replies = models.iter().map(|_| Reply::sse(TOOLS_SSE)).collect();
     let (server, _dir, provider) = with_fork_login(replies).await;
-    let requests = models
+    let requests: Vec<Request> = models
         .iter()
         .map(|model| Request {
             model: (*model).into(),
@@ -535,16 +537,37 @@ async fn a_model_that_preserves_its_reasoning_drops_a_block_instead_of_failing_o
         })
         .collect();
 
-    let bodies = sent_bodies(&provider, &server, requests).await;
-
-    let behavior = |body: &String| {
-        let body: Value = serde_json::from_str(body).unwrap();
-        body.get("prefix_mismatch_behavior").cloned()
-    };
-    for body in &bodies[..4] {
-        assert_eq!(behavior(body), Some(json!("drop_block")));
+    for req in requests {
+        let _: Vec<_> = provider.stream(req).collect().await;
     }
-    assert_eq!(behavior(&bodies[4]), None);
+    let sent = server.requests();
+
+    let wanted = json!({
+        "type": "adaptive",
+        "block_binding": { "prefix_mismatch_behavior": "drop_block" },
+    });
+    for (model, sent) in models.iter().zip(&sent).take(5) {
+        let body: Value = serde_json::from_str(&sent.body).unwrap();
+        // Under `thinking`, not at the top level, with the beta that adds it.
+        assert_eq!(body["thinking"], wanted, "{model}");
+        assert!(body.get("prefix_mismatch_behavior").is_none(), "{model}");
+        let betas = &sent.headers["anthropic-beta"];
+        assert!(
+            betas.contains("thinking-binding-controls-2026-08-01")
+                && betas.contains("oauth-2025-04-20")
+                && betas.contains("claude-code-20250219"),
+            "{model}: {betas}"
+        );
+    }
+    for (model, sent) in models.iter().zip(&sent).skip(5) {
+        let body: Value = serde_json::from_str(&sent.body).unwrap();
+        assert!(body.get("thinking").is_none(), "{model}");
+        assert!(body.get("prefix_mismatch_behavior").is_none(), "{model}");
+        assert!(
+            !sent.headers["anthropic-beta"].contains("thinking-binding-controls"),
+            "{model}"
+        );
+    }
 }
 
 #[tokio::test]

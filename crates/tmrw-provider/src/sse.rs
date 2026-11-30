@@ -64,6 +64,8 @@ enum Wire {
         delta: WireMessageDelta,
         #[serde(default)]
         usage: WireUsage,
+        /// After a mid-stream fallback, the one that counts.
+        input_transformations: Option<Vec<Value>>,
     },
     MessageStop,
     Ping,
@@ -78,6 +80,10 @@ enum Wire {
 struct WireMessage {
     #[serde(default)]
     usage: WireUsage,
+    /// What the API did to the blocks it was sent; present with the `thinking-binding-controls`
+    /// beta header. Entries are read as JSON: one of a shape not known yet must not end the stream.
+    #[serde(default)]
+    input_transformations: Vec<Value>,
 }
 
 #[derive(Default, Deserialize)]
@@ -190,16 +196,38 @@ pub(crate) struct Decoder {
     stop_reason: Option<StopReason>,
     partials: BTreeMap<usize, Partial>,
     blocks: Vec<ContentBlock>,
+    prefix_mismatches: usize,
     pub(crate) done: bool,
 }
 
+/// The `reason` of an `input_transformations` entry for a thinking block whose prefix is not the
+/// one it was signed on, whether the API dropped it (`thinking_dropped`) or let it through
+/// (`thinking_mismatch_allowed`). The model and account mismatches are expected, not the client's.
+const PREFIX_MISMATCH: &str = "prefix_binding_mismatch";
+
+fn prefix_mismatches(entries: &[Value]) -> usize {
+    entries
+        .iter()
+        .filter(|entry| entry["reason"] == PREFIX_MISMATCH)
+        .count()
+}
+
 impl Decoder {
+    /// The thinking blocks of the request that failed the prefix check, as the response reports
+    /// them. Zero without the beta header.
+    pub(crate) fn prefix_mismatches(&self) -> usize {
+        self.prefix_mismatches
+    }
+
     pub(crate) fn feed(&mut self, data: &str) -> Result<Vec<StreamEvent>, ProviderError> {
         let wire: Wire = serde_json::from_str(data)
             .map_err(|error| server_error(format!("invalid stream event: {error}")))?;
         let mut out = Vec::new();
         match wire {
-            Wire::MessageStart { message } => self.merge_usage(message.usage),
+            Wire::MessageStart { message } => {
+                self.prefix_mismatches = prefix_mismatches(&message.input_transformations);
+                self.merge_usage(message.usage);
+            }
             Wire::ContentBlockStart {
                 index,
                 content_block,
@@ -281,7 +309,14 @@ impl Decoder {
                 };
                 self.blocks.extend(block);
             }
-            Wire::MessageDelta { delta, usage } => {
+            Wire::MessageDelta {
+                delta,
+                usage,
+                input_transformations,
+            } => {
+                if let Some(entries) = input_transformations {
+                    self.prefix_mismatches = prefix_mismatches(&entries);
+                }
                 self.merge_usage(usage);
                 self.stop_reason = delta.stop_reason.as_deref().map(stop_reason);
             }
@@ -383,6 +418,46 @@ mod tests {
         let mut events = parser.push(b"event: ping\r\ndata: {\"a\":1}\r\n\r\ndata: tail");
         events.extend(parser.finish());
         assert_eq!(events, ["{\"a\":1}", "tail"]);
+    }
+
+    fn mismatches_of(events: &[&str]) -> usize {
+        let mut decoder = Decoder::default();
+        for data in events {
+            decoder.feed(data).unwrap();
+        }
+        decoder.prefix_mismatches()
+    }
+
+    #[test]
+    fn the_blocks_that_failed_the_prefix_check_are_counted_from_message_start() {
+        let start = r#"{"type":"message_start","message":{"usage":{"input_tokens":10},"input_transformations":[
+            {"type":"thinking_dropped","path":"messages.1.content.0","reason":"prefix_binding_mismatch"},
+            {"type":"thinking_mismatch_allowed","path":"messages.3.content.0","reason":"prefix_binding_mismatch"},
+            {"type":"thinking_dropped","path":"messages.5.content.0","reason":"model_binding_mismatch"},
+            {"type":"thinking_dropped","path":"messages.7.content.0","reason":"organization_binding_mismatch"},
+            {"type":"something_new"},
+            "not even an object"
+        ]}}"#;
+        let plain = r#"{"type":"message_start","message":{"usage":{"input_tokens":10}}}"#;
+        let empty = r#"{"type":"message_start","message":{"input_transformations":[]}}"#;
+
+        assert_eq!(mismatches_of(&[start]), 2);
+        assert_eq!(mismatches_of(&[plain]), 0);
+        assert_eq!(mismatches_of(&[empty]), 0);
+    }
+
+    #[test]
+    fn the_final_message_delta_replaces_the_count_after_a_fallback() {
+        let start = r#"{"type":"message_start","message":{"input_transformations":[
+            {"type":"thinking_dropped","reason":"prefix_binding_mismatch"}]}}"#;
+        let delta = r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"input_transformations":[
+            {"type":"thinking_dropped","reason":"prefix_binding_mismatch"},
+            {"type":"thinking_dropped","reason":"prefix_binding_mismatch"},
+            {"type":"thinking_dropped","reason":"prefix_binding_mismatch"}]}"#;
+        let silent = r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#;
+
+        assert_eq!(mismatches_of(&[start, delta]), 3);
+        assert_eq!(mismatches_of(&[start, silent]), 1);
     }
 
     #[test]

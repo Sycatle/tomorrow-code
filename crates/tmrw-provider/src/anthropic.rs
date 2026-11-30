@@ -30,6 +30,8 @@ pub(crate) const USER_AGENT: &str = "claude-cli/2.1.280 (external, sdk-cli)";
 /// Subscription requests must open the system prompt with this exact identity block.
 const IDENTITY: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
 const OAUTH_BETAS: &str = "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14";
+/// Adds `thinking.block_binding` to the request and `input_transformations` to the response.
+const BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 const BILLING_SALT: &str = "59cf53e54c78";
 /// Lifetime of the 1 h breakpoints (tools, system) and of the 5 min one (conversation tail),
 /// ADR 0007.
@@ -333,7 +335,7 @@ impl Inner {
             .attach(
                 self.http
                     .post(format!("{}/v1/messages", self.config.base_url))
-                    .headers(headers(credential)),
+                    .headers(headers(credential, prepared.binds_thinking)),
             )
             .send()
             .await
@@ -415,7 +417,9 @@ pub(crate) fn describe(hit: &Exhausted) -> String {
     }
 }
 
-fn headers(credential: &Credential) -> HeaderMap {
+/// The request headers; `binds_thinking` adds the beta that `thinking.block_binding` needs to the
+/// others the credential sends.
+fn headers(credential: &Credential, binds_thinking: bool) -> HeaderMap {
     let mut headers = HeaderMap::new();
     let mut set = |name: &'static str, value: &str, sensitive: bool| {
         // Values are ASCII tokens and keys; one that is not valid is sent empty and the API
@@ -437,11 +441,19 @@ fn headers(credential: &Credential) -> HeaderMap {
         }
         Credential::OAuth(token) => {
             set("authorization", &format!("Bearer {}", token.expose()), true);
-            set("anthropic-beta", OAUTH_BETAS, false);
             set("anthropic-dangerous-direct-browser-access", "true", false);
             set("x-app", "cli", false);
             set("user-agent", USER_AGENT, false);
         }
+    }
+    let betas = match (credential, binds_thinking) {
+        (Credential::OAuth(_), true) => Some(format!("{OAUTH_BETAS},{BINDING_BETA}")),
+        (Credential::OAuth(_), false) => Some(OAUTH_BETAS.to_owned()),
+        (Credential::ApiKey(_), true) => Some(BINDING_BETA.to_owned()),
+        (Credential::ApiKey(_), false) => None,
+    };
+    if let Some(betas) = betas {
+        set("anthropic-beta", &betas, false);
     }
     headers
 }
@@ -450,6 +462,30 @@ fn headers(credential: &Credential) -> HeaderMap {
 pub(crate) struct Prepared {
     pub(crate) body: Body,
     turn: Turn,
+    /// The body carries `thinking.block_binding`, so the request needs [`BINDING_BETA`].
+    pub(crate) binds_thinking: bool,
+}
+
+/// What the API does with a thinking block it was sent back after the prefix it was signed on
+/// changed (ADR 0018): it drops the block, the request succeeds and the response lists it.
+///
+/// Set only on the models that check the prefix, and only when thinking is on: with `disabled` or
+/// `between_tools` the setting is a 400 on every model, and `block_binding` is accepted under
+/// `adaptive` alone. A request that says nothing of `thinking` gets adaptive thinking on those
+/// models, so it is given the object. Returns whether the setting was added.
+fn bind_thinking(body: &mut Value, model: &str) -> bool {
+    if !ClaudeModel::parse(model).is_some_and(|model| model.preserves_thinking()) {
+        return false;
+    }
+    let thinking = &mut body["thinking"];
+    if thinking.is_null() {
+        *thinking = json!({ "type": "adaptive" });
+    }
+    if thinking["type"] != "adaptive" {
+        return false;
+    }
+    thinking["block_binding"] = json!({ "prefix_mismatch_behavior": "drop_block" });
+    true
 }
 
 /// Builds the request body. Every object is serialized with sorted keys, so the same request
@@ -483,10 +519,8 @@ pub(crate) fn prepare(request: &Request, oauth: bool) -> Prepared {
     });
     // The API checks the prefix the signed reasoning blocks were written on. A divergence nothing
     // here foresaw (an old session resumed, an account changed) costs the block, not a 400
-    // (ADR 0018).
-    if ClaudeModel::parse(&request.model).is_some_and(|model| model.preserves_thinking()) {
-        body["prefix_mismatch_behavior"] = json!("drop_block");
-    }
+    // (ADR 0018); the response counts it.
+    let binds_thinking = bind_thinking(&mut body, &request.model);
     let mut rebuilt = Rebuilt::default();
     let moved_at = write_system(&mut body, request, oauth, first_user, &mut rebuilt);
     write_tools(&mut body, request);
@@ -503,6 +537,7 @@ pub(crate) fn prepare(request: &Request, oauth: bool) -> Prepared {
     Prepared {
         body: assemble(body, messages, head_at, &tail, rebuilt),
         turn,
+        binds_thinking,
     }
 }
 
@@ -820,6 +855,9 @@ enum MissCause {
     PrefixChanged,
     /// The previous turn is older than the 1 h lifetime of the prefix.
     TtlExpired,
+    /// The API reports thinking blocks that failed the prefix check, dropped or let through: what
+    /// follows the first of them was not read from the cache, whatever the diagnostics below say.
+    PrefixMismatch,
     /// Same prefix, within the TTL, yet nothing was read: too short to be cached, or evicted.
     Unexplained,
 }
@@ -830,6 +868,7 @@ impl MissCause {
             Self::FirstTurn => "first_turn",
             Self::PrefixChanged => "prefix_changed",
             Self::TtlExpired => "ttl_expired",
+            Self::PrefixMismatch => "prefix_mismatch",
             Self::Unexplained => "unexplained",
         }
     }
@@ -848,11 +887,13 @@ struct CacheTracker {
 
 impl CacheTracker {
     /// Records a finished turn. Returns the cause and the idle time since the previous turn when
-    /// the API read nothing from the cache although a prefix was expected (or this is the first turn).
+    /// the API read nothing from the cache although a prefix was expected (or this is the first
+    /// turn), or reported `prefix_mismatches` thinking blocks that failed the prefix check.
     fn observe(
         &self,
         turn: &Turn,
         usage: &Usage,
+        prefix_mismatches: usize,
         now: Instant,
     ) -> Option<(MissCause, Option<Duration>)> {
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
@@ -864,13 +905,18 @@ impl CacheTracker {
                 prefix: turn.prefix,
             },
         );
+        let idle = previous
+            .as_ref()
+            .map(|previous| now.saturating_duration_since(previous.at));
+        if prefix_mismatches > 0 {
+            return Some((MissCause::PrefixMismatch, idle));
+        }
         if usage.cache_read_input_tokens > 0 {
             return None;
         }
-        let Some(previous) = previous else {
+        let (Some(previous), Some(idle)) = (previous, idle) else {
             return Some((MissCause::FirstTurn, None));
         };
-        let idle = now.saturating_duration_since(previous.at);
         let cause = if previous.prefix != turn.prefix {
             MissCause::PrefixChanged
         } else if idle > PREFIX_TTL {
@@ -957,7 +1003,7 @@ impl Decoding {
                 Ok(events) => {
                     for event in &events {
                         if let StreamEvent::MessageDone { usage, .. } = event {
-                            self.log_cache(usage);
+                            self.log_cache(usage, self.decoder.prefix_mismatches());
                         }
                     }
                     self.queue.extend(events.into_iter().map(Ok));
@@ -973,8 +1019,11 @@ impl Decoding {
 }
 
 impl Decoding {
-    fn log_cache(&self, usage: &Usage) {
-        let miss = self.inner.cache.observe(&self.turn, usage, Instant::now());
+    fn log_cache(&self, usage: &Usage, prefix_mismatches: usize) {
+        let miss = self
+            .inner
+            .cache
+            .observe(&self.turn, usage, prefix_mismatches, Instant::now());
         let (read, created) = (
             usage.cache_read_input_tokens,
             usage.cache_creation_input_tokens,
@@ -992,6 +1041,16 @@ impl Decoding {
                 cache_creation_input_tokens = created,
                 input_tokens = usage.input_tokens,
                 "prompt cache miss"
+            ),
+            Some((MissCause::PrefixMismatch, idle)) => tracing::warn!(
+                target: "tmrw_provider::cache",
+                cause = MissCause::PrefixMismatch.as_str(),
+                blocks = prefix_mismatches,
+                idle_secs = idle.map(|idle| idle.as_secs()),
+                cache_read_input_tokens = read,
+                cache_creation_input_tokens = created,
+                input_tokens = usage.input_tokens,
+                "thinking blocks failed the prefix check"
             ),
             Some((cause, idle)) => tracing::warn!(
                 target: "tmrw_provider::cache",
@@ -1074,11 +1133,11 @@ mod tests {
         let start = Instant::now();
         let minutes = |n: u64| start + Duration::from_secs(n * 60);
 
-        let first = tracker.observe(&turn(1), &usage(0, 900), start);
-        let hit = tracker.observe(&turn(1), &usage(900, 40), minutes(1));
-        let changed = tracker.observe(&turn(2), &usage(0, 900), minutes(2));
-        let unexplained = tracker.observe(&turn(2), &usage(0, 0), minutes(3));
-        let expired = tracker.observe(&turn(2), &usage(0, 900), minutes(3 + 61));
+        let first = tracker.observe(&turn(1), &usage(0, 900), 0, start);
+        let hit = tracker.observe(&turn(1), &usage(900, 40), 0, minutes(1));
+        let changed = tracker.observe(&turn(2), &usage(0, 900), 0, minutes(2));
+        let unexplained = tracker.observe(&turn(2), &usage(0, 0), 0, minutes(3));
+        let expired = tracker.observe(&turn(2), &usage(0, 900), 0, minutes(3 + 61));
 
         assert_eq!(first, Some((MissCause::FirstTurn, None)));
         assert_eq!(hit, None);
@@ -1099,9 +1158,107 @@ mod tests {
             prefix: [7; 32],
         };
 
-        tracker.observe(&turn(1), &usage(0, 900), now);
-        let miss = tracker.observe(&other, &usage(0, 900), now);
+        tracker.observe(&turn(1), &usage(0, 900), 0, now);
+        let miss = tracker.observe(&other, &usage(0, 900), 0, now);
 
         assert_eq!(miss, Some((MissCause::FirstTurn, None)));
+    }
+
+    #[test]
+    fn a_block_that_failed_the_prefix_check_is_a_miss_whatever_the_cache_read() {
+        let tracker = CacheTracker::default();
+        let start = Instant::now();
+        let minutes = |n: u64| start + Duration::from_secs(n * 60);
+
+        tracker.observe(&turn(1), &usage(0, 900), 0, start);
+        let read = tracker.observe(&turn(1), &usage(900, 40), 2, minutes(1));
+        let missed = tracker.observe(&turn(1), &usage(0, 900), 1, minutes(2));
+        let hit = tracker.observe(&turn(1), &usage(900, 40), 0, minutes(3));
+
+        let cause = |miss: Option<(MissCause, Option<Duration>)>| miss.map(|miss| miss.0);
+        assert_eq!(cause(read), Some(MissCause::PrefixMismatch));
+        assert_eq!(cause(missed), Some(MissCause::PrefixMismatch));
+        assert_eq!(hit, None);
+    }
+
+    fn binding(model: &str, thinking: Option<Value>) -> (Value, bool) {
+        let mut body = json!({ "model": model });
+        if let Some(thinking) = thinking {
+            body["thinking"] = thinking;
+        }
+        let bound = bind_thinking(&mut body, model);
+        (body, bound)
+    }
+
+    #[test]
+    fn the_binding_goes_in_the_thinking_object_of_the_models_that_check_the_prefix() {
+        let wanted = json!({
+            "type": "adaptive",
+            "block_binding": { "prefix_mismatch_behavior": "drop_block" },
+        });
+        for model in [
+            "claude-fable-5-2",
+            "claude-mythos-5-2",
+            "claude-fable-5-1",
+            "claude-mythos-5-1",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+        ] {
+            let (body, bound) = binding(model, None);
+            assert!(bound, "{model}");
+            assert_eq!(body["thinking"], wanted, "{model}");
+            assert!(body.get("prefix_mismatch_behavior").is_none(), "{model}");
+            let (adaptive, bound) = binding(model, Some(json!({ "type": "adaptive" })));
+            assert!(bound && adaptive["thinking"] == wanted, "{model}");
+        }
+    }
+
+    #[test]
+    fn the_binding_is_not_sent_without_active_thinking_or_to_the_other_models() {
+        for thinking in [
+            json!({ "type": "disabled" }),
+            json!({ "type": "between_tools" }),
+        ] {
+            let (body, bound) = binding("claude-sonnet-5-5", Some(thinking.clone()));
+            assert!(!bound);
+            assert_eq!(body["thinking"], thinking);
+        }
+        for model in [
+            "claude-opus-5",
+            "claude-opus-4-8",
+            "claude-sonnet-4-5",
+            "claude-opus-latest",
+            "claude-fable",
+            "gpt-5.5",
+        ] {
+            let (body, bound) = binding(model, None);
+            assert!(!bound, "{model}");
+            assert!(body.get("thinking").is_none(), "{model}");
+        }
+    }
+
+    #[test]
+    fn the_binding_beta_joins_the_others_the_credential_sends() {
+        let beta = |credential: &Credential, binds: bool| {
+            headers(credential, binds)
+                .get("anthropic-beta")
+                .map(|value| value.to_str().unwrap().to_owned())
+        };
+        let oauth = Credential::OAuth(Secret::new("token"));
+        let key = Credential::ApiKey(Secret::new("key"));
+
+        assert_eq!(beta(&oauth, false).as_deref(), Some(OAUTH_BETAS));
+        assert_eq!(
+            beta(&oauth, true),
+            Some(format!(
+                "{OAUTH_BETAS},thinking-binding-controls-2026-08-01"
+            ))
+        );
+        assert_eq!(beta(&key, false), None);
+        assert_eq!(
+            beta(&key, true).as_deref(),
+            Some("thinking-binding-controls-2026-08-01")
+        );
     }
 }
