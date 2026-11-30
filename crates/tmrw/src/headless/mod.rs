@@ -38,9 +38,13 @@
 //!   as a message of its own, which a resume reads back unchanged; the Anthropic adapter puts a 1 h
 //!   cache breakpoint on it. Subagents get it too. The `# currentDate` part is not sent.
 //! - The prompt is read from stdin only when no prompt argument is given.
-//! - `--input-format stream-json` reads stdin as one `user` message (a text, or `text` and base64
-//!   `image` blocks, at most 5 MB each: the way to send images); a second message, another type
-//!   of line or another block is refused. `claude -p` takes a conversation of messages.
+//! - `--input-format stream-json` reads stdin as `user` messages, one JSON line each (a text, or
+//!   `text` and base64 `image` blocks, at most 5 MB each: the way to send images). Each message
+//!   is a turn, the next one starting when the previous one has ended; the first turn that fails
+//!   ends the run. `--output-format stream-json` prints the `result` of every turn, the other
+//!   formats the one of the last turn (or of the failed one). Another type of line or another
+//!   block is refused, before the model is called. The messages are all read before the first
+//!   turn: a client cannot wait for an answer to write the next message.
 //! - `total_cost_usd` and `costUSD` are 0 (no price list); `apiKeySource` is `none`;
 //!   `slash_commands`, `skills`, `plugins`, `agents` and `mcp_servers` are empty; `usage` holds
 //!   the four token counters only; `timestamp`, `tool_use_result` and `tool_result_meta` are
@@ -72,6 +76,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 use tmrw_core::{Command, Event, MAX_TURNS};
 use tmrw_provider::{ContentBlock, ImageSource, Message, Provider, StopReason, Usage};
+use tokio::sync::mpsc;
 
 use crate::cli::{Cli, InputFormat, OutputFormat};
 use crate::session::{
@@ -90,8 +95,8 @@ pub async fn run(
     err: &mut impl Write,
 ) -> i32 {
     let started = Instant::now();
-    let input = match check_args(cli, &env) {
-        Ok(input) => input,
+    let inputs = match check_args(cli, &env) {
+        Ok(inputs) => inputs,
         Err(message) => return fail(err, &message).unwrap_or(1),
     };
     let plan = match SessionPlan::resolve(cli, &env) {
@@ -128,7 +133,7 @@ pub async fn run(
     let warned = show_warnings(err, &warnings).and_then(|()| show_warnings(err, &problems));
     let code = match warned {
         Ok(()) => {
-            let job = Job { input, started };
+            let job = Job { inputs, started };
             drive(cli, &harness, &info, connection, job, out, err)
                 .await
                 .unwrap_or(1)
@@ -140,9 +145,9 @@ pub async fn run(
     code
 }
 
-/// What the run is for: the input, and when the clock of the result started.
+/// What the run is for: the inputs, one turn each, and when the clock of the result started.
 struct Job {
-    input: Input,
+    inputs: Vec<Input>,
     started: Instant,
 }
 
@@ -161,39 +166,80 @@ async fn drive(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<i32> {
-    let Job { input, started } = job;
+    let Job { inputs, started } = job;
     let Connection {
         commands,
         mut events,
     } = connection;
-    let session_id = info.id.clone();
-    let cwd = info.cwd.as_str();
-    let model = info.model.clone();
-    if commands
-        .send(Command::Prompt {
-            text: input.text,
-            images: input.images,
-        })
-        .await
-        .is_err()
-    {
-        return fail(err, "the agent stopped before the run started");
-    }
-    // The core stops by itself once this turn ends and no command can follow.
-    drop(commands);
-
-    let format = cli.output_format;
-    if format == OutputFormat::StreamJson {
+    if cli.output_format == OutputFormat::StreamJson {
         let init = output::init(
-            &session_id,
-            cwd,
+            &info.id,
+            &info.cwd,
             info.tool_names.clone(),
-            &model,
+            &info.model,
             info.permission_mode.name(),
             info.account.as_deref(),
         );
         emit(out, &init)?;
     }
+    let mut commands = Some(commands);
+    let mut inputs = inputs.into_iter().peekable();
+    let mut started = started;
+    let mut code = 0;
+    // One turn per message, the next one starting when the previous one has ended; the first
+    // turn that fails ends the run.
+    while let Some(input) = inputs.next() {
+        let last = inputs.peek().is_none();
+        // The core stops by itself once the last turn ends and no command can follow.
+        let sender = if last {
+            commands.take()
+        } else {
+            commands.clone()
+        };
+        let sent = match sender {
+            Some(commands) => commands
+                .send(Command::Prompt {
+                    text: input.text,
+                    images: input.images,
+                })
+                .await
+                .is_ok(),
+            None => false,
+        };
+        if !sent {
+            return fail(err, "the agent stopped before the run started");
+        }
+        let turn = Turn { started, last };
+        code = run_turn(cli, harness, info, &mut events, turn, out, err).await?;
+        if code != 0 {
+            break;
+        }
+        started = Instant::now();
+    }
+    Ok(code)
+}
+
+/// A turn of the run: when its clock started, and whether it is the one that ends the run.
+struct Turn {
+    started: Instant,
+    last: bool,
+}
+
+/// Reads the events of one turn up to its end, prints what the output format shows of it and
+/// returns its exit code.
+async fn run_turn(
+    cli: &Cli,
+    harness: &Harness,
+    info: &SessionInfo,
+    events: &mut mpsc::Receiver<Event>,
+    turn: Turn,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<i32> {
+    let Turn { started, last } = turn;
+    let session_id = info.id.clone();
+    let model = info.model.clone();
+    let format = cli.output_format;
     let mut text = String::new();
     let mut stats = Stats::default();
     let mut tool_calls = HashMap::<String, (String, Value)>::new();
@@ -334,6 +380,10 @@ async fn drive(
         usage: stats.usage,
         permission_denials: denials,
     };
+    // `stream-json` gives the result of every turn; the other formats, the one that ends the run.
+    if !last && !outcome.is_error && format != OutputFormat::StreamJson {
+        return Ok(0);
+    }
     match format {
         // Like `claude -p`: only the final answer, once the run is over.
         OutputFormat::Text => {
@@ -369,23 +419,23 @@ impl Input {
     ///
     /// # Errors
     /// A message for the user: a line that is no JSON, a message that is not a `user` one, a block
-    /// other than text and base64 image, an image that cannot be sent, or more than one message.
-    fn from_stream(lines: &str) -> Result<Self, String> {
-        let mut messages = lines
+    /// other than text and base64 image, an image that cannot be sent, or no message at all. Each
+    /// message is one turn of the run, in the order of the lines.
+    fn from_stream(lines: &str) -> Result<Vec<Self>, String> {
+        let inputs = lines
             .lines()
             .enumerate()
-            .filter(|(_, line)| !line.trim().is_empty());
-        let Some((at, line)) = messages.next() else {
+            .filter(|(_, line)| !line.trim().is_empty())
+            .map(|(at, line)| Self::from_message(at + 1, line))
+            .collect::<Result<Vec<_>, _>>()?;
+        if inputs.is_empty() {
             return Err(NO_INPUT.into());
-        };
-        if messages.next().is_some() {
-            return Err(
-                "--input-format=stream-json takes one user message in tmrw: a conversation is \
-                 not read from stdin"
-                    .into(),
-            );
         }
-        let line_number = at + 1;
+        Ok(inputs)
+    }
+
+    /// The `user` message of line `line_number` of a stream.
+    fn from_message(line_number: usize, line: &str) -> Result<Self, String> {
         let invalid = |reason: &str| format!("stream-json input, line {line_number}: {reason}");
         let value = serde_json::from_str::<Value>(line)
             .map_err(|error| invalid(&format!("not valid JSON ({error})")))?;
@@ -429,8 +479,8 @@ impl Input {
 const NO_INPUT: &str =
     "Input must be provided either through stdin or as a prompt argument when using --print";
 
-/// Validates the options and returns the prompt.
-fn check_args(cli: &Cli, env: &Env) -> Result<Input, String> {
+/// Validates the options and returns the prompts, one per turn.
+fn check_args(cli: &Cli, env: &Env) -> Result<Vec<Input>, String> {
     if cli.output_format == OutputFormat::StreamJson && !cli.verbose {
         return Err("When using --print, --output-format=stream-json requires --verbose".into());
     }
@@ -454,7 +504,7 @@ fn check_args(cli: &Cli, env: &Env) -> Result<Input, String> {
         .clone()
         .or_else(|| env.stdin.clone())
         .filter(|prompt| !prompt.trim().is_empty())
-        .map(Input::text)
+        .map(|prompt| vec![Input::text(prompt)])
         .ok_or_else(|| NO_INPUT.into())
 }
 

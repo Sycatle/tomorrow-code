@@ -379,8 +379,9 @@ pub struct SessionSummary {
     pub id: String,
     /// When the session received its last message, in milliseconds since the epoch.
     pub last_message_ms: i64,
-    /// The first user messages, as stored: the context message comes first when the session has
-    /// one, then the first prompt. Enough to find a title.
+    /// The first user messages, as the JSON array of their `text` blocks: the context message
+    /// comes first when the session has one, then the first prompt. Enough to find a title; the
+    /// images and the tool results of a message are not read.
     pub opening: Vec<String>,
 }
 
@@ -400,9 +401,14 @@ impl Journal {
                  FROM sessions s WHERE s.cwd = ?1 AND s.parent_id IS NULL
              ) WHERE last IS NOT NULL ORDER BY last DESC LIMIT ?2",
         )?;
+        // Only the `text` blocks leave SQLite: the base64 of an image, or a large tool result, is
+        // never copied into the process for a title. A row that is not JSON is left out.
         let mut opening = self.conn.prepare(
-            "SELECT content FROM messages WHERE session_id = ?1 AND role = 'user'
-             ORDER BY seq LIMIT ?2",
+            "SELECT (SELECT json_group_array(json(b.value)) FROM json_each(m.content) b
+                     WHERE json_extract(b.value, '$.type') = 'text')
+             FROM messages m
+             WHERE m.session_id = ?1 AND m.role = 'user' AND json_valid(m.content)
+             ORDER BY m.seq LIMIT ?2",
         )?;
         let rows = sessions.query_map(params![cwd, limit as i64], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(2)?))

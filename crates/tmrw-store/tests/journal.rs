@@ -243,6 +243,42 @@ fn recent_sessions_list_the_sessions_of_the_cwd_newest_first_with_their_opening(
 }
 
 #[test]
+fn the_opening_of_a_session_keeps_the_text_of_a_prompt_and_not_its_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    journal.open_session("a", "/work").unwrap();
+    let picture: Vec<u8> = (0..=255).cycle().take(100_000).collect();
+    journal
+        .append(
+            "a",
+            &SharedMessage::new(&Message {
+                role: Role::User,
+                content: vec![
+                    ContentBlock::Image {
+                        source: ImageSource::base64("image/png", &picture),
+                    },
+                    ContentBlock::Text {
+                        text: "what is it?".into(),
+                    },
+                ],
+            }),
+        )
+        .unwrap();
+
+    let sessions = journal.recent_sessions("/work", 10).unwrap();
+
+    assert_eq!(sessions[0].opening.len(), 1);
+    let blocks: Vec<ContentBlock> = serde_json::from_str(&sessions[0].opening[0]).unwrap();
+    assert_eq!(
+        blocks,
+        [ContentBlock::Text {
+            text: "what is it?".into()
+        }]
+    );
+    assert!(sessions[0].opening[0].len() < 100);
+}
+
+#[test]
 fn the_journal_refuses_updates_and_deletes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("journal.db");

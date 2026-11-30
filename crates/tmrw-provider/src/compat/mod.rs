@@ -49,7 +49,8 @@ pub struct Endpoint {
     /// The server wants tool call ids of nine letters and digits (Mistral).
     pub short_tool_ids: bool,
     /// The models of the endpoint read images (`image_url` parts). Off unless the configuration
-    /// says so: nothing is assumed of a model nobody has described.
+    /// says so, or, on an Ollama endpoint, `/api/show` lists `vision` for the model: nothing is
+    /// assumed of a model nobody has described.
     pub images: bool,
 }
 
@@ -169,6 +170,8 @@ pub struct Probed {
     pub num_ctx_set: bool,
     /// The model can call tools; unknown on a server that does not report capabilities.
     pub tools: Option<bool>,
+    /// The model reads images (`vision`); unknown on a server that does not report capabilities.
+    pub vision: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -244,8 +247,13 @@ impl Default for CompatProvider {
 
 /// The reply of Ollama's `/api/show`: `parameters` is the text of the Modelfile parameters
 /// (`num_ctx 8192`), `model_info` holds `<architecture>.context_length`, `capabilities` lists
-/// what the model can do (`completion`, `tools`, `thinking`...).
+/// what the model can do (`completion`, `tools`, `vision`, `thinking`...).
 fn read_show(show: &Value) -> Probed {
+    let can = |capability: &str| {
+        show["capabilities"]
+            .as_array()
+            .map(|all| all.iter().any(|name| name == capability))
+    };
     let num_ctx = show["parameters"]
         .as_str()
         .into_iter()
@@ -262,9 +270,8 @@ fn read_show(show: &Value) -> Probed {
     Probed {
         context: num_ctx.or(trained),
         num_ctx_set: num_ctx.is_some(),
-        tools: show["capabilities"]
-            .as_array()
-            .map(|all| all.iter().any(|name| name == "tools")),
+        tools: can("tools"),
+        vision: can("vision"),
     }
 }
 
@@ -300,8 +307,10 @@ impl Provider for CompatProvider {
                 false => CacheMode::None,
             },
             // Nothing is assumed of a model nobody has described: no effort, no tools run by the
-            // server, and images only where the endpoint declares them.
-            images: endpoint.is_some_and(|endpoint| endpoint.images),
+            // server, and images only where the endpoint declares them, or where Ollama says the
+            // model has `vision`.
+            images: endpoint.is_some_and(|endpoint| endpoint.images)
+                || probed.is_some_and(|probed| probed.vision == Some(true)),
             max_context: probed
                 .and_then(|probed| probed.context)
                 .unwrap_or(match local {
@@ -705,9 +714,13 @@ mod tests {
             Probed {
                 context: Some(32_768),
                 num_ctx_set: false,
-                tools: Some(true)
+                tools: Some(true),
+                vision: Some(false),
             }
         );
+        let seeing = read_show(&json!({ "capabilities": ["completion", "vision"] }));
+        assert_eq!(seeing.vision, Some(true));
+        assert_eq!(seeing.tools, Some(false));
         let configured = read_show(&json!({
             "parameters": "stop \"<|im_end|>\"\nnum_ctx                        16384\n",
             "model_info": { "llama.context_length": 131072 },
@@ -717,6 +730,7 @@ mod tests {
         assert!(configured.num_ctx_set);
         assert_eq!(configured.tools, Some(false));
         assert_eq!(read_show(&json!({})).tools, None);
+        assert_eq!(read_show(&json!({})).vision, None);
     }
 
     #[test]

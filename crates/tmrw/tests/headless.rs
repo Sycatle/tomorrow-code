@@ -1209,13 +1209,109 @@ async fn a_stream_json_message_may_be_a_plain_text() {
 }
 
 #[tokio::test]
+async fn successive_stream_json_messages_are_successive_turns_of_one_conversation() {
+    let sandbox = Sandbox::new();
+    let stdin = format!("{}\n{}", user_line(json!("one")), user_line(json!("two")));
+    let provider = Scripted::new(vec![text_reply("first"), text_reply("second")]);
+
+    let outcome = sandbox
+        .run_with_stdin(
+            &[
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ],
+            Some(&stdin),
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let second = messages_of(&requests[1]);
+    let texts: Vec<&str> = second
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.contains(&"one") && texts.contains(&"first") && texts.contains(&"two"));
+    let lines = outcome.lines();
+    let results: Vec<&Value> = lines
+        .iter()
+        .filter(|line| line["type"] == "result")
+        .collect();
+    assert_eq!(results.len(), 2, "{lines:?}");
+    assert_eq!(results[0]["result"], "first");
+    assert_eq!(results[1]["result"], "second");
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line["subtype"] == "init")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn only_the_result_of_the_last_stream_json_turn_is_printed_in_json() {
+    let sandbox = Sandbox::new();
+    let stdin = format!("{}{}", user_line(json!("one")), user_line(json!("two")));
+    let provider = Scripted::new(vec![text_reply("first"), text_reply("second")]);
+
+    let outcome = sandbox
+        .run_with_stdin(
+            &["--input-format", "stream-json", "--output-format", "json"],
+            Some(&stdin),
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    assert_eq!(result["result"], "second");
+}
+
+#[tokio::test]
+async fn a_failed_stream_json_turn_ends_the_run_before_the_next_message() {
+    let sandbox = Sandbox::new();
+    let stdin = format!("{}{}", user_line(json!("one")), user_line(json!("two")));
+    let provider = Scripted::new(vec![
+        failure(ErrorKind::Auth, "log in again"),
+        text_reply("never"),
+    ]);
+
+    let outcome = sandbox
+        .run_with_stdin(
+            &["--input-format", "stream-json", "--output-format", "json"],
+            Some(&stdin),
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 1);
+    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    assert_eq!(result["is_error"], true);
+    assert_eq!(provider.requests().len(), 1);
+}
+
+#[tokio::test]
 async fn a_stream_json_input_that_tmrw_cannot_take_is_refused_without_calling_the_model() {
     let sandbox = Sandbox::new();
     let seeing = Capabilities {
         images: true,
         ..Capabilities::default()
     };
-    let two = format!("{}{}", user_line(json!("one")), user_line(json!("two")));
+    let late_assistant = format!(
+        "{}{}",
+        user_line(json!("one")),
+        json!({ "type": "assistant", "message": { "content": "x" } })
+    );
     let assistant = json!({ "type": "assistant", "message": { "content": "x" } }).to_string();
     let garbled = user_line(json!([{
         "type": "image",
@@ -1226,8 +1322,8 @@ async fn a_stream_json_input_that_tmrw_cannot_take_is_refused_without_calling_th
         "source": { "type": "url", "url": "https://example.com/a.png" },
     }]));
     let cases = [
-        (two, "one user message"),
         (assistant, "only messages of type \"user\""),
+        (late_assistant, "line 2: only messages of type \"user\""),
         ("not json\n".to_owned(), "line 1: not valid JSON"),
         (garbled, "not valid base64"),
         (url, "base64 source"),

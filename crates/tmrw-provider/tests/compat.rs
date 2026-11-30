@@ -633,6 +633,7 @@ async fn the_context_window_of_an_ollama_model_comes_from_api_show() {
             context: Some(32_768),
             num_ctx_set: false,
             tools: Some(true),
+            vision: Some(false),
         })
     );
     let recorded = server.requests().pop().unwrap();
@@ -743,4 +744,27 @@ fn an_endpoint_reads_images_only_when_its_configuration_says_so() {
     assert!(provider.capabilities("vision/llava").images);
     assert!(!provider.capabilities("text/qwen3").images);
     assert!(!provider.capabilities("ghost/x").images);
+}
+
+#[tokio::test]
+async fn an_ollama_model_reads_images_when_api_show_lists_vision() {
+    let show = |capabilities: Value| {
+        Reply::json(200, &json!({ "capabilities": capabilities }).to_string())
+    };
+    let server = TestServer::start(vec![
+        show(json!(["completion", "vision"])),
+        show(json!(["completion", "tools"])),
+    ])
+    .await;
+    let mut ollama = endpoint("ollama", &server);
+    ollama.local = true;
+    ollama.ollama = true;
+    let provider = provider(vec![ollama], &[]);
+
+    assert!(!provider.capabilities("ollama/llava").images);
+    provider.probe("ollama/llava").await;
+    provider.probe("ollama/qwen3").await;
+
+    assert!(provider.capabilities("ollama/llava").images);
+    assert!(!provider.capabilities("ollama/qwen3").images);
 }
