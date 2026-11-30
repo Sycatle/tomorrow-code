@@ -15,6 +15,7 @@ use crate::context::ContextBudget;
 use crate::desk::Desk;
 use crate::history::History;
 use crate::outputs::ToolOutputs;
+use crate::telemetry::CacheLedger;
 use crate::{
     Command, CompactTrigger, Event, Journal, ResumedHistory, SessionId, ToolOutputBudget, ansi,
 };
@@ -87,6 +88,7 @@ impl Core {
         let (command_tx, command_rx) = mpsc::channel(CHANNEL_CAPACITY);
         let (event_tx, event_rx) = mpsc::channel(CHANNEL_CAPACITY);
         let config = &self.config;
+        let capabilities = config.provider.capabilities(&config.model);
         let tools = (config.tools)();
         // Before the specs: a tool that joins in between is read at the first request.
         let specs_version = tools.deferred_version();
@@ -111,10 +113,8 @@ impl Core {
             journal: config.journal.clone(),
             max_turns: config.max_turns,
             calls: 0,
-            budget: ContextBudget::new(
-                &config.model,
-                config.provider.capabilities(&config.model).max_context,
-            ),
+            budget: ContextBudget::new(&config.model, capabilities.max_context),
+            cache: CacheLedger::new(&config.model, &capabilities),
         };
         tokio::spawn(run_session(session, command_rx, desk));
         (command_tx, event_rx)
@@ -153,6 +153,8 @@ pub(crate) struct Session {
     pub(crate) budget: ContextBudget,
     /// Bounds the results of the tools, and keeps what it cuts.
     pub(crate) outputs: ToolOutputs,
+    /// What the prompt cache did on each call.
+    pub(crate) cache: CacheLedger,
 }
 
 /// The event receiver was dropped: nobody listens, so the session stops.
@@ -162,6 +164,7 @@ pub(crate) struct Closed;
 enum Queued {
     Prompt(String),
     Compact(Option<String>),
+    Context,
 }
 
 /// Runs `work` until it ends, or until an `Interrupt` cancels it (`None`): dropping it cancels
@@ -183,6 +186,7 @@ async fn until_interrupted<T>(
                 Some(Command::Compact { instructions }) => {
                     queued.push_back(Queued::Compact(instructions));
                 }
+                Some(Command::Context) => queued.push_back(Queued::Context),
                 Some(Command::Interrupt) => break None,
                 Some(Command::Permission { id, answer }) => desk.answer(&id, answer),
                 None => *commands_open = false,
@@ -201,6 +205,7 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
             None => match commands.recv().await {
                 Some(Command::Prompt { text }) => Queued::Prompt(text),
                 Some(Command::Compact { instructions }) => Queued::Compact(instructions),
+                Some(Command::Context) => Queued::Context,
                 Some(Command::Interrupt) => continue,
                 Some(Command::Permission { id, answer }) => {
                     desk.answer(&id, answer);
@@ -234,6 +239,7 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
                 )
                 .await
             }
+            Queued::Context => Some(Ok(session.context_event())),
         };
 
         let sent = match outcome {
@@ -310,6 +316,7 @@ impl Session {
                         .await?
                     }
                     Ok(StreamEvent::AccountSwitch(switch)) => self.switched(switch).await?,
+                    Ok(StreamEvent::CacheMiss(miss)) => self.cache.diagnosed(miss),
                     Ok(StreamEvent::MessageDone {
                         message,
                         usage,
@@ -339,6 +346,7 @@ impl Session {
                 .collect::<Vec<_>>();
             self.record(message.clone()).await;
             self.budget.observe(&call_usage, self.history.bytes());
+            self.cache_call(&call_usage).await?;
             self.emit(Event::AssistantMessage {
                 session_id: self.id.clone(),
                 message,
@@ -534,7 +542,8 @@ impl Session {
     }
 
     /// The request moved to another account: the journal and the host are told.
-    pub(crate) async fn switched(&self, switch: AccountSwitch) -> Result<(), Closed> {
+    pub(crate) async fn switched(&mut self, switch: AccountSwitch) -> Result<(), Closed> {
+        self.cache.switched();
         if let Some(journal) = &self.journal {
             journal.account_switch(&self.id, &switch).await;
         }

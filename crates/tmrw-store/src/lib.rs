@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use tmrw_provider::{AccountSwitch, Role, SharedMessage};
+use tmrw_provider::{AccountSwitch, CacheTurn, MissCause, Role, SharedMessage};
 
 pub use tmrw_core::INTERRUPTED;
 use tmrw_core::{ContextEdit, JournaledEdit, JournaledMessage};
@@ -35,7 +35,8 @@ pub enum Error {
 /// masking and compaction events: `after_messages` is the number of messages of the session
 /// committed before the edit, which tells a resume where to apply it. Version 5 adds
 /// `tool_outputs`, the full text of the tool results that the model was shown cut (ADR 0018):
-/// `seq` is the number in the `output:<seq>` reference the cut result carries.
+/// `seq` is the number in the `output:<seq>` reference the cut result carries. Version 6 adds
+/// `cache_turns`, what the prompt cache did on each call to the model (ADR 0018).
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -78,6 +79,22 @@ CREATE INDEX IF NOT EXISTS tool_outputs_by_session ON tool_outputs(session_id, s
 CREATE TRIGGER IF NOT EXISTS tool_outputs_no_update BEFORE UPDATE ON tool_outputs
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS tool_outputs_no_delete BEFORE DELETE ON tool_outputs
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TABLE IF NOT EXISTS cache_turns (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    read_tokens INTEGER NOT NULL,
+    written_tokens INTEGER NOT NULL,
+    written_1h_tokens INTEGER NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    miss TEXT,
+    idle_secs INTEGER,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cache_turns_by_session ON cache_turns(session_id, seq);
+CREATE TRIGGER IF NOT EXISTS cache_turns_no_update BEFORE UPDATE ON cache_turns
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS cache_turns_no_delete BEFORE DELETE ON cache_turns
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS context_edits_no_update BEFORE UPDATE ON context_edits
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
@@ -302,6 +319,40 @@ impl Journal {
             .optional()?)
     }
 
+    /// Records what the prompt cache did on a call to the model.
+    pub fn record_cache_turn(&self, session_id: &str, turn: &CacheTurn) -> Result<(), Error> {
+        insert_cache_turn(&self.conn, session_id, turn)
+    }
+
+    /// The cache turns of a session, oldest first. A cause this version does not know reads as
+    /// `unknown`.
+    pub fn cache_turns(&self, session_id: &str) -> Result<Vec<CacheTurn>, Error> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT read_tokens, written_tokens, written_1h_tokens, input_tokens, miss, idle_secs
+             FROM cache_turns WHERE session_id = ?1 ORDER BY seq",
+        )?;
+        let tokens = |row: &rusqlite::Row<'_>, at| -> rusqlite::Result<u64> {
+            Ok(u64::try_from(row.get::<_, i64>(at)?).unwrap_or(0))
+        };
+        let rows = statement.query_map([session_id], |row| {
+            let miss = row.get::<_, Option<String>>(4)?;
+            Ok(CacheTurn {
+                read: tokens(row, 0)?,
+                written: tokens(row, 1)?,
+                written_1h: tokens(row, 2)?,
+                input: tokens(row, 3)?,
+                miss: miss.map(|cause| {
+                    serde_json::from_value(serde_json::Value::String(cause))
+                        .unwrap_or(MissCause::Unknown)
+                }),
+                idle_secs: row
+                    .get::<_, Option<i64>>(5)?
+                    .and_then(|secs| u64::try_from(secs).ok()),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The session of `cwd` that received the most recent message. Subagent sessions are not
     /// candidates: resuming one would drop the conversation that launched it.
     pub fn latest_session(&self, cwd: &str) -> Result<Option<String>, Error> {
@@ -416,11 +467,36 @@ fn migrate(conn: &Connection) -> Result<(), Error> {
         // `tool_outputs` is created with the schema.
         conn.pragma_update(None, "user_version", 5)?;
     }
+    if version < 6 {
+        // `cache_turns` is created with the schema.
+        conn.pragma_update(None, "user_version", 6)?;
+    }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(
         "CREATE INDEX IF NOT EXISTS sessions_by_cwd ON sessions(cwd, parent_id)",
         [],
     )?;
+    Ok(())
+}
+
+/// Inserts a cache turn: what [`Journal::record_cache_turn`] and the writer thread both do.
+fn insert_cache_turn(conn: &Connection, session_id: &str, turn: &CacheTurn) -> Result<(), Error> {
+    let count = |tokens: u64| i64::try_from(tokens).unwrap_or(i64::MAX);
+    conn.prepare_cached(
+        "INSERT INTO cache_turns (session_id, read_tokens, written_tokens, written_1h_tokens,
+             input_tokens, miss, idle_secs, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )?
+    .execute(params![
+        session_id,
+        count(turn.read),
+        count(turn.written),
+        count(turn.written_1h),
+        count(turn.input),
+        turn.miss.map(MissCause::as_str),
+        turn.idle_secs.map(count),
+        now_ms()
+    ])?;
     Ok(())
 }
 

@@ -304,6 +304,10 @@ impl Journal for RecordingJournal {
         });
         Box::pin(async {})
     }
+
+    fn cache_turn(&self, _: &SessionId, _: &tmrw_provider::CacheTurn) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
 }
 
 fn sid() -> SessionId {

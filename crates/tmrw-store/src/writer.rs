@@ -9,10 +9,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::future::BoxFuture;
 use rusqlite::{Connection, params};
 use tmrw_core::{ContextEdit, SessionId};
-use tmrw_provider::{AccountSwitch, SharedMessage};
+use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::{Error, Journal, connect, edit_json, now_ms, role_name};
+use crate::{Error, Journal, connect, edit_json, insert_cache_turn, now_ms, role_name};
 
 /// Rows waiting for the thread; a session that finds it full waits for room.
 const CAPACITY: usize = 1024;
@@ -57,6 +57,10 @@ enum Op {
         content: String,
         /// Sent the number of the row once it is committed; dropped if it never is.
         reply: Cell<Option<oneshot::Sender<u64>>>,
+    },
+    CacheTurn {
+        session: String,
+        turn: CacheTurn,
     },
 }
 
@@ -192,6 +196,7 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
                     numbered.push((reply, u64::try_from(tx.last_insert_rowid()).unwrap_or(0)));
                 }
             }
+            Op::CacheTurn { session, turn } => insert_cache_turn(&tx, session, turn)?,
         }
     }
     tx.commit()?;
@@ -273,6 +278,13 @@ impl tmrw_core::Journal for Writer {
             spawned.map_err(|err| err.to_string())?;
             read.await
                 .map_err(|_| "the journal did not answer".to_owned())?
+        })
+    }
+
+    fn cache_turn(&self, session: &SessionId, turn: &CacheTurn) -> BoxFuture<'static, ()> {
+        self.send(Op::CacheTurn {
+            session: session.0.clone(),
+            turn: *turn,
         })
     }
 }

@@ -3,7 +3,9 @@
 //! prices of the main model; a model without a known price reports 0.
 
 use serde_json::{Value, json};
-use tmrw_provider::{ContentBlock, ErrorKind, StopReason, ToolContent, Usage};
+use tmrw_provider::{
+    CacheTurn, ContentBlock, ErrorKind, MissCause, StopReason, ToolContent, Usage,
+};
 
 pub fn init(
     session_id: &str,
@@ -36,6 +38,24 @@ pub fn init(
         line["account"] = json!(account);
     }
     line
+}
+
+/// What the prompt cache did on one call, before the `assistant` lines of that call. Not a Claude
+/// Code line: a `system` line of an unknown subtype is ignored by whoever reads the stream. The
+/// bench reads it to tell the miss causes (ADR 0018).
+pub fn cache_turn(session_id: &str, turn: &CacheTurn) -> Value {
+    json!({
+        "type": "system",
+        "subtype": "cache_turn",
+        "session_id": session_id,
+        "cache_read_input_tokens": turn.read,
+        "cache_creation_input_tokens": turn.written,
+        "input_tokens": turn.input,
+        "hit_rate": turn.hit_rate(),
+        "miss_cause": turn.miss.map(MissCause::as_str),
+        "idle_secs": turn.idle_secs,
+        "uuid": crate::session::uuid(),
+    })
 }
 
 /// Claude Code prints one `assistant` line per content block, all sharing the message id.

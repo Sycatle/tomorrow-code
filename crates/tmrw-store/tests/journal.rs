@@ -1,6 +1,8 @@
 use serde_json::json;
 use tmrw_core::{CompactTrigger, ContextEdit, Journal as _, JournaledMessage, SessionId};
-use tmrw_provider::{AccountSwitch, ContentBlock, Message, Recorded, Role, SharedMessage};
+use tmrw_provider::{
+    AccountSwitch, CacheTurn, ContentBlock, Message, MissCause, Recorded, Role, SharedMessage,
+};
 use tmrw_store::{Journal, Writer};
 
 fn user(text: &str) -> SharedMessage {
@@ -492,12 +494,30 @@ fn a_version_3_journal_gains_the_context_edits_and_keeps_its_rows() {
     let version: i64 = rusqlite_connection(&path)
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
     assert_eq!(
         Journal::open(&path).unwrap().output("old", 1).unwrap(),
         None,
         "the outputs table exists after the migration"
     );
+    assert!(journal_cache_turns_exist(&path));
+}
+
+fn journal_cache_turns_exist(path: &std::path::Path) -> bool {
+    rusqlite_connection(path)
+        .prepare("SELECT 1 FROM cache_turns")
+        .is_ok()
+}
+
+fn cache_turn(read: u64, miss: Option<MissCause>) -> CacheTurn {
+    CacheTurn {
+        read,
+        written: 100,
+        written_1h: 40,
+        input: 7,
+        miss,
+        idle_secs: miss.map(|_| 3_700),
+    }
 }
 
 const OUTPUT: &str = "row é日本\n\r\n\0 tab\t end without a newline";
@@ -535,6 +555,32 @@ fn an_output_is_kept_byte_for_byte_for_its_own_session_only() {
     assert!(raw.execute("DELETE FROM tool_outputs", []).is_err());
 }
 
+#[test]
+fn cache_turns_round_trip_in_order_and_are_append_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    journal.open_session("s1", "/work").unwrap();
+    journal.open_session("s2", "/work").unwrap();
+    let turns = [
+        cache_turn(0, Some(MissCause::FirstTurn)),
+        cache_turn(900, None),
+        cache_turn(0, Some(MissCause::AccountSwitched)),
+    ];
+
+    for turn in &turns {
+        journal.record_cache_turn("s1", turn).unwrap();
+    }
+
+    assert_eq!(journal.cache_turns("s1").unwrap(), turns);
+    assert!(journal.cache_turns("s2").unwrap().is_empty());
+    let raw = rusqlite_connection(&dir.path().join("journal.db"));
+    assert!(
+        raw.execute("UPDATE cache_turns SET read_tokens = 1", [])
+            .is_err()
+    );
+    assert!(raw.execute("DELETE FROM cache_turns", []).is_err());
+}
+
 #[tokio::test]
 async fn the_writer_gives_the_id_of_a_committed_output_and_reads_it_back() {
     let dir = tempfile::tempdir().unwrap();
@@ -558,6 +604,21 @@ async fn the_writer_gives_the_id_of_a_committed_output_and_reads_it_back() {
     assert_eq!(writer.read_output(&other, number).await.unwrap(), None);
     let next = writer.store_output(&id, "again".into()).await.unwrap();
     assert!(next > number);
+}
+
+#[tokio::test]
+async fn the_writer_journals_the_cache_turns_of_a_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    journal.open_session("s1", "/work").unwrap();
+    let writer = Writer::start(&path).unwrap();
+    let id = SessionId("s1".into());
+    let turn = cache_turn(0, Some(MissCause::TtlExpired));
+
+    writer.cache_turn(&id, &turn).await;
+
+    assert_eq!(journal.cache_turns("s1").unwrap(), [turn]);
 }
 
 #[tokio::test]

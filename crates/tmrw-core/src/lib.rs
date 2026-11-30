@@ -10,19 +10,22 @@ mod edit;
 mod history;
 mod outputs;
 mod subagent;
+mod telemetry;
 
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tmrw_provider::{
-    AccountSwitch, ErrorKind, Message, SharedMessage, StopReason, ToolContent, Usage,
+    AccountSwitch, CacheTurn, ErrorKind, Message, SharedMessage, StopReason, ToolContent, Usage,
 };
 pub use tmrw_tools::{Answer, Question};
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory};
+pub use outputs::BoundedOutputs;
 pub use subagent::{Child, SubagentHost, Subagents};
+pub use telemetry::{CacheSummary, ContextParts, ContextReport};
 pub use tmrw_context::ToolOutputBudget;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -43,6 +46,9 @@ pub enum Command {
         instructions: Option<String>,
     },
     Interrupt,
+    /// Asks how the context of the session divides and what the prompt cache did: answered with
+    /// [`Event::Context`]. Queued like a prompt, and cheap: it changes nothing.
+    Context,
     /// The answer to an [`Event::PermissionRequest`]. One that names no pending request (already
     /// answered, or the turn was interrupted) is ignored.
     Permission {
@@ -84,6 +90,8 @@ pub trait Journal: Send + Sync {
     ) -> BoxFuture<'static, Result<Option<String>, String>> {
         Box::pin(async { Ok(None) })
     }
+    /// Records what the prompt cache did on a call to the model (ADR 0018).
+    fn cache_turn(&self, session: &SessionId, turn: &CacheTurn) -> BoxFuture<'static, ()>;
 }
 
 /// A turn runs tools until the model stops asking for them; `TurnEnd` closes it with the usage
@@ -127,6 +135,17 @@ pub enum Event {
         session_id: SessionId,
         stop_reason: StopReason,
         usage: Usage,
+    },
+    /// What the prompt cache did on a call to the model, sent before its `AssistantMessage`. The
+    /// journal has it too. A provider that counted no input tokens sends none.
+    CacheTurn {
+        session_id: SessionId,
+        turn: CacheTurn,
+    },
+    /// The answer to `Command::Context`.
+    Context {
+        session_id: SessionId,
+        report: ContextReport,
     },
     /// A subagent launched with `run_in_background` ended. Its report reaches the model as a user
     /// message; the host uses this event to tell it apart from the answer to the prompt.

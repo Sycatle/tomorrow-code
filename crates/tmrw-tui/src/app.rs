@@ -12,6 +12,7 @@ use tmrw_provider::{Message, Usage};
 use crate::cache::LineCache;
 use crate::composer::Composer;
 use crate::config_panel::{ConfigPanel, Outcome};
+use crate::context_page::ContextPage;
 use crate::conversation::{Conversation, Level};
 use crate::files::FileIndex;
 use crate::host::{SessionHost, Switch};
@@ -137,6 +138,8 @@ pub struct App {
     dismissed: Option<String>,
     /// The session the user asked to go to; the loop of the screen takes it.
     switch: Option<Switch>,
+    /// The command a slash command asks of the core, taken by the submission that ran it.
+    asked: Option<Command>,
 }
 
 impl std::fmt::Debug for dyn PermissionControl {
@@ -177,6 +180,7 @@ impl App {
             suggestions: None,
             dismissed: None,
             switch: None,
+            asked: None,
         }
     }
 
@@ -386,6 +390,11 @@ impl App {
         self.pager = Some(pager);
     }
 
+    /// Asks `command` of the core: the submission of the slash command that asked returns it.
+    pub(crate) fn ask(&mut self, command: Command) {
+        self.asked = Some(command);
+    }
+
     /// Has the model told `note` with the next prompt.
     pub(crate) fn tell_model(&mut self, note: String) {
         self.notes.push(note);
@@ -530,6 +539,9 @@ impl App {
             }
             Event::PermissionRequest { id, question, .. } => {
                 self.dialog.push(id.clone(), question.clone())
+            }
+            Event::Context { report, .. } => {
+                self.show(Pager::new("Context", &ContextPage(report).to_string()));
             }
             _ => {}
         }
@@ -831,7 +843,7 @@ impl App {
             Dispatch::Prompt => {}
             Dispatch::Ran => {
                 self.composer.take();
-                return None;
+                return self.asked.take();
             }
             Dispatch::Unknown => return None,
         }

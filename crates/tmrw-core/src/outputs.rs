@@ -2,9 +2,11 @@
 //! with the full output kept in the journal under a reference `Read` and `Grep` resolve.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures::future::BoxFuture;
-use tmrw_context::{Bounded, ToolOutputBudget};
+use serde::{Deserialize, Serialize};
+use tmrw_context::{BYTES_PER_TOKEN, Bounded, ToolOutputBudget};
 use tmrw_provider::ToolContent;
 use tmrw_tools::{OutputArchive, OutputShelf};
 
@@ -21,6 +23,9 @@ pub(crate) struct ToolOutputs {
     journal: Option<Arc<dyn Journal>>,
     /// What the tools read the outputs through; only a session with a journal keeps any.
     shelf: Option<OutputShelf>,
+    /// The results cut, and the bytes the cut took off them: tools of one turn may run at once.
+    cuts: AtomicU64,
+    cut_bytes: AtomicU64,
 }
 
 impl ToolOutputs {
@@ -44,6 +49,8 @@ impl ToolOutputs {
             budget,
             journal,
             shelf,
+            cuts: AtomicU64::new(0),
+            cut_bytes: AtomicU64::new(0),
         }
     }
 
@@ -70,10 +77,34 @@ impl ToolOutputs {
                     }
                     None => None,
                 };
-                ToolContent::Text(cut.message(reference))
+                let shown = cut.message(reference);
+                self.cuts.fetch_add(1, Ordering::Relaxed);
+                self.cut_bytes.fetch_add(
+                    cut.full().len().saturating_sub(shown.len()) as u64,
+                    Ordering::Relaxed,
+                );
+                ToolContent::Text(shown)
             }
         }
     }
+
+    /// What the bounds kept out of the context so far.
+    pub(crate) fn summary(&self) -> BoundedOutputs {
+        BoundedOutputs {
+            count: self.cuts.load(Ordering::Relaxed),
+            saved_tokens: self.cut_bytes.load(Ordering::Relaxed) / BYTES_PER_TOKEN,
+        }
+    }
+}
+
+/// The tool results of a session that were cut to their budget.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoundedOutputs {
+    /// Results shown cut, whole in the journal.
+    pub count: u64,
+    /// Tokens, estimated from the bytes, that those results would have taken in the context
+    /// beyond what the model was shown.
+    pub saved_tokens: u64,
 }
 
 /// The outputs that one session kept in its journal.

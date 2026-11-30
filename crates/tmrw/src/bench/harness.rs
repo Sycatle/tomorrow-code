@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
@@ -67,6 +67,31 @@ pub struct Metrics {
     pub rereads: u64,
     /// The harness ended on an error result.
     pub is_error: bool,
+    /// What the cache did on each call to the model, in order (ADR 0018): the base the next lots
+    /// of the context engine are compared to.
+    #[serde(default)]
+    pub cache_turns: Vec<CacheCall>,
+    /// The cost of the run in input tokens at the base price of its model, at list prices, so
+    /// that models and harnesses compare whatever they charge. `None` when the price is unknown.
+    #[serde(default)]
+    pub equivalent_input_tokens: Option<f64>,
+    /// How many calls missed the cache, by the cause tmrw gave; claude gives none.
+    #[serde(default)]
+    pub miss_causes: BTreeMap<String, u64>,
+}
+
+/// The input tokens of one call to the model, by what the cache did of them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheCall {
+    pub read: u64,
+    pub written: u64,
+    pub input: u64,
+}
+
+impl CacheCall {
+    pub fn total(&self) -> u64 {
+        self.read + self.written + self.input
+    }
 }
 
 impl Metrics {
@@ -75,6 +100,24 @@ impl Metrics {
         let total = self.input_tokens + self.cache_read_tokens + self.cache_write_tokens;
         (total > 0).then(|| self.cache_read_tokens as f64 / total as f64)
     }
+
+    /// The calls after the first, which have a cache to read: what ADR 0018 sets a target on.
+    pub fn warm_calls(&self) -> &[CacheCall] {
+        self.cache_turns.get(1..).unwrap_or_default()
+    }
+
+    /// Share of the input tokens of the warm calls that came from the cache; `None` for a run of
+    /// one call, or whose provider counted nothing.
+    pub fn warm_hit_rate(&self) -> Option<f64> {
+        warm_hit_rate(self.warm_calls())
+    }
+}
+
+/// Share of the input tokens of `calls` read from the cache.
+pub fn warm_hit_rate(calls: &[CacheCall]) -> Option<f64> {
+    let total: u64 = calls.iter().map(CacheCall::total).sum();
+    let read: u64 = calls.iter().map(|call| call.read).sum();
+    (total > 0).then(|| read as f64 / total as f64)
 }
 
 /// `None` when the output holds no `result` line: the run did not finish.
@@ -82,6 +125,7 @@ pub fn parse(stream: &str) -> Option<Metrics> {
     let mut metrics = Metrics::default();
     let mut calls = HashSet::new();
     let mut read_files = HashSet::new();
+    let mut messages = HashSet::new();
     let mut result = None;
     for line in stream.lines() {
         let Ok(event) = serde_json::from_str::<Value>(line) else {
@@ -89,7 +133,25 @@ pub fn parse(stream: &str) -> Option<Metrics> {
         };
         let blocks = event["message"]["content"].as_array().into_iter().flatten();
         match event["type"].as_str() {
+            Some("system") if event["subtype"] == "cache_turn" => {
+                if let Some(cause) = event["miss_cause"].as_str() {
+                    *metrics.miss_causes.entry(cause.to_owned()).or_default() += 1;
+                }
+            }
             Some("assistant") => {
+                // One call, one `assistant` line per content block: count its cache once.
+                let usage = &event["message"]["usage"];
+                let new_call = event["message"]["id"]
+                    .as_str()
+                    .is_some_and(|id| messages.insert(id.to_owned()));
+                if new_call && usage.is_object() {
+                    let count = |key: &str| usage[key].as_u64().unwrap_or(0);
+                    metrics.cache_turns.push(CacheCall {
+                        read: count("cache_read_input_tokens"),
+                        written: count("cache_creation_input_tokens"),
+                        input: count("input_tokens"),
+                    });
+                }
                 for block in blocks.filter(|block| block["type"] == "tool_use") {
                     // One `assistant` line per content block: count each call once.
                     if !calls.insert(block["id"].as_str().unwrap_or_default().to_owned()) {
@@ -123,29 +185,30 @@ pub fn parse(stream: &str) -> Option<Metrics> {
     metrics.turns = result["num_turns"].as_u64().unwrap_or(0);
     metrics.is_error = result["is_error"].as_bool().unwrap_or(true);
     metrics.cost_usd = result["total_cost_usd"].as_f64().unwrap_or(0.0);
-    if metrics.cost_usd == 0.0 {
-        let model = result["modelUsage"]
-            .as_object()
-            .and_then(|models| models.keys().next())
-            .map(String::as_str)
-            .unwrap_or_default();
-        let usage = Usage {
-            input_tokens: metrics.input_tokens,
-            output_tokens: metrics.output_tokens,
-            cache_read_input_tokens: metrics.cache_read_tokens,
-            cache_creation_input_tokens: metrics.cache_write_tokens,
-            cache_creation_1h_input_tokens:
-                result["usage"]["cache_creation"]["ephemeral_1h_input_tokens"]
-                    .as_u64()
-                    .unwrap_or(0),
-            web_search_requests: result["usage"]["server_tool_use"]["web_search_requests"]
+    let model = result["modelUsage"]
+        .as_object()
+        .and_then(|models| models.keys().next())
+        .map(String::as_str)
+        .unwrap_or_default();
+    let usage = Usage {
+        input_tokens: metrics.input_tokens,
+        output_tokens: metrics.output_tokens,
+        cache_read_input_tokens: metrics.cache_read_tokens,
+        cache_creation_input_tokens: metrics.cache_write_tokens,
+        cache_creation_1h_input_tokens:
+            result["usage"]["cache_creation"]["ephemeral_1h_input_tokens"]
                 .as_u64()
                 .unwrap_or(0),
-        };
-        if let Some(cost) = usage.cost_usd(model) {
-            metrics.cost_usd = cost;
-            metrics.cost_estimated = true;
-        }
+        web_search_requests: result["usage"]["server_tool_use"]["web_search_requests"]
+            .as_u64()
+            .unwrap_or(0),
+    };
+    metrics.equivalent_input_tokens = usage.equivalent_input_tokens(model);
+    if metrics.cost_usd == 0.0
+        && let Some(cost) = usage.cost_usd(model)
+    {
+        metrics.cost_usd = cost;
+        metrics.cost_estimated = true;
     }
     Some(metrics)
 }
@@ -188,6 +251,65 @@ not json
         assert_eq!(metrics.cost_usd, 0.5);
         assert!(!metrics.cost_estimated && !metrics.is_error);
         assert_eq!(metrics.cache_hit_rate(), Some(0.6));
+    }
+
+    /// Three calls, the second one written as two lines (two content blocks), one miss.
+    const CACHED: &str = r#"{"type":"system","subtype":"init"}
+{"type":"system","subtype":"cache_turn","cache_read_input_tokens":0,"cache_creation_input_tokens":900,"input_tokens":100,"hit_rate":0.0,"miss_cause":"first_turn"}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"a"}],"usage":{"input_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":900}}}
+{"type":"system","subtype":"cache_turn","cache_read_input_tokens":900,"cache_creation_input_tokens":100,"input_tokens":0,"hit_rate":0.9,"miss_cause":null}
+{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"b"}],"usage":{"input_tokens":0,"cache_read_input_tokens":900,"cache_creation_input_tokens":100}}}
+{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}],"usage":{"input_tokens":0,"cache_read_input_tokens":900,"cache_creation_input_tokens":100}}}
+{"type":"system","subtype":"cache_turn","cache_read_input_tokens":0,"cache_creation_input_tokens":1000,"input_tokens":0,"hit_rate":0.0,"miss_cause":"ttl_expired"}
+{"type":"assistant","message":{"id":"m3","content":[{"type":"text","text":"c"}],"usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":1000}}}
+{"type":"result","is_error":false,"num_turns":3,"total_cost_usd":0.5,"usage":{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":900,"cache_creation_input_tokens":2000},"modelUsage":{"claude-sonnet-4-5":{}}}
+"#;
+
+    #[test]
+    fn reads_the_cache_of_each_call_once_and_the_causes_of_the_misses() {
+        let metrics = parse(CACHED).unwrap();
+
+        let call = |read, written, input| CacheCall {
+            read,
+            written,
+            input,
+        };
+        assert_eq!(
+            metrics.cache_turns,
+            [call(0, 900, 100), call(900, 100, 0), call(0, 1_000, 0)]
+        );
+        // The first call has no cache to read: the target is on the ones after it.
+        assert_eq!(metrics.warm_hit_rate(), Some(900.0 / 2_000.0));
+        assert_eq!(
+            metrics.miss_causes,
+            BTreeMap::from([("first_turn".into(), 1), ("ttl_expired".into(), 1)])
+        );
+        // Sonnet, 3 USD per million input and 15 output: 100 input, 900 read at 10 %, 2 000
+        // written at 125 %, and 20 output at five times the input price.
+        let equivalent = metrics.equivalent_input_tokens.unwrap();
+        assert!(
+            (equivalent - (100.0 + 90.0 + 2_500.0 + 100.0)).abs() < 1e-6,
+            "{equivalent}"
+        );
+    }
+
+    #[test]
+    fn a_stream_without_per_call_usage_has_no_cache_turns() {
+        let metrics = parse(STREAM).unwrap();
+
+        assert!(metrics.cache_turns.is_empty());
+        assert_eq!(metrics.warm_hit_rate(), None);
+        assert!(metrics.miss_causes.is_empty());
+        assert_eq!(metrics.equivalent_input_tokens, None, "no model, no price");
+    }
+
+    #[test]
+    fn a_cached_result_from_before_the_cache_turns_still_reads() {
+        let old = r#"{"input_tokens":1,"output_tokens":2,"cache_read_tokens":3,"cache_write_tokens":4,"cost_usd":0.5,"cost_estimated":false,"turns":1,"tool_calls":0,"tool_errors":0,"rereads":0,"is_error":false}"#;
+
+        let metrics: Metrics = serde_json::from_str(old).unwrap();
+
+        assert!(metrics.cache_turns.is_empty() && metrics.miss_causes.is_empty());
     }
 
     #[test]

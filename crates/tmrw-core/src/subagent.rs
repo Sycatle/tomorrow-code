@@ -17,6 +17,7 @@ use crate::agent::Session;
 use crate::context::ContextBudget;
 use crate::history::History;
 use crate::outputs::ToolOutputs;
+use crate::telemetry::CacheLedger;
 use crate::{Event, Journal, SessionId, ToolOutputBudget};
 
 /// What the core needs from its host to run a subagent.
@@ -135,6 +136,7 @@ impl SubagentRunner for Subagents {
                 self.tool_output.clone(),
                 self.journal.clone(),
             ),
+            cache: CacheLedger::new(&model, &capabilities),
             model,
             system: child.system.into(),
             context: self.host.context(),

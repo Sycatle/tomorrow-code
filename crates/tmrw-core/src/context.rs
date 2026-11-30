@@ -64,6 +64,11 @@ impl ContextBudget {
             .observe(usage.context_tokens() + usage.output_tokens, history_bytes);
     }
 
+    /// The window of the model, in tokens.
+    pub(crate) fn window_tokens(&self) -> u64 {
+        self.window.size()
+    }
+
     fn tokens(&mut self, history_bytes: u64, system: &str, specs: &[ToolSpec]) -> u64 {
         // Far below where the session acts, the system prompt and the tools do not decide
         // anything: they are not measured, and the first call counts the whole request.
@@ -217,6 +222,7 @@ impl Session {
             tokens_after: 0,
         };
         self.history.apply(&edit);
+        self.cache.edited();
         self.budget.compacted(self.history.bytes());
         let tokens_after = self.tokens();
         if let ContextEdit::Compact {
@@ -266,6 +272,7 @@ impl Session {
         while let Some(item) = stream.next().await {
             match item {
                 Ok(StreamEvent::AccountSwitch(switch)) => self.switched(switch).await?,
+                Ok(StreamEvent::CacheMiss(miss)) => self.cache.diagnosed(miss),
                 Ok(StreamEvent::MessageDone {
                     message,
                     usage,
@@ -281,6 +288,7 @@ impl Session {
                 "the provider stream ended before the summary was complete".into(),
             )));
         };
+        self.cache_call(&usage).await?;
         let text = message
             .content
             .iter()
@@ -321,6 +329,7 @@ impl Session {
         }
         let edit = ContextEdit::Mask { upto: plan.upto };
         self.history.apply(&edit);
+        self.cache.edited();
         self.budget.masked(plan.freed, self.history.bytes());
         self.journal_edit(&edit).await;
     }
@@ -338,7 +347,7 @@ impl Session {
 }
 
 /// The bytes the tools take in a request, counted without keeping them.
-fn json_len(specs: &[ToolSpec]) -> u64 {
+pub(crate) fn json_len(specs: &[ToolSpec]) -> u64 {
     struct Count(u64);
     impl io::Write for Count {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {

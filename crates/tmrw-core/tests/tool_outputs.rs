@@ -15,8 +15,8 @@ use tmrw_core::{
     SessionId, ToolOutputBudget,
 };
 use tmrw_provider::{
-    AccountSwitch, Capabilities, ContentBlock, Message, Provider, ProviderError, Request, Role,
-    SharedMessage, StopReason, StreamEvent, ToolContent, ToolSpec, Usage,
+    AccountSwitch, CacheTurn, Capabilities, ContentBlock, Message, Provider, ProviderError,
+    Request, Role, SharedMessage, StopReason, StreamEvent, ToolContent, ToolSpec, Usage,
 };
 use tmrw_tools::{FileState, Grep, Read, Tool, ToolRegistry};
 use tokio::sync::mpsc;
@@ -185,6 +185,10 @@ impl Journal for Kept {
         Box::pin(async {})
     }
 
+    fn cache_turn(&self, _: &SessionId, _: &CacheTurn) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+
     fn store_output(
         &self,
         session: &SessionId,
@@ -313,6 +317,36 @@ async fn a_result_over_its_budget_is_a_preview_and_the_journal_keeps_the_whole()
         results[2].trim_end(),
         "output:1:41:row 00040 é日本·····\noutput:1:42:row 00041 é日本······"
     );
+}
+
+#[tokio::test]
+async fn the_context_report_counts_the_outputs_that_were_cut() {
+    let journal = Arc::new(Kept::default());
+    let core = core(Script::new(), Some(journal), budget());
+    let (commands, mut events) = core.open(SessionId("s".into()), ResumedHistory::default());
+    let mut shown = None;
+    let mut report = None;
+    commands
+        .send(Command::Prompt { text: "go".into() })
+        .await
+        .unwrap();
+    while report.is_none() {
+        let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+            .await
+            .expect("no event within 10 s")
+            .expect("event channel closed");
+        match event {
+            Event::ToolResult { content, .. } if shown.is_none() => shown = Some(content.text()),
+            Event::TurnEnd { .. } => commands.send(Command::Context).await.unwrap(),
+            Event::Context { report: found, .. } => report = Some(found),
+            _ => {}
+        }
+    }
+
+    let bounded = report.unwrap().bounded;
+    assert_eq!(bounded.count, 1, "`Big` was cut once, the reads were not");
+    let kept_out = big().len() - shown.unwrap().len();
+    assert_eq!(bounded.saved_tokens, kept_out as u64 / 4);
 }
 
 #[tokio::test]

@@ -202,6 +202,13 @@ async fn drive(
             Event::ThinkingDelta { .. } => {}
             // The headless run has no one to ask: the permissions refuse before they would.
             Event::PermissionRequest { .. } => {}
+            Event::CacheTurn { turn, .. } => {
+                if format == OutputFormat::StreamJson {
+                    emit(out, &output::cache_turn(&session_id, &turn))?;
+                }
+            }
+            // Only a host that sends `Command::Context` gets the answer.
+            Event::Context { .. } => {}
             // What the model said before the result is not the answer.
             Event::BackgroundResult { .. } => text.clear(),
             Event::AssistantMessage {

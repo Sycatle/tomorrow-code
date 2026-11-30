@@ -11,6 +11,7 @@ mod auth;
 #[cfg(any(test, feature = "bench"))]
 #[doc(hidden)]
 pub mod bench;
+mod cache;
 mod claude;
 mod compat;
 mod gemini;
@@ -36,6 +37,7 @@ pub use auth::{
     AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential, claude_credentials_path,
     codex_auth_path, fork_auth_path, gemini_cli_path, login, login_api_key, login_with,
 };
+pub use cache::{CacheMiss, CacheTurn, MissCause};
 pub use claude::ClaudeModel;
 pub use compat::{CompatConfig, CompatProvider, Endpoint, Probed, endpoints, is_local_endpoint};
 pub use gemini::{GeminiConfig, GeminiProvider};
@@ -449,6 +451,35 @@ impl Usage {
     }
 }
 
+impl Usage {
+    /// What the cache saved, in USD, against the same call without a cache: the cached tokens read
+    /// at their share of the input price instead of all of it, less the premium of the ones
+    /// written. Negative when the writes were not paid back. `None` for a model whose prices are
+    /// unknown.
+    pub fn cache_saving_usd(&self, model: &str) -> Option<f64> {
+        let (input, _, cached) = list_prices(model)?;
+        let created_1h = self
+            .cache_creation_1h_input_tokens
+            .min(self.cache_creation_input_tokens);
+        let created_5m = self.cache_creation_input_tokens - created_1h;
+        let millions = |tokens: u64| tokens as f64 / 1_000_000.0;
+        Some(
+            input
+                * ((1.0 - cached) * millions(self.cache_read_input_tokens)
+                    - 0.25 * millions(created_5m)
+                    - 1.0 * millions(created_1h)),
+        )
+    }
+
+    /// The cost in input tokens at the base price of the model: what `cost_usd` says in the unit
+    /// of the cost model of ADR 0018, which compares models whatever they charge. `None` for a
+    /// model whose prices are unknown or free.
+    pub fn equivalent_input_tokens(&self, model: &str) -> Option<f64> {
+        let (input, _, _) = list_prices(model)?;
+        (input > 0.0).then(|| self.cost_usd(model).map(|usd| usd / input * 1_000_000.0))?
+    }
+}
+
 /// USD per `web_search` request, whatever the model.
 const WEB_SEARCH_USD: f64 = 0.01;
 
@@ -602,6 +633,9 @@ pub enum StreamEvent {
     /// The request moved to the next account of the provider before it was served (ADR 0016).
     /// Comes before anything else of the stream, the error included when every account is out.
     AccountSwitch(AccountSwitch),
+    /// The prompt cache missed what it was expected to read, and why. Sent just before the
+    /// `MessageDone` it belongs to; an adapter that cannot tell never sends it.
+    CacheMiss(CacheMiss),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
@@ -655,6 +689,37 @@ mod tests {
         expect("claude-opus-4-1-20250805", 15.0, 75.0);
         expect("claude-opus-4-20250514", 15.0, 75.0);
         assert_eq!(usage.cost_usd("some-local-model"), None);
+    }
+
+    #[test]
+    fn the_cache_saves_what_it_reads_less_what_its_writes_cost_over_the_base_price() {
+        let usage = Usage {
+            input_tokens: 100_000,
+            cache_read_input_tokens: 1_000_000,
+            cache_creation_input_tokens: 400_000,
+            cache_creation_1h_input_tokens: 200_000,
+            ..Usage::default()
+        };
+        // In input-priced tokens: 0.9 saved on the reads, 0.25 × 0.2 and 1 × 0.2 paid on the writes.
+        let saved = usage.cache_saving_usd("claude-sonnet-4-5").unwrap();
+        assert!((saved - 3.0 * (0.9 - 0.05 - 0.2)).abs() < 1e-9, "{saved}");
+
+        let cold = Usage {
+            cache_creation_input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        assert!(cold.cache_saving_usd("claude-sonnet-4-5").unwrap() < 0.0);
+        assert_eq!(usage.cache_saving_usd("some-local-model"), None);
+
+        let sonnet = Usage {
+            input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        assert_eq!(
+            sonnet.equivalent_input_tokens("claude-sonnet-4-5"),
+            Some(1_000_000.0)
+        );
+        assert_eq!(sonnet.equivalent_input_tokens("some-local-model"), None);
     }
 
     #[test]

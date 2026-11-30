@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use super::TaskRun;
-use super::harness::{Harness, Metrics};
+use super::harness::{Harness, Metrics, warm_hit_rate};
 use super::perf::Perf;
 
 #[derive(Debug, Serialize)]
@@ -61,6 +63,14 @@ pub fn render(report: &Report) -> String {
     }
     out.push_str("\nTotals\n");
     out.push_str(&table(&totals, 1));
+
+    let cache = cache_rows(report);
+    if cache.len() > 1 {
+        out.push_str(
+            "\nPrompt cache per call (warm = calls after the first; target: >= 90% read)\n",
+        );
+        out.push_str(&table(&cache, 1));
+    }
 
     out.push_str("\nPerf of tmrw (targets: first input <= 50 ms, memory <= 10 MiB)\n");
     match (&report.perf, &report.perf_error) {
@@ -149,6 +159,71 @@ fn total_row(harness: Harness, runs: &[&TaskRun]) -> [String; 10] {
         errors,
         hit,
     ]
+}
+
+/// One row per harness whose runs have per-call usage: the base of the cache rate and of the cost
+/// per run in input tokens that the next lots of the context engine are compared to (ADR 0018).
+/// The first row is the header.
+fn cache_rows(report: &Report) -> Vec<[String; 6]> {
+    let mut rows = vec![
+        [
+            "harness",
+            "runs",
+            "calls",
+            "warm hit",
+            "input-equivalent tokens per run",
+            "misses",
+        ]
+        .map(String::from),
+    ];
+    for harness in [Harness::Tmrw, Harness::Claude] {
+        let measured = report
+            .runs
+            .iter()
+            .filter(|run| run.harness == harness)
+            .filter_map(|run| run.metrics.as_ref())
+            .filter(|metrics| !metrics.cache_turns.is_empty())
+            .collect::<Vec<_>>();
+        if measured.is_empty() {
+            continue;
+        }
+        let warm = measured
+            .iter()
+            .flat_map(|metrics| metrics.warm_calls().iter().copied())
+            .collect::<Vec<_>>();
+        let equivalent = measured
+            .iter()
+            .map(|metrics| metrics.equivalent_input_tokens)
+            .sum::<Option<f64>>()
+            .map_or("-".into(), |tokens| {
+                format!("{:.0}", tokens / measured.len() as f64)
+            });
+        let mut causes = BTreeMap::<&str, u64>::new();
+        for (cause, count) in measured.iter().flat_map(|metrics| &metrics.miss_causes) {
+            *causes.entry(cause).or_default() += count;
+        }
+        let causes = causes
+            .iter()
+            .map(|(cause, count)| format!("{cause} x{count}"))
+            .collect::<Vec<_>>();
+        rows.push([
+            harness.name().into(),
+            measured.len().to_string(),
+            measured
+                .iter()
+                .map(|metrics| metrics.cache_turns.len())
+                .sum::<usize>()
+                .to_string(),
+            percent(warm_hit_rate(&warm)),
+            equivalent,
+            if causes.is_empty() {
+                "-".into()
+            } else {
+                causes.join(", ")
+            },
+        ]);
+    }
+    rows
 }
 
 fn perf_lines(perf: &Perf) -> String {
@@ -241,4 +316,83 @@ fn table<const N: usize>(rows: &[[String; N]], left: usize) -> String {
             format!("{}\n", cells.collect::<Vec<_>>().join("  ").trim_end())
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::harness::CacheCall;
+    use super::*;
+
+    fn run(harness: Harness, calls: &[(u64, u64, u64)], miss: Option<&str>) -> TaskRun {
+        TaskRun {
+            task: "t".into(),
+            harness,
+            passed: true,
+            duration_ms: 1_000,
+            metrics: Some(Metrics {
+                cache_turns: calls
+                    .iter()
+                    .map(|&(read, written, input)| CacheCall {
+                        read,
+                        written,
+                        input,
+                    })
+                    .collect(),
+                equivalent_input_tokens: Some(1_000.0),
+                miss_causes: miss
+                    .map(|cause| (cause.to_owned(), 1))
+                    .into_iter()
+                    .collect(),
+                ..Metrics::default()
+            }),
+            error: None,
+            cached: false,
+        }
+    }
+
+    fn report(runs: Vec<TaskRun>) -> Report {
+        Report {
+            claude_version: None,
+            runs,
+            perf: None,
+            perf_error: None,
+            skipped_unvalidated: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_cache_section_gives_the_warm_rate_the_cost_and_the_causes_per_harness() {
+        let rendered = render(&report(vec![
+            // The first call reads nothing and does not count: 900 read of 1 000 after it.
+            run(
+                Harness::Tmrw,
+                &[(0, 1_000, 0), (900, 100, 0)],
+                Some("first_turn"),
+            ),
+            run(Harness::Claude, &[(0, 500, 0), (500, 0, 500)], None),
+        ]));
+
+        assert!(rendered.contains("Prompt cache per call"), "{rendered}");
+        let line = |harness: &str| {
+            rendered
+                .lines()
+                .skip_while(|line| !line.starts_with("Prompt cache"))
+                .find(|line| line.starts_with(harness))
+                .unwrap_or_else(|| panic!("no {harness} line:\n{rendered}"))
+                .to_owned()
+        };
+        let tmrw = line("tmrw");
+        assert!(
+            tmrw.contains("90%") && tmrw.contains("1000") && tmrw.contains("first_turn x1"),
+            "{tmrw}"
+        );
+        assert!(line("claude").contains("50%"), "{rendered}");
+    }
+
+    #[test]
+    fn without_per_call_usage_there_is_no_cache_section() {
+        let rendered = render(&report(vec![run(Harness::Tmrw, &[], None)]));
+
+        assert!(!rendered.contains("Prompt cache per call"), "{rendered}");
+    }
 }

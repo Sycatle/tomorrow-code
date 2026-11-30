@@ -246,6 +246,8 @@ impl Conversation {
             ),
             // The dialog shows it, not the conversation.
             Event::PermissionRequest { .. } => {}
+            // `/context` shows them, in a pager.
+            Event::CacheTurn { .. } | Event::Context { .. } => {}
             Event::Interrupted { .. } => {
                 self.close_turn();
                 self.notice(Level::Info, "Interrupted");

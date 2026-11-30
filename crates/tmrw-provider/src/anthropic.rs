@@ -2,6 +2,7 @@
 
 use crate::accounts::{Account, AccountPlan, Method};
 use crate::auth::{self, AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential, TokenFile};
+use crate::cache::{CacheMiss, CacheTracker, MissCause, Segments, Turn};
 use crate::claude::ClaudeModel;
 use crate::quota::{self, Exhausted, Quota};
 use crate::secret::Secret;
@@ -17,11 +18,11 @@ use futures::stream::{self, BoxStream};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::error::Error;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Claude Code version the subscription endpoint expects to see.
@@ -37,8 +38,6 @@ const BILLING_SALT: &str = "59cf53e54c78";
 /// ADR 0007.
 const PREFIX_TTL: Duration = Duration::from_secs(3600);
 const TURN_TTL: Duration = Duration::from_secs(300);
-/// A conversation not heard of for this long is forgotten by the miss tracker.
-const TRACKER_RETENTION: Duration = Duration::from_secs(24 * 3600);
 /// Refresh only when the token expires within this long before the access token expires.
 const REFRESH_MARGIN_MS: u64 = 60_000;
 /// Substrings of a 401/403 message that mean "this client may not use the subscription", as
@@ -532,7 +531,7 @@ pub(crate) fn prepare(request: &Request, oauth: bool) -> Prepared {
     tail.rebuild(messages, &mut rebuilt);
     let turn = Turn {
         key: turn_key(&request.model, first_user.map(|(_, message)| message)),
-        prefix: prefix_digest(&body, &rebuilt, head_at),
+        segments: segments(&body, &rebuilt, head_at),
     };
     Prepared {
         body: assemble(body, messages, head_at, &tail, rebuilt),
@@ -723,9 +722,10 @@ fn turn_key(model: &str, first_user: Option<&SharedMessage>) -> [u8; 32] {
     key.finalize().into()
 }
 
-/// A hash of everything up to the last 1 h breakpoint, which is what the 1 h points cache: the
-/// blocks of the first message up to that one when it was rebuilt for them (`head_at`).
-fn prefix_digest(body: &Value, rebuilt: &Rebuilt, head_at: Option<usize>) -> [u8; 32] {
+/// A hash of each segment up to the last 1 h breakpoint, which is what the 1 h points cache: the
+/// tools, then the system with the blocks of the first message up to that breakpoint when it was
+/// rebuilt for them (`head_at`).
+fn segments(body: &Value, rebuilt: &Rebuilt, head_at: Option<usize>) -> Segments {
     let head = head_at
         .and_then(|index| rebuilt.get(index))
         .and_then(|first| first["content"].as_array())
@@ -734,7 +734,11 @@ fn prefix_digest(body: &Value, rebuilt: &Rebuilt, head_at: Option<usize>) -> [u8
             let end = blocks.iter().rposition(long).map_or(0, |last| last + 1);
             &blocks[..end]
         });
-    Sha256::digest(canonical(json!([body["tools"], body["system"], head])).to_string()).into()
+    let digest = |value: Value| -> [u8; 32] { Sha256::digest(canonical(value).to_string()).into() };
+    Segments {
+        tools: digest(body["tools"].clone()),
+        system: digest(json!([body["system"], head])),
+    }
 }
 
 /// The body with the history as its `messages`: the bytes of the ones the previous request sent,
@@ -840,94 +844,6 @@ fn billing_header(text: &str) -> String {
     )
 }
 
-/// Identity of one call for the cache diagnostics: which conversation it belongs to (model and
-/// first user message) and a hash of its cached prefix (tools, system).
-struct Turn {
-    key: [u8; 32],
-    prefix: [u8; 32],
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MissCause {
-    /// Nothing was cached for this conversation yet.
-    FirstTurn,
-    /// The tools or the system differ from the previous turn's.
-    PrefixChanged,
-    /// The previous turn is older than the 1 h lifetime of the prefix.
-    TtlExpired,
-    /// The API reports thinking blocks that failed the prefix check, dropped or let through: what
-    /// follows the first of them was not read from the cache, whatever the diagnostics below say.
-    PrefixMismatch,
-    /// Same prefix, within the TTL, yet nothing was read: too short to be cached, or evicted.
-    Unexplained,
-}
-
-impl MissCause {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::FirstTurn => "first_turn",
-            Self::PrefixChanged => "prefix_changed",
-            Self::TtlExpired => "ttl_expired",
-            Self::PrefixMismatch => "prefix_mismatch",
-            Self::Unexplained => "unexplained",
-        }
-    }
-}
-
-#[derive(Debug)]
-struct LastTurn {
-    at: Instant,
-    prefix: [u8; 32],
-}
-
-#[derive(Debug, Default)]
-struct CacheTracker {
-    last: Mutex<HashMap<[u8; 32], LastTurn>>,
-}
-
-impl CacheTracker {
-    /// Records a finished turn. Returns the cause and the idle time since the previous turn when
-    /// the API read nothing from the cache although a prefix was expected (or this is the first
-    /// turn), or reported `prefix_mismatches` thinking blocks that failed the prefix check.
-    fn observe(
-        &self,
-        turn: &Turn,
-        usage: &Usage,
-        prefix_mismatches: usize,
-        now: Instant,
-    ) -> Option<(MissCause, Option<Duration>)> {
-        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        last.retain(|_, last| now.saturating_duration_since(last.at) < TRACKER_RETENTION);
-        let previous = last.insert(
-            turn.key,
-            LastTurn {
-                at: now,
-                prefix: turn.prefix,
-            },
-        );
-        let idle = previous
-            .as_ref()
-            .map(|previous| now.saturating_duration_since(previous.at));
-        if prefix_mismatches > 0 {
-            return Some((MissCause::PrefixMismatch, idle));
-        }
-        if usage.cache_read_input_tokens > 0 {
-            return None;
-        }
-        let (Some(previous), Some(idle)) = (previous, idle) else {
-            return Some((MissCause::FirstTurn, None));
-        };
-        let cause = if previous.prefix != turn.prefix {
-            MissCause::PrefixChanged
-        } else if idle > PREFIX_TTL {
-            MissCause::TtlExpired
-        } else {
-            MissCause::Unexplained
-        };
-        Some((cause, Some(idle)))
-    }
-}
-
 struct Decoding {
     body: BoxStream<'static, Result<Vec<u8>, reqwest::Error>>,
     parser: SseParser,
@@ -1001,12 +917,16 @@ impl Decoding {
         for payload in payloads {
             match self.decoder.feed(&payload) {
                 Ok(events) => {
-                    for event in &events {
-                        if let StreamEvent::MessageDone { usage, .. } = event {
-                            self.log_cache(usage, self.decoder.prefix_mismatches());
+                    for event in events {
+                        // The miss comes before the message it belongs to.
+                        if let StreamEvent::MessageDone { usage, .. } = &event
+                            && let Some(miss) =
+                                self.log_cache(usage, self.decoder.prefix_mismatches())
+                        {
+                            self.queue.push_back(Ok(StreamEvent::CacheMiss(miss)));
                         }
+                        self.queue.push_back(Ok(event));
                     }
-                    self.queue.extend(events.into_iter().map(Ok));
                 }
                 Err(error) => {
                     self.queue.push_back(Err(error));
@@ -1019,7 +939,8 @@ impl Decoding {
 }
 
 impl Decoding {
-    fn log_cache(&self, usage: &Usage, prefix_mismatches: usize) {
+    /// Records the call in the tracker, logs what the cache did and returns the miss, if any.
+    fn log_cache(&self, usage: &Usage, prefix_mismatches: usize) -> Option<CacheMiss> {
         let miss = self
             .inner
             .cache
@@ -1035,32 +956,39 @@ impl Decoding {
                 cache_creation_input_tokens = created,
                 "prompt cache hit"
             ),
-            Some((MissCause::FirstTurn, _)) => tracing::info!(
+            Some(CacheMiss {
+                cause: MissCause::FirstTurn,
+                ..
+            }) => tracing::info!(
                 target: "tmrw_provider::cache",
                 cause = MissCause::FirstTurn.as_str(),
                 cache_creation_input_tokens = created,
                 input_tokens = usage.input_tokens,
                 "prompt cache miss"
             ),
-            Some((MissCause::PrefixMismatch, idle)) => tracing::warn!(
+            Some(CacheMiss {
+                cause: MissCause::PrefixMismatch,
+                idle_secs,
+            }) => tracing::warn!(
                 target: "tmrw_provider::cache",
                 cause = MissCause::PrefixMismatch.as_str(),
                 blocks = prefix_mismatches,
-                idle_secs = idle.map(|idle| idle.as_secs()),
+                idle_secs,
                 cache_read_input_tokens = read,
                 cache_creation_input_tokens = created,
                 input_tokens = usage.input_tokens,
                 "thinking blocks failed the prefix check"
             ),
-            Some((cause, idle)) => tracing::warn!(
+            Some(CacheMiss { cause, idle_secs }) => tracing::warn!(
                 target: "tmrw_provider::cache",
                 cause = cause.as_str(),
-                idle_secs = idle.map(|idle| idle.as_secs()),
+                idle_secs,
                 cache_creation_input_tokens = created,
                 input_tokens = usage.input_tokens,
                 "prompt cache miss"
             ),
         }
+        miss
     }
 }
 
@@ -1111,75 +1039,6 @@ pub(crate) fn network_error(error: reqwest::Error) -> ProviderError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn usage(read: u64, created: u64) -> Usage {
-        Usage {
-            cache_read_input_tokens: read,
-            cache_creation_input_tokens: created,
-            ..Usage::default()
-        }
-    }
-
-    fn turn(prefix: u8) -> Turn {
-        Turn {
-            key: [1; 32],
-            prefix: [prefix; 32],
-        }
-    }
-
-    #[test]
-    fn miss_causes_follow_the_previous_turn() {
-        let tracker = CacheTracker::default();
-        let start = Instant::now();
-        let minutes = |n: u64| start + Duration::from_secs(n * 60);
-
-        let first = tracker.observe(&turn(1), &usage(0, 900), 0, start);
-        let hit = tracker.observe(&turn(1), &usage(900, 40), 0, minutes(1));
-        let changed = tracker.observe(&turn(2), &usage(0, 900), 0, minutes(2));
-        let unexplained = tracker.observe(&turn(2), &usage(0, 0), 0, minutes(3));
-        let expired = tracker.observe(&turn(2), &usage(0, 900), 0, minutes(3 + 61));
-
-        assert_eq!(first, Some((MissCause::FirstTurn, None)));
-        assert_eq!(hit, None);
-        assert_eq!(changed.map(|miss| miss.0), Some(MissCause::PrefixChanged));
-        assert_eq!(unexplained.map(|miss| miss.0), Some(MissCause::Unexplained));
-        assert_eq!(
-            expired,
-            Some((MissCause::TtlExpired, Some(Duration::from_secs(61 * 60))))
-        );
-    }
-
-    #[test]
-    fn conversations_are_tracked_apart() {
-        let tracker = CacheTracker::default();
-        let now = Instant::now();
-        let other = Turn {
-            key: [9; 32],
-            prefix: [7; 32],
-        };
-
-        tracker.observe(&turn(1), &usage(0, 900), 0, now);
-        let miss = tracker.observe(&other, &usage(0, 900), 0, now);
-
-        assert_eq!(miss, Some((MissCause::FirstTurn, None)));
-    }
-
-    #[test]
-    fn a_block_that_failed_the_prefix_check_is_a_miss_whatever_the_cache_read() {
-        let tracker = CacheTracker::default();
-        let start = Instant::now();
-        let minutes = |n: u64| start + Duration::from_secs(n * 60);
-
-        tracker.observe(&turn(1), &usage(0, 900), 0, start);
-        let read = tracker.observe(&turn(1), &usage(900, 40), 2, minutes(1));
-        let missed = tracker.observe(&turn(1), &usage(0, 900), 1, minutes(2));
-        let hit = tracker.observe(&turn(1), &usage(900, 40), 0, minutes(3));
-
-        let cause = |miss: Option<(MissCause, Option<Duration>)>| miss.map(|miss| miss.0);
-        assert_eq!(cause(read), Some(MissCause::PrefixMismatch));
-        assert_eq!(cause(missed), Some(MissCause::PrefixMismatch));
-        assert_eq!(hit, None);
-    }
 
     fn binding(model: &str, thinking: Option<Value>) -> (Value, bool) {
         let mut body = json!({ "model": model });

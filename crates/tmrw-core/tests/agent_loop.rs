@@ -11,8 +11,9 @@ use tmrw_core::{
     ResumedHistory, SessionId,
 };
 use tmrw_provider::{
-    AccountSwitch, ContentBlock, Effort, ErrorKind, Message, Provider, ProviderError, Request,
-    Role, SharedMessage, StopReason, StreamEvent, ToolSpec, Usage,
+    AccountSwitch, CacheMiss, CacheMode, CacheTurn, Capabilities, ContentBlock, Effort, ErrorKind,
+    Message, Provider, ProviderError, Request, Role, SharedMessage, StopReason, StreamEvent,
+    ToolSpec, Usage,
 };
 use tmrw_tools::{Answer, Question, Tool, ToolRegistry, ask_user};
 use tokio::sync::mpsc;
@@ -128,9 +129,14 @@ fn config(provider: Arc<dyn Provider>, cwd: &std::path::Path) -> AgentConfig {
 #[derive(Default)]
 struct MemoryJournal {
     messages: Mutex<Vec<(SessionId, SharedMessage)>>,
+    cache_turns: Mutex<Vec<CacheTurn>>,
 }
 
 impl MemoryJournal {
+    fn cache_turns(&self) -> Vec<CacheTurn> {
+        self.cache_turns.lock().unwrap().clone()
+    }
+
     fn of(&self, session: &SessionId) -> Vec<Message> {
         self.bytes_of(session)
             .iter()
@@ -168,6 +174,11 @@ impl Journal for MemoryJournal {
     }
 
     fn edit(&self, _: &SessionId, _: &tmrw_core::ContextEdit) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+
+    fn cache_turn(&self, _: &SessionId, turn: &CacheTurn) -> BoxFuture<'static, ()> {
+        self.cache_turns.lock().unwrap().push(*turn);
         Box::pin(async {})
     }
 }
@@ -221,7 +232,17 @@ impl Harness {
         }
     }
 
+    /// The next event, cache turns skipped.
     async fn next_raw(&mut self) -> Event {
+        loop {
+            let event = self.next_any().await;
+            if !matches!(event, Event::CacheTurn { .. }) {
+                return event;
+            }
+        }
+    }
+
+    async fn next_any(&mut self) -> Event {
         tokio::time::timeout(Duration::from_secs(10), self.events.recv())
             .await
             .expect("no event within 10 s")
@@ -1084,4 +1105,182 @@ async fn a_session_does_not_start_on_a_message_it_cannot_read() {
         assert!(message.contains(&sid().0), "{message}");
         assert!(message.contains("message 2"), "{message}");
     }
+}
+
+/// A scripted provider whose model has a prompt cache.
+struct CachingProvider(Arc<ScriptedProvider>);
+
+impl Provider for CachingProvider {
+    fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
+        self.0.stream(request)
+    }
+
+    fn capabilities(&self, _: &str) -> Capabilities {
+        Capabilities {
+            cache: CacheMode::Breakpoints,
+            ..Capabilities::default()
+        }
+    }
+}
+
+fn cached_reply(
+    text: &str,
+    input: u64,
+    read: u64,
+    written: u64,
+    miss: Option<CacheMiss>,
+) -> Script {
+    let mut script: Script = miss
+        .map(|miss| Ok(StreamEvent::CacheMiss(miss)))
+        .into_iter()
+        .collect();
+    script.push(Ok(StreamEvent::MessageDone {
+        message: Message {
+            role: Role::Assistant,
+            content: vec![ContentBlock::Text { text: text.into() }],
+        },
+        usage: Usage {
+            input_tokens: input,
+            output_tokens: 5,
+            cache_read_input_tokens: read,
+            cache_creation_input_tokens: written,
+            ..Usage::default()
+        },
+        stop_reason: StopReason::EndTurn,
+    }));
+    script
+}
+
+fn miss(cause: tmrw_provider::MissCause) -> CacheMiss {
+    CacheMiss {
+        cause,
+        idle_secs: None,
+    }
+}
+
+/// Each call of a session with a cache has its turn, journaled and sent before the message; a
+/// move to another account explains the miss it causes.
+#[tokio::test]
+async fn each_call_has_a_cache_turn_with_the_cause_of_its_miss() {
+    use tmrw_provider::MissCause;
+    let dir = tempfile::tempdir().unwrap();
+    let scripted = ScriptedProvider::new(vec![
+        cached_reply("one", 10, 0, 900, Some(miss(MissCause::FirstTurn))),
+        cached_reply("two", 20, 900, 100, None),
+        {
+            let mut script = vec![Ok(StreamEvent::AccountSwitch(AccountSwitch {
+                provider: "anthropic".into(),
+                from: "a".into(),
+                to: "b".into(),
+                reason: "five_hour window exhausted".into(),
+            }))];
+            script.extend(cached_reply(
+                "three",
+                30,
+                0,
+                1_000,
+                Some(miss(MissCause::Unknown)),
+            ));
+            script
+        },
+    ]);
+    let journal = Arc::new(MemoryJournal::default());
+    let mut core = Harness::open(AgentConfig {
+        journal: Some(journal.clone()),
+        ..config(Arc::new(CachingProvider(scripted)), dir.path())
+    });
+
+    let mut turns = Vec::new();
+    for prompt in ["a", "b", "c"] {
+        core.prompt(prompt).await;
+        loop {
+            match core.next_any().await {
+                Event::CacheTurn { turn, .. } => turns.push(turn),
+                Event::TurnEnd { .. } => break,
+                _ => {}
+            }
+        }
+    }
+
+    let causes: Vec<_> = turns.iter().map(|turn| turn.miss).collect();
+    assert_eq!(
+        causes,
+        [
+            Some(MissCause::FirstTurn),
+            None,
+            Some(MissCause::AccountSwitched)
+        ]
+    );
+    assert_eq!(
+        (turns[1].read, turns[1].written, turns[1].input),
+        (900, 100, 20)
+    );
+    assert_eq!(journal.cache_turns(), turns);
+}
+
+/// A call that no provider counted has no cache turn, and a model without a cache never misses.
+#[tokio::test]
+async fn a_model_without_a_cache_has_no_miss() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = ScriptedProvider::new(vec![text_reply("Hello!", 10, 3)]);
+    let mut core = Harness::start(provider, dir.path(), None);
+
+    core.prompt("hi").await;
+    let mut turn = None;
+    loop {
+        match core.next_any().await {
+            Event::CacheTurn { turn: seen, .. } => turn = Some(seen),
+            Event::TurnEnd { .. } => break,
+            _ => {}
+        }
+    }
+
+    assert_eq!(turn.map(|turn| turn.miss), Some(None));
+}
+
+/// `Command::Context` answers with the parts of the request, the window and the cache of the
+/// session so far, and changes nothing.
+#[tokio::test]
+async fn the_context_command_reports_the_parts_and_the_cache() {
+    use tmrw_provider::MissCause;
+    let dir = tempfile::tempdir().unwrap();
+    let scripted = ScriptedProvider::new(vec![
+        cached_reply("one", 100, 0, 9_000, Some(miss(MissCause::FirstTurn))),
+        cached_reply("two", 100, 9_000, 200, None),
+    ]);
+    let mut core = Harness::open(AgentConfig {
+        model: "claude-sonnet-4-5".into(),
+        system: "s".repeat(4_000).into(),
+        ..config(Arc::new(CachingProvider(scripted.clone())), dir.path())
+    });
+    for prompt in ["a".repeat(2_000), "b".into()] {
+        core.prompt(&prompt).await;
+        core.turn().await;
+    }
+
+    core.commands.send(Command::Context).await.unwrap();
+    let Event::Context { report, .. } = core.next().await else {
+        panic!("the report comes next");
+    };
+
+    assert_eq!(report.window, 128_000);
+    assert_eq!(report.parts.system, 1_000);
+    assert!(report.parts.history >= 500, "{:?}", report.parts);
+    assert!(
+        report.parts.tools > 0 && report.parts.tool_outputs == 0,
+        "{:?}",
+        report.parts
+    );
+    assert_eq!(report.measured, Some(9_300));
+    assert_eq!(report.cache.turns, 2);
+    assert_eq!(report.cache.misses, [(MissCause::FirstTurn, 1)]);
+    assert_eq!((report.cache.read, report.cache.written), (9_000, 9_200));
+    let rate = report.cache.hit_rate().unwrap();
+    assert!((rate - 9_000.0 / 18_400.0).abs() < 1e-9, "{rate}");
+    assert!(report.cache.saved_usd.is_some());
+    assert_eq!(
+        scripted.requests().len(),
+        2,
+        "the report does not call the model"
+    );
 }

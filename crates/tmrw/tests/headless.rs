@@ -150,6 +150,14 @@ impl Outcome {
             .map(|line| serde_json::from_str(line).expect("every stdout line is JSON"))
             .collect()
     }
+
+    /// The lines Claude Code prints too: without the `cache_turn` lines of tmrw, which a reader
+    /// ignores as an unknown `system` subtype (ADR 0018).
+    fn claude_lines(&self) -> Vec<Value> {
+        let mut lines = self.lines();
+        lines.retain(|line| line["subtype"] != "cache_turn");
+        lines
+    }
 }
 
 struct Sandbox {
@@ -414,6 +422,33 @@ async fn text_prints_the_answer_and_exits_zero() {
 }
 
 #[tokio::test]
+async fn stream_json_gives_the_cache_of_each_call_before_its_message() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![text_reply("Ok.")]);
+
+    let outcome = sandbox
+        .run(
+            &["say ok", "--output-format", "stream-json", "--verbose"],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let lines = outcome.lines();
+    let at = lines
+        .iter()
+        .position(|line| line["subtype"] == "cache_turn")
+        .expect("a cache_turn line");
+    let turn = &lines[at];
+    assert_eq!(turn["type"], "system");
+    assert_eq!(turn["cache_read_input_tokens"], 7);
+    assert_eq!(turn["cache_creation_input_tokens"], 3);
+    assert_eq!(turn["input_tokens"], 10);
+    assert_eq!(turn["hit_rate"], 0.35);
+    assert_eq!(lines[at + 1]["type"], "assistant");
+}
+
+#[tokio::test]
 async fn json_prints_one_result_object_like_claude() {
     let sandbox = Sandbox::new();
     let provider = Scripted::new(vec![text_reply("Ok.")]);
@@ -479,7 +514,7 @@ async fn stream_json_with_a_tool_matches_the_recorded_sequence_and_shapes() {
         .await;
 
     assert_eq!(outcome.code, 0, "{}", outcome.err);
-    let lines = outcome.lines();
+    let lines = outcome.claude_lines();
     assert_stream_matches(&lines, &fixture_lines("stream_json_read.jsonl"));
     assert_eq!(
         lines[0]["tools"],
@@ -557,7 +592,7 @@ async fn a_tool_that_needs_approval_is_refused_in_default_mode_with_exit_zero() 
     // Claude Code exits 0 here: the refusal goes back to the model, which answers.
     assert_eq!(outcome.code, 0);
     assert!(!marker.exists());
-    let lines = outcome.lines();
+    let lines = outcome.claude_lines();
     assert_stream_matches(&lines, &fixture_lines("stream_json_denied.jsonl"));
     let tool_result = &lines[2]["message"]["content"][0];
     assert_eq!(tool_result["is_error"], true);
@@ -734,7 +769,7 @@ async fn max_turns_stops_after_the_tools_ran_with_exit_one() {
 
     assert_eq!(outcome.code, 1);
     assert_eq!(provider.requests().len(), 1, "no second model call");
-    let lines = outcome.lines();
+    let lines = outcome.claude_lines();
     assert_stream_matches(&lines, &fixture_lines("stream_json_max_turns.jsonl"));
     let result = lines.last().unwrap();
     assert_eq!(result["subtype"], "error_max_turns");

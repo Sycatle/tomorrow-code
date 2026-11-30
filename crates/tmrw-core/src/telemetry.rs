@@ -1,0 +1,388 @@
+//! What the prompt cache did on each call of a session, and how its context divides (ADR 0018).
+//!
+//! The [`CacheLedger`] follows the calls of one session: it turns the usage of a call and what the
+//! provider and the session know of it (a diagnosed miss, a move to another account, an edit of
+//! the conversation) into a [`CacheTurn`], and sums them for `/context`. A [`ContextReport`] is the
+//! answer to `Command::Context`: the parts of the request, the window, and the ledger.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use tmrw_context::BYTES_PER_TOKEN;
+use tmrw_provider::{
+    CacheMiss, CacheMode, CacheTurn, Capabilities, ContentBlock, MissCause, Usage,
+};
+
+use crate::Event;
+use crate::agent::{Closed, Session};
+use crate::context::json_len;
+use crate::outputs::BoundedOutputs;
+
+/// How a request divides, in tokens estimated from the bytes (what the provider counts is the
+/// `measured` total of the report).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextParts {
+    /// The system prompt.
+    pub system: u64,
+    /// The project context (`CLAUDE.md`, `AGENTS.md`), the frozen first block of the conversation.
+    pub instructions: u64,
+    /// The specs of the tools.
+    pub tools: u64,
+    /// The prompts, the answers of the model and the calls of the tools.
+    pub history: u64,
+    /// The results of the tools, as the model sees them: bounded or masked ones count as sent.
+    pub tool_outputs: u64,
+}
+
+impl ContextParts {
+    pub fn total(&self) -> u64 {
+        self.system + self.instructions + self.tools + self.history + self.tool_outputs
+    }
+}
+
+/// The cache over a whole session.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CacheSummary {
+    /// Calls to the model.
+    pub turns: u64,
+    /// Calls that read nothing from a cache the model has.
+    pub misses: Vec<(MissCause, u64)>,
+    pub read: u64,
+    pub written: u64,
+    pub input: u64,
+    pub last: Option<CacheTurn>,
+    /// What the cache saved against the same calls without one, in USD; `None` for a model
+    /// without a known price.
+    pub saved_usd: Option<f64>,
+}
+
+impl CacheSummary {
+    /// The share of the input tokens of the session that came from the cache.
+    pub fn hit_rate(&self) -> Option<f64> {
+        let total = self.read + self.written + self.input;
+        (total > 0).then(|| self.read as f64 / total as f64)
+    }
+}
+
+/// The answer to `Command::Context`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ContextReport {
+    /// The window of the model, in tokens.
+    pub window: u64,
+    /// What the last call counted of its request, once there was one.
+    pub measured: Option<u64>,
+    pub parts: ContextParts,
+    pub cache: CacheSummary,
+    /// The tool results shown cut to their budget.
+    pub bounded: BoundedOutputs,
+}
+
+/// The calls of a session, seen from the cache.
+pub(crate) struct CacheLedger {
+    model: String,
+    /// The model has a prompt cache: a call that read nothing is a miss.
+    cached: bool,
+    /// What explains the miss of the call that is running, until it ends: the provider's
+    /// diagnosis, a move to another account, an edit of the conversation since the last call.
+    diagnosed: Option<CacheMiss>,
+    switched: bool,
+    edited: bool,
+    turns: u64,
+    misses: BTreeMap<MissCause, u64>,
+    total: Usage,
+    last: Option<CacheTurn>,
+}
+
+impl CacheLedger {
+    pub(crate) fn new(model: &str, capabilities: &Capabilities) -> Self {
+        Self {
+            model: model.to_owned(),
+            cached: capabilities.cache != CacheMode::None,
+            diagnosed: None,
+            switched: false,
+            edited: false,
+            turns: 0,
+            misses: BTreeMap::new(),
+            total: Usage::default(),
+            last: None,
+        }
+    }
+
+    /// The provider says why the call that is running missed.
+    pub(crate) fn diagnosed(&mut self, miss: CacheMiss) {
+        self.diagnosed = Some(miss);
+    }
+
+    /// The call that is running was served by another account, which has no cache of this
+    /// conversation.
+    pub(crate) fn switched(&mut self) {
+        self.switched = true;
+    }
+
+    /// The session rewrote its conversation: the next call sends another prefix.
+    pub(crate) fn edited(&mut self) {
+        self.edited = true;
+    }
+
+    /// Closes the call that ran with `usage`. `None` when the provider counted nothing.
+    pub(crate) fn finish(&mut self, usage: &Usage) -> Option<CacheTurn> {
+        let diagnosed = self.diagnosed.take();
+        let switched = std::mem::take(&mut self.switched);
+        let edited = std::mem::take(&mut self.edited);
+        if usage.context_tokens() == 0 {
+            return None;
+        }
+        // A provider that says nothing still tells a call that read nothing.
+        let silent = self.cached && usage.cache_read_input_tokens == 0;
+        let miss = diagnosed.or_else(|| {
+            silent.then_some(CacheMiss {
+                cause: match self.turns {
+                    0 => MissCause::FirstTurn,
+                    _ => MissCause::Unknown,
+                },
+                idle_secs: None,
+            })
+        });
+        let miss = miss.map(|miss| CacheMiss {
+            cause: match miss.cause {
+                MissCause::PrefixMismatch => miss.cause,
+                _ if switched => MissCause::AccountSwitched,
+                MissCause::FirstTurn | MissCause::Unknown if edited => MissCause::OwnEdit,
+                cause => cause,
+            },
+            ..miss
+        });
+        let turn = CacheTurn::new(usage, miss);
+        self.turns += 1;
+        if let Some(cause) = turn.miss {
+            *self.misses.entry(cause).or_default() += 1;
+        }
+        self.total = self.total + cache_part(usage);
+        self.last = Some(turn);
+        Some(turn)
+    }
+
+    pub(crate) fn summary(&self) -> CacheSummary {
+        CacheSummary {
+            turns: self.turns,
+            misses: self.misses.iter().map(|(cause, n)| (*cause, *n)).collect(),
+            read: self.total.cache_read_input_tokens,
+            written: self.total.cache_creation_input_tokens,
+            input: self.total.input_tokens,
+            last: self.last,
+            saved_usd: self.total.cache_saving_usd(&self.model),
+        }
+    }
+
+    fn measured(&self) -> Option<u64> {
+        self.last.map(|turn| turn.context_tokens())
+    }
+}
+
+/// The input side of `usage`, which is what the cache acts on.
+fn cache_part(usage: &Usage) -> Usage {
+    Usage {
+        output_tokens: 0,
+        web_search_requests: 0,
+        ..*usage
+    }
+}
+
+impl Session {
+    /// Records the call that just ended: the journal has its cache turn, and so has the host.
+    pub(crate) async fn cache_call(&mut self, usage: &Usage) -> Result<(), Closed> {
+        let Some(turn) = self.cache.finish(usage) else {
+            return Ok(());
+        };
+        if let Some(journal) = &self.journal {
+            journal.cache_turn(&self.id, &turn).await;
+        }
+        self.emit(Event::CacheTurn {
+            session_id: self.id.clone(),
+            turn,
+        })
+        .await
+    }
+
+    /// How the request the next call would send divides, and what the cache did so far. Walks the
+    /// conversation once: it answers a command, it is not part of a turn.
+    pub(crate) fn context_report(&self) -> ContextReport {
+        let mut parts = ContextParts {
+            system: self.system.len() as u64,
+            tools: json_len(&self.specs),
+            ..ContextParts::default()
+        };
+        for (at, message) in self.history.request().iter().enumerate() {
+            for (position, block) in message.message().content.iter().enumerate() {
+                let head = self.frozen_head && at == 0 && position == 0;
+                match block {
+                    ContentBlock::ToolResult { content, .. } => {
+                        parts.tool_outputs += content.text().len() as u64;
+                    }
+                    ContentBlock::Text { text } if head => parts.instructions += text.len() as u64,
+                    block => {
+                        parts.history +=
+                            serde_json::to_string(block).map_or(0, |json| json.len() as u64);
+                    }
+                }
+            }
+        }
+        // Bytes are what was counted: the estimate of a token is the one the budget uses.
+        for part in [
+            &mut parts.system,
+            &mut parts.instructions,
+            &mut parts.tools,
+            &mut parts.history,
+            &mut parts.tool_outputs,
+        ] {
+            *part /= BYTES_PER_TOKEN;
+        }
+        ContextReport {
+            window: self.budget.window_tokens(),
+            measured: self.cache.measured(),
+            parts,
+            cache: self.cache.summary(),
+            bounded: self.outputs.summary(),
+        }
+    }
+
+    pub(crate) fn context_event(&self) -> Event {
+        Event::Context {
+            session_id: self.id.clone(),
+            report: self.context_report(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ledger(cache: CacheMode) -> CacheLedger {
+        CacheLedger::new(
+            "claude-sonnet-4-5",
+            &Capabilities {
+                cache,
+                ..Capabilities::default()
+            },
+        )
+    }
+
+    fn usage(input: u64, read: u64, written: u64) -> Usage {
+        Usage {
+            input_tokens: input,
+            cache_read_input_tokens: read,
+            cache_creation_input_tokens: written,
+            ..Usage::default()
+        }
+    }
+
+    fn miss(cause: MissCause) -> CacheMiss {
+        CacheMiss {
+            cause,
+            idle_secs: None,
+        }
+    }
+
+    #[test]
+    fn a_silent_provider_still_tells_the_calls_that_read_nothing() {
+        let mut ledger = ledger(CacheMode::Keyed);
+
+        let first = ledger.finish(&usage(10, 0, 0)).unwrap();
+        let hit = ledger.finish(&usage(10, 900, 0)).unwrap();
+        let cold = ledger.finish(&usage(10, 0, 900)).unwrap();
+
+        assert_eq!(first.miss, Some(MissCause::FirstTurn));
+        assert_eq!(hit.miss, None);
+        assert_eq!(cold.miss, Some(MissCause::Unknown));
+    }
+
+    #[test]
+    fn a_model_without_a_cache_has_no_miss() {
+        let mut ledger = ledger(CacheMode::None);
+
+        assert_eq!(ledger.finish(&usage(900, 0, 0)).unwrap().miss, None);
+        assert_eq!(ledger.finish(&usage(900, 0, 0)).unwrap().miss, None);
+    }
+
+    #[test]
+    fn a_call_the_provider_did_not_count_is_not_a_turn() {
+        let mut ledger = ledger(CacheMode::Breakpoints);
+
+        assert_eq!(ledger.finish(&Usage::default()), None);
+        assert_eq!(ledger.summary().turns, 0);
+    }
+
+    #[test]
+    fn the_provider_diagnosis_is_kept_and_the_session_knowledge_refines_it() {
+        let mut ledger = ledger(CacheMode::Breakpoints);
+        ledger.finish(&usage(10, 0, 900));
+
+        ledger.diagnosed(miss(MissCause::TtlExpired));
+        let expired = ledger.finish(&usage(10, 0, 900)).unwrap();
+        ledger.diagnosed(miss(MissCause::Unknown));
+        ledger.edited();
+        let edited = ledger.finish(&usage(10, 0, 900)).unwrap();
+        ledger.diagnosed(miss(MissCause::FirstTurn));
+        ledger.switched();
+        let switched = ledger.finish(&usage(10, 0, 900)).unwrap();
+        ledger.diagnosed(miss(MissCause::PrefixMismatch));
+        ledger.switched();
+        let mismatch = ledger.finish(&usage(10, 800, 100)).unwrap();
+        ledger.diagnosed(miss(MissCause::TtlExpired));
+        ledger.edited();
+        let late = ledger.finish(&usage(10, 0, 900)).unwrap();
+
+        assert_eq!(expired.miss, Some(MissCause::TtlExpired));
+        assert_eq!(edited.miss, Some(MissCause::OwnEdit));
+        assert_eq!(switched.miss, Some(MissCause::AccountSwitched));
+        assert_eq!(mismatch.miss, Some(MissCause::PrefixMismatch));
+        assert_eq!(
+            late.miss,
+            Some(MissCause::TtlExpired),
+            "an edit does not explain a late call"
+        );
+    }
+
+    #[test]
+    fn an_edit_explains_the_next_call_only() {
+        let mut ledger = ledger(CacheMode::Breakpoints);
+        ledger.finish(&usage(10, 0, 900));
+        ledger.edited();
+        ledger.diagnosed(miss(MissCause::Unknown));
+        ledger.finish(&usage(10, 0, 900));
+
+        ledger.diagnosed(miss(MissCause::Unknown));
+        let next = ledger.finish(&usage(10, 0, 900)).unwrap();
+
+        assert_eq!(next.miss, Some(MissCause::Unknown));
+    }
+
+    #[test]
+    fn the_summary_sums_the_calls_and_counts_the_misses_by_cause() {
+        let mut ledger = ledger(CacheMode::Breakpoints);
+        ledger.diagnosed(miss(MissCause::FirstTurn));
+        ledger.finish(&usage(100, 0, 900));
+        ledger.finish(&usage(100, 900, 100));
+        ledger.finish(&usage(100, 1_000, 100));
+
+        let summary = ledger.summary();
+
+        assert_eq!(summary.turns, 3);
+        assert_eq!(
+            (summary.read, summary.written, summary.input),
+            (1_900, 1_100, 300)
+        );
+        assert_eq!(summary.misses, [(MissCause::FirstTurn, 1)]);
+        assert_eq!(
+            summary.last.and_then(|turn| turn.hit_rate()),
+            Some(1_000.0 / 1_200.0)
+        );
+        let rate = summary.hit_rate().unwrap();
+        assert!((rate - 1_900.0 / 3_300.0).abs() < 1e-9, "{rate}");
+        let saved = summary.saved_usd.unwrap();
+        // Sonnet: 3 USD per million; 1 900 tokens read at 90 % off, 1 100 written at +25 %.
+        let expected = 3.0 * (0.9 * 1_900.0 - 0.25 * 1_100.0) / 1_000_000.0;
+        assert!((saved - expected).abs() < 1e-9, "{saved} {expected}");
+    }
+}

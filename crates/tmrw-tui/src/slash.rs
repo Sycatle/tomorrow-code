@@ -3,6 +3,8 @@
 //! new command is a type that implements [`SlashCommand`], listed in [`COMMANDS`]; the list
 //! under the input and `/help` read it from there.
 
+use tmrw_core::Command;
+
 use crate::app::App;
 use crate::conversation::Level;
 use crate::host::{SessionEntry, Switch};
@@ -23,7 +25,7 @@ pub(crate) trait SlashCommand: Sync {
 }
 
 const COMMANDS: &[&dyn SlashCommand] = &[
-    &Help, &Clear, &Model, &Resume, &Cost, &Status, &Config, &Undo, &Diff, &Exit,
+    &Help, &Clear, &Model, &Resume, &Cost, &Status, &Config, &Context, &Undo, &Diff, &Exit,
 ];
 
 /// The commands, for the list under the input.
@@ -439,6 +441,31 @@ impl SlashCommand for Config {
     }
 }
 
+/// `/context` shows how the request divides and what the prompt cache did. The core answers with
+/// an event, which the app shows in the pager.
+struct Context;
+
+impl SlashCommand for Context {
+    fn name(&self) -> &'static str {
+        "context"
+    }
+
+    fn summary(&self) -> &'static str {
+        "how the context divides, the prompt cache rate and the cost it avoided"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        if app.is_running() {
+            app.notice(
+                Level::Warning,
+                "A turn is running: wait for it, or press Esc, before /context.",
+            );
+            return;
+        }
+        app.ask(Command::Context);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -690,11 +717,92 @@ mod tests {
         assert!(
             notice.contains("Unknown command /nope")
                 && notice.contains("/help")
-                && notice.contains("/undo, /diff"),
+                && notice.contains("/context, /undo, /diff"),
             "{notice}"
         );
         assert_eq!(app.composer().text(), "/nope now");
         assert!(!app.is_running());
+    }
+
+    #[test]
+    fn context_asks_the_core_and_shows_its_report_in_the_pager() {
+        use tmrw_core::{
+            BoundedOutputs, CacheSummary, ContextParts, ContextReport, Event, SessionId,
+        };
+        use tmrw_provider::{CacheTurn, MissCause};
+
+        let fake = Arc::new(Fake::default());
+        let mut app = app(&fake);
+
+        assert_eq!(
+            submit(&mut app, "/context"),
+            Some(Command::Context),
+            "the command goes to the core, not to the model"
+        );
+        assert!(app.composer().is_empty());
+        assert!(!app.is_running());
+        assert!(app.pager().is_none());
+
+        app.on_event(&Event::Context {
+            session_id: SessionId("s".into()),
+            report: ContextReport {
+                window: 200_000,
+                measured: Some(10_000),
+                parts: ContextParts {
+                    system: 1_200,
+                    tools: 3_400,
+                    history: 800,
+                    tool_outputs: 4_600,
+                    ..ContextParts::default()
+                },
+                cache: CacheSummary {
+                    turns: 2,
+                    misses: vec![(MissCause::FirstTurn, 1)],
+                    read: 9_000,
+                    written: 1_000,
+                    input: 100,
+                    last: Some(CacheTurn {
+                        read: 9_000,
+                        written: 0,
+                        written_1h: 0,
+                        input: 100,
+                        miss: None,
+                        idle_secs: None,
+                    }),
+                    saved_usd: Some(0.0213),
+                },
+                bounded: BoundedOutputs {
+                    count: 2,
+                    saved_tokens: 7_000,
+                },
+            },
+        });
+
+        let pager = app.pager_mut().expect("the report is shown");
+        assert_eq!(pager.title(), "Context");
+        let text = pager.fit(100).join("\n");
+        for expected in [
+            "System prompt",
+            "Tool outputs",
+            "4 600",
+            "Bounded tool outputs: 2 cut, about 7 000 tokens",
+            "89 % of the input tokens",
+            "Cost avoided: $0.0213",
+            "first_turn x1",
+        ] {
+            assert!(text.contains(expected), "{expected} is missing:\n{text}");
+        }
+    }
+
+    #[test]
+    fn context_waits_for_the_turn_to_end() {
+        let fake = Arc::new(Fake::default());
+        let mut app = app(&fake);
+        submit(&mut app, "work");
+
+        assert_eq!(submit(&mut app, "/context"), None);
+
+        assert!(last_notice(&app).contains("A turn is running"));
     }
 
     #[test]

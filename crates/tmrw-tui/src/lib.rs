@@ -8,6 +8,7 @@ mod app;
 mod cache;
 mod composer;
 mod config_panel;
+mod context_page;
 mod controller;
 mod conversation;
 mod files;
