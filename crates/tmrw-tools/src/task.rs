@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
 use tokio::sync::Notify;
 
+use crate::skill::ExtensionRoots;
 use crate::{Tool, parse_input};
 
 /// Subagent layers below the main conversation: a subagent may launch one, which may not launch
@@ -40,8 +41,8 @@ pub struct Caller {
     pub depth: u32,
 }
 
-/// A subagent definition: a built-in one or a Markdown file of `~/.claude/agents` or
-/// `.claude/agents`.
+/// A subagent definition: a built-in one or a Markdown file of an `agents` folder of `.tmrw`,
+/// `.agents` or `.claude`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentDef {
     pub name: String,
@@ -153,16 +154,12 @@ pub fn builtin_agents() -> Vec<AgentDef> {
     ]
 }
 
-/// The built-in agents, then those of `<config_dir>/agents` (`~/.claude`) and `.claude/agents` of
-/// `cwd`. A file replaces the agent of the same name: the project's wins over the user's, which
-/// wins over the built-in one.
-pub fn load_agents(cwd: &Path, config_dir: Option<&Path>) -> Vec<AgentDef> {
+/// The built-in agents, then those of the `agents` folder of each root. A file replaces the agent
+/// of the same name: the most specific root wins (`.tmrw`, `.agents`, `.claude`; the project's
+/// before the user's), and any of them wins over the built-in one.
+pub fn load_agents(roots: &ExtensionRoots) -> Vec<AgentDef> {
     let mut agents = builtin_agents();
-    let dirs = [
-        config_dir.map(|dir| dir.join("agents")),
-        Some(cwd.join(".claude").join("agents")),
-    ];
-    for def in dirs.into_iter().flatten().flat_map(|dir| read_agents(&dir)) {
+    for def in roots.dirs("agents").flat_map(|dir| read_agents(&dir)) {
         match agents.iter_mut().find(|known| known.name == def.name) {
             Some(known) => *known = def,
             None => agents.push(def),
@@ -839,7 +836,7 @@ mod tests {
         file(&project.join(".claude/agents"), "shared", "project shared");
         file(&project.join(".claude/agents"), "extra", "project extra");
 
-        let agents = load_agents(&project, Some(&user));
+        let agents = load_agents(&ExtensionRoots::new(&project, std::slice::from_ref(&user)));
         let names = agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>();
         assert_eq!(
             names,
@@ -855,6 +852,44 @@ mod tests {
         };
         assert_eq!(description("Explore"), "user explore");
         assert_eq!(description("shared"), "project shared");
+    }
+
+    #[test]
+    fn agents_of_tmrw_win_over_agents_of_agents_which_win_over_claude() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        let user = [dir.path().join("tmrw"), dir.path().join("claude")];
+        let file = |root: &Path, name: &str, description: &str| {
+            let agents = root.join("agents");
+            std::fs::create_dir_all(&agents).unwrap();
+            std::fs::write(
+                agents.join(format!("{name}.md")),
+                format!("---\nname: {name}\ndescription: {description}\n---\nprompt"),
+            )
+            .unwrap();
+        };
+        file(&user[1], "a", "user claude");
+        file(&user[0], "a", "user tmrw");
+        file(&user[1], "b", "user claude");
+        file(&project.join(".claude"), "b", "project claude");
+        file(&project.join(".agents"), "b", "project agents");
+        file(&project.join(".claude"), "c", "project claude");
+        file(&project.join(".tmrw"), "c", "project tmrw");
+        file(&project.join(".agents"), "c", "project agents");
+
+        let agents = load_agents(&ExtensionRoots::new(&project, &user));
+
+        let description = |name: &str| {
+            agents
+                .iter()
+                .find(|a| a.name == name)
+                .unwrap()
+                .description
+                .clone()
+        };
+        assert_eq!(description("a"), "user tmrw");
+        assert_eq!(description("b"), "project agents");
+        assert_eq!(description("c"), "project tmrw");
     }
 
     #[test]

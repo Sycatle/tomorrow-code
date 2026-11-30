@@ -70,6 +70,9 @@ impl Settings {
     }
 }
 
+/// The personal settings file of tmrw in a project, from its root.
+const TMRW_LOCAL: &str = ".tmrw/tmrw.local.jsonc";
+
 /// A settings file that was read.
 pub(crate) struct SettingsFile {
     pub(crate) source: Source,
@@ -86,14 +89,16 @@ pub(crate) struct SettingsFiles {
 
 impl SettingsFiles {
     /// Reads the three settings files of Claude Code: `settings.json` in `config_dir`
-    /// (`~/.claude`), then `.claude/settings.json` and `.claude/settings.local.json` of `cwd`. A
-    /// missing file is skipped.
+    /// (`~/.claude`), then `.claude/settings.json` and `.claude/settings.local.json` of `cwd`; and
+    /// the personal file of tmrw, `.tmrw/tmrw.local.jsonc` (JSONC), where "don't ask again" rules
+    /// are kept (ADR 0019). A missing file is skipped.
     pub(crate) fn read(cwd: &Path, config_dir: &Path) -> Self {
         let project = cwd.join(".claude");
         let candidates = [
             (Source::User, config_dir.join("settings.json"), config_dir),
             (Source::Project, project.join("settings.json"), cwd),
             (Source::Local, project.join("settings.local.json"), cwd),
+            (Source::Local, cwd.join(TMRW_LOCAL), cwd),
         ];
         let mut found = Self {
             files: Vec::new(),
@@ -101,11 +106,15 @@ impl SettingsFiles {
         };
         for (source, path, anchor) in candidates {
             match std::fs::read_to_string(&path) {
-                Ok(json) => found.files.push(SettingsFile {
+                Ok(text) => found.files.push(SettingsFile {
                     source,
+                    json: if path.extension().is_some_and(|ext| ext == "jsonc") {
+                        tmrw_config::jsonc_to_json(&text)
+                    } else {
+                        text
+                    },
                     path,
                     anchor: anchor.to_path_buf(),
-                    json,
                 }),
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(error) => {

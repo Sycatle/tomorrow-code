@@ -7,6 +7,9 @@ use serde_json::{Map, Value};
 use crate::jsonc;
 
 const FILE: &str = "tmrw.jsonc";
+const LOCAL_FILE: &str = "tmrw.local.jsonc";
+/// The directory of the project where tmrw keeps what it owns (ADR 0019).
+const PROJECT_DIR: &str = ".tmrw";
 
 /// Why a `tmrw.jsonc` could not be used.
 #[derive(Debug)]
@@ -141,26 +144,66 @@ impl Layer {
     }
 }
 
-/// The `tmrw.jsonc` files, read once: the nearest project file, from the working directory up,
+/// The files of a project, by priority (ADR 0019): the personal one, the shared one, and the
+/// `tmrw.jsonc` at the root that tmrw still reads.
+struct ProjectFiles {
+    local: PathBuf,
+    shared: PathBuf,
+    legacy: PathBuf,
+}
+
+impl ProjectFiles {
+    fn of(dir: &Path) -> Self {
+        let own = dir.join(PROJECT_DIR);
+        Self {
+            local: own.join(LOCAL_FILE),
+            shared: own.join(FILE),
+            legacy: dir.join(FILE),
+        }
+    }
+
+    fn exists(&self) -> bool {
+        self.local.is_file() || self.shared.is_file() || self.legacy.is_file()
+    }
+}
+
+/// The `tmrw.jsonc` files, read once: those of the nearest project directory, from the working
+/// directory up (`.tmrw/tmrw.local.jsonc`, then `.tmrw/tmrw.jsonc`, then `tmrw.jsonc` at the root),
 /// and the user file. Nothing is judged at load: each reader meets the errors of the files it
 /// reaches, as it did when it read them itself.
 pub struct Config {
-    /// By priority: the project file first.
+    /// By priority: the project files first.
     layers: Vec<Layer>,
+    warnings: Vec<String>,
 }
 
 impl Config {
     pub fn load(cwd: &Path, user_dir: &Path) -> Self {
         let project = cwd
             .ancestors()
-            .map(|dir| dir.join(FILE))
-            .find(|file| file.is_file());
-        let layers = project
-            .into_iter()
-            .chain([user_dir.join(FILE)])
-            .filter_map(|file| Layer::read(&file))
-            .collect();
-        Self { layers }
+            .map(ProjectFiles::of)
+            .find(ProjectFiles::exists);
+        let mut warnings = Vec::new();
+        let mut files = Vec::new();
+        if let Some(project) = project {
+            if project.legacy.is_file() {
+                warnings.push(format!(
+                    "{} is read, but project settings belong in {}: move it there",
+                    project.legacy.display(),
+                    project.shared.display()
+                ));
+            }
+            files.extend([project.local, project.shared, project.legacy]);
+        }
+        files.push(user_dir.join(FILE));
+        let layers = files.iter().filter_map(|file| Layer::read(file)).collect();
+        Self { layers, warnings }
+    }
+
+    /// What the person should know about the files read: a `tmrw.jsonc` that sits where it no
+    /// longer belongs.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// The `account` of the nearest project file, else the one of the user file. `--account`
@@ -295,6 +338,81 @@ mod tests {
                 "y": { "local": true },
             })
         );
+    }
+
+    fn write_in_tmrw(dir: &Path, file: &str, text: &str) {
+        std::fs::create_dir_all(dir.join(PROJECT_DIR)).unwrap();
+        std::fs::write(dir.join(PROJECT_DIR).join(file), text).unwrap();
+    }
+
+    #[test]
+    fn the_local_file_wins_over_the_shared_one_which_wins_over_the_root_one() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let nested = project.path().join("src");
+        std::fs::create_dir_all(&nested).unwrap();
+        let account = || {
+            Config::load(&nested, user.path())
+                .account()
+                .map(|name| name.map(str::to_owned))
+                .map_err(ToString::to_string)
+        };
+
+        write(user.path(), r#"{ "account": "user" }"#);
+        assert_eq!(account(), Ok(Some("user".into())));
+        write(project.path(), r#"{ "account": "root" }"#);
+        assert_eq!(account(), Ok(Some("root".into())));
+        write_in_tmrw(project.path(), FILE, r#"{ "account": "shared" }"#);
+        assert_eq!(account(), Ok(Some("shared".into())));
+        write_in_tmrw(project.path(), LOCAL_FILE, r#"{ "account": "local", }"#);
+        assert_eq!(account(), Ok(Some("local".into())));
+        // A local file that says nothing about `account` leaves it to the next file.
+        write_in_tmrw(project.path(), LOCAL_FILE, "{}");
+        assert_eq!(account(), Ok(Some("shared".into())));
+    }
+
+    #[test]
+    fn endpoints_merge_field_by_field_across_the_project_files() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        write_in_tmrw(
+            project.path(),
+            FILE,
+            r#"{ "endpoints": { "vllm": { "base_url": "http://shared/v1", "api_key_env": "K" } } }"#,
+        );
+        write_in_tmrw(
+            project.path(),
+            LOCAL_FILE,
+            r#"{ "endpoints": { "vllm": { "base_url": "http://mine/v1" } } }"#,
+        );
+        let merged = Config::load(project.path(), user.path())
+            .endpoints()
+            .unwrap();
+        assert_eq!(
+            Value::Object(merged),
+            serde_json::json!({ "vllm": { "base_url": "http://mine/v1", "api_key_env": "K" } })
+        );
+    }
+
+    #[test]
+    fn a_file_at_the_root_is_read_with_a_warning_that_points_to_the_tmrw_directory() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        write_in_tmrw(project.path(), FILE, r#"{ "account": "shared" }"#);
+        assert!(
+            Config::load(project.path(), user.path())
+                .warnings()
+                .is_empty()
+        );
+
+        write(project.path(), r#"{ "other": 1 }"#);
+        let config = Config::load(project.path(), user.path());
+        let [warning] = config.warnings() else {
+            panic!("one warning");
+        };
+        assert!(warning.contains("move it"), "{warning}");
+        assert!(warning.contains(".tmrw"), "{warning}");
+        assert_eq!(config.account().unwrap(), Some("shared"));
     }
 
     #[test]

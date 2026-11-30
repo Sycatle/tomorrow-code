@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 globset.workspace = true
 serde_json.workspace = true
+tmrw-config.workspace = true
 tree-sitter.workspace = true
 tree-sitter-bash.workspace = true
 

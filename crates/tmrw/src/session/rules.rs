@@ -1,5 +1,5 @@
 //! The allow rules a person adds while a call waits for them: the rule that stands for a call, and
-//! the `.claude/settings.local.json` of the project that keeps it, in the format of Claude Code.
+//! the `.tmrw/tmrw.local.jsonc` of the project that keeps it, with the rule format of Claude Code.
 
 use std::path::{Path, PathBuf};
 
@@ -124,30 +124,41 @@ fn inside(cwd: &Path, path: &str) -> bool {
             .any(|part| matches!(part, std::path::Component::ParentDir))
 }
 
-/// The `.claude/settings.local.json` of a project.
+/// What `.gitignore` gets for the personal file, which is not for the repository.
+const IGNORED: &str = ".tmrw/tmrw.local.jsonc";
+
+/// The `.tmrw/tmrw.local.jsonc` of a project: the personal file of tmrw, never `.claude/` (ADR
+/// 0019).
 #[derive(Debug, Clone)]
 pub(super) struct LocalSettings {
+    cwd: PathBuf,
     path: PathBuf,
 }
 
 impl LocalSettings {
     pub(super) fn of(cwd: &Path) -> Self {
         Self {
-            path: cwd.join(".claude").join("settings.local.json"),
+            cwd: cwd.to_path_buf(),
+            path: cwd.join(IGNORED),
         }
     }
 
-    /// Adds `rule` to `permissions.allow`, keeping the rest of the file as it is. A file that is
-    /// not a JSON object is left alone.
+    /// Adds `rule` to `permissions.allow`, keeping the rest of the file as it is (its comments
+    /// are not kept). A file that is not a JSON object is left alone. The first write of a
+    /// project that is a git repository also adds the file to its `.gitignore`.
     ///
     /// # Errors
     /// A message for the person: the file cannot be read, understood or written.
     pub(super) fn allow(&self, rule: &str) -> Result<(), String> {
         let shown = self.path.display();
-        let mut settings = match std::fs::read_to_string(&self.path) {
-            Ok(json) => serde_json::from_str::<Value>(&json)
-                .map_err(|error| format!("{shown} is not valid JSON ({error}); left as it is"))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => json!({}),
+        let (mut settings, existed) = match std::fs::read_to_string(&self.path) {
+            Ok(text) => (
+                serde_json::from_str::<Value>(&tmrw_config::jsonc_to_json(&text)).map_err(
+                    |error| format!("{shown} is not valid JSONC ({error}); left as it is"),
+                )?,
+                true,
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (json!({}), false),
             Err(error) => return Err(format!("cannot read {shown}: {error}")),
         };
         let allow = settings
@@ -161,25 +172,61 @@ impl LocalSettings {
             return Ok(());
         }
         allow.push(json!(rule));
-        self.write(&settings)
-            .map_err(|error| format!("cannot write {shown}: {error}"))
-    }
-
-    /// Through a file of the same directory, renamed over the old one: a failure leaves the
-    /// settings as they were.
-    fn write(&self, settings: &Value) -> std::io::Result<()> {
-        let dir = self.path.parent().unwrap_or(Path::new("."));
-        std::fs::create_dir_all(dir)?;
-        let mut text = serde_json::to_string_pretty(settings).map_err(std::io::Error::other)?;
+        let mut text =
+            serde_json::to_string_pretty(&settings).map_err(|error| error.to_string())?;
         text.push('\n');
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        std::io::Write::write_all(&mut file, text.as_bytes())?;
-        if let Ok(existing) = std::fs::metadata(&self.path) {
-            file.as_file().set_permissions(existing.permissions())?;
+        replace(&self.path, &text).map_err(|error| format!("cannot write {shown}: {error}"))?;
+        if !existed {
+            self.ignore()
+                .map_err(|error| format!("cannot update .gitignore: {error}"))?;
         }
-        file.persist(&self.path).map_err(|error| error.error)?;
         Ok(())
     }
+
+    /// Adds the file to the `.gitignore` of the working directory, when a git repository holds it
+    /// and the file is not already named there.
+    fn ignore(&self) -> std::io::Result<()> {
+        if !self.cwd.ancestors().any(|dir| dir.join(".git").exists()) {
+            return Ok(());
+        }
+        let path = self.cwd.join(".gitignore");
+        let (mut text, existed) = match std::fs::read_to_string(&path) {
+            Ok(text) => (text, true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (String::new(), false),
+            Err(error) => return Err(error),
+        };
+        if text
+            .lines()
+            .any(|line| matches!(line.trim(), IGNORED | "/.tmrw/tmrw.local.jsonc"))
+        {
+            return Ok(());
+        }
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(IGNORED);
+        text.push('\n');
+        replace(&path, &text)?;
+        if !existed {
+            // A file the repository shares is not private like the temporary file it came from.
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
+        }
+        Ok(())
+    }
+}
+
+/// Through a file of the same directory, renamed over the old one: a failure leaves the file as
+/// it was.
+fn replace(path: &Path, text: &str) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    std::io::Write::write_all(&mut file, text.as_bytes())?;
+    if let Ok(existing) = std::fs::metadata(path) {
+        file.as_file().set_permissions(existing.permissions())?;
+    }
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -255,11 +302,11 @@ mod tests {
     #[test]
     fn the_rule_joins_the_settings_without_touching_the_rest() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join(".claude/settings.local.json");
+        let file = dir.path().join(".tmrw/tmrw.local.jsonc");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(
             &file,
-            r#"{ "model": "opus", "permissions": { "deny": ["Bash(rm:*)"], "allow": ["Read"] }, "env": { "A": "1" } }"#,
+            r#"{ "model": "opus", /* mine */ "permissions": { "deny": ["Bash(rm:*)"], "allow": ["Read"], }, "env": { "A": "1" } }"#,
         )
         .unwrap();
         let settings = LocalSettings::of(dir.path());
@@ -284,17 +331,52 @@ mod tests {
     #[test]
     fn a_missing_file_is_created_with_the_rule_and_a_broken_one_is_left_alone() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join(".claude/settings.local.json");
+        let file = dir.path().join(".tmrw/tmrw.local.jsonc");
         let settings = LocalSettings::of(dir.path());
 
         settings.allow("Edit").unwrap();
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(saved, json!({ "permissions": { "allow": ["Edit"] } }));
+        assert!(!dir.path().join(".claude").exists(), "never `.claude/`");
 
         for broken in ["{ nope", "[]", r#"{ "permissions": { "allow": "Edit" } }"#] {
             std::fs::write(&file, broken).unwrap();
             assert!(settings.allow("Write").is_err(), "{broken}");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
         }
+    }
+
+    #[test]
+    fn the_first_write_in_a_git_repository_ignores_the_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let ignore = dir.path().join(".gitignore");
+        std::fs::write(&ignore, "target").unwrap();
+        let settings = LocalSettings::of(dir.path());
+
+        settings.allow("Edit").unwrap();
+        settings.allow("Write").unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(&ignore).unwrap(),
+            "target\n.tmrw/tmrw.local.jsonc\n"
+        );
+
+        // Already named: left as it is.
+        let named = tempfile::tempdir().unwrap();
+        std::fs::create_dir(named.path().join(".git")).unwrap();
+        std::fs::write(named.path().join(".gitignore"), "/.tmrw/tmrw.local.jsonc\n").unwrap();
+        LocalSettings::of(named.path()).allow("Edit").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(named.path().join(".gitignore")).unwrap(),
+            "/.tmrw/tmrw.local.jsonc\n"
+        );
+    }
+
+    #[test]
+    fn outside_a_git_repository_no_gitignore_is_made() {
+        let dir = tempfile::tempdir().unwrap();
+        LocalSettings::of(dir.path()).allow("Edit").unwrap();
+        assert!(!dir.path().join(".gitignore").exists());
     }
 }

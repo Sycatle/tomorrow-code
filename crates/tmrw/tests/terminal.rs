@@ -547,10 +547,10 @@ async fn a_rule_remembered_during_the_session_stops_the_questions_and_is_saved_i
 
     assert!(asked.questions.is_empty(), "{:?}", asked.questions);
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), "x");
-    let saved =
-        std::fs::read_to_string(sandbox.work().join(".claude/settings.local.json")).unwrap();
+    let saved = std::fs::read_to_string(sandbox.work().join(".tmrw/tmrw.local.jsonc")).unwrap();
     let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved["permissions"]["allow"], json!(["Write"]));
+    assert!(!sandbox.work().join(".claude/settings.local.json").exists());
     drop(connection);
     harness.shutdown().await;
 }

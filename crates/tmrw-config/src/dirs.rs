@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,11 @@ impl Dirs {
     /// else from `HOME`: `~/.local/share`, `~/.local/state`, `~/.config`.
     pub fn from_env() -> Result<Self, NoHome> {
         Self::resolve(|var| std::env::var_os(var))
+    }
+
+    /// The directories as the variables of a run place them, which are not always the process's.
+    pub fn from_vars(vars: &HashMap<String, String>) -> Result<Self, NoHome> {
+        Self::resolve(|var| vars.get(var).map(OsString::from))
     }
 
     fn resolve(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Self, NoHome> {
@@ -117,6 +123,16 @@ mod tests {
             dirs.accounts_dir(),
             Path::new("/home/a/.local/share/tmrw/accounts")
         );
+    }
+
+    #[test]
+    fn the_variables_of_a_run_place_the_directories() {
+        let vars = HashMap::from([("HOME".to_owned(), "/home/b".to_owned())]);
+        assert_eq!(
+            Dirs::from_vars(&vars).unwrap().config(),
+            Path::new("/home/b/.config/tmrw")
+        );
+        assert_eq!(Dirs::from_vars(&HashMap::new()), Err(NoHome));
     }
 
     #[test]

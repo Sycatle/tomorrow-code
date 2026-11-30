@@ -23,7 +23,7 @@ use tmrw_core::{AgentConfig, Command, Core, Event, SessionId};
 use tmrw_mcp::Settings;
 use tmrw_provider::Provider;
 use tmrw_store::Writer;
-use tmrw_tools::{Checkpoints, ShadowRepo};
+use tmrw_tools::{Checkpoints, ExtensionRoots, ShadowRepo};
 use tmrw_tui::Workspace;
 use tokio::sync::{mpsc, watch};
 
@@ -168,10 +168,24 @@ impl Harness {
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from)
             .or_else(|| home.as_ref().map(|home| home.join(".claude")));
+        // The user's directories, the most specific first: tmrw's own, the shared `~/.agents`, and
+        // the one of Claude Code (ADR 0019).
+        let tmrw_dir = tmrw_config::Dirs::from_vars(&env.vars)
+            .ok()
+            .map(|dirs| dirs.config().to_path_buf());
+        let user_dirs = tmrw_dir
+            .into_iter()
+            .chain(home.as_ref().map(|home| home.join(".agents")))
+            .chain(config_dir.clone())
+            .collect::<Vec<_>>();
+        let extensions = ExtensionRoots::new(&env.cwd, &user_dirs);
         let instructions = {
-            let (config_dir, home, cwd) = (config_dir.clone(), home.clone(), env.cwd.clone());
+            // The instructions read the user's directories from the least specific.
+            let user_dirs = user_dirs.iter().rev().cloned().collect::<Vec<_>>();
+            let (home, cwd) = (home.clone(), env.cwd.clone());
             tokio::task::spawn_blocking(move || {
-                Instructions::load(config_dir.as_deref(), home.as_deref(), &cwd)
+                let user_dirs = user_dirs.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+                Instructions::load(&user_dirs, home.as_deref(), &cwd)
             })
             .await
             .map_err(|error| format!("cannot read the instructions: {error}"))?
@@ -202,7 +216,7 @@ impl Harness {
             });
         let tools = subagents::registry(
             &env.cwd,
-            config_dir.as_deref(),
+            &extensions,
             Recording {
                 journal: Some(Arc::new(writer.clone())),
                 checkpoints: checkpoints.clone(),

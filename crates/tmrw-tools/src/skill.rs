@@ -1,5 +1,5 @@
-//! The `Skill` tool: the model loads a skill of `~/.claude/skills` or `.claude/skills` by name,
-//! and gets the instructions of its `SKILL.md`.
+//! The `Skill` tool: the model loads a skill of the `skills` folders of `.tmrw`, `.agents` and
+//! `.claude` by name, and gets the instructions of its `SKILL.md`.
 
 use std::path::{Path, PathBuf};
 
@@ -24,15 +24,42 @@ pub struct SkillDef {
     pub user_only: bool,
 }
 
-/// The skills of `<config_dir>/skills` (`~/.claude`) and `.claude/skills` of `cwd`, by name. One
-/// of the project replaces the user's of the same name.
-pub fn load_skills(cwd: &Path, config_dir: Option<&Path>) -> Vec<SkillDef> {
-    let dirs = [
-        config_dir.map(|dir| dir.join("skills")),
-        Some(cwd.join(".claude").join("skills")),
-    ];
+/// The directories that hold skills, agents, commands and hooks (ADR 0019): `.tmrw`, `.agents` and
+/// `.claude` in the project, and the same three for the user (`~/.config/tmrw`, `~/.agents`,
+/// `~/.claude`). On a name that two of them hold, the project wins over the user, and in each of
+/// the two `.tmrw` wins over `.agents`, which wins over `.claude`.
+#[derive(Debug, Clone, Default)]
+pub struct ExtensionRoots {
+    /// The least specific first: the order in which a later one replaces an earlier one.
+    roots: Vec<PathBuf>,
+}
+
+impl ExtensionRoots {
+    /// `user` holds the user's directories, the one that wins first.
+    pub fn new(cwd: &Path, user: &[PathBuf]) -> Self {
+        let project = [".tmrw", ".agents", ".claude"].map(|name| cwd.join(name));
+        Self {
+            roots: user
+                .iter()
+                .rev()
+                .chain(project.iter().rev())
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// The `kind` folder (`skills`, `agents`) of each root, the least specific first.
+    pub(crate) fn dirs(&self, kind: &str) -> impl Iterator<Item = PathBuf> + '_ {
+        let kind = kind.to_owned();
+        self.roots.iter().map(move |root| root.join(&kind))
+    }
+}
+
+/// The skills of the `skills` folder of each root, by name. One that a more specific root holds
+/// replaces the other of the same name.
+pub fn load_skills(roots: &ExtensionRoots) -> Vec<SkillDef> {
     let mut skills = Vec::<SkillDef>::new();
-    for skill in dirs.into_iter().flatten().flat_map(|dir| read_skills(&dir)) {
+    for skill in roots.dirs("skills").flat_map(|dir| read_skills(&dir)) {
         match skills.iter_mut().find(|known| known.name == skill.name) {
             Some(known) => *known = skill,
             None => skills.push(skill),
@@ -253,7 +280,10 @@ mod tests {
         );
         std::fs::write(local.join("not-a-skill"), "x").unwrap();
 
-        let skills = load_skills(project.path(), Some(home.path()));
+        let skills = load_skills(&ExtensionRoots::new(
+            project.path(),
+            &[home.path().to_path_buf()],
+        ));
 
         let names = skills.iter().map(|s| s.name.as_str()).collect::<Vec<_>>();
         assert_eq!(names, ["pdf", "plain", "secret", "zeta"]);
@@ -264,6 +294,67 @@ mod tests {
         let description = tool.spec().description;
         assert!(description.contains("- pdf: Project PDFs"), "{description}");
         assert!(!description.contains("secret"), "{description}");
+    }
+
+    #[test]
+    fn on_a_clash_tmrw_wins_over_agents_which_wins_over_claude_and_the_project_over_the_user() {
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let skill = |root: &Path, name: &str, description: &str| {
+            write(
+                &root.join("skills"),
+                name,
+                &format!("---\ndescription: {description}\n---\nbody\n"),
+            );
+        };
+        let user = [
+            home.path().join("tmrw"),
+            home.path().join("agents"),
+            home.path().join("claude"),
+        ];
+        for root in &user {
+            skill(
+                root,
+                "all-user",
+                &root.file_name().unwrap().to_string_lossy(),
+            );
+        }
+        skill(&user[2], "only-claude", "user claude");
+        skill(&user[1], "only-agents", "user agents");
+        skill(&user[2], "both", "user claude");
+        let at = |name: &str| project.path().join(name);
+        skill(&at(".claude"), "layered", "project claude");
+        skill(&at(".agents"), "layered", "project agents");
+        skill(&at(".claude"), "layered-two", "project claude");
+        skill(&at(".tmrw"), "layered-two", "project tmrw");
+        skill(&at(".agents"), "both", "project agents");
+        skill(&at(".claude"), "all-user", "project claude");
+        skill(&at(".tmrw"), "all-three", "project tmrw");
+        skill(&at(".agents"), "all-three", "project agents");
+        skill(&at(".claude"), "all-three", "project claude");
+
+        let skills = load_skills(&ExtensionRoots::new(project.path(), &user));
+
+        let description = |name: &str| {
+            skills
+                .iter()
+                .find(|skill| skill.name == name)
+                .unwrap_or_else(|| panic!("{name} is loaded"))
+                .description
+                .clone()
+        };
+        assert_eq!(description("layered"), "project agents");
+        assert_eq!(description("layered-two"), "project tmrw");
+        assert_eq!(description("all-three"), "project tmrw");
+        assert_eq!(description("both"), "project agents");
+        assert_eq!(description("all-user"), "project claude");
+        assert_eq!(description("only-claude"), "user claude");
+        assert_eq!(description("only-agents"), "user agents");
+
+        // Without the project, the user's three folders settle among themselves.
+        let user_only = load_skills(&ExtensionRoots::new(Path::new("/nonexistent"), &user));
+        let winner = user_only.iter().find(|s| s.name == "all-user").unwrap();
+        assert_eq!(winner.description, "tmrw");
     }
 
     #[tokio::test]
@@ -281,7 +372,7 @@ mod tests {
             "secret",
             "---\ndisable-model-invocation: true\n---\nHidden.\n",
         );
-        let tool = Skill::new(load_skills(project.path(), None));
+        let tool = Skill::new(load_skills(&ExtensionRoots::new(project.path(), &[])));
 
         let fix = tool
             .call(json!({ "skill": "/fix", "args": "42" }))

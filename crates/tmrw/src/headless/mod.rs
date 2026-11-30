@@ -13,7 +13,8 @@
 //!   them unless their `tools` list leaves them out.
 //!   Servers of a project `.mcp.json` are used without an approval step, and OAuth is not supported.
 //! - Permissions: `tmrw-policy` evaluates the `permissions` of `~/.claude/settings.json`,
-//!   `.claude/settings.json` and `.claude/settings.local.json`, `--allowedTools`,
+//!   `.claude/settings.json` and `.claude/settings.local.json`, the `permissions` of
+//!   `.tmrw/tmrw.local.jsonc` (ADR 0019), `--allowedTools`,
 //!   `--disallowedTools` and `--permission-mode` (deny, then ask, then allow). A call that would
 //!   ask is refused, as nobody can answer: the refusal is an error `tool_result` listed in
 //!   `permission_denials`, and the run still exits 0. Reads inside the working directory need no
@@ -25,10 +26,12 @@
 //!   for such commands; tmrw kills the ones left when the run ends. There is no completion notice.
 //! - `WebSearch` is the API's server tool, sent only when the policy allows it (default mode asks,
 //!   so headless needs `--allowedTools WebSearch` or `bypassPermissions`). `Skill` is sent only
-//!   when `~/.claude/skills` or `.claude/skills` hold a skill the model may invoke. Skills read
+//!   when the `skills` of `.tmrw`, `.agents` or `.claude` (the project's, then the user's) hold a
+//!   skill the model may invoke; `.tmrw` wins over `.agents`, which wins over `.claude`. Skills read
 //!   `name`, `description`, `when_to_use` and `disable-model-invocation`, and `$ARGUMENTS`; the
 //!   other frontmatter fields, `!` injection and plugin skills are not supported.
-//! - `CLAUDE.md` is read once at the start (`tmrw_context::Instructions`: the user's, then each
+//! - `AGENTS.md` and `CLAUDE.md` (the first one first, once if one imports or links to the other,
+//!   ADR 0019) are read once at the start (`tmrw_context::Instructions`: the user's, then each
 //!   directory from the git root to the working directory, `@imports` followed) and sent as Claude
 //!   Code does, in a `<system-reminder>` block at the head of the first user message (ADR 0015),
 //!   so that the system prompt does not depend on the project. It is written to the journal once,

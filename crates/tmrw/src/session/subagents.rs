@@ -10,9 +10,9 @@ use tmrw_context::{EditFormat, Profile, ToolSet};
 use tmrw_core::{Child, Journal, SubagentHost, Subagents, ToolFactory};
 use tmrw_provider::{Capabilities, Effort, Provider};
 use tmrw_tools::{
-    ApplyPatch, Bash, Checkpointed, Checkpoints, DeferredTools, Edit, FileState, Glob, Grep,
-    NotebookEdit, Read, Shells, Skill, SkillDef, SubagentRun, Task, TaskStop, TodoList, TodoWrite,
-    Tool, ToolRegistry, WebFetch, WebSearch, load_agents, load_skills,
+    ApplyPatch, Bash, Checkpointed, Checkpoints, DeferredTools, Edit, ExtensionRoots, FileState,
+    Glob, Grep, NotebookEdit, Read, Shells, Skill, SkillDef, SubagentRun, Task, TaskStop, TodoList,
+    TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, load_agents, load_skills,
 };
 
 use super::permissions::{Guarded, Permissions};
@@ -41,12 +41,12 @@ pub struct Recording {
 /// after them. Subagents get the same tools, in the same order, from [`Host::tools`], so that one
 /// with all of them reads the parent's cached prefix; the `mcp` tools they inherit are deferred too,
 /// and read from the same set as the main conversation: one that joins it later is theirs too.
-/// `config_dir` is where the user's skills live. The commands that Bash starts in the background
+/// `extensions` says where the skills and agents live. The commands that Bash starts in the background
 /// run in the `services`' shells. The tools that change files take the session's snapshot before
 /// their first call of a turn, the subagents' too: they work within the turn of their parent.
 pub fn registry(
     cwd: &Path,
-    config_dir: Option<&Path>,
+    extensions: &ExtensionRoots,
     recording: Recording,
     target: Target,
     permissions: &Permissions,
@@ -67,12 +67,12 @@ pub fn registry(
         permissions: permissions.clone(),
         bash: bash.with_shells(shells.clone()),
         shells: shells.clone(),
-        skills: load_skills(cwd, config_dir),
+        skills: load_skills(extensions),
         deferred: services.deferred(),
         checkpoints: recording.checkpoints,
     });
     let runner = Subagents::new(host.clone(), background.clone(), recording.journal);
-    let agents = load_agents(cwd, config_dir);
+    let agents = load_agents(extensions);
     let task: Arc<dyn Tool> = Arc::new(Guarded::new(
         Task::new(background.clone(), runner.clone(), agents),
         permissions,

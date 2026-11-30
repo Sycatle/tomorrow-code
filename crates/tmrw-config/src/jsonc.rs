@@ -3,7 +3,7 @@
 /// Removes `//` and `/* */` comments and the commas before a closing bracket, outside strings.
 /// A line comment leaves its newline; a block comment becomes one space, so that the positions of
 /// the parser's errors stay close to the file's.
-pub(crate) fn to_json(text: &str) -> String {
+pub fn to_json(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     // Where the last comma sits in `out`, while only whitespace has followed it.

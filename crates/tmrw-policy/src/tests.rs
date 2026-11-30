@@ -1011,6 +1011,30 @@ fn the_three_settings_files_are_read_and_anchored() {
 }
 
 #[test]
+fn the_local_file_of_tmrw_is_read_as_jsonc_beside_the_settings_of_claude_code() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".tmrw")).unwrap();
+    std::fs::write(
+        dir.path().join(".tmrw/tmrw.local.jsonc"),
+        "{\n  // kept by tmrw\n  \"account\": \"max\",\n  \"permissions\": { \"allow\": [\"Bash(git log:*)\",], \"deny\": [\"Bash(rm:*)\"] },\n}\n",
+    )
+    .unwrap();
+    let mut policy = Policy::new(Mode::Default, dir.path(), None);
+    policy.load_settings(&dir.path().join("nothing"));
+    assert!(is_allow(&bash(&policy, "git log -3")));
+    assert!(is_deny(&bash(&policy, "rm x")));
+    assert!(is_ask(&bash(&policy, "git push")));
+
+    std::fs::write(dir.path().join(".tmrw/tmrw.local.jsonc"), "{ nope").unwrap();
+    let mut broken = Policy::new(Mode::BypassPermissions, dir.path(), None);
+    broken.load_settings(&dir.path().join("nothing"));
+    let Decision::Deny(reason) = read(&broken, "a") else {
+        panic!("a broken file blocks");
+    };
+    assert!(reason.contains("tmrw.local.jsonc"), "{reason}");
+}
+
+#[test]
 fn missing_files_and_missing_keys_are_fine() {
     let dir = tempfile::tempdir().unwrap();
     let mut policy = Policy::new(Mode::Default, dir.path(), None);

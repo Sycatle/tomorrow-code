@@ -47,7 +47,7 @@ struct Live {
 }
 
 /// The rules of `~/.claude/settings.json`, `.claude/settings.json` and
-/// `.claude/settings.local.json`, `--allowedTools`, `--disallowedTools` and the permission mode,
+/// `.claude/settings.local.json`, `.tmrw/tmrw.local.jsonc`, `--allowedTools`, `--disallowedTools` and the permission mode,
 /// evaluated by `tmrw-policy` (ADR 0010). The clones share the rules and the mode: what a person
 /// allows or switches applies to every tool at once.
 #[derive(Debug, Clone)]
@@ -154,7 +154,7 @@ impl Permissions {
     }
 
     /// Allows `rule` from now on: for the running session at once, and for the next ones through
-    /// the `.claude/settings.local.json` of the project.
+    /// the `.tmrw/tmrw.local.jsonc` of the project.
     ///
     /// # Errors
     /// The file cannot be updated; the session keeps the rule all the same.
@@ -738,9 +738,10 @@ mod tests {
 
         assert!(p.check("Bash", &bash("git log -3")).is_ok());
         assert!(p.check("Bash", &bash("git push")).is_err());
-        let saved = std::fs::read_to_string(dir.path().join(".claude/settings.local.json"));
+        let saved = std::fs::read_to_string(dir.path().join(".tmrw/tmrw.local.jsonc"));
         let saved: Value = serde_json::from_str(&saved.unwrap()).unwrap();
         assert_eq!(saved["permissions"]["allow"], json!(["Bash(git log:*)"]));
+        assert!(!dir.path().join(".claude").exists());
     }
 
     #[test]

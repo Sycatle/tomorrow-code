@@ -1,17 +1,21 @@
-//! The `CLAUDE.md` hierarchy of Claude Code, read once at the start of a session and rendered the
-//! way Claude Code frames it for the model.
+//! The `AGENTS.md` and `CLAUDE.md` hierarchy, read once at the start of a session and rendered the
+//! way Claude Code frames it for the model (ADR 0019).
 //!
 //! Order, from the least to the most specific, so that the last file wins on a conflict:
-//! 1. the user's `CLAUDE.md`, in the Claude config directory (`~/.claude`);
-//! 2. for each directory from the git root down to the working directory, `CLAUDE.md` then
-//!    `.claude/CLAUDE.md`. Outside a git repository, the working directory only.
+//! 1. the user's `AGENTS.md` then `CLAUDE.md`, in each user directory (`~/.claude`, `~/.agents`,
+//!    the config directory of tmrw);
+//! 2. for each directory from the git root down to the working directory, `AGENTS.md`, `CLAUDE.md`
+//!    then `.claude/CLAUDE.md`. Outside a git repository, the working directory only.
+//!
+//! A file is delivered once: one that `@AGENTS.md` imports (or that is a symbolic link to it) is
+//! not repeated, and a `CLAUDE.md` that holds nothing else than that import is left out.
 //!
 //! A line of a file may import another with `@path` (relative to the importing file, `~/` for the
 //! home directory, or absolute). An imported file follows the file that imports it, with its own
 //! heading, up to [`MAX_IMPORT_DEPTH`] levels deep. `@path` inside a code span or a fenced block is
 //! text, not an import. HTML block comments are dropped, as Claude Code does.
 //!
-//! Not read yet: the managed policy file, `CLAUDE.local.md`, `.claude/rules` and `AGENTS.md`.
+//! Not read yet: the managed policy file, `CLAUDE.local.md` and `.claude/rules`.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -69,14 +73,17 @@ pub struct Instructions {
 }
 
 impl Instructions {
-    /// Reads the hierarchy. `config_dir` is the Claude config directory (`~/.claude` or
-    /// `$CLAUDE_CONFIG_DIR`), `home` the home directory that `@~/…` imports start from.
-    pub fn load(config_dir: Option<&Path>, home: Option<&Path>, cwd: &Path) -> Self {
+    /// Reads the hierarchy. `user_dirs` are the directories that hold the user's files, the least
+    /// specific first (the Claude config directory, `~/.claude` or `$CLAUDE_CONFIG_DIR`, then
+    /// `~/.agents` and the config directory of tmrw), `home` the home directory that `@~/…` imports start from.
+    pub fn load(user_dirs: &[&Path], home: Option<&Path>, cwd: &Path) -> Self {
         let mut reader = Reader::new(home);
-        if let Some(dir) = config_dir {
+        for dir in user_dirs {
+            reader.read(&dir.join("AGENTS.md"), Scope::User, 0);
             reader.read(&dir.join("CLAUDE.md"), Scope::User, 0);
         }
         for dir in project_dirs(cwd) {
+            reader.read(&dir.join("AGENTS.md"), Scope::Project, 0);
             reader.read(&dir.join("CLAUDE.md"), Scope::Project, 0);
             reader.read(&dir.join(".claude").join("CLAUDE.md"), Scope::Project, 0);
         }
@@ -188,7 +195,9 @@ impl Reader {
         };
         let content = without_comments(&raw);
         let content = content.trim();
-        if content.is_empty() {
+        let base = path.parent().unwrap_or(Path::new(""));
+        // `CLAUDE.md` that holds only `@AGENTS.md` says nothing the model has not read yet.
+        if content.is_empty() || self.only_repeats(content, base) {
             return;
         }
         self.files.push(Some(InstructionFile {
@@ -199,11 +208,28 @@ impl Reader {
         if depth >= MAX_IMPORT_DEPTH {
             return;
         }
-        let base = path.parent().unwrap_or(Path::new(""));
         for import in imports(content) {
             let target = self.resolve(&import, base);
             self.read(&target, scope, depth + 1);
         }
+    }
+
+    /// Whether `content` is nothing but imports of files that were read already.
+    fn only_repeats(&self, content: &str, base: &Path) -> bool {
+        let found = imports(content);
+        if found.is_empty() {
+            return false;
+        }
+        let mut rest = content.to_owned();
+        for import in &found {
+            let target = self.resolve(import, base);
+            let key = target.canonicalize().unwrap_or(target);
+            if !self.seen.contains(&key) {
+                return false;
+            }
+            rest = rest.replace(&format!("@{import}"), "");
+        }
+        rest.trim().is_empty()
     }
 
     fn resolve(&self, import: &str, base: &Path) -> PathBuf {
@@ -352,7 +378,7 @@ mod tests {
 
         fn load(&self, cwd: &str) -> Instructions {
             Instructions::load(
-                Some(&self.path("home/.claude")),
+                &[&self.path("home/.claude"), &self.path("home/.config/tmrw")],
                 Some(&self.path("home")),
                 &self.path(cwd),
             )
@@ -392,6 +418,102 @@ mod tests {
                 "web",
                 "web dot-claude"
             ]
+        );
+    }
+
+    #[test]
+    fn agents_md_comes_before_claude_md_at_each_level() {
+        let tree = Tree::new();
+        tree.repo("repo");
+        tree.file("home/.claude/CLAUDE.md", "user claude");
+        tree.file("home/.config/tmrw/AGENTS.md", "user agents");
+        tree.file("repo/CLAUDE.md", "root claude");
+        tree.file("repo/AGENTS.md", "root agents");
+        tree.file("repo/.claude/CLAUDE.md", "root dot-claude");
+        tree.file("repo/app/CLAUDE.md", "app claude");
+        tree.file("repo/app/AGENTS.md", "app agents");
+
+        let loaded = tree.load("repo/app");
+
+        assert_eq!(
+            contents(&loaded),
+            [
+                "user claude",
+                "user agents",
+                "root agents",
+                "root claude",
+                "root dot-claude",
+                "app agents",
+                "app claude"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_claude_md_that_only_imports_agents_md_adds_nothing() {
+        let tree = Tree::new();
+        tree.file("p/AGENTS.md", "the rules");
+        tree.file("p/CLAUDE.md", "@AGENTS.md\n");
+
+        let loaded = tree.load("p");
+
+        assert_eq!(contents(&loaded), ["the rules"]);
+        assert_eq!(loaded.paths().count(), 1);
+    }
+
+    #[test]
+    fn a_claude_md_that_says_more_than_its_import_keeps_its_own_text_once() {
+        let tree = Tree::new();
+        tree.file("p/AGENTS.md", "the rules");
+        tree.file("p/CLAUDE.md", "@AGENTS.md\n\nClaude only: use plan mode.");
+
+        let loaded = tree.load("p");
+
+        assert_eq!(
+            contents(&loaded),
+            ["the rules", "@AGENTS.md\n\nClaude only: use plan mode."]
+        );
+    }
+
+    #[test]
+    fn a_claude_md_that_imports_a_missing_agents_md_is_read_as_before() {
+        let tree = Tree::new();
+        tree.file("p/CLAUDE.md", "@AGENTS.md\n");
+
+        assert_eq!(contents(&tree.load("p")), ["@AGENTS.md"]);
+    }
+
+    #[test]
+    fn a_symbolic_link_between_the_two_files_delivers_one() {
+        let tree = Tree::new();
+        let agents = tree.file("p/AGENTS.md", "the rules");
+        std::os::unix::fs::symlink(&agents, tree.path("p/CLAUDE.md")).unwrap();
+        tree.file("q/CLAUDE.md", "the other rules");
+        std::os::unix::fs::symlink(tree.path("q/CLAUDE.md"), tree.path("q/AGENTS.md")).unwrap();
+
+        assert_eq!(contents(&tree.load("p")), ["the rules"]);
+        let linked = tree.load("q");
+        assert_eq!(contents(&linked), ["the other rules"]);
+        assert_eq!(
+            linked.paths().next(),
+            Some(tree.path("q/AGENTS.md").as_path())
+        );
+    }
+
+    #[test]
+    fn a_project_with_only_claude_md_renders_as_before() {
+        let tree = Tree::new();
+        let project = tree.file("p/CLAUDE.md", "use cargo\n");
+
+        let text = tree.load("p").render().unwrap();
+
+        assert_eq!(
+            text,
+            format!(
+                "{OPENING}{PREAMBLE}\n\nContents of {} (project instructions, checked into the \
+                 codebase):\n\nuse cargo{CLOSING}",
+                project.display()
+            )
         );
     }
 

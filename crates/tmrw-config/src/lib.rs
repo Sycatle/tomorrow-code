@@ -6,6 +6,7 @@ mod jsonc;
 
 pub use config::{Config, ConfigError};
 pub use dirs::{Dirs, NoHome};
+pub use jsonc::to_json as jsonc_to_json;
 
 pub const DEFAULT_MODEL: &str = "claude-sonnet-4-5";
 

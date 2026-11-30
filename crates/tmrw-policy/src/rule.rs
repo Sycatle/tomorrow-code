@@ -19,7 +19,7 @@ pub enum Behavior {
 pub enum Source {
     /// `--allowedTools` and `--disallowedTools`.
     Cli,
-    /// `.claude/settings.local.json`.
+    /// `.claude/settings.local.json` and `.tmrw/tmrw.local.jsonc`.
     Local,
     /// `.claude/settings.json`.
     Project,

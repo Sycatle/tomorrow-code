@@ -47,7 +47,7 @@ pub use notebook::NotebookEdit;
 pub use read::Read;
 pub use shadow::{ShadowError, ShadowRepo};
 pub use shell::{Shells, TaskStop};
-pub use skill::{Skill, SkillDef, load_skills};
+pub use skill::{ExtensionRoots, Skill, SkillDef, load_skills};
 pub use task::{
     AgentDef, Background, CALLER, Caller, Finished, MAX_CONCURRENT, MAX_DEPTH, Slot, Started,
     SubagentRun, SubagentRunner, Task, builtin_agents, load_agents, parse_agent,

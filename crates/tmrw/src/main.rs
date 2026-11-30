@@ -157,6 +157,9 @@ async fn run() -> ExitCode {
 fn wire(cli: &Cli, stdin: Option<String>) -> Result<(Env, Arc<dyn Provider>, Preflight), String> {
     let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
     let cwd = std::env::current_dir().unwrap_or_default();
+    for warning in tmrw_config::Config::load(&cwd, dirs.config()).warnings() {
+        eprintln!("Warning: {warning}");
+    }
     let model = cli.model_name();
     // The model decides the provider, unless `--provider` says otherwise.
     let provider = cli
