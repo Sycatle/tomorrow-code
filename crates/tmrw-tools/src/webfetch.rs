@@ -121,18 +121,22 @@ impl WebFetch {
         let request = Request {
             model: self.model.clone(),
             system: EXTRACTION_SYSTEM.into(),
-            messages: vec![Message {
-                role: Role::User,
-                content: vec![ContentBlock::Text {
-                    text: format!(
-                        "Web page content from {url}:\n---\n{markdown}\n---\n\n{prompt}\n\n\
-                         Answer from the page content only, concisely. If the page does not \
-                         contain the answer, say so. Quote at most 125 characters verbatim and \
-                         paraphrase the rest."
-                    ),
-                }],
-            }],
-            tools: Vec::new(),
+            messages: vec![
+                Message {
+                    role: Role::User,
+                    content: vec![ContentBlock::Text {
+                        text: format!(
+                            "Web page content from {url}:\n---\n{markdown}\n---\n\n{prompt}\n\n\
+                             Answer from the page content only, concisely. If the page does not \
+                             contain the answer, say so. Quote at most 125 characters verbatim and \
+                             paraphrase the rest."
+                        ),
+                    }],
+                }
+                .into(),
+            ]
+            .into(),
+            tools: Arc::default(),
             max_tokens: EXTRACTION_MAX_TOKENS,
             ..Request::default()
         };

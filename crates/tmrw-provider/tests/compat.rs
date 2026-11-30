@@ -40,7 +40,7 @@ fn provider(endpoints: Vec<Endpoint>, env: &[(&str, &str)]) -> CompatProvider {
 fn ask(model: &str) -> Request {
     Request {
         model: model.into(),
-        tools: vec![weather_tool()],
+        tools: vec![weather_tool()].into(),
         ..request()
     }
 }
@@ -352,7 +352,8 @@ async fn the_history_goes_out_as_chat_messages_with_tool_results_as_tool_message
             content: vec![ContentBlock::Text {
                 text: "Weather?".into(),
             }],
-        },
+        }
+        .into(),
         Message {
             role: Role::Assistant,
             content: vec![
@@ -369,7 +370,8 @@ async fn the_history_goes_out_as_chat_messages_with_tool_results_as_tool_message
                     input: json!({ "city": "Paris" }),
                 },
             ],
-        },
+        }
+        .into(),
         Message {
             role: Role::User,
             content: vec![
@@ -382,8 +384,10 @@ async fn the_history_goes_out_as_chat_messages_with_tool_results_as_tool_message
                     text: "And tomorrow?".into(),
                 },
             ],
-        },
-    ];
+        }
+        .into(),
+    ]
+    .into();
 
     done(&run(&provider, asked).await);
 
@@ -419,7 +423,8 @@ async fn mistral_gets_tool_call_ids_of_nine_characters_the_same_on_both_sides() 
                 name: "get_weather".into(),
                 input: json!({}),
             }],
-        },
+        }
+        .into(),
         Message {
             role: Role::User,
             content: vec![ContentBlock::ToolResult {
@@ -427,8 +432,10 @@ async fn mistral_gets_tool_call_ids_of_nine_characters_the_same_on_both_sides() 
                 content: ToolContent::Text("ok".into()),
                 is_error: false,
             }],
-        },
-    ];
+        }
+        .into(),
+    ]
+    .into();
 
     done(&run(&provider, asked).await);
 

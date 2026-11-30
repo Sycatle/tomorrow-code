@@ -31,9 +31,10 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use futures::stream::{BoxStream, SelectAll};
 use serde::{Deserialize, Serialize};
-use tmrw_core::{AgentConfig, Command, Core, Event, SessionId};
+use tmrw_core::{AgentConfig, Command, Core, Event, JournaledMessage, ResumedHistory, SessionId};
 use tmrw_provider::{
-    ContentBlock, Message, Provider, ProviderError, Request, Role, StopReason, StreamEvent, Usage,
+    ContentBlock, Message, Provider, ProviderError, Request, Role, SharedMessage, StopReason,
+    StreamEvent, Usage,
 };
 use tmrw_store::{Journal, Writer};
 use tmrw_tools::ToolRegistry;
@@ -62,12 +63,14 @@ struct Scripted {
 
 impl Provider for Scripted {
     fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
-        let after_tool = request.messages.last().is_some_and(|message| {
-            message
-                .content
-                .iter()
-                .any(|block| matches!(block, ContentBlock::ToolResult { .. }))
-        });
+        // The results of a tool follow the message that called it: the index says so, the bench
+        // does not time a parse of the message.
+        let after_tool = request
+            .messages
+            .iter()
+            .rev()
+            .nth(1)
+            .is_some_and(SharedMessage::calls_tools);
         let usage = Usage {
             input_tokens: 25,
             output_tokens: 120,
@@ -154,7 +157,7 @@ pub async fn run_point(
         }),
         tools: Arc::new(move || ToolRegistry::core(&root)),
         model: "claude-sonnet-4-5".into(),
-        system: workload::text(&mut workload::Rng::new(7), 8_000),
+        system: workload::text(&mut workload::Rng::new(7), 8_000).into(),
         allowed_tools: None,
         effort: None,
         journal: Some(Arc::new(writer.clone())),
@@ -168,8 +171,19 @@ pub async fn run_point(
     let mut events = SelectAll::new();
     let history_kib = {
         let template = workload::history(turns, 42);
+        let journaled: Vec<_> = template.iter().map(SharedMessage::new).collect();
         for id in &ids {
-            let (tx, mut rx) = core.open(id.clone(), template.clone());
+            // Each session reads its own rows from the journal: its bytes are not shared with the
+            // other sessions'.
+            let rows = journaled
+                .iter()
+                .map(|message| JournaledMessage {
+                    role: message.role(),
+                    json: message.content_json().to_owned(),
+                })
+                .collect();
+            let history = ResumedHistory::parse(id, rows).map_err(|error| error.to_string())?;
+            let (tx, mut rx) = core.open(id.clone(), history);
             commands.push(tx);
             events.push(futures::stream::poll_fn(move |cx| rx.poll_recv(cx)).boxed());
         }

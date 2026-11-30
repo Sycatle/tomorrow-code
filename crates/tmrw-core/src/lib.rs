@@ -4,16 +4,18 @@
 
 mod agent;
 mod ansi;
-mod repair;
+mod history;
 mod subagent;
 
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tmrw_provider::{AccountSwitch, ErrorKind, Message, StopReason, ToolContent, Usage};
+use tmrw_provider::{
+    AccountSwitch, ErrorKind, Message, SharedMessage, StopReason, ToolContent, Usage,
+};
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
-pub use repair::{INTERRUPTED, repair};
+pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory};
 pub use subagent::{Child, SubagentHost, Subagents};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -33,8 +35,8 @@ pub enum Command {
 /// starts. A process killed at any point then leaves a journal holding everything the model was
 /// shown or said. A write that fails is the implementation's to report: the futures only resolve.
 pub trait Journal: Send + Sync {
-    /// Resolves once the message is committed.
-    fn append(&self, session: &SessionId, message: &Message) -> BoxFuture<'static, ()>;
+    /// Resolves once the message is committed. The journal writes its bytes as they are.
+    fn append(&self, session: &SessionId, message: &SharedMessage) -> BoxFuture<'static, ()>;
     /// Records the session of a subagent under the session that launched it.
     fn open_child(&self, session: &SessionId, parent: &SessionId) -> BoxFuture<'static, ()>;
     fn account_switch(&self, session: &SessionId, switch: &AccountSwitch)

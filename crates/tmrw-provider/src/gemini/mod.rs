@@ -16,6 +16,7 @@ use crate::auth::{self, AuthStore, OAuthTokens, StoredCredential, TokenFile};
 use crate::openai::form_encode;
 use crate::quota::Exhausted;
 use crate::secret::Secret;
+use crate::shared::Body;
 use crate::{
     AccountSwitch, CacheMode, Capabilities, ErrorKind, Provider, ProviderError, Request,
     StreamEvent,
@@ -30,6 +31,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+
+/// The body of an API-key request, for the benches and the tests.
+#[cfg(any(test, feature = "bench"))]
+pub(crate) fn api_key_body(request: &crate::Request) -> Body {
+    wire::with_contents(wire::body(request), request)
+}
 
 /// Gemini CLI's public installed-app OAuth client: the Google login it stores belongs to it, so
 /// only it can renew that login. An installed app's secret is not confidential (Google's own
@@ -392,7 +399,7 @@ impl Inner {
                     "{}/models/{model}:streamGenerateContent?alt=sse",
                     config.api_base_url
                 ),
-                body,
+                wire::with_contents(body, request),
             ),
             Credential::CodeAssist { token, file } => {
                 let project = self.project(token, file).await.map_err(failed)?;
@@ -401,20 +408,22 @@ impl Inner {
                         "{}/v1internal:streamGenerateContent?alt=sse",
                         config.code_assist_url
                     ),
-                    json!({
-                        "model": model,
-                        "project": project,
-                        "user_prompt_id": random_hex(16),
-                        "request": body,
-                    }),
+                    Body::within(
+                        json!({
+                            "model": model,
+                            "project": project,
+                            "user_prompt_id": random_hex(16),
+                        }),
+                        "request",
+                        body,
+                        "contents",
+                        |body| wire::contents(request, body),
+                    ),
                 )
             }
         };
-        let response = self
-            .http
-            .post(url)
-            .headers(headers(credential))
-            .body(crate::anthropic::canonical(body).to_string())
+        let response = body
+            .attach(self.http.post(url).headers(headers(credential)))
             .send()
             .await
             .map_err(|error| failed(network_error(error)))?;

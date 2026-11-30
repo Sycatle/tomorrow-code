@@ -7,11 +7,12 @@ use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use tmrw_core::{
-    AgentConfig, Command, Core, Event, INTERRUPTED, Journal, MAX_TURNS, SessionId, repair,
+    AgentConfig, Command, Core, Event, INTERRUPTED, Journal, JournaledMessage, MAX_TURNS,
+    ResumedHistory, SessionId,
 };
 use tmrw_provider::{
     AccountSwitch, ContentBlock, Effort, ErrorKind, Message, Provider, ProviderError, Request,
-    Role, StopReason, StreamEvent, ToolSpec, Usage,
+    Role, SharedMessage, StopReason, StreamEvent, ToolSpec, Usage,
 };
 use tmrw_tools::{Tool, ToolRegistry};
 use tokio::sync::mpsc;
@@ -47,6 +48,23 @@ impl Provider for ScriptedProvider {
             })]
         });
         futures::stream::iter(script).boxed()
+    }
+}
+
+/// The messages of a request, parsed.
+fn sent(request: &Request) -> Vec<Message> {
+    request
+        .messages
+        .iter()
+        .map(SharedMessage::message)
+        .collect()
+}
+
+/// `message` as the journal holds it.
+fn row(message: &Message) -> JournaledMessage {
+    JournaledMessage {
+        role: message.role,
+        json: SharedMessage::new(message).content_json().to_owned(),
     }
 }
 
@@ -108,11 +126,19 @@ fn config(provider: Arc<dyn Provider>, cwd: &std::path::Path) -> AgentConfig {
 /// Keeps what the core journals, in order.
 #[derive(Default)]
 struct MemoryJournal {
-    messages: Mutex<Vec<(SessionId, Message)>>,
+    messages: Mutex<Vec<(SessionId, SharedMessage)>>,
 }
 
 impl MemoryJournal {
     fn of(&self, session: &SessionId) -> Vec<Message> {
+        self.bytes_of(session)
+            .iter()
+            .map(SharedMessage::message)
+            .collect()
+    }
+
+    /// The messages as the core handed them over, bytes included.
+    fn bytes_of(&self, session: &SessionId) -> Vec<SharedMessage> {
         self.messages
             .lock()
             .unwrap()
@@ -124,7 +150,7 @@ impl MemoryJournal {
 }
 
 impl Journal for MemoryJournal {
-    fn append(&self, session: &SessionId, message: &Message) -> BoxFuture<'static, ()> {
+    fn append(&self, session: &SessionId, message: &SharedMessage) -> BoxFuture<'static, ()> {
         self.messages
             .lock()
             .unwrap()
@@ -163,6 +189,8 @@ impl Harness {
     }
 
     fn resume(core: &Core, id: SessionId, history: Vec<Message>) -> Self {
+        let rows = history.iter().map(row).collect();
+        let history = ResumedHistory::parse(&id, rows).expect("a readable journal");
         let (commands, events) = core.open(id, history);
         Self { commands, events }
     }
@@ -236,7 +264,7 @@ async fn text_turn_streams_deltas_then_ends() {
     );
     let request = &provider.requests()[0];
     assert_eq!(request.model, "test-model");
-    assert_eq!(request.system, "test system");
+    assert_eq!(&*request.system, "test system");
     assert_eq!(
         request
             .tools
@@ -245,6 +273,44 @@ async fn text_turn_streams_deltas_then_ends() {
             .collect::<Vec<_>>(),
         ["Read", "Grep", "Glob", "Bash"]
     );
+}
+
+#[tokio::test]
+async fn each_session_announces_the_tools_of_its_own_registry() {
+    let provider = ScriptedProvider::new(vec![text_reply("a", 1, 1), text_reply("b", 1, 1)]);
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_path_buf();
+    let opened = Arc::new(Mutex::new(0));
+    let core = Core::new(AgentConfig {
+        tools: Arc::new(move || {
+            let mut tools = ToolRegistry::core(&cwd);
+            let mut opened = opened.lock().unwrap();
+            if *opened > 0 {
+                tools.retain(|name| name != "Grep");
+            }
+            *opened += 1;
+            tools
+        }),
+        ..config(provider.clone(), dir.path())
+    });
+
+    let mut first = Harness::resume(&core, SessionId("first".into()), Vec::new());
+    let mut second = Harness::resume(&core, SessionId("second".into()), Vec::new());
+    first.prompt("one").await;
+    first.turn().await;
+    second.prompt("two").await;
+    second.turn().await;
+
+    let names = |request: &Request| {
+        request
+            .tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let requests = provider.requests();
+    assert_eq!(names(&requests[0]), ["Read", "Grep", "Glob", "Bash"]);
+    assert_eq!(names(&requests[1]), ["Read", "Glob", "Bash"]);
 }
 
 #[tokio::test]
@@ -323,7 +389,7 @@ async fn tool_call_runs_and_the_turn_continues_with_the_result() {
 
     let requests = provider.requests();
     assert_eq!(requests.len(), 2);
-    let history = &requests[1].messages;
+    let history = sent(&requests[1]);
     assert_eq!(history.len(), 3);
     assert_eq!(history[0].role, Role::User);
     assert_eq!(history[1].role, Role::Assistant);
@@ -351,7 +417,7 @@ async fn history_carries_over_between_turns() {
     core.prompt("second").await;
     core.turn().await;
 
-    let second = &provider.requests()[1].messages;
+    let second = sent(&provider.requests()[1]);
     assert_eq!(second.len(), 3);
     assert_eq!(
         second[2].content,
@@ -474,7 +540,7 @@ async fn interrupt_cancels_the_running_tool_and_keeps_history_valid() {
     let events = core.turn().await;
     assert!(matches!(events.last(), Some(Event::TurnEnd { .. })));
     // The call that never finished is answered as interrupted, then comes the new prompt.
-    let history = &provider.requests()[1].messages;
+    let history = sent(&provider.requests()[1]);
     assert_eq!(history.len(), 3, "{history:?}");
     assert_eq!(
         history[2].content,
@@ -526,14 +592,22 @@ async fn an_interrupted_session_resumes_from_its_journal() {
         Some(Event::TurnEnd { .. })
     ));
 
+    // The call is answered as interrupted, in the same user message as the new prompt.
     let mut expected = journaled;
     expected.push(Message {
         role: Role::User,
-        content: vec![ContentBlock::Text {
-            text: "are you there?".into(),
-        }],
+        content: vec![
+            ContentBlock::ToolResult {
+                tool_use_id: "toolu_1".into(),
+                content: INTERRUPTED.into(),
+                is_error: true,
+            },
+            ContentBlock::Text {
+                text: "are you there?".into(),
+            },
+        ],
     });
-    assert_eq!(provider.requests()[1].messages, repair(&expected));
+    assert_eq!(sent(&provider.requests()[1]), expected);
     assert_eq!(journal.of(&sid()).len(), 4);
 }
 
@@ -769,7 +843,59 @@ async fn resume_starts_the_session_with_the_given_history() {
     core.prompt("three").await;
     core.turn().await;
 
-    let sent = &provider.requests()[0].messages;
-    assert_eq!(sent[..2], history);
-    assert_eq!(sent.len(), 3);
+    let first = sent(&provider.requests()[0]);
+    assert_eq!(first[..2], history);
+    assert_eq!(first.len(), 3);
+}
+
+/// The bytes the core journals are the ones the requests send: a message is serialized once.
+#[tokio::test]
+async fn a_requests_messages_are_the_bytes_that_were_journaled() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        tool_reply("toolu_1", "Nope", json!({}), usage(1, 1)),
+        text_reply("done", 1, 1),
+    ]);
+    let journal = Arc::new(MemoryJournal::default());
+    let mut core = Harness::open(AgentConfig {
+        journal: Some(journal.clone()),
+        ..config(provider.clone(), dir.path())
+    });
+
+    core.prompt("go").await;
+    core.turn().await;
+
+    let journaled = journal.bytes_of(&sid());
+    assert_eq!(journaled.len(), 4);
+    let request = &provider.requests()[1];
+    assert_eq!(request.messages.len(), 3);
+    for (sent, written) in request.messages.iter().zip(&journaled) {
+        assert!(
+            std::ptr::eq(sent.content_json(), written.content_json()),
+            "{sent:?} was serialized again"
+        );
+    }
+}
+
+/// A journal message that cannot be read stops the resume, naming the session and the message,
+/// instead of resuming a conversation that lacks it.
+#[tokio::test]
+async fn a_session_does_not_start_on_a_message_it_cannot_read() {
+    let ok = row(&Message {
+        role: Role::User,
+        content: vec![ContentBlock::Text { text: "go".into() }],
+    });
+    let broken = |json: &str| JournaledMessage {
+        role: Role::Assistant,
+        json: json.into(),
+    };
+
+    for json in ["not json", r#"[{"type":"hologram"}]"#] {
+        let error = ResumedHistory::parse(&sid(), vec![ok.clone(), broken(json)])
+            .err()
+            .expect("the history is refused");
+        let message = error.to_string();
+        assert!(message.contains(&sid().0), "{message}");
+        assert!(message.contains("message 2"), "{message}");
+    }
 }

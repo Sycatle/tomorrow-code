@@ -4,11 +4,13 @@ use crate::accounts::{Account, AccountPlan, Method};
 use crate::auth::{self, AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential, TokenFile};
 use crate::quota::{self, Exhausted, Quota};
 use crate::secret::Secret;
+use crate::shared::{Assembly, Body, Items, SharedMessage, canonical};
 use crate::sse::{Decoder, SseParser, WireError};
 use crate::{
     AccountSwitch, ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role,
-    StreamEvent, ToolSpec, Usage,
+    StreamEvent, ToolSpec, Transcript, Usage,
 };
+use bytes::Bytes;
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -303,7 +305,8 @@ impl Inner {
         account: Option<(&AccountPlan, &Account)>,
     ) -> Result<(reqwest::Response, Turn), Failure> {
         let oauth = matches!(credential, Credential::OAuth(_));
-        // Serializing the body is linear in the history: off the async workers.
+        // Assembling the body walks the history, and parses the messages that carry a breakpoint:
+        // off the async workers.
         let prepared = {
             let request = request.clone();
             tokio::task::spawn_blocking(move || prepare(&request, oauth))
@@ -315,11 +318,13 @@ impl Inner {
                     })
                 })?
         };
-        let response = self
-            .http
-            .post(format!("{}/v1/messages", self.config.base_url))
-            .headers(headers(credential))
-            .body(prepared.body)
+        let response = prepared
+            .body
+            .attach(
+                self.http
+                    .post(format!("{}/v1/messages", self.config.base_url))
+                    .headers(headers(credential)),
+            )
             .send()
             .await
             .map_err(|error| failed(network_error(error)))?;
@@ -431,9 +436,9 @@ fn headers(credential: &Credential) -> HeaderMap {
     headers
 }
 
-/// The serialized request and what the cache diagnostics need to know about it.
+/// The request body, in pieces, and what the cache diagnostics need to know about it.
 pub(crate) struct Prepared {
-    pub(crate) body: String,
+    pub(crate) body: Body,
     turn: Turn,
 }
 
@@ -444,48 +449,128 @@ pub(crate) struct Prepared {
 /// tool and the end of the system region at 1 h, the last usable block of the conversation at
 /// 5 min. With OAuth the caller's system prompt travels in the first user message, so the system
 /// breakpoint sits on that moved block, which also covers the tools and the two `system` blocks.
+///
+/// The messages go out as the bytes they were serialized to when added. Only the ones that carry a
+/// breakpoint are rebuilt: the first user message when the system prompt moves into it, and the one
+/// that ends the conversation.
+///
+/// Residual per-request costs, which do not grow with the history, besides the messages added
+/// since the previous request:
+/// - the first user message (hashed, and rebuilt when it carries the system prompt);
+/// - the messages from the last one that can carry a breakpoint to the end (the last one, unless
+///   it holds only thinking);
+/// - when the conversation opens with an assistant message, the messages before the first user
+///   one.
 pub(crate) fn prepare(request: &Request, oauth: bool) -> Prepared {
-    let mut messages = request.messages.clone();
-    let first_user = messages.iter().position(|m| m.role == Role::User);
+    let messages = &request.messages;
+    let first_user = messages.first_user();
     let mut body = json!({
         "model": request.model,
         "max_tokens": request.max_tokens,
         "stream": true,
     });
-    let turn_key = Sha256::digest(
-        json!([request.model, first_user.map(|index| &messages[index])]).to_string(),
-    )
-    .into();
-    let mut moved_system = false;
-    if oauth {
-        let billing = billing_header(&messages);
-        // The subscription endpoint rejects third-party text in `system` next to the Claude Code
-        // identity, so the caller's system prompt travels at the head of the first user message.
-        // Adjacent text blocks reach the model glued together: without the blank line, a prompt
-        // ending in a path runs into the user's first word.
-        if !request.system.is_empty()
-            && let Some(index) = first_user
-        {
-            messages[index].content.insert(
-                0,
-                ContentBlock::Text {
-                    text: format!("{}\n\n", request.system),
-                },
-            );
-            moved_system = true;
-        }
-        body["system"] = json!([
-            { "type": "text", "text": billing },
-            { "type": "text", "text": IDENTITY },
-        ]);
-    } else if !request.system.is_empty() {
-        body["system"] = json!([{ "type": "text", "text": request.system }]);
+    let mut rebuilt = Rebuilt::default();
+    let moved_at = write_system(&mut body, request, oauth, first_user, &mut rebuilt);
+    write_tools(&mut body, request);
+    mark_prefix_breakpoints(&mut body, moved_at.is_some());
+    let tail = Tail::choose(messages, moved_at);
+    tail.rebuild(messages, &mut rebuilt);
+    let turn = Turn {
+        key: turn_key(&request.model, first_user.map(|(_, message)| message)),
+        prefix: prefix_digest(&body, &rebuilt, moved_at),
+    };
+    Prepared {
+        body: assemble(body, messages, moved_at, &tail, rebuilt),
+        turn,
     }
-    body["messages"] = json!(messages);
+}
+
+/// The messages sent otherwise than as their bytes, as JSON objects, by index.
+#[derive(Default)]
+struct Rebuilt(Vec<(usize, Value)>);
+
+impl Rebuilt {
+    fn insert(&mut self, index: usize, value: Value) {
+        self.0.push((index, value));
+    }
+
+    fn contains(&self, index: usize) -> bool {
+        self.get(index).is_some()
+    }
+
+    fn get(&self, index: usize) -> Option<&Value> {
+        self.0
+            .iter()
+            .find(|(rebuilt, _)| *rebuilt == index)
+            .map(|(_, value)| value)
+    }
+
+    fn get_mut(&mut self, index: usize) -> Option<&mut Value> {
+        self.0
+            .iter_mut()
+            .find(|(rebuilt, _)| *rebuilt == index)
+            .map(|(_, value)| value)
+    }
+
+    /// The message at `index`, which was rebuilt.
+    fn take(&mut self, index: usize) -> Value {
+        let at = self.0.iter().position(|(rebuilt, _)| *rebuilt == index);
+        self.0.swap_remove(at.expect("a message that is rebuilt")).1
+    }
+}
+
+/// Writes `system`. With OAuth the caller's system prompt moves to the head of the first user
+/// message, which is rebuilt with it: the index of that message is returned when it moved.
+fn write_system(
+    body: &mut Value,
+    request: &Request,
+    oauth: bool,
+    first_user: Option<(usize, &SharedMessage)>,
+    rebuilt: &mut Rebuilt,
+) -> Option<usize> {
+    if !oauth {
+        if !request.system.is_empty() {
+            body["system"] = json!([{ "type": "text", "text": request.system }]);
+        }
+        return None;
+    }
+    let first = first_user.map(|(_, message)| message.message());
+    let billing = billing_header(first.as_ref());
+    body["system"] = json!([
+        { "type": "text", "text": billing },
+        { "type": "text", "text": IDENTITY },
+    ]);
+    // The subscription endpoint rejects third-party text in `system` next to the Claude Code
+    // identity, so the caller's system prompt travels at the head of the first user message.
+    // Adjacent text blocks reach the model glued together: without the blank line, a prompt
+    // ending in a path runs into the user's first word.
+    if request.system.is_empty() {
+        return None;
+    }
+    let (Some((index, _)), Some(mut first)) = (first_user, first) else {
+        return None;
+    };
+    first.content.insert(
+        0,
+        ContentBlock::Text {
+            text: format!("{}\n\n", request.system),
+        },
+    );
+    let mut value = json!(first);
+    value["content"][0]["cache_control"] = cache_control(PREFIX_TTL);
+    rebuilt.insert(index, value);
+    Some(index)
+}
+
+fn write_tools(body: &mut Value, request: &Request) {
     if !request.tools.is_empty() {
         body["tools"] = request.tools.iter().map(ToolSpec::wire).collect();
     }
+}
 
+/// The 1 h breakpoints: the last tool, and the end of `system` unless the system prompt moved
+/// into the first message, which then carries it.
+fn mark_prefix_breakpoints(body: &mut Value, system_moved: bool) {
     // A deferred tool cannot carry `cache_control`: the breakpoint sits on the last tool that is not.
     if let Some(last) = body["tools"].as_array_mut().and_then(|tools| {
         tools
@@ -494,45 +579,136 @@ pub(crate) fn prepare(request: &Request, oauth: bool) -> Prepared {
     }) {
         last["cache_control"] = cache_control(PREFIX_TTL);
     }
-    if moved_system && let Some(index) = first_user {
-        body["messages"][index]["content"][0]["cache_control"] = cache_control(PREFIX_TTL);
-    } else if let Some(last) = body["system"]
-        .as_array_mut()
-        .and_then(|system| system.last_mut())
+    if !system_moved
+        && let Some(last) = body["system"]
+            .as_array_mut()
+            .and_then(|system| system.last_mut())
     {
         last["cache_control"] = cache_control(PREFIX_TTL);
     }
-    let tail = body["messages"]
-        .as_array_mut()
-        .into_iter()
-        .flatten()
-        .rev()
-        .flat_map(|message| {
-            message["content"]
+}
+
+/// The end of the conversation: the messages from the last one that can carry a breakpoint,
+/// which are rebuilt, and the 5 min breakpoint on that one.
+struct Tail {
+    last: Option<usize>,
+    /// The index of the first message of the tail: the count of the conversation when none can
+    /// carry a breakpoint.
+    from: usize,
+}
+
+impl Tail {
+    /// The last message that can carry a breakpoint, from the end: almost always the last
+    /// message. A first message that holds the system prompt (`moved_at`) can, whatever it was
+    /// before.
+    fn choose(messages: &Transcript, moved_at: Option<usize>) -> Self {
+        let last = messages
+            .rfind(|index, message| message.has_cacheable_block() || Some(index) == moved_at)
+            .map(|(index, _)| index);
+        Self {
+            last,
+            from: last.unwrap_or(messages.len()),
+        }
+    }
+
+    /// Rebuilds the messages of the tail as JSON, the one that ends the history with its
+    /// breakpoint.
+    fn rebuild(&self, messages: &Transcript, rebuilt: &mut Rebuilt) {
+        let count = messages.len();
+        for (index, message) in (self.from..count).zip(messages.range(self.from, count)) {
+            if !rebuilt.contains(index) {
+                rebuilt.insert(index, json!(message.message()));
+            }
+        }
+        if let Some(last) = self.last
+            && let Some(value) = rebuilt.get_mut(last)
+            && let Some(block) = value["content"]
                 .as_array_mut()
                 .into_iter()
                 .flatten()
                 .rev()
-        })
-        .find(|block| is_cacheable(block));
-    // The tail block may already be the system breakpoint (a lone moved block): the 1 h point stays.
-    if let Some(block) = tail
-        && block.get("cache_control").is_none()
-    {
-        block["cache_control"] = cache_control(TURN_TTL);
+                .find(|block| is_cacheable(block))
+        {
+            // The tail block may already be the system breakpoint (a lone moved block): the 1 h
+            // point stays.
+            if block.get("cache_control").is_none() {
+                block["cache_control"] = cache_control(TURN_TTL);
+            }
+        }
     }
+}
 
-    // Everything up to the system breakpoint, which is what the 1 h points cache.
-    let moved = moved_system
-        .then(|| body["messages"][first_user.unwrap_or_default()]["content"][0].clone());
-    let prefix =
-        Sha256::digest(canonical(json!([body["tools"], body["system"], moved])).to_string()).into();
-    Prepared {
-        body: canonical(body).to_string(),
-        turn: Turn {
-            key: turn_key,
-            prefix,
-        },
+/// Which conversation a call belongs to: a hash of the model and the first user message.
+fn turn_key(model: &str, first_user: Option<&SharedMessage>) -> [u8; 32] {
+    let mut key = Sha256::new();
+    key.update(model);
+    key.update([0]);
+    key.update(first_user.map_or("", SharedMessage::content_json));
+    key.finalize().into()
+}
+
+/// A hash of everything up to the system breakpoint, which is what the 1 h points cache.
+fn prefix_digest(body: &Value, rebuilt: &Rebuilt, moved_at: Option<usize>) -> [u8; 32] {
+    let moved = moved_at
+        .and_then(|index| rebuilt.get(index))
+        .map(|first| first["content"][0].clone());
+    Sha256::digest(canonical(json!([body["tools"], body["system"], moved])).to_string()).into()
+}
+
+/// The body with the history as its `messages`: the bytes of the ones the previous request sent,
+/// after the first one when that one is rebuilt, and the rebuilt ones.
+fn assemble(
+    body: Value,
+    messages: &Transcript,
+    moved_at: Option<usize>,
+    tail: &Tail,
+    mut rebuilt: Rebuilt,
+) -> Body {
+    let (from, count) = (tail.from, messages.len());
+    let history = messages.prefix(&Messages, moved_at, from);
+    Body::new(body, "messages", |body| {
+        let mut rebuilt_item =
+            |index: usize| Bytes::from(canonical(rebuilt.take(index)).to_string());
+        if let Some(first) = moved_at {
+            for message in messages.range(0, first) {
+                body.item(Messages::item(message));
+            }
+            if first < from {
+                body.item([rebuilt_item(first)]);
+            }
+        }
+        body.runs(&history.runs);
+        for index in from..count {
+            body.item([rebuilt_item(index)]);
+        }
+    })
+}
+
+/// The messages as the Messages API takes them, which is how they are kept: their bytes.
+struct Messages;
+
+impl Messages {
+    /// The pieces of the element of `message`, its blocks as they were serialized.
+    fn item(message: &SharedMessage) -> [Bytes; 3] {
+        [
+            Bytes::from_static(br#"{"content":"#),
+            message.content_bytes(),
+            Bytes::from_static(match message.role() {
+                Role::User => br#","role":"user"}"#,
+                Role::Assistant => br#","role":"assistant"}"#,
+            }),
+        ]
+    }
+}
+
+impl Assembly for Messages {
+    type Variant = ();
+    type Carry = ();
+
+    fn variant(&self) {}
+
+    fn add(&self, message: &SharedMessage, (): &mut (), items: &mut Items) {
+        items.item(Self::item(message));
     }
 }
 
@@ -549,28 +725,9 @@ fn is_cacheable(block: &Value) -> bool {
     }
 }
 
-pub(crate) fn canonical(value: Value) -> Value {
-    match value {
-        Value::Object(map) => {
-            let mut entries: Vec<_> = map.into_iter().collect();
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-            Value::Object(
-                entries
-                    .into_iter()
-                    .map(|(key, value)| (key, canonical(value)))
-                    .collect(),
-            )
-        }
-        Value::Array(items) => Value::Array(items.into_iter().map(canonical).collect()),
-        other => other,
-    }
-}
-
 /// The attribution header Claude Code puts in `system[0]`: a hash of the first user text.
-fn billing_header(messages: &[Message]) -> String {
-    let text = messages
-        .iter()
-        .find(|m| m.role == Role::User)
+fn billing_header(first_user: Option<&Message>) -> String {
+    let text = first_user
         .and_then(|m| {
             m.content.iter().find_map(|block| match block {
                 ContentBlock::Text { text } => Some(text.as_str()),

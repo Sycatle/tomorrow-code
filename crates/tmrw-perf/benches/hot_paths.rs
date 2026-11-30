@@ -4,7 +4,7 @@
 
 use divan::black_box;
 use tmrw_perf::{hot, workload};
-use tmrw_provider::bench;
+use tmrw_provider::bench::{self, Adapter, Preparer};
 
 fn main() {
     divan::main();
@@ -14,7 +14,16 @@ fn main() {
 #[divan::bench(args = [100, 1_000])]
 fn prepare(bencher: divan::Bencher, turns: usize) {
     let request = workload::request(turns);
-    bencher.bench_local(|| bench::prepare_body(black_box(&request), true));
+    let preparer = Preparer::new(Adapter::Anthropic);
+    bencher.bench_local(|| preparer.prepare(black_box(&request)).bytes);
+}
+
+/// The request after another by length of conversation, which must not change its cost. The
+/// guard times it for every adapter.
+#[divan::bench(args = hot::NEXT_TURNS)]
+fn next_request(bencher: divan::Bencher, turns: usize) {
+    let mut next = hot::NextRequest::new(Adapter::Anthropic, turns);
+    bencher.bench_local(|| next.prepare());
 }
 
 /// One 3 KB message appended to a real journal.

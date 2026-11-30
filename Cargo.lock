@@ -2118,6 +2118,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.3",
  "mimalloc",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -2213,6 +2214,7 @@ name = "tmrw-provider"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "bytes",
  "fs4",
  "futures",
  "getrandom 0.4.3",
@@ -2221,6 +2223,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
+ "tmrw-provider",
  "tokio",
  "tracing",
 ]

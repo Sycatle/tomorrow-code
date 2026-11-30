@@ -17,6 +17,7 @@ bench = []
 
 [dependencies]
 base64.workspace = true
+bytes.workspace = true
 fs4.workspace = true
 futures.workspace = true
 getrandom.workspace = true
@@ -29,4 +30,6 @@ tokio = { workspace = true, features = ["rt", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
+# The integration tests read and cut a transcript, which only the benches and the tests can.
+tmrw-provider = { path = ".", features = ["bench"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }

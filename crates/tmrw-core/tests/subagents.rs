@@ -5,10 +5,12 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
 use serde_json::{Value, json};
-use tmrw_core::{AgentConfig, Child, Command, Event, SessionId, SubagentHost, Subagents};
+use tmrw_core::{
+    AgentConfig, Child, Command, Event, ResumedHistory, SessionId, SubagentHost, Subagents,
+};
 use tmrw_provider::{
-    ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role, StopReason,
-    StreamEvent, Usage,
+    ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role, SharedMessage,
+    StopReason, StreamEvent, Usage,
 };
 use tmrw_tools::{
     Background, CALLER, Caller, SubagentRun, Task, Tool, ToolRegistry, builtin_agents,
@@ -99,7 +101,7 @@ fn texts(request: &Request) -> Vec<String> {
     request
         .messages
         .iter()
-        .flat_map(|message| &message.content)
+        .flat_map(|message| message.message().content)
         .filter_map(|block| match block {
             ContentBlock::Text { text } => Some(text.clone()),
             ContentBlock::ToolResult { content, .. } => Some(content.text()),
@@ -184,7 +186,7 @@ impl Core {
             journal: None,
             max_turns: None,
         })
-        .open(SessionId("main".into()), Vec::new());
+        .open(SessionId("main".into()), ResumedHistory::default());
         Self {
             commands,
             events,
@@ -251,7 +253,7 @@ fn task_input(agent: &str, prompt: &str) -> Value {
 async fn a_subagent_runs_in_a_context_of_its_own_and_only_its_report_comes_back() {
     let dir = tempfile::tempdir().unwrap();
     let router = Router::new(|request| {
-        let parent = request.system == "parent system";
+        let parent = &*request.system == "parent system";
         Some(match (parent, request.messages.len()) {
             (true, 1) => tool_call(
                 "toolu_1",
@@ -275,7 +277,11 @@ async fn a_subagent_runs_in_a_context_of_its_own_and_only_its_report_comes_back(
 
     let child = &router.of("child system")[0];
     assert_eq!(
-        child.messages,
+        child
+            .messages
+            .iter()
+            .map(SharedMessage::message)
+            .collect::<Vec<_>>(),
         [Message {
             role: Role::User,
             content: vec![ContentBlock::Text {
@@ -293,7 +299,7 @@ async fn a_subagent_runs_in_a_context_of_its_own_and_only_its_report_comes_back(
     assert_eq!(core.host.parents.lock().unwrap().as_slice(), ["main"]);
 
     let parent_second = &router.of("parent system")[1];
-    let last = parent_second.messages.last().unwrap();
+    let last = parent_second.messages.last().unwrap().message();
     assert_eq!(
         last.content,
         [ContentBlock::ToolResult {
@@ -308,7 +314,7 @@ async fn a_subagent_runs_in_a_context_of_its_own_and_only_its_report_comes_back(
 async fn a_subagent_with_the_same_tools_sends_the_same_tool_prefix() {
     let dir = tempfile::tempdir().unwrap();
     let router = Router::new(|request| {
-        Some(match request.system.as_str() {
+        Some(match &*request.system {
             "parent system" if request.messages.len() == 1 => {
                 tool_call("t", "Task", task_input("general-purpose", "do it"))
             }
@@ -331,7 +337,7 @@ async fn a_subagent_with_the_same_tools_sends_the_same_tool_prefix() {
 async fn an_api_error_in_a_subagent_comes_back_as_an_error_result_and_the_session_goes_on() {
     let dir = tempfile::tempdir().unwrap();
     let router = Router::new(|request| {
-        Some(match request.system.as_str() {
+        Some(match &*request.system {
             "parent system" if request.messages.len() == 1 => {
                 tool_call("t", "Task", task_input("Plan", "plan it"))
             }
@@ -363,7 +369,7 @@ async fn a_subagent_may_launch_one_more_layer_and_no_further() {
     // The two layers are told apart by their prompt, the first text of their conversation.
     let router = Router::new(|request| {
         let first = texts(request).first().cloned().unwrap_or_default();
-        Some(match (request.system.as_str(), first.as_str()) {
+        Some(match (&*request.system, first.as_str()) {
             ("parent system", _) if request.messages.len() == 1 => {
                 tool_call("a", "Task", task_input("general-purpose", "level 1"))
             }
@@ -405,7 +411,7 @@ async fn a_subagent_may_launch_one_more_layer_and_no_further() {
 async fn a_background_subagent_returns_an_id_and_its_result_reaches_the_parent() {
     let dir = tempfile::tempdir().unwrap();
     let router = Router::new(|request| {
-        if request.system != "parent system" {
+        if &*request.system != "parent system" {
             return Some(text("background report"));
         }
         let seen = texts(request);
@@ -456,7 +462,7 @@ async fn a_background_subagent_returns_an_id_and_its_result_reaches_the_parent()
 async fn at_most_four_subagents_run_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let router = Router::new(|request| {
-        if request.system != "parent system" {
+        if &*request.system != "parent system" {
             return None;
         }
         if request.messages.len() > 1 {

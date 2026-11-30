@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::future::BoxFuture;
 use rusqlite::{Connection, params};
 use tmrw_core::SessionId;
-use tmrw_provider::{AccountSwitch, Message, Role};
+use tmrw_provider::{AccountSwitch, SharedMessage};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::{Error, connect, now_ms};
+use crate::{Error, connect, now_ms, role_name};
 
 /// Rows waiting for the thread; a session that finds it full waits for room.
 const CAPACITY: usize = 1024;
@@ -39,8 +39,7 @@ enum Op {
     },
     Message {
         session: String,
-        role: &'static str,
-        content: String,
+        message: SharedMessage,
     },
     Switch {
         session: String,
@@ -97,12 +96,6 @@ impl Writer {
             }
         })
     }
-
-    fn fail(&self, error: Error) -> BoxFuture<'static, ()> {
-        let mut slot = self.error.lock().unwrap_or_else(PoisonError::into_inner);
-        slot.get_or_insert_with(|| error.to_string());
-        Box::pin(async {})
-    }
 }
 
 fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
@@ -117,16 +110,17 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
                 )?
                 .execute(params![id, now_ms(), parent])?;
             }
-            Op::Message {
-                session,
-                role,
-                content,
-            } => {
+            Op::Message { session, message } => {
                 tx.prepare_cached(
                     "INSERT INTO messages (session_id, role, content, created_at)
                      VALUES (?1, ?2, ?3, ?4)",
                 )?
-                .execute(params![session, role, content, now_ms()])?;
+                .execute(params![
+                    session,
+                    role_name(message.role()),
+                    message.content_json(),
+                    now_ms()
+                ])?;
             }
             Op::Switch { session, switch } => {
                 tx.prepare_cached(
@@ -150,19 +144,11 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
 }
 
 impl tmrw_core::Journal for Writer {
-    fn append(&self, session: &SessionId, message: &Message) -> BoxFuture<'static, ()> {
-        // Serialized on the session's task: the thread only inserts.
-        let content = match serde_json::to_string(&message.content) {
-            Ok(content) => content,
-            Err(error) => return self.fail(error.into()),
-        };
+    fn append(&self, session: &SessionId, message: &SharedMessage) -> BoxFuture<'static, ()> {
+        // The message is serialized already: the thread inserts the bytes it shares.
         self.send(Op::Message {
             session: session.0.clone(),
-            role: match message.role {
-                Role::User => "user",
-                Role::Assistant => "assistant",
-            },
-            content,
+            message: message.clone(),
         })
     }
 

@@ -11,7 +11,8 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tmrw_provider::{ContentBlock, Message, Request, Role, bench};
+use tmrw_provider::bench::{self, Adapter, Preparer};
+use tmrw_provider::{ContentBlock, Message, Request, Role, SharedMessage, Transcript};
 use tmrw_store::Journal;
 
 use crate::alloc;
@@ -41,12 +42,101 @@ pub fn requests() -> [(usize, Request); 2] {
     ]
 }
 
+/// The history lengths the request after another is timed at.
+pub const NEXT_TURNS: [usize; 3] = [100, 1_000, 10_000];
+
+/// The length of the history the peak allocation is measured at.
+pub const PEAK_TURNS: usize = 1_000;
+
+/// The request after another: a conversation the adapter has already prepared a request for, and
+/// the message the session adds before the next one. The cost of a call must not depend on the
+/// length of the conversation.
+pub struct NextRequest {
+    preparer: Preparer,
+    request: Request,
+    base: Transcript,
+    added: SharedMessage,
+}
+
+impl NextRequest {
+    /// Prepares the request of a conversation of `turns` turns, so that the next one is warm.
+    pub fn new(adapter: Adapter, turns: usize) -> Self {
+        let mut request = workload::request(turns);
+        let preparer = Preparer::new(adapter);
+        preparer.prepare(&request);
+        let base = std::mem::take(&mut request.messages);
+        Self {
+            preparer,
+            request,
+            base,
+            added: SharedMessage::new(&Message {
+                role: Role::User,
+                content: vec![ContentBlock::Text {
+                    text: "And the tests?".into(),
+                }],
+            }),
+        }
+    }
+
+    /// Adds a message to the conversation of the last request and prepares the request that
+    /// carries it, returning its size in bytes.
+    pub fn prepare(&mut self) -> usize {
+        let mut messages = self.base.clone();
+        messages.push(self.added.clone());
+        self.request.messages = messages;
+        self.preparer.prepare(&self.request).bytes
+    }
+}
+
+/// The allocation of one request on a conversation no request was made for yet.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Peak {
+    /// The adapter.
+    pub name: String,
+    /// The messages of the history as the journal holds them, in bytes.
+    pub history_bytes: u64,
+    /// The most the live bytes rose above their size before the request.
+    pub peak_bytes: u64,
+}
+
+impl Peak {
+    /// What the request holds, as a multiple of the history.
+    pub fn ratio(&self) -> f64 {
+        self.peak_bytes as f64 / self.history_bytes.max(1) as f64
+    }
+}
+
+/// Measures the peak allocation of each adapter preparing its first request.
+pub fn peaks() -> Vec<Peak> {
+    Adapter::ALL
+        .into_iter()
+        .map(|adapter| {
+            let request = workload::request(PEAK_TURNS);
+            let history_bytes: usize = request
+                .messages
+                .iter()
+                .map(|message| message.content_json().len())
+                .sum();
+            let preparer = Preparer::new(adapter);
+            let before = alloc::snapshot().live;
+            alloc::reset_peak();
+            black_box(preparer.prepare(black_box(&request)));
+            let peak = alloc::snapshot().peak - before;
+            Peak {
+                name: adapter.name().into(),
+                history_bytes: history_bytes as u64,
+                peak_bytes: peak.max(0) as u64,
+            }
+        })
+        .collect()
+}
+
 /// An open journal in a throwaway directory (the filesystem of `$TMPDIR`, with its real fsync)
 /// and the message to append to it.
 pub struct JournalCase {
     _dir: tempfile::TempDir,
     journal: Journal,
-    message: Message,
+    message: SharedMessage,
 }
 
 impl JournalCase {
@@ -64,14 +154,14 @@ impl JournalCase {
         Self {
             _dir: dir,
             journal,
-            message: Message {
+            message: SharedMessage::new(&Message {
                 role: Role::User,
                 content: vec![ContentBlock::ToolResult {
                     tool_use_id: "toolu_bench".into(),
                     content: workload::text(&mut rng, 3_000).into(),
                     is_error: false,
                 }],
-            },
+            }),
         }
     }
 
@@ -99,14 +189,27 @@ impl Default for JournalCase {
 pub fn run_all() -> Result<Vec<Micro>, String> {
     let mut instructions = Instructions::open()?;
     let mut out = Vec::new();
+    let anthropic = Preparer::new(Adapter::Anthropic);
     for (turns, request) in requests() {
         out.push(time(
             &format!("prepare/{turns}_turns"),
             &mut instructions,
             || {
-                black_box(bench::prepare_body(black_box(&request), true));
+                black_box(anthropic.prepare(black_box(&request)));
             },
         ));
+    }
+    for adapter in Adapter::ALL {
+        for turns in NEXT_TURNS {
+            let mut next = NextRequest::new(adapter, turns);
+            out.push(time(
+                &format!("next_request/{}/{turns}_turns", adapter.name()),
+                &mut instructions,
+                || {
+                    black_box(next.prepare());
+                },
+            ));
+        }
     }
     let journal = JournalCase::new();
     out.push(time("journal/append_3kb", &mut instructions, || {

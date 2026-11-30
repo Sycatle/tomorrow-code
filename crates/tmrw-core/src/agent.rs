@@ -6,12 +6,13 @@ use futures::{StreamExt, stream};
 use serde_json::Value;
 use tmrw_provider::{
     ContentBlock, Effort, ErrorKind, Message, Provider, Request, Role, StopReason, StreamEvent,
-    ToolContent, Usage,
+    ToolContent, ToolSpec, Usage,
 };
 use tmrw_tools::{CALLER, Caller, Finished, ToolRegistry};
 use tokio::sync::mpsc;
 
-use crate::{Command, Event, Journal, SessionId, ansi, repair};
+use crate::history::History;
+use crate::{Command, Event, Journal, ResumedHistory, SessionId, ansi};
 
 const CHANNEL_CAPACITY: usize = 256;
 pub(crate) const MAX_TOKENS: u32 = 32_000;
@@ -22,14 +23,15 @@ const MAX_PARALLEL_TOOLS: usize = 10;
 /// [`AgentConfig::max_turns`]. The history stays valid.
 pub const MAX_TURNS: &str = "Reached the maximum number of turns";
 
-/// Builds the tools of one session: each gets its own state (files read, todo list).
+/// Builds the tools of one session: each gets its own state (files read, todo list). A session
+/// announces the specs of the registry it got.
 pub type ToolFactory = Arc<dyn Fn() -> ToolRegistry + Send + Sync>;
 
 pub struct AgentConfig {
     pub provider: Arc<dyn Provider>,
     pub tools: ToolFactory,
     pub model: String,
-    pub system: String,
+    pub system: Arc<str>,
     /// Tool names the model may run; `None` allows every registered tool.
     pub allowed_tools: Option<Vec<String>>,
     /// The reasoning effort of every request; the adapter maps it to what the model accepts.
@@ -53,24 +55,27 @@ impl Core {
         }
     }
 
-    /// Starts session `id` on the current tokio runtime, from `history` as the journal holds it.
-    /// Its channels are its own: a client slow to read its events holds back no other session.
-    /// The session stops once the command sender is dropped and its turns are over, or once
-    /// nobody receives its events.
+    /// Starts session `id` on the current tokio runtime, from `history`, read from the journal
+    /// beforehand ([`ResumedHistory::parse`]). Its channels are its own: a client slow to read
+    /// its events holds back no other session. The session stops once the command sender is
+    /// dropped and its turns are over, or once nobody receives its events.
     pub fn open(
         &self,
         id: SessionId,
-        history: Vec<Message>,
+        history: ResumedHistory,
     ) -> (mpsc::Sender<Command>, mpsc::Receiver<Event>) {
+        let history = history.into_history();
         let (command_tx, command_rx) = mpsc::channel(CHANNEL_CAPACITY);
         let (event_tx, event_rx) = mpsc::channel(CHANNEL_CAPACITY);
         let config = &self.config;
+        let tools = (config.tools)();
         let session = Session {
             id,
             events: event_tx,
-            history: repair::folded(history),
+            history,
             depth: 0,
-            tools: (config.tools)(),
+            specs: tools.shared_specs(),
+            tools,
             provider: config.provider.clone(),
             model: config.model.clone(),
             system: config.system.clone(),
@@ -88,15 +93,16 @@ impl Core {
 pub(crate) struct Session {
     pub(crate) id: SessionId,
     pub(crate) events: mpsc::Sender<Event>,
-    /// The conversation repaired message by message, without the closing results
-    /// (`repair::folded`); the journal keeps the messages as they were produced.
-    pub(crate) history: Vec<Message>,
+    /// The conversation the requests send; the journal keeps the messages as they were produced.
+    pub(crate) history: History,
     /// 0 for the main conversation, 1 for a subagent of it, and so on.
     pub(crate) depth: u32,
     pub(crate) tools: ToolRegistry,
+    /// The specs of `tools`, as the requests send them.
+    pub(crate) specs: Arc<[ToolSpec]>,
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) model: String,
-    pub(crate) system: String,
+    pub(crate) system: Arc<str>,
     pub(crate) effort: Option<Effort>,
     pub(crate) allowed_tools: Option<Vec<String>>,
     pub(crate) journal: Option<Arc<dyn Journal>>,
@@ -177,8 +183,8 @@ impl Session {
             let mut stream = self.provider.stream(Request {
                 model: self.model.clone(),
                 system: self.system.clone(),
-                messages: self.request_messages(),
-                tools: self.tools.specs(),
+                messages: self.history.request(),
+                tools: self.specs.clone(),
                 max_tokens: MAX_TOKENS,
                 effort: self.effort,
                 // One conversation is one cache key: its turns share their prefix.
@@ -290,26 +296,13 @@ impl Session {
         }
     }
 
-    /// Writes `message` to the journal as it is, adds it to the repaired history and waits until
+    /// Adds `message` to the history, writes its bytes to the journal as they are and waits until
     /// the journal holds it.
     pub(crate) async fn record(&mut self, message: Message) {
-        let written = self
-            .journal
-            .as_ref()
-            .map(|journal| journal.append(&self.id, &message));
-        repair::fold(&mut self.history, message);
-        if let Some(written) = written {
-            written.await;
+        let shared = self.history.record(message);
+        if let Some(journal) = &self.journal {
+            journal.append(&self.id, &shared).await;
         }
-    }
-
-    /// The history as [`crate::repair`] makes it of the journal.
-    fn request_messages(&self) -> Vec<Message> {
-        let closing = repair::closing(&self.history);
-        let mut messages = Vec::with_capacity(self.history.len() + usize::from(closing.is_some()));
-        messages.extend_from_slice(&self.history);
-        messages.extend(closing);
-        messages
     }
 
     /// Runs the calls of one message and returns their results, in the order of the calls.

@@ -4,8 +4,8 @@ use common::{FAR, Reply, TempDir, TestServer, collect, config, request, write_cl
 use futures::StreamExt;
 use serde_json::{Value, json};
 use tmrw_provider::{
-    AnthropicProvider, ContentBlock, ErrorKind, Message, Provider, Request, ResultBlock, Role,
-    Secret, StopReason, StreamEvent, ToolContent, ToolSpec, Usage,
+    AnthropicProvider, ContentBlock, ErrorKind, Message, Provider, Recorded, Request, ResultBlock,
+    Role, Secret, SharedMessage, StopReason, StreamEvent, ToolContent, ToolSpec, Usage,
 };
 
 const TOOLS_SSE: &str = include_str!("fixtures/message_tools.sse");
@@ -380,7 +380,8 @@ async fn tools_are_sent_in_the_anthropic_shape() {
         name: "get_weather".into(),
         description: "Weather".into(),
         input_schema: json!({"type": "object"}),
-    }];
+    }]
+    .into();
     let _: Vec<_> = provider.stream(req).collect().await;
 
     let body: Value = serde_json::from_str(&server.requests()[0].body).unwrap();
@@ -397,6 +398,11 @@ fn tool(name: &str, schema: Value) -> ToolSpec {
     }
 }
 
+/// A message as a journal row holds it.
+fn legacy(role: Role, json: &str) -> SharedMessage {
+    Recorded::parse(role, json.into()).unwrap().into_shared()
+}
+
 /// A conversation as the core resends it: the same history, one assistant and one user message
 /// longer at each turn.
 fn conversation(turns: usize) -> Request {
@@ -410,30 +416,37 @@ fn conversation(turns: usize) -> Request {
             "Grep",
             json!({"type": "object", "properties": {"pattern": {"type": "string"}}}),
         ),
-    ];
+    ]
+    .into();
     for turn in 0..turns {
-        req.messages.push(Message {
-            role: Role::Assistant,
-            content: vec![
-                ContentBlock::Thinking {
-                    thinking: format!("thought {turn}"),
-                    signature: "sig".into(),
-                },
-                ContentBlock::ToolUse {
-                    id: format!("toolu_{turn}"),
-                    name: "Read".into(),
-                    input: json!({"path": "a.rs", "limit": turn}),
-                },
-            ],
-        });
-        req.messages.push(Message {
-            role: Role::User,
-            content: vec![ContentBlock::ToolResult {
-                tool_use_id: format!("toolu_{turn}"),
-                content: "fn main() {}".into(),
-                is_error: false,
-            }],
-        });
+        req.messages.push(
+            Message {
+                role: Role::Assistant,
+                content: vec![
+                    ContentBlock::Thinking {
+                        thinking: format!("thought {turn}"),
+                        signature: "sig".into(),
+                    },
+                    ContentBlock::ToolUse {
+                        id: format!("toolu_{turn}"),
+                        name: "Read".into(),
+                        input: json!({"path": "a.rs", "limit": turn}),
+                    },
+                ],
+            }
+            .into(),
+        );
+        req.messages.push(
+            Message {
+                role: Role::User,
+                content: vec![ContentBlock::ToolResult {
+                    tool_use_id: format!("toolu_{turn}"),
+                    content: "fn main() {}".into(),
+                    is_error: false,
+                }],
+            }
+            .into(),
+        );
     }
     req
 }
@@ -504,6 +517,76 @@ async fn prefix_is_identical_byte_for_byte_between_two_turns() {
 }
 
 #[tokio::test]
+async fn the_messages_before_the_tail_go_out_with_the_same_bytes_at_the_next_turn() {
+    let (server, _dir, provider) =
+        with_fork_login(vec![Reply::sse(TOOLS_SSE), Reply::sse(TOOLS_SSE)]).await;
+
+    let bodies = sent_bodies(&provider, &server, vec![conversation(1), conversation(2)]).await;
+
+    // The tail of the first request carries the 5 min breakpoint; the second one resends the
+    // messages before it as they were, then goes on.
+    let (short, long) = (&bodies[0], &bodies[1]);
+    let history = short.find(r#""messages":["#).unwrap();
+    let tail = short.rfind(r#",{"content":[{"cache_control""#).unwrap();
+    assert_eq!(long.find(r#""messages":["#), Some(history));
+    assert!(tail > history);
+    assert!(long[history..].starts_with(&short[history..tail]));
+    assert!(short[history..tail].contains(r#""type":"tool_use""#));
+}
+
+#[tokio::test]
+async fn a_message_that_is_not_rebuilt_goes_out_exactly_as_it_was_given() {
+    let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
+    let odd = r#"[ {"type" : "text",  "text":"odd" } ]"#;
+    let mut req = request();
+    req.messages.push(legacy(Role::Assistant, odd));
+    req.messages.push(
+        Message {
+            role: Role::User,
+            content: vec![ContentBlock::Text {
+                text: "and then?".into(),
+            }],
+        }
+        .into(),
+    );
+
+    let bodies = sent_bodies(&provider, &server, vec![req]).await;
+
+    assert!(
+        bodies[0].contains(&format!(r#"{{"content":{odd},"role":"assistant"}}"#)),
+        "{}",
+        bodies[0]
+    );
+}
+
+/// A message read from a journal row that is not canonical: sent as it is, except when it ends the
+/// conversation, where it is rebuilt to carry the breakpoint. The next turn sends it as it is again,
+/// so the bytes before the breakpoint differ once: one cache miss after the upgrade.
+#[tokio::test]
+async fn a_legacy_tail_message_is_rebuilt_then_sent_as_it_was_stored() {
+    let (server, _dir, provider) =
+        with_fork_login(vec![Reply::sse(TOOLS_SSE), Reply::sse(TOOLS_SSE)]).await;
+    let odd = r#"[ {"type" : "text",  "text":"odd" } ]"#;
+    let mut first = request();
+    first.messages.push(legacy(Role::User, odd));
+    let mut second = first.clone();
+    second.messages.push(
+        Message {
+            role: Role::Assistant,
+            content: vec![ContentBlock::Text { text: "ok".into() }],
+        }
+        .into(),
+    );
+    let stored = format!(r#"{{"content":{odd},"role":"user"}}"#);
+
+    let bodies = sent_bodies(&provider, &server, vec![first, second]).await;
+
+    assert!(!bodies[0].contains(&stored), "{}", bodies[0]);
+    assert!(bodies[0].contains(r#""text":"odd","type":"text""#));
+    assert!(bodies[1].contains(&stored), "{}", bodies[1]);
+}
+
+#[tokio::test]
 async fn serialization_does_not_depend_on_key_insertion_order() {
     let (server, _dir, provider) =
         with_fork_login(vec![Reply::sse(TOOLS_SSE), Reply::sse(TOOLS_SSE)]).await;
@@ -514,14 +597,16 @@ async fn serialization_does_not_depend_on_key_insertion_order() {
         schema(
             r#"{"type":"object","required":["path"],"properties":{"path":{"type":"string","description":"p"}}}"#,
         ),
-    )];
+    )]
+    .into();
     let mut second = request();
     second.tools = vec![tool(
         "Read",
         schema(
             r#"{"properties":{"path":{"description":"p","type":"string"}},"required":["path"],"type":"object"}"#,
         ),
-    )];
+    )]
+    .into();
 
     let bodies = sent_bodies(&provider, &server, vec![first, second]).await;
 
@@ -554,12 +639,14 @@ async fn oauth_breakpoints_cover_tools_moved_system_and_last_block() {
 async fn deferred_tools_follow_the_last_breakpoint_and_carry_none() {
     let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
     let mut req = conversation(1);
-    req.tools
-        .extend(["mcp__a__one", "mcp__a__two"].map(|name| ToolSpec {
-            defer_loading: true,
-            ..tool(name, json!({"type": "object"}))
-        }));
-    req.messages[2] = Message {
+    let mut tools = req.tools.to_vec();
+    tools.extend(["mcp__a__one", "mcp__a__two"].map(|name| ToolSpec {
+        defer_loading: true,
+        ..tool(name, json!({"type": "object"}))
+    }));
+    req.tools = tools.into();
+    let mut messages: Vec<SharedMessage> = req.messages.iter().cloned().collect();
+    messages[2] = Message {
         role: Role::User,
         content: vec![ContentBlock::ToolResult {
             tool_use_id: "toolu_0".into(),
@@ -568,7 +655,9 @@ async fn deferred_tools_follow_the_last_breakpoint_and_carry_none() {
             }]),
             is_error: false,
         }],
-    };
+    }
+    .into();
+    req.messages = messages.into();
 
     let bodies = sent_bodies(&provider, &server, vec![req]).await;
 
@@ -596,32 +685,37 @@ async fn deferred_tools_follow_the_last_breakpoint_and_carry_none() {
 async fn a_server_tool_is_sent_as_its_definition_and_its_blocks_come_back_unchanged() {
     let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
     let mut req = conversation(1);
-    req.tools.insert(
+    let mut tools = req.tools.to_vec();
+    tools.insert(
         1,
         ToolSpec::server(
             "WebSearch",
             json!({ "type": "web_search_20250305", "name": "web_search", "max_uses": 8 }),
         ),
     );
+    req.tools = tools.into();
     let search = json!({ "query": "paris" });
     let results = json!([{ "type": "web_search_result", "url": "https://a.test", "encrypted_content": "EqgfCioI" }]);
-    req.messages.push(Message {
-        role: Role::Assistant,
-        content: vec![
-            ContentBlock::ServerToolUse {
-                id: "srvtoolu_1".into(),
-                name: "web_search".into(),
-                input: search.clone(),
-            },
-            ContentBlock::WebSearchToolResult {
-                tool_use_id: "srvtoolu_1".into(),
-                content: results.clone(),
-            },
-            ContentBlock::Text {
-                text: "Paris has 2 million people.".into(),
-            },
-        ],
-    });
+    req.messages.push(
+        Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::ServerToolUse {
+                    id: "srvtoolu_1".into(),
+                    name: "web_search".into(),
+                    input: search.clone(),
+                },
+                ContentBlock::WebSearchToolResult {
+                    tool_use_id: "srvtoolu_1".into(),
+                    content: results.clone(),
+                },
+                ContentBlock::Text {
+                    text: "Paris has 2 million people.".into(),
+                },
+            ],
+        }
+        .into(),
+    );
 
     let bodies = sent_bodies(&provider, &server, vec![req]).await;
 
@@ -665,18 +759,21 @@ async fn the_tail_point_skips_thinking_blocks() {
     let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
     let mut req = conversation(1);
     req.messages.truncate(1);
-    req.messages.push(Message {
-        role: Role::Assistant,
-        content: vec![
-            ContentBlock::Text {
-                text: "done".into(),
-            },
-            ContentBlock::Thinking {
-                thinking: "hm".into(),
-                signature: "sig".into(),
-            },
-        ],
-    });
+    req.messages.push(
+        Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::Text {
+                    text: "done".into(),
+                },
+                ContentBlock::Thinking {
+                    thinking: "hm".into(),
+                    signature: "sig".into(),
+                },
+            ],
+        }
+        .into(),
+    );
 
     let bodies = sent_bodies(&provider, &server, vec![req]).await;
 

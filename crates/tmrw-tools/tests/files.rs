@@ -454,3 +454,84 @@ async fn todo_write_replaces_the_list_and_clears_it_when_all_done() {
         .unwrap_err();
     assert!(empty.contains("empty content"), "{empty}");
 }
+
+async fn read_window(session: &Session, path: &Path, offset: usize, limit: usize) -> String {
+    session
+        .read
+        .call(json!({ "file_path": path, "offset": offset, "limit": limit }))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn read_numbers_lines_past_six_digits_without_padding() {
+    let session = Session::new();
+    let path = session.file("long.txt", &"x\n".repeat(1_000_001));
+    assert_eq!(
+        read_window(&session, &path, 999_999, 3).await,
+        "999999\tx\n1000000\tx\n1000001\tx"
+    );
+}
+
+#[tokio::test]
+async fn read_replaces_invalid_utf8_bytes_one_by_one() {
+    let session = Session::new();
+    let path = session.path("latin1.txt");
+    std::fs::write(&path, b"caf\xe9\nok\xff\xfe!\n").unwrap();
+    assert_eq!(
+        read(&session, &path).await.unwrap(),
+        "     1\tcaf\u{fffd}\n     2\tok\u{fffd}\u{fffd}!"
+    );
+}
+
+#[tokio::test]
+async fn read_drops_the_carriage_return_of_crlf_lines() {
+    let session = Session::new();
+    let path = session.file("crlf.txt", "one\r\ntwo\r\n\r\nthree\r\n");
+    assert_eq!(
+        read(&session, &path).await.unwrap(),
+        "     1\tone\n     2\ttwo\n     3\t\n     4\tthree"
+    );
+}
+
+#[tokio::test]
+async fn read_cuts_a_line_at_2000_characters_not_bytes() {
+    let session = Session::new();
+    let content = format!(
+        "{}\n{}\n{}\n{}\n",
+        "é".repeat(2001),
+        "é".repeat(2000),
+        "x".repeat(2001),
+        "日".repeat(2500)
+    );
+    let path = session.file("wide.txt", &content);
+    let expected = format!(
+        "     1\t{}\n     2\t{}\n     3\t{}\n     4\t{}",
+        "é".repeat(2000),
+        "é".repeat(2000),
+        "x".repeat(2000),
+        "日".repeat(2000)
+    );
+    assert_eq!(read(&session, &path).await.unwrap(), expected);
+}
+
+#[tokio::test]
+async fn read_reports_an_empty_file() {
+    let session = Session::new();
+    let path = session.file("empty.txt", "");
+    assert_eq!(read(&session, &path).await.unwrap(), "(the file is empty)");
+}
+
+#[tokio::test]
+async fn read_counts_the_last_line_with_or_without_a_final_newline() {
+    let session = Session::new();
+    let bare = session.file("bare.txt", "a\nb");
+    let ended = session.file("ended.txt", "a\nb\n");
+    let blank = session.file("blank.txt", "\n");
+    assert_eq!(read(&session, &bare).await.unwrap(), "     1\ta\n     2\tb");
+    assert_eq!(
+        read(&session, &ended).await.unwrap(),
+        "     1\ta\n     2\tb"
+    );
+    assert_eq!(read(&session, &blank).await.unwrap(), "     1\t");
+}

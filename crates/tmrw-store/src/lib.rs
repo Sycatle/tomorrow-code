@@ -10,9 +10,10 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use tmrw_provider::{AccountSwitch, ContentBlock, Message, Role};
+use tmrw_provider::{AccountSwitch, Role, SharedMessage};
 
-pub use tmrw_core::{INTERRUPTED, repair};
+pub use tmrw_core::INTERRUPTED;
+use tmrw_core::JournaledMessage;
 pub use writer::Writer;
 
 /// Messages read per query when a session is loaded: memory stays bounded by the page.
@@ -24,8 +25,6 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("journal database: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("journal content: {0}")]
-    Json(#[from] serde_json::Error),
 }
 
 /// Rows are only ever inserted: triggers abort any `UPDATE` or `DELETE`. The schema version is
@@ -173,17 +172,14 @@ impl Journal {
             .is_some())
     }
 
-    pub fn append(&self, session_id: &str, message: &Message) -> Result<(), Error> {
-        let role = match message.role {
-            Role::User => "user",
-            Role::Assistant => "assistant",
-        };
+    /// Writes the bytes of `message` as they are.
+    pub fn append(&self, session_id: &str, message: &SharedMessage) -> Result<(), Error> {
         self.conn.execute(
             "INSERT INTO messages (session_id, role, content, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![
                 session_id,
-                role,
-                serde_json::to_string(&message.content)?,
+                role_name(message.role()),
+                message.content_json(),
                 now_ms()
             ],
         )?;
@@ -191,9 +187,16 @@ impl Journal {
     }
 
     /// The messages of a session in the order they were appended, as the journal holds them: a
-    /// session killed mid-call has a `tool_use` without its `tool_result`. Run them through
-    /// [`repair`] before sending them to a model.
-    pub fn messages(&self, session_id: &str) -> Result<Vec<Message>, Error> {
+    /// session killed mid-call has a `tool_use` without its `tool_result`. The session repairs
+    /// them when it reads them back (`ResumedHistory::parse` in `tmrw-core`).
+    ///
+    /// The rows are not parsed here: the session reads each one when it opens, and refuses to
+    /// start on one it cannot read. A message keeps the text it was stored with, which the
+    /// session then sends as it is. A row written before #58 may list the keys of its blocks in
+    /// another order than the canonical one, or space them; it is sent unchanged, so the bytes
+    /// of a resumed history differ from the ones sent before the upgrade. The first request
+    /// after the upgrade is therefore one prompt-cache miss, and the next ones hit again.
+    pub fn messages(&self, session_id: &str) -> Result<Vec<JournaledMessage>, Error> {
         let mut statement = self.conn.prepare_cached(
             "SELECT seq, role, content FROM messages WHERE session_id = ?1 AND seq > ?2
              ORDER BY seq LIMIT ?3",
@@ -208,13 +211,13 @@ impl Journal {
                 after = row.get(0)?;
                 let role = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
                 let content = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
-                messages.push(Message {
+                messages.push(JournaledMessage {
                     role: if role == "assistant" {
                         Role::Assistant
                     } else {
                         Role::User
                     },
-                    content: serde_json::from_str::<Vec<ContentBlock>>(content)?,
+                    json: content.to_owned(),
                 });
             }
             if read < PAGE {
@@ -285,6 +288,13 @@ fn migrate(conn: &Connection) -> Result<(), Error> {
         [],
     )?;
     Ok(())
+}
+
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::User => "user",
+        Role::Assistant => "assistant",
+    }
 }
 
 fn now_ms() -> i64 {

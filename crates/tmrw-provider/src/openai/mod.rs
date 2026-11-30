@@ -7,14 +7,15 @@
 mod sse;
 
 use crate::accounts::{Account, AccountPlan, Method};
-use crate::anthropic::{canonical, describe, in_account, network_error};
+use crate::anthropic::{describe, in_account, network_error};
 use crate::auth::{self, AuthStore, OAuthTokens, StoredCredential, TokenFile};
 use crate::quota::{Exhausted, Quota};
 use crate::secret::Secret;
+use crate::shared::{Body, Fragment, Plain, WireFormat, joined};
 use crate::sse::SseParser;
 use crate::{
-    AccountSwitch, CacheMode, Capabilities, ContentBlock, Effort, ErrorKind, Provider,
-    ProviderError, Request, ResultBlock, Role, StreamEvent, ToolContent, ToolSpec,
+    AccountSwitch, CacheMode, Capabilities, ContentBlock, Effort, ErrorKind, Message, Provider,
+    ProviderError, Request, Role, StreamEvent, ToolSpec,
 };
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
@@ -22,7 +23,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sse::Decoder;
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -116,6 +117,12 @@ impl OpenAiProvider {
                 active: AtomicUsize::new(0),
             }),
         }
+    }
+
+    /// The body of an API request, for the benches and the tests.
+    #[cfg(any(test, feature = "bench"))]
+    pub(crate) fn api_body(&self, request: &Request) -> Body {
+        self.inner.body(request, false)
     }
 }
 
@@ -384,10 +391,12 @@ impl Inner {
             false => &self.config.api_base_url,
         };
         let response = self
-            .http
-            .post(format!("{base}/responses"))
-            .headers(headers(credential, request))
-            .body(self.body(request, subscription))
+            .body(request, subscription)
+            .attach(
+                self.http
+                    .post(format!("{base}/responses"))
+                    .headers(headers(credential, request)),
+            )
             .send()
             .await
             .map_err(|error| failed(network_error(error)))?;
@@ -429,14 +438,13 @@ impl Inner {
         })
     }
 
-    fn body(&self, request: &Request, subscription: bool) -> String {
+    fn body(&self, request: &Request, subscription: bool) -> Body {
         let reasoning = is_reasoning(&request.model);
-        let referenced = referenced_tools(request);
         let tools: Vec<Value> = request
             .tools
             .iter()
             .filter(|tool| !tool.is_server())
-            .filter(|tool| !tool.defer_loading || referenced.contains(tool.name.as_str()))
+            .filter(|tool| !tool.defer_loading || request.messages.references(&tool.name))
             .map(function_tool)
             .collect();
         let mut body = json!({
@@ -445,7 +453,6 @@ impl Inner {
                 true => FALLBACK_INSTRUCTIONS,
                 false => &request.system,
             },
-            "input": input(request),
             "stream": true,
             "store": false,
             "parallel_tool_calls": true,
@@ -472,7 +479,10 @@ impl Inner {
                 body["prompt_cache_retention"] = retention.as_str().into();
             }
         }
-        canonical(body).to_string()
+        let input = request
+            .messages
+            .prefix(&Plain(Responses), None, request.messages.len());
+        Body::new(body, "input", |body| body.runs(&input.runs))
     }
 }
 
@@ -554,28 +564,6 @@ fn wire_effort(model: &str, effort: Effort) -> &'static str {
     effort.min(highest).as_str()
 }
 
-/// The names the history already referenced through a `tool_reference`: those deferred tools are
-/// sent from then on. OpenAI has no deferred loading, so a tool is either sent or not.
-pub(crate) fn referenced_tools(request: &Request) -> HashSet<&str> {
-    request
-        .messages
-        .iter()
-        .flat_map(|message| &message.content)
-        .filter_map(|block| match block {
-            ContentBlock::ToolResult {
-                content: ToolContent::Blocks(blocks),
-                ..
-            } => Some(blocks),
-            _ => None,
-        })
-        .flatten()
-        .filter_map(|block| match block {
-            ResultBlock::ToolReference { tool_name } => Some(tool_name.as_str()),
-            ResultBlock::Text { .. } => None,
-        })
-        .collect()
-}
-
 fn function_tool(tool: &ToolSpec) -> Value {
     let mut parameters = tool.input_schema.clone();
     if let Some(schema) = parameters.as_object_mut() {
@@ -590,65 +578,72 @@ fn function_tool(tool: &ToolSpec) -> Value {
     })
 }
 
-/// The conversation as Responses input items, in order. Text of one turn is grouped in one
-/// message item; tool calls and results are items of their own.
-fn input(request: &Request) -> Vec<Value> {
-    let mut items = Vec::new();
-    for message in &request.messages {
-        let (role, kind) = match message.role {
-            Role::User => ("user", "input_text"),
-            Role::Assistant => ("assistant", "output_text"),
-        };
-        let mut text: Vec<Value> = Vec::new();
-        let flush = |text: &mut Vec<Value>, items: &mut Vec<Value>| {
-            if !text.is_empty() {
-                items.push(
-                    json!({ "type": "message", "role": role, "content": std::mem::take(text) }),
-                );
-            }
-        };
-        for block in &message.content {
-            match block {
-                ContentBlock::Text { text: part } => {
-                    text.push(json!({ "type": kind, "text": part }))
-                }
-                ContentBlock::Thinking { signature, .. } => {
-                    if let Some(item) = signature
-                        .strip_prefix(REASONING_PREFIX)
-                        .and_then(|json| serde_json::from_str::<Value>(json).ok())
-                    {
-                        flush(&mut text, &mut items);
-                        items.push(item);
-                    }
-                }
-                ContentBlock::ToolUse { id, name, input } => {
-                    flush(&mut text, &mut items);
-                    items.push(json!({
-                        "type": "function_call",
-                        "call_id": id,
-                        "name": name,
-                        "arguments": input.to_string(),
-                    }));
-                }
-                ContentBlock::ToolResult {
-                    tool_use_id,
-                    content,
-                    ..
-                } => {
-                    flush(&mut text, &mut items);
-                    items.push(json!({
-                        "type": "function_call_output",
-                        "call_id": tool_use_id,
-                        "output": content.text(),
-                    }));
-                }
-                // Tools the API ran itself belong to Anthropic's conversation.
-                ContentBlock::ServerToolUse { .. } | ContentBlock::WebSearchToolResult { .. } => {}
-            }
-        }
-        flush(&mut text, &mut items);
+/// The Responses API way of writing a message.
+struct Responses;
+
+impl WireFormat for Responses {
+    type Variant = ();
+
+    fn variant(&self) {}
+
+    fn translate(&self, message: &Message) -> Fragment {
+        input(message).into()
     }
-    items
+}
+
+/// A message as Responses input items, comma-separated. Text of one turn is grouped in one
+/// message item; tool calls and results are items of their own.
+fn input(message: &Message) -> String {
+    let mut items = Vec::new();
+    let (role, kind) = match message.role {
+        Role::User => ("user", "input_text"),
+        Role::Assistant => ("assistant", "output_text"),
+    };
+    let mut text: Vec<Value> = Vec::new();
+    let flush = |text: &mut Vec<Value>, items: &mut Vec<Value>| {
+        if !text.is_empty() {
+            items.push(json!({ "type": "message", "role": role, "content": std::mem::take(text) }));
+        }
+    };
+    for block in &message.content {
+        match block {
+            ContentBlock::Text { text: part } => text.push(json!({ "type": kind, "text": part })),
+            ContentBlock::Thinking { signature, .. } => {
+                if let Some(item) = signature
+                    .strip_prefix(REASONING_PREFIX)
+                    .and_then(|json| serde_json::from_str::<Value>(json).ok())
+                {
+                    flush(&mut text, &mut items);
+                    items.push(item);
+                }
+            }
+            ContentBlock::ToolUse { id, name, input } => {
+                flush(&mut text, &mut items);
+                items.push(json!({
+                    "type": "function_call",
+                    "call_id": id,
+                    "name": name,
+                    "arguments": input.to_string(),
+                }));
+            }
+            ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                ..
+            } => {
+                flush(&mut text, &mut items);
+                items.push(json!({
+                    "type": "function_call_output",
+                    "call_id": tool_use_id,
+                    "output": content.text(),
+                }));
+            }
+            // Tools the API ran itself belong to Anthropic's conversation.
+            ContentBlock::ServerToolUse { .. } | ContentBlock::WebSearchToolResult { .. } => {}
+        }
+    }
+    flush(&mut text, &mut items);
+    joined(items)
 }
 
 /// What the API reports about a failure, in any of the shapes it uses: the `error` object of an

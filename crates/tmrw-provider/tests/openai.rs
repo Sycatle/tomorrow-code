@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use tmrw_provider::{
     Account, AccountPlan, AccountRegistry, AuthStore, CacheMode, ContentBlock, Effort, ErrorKind,
     Message, Method, OPENAI, OpenAiConfig, OpenAiProvider, Provider, ProviderError, Request,
-    ResultBlock, Role, Secret, Source, StopReason, StreamEvent, TokenState, ToolContent, ToolSpec,
-    Usage, import_account, login_account_api_key_for, logout_account, route,
+    ResultBlock, Role, Secret, SharedMessage, Source, StopReason, StreamEvent, TokenState,
+    ToolContent, ToolSpec, Usage, import_account, login_account_api_key_for, logout_account, route,
 };
 
 type Events = Vec<Result<StreamEvent, ProviderError>>;
@@ -237,17 +237,21 @@ async fn reasoning_summaries_stream_and_the_encrypted_state_comes_back_on_the_ne
     assert_eq!(thinking, "Checking the file\n\nThen edit it");
 
     let mut next = gpt();
-    next.messages.push(message.clone());
-    next.messages.push(Message {
-        role: Role::User,
-        content: vec![ContentBlock::ToolResult {
-            tool_use_id: "call_Fixture0001".into(),
-            content: "contents".into(),
-            is_error: false,
-        }],
-    });
+    next.messages.push(message.clone().into());
+    next.messages.push(
+        Message {
+            role: Role::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "call_Fixture0001".into(),
+                content: "contents".into(),
+                is_error: false,
+            }],
+        }
+        .into(),
+    );
     // A reasoning block of Anthropic's has another signature and is never sent to OpenAI.
-    next.messages.insert(
+    let mut messages: Vec<SharedMessage> = next.messages.iter().cloned().collect();
+    messages.insert(
         0,
         Message {
             role: Role::Assistant,
@@ -255,8 +259,10 @@ async fn reasoning_summaries_stream_and_the_encrypted_state_comes_back_on_the_ne
                 thinking: "claude thought".into(),
                 signature: "EqQBCkYI".into(),
             }],
-        },
+        }
+        .into(),
     );
+    next.messages = messages.into();
     server.requests();
     run(&provider, next).await;
 
@@ -296,7 +302,7 @@ async fn a_chatgpt_request_is_stateless_and_carries_the_codex_headers() {
     let mut asked = gpt();
     asked.effort = Some(Effort::XHigh);
     asked.cache_key = Some("session-42".into());
-    asked.tools = vec![tool("Read", false), tool("Later", true)];
+    asked.tools = vec![tool("Read", false), tool("Later", true)].into();
 
     run(&provider, asked).await;
 
@@ -345,22 +351,25 @@ async fn a_deferred_tool_is_sent_once_a_tool_reference_named_it() {
     let dir = TempDir::new();
     let provider = chatgpt_provider(&server, &dir).await;
     let mut asked = gpt();
-    asked.tools = vec![tool("Read", false), tool("Later", true)];
-    asked.messages.push(Message {
-        role: Role::User,
-        content: vec![ContentBlock::ToolResult {
-            tool_use_id: "call_1".into(),
-            content: ToolContent::Blocks(vec![
-                ResultBlock::Text {
-                    text: "Later: does things".into(),
-                },
-                ResultBlock::ToolReference {
-                    tool_name: "Later".into(),
-                },
-            ]),
-            is_error: false,
-        }],
-    });
+    asked.tools = vec![tool("Read", false), tool("Later", true)].into();
+    asked.messages.push(
+        Message {
+            role: Role::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "call_1".into(),
+                content: ToolContent::Blocks(vec![
+                    ResultBlock::Text {
+                        text: "Later: does things".into(),
+                    },
+                    ResultBlock::ToolReference {
+                        tool_name: "Later".into(),
+                    },
+                ]),
+                is_error: false,
+            }],
+        }
+        .into(),
+    );
 
     run(&provider, asked).await;
 

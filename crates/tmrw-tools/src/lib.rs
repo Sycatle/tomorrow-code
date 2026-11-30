@@ -23,7 +23,7 @@ mod websearch;
 mod write;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use futures::future::BoxFuture;
 use serde::de::DeserializeOwned;
@@ -74,13 +74,30 @@ pub trait Tool: Send + Sync {
     }
 }
 
+/// A tool and the name its spec gave it when it was registered: a lookup by name builds no spec.
+struct Registered {
+    name: String,
+    tool: Arc<dyn Tool>,
+}
+
+impl Registered {
+    fn new(tool: Arc<dyn Tool>) -> Self {
+        Self {
+            name: tool.spec().name,
+            tool,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ToolRegistry {
-    tools: Vec<Arc<dyn Tool>>,
+    tools: Vec<Registered>,
     /// Tools the model finds with [`ToolSearch`] and calls by name: `specs()` lists them last,
     /// marked `defer_loading`, so that they stay out of the cached prefix.
-    deferred: Vec<Arc<dyn Tool>>,
+    deferred: Vec<Registered>,
     background: Option<Arc<Background>>,
+    /// `specs()` as the requests send them, built once; any change to the tools drops it.
+    shared_specs: OnceLock<Arc<[ToolSpec]>>,
 }
 
 impl ToolRegistry {
@@ -100,19 +117,21 @@ impl ToolRegistry {
     }
 
     pub fn register(&mut self, tool: impl Tool + 'static) {
-        self.tools.push(Arc::new(tool));
+        self.register_shared(Arc::new(tool));
     }
 
     /// Registers a tool that other registries share too, such as `Task`: one agent list and one
     /// description, so that a subagent with the same tools sends the same tool prefix.
     pub fn register_shared(&mut self, tool: Arc<dyn Tool>) {
-        self.tools.push(tool);
+        self.tools.push(Registered::new(tool));
+        self.shared_specs.take();
     }
 
     /// Keeps the tools, deferred ones included, for which `keep` returns true, in their order.
     pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
-        self.tools.retain(|tool| keep(&tool.spec().name));
-        self.deferred.retain(|tool| keep(&tool.spec().name));
+        self.tools.retain(|entry| keep(&entry.name));
+        self.deferred.retain(|entry| keep(&entry.name));
+        self.shared_specs.take();
     }
 
     /// The subagents that run in the background for the sessions of this registry; the agent loop
@@ -128,7 +147,8 @@ impl ToolRegistry {
     /// A tool the request lists with `defer_loading`: the model calls it once [`ToolSearch`] has
     /// returned a reference to it. Call [`Self::enable_tool_search`] once all are registered.
     pub fn register_deferred(&mut self, tool: impl Tool + 'static) {
-        self.deferred.push(Arc::new(tool));
+        self.deferred.push(Registered::new(Arc::new(tool)));
+        self.shared_specs.take();
     }
 
     /// Adds [`ToolSearch`] over the deferred tools, unless there are none: then `specs()` stays
@@ -139,7 +159,11 @@ impl ToolRegistry {
         if self.deferred.is_empty() {
             return;
         }
-        let names = self.deferred.iter().map(|tool| tool.spec()).collect();
+        let names = self
+            .deferred
+            .iter()
+            .map(|entry| entry.tool.spec())
+            .collect();
         self.register(ToolSearch::new(names, !deferred_tools));
     }
 
@@ -149,20 +173,38 @@ impl ToolRegistry {
     pub fn specs(&self) -> Vec<ToolSpec> {
         self.tools
             .iter()
-            .map(|tool| tool.spec())
-            .chain(self.deferred.iter().map(|tool| ToolSpec {
+            .map(|entry| entry.tool.spec())
+            .chain(self.deferred.iter().map(|entry| ToolSpec {
                 defer_loading: true,
-                ..tool.spec()
+                ..entry.tool.spec()
             }))
             .collect()
+    }
+
+    /// [`Self::specs`], built once per registry and shared by what sends them: a request does not
+    /// copy the schemas. A registry changed afterwards builds them again.
+    pub fn shared_specs(&self) -> Arc<[ToolSpec]> {
+        self.shared_specs
+            .get_or_init(|| self.specs().into())
+            .clone()
+    }
+
+    /// Takes `specs`, built by another registry, instead of building them: for a factory that
+    /// opens many registries of the same tools. Ignored unless they list exactly the names of this
+    /// registry, in the order of [`Self::specs`].
+    pub fn adopt_specs(&mut self, specs: Arc<[ToolSpec]>) {
+        let names = self.tools.iter().chain(&self.deferred).map(|e| &e.name);
+        if names.eq(specs.iter().map(|spec| &spec.name)) {
+            self.shared_specs = OnceLock::from(specs);
+        }
     }
 
     pub fn get(&self, name: &str) -> Option<&dyn Tool> {
         self.tools
             .iter()
             .chain(&self.deferred)
-            .map(|tool| tool.as_ref())
-            .find(|tool| tool.spec().name == name)
+            .find(|entry| entry.name == name)
+            .map(|entry| entry.tool.as_ref())
     }
 }
 

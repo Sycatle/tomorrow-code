@@ -10,11 +10,12 @@ mod repair;
 mod sse;
 
 use crate::anthropic::network_error;
-use crate::openai::referenced_tools;
+use crate::shared::{Body, Fragment, Plain, WireFormat, joined};
 use crate::{
-    CacheMode, Capabilities, ContentBlock, ErrorKind, Provider, ProviderError, Request, Role,
-    StreamEvent, split_endpoint,
+    CacheMode, Capabilities, ContentBlock, ErrorKind, Message, Provider, ProviderError, Request,
+    Role, StreamEvent, split_endpoint,
 };
+use bytes::Bytes;
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -368,14 +369,15 @@ impl Inner {
                     })?,
             ),
         };
-        let response = self
-            .http
-            .post(format!(
-                "{}/chat/completions",
-                endpoint.base_url.trim_end_matches('/')
-            ))
-            .headers(headers(key.map(String::as_str)))
-            .body(crate::anthropic::canonical(body(endpoint, model, request)).to_string())
+        let response = body(endpoint, model, request)
+            .attach(
+                self.http
+                    .post(format!(
+                        "{}/chat/completions",
+                        endpoint.base_url.trim_end_matches('/')
+                    ))
+                    .headers(headers(key.map(String::as_str))),
+            )
             .send()
             .await
             .map_err(|error| unreachable_endpoint(endpoint, error))?;
@@ -438,13 +440,18 @@ fn headers(key: Option<&str>) -> HeaderMap {
     headers
 }
 
-fn body(endpoint: &Endpoint, model: &str, request: &Request) -> Value {
-    let referenced = referenced_tools(request);
+/// The body of a request, for the benches and the tests.
+#[cfg(any(test, feature = "bench"))]
+pub(crate) fn request_body(endpoint: &Endpoint, model: &str, request: &Request) -> Body {
+    body(endpoint, model, request)
+}
+
+fn body(endpoint: &Endpoint, model: &str, request: &Request) -> Body {
     let tools: Vec<Value> = request
         .tools
         .iter()
         .filter(|tool| !tool.is_server())
-        .filter(|tool| !tool.defer_loading || referenced.contains(tool.name.as_str()))
+        .filter(|tool| !tool.defer_loading || request.messages.references(&tool.name))
         .map(|tool| {
             let mut parameters = tool.input_schema.clone();
             if let Some(schema) = parameters.as_object_mut() {
@@ -462,7 +469,6 @@ fn body(endpoint: &Endpoint, model: &str, request: &Request) -> Value {
         .collect();
     let mut body = json!({
         "model": model,
-        "messages": messages(endpoint, request),
         "stream": true,
         "stream_options": { "include_usage": true },
     });
@@ -472,63 +478,88 @@ fn body(endpoint: &Endpoint, model: &str, request: &Request) -> Value {
     if request.max_tokens > 0 {
         body["max_tokens"] = request.max_tokens.into();
     }
-    body
+    let format = Plain(ChatMessages {
+        short_ids: endpoint.short_tool_ids,
+    });
+    let history = request
+        .messages
+        .prefix(&format, None, request.messages.len());
+    Body::new(body, "messages", |body| {
+        if !request.system.is_empty() {
+            let system = json!({ "role": "system", "content": request.system });
+            body.item([Bytes::from(joined(vec![system]))]);
+        }
+        body.runs(&history.runs);
+    })
 }
 
-/// The conversation as Chat Completions messages. Tool results are messages of their own, and
-/// come before the text of the user message that carried them. Thinking is not sent back: no
-/// server of the family takes it.
-fn messages(endpoint: &Endpoint, request: &Request) -> Vec<Value> {
-    let id = |id: &str| match endpoint.short_tool_ids {
+/// The Chat Completions way of writing a message, with the ids of tool calls as the endpoint
+/// takes them.
+struct ChatMessages {
+    short_ids: bool,
+}
+
+impl WireFormat for ChatMessages {
+    type Variant = bool;
+
+    fn variant(&self) -> bool {
+        self.short_ids
+    }
+
+    fn translate(&self, message: &Message) -> Fragment {
+        messages(self.short_ids, message).into()
+    }
+}
+
+/// A message as Chat Completions messages, comma-separated. Tool results are messages of their
+/// own, and come before the text of the user message that carried them. Thinking is not sent
+/// back: no server of the family takes it.
+fn messages(short_ids: bool, message: &Message) -> String {
+    let id = |id: &str| match short_ids {
         true => short_id(id),
         false => id.to_owned(),
     };
     let mut messages = Vec::new();
-    if !request.system.is_empty() {
-        messages.push(json!({ "role": "system", "content": request.system }));
-    }
-    for message in &request.messages {
-        let mut text = Vec::new();
-        let mut calls = Vec::new();
-        for block in &message.content {
-            match block {
-                ContentBlock::Text { text: part } if !part.is_empty() => text.push(part.as_str()),
-                ContentBlock::ToolUse {
-                    id: call_id,
-                    name,
-                    input,
-                } => calls.push(json!({
-                    "id": id(call_id),
-                    "type": "function",
-                    "function": { "name": name, "arguments": input.to_string() },
-                })),
-                ContentBlock::ToolResult {
-                    tool_use_id,
-                    content,
-                    ..
-                } => messages.push(json!({
-                    "role": "tool",
-                    "tool_call_id": id(tool_use_id),
-                    "content": content.text(),
-                })),
-                _ => {}
-            }
-        }
-        match message.role {
-            Role::User if !text.is_empty() => {
-                messages.push(json!({ "role": "user", "content": text.join("\n\n") }));
-            }
-            Role::Assistant if !text.is_empty() || !calls.is_empty() => {
-                let mut assistant = json!({ "role": "assistant", "content": text.join("\n\n") });
-                if !calls.is_empty() {
-                    assistant["tool_calls"] = calls.into();
-                }
-                messages.push(assistant);
-            }
+    let mut text = Vec::new();
+    let mut calls = Vec::new();
+    for block in &message.content {
+        match block {
+            ContentBlock::Text { text: part } if !part.is_empty() => text.push(part.as_str()),
+            ContentBlock::ToolUse {
+                id: call_id,
+                name,
+                input,
+            } => calls.push(json!({
+                "id": id(call_id),
+                "type": "function",
+                "function": { "name": name, "arguments": input.to_string() },
+            })),
+            ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                ..
+            } => messages.push(json!({
+                "role": "tool",
+                "tool_call_id": id(tool_use_id),
+                "content": content.text(),
+            })),
             _ => {}
         }
     }
-    messages
+    match message.role {
+        Role::User if !text.is_empty() => {
+            messages.push(json!({ "role": "user", "content": text.join("\n\n") }));
+        }
+        Role::Assistant if !text.is_empty() || !calls.is_empty() => {
+            let mut assistant = json!({ "role": "assistant", "content": text.join("\n\n") });
+            if !calls.is_empty() {
+                assistant["tool_calls"] = calls.into();
+            }
+            messages.push(assistant);
+        }
+        _ => {}
+    }
+    joined(messages)
 }
 
 /// Nine letters and digits derived from the id, the same each time it is asked.

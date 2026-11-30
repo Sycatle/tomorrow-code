@@ -6,7 +6,7 @@
 //! an agent reading files and running commands produces.
 
 use serde_json::json;
-use tmrw_provider::{ContentBlock, Message, Request, Role};
+use tmrw_provider::{ContentBlock, Message, Request, Role, SharedMessage};
 use tmrw_tools::ToolRegistry;
 
 /// A xorshift generator: the bench must not depend on `rand` and must replay identically.
@@ -163,9 +163,9 @@ pub fn history(turns: usize, seed: u64) -> Vec<Message> {
 pub fn request(turns: usize) -> Request {
     Request {
         model: "claude-sonnet-4-5".into(),
-        system: text(&mut Rng::new(7), 8_000),
-        messages: history(turns, 42),
-        tools: ToolRegistry::core(".").specs(),
+        system: text(&mut Rng::new(7), 8_000).into(),
+        messages: history(turns, 42).iter().map(SharedMessage::new).collect(),
+        tools: ToolRegistry::core(".").specs().into(),
         max_tokens: 32_000,
         effort: None,
         cache_key: Some("session-0".into()),

@@ -13,12 +13,12 @@ const C1_ST: char = '\u{9c}';
 
 pub(crate) fn strip_content(content: ToolContent) -> ToolContent {
     match content {
-        ToolContent::Text(text) => ToolContent::Text(strip(&text)),
+        ToolContent::Text(text) => ToolContent::Text(clean(text)),
         ToolContent::Blocks(blocks) => ToolContent::Blocks(
             blocks
                 .into_iter()
                 .map(|block| match block {
-                    ResultBlock::Text { text } => ResultBlock::Text { text: strip(&text) },
+                    ResultBlock::Text { text } => ResultBlock::Text { text: clean(text) },
                     other => other,
                 })
                 .collect(),
@@ -26,11 +26,27 @@ pub(crate) fn strip_content(content: ToolContent) -> ToolContent {
     }
 }
 
+/// `text`, as it is when it holds no escape.
+fn clean(text: String) -> String {
+    match may_hold_escape(&text) {
+        true => strip(&text),
+        false => text,
+    }
+}
+
+/// Whether `text` may hold an escape: it has an ESC byte, or a byte that starts a U+0080 to
+/// U+00BF character (the C1 forms are two bytes, `C2 9B` and `C2 9D`). The second one also starts
+/// other characters, which the full pass keeps: this only has to never miss one.
+fn may_hold_escape(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.contains(&0x1b) || bytes.contains(&0xc2)
+}
+
 /// `text` without CSI (`ESC [`), OSC (`ESC ]`), DCS, SOS, PM and APC strings, character-set
 /// selections (`ESC ( B`) and two-character escapes (`ESC 7`). A string sequence ends at BEL, at ST
 /// (`ESC \`) or at the end of its line, so that an unterminated one never swallows what follows.
 pub(crate) fn strip(text: &str) -> String {
-    if !text.contains([ESC, C1_CSI, C1_OSC]) {
+    if !may_hold_escape(text) {
         return text.to_string();
     }
     let mut out = String::with_capacity(text.len());
@@ -130,6 +146,25 @@ mod tests {
         let text = "héllo\tworld\r\nline 2 ✓\n";
         assert_eq!(strip(text), text);
         assert_eq!(strip("50%\r\x1b[K100%\n"), "50%\r100%\n");
+    }
+
+    #[test]
+    fn c1_controls_other_than_csi_and_osc_and_accents_come_out_unchanged() {
+        // U+0080..U+00BF start with the byte C2, which sends the text through the full pass.
+        let c1 = ('\u{80}'..='\u{bf}')
+            .filter(|&ch| ch != C1_CSI && ch != C1_OSC)
+            .collect::<String>();
+        let text = format!("a{c1}é\u{a0}\u{9c}z");
+        assert_eq!(strip(&text), text);
+        assert_eq!(
+            strip_content(ToolContent::Text(text.clone())),
+            ToolContent::Text(text)
+        );
+        assert_eq!(strip("é"), "é");
+        assert_eq!(
+            strip_content(ToolContent::Text("é".into())),
+            ToolContent::Text("é".into())
+        );
     }
 
     #[test]

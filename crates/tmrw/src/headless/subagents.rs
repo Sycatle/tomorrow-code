@@ -3,7 +3,7 @@
 //! every call a subagent makes.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::json;
 use tmrw_context::{EditFormat, Profile, ToolSet};
@@ -65,6 +65,8 @@ pub fn registry(
         permissions,
     ));
     runner.install(&task);
+    // The sessions of this factory get the same tools: the specs are built for the first one.
+    let specs = OnceLock::new();
     let factory: ToolFactory = Arc::new(move || {
         let mut tools = host.tools();
         if host.profile.tools == ToolSet::Full {
@@ -72,6 +74,7 @@ pub fn registry(
         }
         tools.enable_tool_search(capabilities.deferred_tools);
         tools.set_background(background.clone());
+        tools.adopt_specs(specs.get_or_init(|| tools.shared_specs()).clone());
         tools
     });
     (factory, shells)

@@ -264,13 +264,17 @@ pub fn request() -> Request {
     Request {
         model: "claude-sonnet-4-5".into(),
         system: "Be brief.".into(),
-        messages: vec![Message {
-            role: Role::User,
-            content: vec![ContentBlock::Text {
-                text: "Weather in Paris?".into(),
-            }],
-        }],
-        tools: vec![],
+        messages: vec![
+            Message {
+                role: Role::User,
+                content: vec![ContentBlock::Text {
+                    text: "Weather in Paris?".into(),
+                }],
+            }
+            .into(),
+        ]
+        .into(),
+        tools: vec![].into(),
         max_tokens: 1024,
         ..Request::default()
     }

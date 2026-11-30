@@ -14,19 +14,37 @@ pub struct FileState(Arc<Mutex<HashMap<PathBuf, Seen>>>);
 
 #[derive(Clone)]
 pub(crate) struct Seen {
-    len: usize,
-    hash: u64,
-    /// The text, for a file small enough to diff against.
-    pub content: Option<Arc<str>>,
+    body: Body,
     /// The first line and the line count of the Read that saw it; `None` when Edit or Write
     /// produced the content.
     pub window: Option<(usize, usize)>,
 }
 
+#[derive(Clone)]
+enum Body {
+    /// The text, for a file small enough to diff against.
+    Text(Arc<str>),
+    Digest {
+        len: usize,
+        hash: u64,
+    },
+}
+
 impl Seen {
     /// Whether `current` is what was seen.
     pub fn matches(&self, current: &str) -> bool {
-        self.len == current.len() && self.hash == hash(current)
+        match &self.body {
+            Body::Text(text) => &**text == current,
+            Body::Digest { len, hash: seen } => *len == current.len() && *seen == hash(current),
+        }
+    }
+
+    /// What was seen, when it was kept whole.
+    pub fn text(&self) -> Option<&str> {
+        match &self.body {
+            Body::Text(text) => Some(text),
+            Body::Digest { .. } => None,
+        }
     }
 }
 
@@ -37,14 +55,25 @@ impl FileState {
     }
 
     pub(crate) async fn record(&self, path: &Path, content: &str, window: Option<(usize, usize)>) {
+        self.replace(path, content, window).await;
+    }
+
+    /// [`Self::record`], returning what the session had seen of the file before.
+    pub(crate) async fn replace(
+        &self,
+        path: &Path,
+        content: &str,
+        window: Option<(usize, usize)>,
+    ) -> Option<Seen> {
         let key = key(path).await;
-        let seen = Seen {
-            len: content.len(),
-            hash: hash(content),
-            content: (content.len() <= KEEP_CONTENT_BYTES).then(|| content.into()),
-            window,
+        let body = match content.len() <= KEEP_CONTENT_BYTES {
+            true => Body::Text(content.into()),
+            false => Body::Digest {
+                len: content.len(),
+                hash: hash(content),
+            },
         };
-        self.lock().insert(key, seen);
+        self.lock().insert(key, Seen { body, window })
     }
 
     /// Refuses a change to a file that was never read, or that differs from what was read.

@@ -211,7 +211,7 @@ async fn a_function_call_comes_back_with_its_signature_and_the_result_is_sent_by
     let dir = TempDir::new();
     let provider = keyed(&server, &dir);
     let mut asked = Request {
-        tools: vec![weather_tool()],
+        tools: vec![weather_tool()].into(),
         ..gemini()
     };
 
@@ -251,15 +251,18 @@ async fn a_function_call_comes_back_with_its_signature_and_the_result_is_sent_by
         })
     );
 
-    asked.messages.push(message.clone());
-    asked.messages.push(Message {
-        role: Role::User,
-        content: vec![ContentBlock::ToolResult {
-            tool_use_id: id.clone(),
-            content: ToolContent::Text("18 C, sunny".into()),
-            is_error: false,
-        }],
-    });
+    asked.messages.push(message.clone().into());
+    asked.messages.push(
+        Message {
+            role: Role::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: id.clone(),
+                content: ToolContent::Text("18 C, sunny".into()),
+                is_error: false,
+            }],
+        }
+        .into(),
+    );
     done(&run(&provider, asked).await);
 
     let (_, second, _) = sent(&server);
@@ -354,13 +357,16 @@ async fn thoughts_stream_and_their_signatures_go_back_where_they_came_from() {
     assert_eq!((usage.input_tokens, usage.output_tokens), (30, 12));
     server.requests();
 
-    asked.messages.push(message.clone());
-    asked.messages.push(Message {
-        role: Role::User,
-        content: vec![ContentBlock::Text {
-            text: "And 5?".into(),
-        }],
-    });
+    asked.messages.push(message.clone().into());
+    asked.messages.push(
+        Message {
+            role: Role::User,
+            content: vec![ContentBlock::Text {
+                text: "And 5?".into(),
+            }],
+        }
+        .into(),
+    );
     done(&run(&provider, asked).await);
 
     let (_, body, _) = sent(&server);
@@ -387,7 +393,8 @@ async fn gemini_3_gets_the_placeholder_signature_for_a_call_nobody_signed() {
             Message {
                 role: Role::User,
                 content: vec![ContentBlock::Text { text: "go".into() }],
-            },
+            }
+            .into(),
             // A call made by another model: no Gemini signature in the history.
             Message {
                 role: Role::Assistant,
@@ -402,7 +409,8 @@ async fn gemini_3_gets_the_placeholder_signature_for_a_call_nobody_signed() {
                         input: json!({ "city": "Paris" }),
                     },
                 ],
-            },
+            }
+            .into(),
             Message {
                 role: Role::User,
                 content: vec![ContentBlock::ToolResult {
@@ -410,8 +418,10 @@ async fn gemini_3_gets_the_placeholder_signature_for_a_call_nobody_signed() {
                     content: ToolContent::Text("nope".into()),
                     is_error: true,
                 }],
-            },
-        ],
+            }
+            .into(),
+        ]
+        .into(),
         ..request()
     };
 
@@ -449,31 +459,37 @@ async fn a_deferred_tool_is_sent_once_a_tool_reference_named_it() {
         ..weather_tool()
     };
     let mut asked = Request {
-        tools: vec![deferred],
+        tools: vec![deferred].into(),
         ..gemini()
     };
 
     done(&run(&provider, asked.clone()).await);
     assert!(sent(&server).1.get("tools").is_none());
 
-    asked.messages.push(Message {
-        role: Role::Assistant,
-        content: vec![ContentBlock::ToolUse {
-            id: "t1".into(),
-            name: "ToolSearch".into(),
-            input: json!({}),
-        }],
-    });
-    asked.messages.push(Message {
-        role: Role::User,
-        content: vec![ContentBlock::ToolResult {
-            tool_use_id: "t1".into(),
-            content: ToolContent::Blocks(vec![ResultBlock::ToolReference {
-                tool_name: "get_weather".into(),
-            }]),
-            is_error: false,
-        }],
-    });
+    asked.messages.push(
+        Message {
+            role: Role::Assistant,
+            content: vec![ContentBlock::ToolUse {
+                id: "t1".into(),
+                name: "ToolSearch".into(),
+                input: json!({}),
+            }],
+        }
+        .into(),
+    );
+    asked.messages.push(
+        Message {
+            role: Role::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "t1".into(),
+                content: ToolContent::Blocks(vec![ResultBlock::ToolReference {
+                    tool_name: "get_weather".into(),
+                }]),
+                is_error: false,
+            }],
+        }
+        .into(),
+    );
     done(&run(&provider, asked).await);
     assert_eq!(
         sent(&server).1["tools"][0]["functionDeclarations"][0]["name"],

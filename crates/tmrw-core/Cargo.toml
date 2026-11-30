@@ -21,5 +21,6 @@ tmrw-tools.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync"] }
 
 [dev-dependencies]
+tmrw-provider = { workspace = true, features = ["bench"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

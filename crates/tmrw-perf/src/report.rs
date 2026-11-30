@@ -21,7 +21,7 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 use tmrw::bench::perf::Perf;
 
-use crate::hot::Micro;
+use crate::hot::{Micro, Peak};
 use crate::load::Point;
 
 /// Spec target: first input of `tmrw -p`, in ms.
@@ -32,6 +32,8 @@ pub const TARGET_IDLE_KIB: f64 = 10.0 * 1024.0;
 pub const TARGET_ACTIVE_KIB: f64 = 25.0 * 1024.0;
 /// The history length the active-memory target applies to.
 pub const TARGET_TURNS: usize = 10_000;
+/// Target: what preparing a request on a history holds, as a multiple of the history.
+pub const TARGET_PEAK_RATIO: f64 = 1.5;
 
 /// Format version of the report; the committed baseline must match it.
 pub const SCHEMA: u32 = 2;
@@ -49,6 +51,9 @@ pub struct Report {
     pub load: Vec<Point>,
     /// The hot-path micro-benches.
     pub micro: Vec<Micro>,
+    /// The memory a first request holds, per adapter.
+    #[serde(default)]
+    pub peaks: Vec<Peak>,
     /// What the current architecture cannot measure yet, and why.
     #[serde(default)]
     pub not_measurable: Vec<String>,
@@ -215,6 +220,20 @@ impl Report {
             push(
                 format!("micro.{}.bytes", micro.name),
                 micro.bytes as f64,
+                Unit::Count,
+                None,
+            );
+        }
+        for peak in &self.peaks {
+            push(
+                format!("peak.{}.ratio", peak.name),
+                peak.ratio(),
+                Unit::Count,
+                Some(TARGET_PEAK_RATIO),
+            );
+            push(
+                format!("peak.{}.bytes", peak.name),
+                peak.peak_bytes as f64,
                 Unit::Count,
                 None,
             );
@@ -434,12 +453,32 @@ pub fn render_summary(report: &Report) -> String {
             "#".repeat((active / widest * 40.0).round() as usize)
         );
     }
-    let _ = writeln!(out, "\nHot paths:");
-    for micro in &report.micro {
+    out.push_str(&render_hot(&report.micro, &report.peaks));
+    out
+}
+
+/// The hot paths and the memory of a first request, as tables.
+pub fn render_hot(micro: &[Micro], peaks: &[Peak]) -> String {
+    let mut out = String::from("\nHot paths:\n");
+    for micro in micro {
         let _ = writeln!(
             out,
-            "{:<28} {:>12.0} ns {:>12} instr {:>8} allocs {:>10} bytes",
+            "{:<34} {:>12.0} ns {:>12} instr {:>8} allocs {:>10} bytes",
             micro.name, micro.ns, micro.instr, micro.allocs, micro.bytes
+        );
+    }
+    let _ = writeln!(
+        out,
+        "\nFirst request on a history (target {TARGET_PEAK_RATIO}x the history):"
+    );
+    for peak in peaks {
+        let _ = writeln!(
+            out,
+            "{:<34} {:>12} history bytes {:>12} peak bytes {:>6.2}x",
+            peak.name,
+            peak.history_bytes,
+            peak.peak_bytes,
+            peak.ratio()
         );
     }
     out
@@ -473,6 +512,7 @@ mod tests {
                 allocs: value as u64,
                 bytes: 0,
             }],
+            peaks: Vec::new(),
             not_measurable: Vec::new(),
             known_misses: BTreeMap::new(),
         }

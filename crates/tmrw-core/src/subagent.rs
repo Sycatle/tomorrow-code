@@ -11,6 +11,7 @@ use tmrw_tools::{Background, MAX_DEPTH, Started, SubagentRun, SubagentRunner, To
 use tokio::sync::mpsc;
 
 use crate::agent::Session;
+use crate::history::History;
 use crate::{Event, Journal, SessionId};
 
 /// What the core needs from its host to run a subagent.
@@ -92,16 +93,18 @@ impl SubagentRunner for Subagents {
         let capabilities = provider.capabilities(&model);
         let id = child.id;
         let (events, mut sink) = mpsc::channel(1);
+        let tools = self.registry(&run, depth, capabilities.deferred_tools);
         let mut session = Session {
             id: SessionId(id.clone()),
             events,
-            history: Vec::new(),
+            history: History::default(),
             depth,
-            tools: self.registry(&run, depth, capabilities.deferred_tools),
+            specs: tools.shared_specs(),
+            tools,
             provider,
             effort: self.host.effort().or(tmrw_context::profile(&model).effort),
             model,
-            system: child.system,
+            system: child.system.into(),
             allowed_tools: None,
             journal: self.journal.clone(),
             max_turns: None,
@@ -122,7 +125,7 @@ impl SubagentRunner for Subagents {
                 })
                 .await;
             let outcome = session.run_turn().await;
-            let text = last_text(&session.history);
+            let text = session.history.last_text();
             match outcome {
                 Ok(Event::TurnEnd { .. }) => Ok(text),
                 Ok(Event::Error { kind, message, .. }) => Err(api_error(kind, &message, &text)),
@@ -146,26 +149,6 @@ fn resolve_model(model: Option<&str>, parent: &str) -> String {
         Some("opus") => "claude-opus-4-5".into(),
         Some(other) => other.into(),
     }
-}
-
-/// The text of the last assistant message: the report of the subagent.
-fn last_text(history: &[Message]) -> String {
-    history
-        .iter()
-        .rev()
-        .find(|message| message.role == Role::Assistant)
-        .map(|message| {
-            message
-                .content
-                .iter()
-                .filter_map(|block| match block {
-                    ContentBlock::Text { text } => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default()
 }
 
 fn api_error(kind: ErrorKind, message: &str, partial: &str) -> String {

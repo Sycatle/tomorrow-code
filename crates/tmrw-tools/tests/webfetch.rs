@@ -27,7 +27,8 @@ impl FakeProvider {
 
     fn page_text(&self) -> String {
         let requests = self.requests.lock().unwrap();
-        let ContentBlock::Text { text } = &requests.last().unwrap().messages[0].content[0] else {
+        let message = requests.last().unwrap().messages[0].message();
+        let ContentBlock::Text { text } = &message.content[0] else {
             panic!("the request is a text message")
         };
         text.clone()

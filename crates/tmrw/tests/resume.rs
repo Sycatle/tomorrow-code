@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tmrw_provider::{ContentBlock, Role};
+use tmrw_provider::{ContentBlock, Recorded, Role};
 use tmrw_store::{INTERRUPTED, Journal};
 
 enum Reply {
@@ -275,12 +275,19 @@ fn roles(messages: &[Value]) -> Vec<&str> {
         .collect()
 }
 
+/// A journal row, read as a message.
+fn parsed(row: &tmrw_core::JournaledMessage) -> tmrw_provider::Message {
+    Recorded::parse(row.role, row.json.clone())
+        .unwrap()
+        .into_message()
+}
+
 fn count(journal: &Journal, session: &str, wanted: impl Fn(&ContentBlock) -> bool) -> usize {
     journal
         .messages(session)
         .unwrap()
         .iter()
-        .flat_map(|message| &message.content)
+        .flat_map(|row| parsed(row).content)
         .filter(|block| wanted(block))
         .count()
 }
@@ -361,8 +368,8 @@ fn a_run_killed_during_a_tool_call_resumes_with_an_interrupted_result() {
         .messages(&session)
         .unwrap()
         .into_iter()
-        .filter(|message| message.role == Role::User)
-        .map(|message| match &message.content[0] {
+        .filter(|row| row.role == Role::User)
+        .map(|row| match &parsed(&row).content[0] {
             ContentBlock::Text { text } => text.clone(),
             other => panic!("{other:?}"),
         })

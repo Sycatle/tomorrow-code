@@ -1,11 +1,26 @@
 use serde_json::json;
-use tmrw_core::{Journal as _, SessionId};
-use tmrw_provider::{AccountSwitch, ContentBlock, Message, Role};
+use tmrw_core::{Journal as _, JournaledMessage, SessionId};
+use tmrw_provider::{AccountSwitch, ContentBlock, Message, Recorded, Role, SharedMessage};
 use tmrw_store::{Journal, Writer};
 
-fn user(text: &str) -> Message {
-    Message {
+fn user(text: &str) -> SharedMessage {
+    SharedMessage::new(&Message {
         role: Role::User,
+        content: vec![ContentBlock::Text { text: text.into() }],
+    })
+}
+
+/// The row the journal holds for `message`.
+fn row(message: &SharedMessage) -> JournaledMessage {
+    JournaledMessage {
+        role: message.role(),
+        json: message.content_json().to_owned(),
+    }
+}
+
+fn assistant_text(text: &str) -> Message {
+    Message {
+        role: Role::Assistant,
         content: vec![ContentBlock::Text { text: text.into() }],
     }
 }
@@ -42,13 +57,79 @@ fn messages_round_trip_in_order_with_every_block_kind() {
             is_error: true,
         }],
     };
-    let all = [user("hi"), assistant, result];
+    let all = [
+        SharedMessage::new(&Message {
+            role: Role::User,
+            content: vec![ContentBlock::Text { text: "hi".into() }],
+        }),
+        SharedMessage::new(&assistant),
+        SharedMessage::new(&result),
+    ];
     for message in &all {
         journal.append("s1", message).unwrap();
     }
 
-    assert_eq!(journal.messages("s1").unwrap(), all);
+    let read = journal.messages("s1").unwrap();
+    assert_eq!(
+        read,
+        all.iter().map(row).collect::<Vec<_>>(),
+        "the bytes come back as they were written"
+    );
+    let parsed = |at: usize| {
+        Recorded::parse(read[at].role, read[at].json.clone())
+            .unwrap()
+            .into_message()
+    };
+    assert_eq!(parsed(1), assistant);
+    assert_eq!(parsed(2), result);
     assert!(journal.messages("other").unwrap().is_empty());
+}
+
+/// A row written before #58 may not list its keys in the canonical order: it is returned
+/// unchanged, not parsed and written again.
+#[test]
+fn a_row_that_is_not_canonical_comes_back_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    journal.open_session("s1", "/work").unwrap();
+    let legacy = r#"[ {"type": "text", "text": "old"} ]"#;
+    rusqlite_connection(&path)
+        .execute(
+            "INSERT INTO messages (session_id, role, content, created_at)
+             VALUES ('s1', 'assistant', ?1, 0)",
+            [legacy],
+        )
+        .unwrap();
+
+    let read = journal.messages("s1").unwrap();
+
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].role, Role::Assistant);
+    assert_eq!(read[0].json, legacy);
+    let parsed = Recorded::parse(read[0].role, read[0].json.clone()).unwrap();
+    assert_eq!(parsed.message(), &assistant_text("old"));
+}
+
+/// The store returns what it holds: a row that does not parse is the session's to refuse.
+#[test]
+fn a_row_that_does_not_parse_is_returned_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    journal.open_session("s1", "/work").unwrap();
+    rusqlite_connection(&path)
+        .execute(
+            "INSERT INTO messages (session_id, role, content, created_at)
+             VALUES ('s1', 'user', 'not json', 0)",
+            [],
+        )
+        .unwrap();
+
+    let read = journal.messages("s1").unwrap();
+
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].json, "not json");
 }
 
 #[test]
@@ -62,7 +143,7 @@ fn reopening_the_file_keeps_the_history() {
     let journal = open(&dir);
     assert!(journal.has_session("s1").unwrap());
     assert!(!journal.has_session("s2").unwrap());
-    assert_eq!(journal.messages("s1").unwrap(), [user("hi")]);
+    assert_eq!(journal.messages("s1").unwrap(), [row(&user("hi"))]);
 }
 
 #[test]
@@ -103,7 +184,7 @@ fn the_journal_refuses_updates_and_deletes() {
     );
     assert!(raw.execute("DELETE FROM messages", []).is_err());
     assert!(raw.execute("DELETE FROM sessions", []).is_err());
-    assert_eq!(journal.messages("s1").unwrap(), [user("hi")]);
+    assert_eq!(journal.messages("s1").unwrap(), [row(&user("hi"))]);
 }
 
 fn rusqlite_connection(path: &std::path::Path) -> rusqlite::Connection {
@@ -135,7 +216,7 @@ fn a_subagent_session_hangs_under_its_parent_and_is_never_resumed() {
 
     assert_eq!(journal.children("parent").unwrap(), ["child"]);
     assert!(journal.children("child").unwrap().is_empty());
-    assert_eq!(journal.messages("child").unwrap(), [user("2")]);
+    assert_eq!(journal.messages("child").unwrap(), [row(&user("2"))]);
     assert_eq!(
         journal.latest_session("/work").unwrap().as_deref(),
         Some("parent")
@@ -276,9 +357,12 @@ async fn the_writer_keeps_every_message_of_concurrent_sessions() {
             .messages(id)
             .unwrap()
             .into_iter()
-            .map(|message| match &message.content[0] {
-                ContentBlock::Text { text } => text.clone(),
-                other => panic!("{other:?}"),
+            .map(|row| {
+                let message = Recorded::parse(row.role, row.json).unwrap();
+                match &message.message().content[0] {
+                    ContentBlock::Text { text } => text.clone(),
+                    other => panic!("{other:?}"),
+                }
             })
             .collect::<Vec<_>>();
         assert_eq!(texts, (0..100).map(|n| n.to_string()).collect::<Vec<_>>());
@@ -308,7 +392,7 @@ async fn the_writer_files_a_child_under_its_parent_and_a_switch_under_its_sessio
         .await;
 
     assert_eq!(journal.children("main").unwrap(), ["kid"]);
-    assert_eq!(journal.messages("kid").unwrap(), [user("hi")]);
+    assert_eq!(journal.messages("kid").unwrap(), [row(&user("hi"))]);
     assert_eq!(journal.account_switches("main").unwrap(), [switch]);
     assert_eq!(journal.latest_session("/work").unwrap().as_deref(), None);
 }
@@ -348,6 +432,6 @@ fn messages_read_back_by_pages_keep_their_order() {
     let messages = journal.messages("s").unwrap();
 
     assert_eq!(messages.len(), 1300);
-    assert_eq!(messages[0], user("0"));
-    assert_eq!(messages[1299], user("1299"));
+    assert_eq!(messages[0], row(&user("0")));
+    assert_eq!(messages[1299], row(&user("1299")));
 }

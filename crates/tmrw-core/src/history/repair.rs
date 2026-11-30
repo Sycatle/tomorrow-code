@@ -4,110 +4,121 @@
 //! with no `tool_result`, or a prompt that no answer followed. The journal stays as it was written;
 //! the repair is a pure function of the journal, so two resumes of the same session send the same
 //! bytes and the cache of the earlier prefix keeps hitting.
+//!
+//! [`History`] is the one that repairs: it folds the messages from the left, one at a time, so a
+//! session adds each new message to what it already holds. The conversation it keeps is valid but
+//! for the [`History::closing`] results, which only a request adds:
+//! - every `tool_use` gets a `tool_result` in the next user message, an error saying the call was
+//!   interrupted when the journal has none (that message is added when nothing follows);
+//! - a `tool_result` that answers no `tool_use` of the message before it, or answers twice, goes;
+//! - empty text blocks and empty messages go, and consecutive messages of one role are merged, so
+//!   the roles alternate.
+//!
+//! The results of a user message come first, then its other blocks, as the API requires. The
+//! interrupted results of a `tool_use` come after the real ones of the same message, so a prompt
+//! that follows an interrupted call lands in the same user message, after them.
 
 use std::collections::HashSet;
 
-use tmrw_provider::{ContentBlock, Message, Role, ToolContent};
+use tmrw_provider::{ContentBlock, Message, Recorded, Role, SharedMessage, ToolContent};
+
+use super::History;
 
 /// The text Claude Code puts in the error `tool_result` of a tool call that never finished.
 pub const INTERRUPTED: &str = "[Request interrupted by user for tool use]";
 
-/// `messages` made valid, leaving a valid conversation as it is:
-/// - every `tool_use` gets a `tool_result` in the next user message, an error saying the call was
-///   interrupted when the journal has none (that message is added when nothing follows);
-/// - a `tool_result` that answers no `tool_use` of the message before it, or answers twice, goes;
-/// - empty text blocks and empty messages go, and consecutive messages of one role are merged, so
-///   the roles alternate.
-///
-/// The results of a user message come first, then its other blocks, as the API requires. The
-/// interrupted results of a `tool_use` come after the real ones of the same message, so a prompt
-/// that follows an interrupted call lands in the same user message, after them.
-pub fn repair(messages: &[Message]) -> Vec<Message> {
-    let mut repaired = folded(messages.to_vec());
-    if let Some(closing) = closing(&repaired) {
-        repaired.push(closing);
-    }
-    repaired
-}
-
-/// [`repair`] without its closing pass. Repair folds the messages from the left, so a session keeps
-/// this form and adds each new message with [`fold`]: a request then costs one copy and
-/// [`closing`], however long the conversation.
-pub(crate) fn folded(messages: Vec<Message>) -> Vec<Message> {
-    let mut repaired = Vec::with_capacity(messages.len());
-    for message in messages {
-        fold(&mut repaired, message);
-    }
-    repaired
-}
-
-/// Adds `message` to a conversation in [`folded`] form.
-pub(crate) fn fold(repaired: &mut Vec<Message>, message: Message) {
-    let mut blocks = message.content;
-    blocks.retain(|block| !matches!(block, ContentBlock::Text { text } if text.trim().is_empty()));
-    if blocks.is_empty() {
-        return;
-    }
-    let pending = pending_tool_uses(repaired.last());
-    match message.role {
-        Role::Assistant => {
-            match repaired.last_mut() {
-                // The conversation starts with the user.
-                None => return,
-                Some(last) if last.role == Role::Assistant && pending.is_empty() => {
-                    last.content.extend(blocks);
+impl History {
+    /// Adds `recorded` to the conversation. A message the repair leaves as it is keeps its bytes,
+    /// so the journal and the requests share them.
+    pub(super) fn fold(&mut self, recorded: Recorded) {
+        let blank = |block: &ContentBlock| matches!(block, ContentBlock::Text { text } if text.trim().is_empty());
+        let Some(recorded) = recorded.without(blank) else {
+            return;
+        };
+        let pending = self.pending();
+        match recorded.role() {
+            Role::Assistant => {
+                match self.0.last() {
+                    // The conversation starts with the user.
+                    None => return,
+                    Some(last) if last.role() == Role::Assistant && pending.is_empty() => {
+                        let joined = last.joined(recorded.shared());
+                        self.0.replace_last(joined);
+                        return;
+                    }
+                    Some(_) => {}
+                }
+                if !pending.is_empty() {
+                    self.0.push(interrupted(&pending));
+                }
+                self.0.push(recorded.into_shared());
+            }
+            Role::User if answers_exactly(&recorded.message().content, &pending) => {
+                self.append(recorded.into_shared());
+            }
+            Role::User => {
+                let (results, others) = recorded
+                    .into_message()
+                    .content
+                    .into_iter()
+                    .partition::<Vec<_>, _>(|block| {
+                        matches!(block, ContentBlock::ToolResult { .. })
+                    });
+                let mut answered = HashSet::new();
+                let mut content = results
+                    .into_iter()
+                    .filter(|block| match block {
+                        ContentBlock::ToolResult { tool_use_id, .. } => {
+                            pending.contains(tool_use_id) && answered.insert(tool_use_id.clone())
+                        }
+                        _ => false,
+                    })
+                    .collect::<Vec<_>>();
+                let missing = pending
+                    .iter()
+                    .filter(|id| !answered.contains(*id))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                content.extend(interrupted_results(&missing));
+                content.extend(others);
+                if content.is_empty() {
                     return;
                 }
-                Some(_) => {}
-            }
-            if !pending.is_empty() {
-                repaired.push(interrupted(&pending));
-            }
-            repaired.push(Message {
-                role: Role::Assistant,
-                content: blocks,
-            });
-        }
-        Role::User if answers_exactly(&blocks, &pending) => match repaired.last_mut() {
-            // Kept as it is: rebuilding the blocks would leave spare capacity in every message.
-            Some(last) if last.role == Role::User => last.content.extend(blocks),
-            _ => repaired.push(Message {
-                role: Role::User,
-                content: blocks,
-            }),
-        },
-        Role::User => {
-            let (results, others) = blocks
-                .into_iter()
-                .partition::<Vec<_>, _>(|block| matches!(block, ContentBlock::ToolResult { .. }));
-            let mut answered = HashSet::new();
-            let mut content = results
-                .into_iter()
-                .filter(|block| match block {
-                    ContentBlock::ToolResult { tool_use_id, .. } => {
-                        pending.contains(tool_use_id) && answered.insert(tool_use_id.clone())
-                    }
-                    _ => false,
-                })
-                .collect::<Vec<_>>();
-            let missing = pending
-                .iter()
-                .filter(|id| !answered.contains(*id))
-                .cloned()
-                .collect::<Vec<_>>();
-            content.extend(interrupted_results(&missing));
-            content.extend(others);
-            if content.is_empty() {
-                return;
-            }
-            match repaired.last_mut() {
-                Some(last) if last.role == Role::User => last.content.extend(content),
-                _ => repaired.push(Message {
+                let message = Message {
                     role: Role::User,
                     content,
-                }),
+                };
+                self.append(SharedMessage::new(&message));
             }
         }
+    }
+
+    /// Adds a user message, merged into the last one when it is a user message too.
+    fn append(&mut self, message: SharedMessage) {
+        match self.0.last() {
+            Some(last) if last.role() == message.role() => {
+                let joined = last.joined(&message);
+                self.0.replace_last(joined);
+            }
+            _ => self.0.push(message),
+        }
+    }
+
+    /// The interrupted results that close a conversation ending on unanswered calls.
+    pub(super) fn closing(&self) -> Option<SharedMessage> {
+        let pending = self.pending();
+        (!pending.is_empty()).then(|| interrupted(&pending))
+    }
+
+    /// The ids of the calls of the last message, when it is an assistant message.
+    fn pending(&self) -> Vec<String> {
+        self.0
+            .last()
+            .filter(|message| message.role() == Role::Assistant)
+            .into_iter()
+            .flat_map(SharedMessage::tool_call_ids)
+            .map(str::to_owned)
+            .collect()
     }
 }
 
@@ -132,29 +143,11 @@ fn answers_exactly(blocks: &[ContentBlock], pending: &[String]) -> bool {
         })
 }
 
-/// The interrupted results that close a [`folded`] conversation ending on unanswered calls.
-pub(crate) fn closing(repaired: &[Message]) -> Option<Message> {
-    let pending = pending_tool_uses(repaired.last());
-    (!pending.is_empty()).then(|| interrupted(&pending))
-}
-
-/// The ids of the `tool_use` blocks of `last`, when it is an assistant message.
-fn pending_tool_uses(last: Option<&Message>) -> Vec<String> {
-    last.filter(|message| message.role == Role::Assistant)
-        .into_iter()
-        .flat_map(|message| &message.content)
-        .filter_map(|block| match block {
-            ContentBlock::ToolUse { id, .. } => Some(id.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-fn interrupted(ids: &[String]) -> Message {
-    Message {
+fn interrupted(ids: &[String]) -> SharedMessage {
+    SharedMessage::new(&Message {
         role: Role::User,
         content: interrupted_results(ids),
-    }
+    })
 }
 
 fn interrupted_results(ids: &[String]) -> Vec<ContentBlock> {
@@ -172,6 +165,19 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// `messages` recorded one by one, as a request would send them.
+    fn typed(messages: &[Message]) -> Vec<Message> {
+        sent(messages).iter().map(SharedMessage::message).collect()
+    }
+
+    fn sent(messages: &[Message]) -> Vec<SharedMessage> {
+        let mut history = History::default();
+        for message in messages {
+            history.record(message.clone());
+        }
+        history.request().iter().cloned().collect()
+    }
 
     fn text(role: Role, text: &str) -> Message {
         Message {
@@ -226,13 +232,15 @@ mod tests {
             text(Role::Assistant, "done"),
             text(Role::User, "more"),
         ];
-        assert_eq!(repair(&valid), valid);
+        assert_eq!(typed(&valid), valid);
+        let shared: Vec<SharedMessage> = valid.iter().map(SharedMessage::new).collect();
+        assert_eq!(sent(&valid), shared, "the bytes are those of the messages");
     }
 
     #[test]
     fn a_call_cut_at_the_end_gets_an_interrupted_result() {
         let history = vec![text(Role::User, "go"), calls(&["a"])];
-        let repaired = repair(&history);
+        let repaired = typed(&history);
         assert_eq!(repaired.len(), 3);
         assert_eq!(repaired[2].role, Role::User);
         assert_eq!(repaired[2].content, vec![cut("a")]);
@@ -245,7 +253,7 @@ mod tests {
             calls(&["a", "b"]),
             text(Role::User, "continue"),
         ];
-        let repaired = repair(&history);
+        let repaired = typed(&history);
         assert_eq!(repaired.len(), 3);
         assert_eq!(
             repaired[2].content,
@@ -271,11 +279,11 @@ mod tests {
             ],
         ]
         .concat();
-        let before = repair(&cut_short);
-        let after = repair(&grown);
+        let before = typed(&cut_short);
+        let after = typed(&grown);
         assert_eq!(after[..2], before[..2]);
         assert_eq!(after[2].content[0], before[2].content[0]);
-        assert_eq!(repair(&grown), after);
+        assert_eq!(typed(&grown), after);
     }
 
     #[test]
@@ -286,7 +294,7 @@ mod tests {
             results(&["b"]),
             text(Role::Assistant, "done"),
         ];
-        let repaired = repair(&history);
+        let repaired = typed(&history);
         assert_eq!(repaired[2].content, vec![done("b"), cut("a")]);
         assert_eq!(repaired.len(), 4);
     }
@@ -304,7 +312,7 @@ mod tests {
             results(&["a"]),
             text(Role::Assistant, "done"),
         ];
-        let repaired = repair(&history);
+        let repaired = typed(&history);
         assert_eq!(repaired.len(), 4);
         assert_eq!(
             repaired[2].content,
@@ -329,7 +337,7 @@ mod tests {
             text(Role::Assistant, "answer"),
             text(Role::Assistant, "more"),
         ];
-        let repaired = repair(&history);
+        let repaired = typed(&history);
         assert_eq!(repaired.len(), 2);
         assert_eq!(repaired[0].content.len(), 2);
         assert_eq!(repaired[1].content.len(), 2);
@@ -342,7 +350,7 @@ mod tests {
             calls(&["a"]),
             text(Role::Assistant, "hello"),
         ];
-        let repaired = repair(&history);
+        let repaired = typed(&history);
         assert_eq!(repaired.len(), 4);
         assert_eq!(repaired[2].content, vec![cut("a")]);
         assert_eq!(repaired[3].role, Role::Assistant);

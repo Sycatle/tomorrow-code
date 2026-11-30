@@ -21,6 +21,30 @@ fn lines(output: &str) -> Vec<&str> {
 }
 
 #[test]
+fn shared_specs_are_built_once_and_follow_the_tools() {
+    let mut registry = ToolRegistry::core(fixture());
+    let first = registry.shared_specs();
+    assert!(std::sync::Arc::ptr_eq(&first, &registry.shared_specs()));
+    assert_eq!(first.len(), 4);
+
+    registry.retain(|name| name != "Grep");
+    let names = |specs: &[tmrw_provider::ToolSpec]| {
+        specs
+            .iter()
+            .map(|spec| spec.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&registry.shared_specs()), ["Read", "Glob", "Bash"]);
+
+    // Specs of other tools are not adopted; those of the same tools are, without a rebuild.
+    registry.adopt_specs(first.clone());
+    assert_eq!(names(&registry.shared_specs()), ["Read", "Glob", "Bash"]);
+    let mut same = ToolRegistry::core(fixture());
+    same.adopt_specs(first.clone());
+    assert!(std::sync::Arc::ptr_eq(&first, &same.shared_specs()));
+}
+
+#[test]
 fn registry_exposes_claude_code_names_and_schemas() {
     let specs = ToolRegistry::core(fixture()).specs();
     let names = specs

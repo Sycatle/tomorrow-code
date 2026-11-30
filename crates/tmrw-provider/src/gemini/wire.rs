@@ -1,9 +1,12 @@
 //! The `generateContent` request body: history as `contents`, tools as `functionDeclarations`.
 
-use crate::openai::referenced_tools;
-use crate::{ContentBlock, Effort, Request, Role};
+use crate::shared::{
+    Assembly, Body, Fragment, FragmentBuilder, Items, SharedMessage, ToolNames, WireFormat,
+    canonical,
+};
+use crate::{ContentBlock, Effort, Message, Request, Role};
+use bytes::Bytes;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
 
 /// Marks a `Thinking` block that carries a Gemini `thoughtSignature`, which follows. Its text,
 /// when not empty, is the thought part the signature came on; when empty, the signature belongs
@@ -13,18 +16,18 @@ pub(crate) const SIGNATURE_PREFIX: &str = "gemini-signature:";
 /// written by another model.
 const SKIP_SIGNATURE: &str = "skip_thought_signature_validator";
 
+/// The body without its history: the `contents` key is the one [`contents`] adds.
 pub(crate) fn body(request: &Request) -> Value {
     let model = request.model.to_ascii_lowercase();
-    let mut body = json!({ "contents": contents(request, model.contains("gemini-3")) });
+    let mut body = json!({});
     if !request.system.is_empty() {
         body["systemInstruction"] = json!({ "parts": [{ "text": request.system }] });
     }
-    let referenced = referenced_tools(request);
     let declarations: Vec<Value> = request
         .tools
         .iter()
         .filter(|tool| !tool.is_server())
-        .filter(|tool| !tool.defer_loading || referenced.contains(tool.name.as_str()))
+        .filter(|tool| !tool.defer_loading || request.messages.references(&tool.name))
         .map(|tool| {
             let mut declaration = json!({ "name": tool.name, "description": tool.description });
             if let Some(parameters) = project(&sanitize(&tool.input_schema)) {
@@ -87,79 +90,171 @@ fn thinking_config(model: &str, effort: Option<Effort>) -> Option<Value> {
     Some(config)
 }
 
-fn contents(request: &Request, gemini_3: bool) -> Vec<Value> {
-    let names: HashMap<&str, &str> = request
+/// `body` with the history as its `contents`.
+pub(crate) fn with_contents(body: Value, request: &Request) -> Body {
+    Body::new(body, "contents", |body| contents(request, body))
+}
+
+/// The history as `contents`. The API wants roles to alternate: consecutive messages of one role
+/// are one content.
+pub(crate) fn contents(request: &Request, body: &mut Body) {
+    let format = Contents {
+        v3: request.model.to_ascii_lowercase().contains("gemini-3"),
+    };
+    let history = request
         .messages
-        .iter()
-        .flat_map(|message| &message.content)
-        .filter_map(|block| match block {
-            ContentBlock::ToolUse { id, name, .. } => Some((id.as_str(), name.as_str())),
-            _ => None,
-        })
-        .collect();
-    let mut contents: Vec<(&str, Vec<Value>)> = Vec::new();
-    for message in &request.messages {
-        let role = match message.role {
-            Role::User => "user",
-            Role::Assistant => "model",
-        };
-        let mut parts = Vec::new();
-        // A signature whose block had no text: it goes on the next part.
-        let mut pending: Option<&str> = None;
-        let mut needs_skip = gemini_3 && message.role == Role::Assistant;
-        for block in &message.content {
-            let mut part = match block {
-                ContentBlock::Text { text } if !text.is_empty() => json!({ "text": text }),
-                ContentBlock::Thinking {
-                    thinking,
-                    signature,
-                } => {
-                    let Some(signature) = signature.strip_prefix(SIGNATURE_PREFIX) else {
-                        continue;
-                    };
-                    if thinking.is_empty() {
-                        pending = Some(signature);
-                        continue;
-                    }
-                    json!({ "text": thinking, "thought": true, "thoughtSignature": signature })
-                }
-                ContentBlock::ToolUse { name, input, .. } => {
-                    json!({ "functionCall": { "name": name, "args": input } })
-                }
-                ContentBlock::ToolResult {
-                    tool_use_id,
-                    content,
-                    is_error,
-                } => json!({ "functionResponse": {
-                    "name": names.get(tool_use_id.as_str()).copied().unwrap_or("unknown"),
-                    "response": { if *is_error { "error" } else { "output" }: content.text() },
-                } }),
-                _ => continue,
-            };
-            if let Some(signature) = pending.take() {
-                part["thoughtSignature"] = signature.into();
+        .prefix(&format, None, request.messages.len());
+    body.runs(&history.runs);
+    if let Some(open) = history.carry.open {
+        body.item(closed(open));
+    }
+}
+
+/// The content of `role` made of `parts`, as the pieces of one element.
+fn closed((role, parts): (Role, Vec<Bytes>)) -> impl Iterator<Item = Bytes> {
+    [Bytes::from_static(br#"{"parts":["#)]
+        .into_iter()
+        .chain(parts)
+        .chain([Bytes::from_static(match role {
+            Role::User => br#"],"role":"user"}"#,
+            Role::Assistant => br#"],"role":"model"}"#,
+        })])
+}
+
+/// The Gemini way of writing a message; Gemini 3 wants a signature on the first call of a turn.
+struct Contents {
+    v3: bool,
+}
+
+/// What `Contents` carries from one message to the next, from the first one of the range.
+#[derive(Clone, Default)]
+pub(crate) struct Carry {
+    /// The content still open: its role and its parts, which the next message of the same role
+    /// continues. It is as long as the run of messages of one role, one in a history the session
+    /// keeps.
+    open: Option<(Role, Vec<Bytes>)>,
+    /// The calls of the messages written so far, to name the results that answer them.
+    names: ToolNames,
+}
+
+impl Carry {
+    /// Writes `message` after the ones carried: its parts continue the open content when the role
+    /// is the same, otherwise the open content is done and a new one opens.
+    fn write(&mut self, made: &Fragment, role: Role, items: &mut Items) {
+        // A tool result is named after the call it answers, which an earlier message made.
+        let pieces = made.pieces(&self.names);
+        match &mut self.open {
+            Some((open, parts)) if *open == role => {
+                parts.push(Bytes::from_static(b","));
+                parts.extend(pieces);
             }
-            if part.get("functionCall").is_some() && part.get("thoughtSignature").is_none() {
-                if needs_skip {
-                    part["thoughtSignature"] = SKIP_SIGNATURE.into();
+            open => {
+                if let Some(done) = open.replace((role, pieces.collect())) {
+                    items.item(closed(done));
                 }
-                needs_skip = false;
             }
-            parts.push(part);
-        }
-        if parts.is_empty() {
-            continue;
-        }
-        // The API wants roles to alternate: consecutive messages of one role are one content.
-        match contents.last_mut() {
-            Some((last, existing)) if *last == role => existing.extend(parts),
-            _ => contents.push((role, parts)),
         }
     }
-    contents
-        .into_iter()
-        .map(|(role, parts)| json!({ "role": role, "parts": parts }))
-        .collect()
+}
+
+impl Assembly for Contents {
+    type Variant = <Self as WireFormat>::Variant;
+    type Carry = Carry;
+
+    fn variant(&self) -> Self::Variant {
+        WireFormat::variant(self)
+    }
+
+    fn add(&self, message: &SharedMessage, carry: &mut Carry, items: &mut Items) {
+        let made = message.wire(self);
+        if !made.is_empty() {
+            carry.write(&made, message.role(), items);
+        }
+        carry.names.learn(message);
+    }
+}
+
+impl WireFormat for Contents {
+    type Variant = bool;
+
+    fn variant(&self) -> bool {
+        self.v3
+    }
+
+    fn translate(&self, message: &Message) -> Fragment {
+        parts(message, self.v3)
+    }
+}
+
+/// A message as Gemini parts, comma-separated. The function name of a tool result is a hole: it
+/// is the name of the call the result answers, which another message holds.
+fn parts(message: &Message, gemini_3: bool) -> Fragment {
+    let mut out = FragmentBuilder::default();
+    let mut first = true;
+    let mut separate = |out: &mut FragmentBuilder| {
+        if !std::mem::take(&mut first) {
+            out.text(",");
+        }
+    };
+    // A signature whose block had no text: it goes on the next part.
+    let mut pending: Option<&str> = None;
+    let mut needs_skip = gemini_3 && message.role == Role::Assistant;
+    for block in &message.content {
+        let mut part = match block {
+            ContentBlock::Text { text } if !text.is_empty() => json!({ "text": text }),
+            ContentBlock::Thinking {
+                thinking,
+                signature,
+            } => {
+                let Some(signature) = signature.strip_prefix(SIGNATURE_PREFIX) else {
+                    continue;
+                };
+                if thinking.is_empty() {
+                    pending = Some(signature);
+                    continue;
+                }
+                json!({ "text": thinking, "thought": true, "thoughtSignature": signature })
+            }
+            ContentBlock::ToolUse { name, input, .. } => {
+                json!({ "functionCall": { "name": name, "args": input } })
+            }
+            ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+            } => {
+                // Keys sorted: `functionResponse` before `thoughtSignature`, `name` before
+                // `response`.
+                let response =
+                    json!({ if *is_error { "error" } else { "output" }: content.text() });
+                separate(&mut out);
+                out.text(r#"{"functionResponse":{"name":"#)
+                    .tool_name(tool_use_id)
+                    .text(&format!(r#","response":{response}}}"#));
+                if let Some(signature) = pending.take() {
+                    out.text(&format!(
+                        r#","thoughtSignature":{}"#,
+                        Value::from(signature)
+                    ));
+                }
+                out.text("}");
+                continue;
+            }
+            _ => continue,
+        };
+        if let Some(signature) = pending.take() {
+            part["thoughtSignature"] = signature.into();
+        }
+        if part.get("functionCall").is_some() && part.get("thoughtSignature").is_none() {
+            if needs_skip {
+                part["thoughtSignature"] = SKIP_SIGNATURE.into();
+            }
+            needs_skip = false;
+        }
+        separate(&mut out);
+        out.text(&canonical(part).to_string());
+    }
+    out.finish()
 }
 
 const INTENT_KEYS: [&str; 14] = [
@@ -353,6 +448,53 @@ fn project(schema: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{SharedMessage, ToolContent};
+
+    /// The ids of a conversation may repeat: a result takes the name of the last call of its id
+    /// before it, not the name of a later call.
+    #[test]
+    fn a_result_is_named_after_the_last_earlier_call_of_its_id() {
+        let call = |name: &str| Message {
+            role: Role::Assistant,
+            content: vec![ContentBlock::ToolUse {
+                id: "t1".into(),
+                name: name.into(),
+                input: json!({}),
+            }],
+        };
+        let result = Message {
+            role: Role::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "t1".into(),
+                content: ToolContent::Text("ok".into()),
+                is_error: false,
+            }],
+        };
+        let request = Request {
+            messages: [
+                call("Read"),
+                result.clone(),
+                call("Grep"),
+                result.clone(),
+                result,
+            ]
+            .iter()
+            .map(SharedMessage::new)
+            .collect(),
+            ..Request::default()
+        };
+
+        let body = Body::new(json!({}), "contents", |body| contents(&request, body));
+        let sent: Value = serde_json::from_str(&body.text()).unwrap();
+        let names: Vec<&str> = sent["contents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|content| content["parts"].as_array().unwrap())
+            .filter_map(|part| part["functionResponse"]["name"].as_str())
+            .collect();
+        assert_eq!(names, ["Read", "Grep", "Grep"]);
+    }
 
     #[test]
     fn a_schema_is_projected_to_what_gemini_accepts() {

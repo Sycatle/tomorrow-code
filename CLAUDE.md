@@ -2,6 +2,7 @@
 
 Harnais d'agent de code en Rust, compatible Claude Code. Décisions : `docs/decisions.md` et `docs/adr/`.
 Spec : `docs/specs/1-tomorrow-code.md`. Parité : `docs/parity.md`.
+Conception : tout le code suit l'ADR 0017 (objet, SOLID, encapsulation) ; un agent de revue confronte chaque diff à l'ADR avant la PR.
 
 ## Commandes
 
@@ -29,7 +30,8 @@ Machine au repos, un seul cargo à la fois. Un lot qui change les chiffres refai
 - `tmrw-tools`, `tmrw-sandbox`, `tmrw-policy`, `tmrw-mcp`, `tmrw-context`, `tmrw-config`, `tmrw-store`
   (journal SQLite), `tmrw-tui`.
 - `tmrw` : CLI, headless (`-p`), banc du corpus (`tmrw bench`).
-- `tmrw-perf` : outil de mesure uniquement, rien n'en dépend ; son allocateur compteur reste dans ses binaires.
+- `tmrw-perf` : outil de mesure uniquement, rien n'en dépend. Les allocateurs compteurs ne vivent que dans des
+  binaires de mesure : `tmrw-perf` et le test `prepare_cost` du provider (`src/prepare_cost.rs`).
 
 ## Pièges
 

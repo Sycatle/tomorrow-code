@@ -8,14 +8,17 @@
 mod accounts;
 mod anthropic;
 mod auth;
-#[cfg(feature = "bench")]
+#[cfg(any(test, feature = "bench"))]
 #[doc(hidden)]
 pub mod bench;
 mod compat;
 mod gemini;
 mod openai;
+#[cfg(test)]
+mod prepare_cost;
 mod quota;
 mod secret;
+mod shared;
 mod sse;
 mod stream;
 
@@ -36,6 +39,7 @@ pub use compat::{CompatConfig, CompatProvider, Endpoint, Probed, endpoints, is_l
 pub use gemini::{GeminiConfig, GeminiProvider};
 pub use openai::{OpenAiConfig, OpenAiProvider};
 pub use secret::Secret;
+pub use shared::{Recorded, SharedMessage, Transcript};
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
@@ -216,19 +220,20 @@ pub struct AccountSwitch {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Request {
     pub model: String,
-    pub system: String,
-    pub messages: Vec<Message>,
-    pub tools: Vec<ToolSpec>,
+    /// Shared: a session sends the same prompt every turn without copying it.
+    pub system: std::sync::Arc<str>,
+    pub messages: Transcript,
+    /// Shared: the sessions of one configuration send the same tools, and a request does not copy
+    /// their schemas.
+    pub tools: std::sync::Arc<[ToolSpec]>,
     pub max_tokens: u32,
     /// Asked reasoning effort; an adapter without the capability ignores it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
     /// Identifies the conversation, so that a provider that routes by key keeps its requests on
     /// the same cache.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_key: Option<String>,
 }
 

@@ -61,7 +61,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 use tmrw_context::Family;
-use tmrw_core::{AgentConfig, Command, Core, Event, MAX_TURNS, SessionId};
+use tmrw_core::{AgentConfig, Command, Core, Event, MAX_TURNS, ResumedHistory, SessionId};
 use tmrw_mcp::{Manager, Settings, Status};
 use tmrw_provider::{ContentBlock, Message, Provider, StopReason, Usage};
 use tmrw_store::{Journal, Writer};
@@ -227,7 +227,7 @@ async fn run_inner(
         provider,
         tools,
         model: model.clone(),
-        system,
+        system: system.into(),
         allowed_tools: None,
         effort: cli.effort.or(profile.effort),
         journal: Some(Arc::new(writer.clone())),
@@ -430,7 +430,7 @@ fn resolve_session(
     cli: &Cli,
     journal: &Journal,
     cwd: &str,
-) -> Result<(String, Vec<tmrw_provider::Message>), String> {
+) -> Result<(String, ResumedHistory), String> {
     let store_error = |error: tmrw_store::Error| format!("cannot read the journal: {error}");
     let id = if let Some(id) = &cli.resume {
         if !journal.has_session(id).map_err(store_error)? {
@@ -447,9 +447,11 @@ fn resolve_session(
         if journal.has_session(&id).map_err(store_error)? {
             return Err(format!("Session ID {id} is already in use."));
         }
-        return Ok((id, Vec::new()));
+        return Ok((id, ResumedHistory::default()));
     };
-    let history = journal.messages(&id).map_err(store_error)?;
+    let rows = journal.messages(&id).map_err(store_error)?;
+    let history = ResumedHistory::parse(&SessionId(id.clone()), rows)
+        .map_err(|error| format!("cannot read the journal: {error}"))?;
     Ok((id, history))
 }
 

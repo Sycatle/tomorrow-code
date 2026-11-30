@@ -1,20 +1,20 @@
 {
   "schema": 2,
   "meta": {
-    "commit": "0c0f5c5",
+    "commit": "2d7b373-dirty",
     "load_average": [
-      1.58,
-      2.37,
-      5.87
+      9.06,
+      15.45,
+      22.64
     ],
     "cpus": 16,
     "sessions": 50,
     "runs": 3
   },
   "first_input": {
-    "cold_start_ms": 16.07397,
-    "median_start_ms": 1.537689,
-    "private_kib": 1416,
+    "cold_start_ms": 2.140596,
+    "median_start_ms": 1.794432,
+    "private_kib": 1548,
     "runs": 5
   },
   "load": [
@@ -23,23 +23,23 @@
       "turns": 0,
       "history_kib": 0.001953125,
       "values": {
-        "active_heap_kib_per_session": 7.08984375,
-        "active_rss_kib_per_session": 24.8,
-        "first_response_ms_max": 2.4364,
-        "first_response_ms_p50": 2.4164410000000003,
-        "first_response_ms_p95": 2.435006,
-        "idle_heap_kib_per_session": 4.379921875,
-        "idle_rss_kib_per_session": 4.56,
-        "solo_first_response_ms": 0.4222419999999999,
-        "solo_turn_instr": 561408.0,
-        "solo_turn_ms": 1.4065530000000002,
-        "turn_alloc_mib": 4.347878456115723,
-        "turn_allocs": 24575.0,
-        "turn_instr": 15200804.0,
-        "turn_ms_max": 6.364064,
-        "turn_ms_p50": 6.197378,
-        "turn_ms_p95": 6.358888,
-        "turn_peak_heap_mib": 0.3972053527832031
+        "active_heap_kib_per_session": 44.40130859375,
+        "active_rss_kib_per_session": 91.84,
+        "first_response_ms_max": 0.551558,
+        "first_response_ms_p50": 0.335205,
+        "first_response_ms_p95": 0.52772,
+        "idle_heap_kib_per_session": 31.6191796875,
+        "idle_rss_kib_per_session": 33.84,
+        "solo_first_response_ms": 12.446508,
+        "solo_turn_instr": 455768.0,
+        "solo_turn_ms": 13.216203,
+        "turn_alloc_mib": 2.657130241394043,
+        "turn_allocs": 10139.0,
+        "turn_instr": 16888121.0,
+        "turn_ms_max": 5.47761,
+        "turn_ms_p50": 5.36766,
+        "turn_ms_p95": 5.476648,
+        "turn_peak_heap_mib": 0.7140941619873047
       }
     },
     {
@@ -47,23 +47,23 @@
       "turns": 1000,
       "history_kib": 4807.47265625,
       "values": {
-        "active_heap_kib_per_session": 5734.59681640625,
-        "active_rss_kib_per_session": 6113.12,
-        "first_response_ms_max": 115.937682,
-        "first_response_ms_p50": 115.921085,
-        "first_response_ms_p95": 115.936297,
-        "idle_heap_kib_per_session": 5607.086953125,
-        "idle_rss_kib_per_session": 5971.92,
-        "solo_first_response_ms": 5.589661,
-        "solo_turn_instr": 17679535.0,
-        "solo_turn_ms": 11.817333,
-        "turn_alloc_mib": 557.4577159881592,
-        "turn_allocs": 1670093.0,
-        "turn_instr": 892434384.0,
-        "turn_ms_max": 202.624227,
-        "turn_ms_p50": 191.173722,
-        "turn_ms_p95": 202.61915,
-        "turn_peak_heap_mib": 11.84505558013916
+        "active_heap_kib_per_session": 5601.53568359375,
+        "active_rss_kib_per_session": 6087.92,
+        "first_response_ms_max": 6.274058,
+        "first_response_ms_p50": 2.814948,
+        "first_response_ms_p95": 5.817972999999999,
+        "idle_heap_kib_per_session": 5589.090859375,
+        "idle_rss_kib_per_session": 6045.6,
+        "solo_first_response_ms": 10.213894,
+        "solo_turn_instr": 595839.0,
+        "solo_turn_ms": 11.170097,
+        "turn_alloc_mib": 5.758824348449707,
+        "turn_allocs": 10830.0,
+        "turn_instr": 25312570.0,
+        "turn_ms_max": 10.835565,
+        "turn_ms_p50": 8.899949000000001,
+        "turn_ms_p95": 10.823197,
+        "turn_peak_heap_mib": 0.7354354858398438
       }
     },
     {
@@ -71,23 +71,23 @@
       "turns": 2500,
       "history_kib": 12257.2890625,
       "values": {
-        "active_heap_kib_per_session": 14561.70017578125,
-        "active_rss_kib_per_session": 15493.04,
-        "first_response_ms_max": 249.997379,
-        "first_response_ms_p50": 249.951584,
-        "first_response_ms_p95": 249.99586,
-        "idle_heap_kib_per_session": 14246.6797265625,
-        "idle_rss_kib_per_session": 15156.88,
-        "solo_first_response_ms": 4.819047,
-        "solo_turn_instr": 43683064.0,
-        "solo_turn_ms": 9.964457,
-        "turn_alloc_mib": 1410.1406784057615,
-        "turn_allocs": 4141306.0,
-        "turn_instr": 2220240522.0,
-        "turn_ms_max": 485.747458,
-        "turn_ms_p50": 453.829775,
-        "turn_ms_p95": 485.742495,
-        "turn_peak_heap_mib": 29.25484275817871
+        "active_heap_kib_per_session": 14176.429765625,
+        "active_rss_kib_per_session": 15359.36,
+        "first_response_ms_max": 19.561864000000003,
+        "first_response_ms_p50": 6.2324720000000005,
+        "first_response_ms_p95": 16.14906,
+        "idle_heap_kib_per_session": 14163.907265625,
+        "idle_rss_kib_per_session": 15297.44,
+        "solo_first_response_ms": 346.840371,
+        "solo_turn_instr": 1136073.0,
+        "solo_turn_ms": 349.040297,
+        "turn_alloc_mib": 15.136131286621094,
+        "turn_allocs": 11060.0,
+        "turn_instr": 35237099.0,
+        "turn_ms_max": 31.372431,
+        "turn_ms_p50": 26.342644,
+        "turn_ms_p95": 30.346965,
+        "turn_peak_heap_mib": 0.9982986450195312
       }
     },
     {
@@ -95,23 +95,23 @@
       "turns": 5000,
       "history_kib": 24086.8603515625,
       "values": {
-        "active_heap_kib_per_session": 28694.13640625,
-        "active_rss_kib_per_session": 30532.08,
-        "first_response_ms_max": 567.807681,
-        "first_response_ms_p50": 567.760699,
-        "first_response_ms_p95": 567.805482,
-        "idle_heap_kib_per_session": 28066.645546875,
-        "idle_rss_kib_per_session": 29879.36,
-        "solo_first_response_ms": 9.781277,
-        "solo_turn_instr": 86922112.0,
-        "solo_turn_ms": 21.067025,
-        "turn_alloc_mib": 2774.698769569397,
-        "turn_allocs": 8256474.0,
-        "turn_instr": 4430868916.0,
-        "turn_ms_max": 1128.287788,
-        "turn_ms_p50": 1055.085497,
-        "turn_ms_p95": 1128.282544,
-        "turn_peak_heap_mib": 57.70307159423828
+        "active_heap_kib_per_session": 27881.0010546875,
+        "active_rss_kib_per_session": 30190.08,
+        "first_response_ms_max": 24.22738,
+        "first_response_ms_p50": 10.717278,
+        "first_response_ms_p95": 22.974801,
+        "idle_heap_kib_per_session": 27868.4785546875,
+        "idle_rss_kib_per_session": 30109.12,
+        "solo_first_response_ms": 20.181964,
+        "solo_turn_instr": 1106432.0,
+        "solo_turn_ms": 22.01115,
+        "turn_alloc_mib": 27.63576316833496,
+        "turn_allocs": 11194.0,
+        "turn_instr": 51837695.0,
+        "turn_ms_max": 42.033973,
+        "turn_ms_p50": 30.001464,
+        "turn_ms_p95": 41.195995,
+        "turn_peak_heap_mib": 1.4747085571289062
       }
     },
     {
@@ -119,61 +119,164 @@
       "turns": 10000,
       "history_kib": 49229.70703125,
       "values": {
-        "active_heap_kib_per_session": 58422.84666015625,
-        "active_rss_kib_per_session": 62116.08,
-        "first_response_ms_max": 1279.068556,
-        "first_response_ms_p50": 1279.046317,
-        "first_response_ms_p95": 1279.067016,
-        "idle_heap_kib_per_session": 57170.3262109375,
-        "idle_rss_kib_per_session": 60825.12,
-        "solo_first_response_ms": 26.966875,
-        "solo_turn_instr": 173945572.0,
-        "solo_turn_ms": 53.111931,
-        "turn_alloc_mib": 5646.763870239258,
-        "turn_allocs": 16537106.0,
-        "turn_instr": 8886492816.0,
-        "turn_ms_max": 2502.5906290000003,
-        "turn_ms_p50": 2323.0012,
-        "turn_ms_p95": 2502.586022,
-        "turn_peak_heap_mib": 116.03330612182616
+        "active_heap_kib_per_session": 56773.664921875,
+        "active_rss_kib_per_session": 61415.52,
+        "first_response_ms_max": 44.032139,
+        "first_response_ms_p50": 18.245709,
+        "first_response_ms_p95": 41.147846,
+        "idle_heap_kib_per_session": 56761.325234375,
+        "idle_rss_kib_per_session": 61278.64,
+        "solo_first_response_ms": 17.417361999999997,
+        "solo_turn_instr": 1748288.0,
+        "solo_turn_ms": 20.079712,
+        "turn_alloc_mib": 52.62630271911621,
+        "turn_allocs": 11173.0,
+        "turn_instr": 84877083.0,
+        "turn_ms_max": 74.02919299999999,
+        "turn_ms_p50": 58.61287,
+        "turn_ms_p95": 73.646398,
+        "turn_peak_heap_mib": 2.4061670303344727
       }
     }
   ],
   "micro": [
     {
       "name": "prepare/100_turns",
-      "ns": 1221071.4516129033,
-      "instr": 12661787,
-      "allocs": 10056,
-      "bytes": 3921348
+      "ns": 128500.90033222591,
+      "instr": 1445266,
+      "allocs": 672,
+      "bytes": 167254
     },
     {
       "name": "prepare/1000_turns",
-      "ns": 12317508.666666666,
-      "instr": 108093932,
-      "allocs": 93683,
-      "bytes": 34189608
+      "ns": 131410.39047619049,
+      "instr": 1435510,
+      "allocs": 672,
+      "bytes": 167182
+    },
+    {
+      "name": "next_request/anthropic/100_turns",
+      "ns": 135743.6075085324,
+      "instr": 1435286,
+      "allocs": 666,
+      "bytes": 164819
+    },
+    {
+      "name": "next_request/anthropic/1000_turns",
+      "ns": 131141.96979865772,
+      "instr": 1426119,
+      "allocs": 666,
+      "bytes": 164819
+    },
+    {
+      "name": "next_request/anthropic/10000_turns",
+      "ns": 130904.55060728746,
+      "instr": 1426059,
+      "allocs": 666,
+      "bytes": 164819
+    },
+    {
+      "name": "next_request/openai/100_turns",
+      "ns": 41265.60763520679,
+      "instr": 383369,
+      "allocs": 459,
+      "bytes": 125681
+    },
+    {
+      "name": "next_request/openai/1000_turns",
+      "ns": 41856.722482435594,
+      "instr": 384832,
+      "allocs": 459,
+      "bytes": 125681
+    },
+    {
+      "name": "next_request/openai/10000_turns",
+      "ns": 42889.30082417582,
+      "instr": 384172,
+      "allocs": 459,
+      "bytes": 125681
+    },
+    {
+      "name": "next_request/gemini/100_turns",
+      "ns": 87436.69341563786,
+      "instr": 666689,
+      "allocs": 1117,
+      "bytes": 209088
+    },
+    {
+      "name": "next_request/gemini/1000_turns",
+      "ns": 84596.01746724891,
+      "instr": 659931,
+      "allocs": 1117,
+      "bytes": 209088
+    },
+    {
+      "name": "next_request/gemini/10000_turns",
+      "ns": 85161.68397291197,
+      "instr": 662126,
+      "allocs": 1117,
+      "bytes": 209088
+    },
+    {
+      "name": "next_request/compat/100_turns",
+      "ns": 40494.28679817906,
+      "instr": 375832,
+      "allocs": 459,
+      "bytes": 104345
+    },
+    {
+      "name": "next_request/compat/1000_turns",
+      "ns": 40131.87024608501,
+      "instr": 378226,
+      "allocs": 459,
+      "bytes": 104345
+    },
+    {
+      "name": "next_request/compat/10000_turns",
+      "ns": 41620.263485477175,
+      "instr": 378364,
+      "allocs": 459,
+      "bytes": 104345
     },
     {
       "name": "journal/append_3kb",
-      "ns": 4063816.714285714,
-      "instr": 83648,
-      "allocs": 6,
-      "bytes": 4096
+      "ns": 1016962.6215277778,
+      "instr": 55980,
+      "allocs": 0,
+      "bytes": 0
     },
     {
       "name": "sse/decode_stream",
-      "ns": 195389.1098901099,
-      "instr": 1938729,
+      "ns": 245528.5481927711,
+      "instr": 1964785,
       "allocs": 2735,
-      "bytes": 273113
+      "bytes": 277945
+    }
+  ],
+  "peaks": [
+    {
+      "name": "anthropic",
+      "history_bytes": 4804851,
+      "peak_bytes": 842584
+    },
+    {
+      "name": "openai",
+      "history_bytes": 4804851,
+      "peak_bytes": 6019851
+    },
+    {
+      "name": "gemini",
+      "history_bytes": 4804851,
+      "peak_bytes": 6236955
+    },
+    {
+      "name": "compat",
+      "history_bytes": 4804851,
+      "peak_bytes": 5881155
     }
   ],
   "not_measurable": [
-    "Isolated per-session private memory (before #55): tmrw-core shares one ToolRegistry and one event channel across sessions, so per-session figures are the growth of the whole process divided by the session count, and one session cannot be run, cancelled or measured alone.",
-    "Per-session event channels and backpressure (before #55): all sessions emit into one 256-slot channel drained by the bench.",
-    "Multi-thread runtime and blocking I/O off the executor (before #57): the core runs on current_thread, so scheduling latency under 50 concurrent turns is the single-thread latency.",
-    "Journaling inside a turn (before #56): the core does not journal; journal append is micro-benched alone, with its per-append fsync, and not in the 50-session load.",
+    "Per-session private memory: the figures are the growth of the whole process divided by the session count; the allocator does not attribute bytes to a session.",
     "Memory bounded by the projected context (before #58-#59): the whole history stays resident, so the 10,000-turn figures are the cost of unbounded history.",
     "Interactive first input: only `tmrw -p` waiting on stdin is timed, not the TUI."
   ],

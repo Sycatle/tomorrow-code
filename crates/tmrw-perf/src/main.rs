@@ -11,7 +11,7 @@ use tmrw::bench::perf;
 use tmrw_perf::alloc::Counting;
 use tmrw_perf::instr::Instructions;
 use tmrw_perf::report::{
-    FirstInput, Meta, Report, SCHEMA, Status, compare, render_rows, render_summary,
+    FirstInput, Meta, Report, SCHEMA, Status, compare, render_hot, render_rows, render_summary,
 };
 use tmrw_perf::{hot, load};
 
@@ -29,6 +29,8 @@ struct Cli {
 enum Command {
     /// Measures and prints the summary
     Run(Measure),
+    /// Runs the micro-benches and the peak allocation only, and prints them
+    Hot,
     /// Measures, compares with the baseline, exits non-zero on a missed target or a regression
     Check {
         #[command(flatten)]
@@ -103,6 +105,14 @@ fn run(command: Command) -> Result<ExitCode, String> {
                 "{}",
                 serde_json::to_string(&point).map_err(|error| error.to_string())?
             );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Hot => {
+            if cfg!(debug_assertions) {
+                return Err("build with --release: a debug build measures nothing useful".into());
+            }
+            let micro = hot::run_all()?;
+            print!("{}", render_hot(&micro, &hot::peaks()));
             Ok(ExitCode::SUCCESS)
         }
         Command::Run(measure) => {
@@ -191,6 +201,7 @@ fn collect(measure: &Measure) -> Result<Report, String> {
     )?;
     eprintln!("micro-benches");
     let micro = hot::run_all()?;
+    let peaks = hot::peaks();
     Ok(Report {
         schema: SCHEMA,
         meta: Meta {
@@ -203,6 +214,7 @@ fn collect(measure: &Measure) -> Result<Report, String> {
         first_input: Some(first_input),
         load,
         micro,
+        peaks,
         not_measurable: not_measurable(),
         known_misses: Default::default(),
     })

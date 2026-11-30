@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -95,11 +97,14 @@ impl Tool for Read {
             let bytes = tokio::fs::read(path)
                 .await
                 .map_err(|err| format!("Cannot read {}: {err}", input.file_path))?;
-            let text = String::from_utf8_lossy(&bytes);
+            // Valid UTF-8 is the usual case, and checked much faster than the lossy conversion.
+            let text = match std::str::from_utf8(&bytes) {
+                Ok(text) => Cow::Borrowed(text),
+                Err(_) => String::from_utf8_lossy(&bytes),
+            };
             let start = offset.unwrap_or(1).max(1) - 1;
             let limit = limit.unwrap_or(DEFAULT_LIMIT);
-            let previous = self.files.get(path).await;
-            self.files.record(path, &text, Some((start, limit))).await;
+            let previous = self.files.replace(path, &text, Some((start, limit))).await;
             if let Some(previous) = previous {
                 if previous.matches(&text) {
                     if previous.window == Some((start, limit)) {
@@ -111,14 +116,16 @@ impl Tool for Read {
                         ));
                     }
                 } else if let Some(diff) = previous
-                    .content
-                    .and_then(|before| changes(&before, &text, &input.file_path))
+                    .text()
+                    .and_then(|before| changes(before, &text, &input.file_path))
                 {
                     return Ok(diff);
                 }
             }
 
-            let total = text.lines().count();
+            // Same count as `text.lines().count()`, without splitting the whole file.
+            let newlines = text.bytes().filter(|&byte| byte == b'\n').count();
+            let total = newlines + usize::from(!text.is_empty() && !text.ends_with('\n'));
             if total == 0 {
                 return Ok("(the file is empty)".into());
             }
@@ -128,28 +135,32 @@ impl Tool for Read {
                     start + 1
                 ));
             }
-            let mut used = 0;
-            let shown = text
-                .lines()
-                .enumerate()
-                .skip(start)
-                .take(limit)
-                .map(|(index, line)| {
-                    let line = match line.char_indices().nth(MAX_LINE_CHARS) {
+            let mut out = String::new();
+            let mut shown = 0;
+            for (index, line) in text.lines().enumerate().skip(start).take(limit) {
+                // A line of at most MAX_LINE_CHARS bytes has at most that many characters.
+                let line = match line.len() > MAX_LINE_CHARS {
+                    true => match line.char_indices().nth(MAX_LINE_CHARS) {
                         Some((cut, _)) => &line[..cut],
                         None => line,
-                    };
-                    format!("{:>6}\t{line}", index + 1)
-                })
+                    },
+                    false => line,
+                };
+                let kept = out.len();
+                if shown > 0 {
+                    out.push('\n');
+                }
+                push_number(&mut out, index + 1);
+                out.push('\t');
+                out.push_str(line);
                 // Always keep one line, so that a read makes progress.
-                .take_while(|line| {
-                    let first = used == 0;
-                    used += line.len() + 1;
-                    first || used <= MAX_TOKENS * CHARS_PER_TOKEN
-                })
-                .collect::<Vec<_>>();
-            let end = start + shown.len();
-            let mut out = shown.join("\n");
+                if shown > 0 && out.len() + 1 > MAX_TOKENS * CHARS_PER_TOKEN {
+                    out.truncate(kept);
+                    break;
+                }
+                shown += 1;
+            }
+            let end = start + shown;
             if end < (start + limit).min(total) {
                 out.push_str(&format!(
                     "\n\n(Partial view, lines {}-{end} of {total}: the output is limited to \
@@ -251,6 +262,24 @@ async fn list_directory(path: &std::path::Path, file_path: &str) -> Result<Strin
          with a file path to read a file.",
         names.join("\n")
     ))
+}
+
+/// `number` right-aligned on six columns, like `{:>6}`, without going through the formatter.
+fn push_number(out: &mut String, mut number: usize) {
+    let mut digits = [0u8; 20];
+    let mut start = digits.len();
+    loop {
+        start -= 1;
+        digits[start] = b'0' + (number % 10) as u8;
+        number /= 10;
+        if number == 0 {
+            break;
+        }
+    }
+    for _ in (digits.len() - start)..6 {
+        out.push(' ');
+    }
+    out.extend(digits[start..].iter().map(|&digit| digit as char));
 }
 
 /// A unified diff of what changed since the last read, unless it would be longer than the file.

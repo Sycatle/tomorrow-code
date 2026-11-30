@@ -10,7 +10,7 @@ use tmrw::cli::Cli;
 use tmrw::headless::{Env, run};
 use tmrw_provider::{
     CacheMode, Capabilities, ContentBlock, Effort, ErrorKind, Message, Provider, ProviderError,
-    Request, Role, StopReason, StreamEvent, Usage,
+    Recorded, Request, Role, SharedMessage, StopReason, StreamEvent, Usage,
 };
 
 #[path = "../../tmrw-mcp/tests/support/mod.rs"]
@@ -801,7 +801,7 @@ async fn resume_keeps_the_session_and_sends_the_journaled_history() {
     );
     assert_eq!(result["session_id"], session.as_str());
     assert_eq!(result["num_turns"], 1);
-    let sent = &second.requests()[0].messages;
+    let sent = messages_of(&second.requests()[0]);
     let texts = sent
         .iter()
         .map(|message| match &message.content[0] {
@@ -838,7 +838,7 @@ async fn resume_replays_tool_calls_and_results_exactly() {
         )
         .await;
 
-    let sent = &second.requests()[0].messages;
+    let sent = messages_of(&second.requests()[0]);
     assert_eq!(sent.len(), 5);
     assert!(matches!(
         &sent[1].content[0],
@@ -882,8 +882,24 @@ fn journal_killed_session(sandbox: &Sandbox, id: &str, messages: &[Message]) {
         .open_session(id, &sandbox.work().to_string_lossy())
         .unwrap();
     for message in messages {
-        journal.append(id, message).unwrap();
+        journal.append(id, &SharedMessage::new(message)).unwrap();
     }
+}
+
+/// The messages of a request, parsed.
+fn messages_of(request: &Request) -> Vec<Message> {
+    request
+        .messages
+        .iter()
+        .map(SharedMessage::message)
+        .collect()
+}
+
+/// A journal row, read as a message.
+fn parsed(row: &tmrw_core::JournaledMessage) -> Message {
+    Recorded::parse(row.role, row.json.clone())
+        .unwrap()
+        .into_message()
 }
 
 fn say(role: Role, text: &str) -> Message {
@@ -907,6 +923,40 @@ fn calls(ids: &[&str]) -> Message {
     }
 }
 
+/// A journal message that cannot be read stops the resume: no silent loss of part of the history.
+#[tokio::test]
+async fn continue_refuses_a_session_whose_journal_has_an_unreadable_message() {
+    let sandbox = Sandbox::new();
+    let id = "44444444-4444-4444-8444-444444444444";
+    journal_killed_session(&sandbox, id, &[say(Role::User, "first question")]);
+    rusqlite::Connection::open(sandbox.dir.path().join("data").join("journal.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO messages (session_id, role, content, created_at)
+             VALUES (?1, 'assistant', 'not json', 0)",
+            [id],
+        )
+        .unwrap();
+
+    let provider = Scripted::new(vec![text_reply("never sent")]);
+    let outcome = sandbox
+        .run(
+            &["go on", "--continue", "--output-format", "json"],
+            &provider,
+        )
+        .await;
+
+    assert_ne!(outcome.code, 0);
+    assert!(
+        outcome.err.contains("cannot read the journal"),
+        "{}",
+        outcome.err
+    );
+    assert!(outcome.err.contains(id), "{}", outcome.err);
+    assert!(outcome.err.contains("message 2"), "{}", outcome.err);
+    assert!(provider.requests().is_empty());
+}
+
 #[tokio::test]
 async fn continue_after_a_kill_during_a_tool_call_answers_the_orphan_call() {
     let sandbox = Sandbox::new();
@@ -926,7 +976,7 @@ async fn continue_after_a_kill_during_a_tool_call_answers_the_orphan_call() {
         .await;
 
     assert_eq!(outcome.code, 0, "{}", outcome.err);
-    let sent = &provider.requests()[0].messages;
+    let sent = messages_of(&provider.requests()[0]);
     assert_eq!(sent.len(), 3);
     assert_eq!(sent[2].role, Role::User);
     assert_eq!(
@@ -956,7 +1006,7 @@ async fn continue_after_a_kill_during_a_tool_call_answers_the_orphan_call() {
         )
         .await;
     assert_eq!(again.code, 0, "{}", again.err);
-    let resent = &provider.requests()[1].messages;
+    let resent = messages_of(&provider.requests()[1]);
     assert_eq!(resent.len(), 5);
     assert_eq!(resent[..3], sent[..]);
     let journal =
@@ -976,7 +1026,7 @@ async fn continue_after_a_kill_while_the_model_was_answering_keeps_the_roles_alt
         .await;
 
     assert_eq!(outcome.code, 0, "{}", outcome.err);
-    let sent = &provider.requests()[0].messages;
+    let sent = messages_of(&provider.requests()[0]);
     assert_eq!(sent.len(), 1);
     assert_eq!(
         sent[0].content,
@@ -1036,7 +1086,7 @@ async fn the_prompt_can_come_from_stdin() {
 
     assert_eq!(outcome.code, 0);
     assert!(matches!(
-        &provider.requests()[0].messages[0].content[0],
+        &messages_of(&provider.requests()[0])[0].content[0],
         ContentBlock::Text { text } if text == "from stdin\n"
     ));
 }
@@ -1063,7 +1113,7 @@ async fn model_and_system_prompt_options_reach_the_provider() {
 
     let request = &provider.requests()[0];
     assert_eq!(request.model, "claude-opus-4-5");
-    assert_eq!(request.system, "Be terse.\n\nAnswer in French.");
+    assert_eq!(&*request.system, "Be terse.\n\nAnswer in French.");
 }
 
 #[tokio::test]
@@ -1319,7 +1369,7 @@ fn tool_names(request: &Request) -> Vec<&str> {
 }
 
 fn last_tool_result(request: &Request) -> String {
-    match request.messages.last().unwrap().content.last().unwrap() {
+    match messages_of(request).last().unwrap().content.last().unwrap() {
         ContentBlock::ToolResult { content, .. } => content.text(),
         other => panic!("{other:?}"),
     }
@@ -1393,7 +1443,7 @@ async fn a_markdown_agent_runs_with_its_tools_and_model_under_the_policy_of_the_
     let messages = journal.messages(&children[0]).unwrap();
     assert_eq!(messages.len(), 4, "prompt, Bash call, refusal, report");
     assert_eq!(
-        messages[3].content,
+        parsed(&messages[3]).content,
         [ContentBlock::Text {
             text: "Review: looks fine".into()
         }]
@@ -1487,11 +1537,11 @@ fn tool_results(request: &Request) -> Vec<(String, bool)> {
     request
         .messages
         .iter()
-        .flat_map(|message| &message.content)
+        .flat_map(|message| message.message().content)
         .filter_map(|block| match block {
             ContentBlock::ToolResult {
                 content, is_error, ..
-            } => Some((content.text(), *is_error)),
+            } => Some((content.text(), is_error)),
             _ => None,
         })
         .collect()
@@ -1555,10 +1605,12 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
     );
     assert!(!requests[0].system.contains("filler_"));
     for pair in requests.windows(2) {
-        let before = serde_json::to_string(&pair[0].messages).unwrap();
-        let after = serde_json::to_string(&pair[1].messages).unwrap();
+        let (before, after) = (&pair[0].messages, &pair[1].messages);
         assert!(
-            after.starts_with(before.trim_end_matches(']')),
+            after.len() >= before.len()
+                && before.iter().zip(after.iter()).all(|(earlier, later)| {
+                    earlier.role() == later.role() && earlier.content_json() == later.content_json()
+                }),
             "the history is append-only"
         );
     }
@@ -1567,7 +1619,7 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
     let found = requests[2]
         .messages
         .iter()
-        .flat_map(|message| &message.content)
+        .flat_map(|message| message.message().content)
         .find_map(|block| match block {
             ContentBlock::ToolResult { content, .. } => {
                 Some(serde_json::to_value(content).unwrap())
@@ -1845,7 +1897,7 @@ async fn web_search_blocks_are_kept_resent_unchanged_and_counted() {
     let requests = provider.requests();
     // `pause_turn` resumes with the history as it is: the assistant message comes back unchanged.
     assert_eq!(requests.len(), 2);
-    let resumed = requests[1].messages.last().unwrap();
+    let resumed = requests[1].messages.last().unwrap().message();
     assert_eq!(resumed.role, Role::Assistant);
     assert_eq!(resumed.content, search_blocks()[..3].to_vec());
 
@@ -1989,7 +2041,7 @@ async fn a_background_command_is_waited_for_and_notified_like_claude() {
         started.contains("running in background with ID: b1"),
         "{started}"
     );
-    let notified = serde_json::to_string(requests[2].messages.last().unwrap()).unwrap();
+    let notified = requests[2].messages.last().unwrap().content_json();
     assert!(notified.contains("<task-notification>"), "{notified}");
     assert!(notified.contains("<task-id>b1</task-id>"), "{notified}");
     assert!(
