@@ -23,7 +23,7 @@ pub(crate) trait SlashCommand: Sync {
 }
 
 const COMMANDS: &[&dyn SlashCommand] = &[
-    &Help, &Clear, &Model, &Resume, &Cost, &Status, &Undo, &Diff, &Exit,
+    &Help, &Clear, &Model, &Resume, &Cost, &Status, &Config, &Undo, &Diff, &Exit,
 ];
 
 /// The commands, for the list under the input.
@@ -411,6 +411,27 @@ impl SlashCommand for Exit {
     }
 }
 
+/// `/config` opens the settings: a list to browse, a value to edit, a scope to save it in.
+struct Config;
+
+impl SlashCommand for Config {
+    fn name(&self) -> &'static str {
+        "config"
+    }
+
+    fn summary(&self) -> &'static str {
+        "browse and edit the settings"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        if !args.is_empty() {
+            app.notice(Level::Error, "Usage: /config");
+            return;
+        }
+        app.open_config();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -612,6 +633,35 @@ mod tests {
         assert!(last_notice(&app).contains("not available"));
         submit(&mut app, "/diff");
         assert!(last_notice(&app).contains("not available"));
+        submit(&mut app, "/config");
+        assert!(last_notice(&app).contains("not available"));
+    }
+
+    #[test]
+    fn config_opens_the_settings_over_the_conversation_and_escape_closes_them() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let store = tmrw_config::SettingsStore::open(
+            tmrw_config::Schema::builtin(),
+            project.path(),
+            user.path(),
+        );
+        let mut app =
+            app(&Arc::new(Fake::default())).with_settings(Arc::new(store), tmrw_config::Lang::En);
+
+        assert_eq!(submit(&mut app, "/config"), None);
+
+        assert!(app.config_panel().is_some());
+        assert!(app.composer().is_empty());
+        // Typing goes to the panel, not to the input.
+        app.apply(Action::Insert('x'));
+        assert!(app.composer().is_empty());
+        app.apply(Action::Interrupt);
+        assert!(app.config_panel().is_none());
+
+        submit(&mut app, "/config now");
+        assert!(last_notice(&app).contains("Usage: /config"));
+        assert!(app.config_panel().is_none());
     }
 
     /// A host that lists what it was given and opens nothing: the screen only asks.

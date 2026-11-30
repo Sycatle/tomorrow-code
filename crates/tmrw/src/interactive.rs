@@ -14,6 +14,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use tmrw_config::{Lang, Schema, SettingsStore};
 use tmrw_provider::{Message, Provider};
 use tmrw_tui::{App, FileIndex, Header, Level, PermissionControl, Update};
 use tokio::sync::{mpsc, watch};
@@ -48,6 +49,10 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
         }
     };
     let past = plan.past();
+    // Without a place for the user's files, `/config` says it is not available.
+    let settings = tmrw_config::Dirs::from_env()
+        .ok()
+        .map(|dirs| SettingsStore::open(Schema::builtin(), &env.cwd, dirs.config()));
     let started = Harness::start(
         cli,
         env,
@@ -80,6 +85,9 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
         .with_files(FileIndex::start(PathBuf::from(&info.cwd)));
     if let Some(workspace) = harness.workspace() {
         app = app.with_workspace(workspace);
+    }
+    if let Some(settings) = settings {
+        app = app.with_settings(Arc::new(settings), Lang::from_env());
     }
     let (updates, news) = mpsc::unbounded_channel();
     let reporter = tokio::spawn(report(progress, preflight, updates));

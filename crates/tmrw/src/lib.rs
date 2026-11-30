@@ -7,3 +7,4 @@ pub mod cli;
 pub mod headless;
 pub mod interactive;
 pub mod session;
+pub mod settings;

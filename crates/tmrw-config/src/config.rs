@@ -6,10 +6,10 @@ use serde_json::{Map, Value};
 
 use crate::jsonc;
 
-const FILE: &str = "tmrw.jsonc";
+pub(crate) const FILE: &str = "tmrw.jsonc";
 const LOCAL_FILE: &str = "tmrw.local.jsonc";
 /// The directory of the project where tmrw keeps what it owns (ADR 0019).
-const PROJECT_DIR: &str = ".tmrw";
+pub(crate) const PROJECT_DIR: &str = ".tmrw";
 
 /// Why a `tmrw.jsonc` could not be used.
 #[derive(Debug)]
@@ -167,6 +167,20 @@ impl ProjectFiles {
     }
 }
 
+/// The project's shared `tmrw.jsonc` that the settings read and write: in the nearest project
+/// directory, `.tmrw/tmrw.jsonc`, or the older `tmrw.jsonc` at its root when that is all there is.
+pub(crate) fn project_file(cwd: &Path) -> Option<PathBuf> {
+    let project = cwd
+        .ancestors()
+        .map(ProjectFiles::of)
+        .find(ProjectFiles::exists)?;
+    Some(if project.legacy.is_file() && !project.shared.is_file() {
+        project.legacy
+    } else {
+        project.shared
+    })
+}
+
 /// The `tmrw.jsonc` files, read once: those of the nearest project directory, from the working
 /// directory up (`.tmrw/tmrw.local.jsonc`, then `.tmrw/tmrw.jsonc`, then `tmrw.jsonc` at the root),
 /// and the user file. Nothing is judged at load: each reader meets the errors of the files it
@@ -266,6 +280,25 @@ mod tests {
         // A project file without `account` leaves the choice to the user file.
         write(project.path(), r#"{ "other": 1 }"#);
         assert_eq!(account(), Ok(Some("max".into())));
+    }
+
+    #[test]
+    fn the_project_file_of_the_tmrw_directory_is_read_before_the_one_at_the_root() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        write(project.path(), r#"{ "account": "root" }"#);
+        let account = || {
+            Config::load(project.path(), user.path())
+                .account()
+                .map(|name| name.map(str::to_owned))
+                .map_err(ToString::to_string)
+        };
+        assert_eq!(account(), Ok(Some("root".into())));
+
+        let owned = project.path().join(PROJECT_DIR);
+        std::fs::create_dir_all(&owned).unwrap();
+        write(&owned, r#"{ "account": "owned" }"#);
+        assert_eq!(account(), Ok(Some("owned".into())));
     }
 
     #[test]

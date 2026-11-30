@@ -17,6 +17,7 @@ futures.workspace = true
 ignore.workspace = true
 ratatui.workspace = true
 serde_json.workspace = true
+tmrw-config.workspace = true
 tmrw-core.workspace = true
 tmrw-provider.workspace = true
 tokio = { workspace = true, features = ["macros", "signal", "sync", "time"] }

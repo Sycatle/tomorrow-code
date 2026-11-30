@@ -125,6 +125,34 @@ pub enum Command {
     /// Configure and inspect MCP servers
     #[command(subcommand)]
     Mcp(McpCommand),
+    /// Read and write the settings of `tmrw.jsonc`
+    #[command(subcommand)]
+    Config(ConfigCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigCommand {
+    /// Every setting, with its value in effect and where the value comes from
+    List {
+        /// Count the settings of this objective of the project
+        #[arg(long, value_name = "ID")]
+        objective: Option<String>,
+    },
+    /// The value in effect of a setting, and where it comes from
+    Get {
+        key: String,
+        /// Count the settings of this objective of the project
+        #[arg(long, value_name = "ID")]
+        objective: Option<String>,
+    },
+    /// Set a setting, after checking the value; the comments of the file stay
+    Set {
+        key: String,
+        value: String,
+        /// Where to set it: `user`, `project` or `objective:<id>`
+        #[arg(long, value_name = "SCOPE", default_value = "user")]
+        scope: tmrw_config::Scope,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]

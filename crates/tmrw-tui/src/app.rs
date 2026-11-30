@@ -5,11 +5,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use tmrw_config::{Lang, SettingsStore};
 use tmrw_core::{Answer, Command, Event};
 use tmrw_provider::{Message, Usage};
 
 use crate::cache::LineCache;
 use crate::composer::Composer;
+use crate::config_panel::{ConfigPanel, Outcome};
 use crate::conversation::{Conversation, Level};
 use crate::files::FileIndex;
 use crate::host::{SessionHost, Switch};
@@ -107,6 +109,10 @@ pub struct App {
     workspace: Option<Arc<dyn Workspace>>,
     /// A text over the conversation (`/diff`), until the user closes it.
     pager: Option<Pager>,
+    /// The settings files, when the host has them: what `/config` edits.
+    settings: Option<(Arc<SettingsStore>, Lang)>,
+    /// The settings over the conversation (`/config`), until the user closes them.
+    config: Option<ConfigPanel>,
     /// What the model must hear with the next prompt: it is added to the prompt, and the history
     /// that was sent is not touched.
     notes: Vec<String>,
@@ -150,6 +156,8 @@ impl App {
             frame: 0,
             workspace: None,
             pager: None,
+            settings: None,
+            config: None,
             notes: Vec::new(),
             host: None,
             files: None,
@@ -157,6 +165,29 @@ impl App {
             suggestions: None,
             dismissed: None,
             switch: None,
+        }
+    }
+
+    /// Gives `/config` the settings files to work on, and the language of their labels.
+    #[must_use]
+    pub fn with_settings(mut self, settings: Arc<SettingsStore>, lang: Lang) -> Self {
+        self.settings = Some((settings, lang));
+        self
+    }
+
+    pub(crate) fn config_panel(&self) -> Option<&ConfigPanel> {
+        self.config.as_ref()
+    }
+
+    /// Puts the settings over the conversation.
+    pub(crate) fn open_config(&mut self) {
+        let Some((settings, lang)) = &self.settings else {
+            self.notice(Level::Warning, "/config is not available in this session.");
+            return;
+        };
+        match ConfigPanel::open(settings.clone(), *lang) {
+            Ok(panel) => self.config = Some(panel),
+            Err(message) => self.notice(Level::Error, format!("/config failed: {message}")),
         }
     }
 
@@ -473,7 +504,7 @@ impl App {
         {
             return self.answer(action);
         }
-        if self.page(&action) || self.choose(&action) {
+        if self.configure(&action) || self.page(&action) || self.choose(&action) {
             return None;
         }
         if self.navigate(&action) {
@@ -522,6 +553,26 @@ impl App {
             Action::PageDown => self.viewport.page_down(),
         }
         None
+    }
+
+    /// While the settings are over the conversation, the keys go to them. Quitting and the
+    /// permission mode stay available. Returns whether the panel took `action`.
+    fn configure(&mut self, action: &Action) -> bool {
+        if matches!(
+            action,
+            Action::Quit | Action::EndOfInput | Action::CycleMode
+        ) {
+            return false;
+        }
+        let Some(panel) = self.config.as_mut() else {
+            return false;
+        };
+        match panel.handle(action) {
+            Outcome::Stay => {}
+            Outcome::Close => self.config = None,
+            Outcome::Saved(text) => self.notice(Level::Info, text),
+        }
+        true
     }
 
     /// While a text is over the conversation, the keys scroll it or close it. Quitting stays

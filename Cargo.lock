@@ -3163,6 +3163,7 @@ dependencies = [
  "ratatui",
  "serde_json",
  "tempfile",
+ "tmrw-config",
  "tmrw-core",
  "tmrw-provider",
  "tokio",

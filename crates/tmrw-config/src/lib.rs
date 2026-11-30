@@ -3,10 +3,15 @@
 mod config;
 mod dirs;
 mod jsonc;
+mod jsonc_edit;
+mod schema;
+mod store;
 
 pub use config::{Config, ConfigError};
 pub use dirs::{Dirs, NoHome};
 pub use jsonc::to_json as jsonc_to_json;
+pub use schema::{Group, Kind, Lang, Localized, Schema, Scope, ScopeKind, Setting, ValueError};
+pub use store::{Effective, Origin, SettingsError, SettingsStore};
 
 pub const DEFAULT_MODEL: &str = "claude-sonnet-4-5";
 

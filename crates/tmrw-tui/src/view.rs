@@ -11,6 +11,7 @@ use tmrw_provider::Usage;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Hint};
+use crate::config_panel::Emphasis;
 use crate::conversation::{Entry, Level, ToolCall, ToolState, TurnSummary};
 use crate::permission::Choice;
 use crate::wrap;
@@ -42,7 +43,9 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     ])
     .areas(area);
 
-    if app.pager().is_some() {
+    if app.config_panel().is_some() {
+        draw_config(app, frame, conversation);
+    } else if app.pager().is_some() {
         draw_pager(app, frame, conversation);
     } else if app.picker().is_some() {
         draw_picker(app, frame, conversation);
@@ -214,6 +217,41 @@ fn draw_suggestions(app: &App, frame: &mut Frame, area: Rect) {
         .collect();
     frame.render_widget(Clear, list);
     frame.render_widget(Paragraph::new(rows), list);
+}
+
+/// The settings over the conversation: a title row with the keys, then the lines of the panel,
+/// scrolled so that the one in focus shows.
+fn draw_config(app: &App, frame: &mut Frame, area: Rect) {
+    let Some(panel) = app.config_panel() else {
+        return;
+    };
+    let screen = panel.screen();
+    let width = area.width as usize;
+    let title = wrap::truncate(&format!("{} · {}", screen.title, screen.keys), width);
+    let mut rows = vec![Line::from(Span::styled(
+        title,
+        Style::new().add_modifier(Modifier::BOLD),
+    ))];
+    let height = (area.height as usize).saturating_sub(1);
+    let first = (screen.focus + 1).saturating_sub(height);
+    rows.extend(
+        screen
+            .lines
+            .iter()
+            .skip(first)
+            .take(height)
+            .map(|(text, emphasis)| {
+                let style = match emphasis {
+                    Emphasis::Plain => Style::new(),
+                    Emphasis::Heading => Style::new().add_modifier(Modifier::BOLD),
+                    Emphasis::Selected => Style::new().add_modifier(Modifier::REVERSED),
+                    Emphasis::Dim => Style::new().fg(Color::DarkGray),
+                    Emphasis::Error => Style::new().fg(Color::Red),
+                };
+                Line::from(Span::styled(wrap::truncate(&clean(text), width), style))
+            }),
+    );
+    frame.render_widget(Paragraph::new(rows), area);
 }
 
 fn welcome(app: &App) -> Vec<Line<'static>> {
@@ -737,6 +775,28 @@ mod tests {
             "{next}"
         );
 
+        app.apply(Action::Interrupt);
+        assert!(screen(&mut app, 60, 12).contains("the conversation"));
+    }
+
+    #[test]
+    fn the_settings_replace_the_conversation_and_show_the_selected_setting() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let store = tmrw_config::SettingsStore::open(
+            tmrw_config::Schema::builtin(),
+            project.path(),
+            user.path(),
+        );
+        let mut app = app().with_settings(std::sync::Arc::new(store), tmrw_config::Lang::En);
+        app.on_event(&text("the conversation"));
+        app.open_config();
+
+        let shown = screen(&mut app, 100, 14);
+
+        assert!(shown.contains("account = (not set)  [default]"), "{shown}");
+        assert!(shown.contains("Esc closes"), "{shown}");
+        assert!(!shown.contains("the conversation"), "{shown}");
         app.apply(Action::Interrupt);
         assert!(screen(&mut app, 60, 12).contains("the conversation"));
     }

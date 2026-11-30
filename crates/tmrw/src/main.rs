@@ -9,6 +9,8 @@ use tmrw::cli::{Cli, Command, LoginProvider};
 use tmrw::headless::{self, Env};
 use tmrw::interactive;
 use tmrw::session::Preflight;
+use tmrw::settings;
+use tmrw_config::{Lang, Schema, SettingsStore};
 use tmrw_provider::{
     AccountRegistry, AnthropicConfig, AnthropicProvider, COMPAT, CompatConfig, CompatProvider,
     GEMINI, GeminiConfig, GeminiProvider, OPENAI, OpenAiConfig, OpenAiProvider, Provider,
@@ -107,6 +109,21 @@ async fn run() -> ExitCode {
             )
             .await
             .unwrap_or(1);
+            ExitCode::from(code as u8)
+        }
+        Some(Command::Config(command)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let store = SettingsStore::open(Schema::builtin(), &cwd, dirs.config());
+            let code = settings::run(
+                command,
+                &store,
+                Lang::from_env(),
+                &mut io::stdout(),
+                &mut io::stderr(),
+            );
             ExitCode::from(code as u8)
         }
         None if cli.print => {

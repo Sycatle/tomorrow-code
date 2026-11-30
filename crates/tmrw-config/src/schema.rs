@@ -1,0 +1,546 @@
+//! The typed schema of the settings: each one with its key, its type, its default, what it
+//! accepts, the scopes it can be set in, and its labels in French and English. The terminal
+//! (`/config`), the CLI (`tmrw config`) and, later, the web client read this one list; a setting
+//! that is not here is not a setting.
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde_json::Value;
+
+/// The language of the labels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    Fr,
+    En,
+}
+
+impl Lang {
+    /// French when the locale (`LC_ALL`, `LC_MESSAGES`, `LANG`, the first one set) says `fr`,
+    /// English otherwise.
+    pub fn detect(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .find_map(|var| lookup(var).filter(|value| !value.is_empty()));
+        match locale {
+            Some(locale) if locale.to_ascii_lowercase().starts_with("fr") => Self::Fr,
+            _ => Self::En,
+        }
+    }
+
+    pub fn from_env() -> Self {
+        Self::detect(|var| std::env::var(var).ok())
+    }
+}
+
+/// A text in both languages.
+#[derive(Debug, Clone, Copy)]
+pub struct Localized {
+    fr: &'static str,
+    en: &'static str,
+}
+
+impl Localized {
+    pub const fn new(fr: &'static str, en: &'static str) -> Self {
+        Self { fr, en }
+    }
+
+    pub fn get(&self, lang: Lang) -> &'static str {
+        match lang {
+            Lang::Fr => self.fr,
+            Lang::En => self.en,
+        }
+    }
+}
+
+/// How the settings are grouped on screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Accounts,
+    Models,
+}
+
+impl Group {
+    /// In the order shown.
+    pub const ALL: [Group; 2] = [Self::Accounts, Self::Models];
+
+    pub fn name(self, lang: Lang) -> &'static str {
+        match self {
+            Self::Accounts => Localized::new("Comptes et bascule", "Accounts"),
+            Self::Models => Localized::new("Modèles et points d'accès", "Models and endpoints"),
+        }
+        .get(lang)
+    }
+}
+
+/// Where a value can live. A more specific one overrides the ones before it in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ScopeKind {
+    User,
+    Project,
+    Objective,
+}
+
+/// A place a value is set: the user's `tmrw.jsonc`, the project's, or one objective of the
+/// project (`objectives.<id>` in the project file).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    User,
+    Project,
+    Objective(String),
+}
+
+impl Scope {
+    pub fn kind(&self) -> ScopeKind {
+        match self {
+            Self::User => ScopeKind::User,
+            Self::Project => ScopeKind::Project,
+            Self::Objective(_) => ScopeKind::Objective,
+        }
+    }
+}
+
+impl fmt::Display for Scope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::User => f.write_str("user"),
+            Self::Project => f.write_str("project"),
+            Self::Objective(id) => write!(f, "objective:{id}"),
+        }
+    }
+}
+
+impl FromStr for Scope {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "user" => Ok(Self::User),
+            "project" => Ok(Self::Project),
+            _ => match text.strip_prefix("objective:") {
+                Some(id) if !id.is_empty() => Ok(Self::Objective(id.to_owned())),
+                _ => Err(format!(
+                    "`{text}` is not a scope: use user, project or objective:<id>"
+                )),
+            },
+        }
+    }
+}
+
+/// What a setting holds, and what it accepts.
+#[derive(Debug, Clone, Copy)]
+pub enum Kind {
+    /// A non-empty text.
+    Text {
+        default: Option<&'static str>,
+    },
+    Bool {
+        default: bool,
+    },
+    /// A whole number from `min` to `max`.
+    Integer {
+        min: i64,
+        max: i64,
+        default: i64,
+    },
+    /// One of `options`.
+    Choice {
+        options: &'static [&'static str],
+        default: &'static str,
+    },
+    /// Named records, each an object. The scopes add up: the more specific one overrides a
+    /// record field by field.
+    Table,
+}
+
+/// Why a value is not acceptable for a setting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueError(String);
+
+impl fmt::Display for ValueError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ValueError {}
+
+impl Kind {
+    /// What the setting is worth when no file sets it; `None` when nothing stands for it.
+    pub fn default_value(&self) -> Option<Value> {
+        match *self {
+            Self::Text { default } => default.map(Value::from),
+            Self::Bool { default } => Some(Value::from(default)),
+            Self::Integer { default, .. } => Some(Value::from(default)),
+            Self::Choice { default, .. } => Some(Value::from(default)),
+            Self::Table => None,
+        }
+    }
+
+    /// What a user may type for it, in a few words.
+    pub fn expects(&self) -> String {
+        match self {
+            Self::Text { .. } => "a text".to_owned(),
+            Self::Bool { .. } => "true or false".to_owned(),
+            Self::Integer { min, max, .. } => format!("a whole number from {min} to {max}"),
+            Self::Choice { options, .. } => format!("one of {}", options.join(", ")),
+            Self::Table => "a JSON object of named objects".to_owned(),
+        }
+    }
+
+    /// The words a user picks from, when the kind has a closed list of them.
+    pub fn options(&self) -> Option<Vec<&'static str>> {
+        match self {
+            Self::Bool { .. } => Some(vec!["true", "false"]),
+            Self::Choice { options, .. } => Some(options.to_vec()),
+            _ => None,
+        }
+    }
+
+    fn accept(&self, value: &Value) -> Result<(), ValueError> {
+        let accepted = match (self, value) {
+            (Self::Text { .. }, Value::String(text)) => !text.is_empty(),
+            (Self::Bool { .. }, Value::Bool(_)) => true,
+            (Self::Integer { min, max, .. }, Value::Number(number)) => number
+                .as_i64()
+                .is_some_and(|number| (*min..=*max).contains(&number)),
+            (Self::Choice { options, .. }, Value::String(text)) => options.contains(&text.as_str()),
+            (Self::Table, Value::Object(records)) => records.values().all(Value::is_object),
+            _ => false,
+        };
+        if accepted {
+            Ok(())
+        } else {
+            Err(ValueError(format!("expected {}", self.expects())))
+        }
+    }
+
+    /// The value a user typed. A text is taken as it is; the other kinds are read as JSON, except
+    /// that a choice is a bare word.
+    fn parse(&self, raw: &str) -> Result<Value, ValueError> {
+        let value = match self {
+            Self::Text { .. } | Self::Choice { .. } => Value::String(raw.to_owned()),
+            Self::Bool { .. } | Self::Integer { .. } | Self::Table => serde_json::from_str(raw)
+                .map_err(|_| ValueError(format!("expected {}", self.expects())))?,
+        };
+        self.accept(&value)?;
+        Ok(value)
+    }
+}
+
+/// One setting. Built in the schema only: the fields are private.
+#[derive(Debug, Clone, Copy)]
+pub struct Setting {
+    key: &'static str,
+    group: Group,
+    kind: Kind,
+    scopes: &'static [ScopeKind],
+    label: Localized,
+    description: Localized,
+}
+
+impl Setting {
+    pub const fn new(
+        key: &'static str,
+        group: Group,
+        kind: Kind,
+        scopes: &'static [ScopeKind],
+        label: Localized,
+        description: Localized,
+    ) -> Self {
+        Self {
+            key,
+            group,
+            kind,
+            scopes,
+            label,
+            description,
+        }
+    }
+
+    /// The key of the setting in `tmrw.jsonc`.
+    pub fn key(&self) -> &'static str {
+        self.key
+    }
+
+    pub fn group(&self) -> Group {
+        self.group
+    }
+
+    pub fn kind(&self) -> &Kind {
+        &self.kind
+    }
+
+    pub fn label(&self, lang: Lang) -> &'static str {
+        self.label.get(lang)
+    }
+
+    pub fn description(&self, lang: Lang) -> &'static str {
+        self.description.get(lang)
+    }
+
+    /// The scopes the setting can be set in, from the least to the most specific.
+    pub fn scopes(&self) -> &'static [ScopeKind] {
+        self.scopes
+    }
+
+    pub fn allows(&self, scope: &Scope) -> bool {
+        self.scopes.contains(&scope.kind())
+    }
+
+    pub fn default_value(&self) -> Option<Value> {
+        self.kind.default_value()
+    }
+
+    /// The value for what a user typed.
+    ///
+    /// # Errors
+    /// The text is not acceptable for the setting.
+    pub fn parse(&self, raw: &str) -> Result<Value, ValueError> {
+        self.kind.parse(raw)
+    }
+
+    /// Whether a value read from a file is acceptable.
+    ///
+    /// # Errors
+    /// The value is not acceptable for the setting.
+    pub fn accept(&self, value: &Value) -> Result<(), ValueError> {
+        self.kind.accept(value)
+    }
+
+    /// Lays `layers`, from the least to the most specific, over each other: the last one that
+    /// sets a value wins, except for a table, which is merged record by record and field by
+    /// field. Returns the value and the indexes of the layers it comes from.
+    pub(crate) fn combine<'a>(
+        &self,
+        layers: impl IntoIterator<Item = Option<&'a Value>>,
+    ) -> (Option<Value>, Vec<usize>) {
+        let mut merged: Option<Value> = None;
+        let mut from = Vec::new();
+        for (at, layer) in layers.into_iter().enumerate() {
+            let Some(value) = layer.filter(|value| !value.is_null()) else {
+                continue;
+            };
+            match (&self.kind, &mut merged, value) {
+                (Kind::Table, Some(Value::Object(into)), Value::Object(records)) => {
+                    for (name, fields) in records {
+                        match (into.get_mut(name), fields) {
+                            (Some(Value::Object(into)), Value::Object(fields)) => {
+                                into.extend(fields.clone());
+                            }
+                            _ => {
+                                into.insert(name.clone(), fields.clone());
+                            }
+                        }
+                    }
+                    from.push(at);
+                }
+                _ => {
+                    merged = Some(value.clone());
+                    from = vec![at];
+                }
+            }
+        }
+        (merged, from)
+    }
+}
+
+const USER_AND_PROJECT: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project];
+
+/// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
+/// code reads it.
+static SETTINGS: [Setting; 2] = [
+    Setting::new(
+        "account",
+        Group::Accounts,
+        Kind::Text { default: None },
+        USER_AND_PROJECT,
+        Localized::new("Compte par défaut", "Default account"),
+        Localized::new(
+            "Compte nommé utilisé en priorité (voir `tmrw auth list`). `--account` l'emporte ; \
+             sans valeur, le compte par défaut du fournisseur s'applique.",
+            "Named account used first (see `tmrw auth list`). `--account` overrides it; with no \
+             value, the provider's default account applies.",
+        ),
+    ),
+    Setting::new(
+        "endpoints",
+        Group::Models,
+        Kind::Table,
+        USER_AND_PROJECT,
+        Localized::new("Points d'accès compatibles", "Compatible endpoints"),
+        Localized::new(
+            "Serveurs Chat Completions nommés (`base_url`, `api_key_env`, `models`, `local`, …), \
+             appelés par `nom/modèle`. Le projet remplace l'utilisateur champ par champ.",
+            "Named Chat Completions servers (`base_url`, `api_key_env`, `models`, `local`, …), \
+             called as `name/model`. The project overrides the user field by field.",
+        ),
+    ),
+];
+
+/// The list of the settings.
+#[derive(Debug, Clone, Copy)]
+pub struct Schema {
+    settings: &'static [Setting],
+}
+
+impl Schema {
+    /// The settings tmrw reads.
+    pub fn builtin() -> Self {
+        Self {
+            settings: &SETTINGS,
+        }
+    }
+
+    pub const fn new(settings: &'static [Setting]) -> Self {
+        Self { settings }
+    }
+
+    pub fn get(&self, key: &str) -> Option<&'static Setting> {
+        self.settings.iter().find(|setting| setting.key == key)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &'static Setting> {
+        self.settings.iter()
+    }
+
+    /// The settings by group, in the order of [`Group::ALL`]; a group with none is left out.
+    pub fn grouped(&self) -> Vec<(Group, Vec<&'static Setting>)> {
+        Group::ALL
+            .into_iter()
+            .map(|group| {
+                let members = self.iter().filter(|setting| setting.group == group);
+                (group, members.collect::<Vec<_>>())
+            })
+            .filter(|(_, members)| !members.is_empty())
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn setting(key: &str) -> &'static Setting {
+        Schema::builtin().get(key).unwrap()
+    }
+
+    #[test]
+    fn a_text_must_not_be_empty() {
+        let account = setting("account");
+        assert_eq!(account.parse("max").unwrap(), json!("max"));
+        assert!(account.parse("").is_err());
+        assert!(account.accept(&json!(3)).is_err());
+    }
+
+    #[test]
+    fn a_table_is_an_object_of_objects() {
+        let endpoints = setting("endpoints");
+        assert_eq!(
+            endpoints
+                .parse(r#"{"a": {"base_url": "http://x"}}"#)
+                .unwrap(),
+            json!({ "a": { "base_url": "http://x" } })
+        );
+        assert!(endpoints.parse(r#"{"a": 1}"#).is_err());
+        assert!(endpoints.parse("[]").is_err());
+        assert!(endpoints.parse("nope").is_err());
+    }
+
+    const KINDS: [Setting; 3] = [
+        Setting::new(
+            "level",
+            Group::Models,
+            Kind::Integer {
+                min: 1,
+                max: 5,
+                default: 3,
+            },
+            &[ScopeKind::User, ScopeKind::Project, ScopeKind::Objective],
+            Localized::new("Niveau", "Level"),
+            Localized::new("", ""),
+        ),
+        Setting::new(
+            "on",
+            Group::Models,
+            Kind::Bool { default: false },
+            USER_AND_PROJECT,
+            Localized::new("Actif", "On"),
+            Localized::new("", ""),
+        ),
+        Setting::new(
+            "mode",
+            Group::Models,
+            Kind::Choice {
+                options: &["fast", "slow"],
+                default: "fast",
+            },
+            USER_AND_PROJECT,
+            Localized::new("Mode", "Mode"),
+            Localized::new("", ""),
+        ),
+    ];
+
+    #[test]
+    fn numbers_booleans_and_choices_are_checked_against_their_bounds() {
+        let schema = Schema::new(&KINDS);
+        let level = schema.get("level").unwrap();
+        assert_eq!(level.parse("5").unwrap(), json!(5));
+        assert!(level.parse("6").is_err());
+        assert!(level.parse("0").is_err());
+        assert!(level.parse("2.5").is_err());
+        assert!(level.parse("three").is_err());
+        assert_eq!(level.default_value(), Some(json!(3)));
+
+        let on = schema.get("on").unwrap();
+        assert_eq!(on.parse("true").unwrap(), json!(true));
+        assert!(on.parse("yes").is_err());
+
+        let mode = schema.get("mode").unwrap();
+        assert_eq!(mode.parse("slow").unwrap(), json!("slow"));
+        let error = mode.parse("medium").unwrap_err().to_string();
+        assert!(error.contains("fast, slow"), "{error}");
+    }
+
+    #[test]
+    fn scopes_are_parsed_shown_and_checked_against_the_setting() {
+        assert_eq!("user".parse::<Scope>(), Ok(Scope::User));
+        assert_eq!("project".parse::<Scope>(), Ok(Scope::Project));
+        let objective = "objective:42".parse::<Scope>().unwrap();
+        assert_eq!(objective, Scope::Objective("42".into()));
+        assert_eq!(objective.to_string(), "objective:42");
+        assert!("objective:".parse::<Scope>().is_err());
+        assert!("global".parse::<Scope>().is_err());
+
+        assert!(setting("account").allows(&Scope::Project));
+        assert!(!setting("account").allows(&objective));
+    }
+
+    #[test]
+    fn the_settings_are_grouped_and_labelled_in_both_languages() {
+        let grouped = Schema::builtin().grouped();
+        assert_eq!(grouped[0].0, Group::Accounts);
+        assert_eq!(grouped[0].1[0].key(), "account");
+        assert_eq!(setting("account").label(Lang::Fr), "Compte par défaut");
+        assert_eq!(setting("account").label(Lang::En), "Default account");
+        assert_eq!(Group::Accounts.name(Lang::Fr), "Comptes et bascule");
+    }
+
+    #[test]
+    fn the_language_follows_the_first_locale_variable_set() {
+        let with = |vars: &'static [(&str, &str)]| {
+            Lang::detect(|name| {
+                vars.iter()
+                    .find(|(var, _)| *var == name)
+                    .map(|(_, value)| (*value).to_owned())
+            })
+        };
+        assert_eq!(with(&[("LANG", "fr_FR.UTF-8")]), Lang::Fr);
+        assert_eq!(with(&[("LANG", "en_US.UTF-8")]), Lang::En);
+        assert_eq!(with(&[("LC_ALL", "en_US"), ("LANG", "fr_FR")]), Lang::En);
+        assert_eq!(with(&[("LC_ALL", ""), ("LANG", "fr_FR")]), Lang::Fr);
+        assert_eq!(with(&[]), Lang::En);
+    }
+}
