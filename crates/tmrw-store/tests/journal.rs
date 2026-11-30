@@ -492,7 +492,72 @@ fn a_version_3_journal_gains_the_context_edits_and_keeps_its_rows() {
     let version: i64 = rusqlite_connection(&path)
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
+    assert_eq!(
+        Journal::open(&path).unwrap().output("old", 1).unwrap(),
+        None,
+        "the outputs table exists after the migration"
+    );
+}
+
+const OUTPUT: &str = "row é日本\n\r\n\0 tab\t end without a newline";
+
+#[test]
+fn an_output_is_kept_byte_for_byte_for_its_own_session_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    journal.open_session("s1", "/work").unwrap();
+    journal.open_session("s2", "/work").unwrap();
+    let first = journal.record_output("s1", OUTPUT).unwrap();
+    let second = journal.record_output("s2", "other").unwrap();
+    assert_ne!(first, second);
+    assert_eq!(
+        journal.output("s1", first).unwrap().as_deref(),
+        Some(OUTPUT)
+    );
+    assert_eq!(
+        journal.output("s2", second).unwrap().as_deref(),
+        Some("other")
+    );
+    assert_eq!(
+        journal.output("s2", first).unwrap(),
+        None,
+        "not another session's"
+    );
+    assert_eq!(journal.output("s1", second + 10).unwrap(), None);
+    drop(journal);
+
+    let raw = rusqlite_connection(&dir.path().join("nested").join("journal.db"));
+    assert!(
+        raw.execute("UPDATE tool_outputs SET content = 'x'", [])
+            .is_err()
+    );
+    assert!(raw.execute("DELETE FROM tool_outputs", []).is_err());
+}
+
+#[tokio::test]
+async fn the_writer_gives_the_id_of_a_committed_output_and_reads_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    journal.open_session("s1", "/work").unwrap();
+    let writer = Writer::start(&path).unwrap();
+    let id = SessionId("s1".into());
+
+    writer.append(&id, &user("a")).await;
+    let number = writer.store_output(&id, OUTPUT.into()).await.unwrap();
+    assert_eq!(
+        journal.output("s1", number).unwrap().as_deref(),
+        Some(OUTPUT)
+    );
+    assert_eq!(
+        writer.read_output(&id, number).await.unwrap().as_deref(),
+        Some(OUTPUT)
+    );
+    let other = SessionId("s2".into());
+    assert_eq!(writer.read_output(&other, number).await.unwrap(), None);
+    let next = writer.store_output(&id, "again".into()).await.unwrap();
+    assert!(next > number);
 }
 
 #[tokio::test]

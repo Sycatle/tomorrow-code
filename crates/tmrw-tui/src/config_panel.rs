@@ -447,12 +447,15 @@ mod tests {
         );
         assert_eq!(lines[2], "");
         assert_eq!(lines[3], "Models and endpoints");
+        assert_eq!(lines[6], "Context");
         assert_eq!(panel.screen().focus, 1);
 
         panel.handle(&Action::Down);
         assert_eq!(panel.screen().focus, 4);
         panel.handle(&Action::Down);
-        assert_eq!(panel.screen().focus, 4, "it stops at the last setting");
+        assert_eq!(panel.screen().focus, 7);
+        panel.handle(&Action::Down);
+        assert_eq!(panel.screen().focus, 7, "it stops at the last setting");
     }
 
     #[test]

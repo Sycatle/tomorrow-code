@@ -7,6 +7,7 @@ use similar::TextDiff;
 use tmrw_provider::ToolSpec;
 
 use crate::files::{FileState, require_absolute};
+use crate::outputs::{OutputShelf, SHELF, output_ref};
 use crate::{Tool, parse_input};
 
 const DEFAULT_LIMIT: usize = 2000;
@@ -16,6 +17,9 @@ const MAX_LINE_CHARS: usize = 2000;
 const MAX_TOKENS: usize = 25_000;
 /// Rough estimate of the characters in one token, for source code and prose.
 const CHARS_PER_TOKEN: usize = 4;
+/// Room left under the cap for the notice that ends a partial view, so that a view with its
+/// notice is within the budget of a tool result (`ToolOutputBudget`).
+const NOTICE_RESERVE: usize = 400;
 
 pub struct Read {
     files: FileState,
@@ -48,7 +52,9 @@ impl Tool for Read {
                 default; use offset (1-based line number) and limit to read other parts of a \
                 large file. Lines longer than 2000 characters are truncated. Output is capped at about \
                 25000 tokens: past that, a partial view is returned. Reading a file again \
-                returns a notice when it is unchanged, or the diff when it changed."
+                returns a notice when it is unchanged, or the diff when it changed. A tool \
+                result that was cut names an output:<id>: pass it as file_path to read the full \
+                output, offset and limit counting lines."
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -78,6 +84,9 @@ impl Tool for Read {
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
         Box::pin(async move {
             let input = parse_input::<Input>("Read", input)?;
+            if let Some(id) = output_ref(&input.file_path) {
+                return read_output(id?, input.offset.as_ref(), input.limit.as_ref()).await;
+            }
             let path = require_absolute(&input.file_path)?;
             let (offset, limit) = line_window(input.offset.as_ref(), input.limit.as_ref())?;
             let meta = tokio::fs::metadata(path).await.ok();
@@ -154,7 +163,7 @@ impl Tool for Read {
                 out.push('\t');
                 out.push_str(line);
                 // Always keep one line, so that a read makes progress.
-                if shown > 0 && out.len() + 1 > MAX_TOKENS * CHARS_PER_TOKEN {
+                if shown > 0 && out.len() + 1 + NOTICE_RESERVE > MAX_TOKENS * CHARS_PER_TOKEN {
                     out.truncate(kept);
                     break;
                 }
@@ -178,6 +187,79 @@ impl Tool for Read {
             Ok(out)
         })
     }
+}
+
+/// A page of the full output `id` that the journal kept: the lines from `offset`, as they were
+/// written, at most `limit` of them and a page of bytes. The pages of one output put end to end
+/// are the output, each followed by the line that says where the next one starts.
+async fn read_output(
+    id: u64,
+    offset: Option<&Value>,
+    limit: Option<&Value>,
+) -> Result<String, String> {
+    let (offset, limit) = line_window(offset, limit)?;
+    let text = OutputShelf::text(id).await?;
+    let page = SHELF.try_with(OutputShelf::page_bytes).unwrap_or_default();
+    let start = offset.unwrap_or(1).max(1) - 1;
+    let limit = limit.unwrap_or(DEFAULT_LIMIT);
+    let newlines = text.bytes().filter(|&byte| byte == b'\n').count();
+    let total = newlines + usize::from(!text.ends_with('\n'));
+    if start >= total {
+        return Err(format!(
+            "offset {} is past the end of output:{id}, which has {total} lines",
+            start + 1
+        ));
+    }
+
+    let mut begin = 0;
+    let mut end = 0;
+    let mut shown = 0;
+    // The bytes of a line that is longer than a page alone: the first ones are shown.
+    let mut cut_line = None;
+    let mut position = 0;
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        if index < start {
+            position += line.len();
+            continue;
+        }
+        if index == start {
+            begin = position;
+            end = position;
+        }
+        if shown == limit || (shown > 0 && end - begin + line.len() > page) {
+            break;
+        }
+        if line.len() > page {
+            let mut cut = page;
+            while !line.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            end += cut;
+            cut_line = Some(cut);
+            shown = 1;
+            break;
+        }
+        end += line.len();
+        shown += 1;
+    }
+    let mut out = text[begin..end].to_owned();
+    if let Some(cut) = cut_line {
+        out.push_str(&format!(
+            "\n[Line {} of output:{id} is longer than a page: its first {cut} bytes are shown. \
+             Search it with Grep, or continue with offset={}.]",
+            start + 1,
+            start + 2
+        ));
+    } else if end < text.len() {
+        out.push_str(&format!(
+            "\n[Lines {}-{} of {total} of output:{id}. Call Read again with offset={} to \
+             continue.]",
+            start + 1,
+            start + shown,
+            start + shown + 1
+        ));
+    }
+    Ok(out)
 }
 
 /// Reads `offset` and `limit` leniently: small models send numbers as strings, or a

@@ -2,6 +2,7 @@
 //! bounded channel and wait for the commit; it takes what has queued up meanwhile and commits it in
 //! one transaction, so that many sessions cost one fsync-free WAL commit rather than one each.
 
+use std::cell::Cell;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -11,7 +12,7 @@ use tmrw_core::{ContextEdit, SessionId};
 use tmrw_provider::{AccountSwitch, SharedMessage};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::{Error, connect, edit_json, now_ms, role_name};
+use crate::{Error, Journal, connect, edit_json, now_ms, role_name};
 
 /// Rows waiting for the thread; a session that finds it full waits for room.
 const CAPACITY: usize = 1024;
@@ -24,6 +25,8 @@ pub struct Writer {
     tx: mpsc::Sender<Pending>,
     /// Why the thread stopped writing, until the host takes it.
     error: Arc<Mutex<Option<String>>>,
+    /// The file of the journal, which the reads of a full output open on their own connection.
+    path: Arc<Path>,
 }
 
 struct Pending {
@@ -48,6 +51,12 @@ enum Op {
     Edit {
         session: String,
         edit: ContextEdit,
+    },
+    Output {
+        session: String,
+        content: String,
+        /// Sent the number of the row once it is committed; dropped if it never is.
+        reply: Cell<Option<oneshot::Sender<u64>>>,
     },
 }
 
@@ -80,7 +89,11 @@ impl Writer {
                     }
                 }
             })?;
-        Ok(Self { tx, error })
+        Ok(Self {
+            tx,
+            error,
+            path: path.as_ref().into(),
+        })
     }
 
     /// Why the journal stopped recording, once. Nothing is written after the first failure.
@@ -116,6 +129,9 @@ impl Writer {
 
 fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
     let tx = conn.transaction()?;
+    // The numbers of the outputs, sent once the transaction holds: a row that is not committed
+    // has no reference.
+    let mut numbered = Vec::new();
     for pending in batch {
         match &pending.op {
             // The child lives in the directory of its parent.
@@ -162,9 +178,26 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
                 )?
                 .execute(params![session, edit_json(edit), now_ms()])?;
             }
+            Op::Output {
+                session,
+                content,
+                reply,
+            } => {
+                tx.prepare_cached(
+                    "INSERT INTO tool_outputs (session_id, content, created_at)
+                     VALUES (?1, ?2, ?3)",
+                )?
+                .execute(params![session, content, now_ms()])?;
+                if let Some(reply) = reply.take() {
+                    numbered.push((reply, u64::try_from(tx.last_insert_rowid()).unwrap_or(0)));
+                }
+            }
         }
     }
     tx.commit()?;
+    for (reply, number) in numbered {
+        let _ = reply.send(number);
+    }
     Ok(())
 }
 
@@ -199,6 +232,47 @@ impl tmrw_core::Journal for Writer {
         self.send(Op::Edit {
             session: session.0.clone(),
             edit: edit.clone(),
+        })
+    }
+
+    fn store_output(
+        &self,
+        session: &SessionId,
+        content: String,
+    ) -> BoxFuture<'static, Option<u64>> {
+        let (reply, number) = oneshot::channel();
+        let committed = self.send(Op::Output {
+            session: session.0.clone(),
+            content,
+            reply: Cell::new(Some(reply)),
+        });
+        Box::pin(async move {
+            committed.await;
+            number.await.ok()
+        })
+    }
+
+    /// Read on a connection of its own, off the thread that writes: what a session reads back is
+    /// committed already, since it holds the number the commit gave.
+    fn read_output(
+        &self,
+        session: &SessionId,
+        id: u64,
+    ) -> BoxFuture<'static, Result<Option<String>, String>> {
+        let (reply, read) = oneshot::channel();
+        let (path, session) = (self.path.clone(), session.0.clone());
+        let spawned = std::thread::Builder::new()
+            .name("tmrw-journal-read".into())
+            .spawn(move || {
+                let read = Journal::open(&path)
+                    .and_then(|journal| journal.output(&session, id))
+                    .map_err(|err| err.to_string());
+                let _ = reply.send(read);
+            });
+        Box::pin(async move {
+            spawned.map_err(|err| err.to_string())?;
+            read.await
+                .map_err(|_| "the journal did not answer".to_owned())?
         })
     }
 }

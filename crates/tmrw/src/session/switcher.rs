@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
 use tmrw_context::{Family, Instructions, Profile};
-use tmrw_core::{AgentConfig, Core, SessionId, ToolFactory};
+use tmrw_core::{AgentConfig, Core, SessionId, ToolFactory, ToolOutputBudget};
 use tmrw_provider::{
     ANTHROPIC, COMPAT, ContentBlock, Effort, GEMINI, OPENAI, Provider, route, split_endpoint,
 };
@@ -167,6 +167,8 @@ pub(super) struct Template {
     pub context: Option<String>,
     pub journal: Arc<dyn tmrw_core::Journal>,
     pub max_turns: Option<u32>,
+    /// How much of a tool result the model is shown before it gets a preview and a reference.
+    pub tool_output: ToolOutputBudget,
 }
 
 impl Template {
@@ -182,6 +184,7 @@ impl Template {
             journal: Some(self.journal.clone()),
             max_turns: self.max_turns,
         })
+        .with_tool_output(self.tool_output.clone())
     }
 }
 

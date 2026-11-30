@@ -8,13 +8,16 @@ use tmrw_provider::{
     AccountSwitch, ContentBlock, Effort, ErrorKind, Message, Provider, Request, Role, StopReason,
     StreamEvent, ToolContent, ToolSpec, Usage,
 };
-use tmrw_tools::{APPROVER, Approver, CALLER, Caller, Failure, Finished, ToolRegistry};
+use tmrw_tools::{APPROVER, Approver, CALLER, Caller, Failure, Finished, SHELF, ToolRegistry};
 use tokio::sync::mpsc;
 
 use crate::context::ContextBudget;
 use crate::desk::Desk;
 use crate::history::History;
-use crate::{Command, CompactTrigger, Event, Journal, ResumedHistory, SessionId, ansi};
+use crate::outputs::ToolOutputs;
+use crate::{
+    Command, CompactTrigger, Event, Journal, ResumedHistory, SessionId, ToolOutputBudget, ansi,
+};
 
 const CHANNEL_CAPACITY: usize = 256;
 pub(crate) const MAX_TOKENS: u32 = 32_000;
@@ -52,13 +55,23 @@ pub struct AgentConfig {
 #[derive(Clone)]
 pub struct Core {
     config: Arc<AgentConfig>,
+    tool_output: Arc<ToolOutputBudget>,
 }
 
 impl Core {
     pub fn new(config: AgentConfig) -> Self {
         Self {
             config: Arc::new(config),
+            tool_output: Arc::default(),
         }
+    }
+
+    /// The budget of a tool result in the sessions this opens: what is over it reaches the model
+    /// as a preview and a reference to the full output, which the journal keeps. Subagents have
+    /// their own ([`crate::Subagents::new`]).
+    pub fn with_tool_output(mut self, budget: ToolOutputBudget) -> Self {
+        self.tool_output = Arc::new(budget);
+        self
     }
 
     /// Starts session `id` on the current tokio runtime, from `history`, read from the journal
@@ -79,6 +92,7 @@ impl Core {
         let specs_version = tools.deferred_version();
         let desk = Desk::new(id.clone(), event_tx.clone());
         let session = Session {
+            outputs: ToolOutputs::new(id.clone(), self.tool_output.clone(), config.journal.clone()),
             id,
             events: event_tx,
             approver: Some(Arc::new(desk.clone())),
@@ -137,6 +151,8 @@ pub(crate) struct Session {
     pub(crate) calls: u32,
     /// The size of the conversation against the window of the model.
     pub(crate) budget: ContextBudget,
+    /// Bounds the results of the tools, and keeps what it cuts.
+    pub(crate) outputs: ToolOutputs,
 }
 
 /// The event receiver was dropped: nobody listens, so the session stops.
@@ -428,11 +444,14 @@ impl Session {
                 .await?;
             }
             let mut outcomes = stream::iter(group)
-                .map(|(id, name, input)| async move { (id, self.run_tool(&name, input).await) })
+                .map(|(id, name, input)| async move {
+                    let result = self.run_tool(&name, input).await;
+                    (id, name, result)
+                })
                 .buffered(MAX_PARALLEL_TOOLS);
-            while let Some((id, result)) = outcomes.next().await {
+            while let Some((id, name, result)) = outcomes.next().await {
                 // One place for every tool, the MCP ones included: escape sequences never reach
-                // the model's context nor the events.
+                // the model's context nor the events, and no result goes over its budget.
                 let (content, is_error, denied) = match result {
                     Ok(content) => (ansi::strip_content(content), false, false),
                     Err(failure) => {
@@ -440,6 +459,7 @@ impl Session {
                         (ansi::strip_content(failure.into_content()), true, denied)
                     }
                 };
+                let content = self.outputs.bound(&name, content).await;
                 self.emit(Event::ToolResult {
                     session_id: self.id.clone(),
                     id: id.clone(),
@@ -501,8 +521,14 @@ impl Session {
             depth: self.depth,
         };
         let call = CALLER.scope(caller, tool.call_content(input));
-        match &self.approver {
-            Some(approver) => APPROVER.scope(approver.clone(), call).await,
+        let call = async {
+            match &self.approver {
+                Some(approver) => APPROVER.scope(approver.clone(), call).await,
+                None => call.await,
+            }
+        };
+        match self.outputs.shelf() {
+            Some(shelf) => SHELF.scope(shelf.clone(), call).await,
             None => call.await,
         }
     }

@@ -58,16 +58,18 @@ impl Localized {
 pub enum Group {
     Accounts,
     Models,
+    Context,
 }
 
 impl Group {
     /// In the order shown.
-    pub const ALL: [Group; 2] = [Self::Accounts, Self::Models];
+    pub const ALL: [Group; 3] = [Self::Accounts, Self::Models, Self::Context];
 
     pub fn name(self, lang: Lang) -> &'static str {
         match self {
             Self::Accounts => Localized::new("Comptes et bascule", "Accounts"),
             Self::Models => Localized::new("Modèles et points d'accès", "Models and endpoints"),
+            Self::Context => Localized::new("Contexte", "Context"),
         }
         .get(lang)
     }
@@ -349,7 +351,7 @@ const USER_AND_PROJECT: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project];
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it.
-static SETTINGS: [Setting; 2] = [
+static SETTINGS: [Setting; 3] = [
     Setting::new(
         "account",
         Group::Accounts,
@@ -374,6 +376,23 @@ static SETTINGS: [Setting; 2] = [
              appelés par `nom/modèle`. Le projet remplace l'utilisateur champ par champ.",
             "Named Chat Completions servers (`base_url`, `api_key_env`, `models`, `local`, …), \
              called as `name/model`. The project overrides the user field by field.",
+        ),
+    ),
+    Setting::new(
+        "context",
+        Group::Context,
+        Kind::Table,
+        USER_AND_PROJECT,
+        Localized::new("Moteur de contexte", "Context engine"),
+        Localized::new(
+            "Réglages du contexte, par section. `tool_output` borne les résultats d'outils : \
+             `budget_tokens` (25 000 par défaut, 7 500 pour Bash), `preview_chars` (2 000) et \
+             `per_tool` (`{ \"Bash\": 5000 }`, en tokens). Au-delà, le modèle reçoit un aperçu \
+             et `output:<id>`, que Read et Grep relisent.",
+            "Context settings, by section. `tool_output` bounds tool results: `budget_tokens` \
+             (25,000 by default, 7,500 for Bash), `preview_chars` (2,000) and `per_tool` \
+             (`{ \"Bash\": 5000 }`, in tokens). Past it, the model gets a preview and \
+             `output:<id>`, which Read and Grep read back.",
         ),
     ),
 ];

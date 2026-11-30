@@ -8,6 +8,7 @@ mod context;
 mod desk;
 mod edit;
 mod history;
+mod outputs;
 mod subagent;
 
 use futures::future::BoxFuture;
@@ -22,6 +23,7 @@ pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory};
 pub use subagent::{Child, SubagentHost, Subagents};
+pub use tmrw_context::ToolOutputBudget;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -63,6 +65,25 @@ pub trait Journal: Send + Sync {
     /// Records a change of the projection of the conversation, after the messages committed so
     /// far. Resolves once it is committed.
     fn edit(&self, session: &SessionId, edit: &ContextEdit) -> BoxFuture<'static, ()>;
+    /// Keeps the full text of a tool result the model is shown cut (ADR 0018). Resolves, once it
+    /// is committed, to the number of its `output:<id>` reference; `None` when nothing was kept,
+    /// and the model is told so. A journal that keeps none is the default.
+    fn store_output(
+        &self,
+        _session: &SessionId,
+        _content: String,
+    ) -> BoxFuture<'static, Option<u64>> {
+        Box::pin(async { None })
+    }
+    /// The full output `id` that `session` kept, byte for byte; `None` when it kept none by that
+    /// id.
+    fn read_output(
+        &self,
+        _session: &SessionId,
+        _id: u64,
+    ) -> BoxFuture<'static, Result<Option<String>, String>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// A turn runs tools until the model stops asking for them; `TurnEnd` closes it with the usage

@@ -16,7 +16,8 @@ use tokio::sync::mpsc;
 use crate::agent::Session;
 use crate::context::ContextBudget;
 use crate::history::History;
-use crate::{Event, Journal, SessionId};
+use crate::outputs::ToolOutputs;
+use crate::{Event, Journal, SessionId, ToolOutputBudget};
 
 /// What the core needs from its host to run a subagent.
 pub trait SubagentHost: Send + Sync {
@@ -54,21 +55,25 @@ pub struct Subagents {
     host: Arc<dyn SubagentHost>,
     background: Arc<Background>,
     journal: Option<Arc<dyn Journal>>,
+    tool_output: Arc<ToolOutputBudget>,
     /// Held weakly: the main registry owns `Task`, which owns this runner.
     task: OnceLock<Weak<dyn Tool>>,
 }
 
 impl Subagents {
-    /// `journal` is the one of the sessions that launch them.
+    /// `journal` is the one of the sessions that launch them, `tool_output` their budget for the
+    /// results of their tools.
     pub fn new(
         host: Arc<dyn SubagentHost>,
         background: Arc<Background>,
         journal: Option<Arc<dyn Journal>>,
+        tool_output: ToolOutputBudget,
     ) -> Arc<Self> {
         Arc::new(Self {
             host,
             background,
             journal,
+            tool_output: Arc::new(tool_output),
             task: OnceLock::new(),
         })
     }
@@ -125,6 +130,11 @@ impl SubagentRunner for Subagents {
                 .effort()
                 .or(tmrw_context::Profile::of(&model).effort()),
             budget: ContextBudget::new(&model, capabilities.max_context),
+            outputs: ToolOutputs::new(
+                SessionId(id.clone()),
+                self.tool_output.clone(),
+                self.journal.clone(),
+            ),
             model,
             system: child.system.into(),
             context: self.host.context(),

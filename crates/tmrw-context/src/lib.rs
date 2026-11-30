@@ -5,12 +5,15 @@
 //!
 //! The rest of the context work of ADR 0007 and 0015 lives elsewhere: the system prompt is
 //! assembled by the headless run in `tmrw` (`headless/mod.rs`, which appends the layer of the
-//! profile) and the cache breakpoints are placed by the adapters of `tmrw-provider`. Masking and
-//! compaction are not implemented yet.
+//! profile) and the cache breakpoints are placed by the adapters of `tmrw-provider`. The texts of
+//! the compaction and of the masking, the [`RewritePolicy`] that says where they may run, the
+//! window that says when ([`ContextWindow`]) and the budget of a tool result
+//! ([`ToolOutputBudget`]) live here; the session that applies them is in `tmrw-core`.
 
 mod compaction;
 mod instructions;
 mod rewrite;
+mod tool_output;
 mod window;
 
 pub use instructions::{Instructions, MAX_IMPORT_DEPTH};
@@ -23,6 +26,7 @@ const GEMINI_FETCH_MODEL: &str = "gemini-2.5-flash";
 
 pub use compaction::{Summary, continuation, masked_output, summary_request};
 pub use rewrite::RewritePolicy;
+pub use tool_output::{Bounded, Cut, MIN_TOKENS, ToolOutputBudget};
 pub use window::{BYTES_PER_TOKEN, ContextMeter, ContextWindow};
 
 /// A model family: models of one family share a prompt, an edit format and an effort scale.

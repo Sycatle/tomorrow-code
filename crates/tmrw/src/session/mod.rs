@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tmrw_context::Instructions;
-use tmrw_core::{Command, Event, SessionId};
+use tmrw_core::{Command, Event, SessionId, ToolOutputBudget};
 use tmrw_mcp::Settings;
 use tmrw_provider::Provider;
 use tmrw_store::Writer;
@@ -181,6 +181,7 @@ impl Harness {
             .ok()
             .map(|dirs| dirs.config().to_path_buf());
         let user_dirs = tmrw_dir
+            .clone()
             .into_iter()
             .chain(home.as_ref().map(|home| home.join(".agents")))
             .chain(config_dir.clone())
@@ -217,11 +218,13 @@ impl Harness {
                     session_id.clone(),
                 ))
             });
+        let tool_output = tool_output_budget(&env.cwd, tmrw_dir.as_deref(), warnings);
         let tools = subagents::registry(
             &env.cwd,
             &extensions,
             Recording {
                 journal: Some(Arc::new(writer.clone())),
+                tool_output: tool_output.clone(),
                 checkpoints: checkpoints.clone(),
             },
             subagents::Target {
@@ -260,6 +263,7 @@ impl Harness {
                 context,
                 journal: Arc::new(writer.clone()),
                 max_turns: cli.max_turns,
+                tool_output,
             },
             journal: env.journal.clone(),
             cwd: cwd.clone(),
@@ -325,6 +329,31 @@ impl Harness {
     /// them; tmrw does not) and the MCP servers.
     pub async fn shutdown(self) {
         self.services.shutdown().await;
+    }
+}
+
+/// The budget of the tool results from `context.tool_output` in `tmrw.jsonc`. A file that cannot
+/// give it is a warning, and the defaults apply.
+fn tool_output_budget(
+    cwd: &std::path::Path,
+    user_dir: Option<&std::path::Path>,
+    warnings: &mut Vec<String>,
+) -> ToolOutputBudget {
+    let Some(user_dir) = user_dir else {
+        return ToolOutputBudget::default();
+    };
+    match tmrw_config::Config::load(cwd, user_dir).tool_output() {
+        Ok(settings) => ToolOutputBudget::new(
+            settings.budget_tokens,
+            settings.preview_chars,
+            settings.per_tool,
+        ),
+        Err(error) => {
+            warnings.push(format!(
+                "{error}: the default budget of tool results applies"
+            ));
+            ToolOutputBudget::default()
+        }
     }
 }
 

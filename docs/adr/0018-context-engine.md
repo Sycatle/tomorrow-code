@@ -129,9 +129,11 @@ Sur la réflexion préservée, trois règles complètent le tableau :
 2. **Aucun tour gardé** à la compaction client (`kept = 0`), y compris sur `Command::Compact` : la
    conversation reprend sur le contexte projet et le résumé, sans bloc signé à contrôler. Le résumeur
    rejoue l'historique à l'identique puis ajoute un message : c'est un ajout, il passe le contrôle.
-3. **Filet de sécurité** : chaque requête de ces modèles porte `prefix_mismatch_behavior: "drop_block"`
-   (emplacement exact à vérifier au lot 1). Il transforme une divergence imprévue (reprise
-   d'une ancienne session, changement de compte) en coût, jamais en 400. Chaque occurrence est
+3. **Filet de sécurité** : chaque requête de ces modèles dont la réflexion est active porte
+   `thinking.block_binding.prefix_mismatch_behavior: "drop_block"`, avec l'en-tête bêta
+   `thinking-binding-controls-2026-08-01` (#115). Sans réflexion, le champ est omis. Il transforme une
+   divergence imprévue (reprise d'une ancienne session, changement de compte) en coût, jamais en 400.
+   Le signal `input_transformations` de la réponse dit qu'un bloc a été écarté : chaque occurrence est
    journalisée comme un miss de cause `prefix_mismatch` ; la cible du banc est zéro.
 
 **Ce qui change dans le socle #59, et à quel lot :**
@@ -548,7 +550,9 @@ un résumé ; un chapitre laisse l'historique au journal).
    même configuration ; il reste à vérifier que l'API réapplique le même effacement (préfixe stable
    d'un tour à l'autre), et qu'elle est offerte aux comptes OAuth d'abonnement. Test du lot 5 : le
    taux de cache du tour suivant une édition.
-2. **`prefix_mismatch_behavior` :** emplacement dans la requête et modèles qui l'acceptent (lot 1).
+2. **`prefix_mismatch_behavior` : tranchée (#115).** Le champ est `thinking.block_binding.prefix_mismatch_behavior`,
+   avec l'en-tête bêta `thinking-binding-controls-2026-08-01`, envoyé seulement si la réflexion est
+   active ; la réponse signale l'écart par `input_transformations`.
 3. **Durée de vie des items de compaction OpenAI** et reprise (`-c`) d'un chapitre opaque (lot 6).
 4. **Forme de `q` et valeur de `P_q`.** Un terme linéaire à `κ = 1` est un point de départ ; le banc
    (tâches à contexte croissant) calibre.

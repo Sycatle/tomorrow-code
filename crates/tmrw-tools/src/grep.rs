@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use futures::future::BoxFuture;
-use grep_regex::RegexMatcherBuilder;
+use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkMatch};
 use ignore::overrides::OverrideBuilder;
 use ignore::types::TypesBuilder;
@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
 
+use crate::outputs::{OutputShelf, output_ref};
 use crate::walk::{display, resolve, walker};
 use crate::{Tool, parse_input};
 
@@ -69,7 +70,8 @@ impl Tool for Grep {
                 .gitignore. Supports full regex syntax. Filter files with the glob or type \
                 parameters. Output modes: \"content\" shows matching lines, \
                 \"files_with_matches\" shows file paths (default), \"count\" shows match counts. \
-                Use multiline: true for patterns that span lines."
+                Use multiline: true for patterns that span lines. Pass path \"output:<id>\" to \
+                search the full output of a tool result that was cut."
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -135,6 +137,13 @@ impl Tool for Grep {
         Box::pin(async move {
             let input = parse_input::<Input>("Grep", input)?;
             let cwd = self.cwd.clone();
+            if let Some(id) = input.path.as_deref().and_then(output_ref) {
+                let id = id?;
+                let text = OutputShelf::text(id).await?;
+                return tokio::task::spawn_blocking(move || search_output(&cwd, &input, id, &text))
+                    .await
+                    .map_err(|err| format!("Grep failed: {err}"))?;
+            }
             tokio::task::spawn_blocking(move || search(&cwd, input))
                 .await
                 .map_err(|err| format!("Grep failed: {err}"))?
@@ -142,29 +151,73 @@ impl Tool for Grep {
     }
 }
 
+/// The pattern of a call, ready to search a file or a text.
+struct Query {
+    matcher: RegexMatcher,
+    searcher: Searcher,
+    mode: OutputMode,
+}
+
+impl Query {
+    fn new(input: &Input) -> Result<Self, String> {
+        let mode = input.output_mode.unwrap_or(OutputMode::FilesWithMatches);
+        let matcher = RegexMatcherBuilder::new()
+            .multi_line(true)
+            .case_insensitive(input.case_insensitive)
+            .dot_matches_new_line(input.multiline)
+            .build(&input.pattern)
+            .map_err(|err| format!("Invalid regex: {err}"))?;
+        let before = input.before.or(input.context).unwrap_or(0);
+        let after = input.after.or(input.context).unwrap_or(0);
+        let mut searcher = SearcherBuilder::new();
+        searcher
+            .line_number(true)
+            .multi_line(input.multiline)
+            .binary_detection(BinaryDetection::quit(0));
+        if mode == OutputMode::Content {
+            searcher.before_context(before).after_context(after);
+        }
+        Ok(Self {
+            matcher,
+            searcher: searcher.build(),
+            mode,
+        })
+    }
+
+    fn sink(&self) -> Collector {
+        Collector {
+            keep_lines: self.mode == OutputMode::Content,
+            stop_at_first: self.mode == OutputMode::FilesWithMatches,
+            ..Collector::default()
+        }
+    }
+}
+
+/// Searches the full output `id`, which `text` holds, as a file named `output:<id>`.
+fn search_output(cwd: &Path, input: &Input, id: u64, text: &str) -> Result<String, String> {
+    let mut query = Query::new(input)?;
+    let mut sink = query.sink();
+    query
+        .searcher
+        .search_slice(&query.matcher, text.as_bytes(), &mut sink)
+        .map_err(|err| format!("Cannot search output:{id}: {err}"))?;
+    let mut files = BTreeMap::new();
+    if sink.matches > 0 {
+        files.insert(PathBuf::from(format!("output:{id}")), sink);
+    }
+    render(cwd, input, query.mode, &files)
+}
+
 fn search(cwd: &Path, input: Input) -> Result<String, String> {
     let root = resolve(cwd, input.path.clone());
     if !root.exists() {
         return Err(format!("Path does not exist: {}", root.display()));
     }
-    let mode = input.output_mode.unwrap_or(OutputMode::FilesWithMatches);
-    let matcher = RegexMatcherBuilder::new()
-        .multi_line(true)
-        .case_insensitive(input.case_insensitive)
-        .dot_matches_new_line(input.multiline)
-        .build(&input.pattern)
-        .map_err(|err| format!("Invalid regex: {err}"))?;
-    let before = input.before.or(input.context).unwrap_or(0);
-    let after = input.after.or(input.context).unwrap_or(0);
-    let mut searcher = SearcherBuilder::new();
-    searcher
-        .line_number(true)
-        .multi_line(input.multiline)
-        .binary_detection(BinaryDetection::quit(0));
-    if mode == OutputMode::Content {
-        searcher.before_context(before).after_context(after);
-    }
-    let mut searcher = searcher.build();
+    let Query {
+        matcher,
+        mut searcher,
+        mode,
+    } = Query::new(&input)?;
 
     let mut walk = walker(&root);
     if let Some(glob) = &input.glob {
@@ -183,7 +236,6 @@ fn search(cwd: &Path, input: Input) -> Result<String, String> {
         walk.types(types);
     }
 
-    let show_line_numbers = input.line_numbers.unwrap_or(true);
     let mut files = BTreeMap::new();
     for entry in walk.build().filter_map(Result::ok) {
         if !entry.file_type().is_some_and(|kind| kind.is_file()) {
@@ -203,7 +255,17 @@ fn search(cwd: &Path, input: Input) -> Result<String, String> {
         }
         files.insert(entry.into_path(), sink);
     }
+    render(cwd, &input, mode, &files)
+}
 
+/// The result of a search: what each file matched, in the format of the mode.
+fn render(
+    cwd: &Path,
+    input: &Input,
+    mode: OutputMode,
+    files: &BTreeMap<PathBuf, Collector>,
+) -> Result<String, String> {
+    let show_line_numbers = input.line_numbers.unwrap_or(true);
     let mut lines = match mode {
         OutputMode::FilesWithMatches => {
             let mut paths = files

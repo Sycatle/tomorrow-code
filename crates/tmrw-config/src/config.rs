@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -35,6 +36,10 @@ pub enum ConfigError {
         file: PathBuf,
         name: String,
     },
+    /// `context.tool_output` does not have the shape of the budget of tool results.
+    ToolOutput {
+        file: PathBuf,
+    },
 }
 
 impl fmt::Display for ConfigError {
@@ -59,6 +64,12 @@ impl fmt::Display for ConfigError {
             Self::Endpoint { file, name } => {
                 write!(f, "{}: endpoint `{name}` must be an object", file.display())
             }
+            Self::ToolOutput { file } => write!(
+                f,
+                "{}: `context.tool_output` must be an object with `budget_tokens` and \
+                 `preview_chars` (numbers or null) and `per_tool` (tool names and numbers)",
+                file.display()
+            ),
         }
     }
 }
@@ -68,11 +79,56 @@ impl std::error::Error for ConfigError {}
 /// An endpoint of one file: its name and its fields.
 type Endpoint = (String, Map<String, Value>);
 
+/// `context.tool_output`: how much of a tool result the model is shown before it gets a preview
+/// and a reference to the full output (ADR 0018). A field left out keeps its default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolOutputSettings {
+    /// The budget of every tool, in tokens.
+    pub budget_tokens: Option<u64>,
+    /// The characters of a preview, head and tail together.
+    pub preview_chars: Option<usize>,
+    /// The budget, in tokens, of the tools named.
+    pub per_tool: BTreeMap<String, u64>,
+}
+
+impl ToolOutputSettings {
+    fn from_value(file: &Path, value: &Value) -> Result<Self, ConfigError> {
+        let invalid = || ConfigError::ToolOutput { file: file.into() };
+        let number = |value: &Value| match value {
+            Value::Null => Ok(None),
+            Value::Number(number) => number.as_u64().map(Some).ok_or_else(invalid),
+            _ => Err(invalid()),
+        };
+        let section = match &value["context"]["tool_output"] {
+            Value::Null => return Ok(Self::default()),
+            Value::Object(section) => section,
+            _ => return Err(invalid()),
+        };
+        let mut per_tool = BTreeMap::new();
+        match section.get("per_tool") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(tools)) => {
+                for (name, tokens) in tools {
+                    per_tool.insert(name.clone(), number(tokens)?.ok_or_else(invalid)?);
+                }
+            }
+            Some(_) => return Err(invalid()),
+        }
+        Ok(Self {
+            budget_tokens: number(section.get("budget_tokens").unwrap_or(&Value::Null))?,
+            preview_chars: number(section.get("preview_chars").unwrap_or(&Value::Null))?
+                .map(|chars| usize::try_from(chars).unwrap_or(usize::MAX)),
+            per_tool,
+        })
+    }
+}
+
 /// What one file says. A field of the wrong type is kept as its error and reported only to the
 /// reader of that field: the file that `account` stops at is not blamed for its `endpoints`.
 struct Settings {
     account: Result<Option<String>, ConfigError>,
     endpoints: Result<Vec<Endpoint>, ConfigError>,
+    tool_output: Result<ToolOutputSettings, ConfigError>,
 }
 
 impl Settings {
@@ -85,6 +141,7 @@ impl Settings {
                 _ => Err(ConfigError::Account { file: file.into() }),
             },
             endpoints: Self::endpoints_from(file, &value["endpoints"]),
+            tool_output: ToolOutputSettings::from_value(file, value),
         }
     }
 
@@ -245,6 +302,21 @@ impl Config {
                 if let Value::Object(into) = entry {
                     into.extend(fields.clone());
                 }
+            }
+        }
+        Ok(merged)
+    }
+
+    /// The budget of the tool results: each field from the nearest file that sets it, the tools
+    /// of `per_tool` merged with the project file's first.
+    pub fn tool_output(&self) -> Result<ToolOutputSettings, &ConfigError> {
+        let mut merged = ToolOutputSettings::default();
+        for layer in &self.layers {
+            let found = layer.settings()?.tool_output.as_ref()?;
+            merged.budget_tokens = merged.budget_tokens.or(found.budget_tokens);
+            merged.preview_chars = merged.preview_chars.or(found.preview_chars);
+            for (tool, tokens) in &found.per_tool {
+                merged.per_tool.entry(tool.clone()).or_insert(*tokens);
             }
         }
         Ok(merged)
@@ -446,6 +518,48 @@ mod tests {
         assert!(warning.contains("move it"), "{warning}");
         assert!(warning.contains(".tmrw"), "{warning}");
         assert_eq!(config.account().unwrap(), Some("shared"));
+    }
+
+    #[test]
+    fn the_tool_output_budget_comes_from_the_nearest_file_that_sets_each_field() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        assert_eq!(
+            Config::load(project.path(), user.path())
+                .tool_output()
+                .unwrap(),
+            ToolOutputSettings::default()
+        );
+        write(
+            user.path(),
+            r#"{ "context": { "tool_output": { "budget_tokens": 10000, "preview_chars": 500,
+                "per_tool": { "Bash": 3000, "Read": 4000 } } } }"#,
+        );
+        write(
+            project.path(),
+            r#"{ "context": { "tool_output": { "budget_tokens": null, "preview_chars": 800,
+                "per_tool": { "Read": 6000 } } } }"#,
+        );
+        let settings = Config::load(project.path(), user.path())
+            .tool_output()
+            .unwrap();
+        assert_eq!(settings.budget_tokens, Some(10_000));
+        assert_eq!(settings.preview_chars, Some(800));
+        assert_eq!(
+            settings.per_tool,
+            BTreeMap::from([("Bash".to_owned(), 3_000), ("Read".to_owned(), 6_000)])
+        );
+        write(
+            project.path(),
+            r#"{ "context": { "tool_output": { "per_tool": [] } } }"#,
+        );
+        assert!(
+            Config::load(project.path(), user.path())
+                .tool_output()
+                .unwrap_err()
+                .to_string()
+                .contains("context.tool_output")
+        );
     }
 
     #[test]

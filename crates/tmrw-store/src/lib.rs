@@ -33,7 +33,9 @@ pub enum Error {
 /// the account the session started on, and `account_switches`, the moves to another account of
 /// the same provider when a subscription window ran out. Version 4 adds `context_edits`, the
 /// masking and compaction events: `after_messages` is the number of messages of the session
-/// committed before the edit, which tells a resume where to apply it.
+/// committed before the edit, which tells a resume where to apply it. Version 5 adds
+/// `tool_outputs`, the full text of the tool results that the model was shown cut (ADR 0018):
+/// `seq` is the number in the `output:<seq>` reference the cut result carries.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -66,6 +68,17 @@ CREATE TABLE IF NOT EXISTS context_edits (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS context_edits_by_session ON context_edits(session_id, seq);
+CREATE TABLE IF NOT EXISTS tool_outputs (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tool_outputs_by_session ON tool_outputs(session_id, seq);
+CREATE TRIGGER IF NOT EXISTS tool_outputs_no_update BEFORE UPDATE ON tool_outputs
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS tool_outputs_no_delete BEFORE DELETE ON tool_outputs
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS context_edits_no_update BEFORE UPDATE ON context_edits
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS context_edits_no_delete BEFORE DELETE ON context_edits
@@ -266,6 +279,29 @@ impl Journal {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Keeps the full text of a tool result the model was shown cut, and returns the number of
+    /// its `output:<id>` reference.
+    pub fn record_output(&self, session_id: &str, content: &str) -> Result<u64, Error> {
+        self.conn.execute(
+            "INSERT INTO tool_outputs (session_id, content, created_at) VALUES (?1, ?2, ?3)",
+            params![session_id, content, now_ms()],
+        )?;
+        Ok(u64::try_from(self.conn.last_insert_rowid()).unwrap_or_default())
+    }
+
+    /// The full output `id` of a session, as it was kept. Another session's output is not
+    /// found.
+    pub fn output(&self, session_id: &str, id: u64) -> Result<Option<String>, Error> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT content FROM tool_outputs WHERE seq = ?1 AND session_id = ?2",
+                params![i64::try_from(id).unwrap_or(i64::MAX), session_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// The session of `cwd` that received the most recent message. Subagent sessions are not
     /// candidates: resuming one would drop the conversation that launched it.
     pub fn latest_session(&self, cwd: &str) -> Result<Option<String>, Error> {
@@ -375,6 +411,10 @@ fn migrate(conn: &Connection) -> Result<(), Error> {
     if version < 4 {
         // `context_edits` is created with the schema.
         conn.pragma_update(None, "user_version", 4)?;
+    }
+    if version < 5 {
+        // `tool_outputs` is created with the schema.
+        conn.pragma_update(None, "user_version", 5)?;
     }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(
