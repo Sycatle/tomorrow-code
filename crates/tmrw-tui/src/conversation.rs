@@ -7,6 +7,8 @@ use serde_json::Value;
 use tmrw_core::Event;
 use tmrw_provider::{ContentBlock, Message, Role, ToolContent, Usage};
 
+use crate::shell::ShellOutput;
+
 /// How a tool call stands. A call the turn left behind (interrupted, failed) is `Cancelled`, never
 /// left running.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +93,11 @@ pub enum Entry {
         text: String,
     },
     TurnEnd(TurnSummary),
+    /// A `!` command the user ran; `output` is `None` while it runs.
+    Command {
+        command: String,
+        output: Option<ShellOutput>,
+    },
 }
 
 /// The entry the next delta continues.
@@ -152,6 +159,31 @@ impl Conversation {
             level,
             text: text.into(),
         });
+    }
+
+    /// The user runs `command` with `!`.
+    pub fn run_command(&mut self, command: &str) {
+        self.push(Entry::Command {
+            command: command.to_owned(),
+            output: None,
+        });
+    }
+
+    /// The command that runs came to `output`.
+    pub fn finish_command(&mut self, output: ShellOutput) {
+        let running =
+            self.entries
+                .iter_mut()
+                .enumerate()
+                .rev()
+                .find_map(|(at, entry)| match entry {
+                    Entry::Command { output, .. } if output.is_none() => Some((at, output)),
+                    _ => None,
+                });
+        if let Some((at, slot)) = running {
+            *slot = Some(output);
+            self.touch(at);
+        }
     }
 
     /// Shows the messages of a journaled session, as they were exchanged. A call whose result

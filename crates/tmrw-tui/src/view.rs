@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use tmrw_provider::Usage;
@@ -14,6 +14,8 @@ use crate::app::{App, Hint};
 use crate::config_panel::{Emphasis, Screen};
 use crate::conversation::{Entry, Level, ToolCall, ToolState, TurnSummary};
 use crate::permission::Choice;
+use crate::shell::ShellOutput;
+use crate::theme::Theme;
 use crate::wrap;
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -53,7 +55,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         draw_conversation(app, frame, conversation);
         draw_suggestions(app, frame, conversation);
     }
-    draw_input(frame, input, input_lines, cursor);
+    draw_input(frame, input, input_lines, cursor, app.theme());
     frame.render_widget(
         Paragraph::new(status_line(app, status.width as usize)),
         status,
@@ -70,13 +72,15 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
         return;
     }
     let width = area.width as usize;
+    // The theme is fixed for the run: the cached lines never go stale for it.
+    let theme = app.theme();
     let (conversation, cache, viewport) = app.render_parts();
     let mut starts = Vec::with_capacity(conversation.entries().len());
     let mut total = 0;
     for (at, entry) in conversation.entries().iter().enumerate() {
         starts.push(total);
         total += cache.fit(at, width, conversation.revision(at), || {
-            entry_lines(entry, width)
+            entry_lines(entry, width, theme)
         });
     }
     let first = viewport.fit(total, height);
@@ -100,6 +104,7 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
 /// The text of `/diff` over the conversation: a title row, then the lines, cut at the width.
 /// A diff is coloured by what its lines are: added, removed, a hunk, a file.
 fn draw_pager(app: &mut App, frame: &mut Frame, area: Rect) {
+    let theme = app.theme();
     let Some(pager) = app.pager_mut() else {
         return;
     };
@@ -121,9 +126,9 @@ fn draw_pager(app: &mut App, frame: &mut Frame, area: Rect) {
             [b'+', b'+', b'+', ..] | [b'-', b'-', b'-', ..] => {
                 Style::new().add_modifier(Modifier::BOLD)
             }
-            [b'+', ..] => Style::new().fg(Color::Green),
-            [b'-', ..] => Style::new().fg(Color::Red),
-            [b'@', b'@', ..] => Style::new().fg(Color::Cyan),
+            [b'+', ..] => Style::new().fg(theme.ok),
+            [b'-', ..] => Style::new().fg(theme.error),
+            [b'@', b'@', ..] => Style::new().fg(theme.accent),
             [b'd', b'i', b'f', b'f', ..] => Style::new().add_modifier(Modifier::BOLD),
             _ => Style::new(),
         };
@@ -135,6 +140,7 @@ fn draw_pager(app: &mut App, frame: &mut Frame, area: Rect) {
 /// The list of `/model` or `/resume` over the conversation: a title row, what is typed to narrow
 /// it, then the rows that fit, the one under the cursor reversed.
 fn draw_picker(app: &mut App, frame: &mut Frame, area: Rect) {
+    let theme = app.theme();
     let Some(picker) = app.picker_mut() else {
         return;
     };
@@ -154,11 +160,11 @@ fn draw_picker(app: &mut App, frame: &mut Frame, area: Rect) {
         Line::from(vec![
             Span::raw(PROMPT),
             Span::raw(clean(picker.filter())),
-            Span::styled("▏", Style::new().fg(Color::DarkGray)),
+            Span::styled("▏", Style::new().fg(theme.dim)),
         ]),
     ];
     if picker.is_empty() {
-        rows.push(dim("  No match"));
+        rows.push(dim("  No match", theme));
     }
     let height = (area.height as usize).saturating_sub(rows.len());
     for (item, selected) in picker.window(height) {
@@ -189,6 +195,7 @@ fn draw_suggestions(app: &App, frame: &mut Frame, area: Rect) {
     if height == 0 {
         return;
     }
+    let theme = app.theme();
     let list = Rect::new(area.x, area.bottom() - height, area.width, height);
     let label_width = items
         .iter()
@@ -210,7 +217,7 @@ fn draw_suggestions(app: &App, frame: &mut Frame, area: Rect) {
             let style = if at == suggestions.selected() {
                 Style::new().add_modifier(Modifier::REVERSED)
             } else {
-                Style::new().fg(Color::Gray)
+                Style::new().fg(theme.hint)
             };
             Line::from(Span::styled(text, style))
         })
@@ -221,16 +228,17 @@ fn draw_suggestions(app: &App, frame: &mut Frame, area: Rect) {
 
 /// The screen of the first launch or the settings, over the conversation.
 fn draw_panel(app: &App, frame: &mut Frame, area: Rect) {
+    let theme = app.theme();
     if let Some(greeting) = app.welcome_panel() {
-        draw_screen(&greeting.screen(), frame, area);
+        draw_screen(&greeting.screen(), theme, frame, area);
     } else if let Some(config) = app.config_panel() {
-        draw_screen(&config.screen(), frame, area);
+        draw_screen(&config.screen(), theme, frame, area);
     }
 }
 
 /// A title row with the keys, then the lines of the screen, scrolled so that the one in focus
 /// shows.
-fn draw_screen(screen: &Screen, frame: &mut Frame, area: Rect) {
+fn draw_screen(screen: &Screen, theme: Theme, frame: &mut Frame, area: Rect) {
     let width = area.width as usize;
     let title = wrap::truncate(&format!("{} · {}", screen.title, screen.keys), width);
     let mut rows = vec![Line::from(Span::styled(
@@ -250,8 +258,8 @@ fn draw_screen(screen: &Screen, frame: &mut Frame, area: Rect) {
                     Emphasis::Plain => Style::new(),
                     Emphasis::Heading => Style::new().add_modifier(Modifier::BOLD),
                     Emphasis::Selected => Style::new().add_modifier(Modifier::REVERSED),
-                    Emphasis::Dim => Style::new().fg(Color::DarkGray),
-                    Emphasis::Error => Style::new().fg(Color::Red),
+                    Emphasis::Dim => Style::new().fg(theme.dim),
+                    Emphasis::Error => Style::new().fg(theme.error),
                 };
                 Line::from(Span::styled(wrap::truncate(&clean(text), width), style))
             }),
@@ -261,6 +269,7 @@ fn draw_screen(screen: &Screen, frame: &mut Frame, area: Rect) {
 
 fn welcome(app: &App) -> Vec<Line<'static>> {
     let header = app.header();
+    let theme = app.theme();
     vec![
         Line::from(""),
         Line::from(Span::styled(
@@ -271,29 +280,77 @@ fn welcome(app: &App) -> Vec<Line<'static>> {
         Line::from(""),
         dim(
             "  Enter sends · Shift+Enter or Alt+Enter adds a line · Esc interrupts · Ctrl+C twice quits",
+            theme,
         ),
-        dim("  Shift+Tab changes the permission mode: default, acceptEdits, plan"),
-        dim("  / commands (/help) · @ mentions a file"),
+        dim(
+            "  Shift+Tab changes the permission mode: default, acceptEdits, plan",
+            theme,
+        ),
+        dim(
+            "  / commands (/help) · @ mentions a file · ! runs a shell command · Ctrl+V pastes an image",
+            theme,
+        ),
     ]
 }
 
+/// The most rows of a `!` command's output the conversation shows.
+const COMMAND_ROWS: usize = 30;
+
 /// The rows of one entry, with the blank row that separates it from the next.
-fn entry_lines(entry: &Entry, width: usize) -> Vec<Line<'static>> {
+fn entry_lines(entry: &Entry, width: usize, theme: Theme) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     match entry {
         Entry::User(text) => lines.extend(block(text, width, "› ", Style::new().bold())),
         Entry::Assistant(text) => lines.extend(block(text, width, "  ", Style::new())),
         Entry::Thinking { chars } => {
-            lines.push(dim(format!("  ✻ thinking ({chars} characters)")));
+            lines.push(dim(format!("  ✻ thinking ({chars} characters)"), theme));
         }
-        Entry::Tool(call) => lines.extend(tool_lines(call, width)),
+        Entry::Tool(call) => lines.extend(tool_lines(call, width, theme)),
         Entry::Notice { level, text } => {
-            lines.extend(block(text, width, "  ", notice_style(*level)));
+            lines.extend(block(text, width, "  ", notice_style(*level, theme)));
         }
-        Entry::TurnEnd(summary) => lines.push(dim(turn_summary(summary))),
+        Entry::TurnEnd(summary) => lines.push(dim(turn_summary(summary), theme)),
+        Entry::Command { command, output } => {
+            lines.extend(command_lines(command, output.as_ref(), width, theme));
+        }
     }
     if !matches!(entry, Entry::Tool(_) | Entry::Thinking { .. }) {
         lines.push(Line::from(""));
+    }
+    lines
+}
+
+/// A `!` command and what it printed: the command in bold after `!`, then the output under it,
+/// cut after [`COMMAND_ROWS`] rows, in the colour of the failure when the command failed.
+fn command_lines(
+    command: &str,
+    output: Option<&ShellOutput>,
+    width: usize,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let mut lines = block(command, width, "! ", Style::new().bold());
+    let Some(output) = output else {
+        lines.push(dim("    running…", theme));
+        return lines;
+    };
+    let style = if output.ok {
+        Style::new()
+    } else {
+        Style::new().fg(theme.error)
+    };
+    let text = output.text.trim_end();
+    if text.is_empty() {
+        lines.push(dim("    (no output)", theme));
+        return lines;
+    }
+    let rows = block(text, width, "    ", style);
+    let total = rows.len();
+    lines.extend(rows.into_iter().take(COMMAND_ROWS));
+    if total > COMMAND_ROWS {
+        lines.push(dim(
+            format!("    … {} more rows", total - COMMAND_ROWS),
+            theme,
+        ));
     }
     lines
 }
@@ -315,12 +372,12 @@ fn block(text: &str, width: usize, lead: &str, style: Style) -> Vec<Line<'static
         .collect()
 }
 
-fn tool_lines(call: &ToolCall, width: usize) -> Vec<Line<'static>> {
+fn tool_lines(call: &ToolCall, width: usize, theme: Theme) -> Vec<Line<'static>> {
     let (mark, color) = match call.state() {
-        ToolState::Running => ("⏺", Color::Yellow),
-        ToolState::Done(_) => ("⏺", Color::Green),
-        ToolState::Failed(_) | ToolState::Denied(_) => ("⏺", Color::Red),
-        ToolState::Cancelled => ("⏺", Color::DarkGray),
+        ToolState::Running => ("⏺", theme.warn),
+        ToolState::Done(_) => ("⏺", theme.ok),
+        ToolState::Failed(_) | ToolState::Denied(_) => ("⏺", theme.error),
+        ToolState::Cancelled => ("⏺", theme.dim),
     };
     let head = format!("{}({})", call.name(), clean(call.summary()));
     let tail = match call.state() {
@@ -337,7 +394,7 @@ fn tool_lines(call: &ToolCall, width: usize) -> Vec<Line<'static>> {
         Span::raw(format!(" {text}")),
     ])];
     if let ToolState::Denied(reason) = call.state() {
-        let style = Style::new().fg(Color::Red);
+        let style = Style::new().fg(theme.error);
         lines.extend(block(&clean(reason), width, "    ⎿ ", style));
     }
     lines
@@ -399,6 +456,7 @@ fn input_rows(app: &App, width: usize) -> (Vec<Line<'static>>, (usize, usize)) {
 /// to do instead. A box too short for it keeps the end: the choices matter most.
 fn dialog_rows(app: &App, width: usize) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
     let dialog = app.dialog();
+    let theme = app.theme();
     let Some(question) = dialog.question() else {
         return (Vec::new(), None);
     };
@@ -413,7 +471,7 @@ fn dialog_rows(app: &App, width: usize) -> (Vec<Line<'static>>, Option<(usize, u
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let mut rows = vec![Line::from(Span::styled(
         wrap::truncate(&clean(&title), width.max(1)),
-        bold.fg(Color::Yellow),
+        bold.fg(theme.warn),
     ))];
     rows.extend(
         wrap::words(&clean(&question.summary), width.saturating_sub(2).max(1))
@@ -421,10 +479,10 @@ fn dialog_rows(app: &App, width: usize) -> (Vec<Line<'static>>, Option<(usize, u
             .take(3)
             .map(|text| Line::from(format!("  {text}"))),
     );
-    rows.push(dim(wrap::truncate(
-        &format!("  {}", clean(&question.reason)),
-        width.max(1),
-    )));
+    rows.push(dim(
+        wrap::truncate(&format!("  {}", clean(&question.reason)), width.max(1)),
+        theme,
+    ));
     for (at, choice) in dialog.choices().into_iter().enumerate() {
         let label = match choice {
             Choice::Yes => "Yes".to_owned(),
@@ -436,7 +494,7 @@ fn dialog_rows(app: &App, width: usize) -> (Vec<Line<'static>>, Option<(usize, u
         };
         let selected = at == dialog.selected();
         let (mark, style) = if selected {
-            ("❯", Style::new().fg(Color::Cyan))
+            ("❯", Style::new().fg(theme.accent))
         } else {
             (" ", Style::new())
         };
@@ -451,9 +509,9 @@ fn dialog_rows(app: &App, width: usize) -> (Vec<Line<'static>>, Option<(usize, u
         let tail = wrap::truncate(instruction, width.saturating_sub(lead.width() + 1).max(1));
         cursor = Some((rows.len(), lead.width() + tail.width()));
         rows.push(Line::from(format!("{lead}{tail}")));
-        rows.push(dim("  Enter sends · Esc refuses without a word"));
+        rows.push(dim("  Enter sends · Esc refuses without a word", theme));
     } else {
-        rows.push(dim("  ↑/↓ choose · Enter confirms · Esc says no"));
+        rows.push(dim("  ↑/↓ choose · Enter confirms · Esc says no", theme));
     }
     (rows, cursor)
 }
@@ -463,6 +521,7 @@ fn draw_input(
     area: Rect,
     rows: Vec<Line<'static>>,
     cursor: Option<(usize, usize)>,
+    theme: Theme,
 ) {
     let visible = area.height.saturating_sub(2) as usize;
     // Keep the cursor row on screen when the input is taller than its box; without a cursor, the
@@ -472,7 +531,7 @@ fn draw_input(
     let shown: Vec<Line> = rows.into_iter().skip(first).collect();
     let block = Block::new()
         .borders(Borders::TOP | Borders::BOTTOM)
-        .border_style(Style::new().fg(Color::DarkGray));
+        .border_style(Style::new().fg(theme.dim));
     let inner = block.inner(area);
     frame.render_widget(Paragraph::new(shown).block(block), area);
     if let Some((row, col)) = cursor {
@@ -484,6 +543,7 @@ fn draw_input(
 }
 
 fn status_line(app: &App, width: usize) -> Line<'static> {
+    let theme = app.theme();
     let header = app.header();
     let mut left = format!(
         "{} · {} · {}",
@@ -509,8 +569,41 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         Some(Hint::QuitArmed) => Some("Press Ctrl+C again to quit"),
         Some(Hint::TurnRunning) => Some("A turn is running: wait for it or press Esc"),
         Some(Hint::FilesBusy) => Some("The files are being read: wait for /undo or /diff"),
+        Some(Hint::ShellRunning) => Some("A ! command is running: wait for it or press Esc"),
         None => None,
     };
+    let right = status_right(app);
+    let budget = width.saturating_sub(right.width() + 1);
+    let left: Vec<Span<'static>> = match (app.elapsed(), hint, app.status_text()) {
+        // What the user's status line printed replaces the session's summary while nothing else
+        // has something to say.
+        (None, None, Some(text)) => text.spans(budget),
+        _ => {
+            let middle = hint.map_or(String::new(), |hint| format!("  {hint}"));
+            let text = format!("{left}{middle}");
+            let text = if text.width() + right.width() > width {
+                wrap::truncate(&text, budget)
+            } else {
+                text
+            };
+            let color = if hint.is_some() {
+                theme.warn
+            } else {
+                theme.dim
+            };
+            vec![Span::styled(text, Style::new().fg(color))]
+        }
+    };
+    let used: usize = left.iter().map(|span| span.content.width()).sum();
+    let gap = width.saturating_sub(used + right.width());
+    let mut spans = left;
+    spans.push(Span::raw(" ".repeat(gap)));
+    spans.push(Span::styled(right, Style::new().fg(theme.dim)));
+    Line::from(spans)
+}
+
+/// The right of the status row: how full the window is, what the session used, what it cost.
+fn status_right(app: &App) -> String {
     let (usage, cost) = app.totals();
     let mut right = format!(
         "{} in · {} out",
@@ -520,39 +613,27 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
     if let Some(cost) = cost.filter(|cost| *cost > 0.0) {
         right.push_str(&format!(" · ${cost:.4}"));
     }
-    let middle = hint.map_or(String::new(), |hint| format!("  {hint}"));
-    let left = format!("{left}{middle}");
-    let free = width.saturating_sub(left.width() + right.width());
-    let left = if free == 0 {
-        wrap::truncate(&left, width.saturating_sub(right.width() + 1))
-    } else {
-        left
-    };
-    let gap = width.saturating_sub(left.width() + right.width());
-    let warn = hint.is_some();
-    Line::from(vec![
-        Span::styled(
-            left,
-            if warn {
-                Style::new().fg(Color::Yellow)
-            } else {
-                Style::new().fg(Color::DarkGray)
-            },
-        ),
-        Span::raw(" ".repeat(gap)),
-        Span::styled(right, Style::new().fg(Color::DarkGray)),
-    ])
+    let context = app.context();
+    if context.used() > 0 {
+        let used = tokens(context.used());
+        let share = match (context.window(), context.percent()) {
+            (Some(window), Some(percent)) => format!("ctx {used}/{} ({percent}%)", tokens(window)),
+            _ => format!("ctx {used}"),
+        };
+        right = format!("{share} · {right}");
+    }
+    right
 }
 
-fn dim(text: impl Into<String>) -> Line<'static> {
-    Line::from(Span::styled(text.into(), Style::new().fg(Color::DarkGray)))
+fn dim(text: impl Into<String>, theme: Theme) -> Line<'static> {
+    Line::from(Span::styled(text.into(), Style::new().fg(theme.dim)))
 }
 
-fn notice_style(level: Level) -> Style {
+fn notice_style(level: Level, theme: Theme) -> Style {
     match level {
-        Level::Info => Style::new().fg(Color::DarkGray),
-        Level::Warning => Style::new().fg(Color::Yellow),
-        Level::Error => Style::new().fg(Color::Red),
+        Level::Info => Style::new().fg(theme.dim),
+        Level::Warning => Style::new().fg(theme.warn),
+        Level::Error => Style::new().fg(theme.error),
     }
 }
 
@@ -1049,5 +1130,150 @@ mod tests {
 
         assert!(screen.contains("red [31mtext"), "{screen}");
         assert!(!screen.contains('\u{1b}'));
+    }
+
+    /// The colour of the first cell of the first row that holds `needle`.
+    fn color_of(app: &mut App, needle: &str) -> Option<ratatui::style::Color> {
+        let (width, height) = (80, 12);
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| render(app, frame)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        (0..height).find_map(|y| {
+            let row: String = (0..width).map(|x| buffer[(x, y)].symbol()).collect();
+            let at = row.find(needle)?;
+            let x = row[..at].chars().count() as u16;
+            buffer[(x, y)].fg.into()
+        })
+    }
+
+    #[derive(Debug)]
+    struct Silent;
+
+    impl crate::shell::Shell for Silent {
+        fn run(&self, _command: &str) -> futures::future::BoxFuture<'static, ShellOutput> {
+            unreachable!("the view never runs a command")
+        }
+    }
+
+    fn command_screen(output: Option<ShellOutput>) -> String {
+        let mut app = app().with_shell(Arc::new(Silent));
+        type_command(&mut app, "ls -l");
+        if let Some(output) = output {
+            app.finish_shell(output);
+        }
+        screen(&mut app, 60, 10)
+    }
+
+    fn type_command(app: &mut App, command: &str) {
+        for ch in format!("!{command}").chars() {
+            app.apply(Action::Insert(ch));
+        }
+        app.apply(Action::Submit);
+    }
+
+    #[test]
+    fn a_command_shows_after_a_bang_then_its_output_under_it() {
+        let running = command_screen(None);
+        assert!(running.contains("! ls -l"), "{running}");
+        assert!(running.contains("running…"), "{running}");
+
+        let done = command_screen(Some(ShellOutput {
+            ok: true,
+            text: "total 0\nfile\n".into(),
+        }));
+        assert!(done.contains("! ls -l"), "{done}");
+        assert!(done.contains("    total 0"), "{done}");
+        assert!(!done.contains("running…"), "{done}");
+
+        let silent = command_screen(Some(ShellOutput {
+            ok: true,
+            text: String::new(),
+        }));
+        assert!(silent.contains("(no output)"), "{silent}");
+    }
+
+    #[test]
+    fn a_long_output_is_cut_and_says_how_much() {
+        let text: String = (0..COMMAND_ROWS + 5)
+            .map(|n| format!("line {n}\n"))
+            .collect();
+        let mut app = app().with_shell(Arc::new(Silent));
+        type_command(&mut app, "seq");
+        app.finish_shell(ShellOutput { ok: true, text });
+
+        let screen = screen(&mut app, 60, 60);
+
+        assert!(screen.contains("… 5 more rows"), "{screen}");
+        assert!(
+            !screen.contains(&format!("line {COMMAND_ROWS}")),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn what_the_status_command_printed_replaces_the_session_summary_when_idle() {
+        let mut app = app().with_status_command(crate::statusline::StatusCommand::new("x"));
+        let plain = screen(&mut app, 80, 8);
+        assert!(plain.contains("claude-sonnet-4-5 · default"), "{plain}");
+
+        app.take_status_request().expect("a first run is due");
+        app.finish_status(Some(crate::statusline::Styled::parse("branch main")));
+
+        let custom = screen(&mut app, 80, 8);
+        assert!(custom.contains("branch main"), "{custom}");
+        assert!(!custom.contains("claude-sonnet-4-5 · default"), "{custom}");
+
+        app.update(Update::Status(None));
+        app.apply(Action::Insert('a'));
+        app.apply(Action::Submit);
+        let working = screen(&mut app, 80, 8);
+        assert!(
+            working.contains("working"),
+            "a turn takes the row back: {working}"
+        );
+        assert!(!working.contains("branch main"), "{working}");
+    }
+
+    #[test]
+    fn the_context_used_shows_in_the_status_with_its_share_of_the_window() {
+        let mut app = app();
+        assert!(!screen(&mut app, 100, 8).contains("ctx"));
+
+        app.on_event(&Event::AssistantMessage {
+            session_id: session(),
+            message: Message {
+                role: Role::Assistant,
+                content: vec![ContentBlock::Text { text: "ok".into() }],
+            },
+            usage: tmrw_provider::Usage {
+                input_tokens: 2_000,
+                output_tokens: 10,
+                ..tmrw_provider::Usage::default()
+            },
+            stop_reason: StopReason::EndTurn,
+            api_ms: 1,
+        });
+
+        let screen = screen(&mut app, 100, 8);
+        assert!(screen.contains("ctx 2.0k"), "{screen}");
+    }
+
+    #[test]
+    fn the_theme_colours_the_failures_and_the_notices() {
+        let failed = |theme: Theme| {
+            let mut app = app().with_theme(theme).with_shell(Arc::new(Silent));
+            type_command(&mut app, "false");
+            app.finish_shell(ShellOutput {
+                ok: false,
+                text: "boom".into(),
+            });
+            color_of(&mut app, "boom")
+        };
+
+        let dark = Theme::named("dark").unwrap();
+        let colour_blind = Theme::named("dark-daltonized").unwrap();
+        assert_eq!(failed(dark), Some(dark.error));
+        assert_eq!(failed(colour_blind), Some(colour_blind.error));
+        assert_ne!(failed(dark), failed(colour_blind));
     }
 }

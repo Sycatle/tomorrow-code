@@ -1,20 +1,21 @@
-//! Turns what the terminal reports into what the user asks for.
-//!
-//! Enter sends. Shift+Enter, Alt+Enter and Ctrl+J add a line (Shift+Enter only reaches the program
-//! on a terminal that reports it apart from Enter; a trailing `\` before Enter works everywhere).
+//! Turns what the terminal reports into what the user asks for. Which key asks for what is the
+//! [`Keymap`]'s; by default Enter sends, and Shift+Enter, Alt+Enter and Ctrl+J add a line
+//! (Shift+Enter only reaches the program on a terminal that reports it apart from Enter; a
+//! trailing `\` before Enter works everywhere).
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
+use crossterm::event::{Event, KeyEventKind, MouseEventKind};
 use tmrw_core::Command;
 
 use crate::app::{Action, App};
+use crate::keymap::Keymap;
 
 /// Lines a notch of the mouse wheel scrolls.
 const WHEEL_LINES: usize = 3;
 
 /// What `event` asks for, if anything.
-pub fn action(event: &Event) -> Option<Action> {
+pub fn action(keymap: &Keymap, event: &Event) -> Option<Action> {
     match event {
-        Event::Key(key) if key.kind != KeyEventKind::Release => key_action(*key),
+        Event::Key(key) if key.kind != KeyEventKind::Release => keymap.action(key),
         Event::Paste(text) => Some(Action::Paste(text.clone())),
         Event::Mouse(mouse) => match mouse.kind {
             MouseEventKind::ScrollUp => Some(Action::ScrollUp(WHEEL_LINES)),
@@ -27,46 +28,20 @@ pub fn action(event: &Event) -> Option<Action> {
 
 /// Lets `app` act on `event` and returns the command for the core, if there is one.
 pub fn handle(app: &mut App, event: &Event) -> Option<Command> {
-    app.apply(action(event)?)
-}
-
-fn key_action(key: KeyEvent) -> Option<Action> {
-    let control = key.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-    Some(match key.code {
-        KeyCode::Enter if shift || alt => Action::Newline,
-        KeyCode::Enter => Action::Submit,
-        KeyCode::Char('j') if control => Action::Newline,
-        KeyCode::Char('c') if control => Action::Quit,
-        KeyCode::Char('d') if control => Action::EndOfInput,
-        KeyCode::Char('a') if control => Action::LineStart,
-        KeyCode::Char('e') if control => Action::LineEnd,
-        KeyCode::Char(ch) if !control && !alt => Action::Insert(ch),
-        KeyCode::Esc => Action::Interrupt,
-        KeyCode::BackTab => Action::CycleMode,
-        KeyCode::Tab if shift => Action::CycleMode,
-        KeyCode::Tab if !control && !alt => Action::Complete,
-        KeyCode::Backspace => Action::Backspace,
-        KeyCode::Delete => Action::Delete,
-        KeyCode::Left => Action::Left,
-        KeyCode::Right => Action::Right,
-        KeyCode::Up => Action::Up,
-        KeyCode::Down => Action::Down,
-        KeyCode::Home => Action::LineStart,
-        KeyCode::End => Action::LineEnd,
-        KeyCode::PageUp => Action::PageUp,
-        KeyCode::PageDown => Action::PageDown,
-        _ => return None,
-    })
+    let action = action(app.keymap(), event)?;
+    app.apply(action)
 }
 
 #[cfg(test)]
 mod tests {
-    use crossterm::event::{KeyEventState, MouseEvent};
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventState, KeyModifiers, MouseEvent};
 
     use super::*;
     use crate::app::Header;
+
+    fn action(event: &Event) -> Option<Action> {
+        super::action(&Keymap::default(), event)
+    }
 
     fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent {
@@ -205,6 +180,26 @@ mod tests {
             Some(Action::CycleMode)
         );
         assert_eq!(action(&plain(KeyCode::Tab)), Some(Action::Complete));
+    }
+
+    #[test]
+    fn the_keys_of_the_app_are_the_ones_of_its_keymap() {
+        let table = serde_json::json!({ "ctrl+s": "chat:submit", "enter": "chat:newline" });
+        let keymap =
+            Keymap::default().with_table(table.as_object().unwrap(), "tmrw.jsonc", &mut Vec::new());
+        let mut app = app().with_keymap(keymap);
+        type_text(&mut app, "hi");
+
+        assert_eq!(handle(&mut app, &plain(KeyCode::Enter)), None);
+        type_text(&mut app, "x");
+        let command = handle(&mut app, &key(KeyCode::Char('s'), KeyModifiers::CONTROL));
+
+        assert_eq!(
+            command,
+            Some(Command::Prompt {
+                text: "hi\nx".into()
+            })
+        );
     }
 
     #[test]

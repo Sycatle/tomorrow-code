@@ -212,7 +212,10 @@ impl SlashCommand for Help {
         }
         text.push_str(
             "\nType @ and part of a name to mention a file: it goes with the prompt.\n\
-             Tab or Enter picks a suggestion, Esc closes the list.",
+             Tab or Enter picks a suggestion, Esc closes the list.\n\
+             Start a line with ! to run a shell command yourself: the output shows here and the \
+             model hears of it with your next prompt.\n\
+             Ctrl+V pastes an image from the clipboard.",
         );
         app.notice(Level::Info, text);
     }

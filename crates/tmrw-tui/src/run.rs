@@ -11,9 +11,12 @@ use ratatui::backend::CrosstermBackend;
 use tmrw_core::{Command, Event};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc::{self, Receiver, Sender, UnboundedReceiver, UnboundedSender};
+use tokio::task::AbortHandle;
 
 use crate::app::{App, Update};
 use crate::conversation::Level;
+use crate::shell::{Shell, ShellOutput};
+use crate::statusline::{StatusCommand, Styled};
 use crate::terminal::{self, TerminalGuard};
 use crate::workspace::{Job, JobOutcome, Workspace};
 use crate::{controller, view};
@@ -66,6 +69,8 @@ async fn drive<W: Write>(
     let mut agent_open = true;
     let mut host_open = true;
     let (done, mut finished) = mpsc::unbounded_channel();
+    // The task of the `!` command that runs, to drop when the user interrupts it.
+    let mut shell_task: Option<AbortHandle> = None;
     if let Some(command) = initial.and_then(|text| app.send(text)) {
         agent_open = commands.send(command).await.is_ok();
     }
@@ -98,7 +103,14 @@ async fn drive<W: Write>(
                 Some(update) => app.update(update),
                 None => host_open = false,
             },
-            Some(outcome) = finished.recv() => app.finish(outcome),
+            Some(finish) = finished.recv() => match finish {
+                Finished::Job(outcome) => app.finish(outcome),
+                Finished::Shell(output) => {
+                    shell_task = None;
+                    app.finish_shell(output);
+                }
+                Finished::Status(text) => app.finish_status(text),
+            },
             panics = terminal::background_panics() => {
                 for panic in panics {
                     app.notice(Level::Error, panic);
@@ -118,6 +130,17 @@ async fn drive<W: Write>(
         if let Some((job, workspace)) = app.take_job() {
             start(job, workspace, done.clone());
         }
+        if app.take_shell_abort()
+            && let Some(task) = shell_task.take()
+        {
+            task.abort();
+        }
+        if let Some((command, shell)) = app.take_shell() {
+            shell_task = Some(start_shell(&command, shell.as_ref(), done.clone()));
+        }
+        if let Some((command, payload)) = app.take_status_request() {
+            start_status(command, payload, done.clone());
+        }
         if let Some(switch) = app.take_switch()
             && let Some(host) = app.host()
         {
@@ -135,16 +158,40 @@ async fn drive<W: Write>(
     }
 }
 
+/// What the tasks the loop starts come to.
+enum Finished {
+    Job(JobOutcome),
+    Shell(ShellOutput),
+    Status(Option<Styled>),
+}
+
 /// Runs `job` on a blocking thread, so that git over a whole project does not stop the screen,
 /// and sends its outcome to `done`; a job whose thread dies is reported as a failure.
-fn start(job: Job, workspace: Arc<dyn Workspace>, done: UnboundedSender<JobOutcome>) {
+fn start(job: Job, workspace: Arc<dyn Workspace>, done: UnboundedSender<Finished>) {
     let work = tokio::task::spawn_blocking(move || job.run(workspace.as_ref()));
     tokio::spawn(async move {
         let outcome = work
             .await
             .unwrap_or_else(|error| job.lost(format!("the task stopped: {error}")));
         // The screen is gone when nobody listens: nothing to tell.
-        let _ = done.send(outcome);
+        let _ = done.send(Finished::Job(outcome));
+    });
+}
+
+/// Runs the `!` command away from the screen's thread and sends what it printed to `done`. The
+/// handle drops the task: the command's future goes with it, and so does the process it holds.
+fn start_shell(command: &str, shell: &dyn Shell, done: UnboundedSender<Finished>) -> AbortHandle {
+    let run = shell.run(command);
+    let task = tokio::spawn(async move {
+        let _ = done.send(Finished::Shell(run.await));
+    });
+    task.abort_handle()
+}
+
+/// Runs the status command with the session as its input and sends its line to `done`.
+fn start_status(command: Arc<StatusCommand>, payload: String, done: UnboundedSender<Finished>) {
+    tokio::spawn(async move {
+        let _ = done.send(Finished::Status(command.run(&payload).await));
     });
 }
 

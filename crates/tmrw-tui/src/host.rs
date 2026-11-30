@@ -51,6 +51,12 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
     /// A message for the user.
     fn sessions(&self) -> Result<Vec<SessionEntry>, String>;
 
+    /// The tokens `model` can hold in a request, when the host knows it: the status line shows
+    /// how much of it the conversation uses.
+    fn context_window(&self, _model: &str) -> Option<u64> {
+        None
+    }
+
     /// Opens the session `switch` leads to. The session that runs now is over once the new one
     /// is open: nothing runs when this is called.
     ///

@@ -457,7 +457,14 @@ mod tests {
             assert_eq!(panel.screen().focus, focus);
         }
         panel.handle(&Action::Down);
-        assert_eq!(panel.screen().focus, 16, "it stops at the last setting");
+        assert_eq!(panel.screen().focus, 19);
+        assert_eq!(lines[18], "Interface");
+        for focus in [20, 21] {
+            panel.handle(&Action::Down);
+            assert_eq!(panel.screen().focus, focus);
+        }
+        panel.handle(&Action::Down);
+        assert_eq!(panel.screen().focus, 21, "it stops at the last setting");
     }
 
     #[test]

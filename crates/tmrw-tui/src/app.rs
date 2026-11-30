@@ -16,12 +16,17 @@ use crate::context_page::ContextPage;
 use crate::conversation::{Conversation, Level};
 use crate::files::FileIndex;
 use crate::host::{SessionHost, Switch};
+use crate::images::{self, Attachments};
+use crate::keymap::Keymap;
 use crate::mentions;
 use crate::pager::Pager;
 use crate::permission::{Choice, Decision, Dialog, PermissionControl};
 use crate::picker::{Choice as Picked, Picker};
+use crate::shell::{self, Shell, ShellOutput, ShellRun};
 use crate::slash::{self, Dispatch};
+use crate::statusline::{Context, Snapshot, StatusCommand, StatusLine, Styled};
 use crate::suggest::Suggestions;
+use crate::theme::Theme;
 use crate::viewport::Viewport;
 use crate::welcome_panel::{Choice as WelcomeChoice, WelcomePanel};
 use crate::workspace::{Job, JobOutcome, Workspace};
@@ -31,6 +36,8 @@ use crate::workspace::{Job, JobOutcome, Workspace};
 pub enum Action {
     Insert(char),
     Paste(String),
+    /// Ctrl+V: the image on the clipboard goes to the prompt.
+    PasteImage,
     Newline,
     Submit,
     Backspace,
@@ -65,6 +72,8 @@ pub enum Hint {
     TurnRunning,
     /// The user sent a prompt while `/undo` or `/diff` still works on the files.
     FilesBusy,
+    /// The user sent a prompt or another `!` command while a `!` command runs.
+    ShellRunning,
 }
 
 /// What the host tells the screen outside of the core's events: what its background work
@@ -140,6 +149,19 @@ pub struct App {
     switch: Option<Switch>,
     /// The command a slash command asks of the core, taken by the submission that ran it.
     asked: Option<Command>,
+    theme: Theme,
+    keymap: Keymap,
+    /// What runs the commands typed after `!`, when the host has one.
+    shell: Option<Arc<dyn Shell>>,
+    shell_run: ShellRun,
+    /// The status line the user wrote, and what it printed last.
+    status_line: StatusLine,
+    /// How full the model's window is, as of the last request.
+    context: Context,
+    /// When the session began, for the status line's payload.
+    since: Instant,
+    /// The images of the prompt being written.
+    attachments: Attachments,
 }
 
 impl std::fmt::Debug for dyn PermissionControl {
@@ -181,7 +203,105 @@ impl App {
             dismissed: None,
             switch: None,
             asked: None,
+            theme: Theme::default(),
+            keymap: Keymap::default(),
+            shell: None,
+            shell_run: ShellRun::default(),
+            status_line: StatusLine::default(),
+            context: Context::default(),
+            since: Instant::now(),
+            attachments: Attachments::default(),
         }
+    }
+
+    /// Paints the screen with `theme`.
+    #[must_use]
+    pub fn with_theme(mut self, theme: Theme) -> Self {
+        self.theme = theme;
+        self
+    }
+
+    pub fn theme(&self) -> Theme {
+        self.theme
+    }
+
+    /// Sets the keys the screen answers to.
+    #[must_use]
+    pub fn with_keymap(mut self, keymap: Keymap) -> Self {
+        self.keymap = keymap;
+        self
+    }
+
+    pub fn keymap(&self) -> &Keymap {
+        &self.keymap
+    }
+
+    /// Gives `!` a shell to run the user's commands with.
+    #[must_use]
+    pub fn with_shell(mut self, shell: Arc<dyn Shell>) -> Self {
+        self.shell = Some(shell);
+        self
+    }
+
+    /// Has `command` draw the left of the status row while no turn runs.
+    #[must_use]
+    pub fn with_status_command(mut self, command: StatusCommand) -> Self {
+        self.status_line = StatusLine::with_command(command);
+        self
+    }
+
+    /// What the user's status line printed last, if there is one.
+    pub(crate) fn status_text(&self) -> Option<&Styled> {
+        self.status_line.text()
+    }
+
+    /// How much of the window the conversation fills.
+    pub(crate) fn context(&self) -> Context {
+        self.context
+    }
+
+    /// The status command to start with the session it must describe, once.
+    pub(crate) fn take_status_request(&mut self) -> Option<(Arc<StatusCommand>, String)> {
+        let command = self.status_line.take_request()?;
+        let payload = Snapshot {
+            session_id: &self.header.session_id,
+            cwd: &self.header.cwd,
+            model: &self.header.model,
+            permission_mode: &self.header.permission_mode,
+            cost_usd: self.cost,
+            duration: self.since.elapsed(),
+            input_tokens: self.totals.input_tokens,
+            output_tokens: self.totals.output_tokens,
+            context: self.context,
+        }
+        .to_json();
+        Some((command, payload))
+    }
+
+    /// The status command printed `text`.
+    pub(crate) fn finish_status(&mut self, text: Option<Styled>) {
+        self.status_line.finish(text);
+    }
+
+    /// The command to run for a `!` line, once, with what runs it.
+    pub(crate) fn take_shell(&mut self) -> Option<(String, Arc<dyn Shell>)> {
+        let shell = self.shell.clone()?;
+        self.shell_run.take_start().map(|command| (command, shell))
+    }
+
+    /// Whether the user interrupted the command that runs, once: the loop drops its task.
+    pub(crate) fn take_shell_abort(&mut self) -> bool {
+        self.shell_run.take_abort()
+    }
+
+    /// The command came to `output`: the screen shows it, and the model hears of it with the next
+    /// prompt. An output that comes after the user interrupted the command is dropped.
+    pub(crate) fn finish_shell(&mut self, output: ShellOutput) {
+        let Some(command) = self.shell_run.finish() else {
+            return;
+        };
+        self.tell_model(shell::note(&command, &output));
+        self.conversation.finish_command(output);
     }
 
     /// Gives `/config` the settings files to work on, and the language of their labels.
@@ -230,6 +350,7 @@ impl App {
     #[must_use]
     pub fn with_host(mut self, host: Arc<dyn SessionHost>) -> Self {
         self.host = Some(host);
+        self.context.set_window(self.window());
         self
     }
 
@@ -269,6 +390,15 @@ impl App {
                 format!(
                     "{} is still running: wait for it before {command}.",
                     job.command()
+                ),
+            );
+            return true;
+        }
+        if self.shell_run.is_busy() {
+            self.notice(
+                Level::Warning,
+                format!(
+                    "A ! command is still running: wait for it, or press Esc, before {command}."
                 ),
             );
             return true;
@@ -349,6 +479,8 @@ impl App {
                     format!("Model: {}, from the next turn on.", header.model),
                 );
                 self.header = header;
+                self.context.set_window(self.window());
+                self.status_line.invalidate();
             }
             Switch::New | Switch::Resume(_) => {
                 self.conversation = Conversation::new(&header.model);
@@ -361,15 +493,27 @@ impl App {
                 self.stopped = false;
                 self.pager = None;
                 self.notes.clear();
+                self.attachments.reset();
+                self.context = Context::default();
+                self.since = Instant::now();
+                self.status_line.reset();
                 let note = match switch {
                     Switch::New => format!("New session {}.", header.session_id),
                     _ => format!("Resumed session {}.", header.session_id),
                 };
                 self.header = header;
+                self.context.set_window(self.window());
                 self.conversation.replay(past);
                 self.notice(Level::Info, note);
             }
         }
+    }
+
+    /// The window of the model of the session, when the host knows it.
+    fn window(&self) -> Option<u64> {
+        self.host
+            .as_ref()
+            .and_then(|host| host.context_window(&self.header.model))
     }
 
     /// The host could not open the session.
@@ -520,7 +664,17 @@ impl App {
     pub fn on_event(&mut self, event: &Event) {
         let elapsed = self.elapsed();
         match event {
+            Event::AssistantMessage { usage, .. } => {
+                // One request's usage: what the model had in front of it, not the turn's sum.
+                self.context.update(usage.context_tokens(), self.window());
+                self.status_line.invalidate();
+            }
+            Event::Compacted { tokens_after, .. } => {
+                self.context.update(*tokens_after, self.window());
+                self.status_line.invalidate();
+            }
             Event::TurnEnd { usage, .. } => {
+                self.status_line.invalidate();
                 self.totals = self.totals + *usage;
                 self.cost = self
                     .cost
@@ -604,7 +758,8 @@ impl App {
     fn act(&mut self, action: Action, hint: Option<Hint>) -> Option<Command> {
         match action {
             Action::Insert(ch) => self.composer.insert(ch),
-            Action::Paste(text) => self.composer.paste(&text),
+            Action::Paste(text) => self.paste(&text),
+            Action::PasteImage => self.paste_clipboard_image(),
             Action::Newline => self.composer.newline(),
             Action::Submit => return self.submit(),
             Action::Backspace => self.composer.backspace(),
@@ -616,10 +771,12 @@ impl App {
             Action::LineStart => self.composer.line_start(),
             Action::LineEnd => self.composer.line_end(),
             Action::Interrupt if self.is_running() => return Some(Command::Interrupt),
+            Action::Interrupt if self.shell_run.is_busy() => self.interrupt_shell(),
             Action::Interrupt | Action::Complete => {}
             Action::CycleMode => {
                 if let Some(control) = &self.control {
                     self.header.permission_mode = control.cycle_mode();
+                    self.status_line.invalidate();
                 }
             }
             Action::Quit if hint == Some(Hint::QuitArmed) => self.quit = true,
@@ -655,6 +812,49 @@ impl App {
             }
         }
         true
+    }
+
+    /// A paste: the text, or chips for the image files it is made of.
+    fn paste(&mut self, text: &str) {
+        let Some(files) = images::pasted_files(Path::new(&self.header.cwd), text) else {
+            self.composer.paste(text);
+            return;
+        };
+        let mut chips = Vec::new();
+        for (path, mime) in files {
+            match images::read_file(&path).and_then(|data| self.attach(mime, data)) {
+                Ok(chip) => chips.push(chip),
+                Err(error) => self.notice(Level::Warning, format!("Image not attached: {error}")),
+            }
+        }
+        self.composer.paste(&chips.join(" "));
+    }
+
+    /// Ctrl+V: the image on the clipboard.
+    fn paste_clipboard_image(&mut self) {
+        let attached = images::clipboard_image().and_then(|data| self.attach("image/png", data));
+        match attached {
+            Ok(chip) => self.composer.paste(&chip),
+            Err(error) => self.notice(Level::Info, format!("No image pasted: {error}.")),
+        }
+    }
+
+    /// Attaches an image and says so; returns the chip for the input.
+    fn attach(&mut self, mime: &'static str, data: Vec<u8>) -> Result<String, String> {
+        let image = self.attachments.add(mime, data)?;
+        let (chip, description) = (image.chip(), image.describe());
+        self.notice(Level::Info, format!("Attached {description}"));
+        Ok(chip)
+    }
+
+    /// Esc while a `!` command runs: it is cut, and what it printed so far is lost.
+    fn interrupt_shell(&mut self) {
+        if self.shell_run.interrupt().is_some() {
+            self.conversation.finish_command(ShellOutput {
+                ok: false,
+                text: "Interrupted".to_owned(),
+            });
+        }
     }
 
     /// While the settings are over the conversation, the keys go to them. Quitting and the
@@ -839,6 +1039,10 @@ impl App {
             return None;
         }
         let line = self.composer.text();
+        if let Some(command) = line.strip_prefix('!') {
+            self.submit_shell(command.trim());
+            return None;
+        }
         match slash::dispatch(self, &line) {
             Dispatch::Prompt => {}
             Dispatch::Ran => {
@@ -858,8 +1062,53 @@ impl App {
             self.hint = Some(Hint::FilesBusy);
             return None;
         }
+        if self.shell_run.is_busy() {
+            self.hint = Some(Hint::ShellRunning);
+            return None;
+        }
         let text = self.composer.take();
-        self.send(text)
+        let attached = self.attachments.take_in(&text);
+        let command = self.send(text);
+        if command.is_some() && !attached.is_empty() {
+            // The images are read and kept; the core takes text only for now. Once a prompt can
+            // carry them, they go with this command.
+            self.notice(
+                Level::Warning,
+                format!(
+                    "{} not sent: the agent takes text prompts only for now.",
+                    attached
+                        .iter()
+                        .map(images::Image::chip)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            );
+        }
+        command
+    }
+
+    /// A `!` line: `command` runs in the shell of the project. It waits for a turn to end, as the
+    /// input does, and stays in the input with a hint while another command runs.
+    fn submit_shell(&mut self, command: &str) {
+        if command.is_empty() {
+            return;
+        }
+        if self.is_running() {
+            self.hint = Some(Hint::TurnRunning);
+            return;
+        }
+        if self.shell_run.is_busy() {
+            self.hint = Some(Hint::ShellRunning);
+            return;
+        }
+        self.composer.take();
+        if self.shell.is_none() {
+            self.notice(Level::Warning, "! is not available in this session.");
+            return;
+        }
+        self.conversation.run_command(command);
+        self.viewport.follow();
+        self.shell_run.begin(command);
     }
 }
 
@@ -1298,5 +1547,189 @@ mod tests {
         assert!(text.starts_with("look at @a.txt\n\n"));
         assert!(text.contains("The user mentioned files with @"));
         assert!(text.contains("alpha"));
+    }
+
+    #[derive(Debug)]
+    struct Silent;
+
+    impl Shell for Silent {
+        fn run(&self, _command: &str) -> futures::future::BoxFuture<'static, ShellOutput> {
+            Box::pin(async {
+                ShellOutput {
+                    ok: true,
+                    text: String::new(),
+                }
+            })
+        }
+    }
+
+    fn with_shell() -> App {
+        app().with_shell(Arc::new(Silent))
+    }
+
+    fn output(ok: bool, text: &str) -> ShellOutput {
+        ShellOutput {
+            ok,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn a_line_after_a_bang_is_a_command_for_the_host_and_not_a_prompt() {
+        let mut app = with_shell();
+        type_text(&mut app, "!ls -l");
+
+        assert_eq!(app.apply(Action::Submit), None, "nothing goes to the model");
+
+        assert!(app.composer().is_empty());
+        assert!(matches!(
+            app.conversation().entries(),
+            [Entry::Command { command, output: None }] if command == "ls -l"
+        ));
+        let (command, _) = app.take_shell().expect("the loop starts it");
+        assert_eq!(command, "ls -l");
+        assert!(app.take_shell().is_none(), "once");
+    }
+
+    #[test]
+    fn a_bang_alone_does_nothing() {
+        let mut app = with_shell();
+        type_text(&mut app, "!");
+
+        app.apply(Action::Submit);
+
+        assert!(app.conversation().entries().is_empty());
+        assert!(app.take_shell().is_none());
+    }
+
+    #[test]
+    fn without_a_shell_the_bang_says_it_is_not_available() {
+        let mut app = app();
+        type_text(&mut app, "!ls");
+
+        app.apply(Action::Submit);
+
+        assert!(matches!(
+            app.conversation().entries(),
+            [Entry::Notice { level: Level::Warning, text }] if text.contains("not available")
+        ));
+    }
+
+    #[test]
+    fn a_command_waits_for_the_turn_and_for_the_other_command() {
+        let mut app = with_shell();
+        type_text(&mut app, "hello");
+        app.apply(Action::Submit);
+        type_text(&mut app, "!ls");
+
+        app.apply(Action::Submit);
+
+        assert_eq!(app.hint(), Some(Hint::TurnRunning));
+        assert_eq!(app.composer().text(), "!ls", "the input is kept");
+
+        app.on_event(&turn_end());
+        assert_eq!(app.apply(Action::Submit), None);
+        assert!(app.take_shell().is_some(), "it runs once the turn is over");
+
+        type_text(&mut app, "!pwd");
+        app.apply(Action::Submit);
+        assert_eq!(app.hint(), Some(Hint::ShellRunning));
+        assert_eq!(app.composer().text(), "!pwd");
+        app.composer.take();
+        type_text(&mut app, "a prompt");
+        assert_eq!(app.apply(Action::Submit), None);
+        assert_eq!(app.hint(), Some(Hint::ShellRunning));
+    }
+
+    #[test]
+    fn the_output_shows_and_the_model_hears_of_it_with_the_next_prompt() {
+        let mut app = with_shell();
+        type_text(&mut app, "!echo hi");
+        app.apply(Action::Submit);
+        app.take_shell();
+
+        app.finish_shell(output(true, "hi\n"));
+
+        assert!(matches!(
+            app.conversation().entries(),
+            [Entry::Command { output: Some(done), .. }] if done.text == "hi\n"
+        ));
+        let Some(Command::Prompt { text }) = app.send("and now?".into()) else {
+            panic!("a prompt goes out");
+        };
+        assert!(text.starts_with("[tmrw] The user ran `echo hi` in the shell: it succeeded."));
+        assert!(text.contains("hi"));
+        assert!(text.ends_with("and now?"));
+    }
+
+    #[test]
+    fn escape_cuts_the_command_and_its_late_output_is_dropped() {
+        let mut app = with_shell();
+        type_text(&mut app, "!sleep 9");
+        app.apply(Action::Submit);
+        app.take_shell();
+
+        app.apply(Action::Interrupt);
+
+        assert!(app.take_shell_abort());
+        assert!(matches!(
+            app.conversation().entries(),
+            [Entry::Command { output: Some(done), .. }] if !done.ok && done.text == "Interrupted"
+        ));
+        app.finish_shell(output(true, "late"));
+        let Some(Command::Prompt { text }) = app.send("next".into()) else {
+            panic!("a prompt goes out");
+        };
+        assert_eq!(text, "next", "the cut command is not told to the model");
+    }
+
+    /// The smallest bytes the app takes for a PNG: it reads the file, it does not decode it.
+    fn png_in(dir: &std::path::Path, name: &str) {
+        std::fs::write(dir.join(name), b"\x89PNG\r\n\x1a\nrest").unwrap();
+    }
+
+    #[test]
+    fn a_pasted_image_path_becomes_a_chip_and_the_warning_says_it_is_not_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        png_in(dir.path(), "shot.png");
+        let mut app = App::new(Header {
+            model: "m".into(),
+            session_id: "s".into(),
+            permission_mode: "default".into(),
+            cwd: dir.path().to_string_lossy().into_owned(),
+        });
+        type_text(&mut app, "see ");
+
+        app.apply(Action::Paste("shot.png".into()));
+
+        assert_eq!(app.composer().text(), "see [Image #1]");
+        app.apply(Action::Submit);
+        let notices: Vec<&str> = app
+            .conversation()
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Notice { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            notices[0].starts_with("Attached [Image #1] image/png"),
+            "{notices:?}"
+        );
+        assert!(
+            notices
+                .iter()
+                .any(|text| text.contains("[Image #1] not sent"))
+        );
+    }
+
+    #[test]
+    fn a_pasted_text_that_is_not_an_image_is_pasted_as_it_is() {
+        let mut app = app();
+
+        app.apply(Action::Paste("shot.png is nice".into()));
+
+        assert_eq!(app.composer().text(), "shot.png is nice");
     }
 }

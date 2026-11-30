@@ -23,8 +23,8 @@ use tokio::sync::{mpsc, watch};
 
 use crate::cli::Cli;
 use crate::session::{
-    Audience, Connection, Env, Harness, Permissions, Preflight, Progress, SessionInfo, SessionPlan,
-    Started, Startup,
+    Audience, Connection, Env, Harness, Interface, Permissions, Preflight, Progress, SessionInfo,
+    SessionPlan, Started, Startup,
 };
 use crate::settings;
 
@@ -65,6 +65,11 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
         let probe = Probe::new(dirs.data());
         tokio::task::spawn_blocking(move || probe.full())
     });
+    // The look of the screen (theme, keys, status line) is read from the same files as `/config`.
+    let own = dirs
+        .as_ref()
+        .map(|dirs| SettingsStore::open(Schema::builtin(), &cwd, dirs.config()));
+    let interface = Interface::load(&env.vars, &cwd, own.as_ref());
     let started = Harness::start(
         cli,
         env,
@@ -94,7 +99,16 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
     let mut app = opening_screen(&info, &past, warnings)
         .with_control(Arc::new(Controls(harness.permissions())))
         .with_host(harness.host())
-        .with_files(FileIndex::start(PathBuf::from(&info.cwd)));
+        .with_files(FileIndex::start(PathBuf::from(&info.cwd)))
+        .with_theme(interface.theme)
+        .with_keymap(interface.keymap)
+        .with_shell(harness.shell());
+    for warning in interface.warnings {
+        app.notice(Level::Warning, warning);
+    }
+    if let Some(command) = interface.status_command {
+        app = app.with_status_command(command);
+    }
     if let Some(workspace) = harness.workspace() {
         app = app.with_workspace(workspace);
     }

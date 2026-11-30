@@ -379,6 +379,10 @@ impl SessionHost for Switcher {
             .collect()
     }
 
+    fn context_window(&self, model: &str) -> Option<u64> {
+        Some(self.inner.template.provider.capabilities(model).max_context)
+    }
+
     fn sessions(&self) -> Result<Vec<SessionEntry>, String> {
         let journal = Journal::open(&self.inner.journal)
             .map_err(|error| format!("cannot open the journal: {error}"))?;

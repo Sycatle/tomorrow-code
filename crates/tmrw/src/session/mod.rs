@@ -7,10 +7,12 @@
 //! core (MCP servers, background commands), in the background when the client asks for it. The
 //! [`Harness`] assembles the core from them.
 
+mod interface;
 mod permissions;
 mod plan;
 mod rules;
 mod services;
+mod shell;
 mod subagents;
 mod switcher;
 mod workspace;
@@ -25,13 +27,16 @@ use tmrw_mcp::Settings;
 use tmrw_provider::Provider;
 use tmrw_store::Writer;
 use tmrw_tools::{Checkpoints, ExtensionRoots, ShadowRepo};
-use tmrw_tui::{SessionHost, Workspace};
+use tmrw_tui::{SessionHost, Shell, Workspace};
 use tokio::sync::{mpsc, watch};
 
 use crate::cli::{Cli, LoginProvider, PermissionMode};
+pub use interface::Interface;
+use permissions::Guarded;
 pub use permissions::{Audience, Permissions};
 pub use plan::SessionPlan;
 pub use services::{Progress, Services, Startup};
+use shell::UserShell;
 use subagents::Recording;
 use switcher::{ActiveModel, Framing, ProfileRule, Setup, Switcher, SystemPrompt, Template};
 use workspace::SnapshotWorkspace;
@@ -105,6 +110,8 @@ pub struct Harness {
     permissions: Permissions,
     /// Opens the other sessions of the terminal client: `/clear`, `/resume`, `/model`.
     switcher: Switcher,
+    /// Runs the commands the user types after `!`, with the permissions and the sandbox of Bash.
+    shell: UserShell,
 }
 
 impl Harness {
@@ -221,6 +228,7 @@ impl Harness {
                 ))
             });
         let tool_output = tool_output_budget(&env.cwd, tmrw_dir.as_deref(), warnings);
+        let shell = UserShell::new(Guarded::new(bash.clone(), &permissions));
         let tools = subagents::registry(
             &env.cwd,
             &extensions,
@@ -298,6 +306,7 @@ impl Harness {
                 checkpoints,
                 permissions,
                 switcher,
+                shell,
             },
             connection: Connection { commands, events },
             info,
@@ -320,6 +329,12 @@ impl Harness {
     /// What the terminal client asks to change the session or its model.
     pub fn host(&self) -> Arc<dyn SessionHost> {
         Arc::new(self.switcher.clone())
+    }
+
+    /// What runs the commands the user types after `!`. No snapshot of the files is taken for
+    /// them: `/undo` takes back what the model did, not what the user did.
+    pub fn shell(&self) -> Arc<dyn Shell> {
+        Arc::new(self.shell.clone())
     }
 
     /// The error that stopped the journal from recording, once.

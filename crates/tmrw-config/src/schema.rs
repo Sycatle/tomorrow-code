@@ -69,16 +69,18 @@ pub enum Group {
     Context,
     Agents,
     Advanced,
+    Interface,
 }
 
 impl Group {
     /// In the order shown.
-    pub const ALL: [Group; 5] = [
+    pub const ALL: [Group; 6] = [
         Self::Accounts,
         Self::Models,
         Self::Context,
         Self::Agents,
         Self::Advanced,
+        Self::Interface,
     ];
 
     pub fn name(self, lang: Lang) -> &'static str {
@@ -88,6 +90,7 @@ impl Group {
             Self::Context => Localized::new("Contexte", "Context"),
             Self::Agents => Localized::new("Agents et parallélisme", "Agents and parallelism"),
             Self::Advanced => Localized::new("Avancé", "Advanced"),
+            Self::Interface => Localized::new("Interface", "Interface"),
         }
         .get(lang)
     }
@@ -182,6 +185,8 @@ pub enum Kind {
     },
     /// [`AUTO`], or a non-empty text.
     AutoText,
+    /// One JSON object, replaced as a whole by the more specific scope.
+    Object,
 }
 
 /// Why a value is not acceptable for a setting.
@@ -204,7 +209,7 @@ impl Kind {
             Self::Bool { default } => Some(Value::from(default)),
             Self::Integer { default, .. } => Some(Value::from(default)),
             Self::Choice { default, .. } => Some(Value::from(default)),
-            Self::Table => None,
+            Self::Table | Self::Object => None,
             Self::AutoInteger { .. } | Self::AutoText => Some(Value::from(AUTO)),
         }
     }
@@ -226,6 +231,7 @@ impl Kind {
                 format!("auto or a whole number from {min} to {max}")
             }
             Self::AutoText => "auto or a text".to_owned(),
+            Self::Object => "a JSON object".to_owned(),
         }
     }
 
@@ -252,6 +258,7 @@ impl Kind {
                 .is_some_and(|number| (*min..=*max).contains(&number)),
             (Self::AutoInteger { .. }, Value::String(text)) => text == AUTO,
             (Self::AutoText, Value::String(text)) => !text.is_empty(),
+            (Self::Object, Value::Object(_)) => true,
             _ => false,
         };
         if accepted {
@@ -269,10 +276,12 @@ impl Kind {
                 Value::String(raw.to_owned())
             }
             Self::AutoInteger { .. } if raw == AUTO => Value::String(raw.to_owned()),
-            Self::Bool { .. } | Self::Integer { .. } | Self::Table | Self::AutoInteger { .. } => {
-                serde_json::from_str(raw)
-                    .map_err(|_| ValueError(format!("expected {}", self.expects())))?
-            }
+            Self::Bool { .. }
+            | Self::Integer { .. }
+            | Self::Table
+            | Self::Object
+            | Self::AutoInteger { .. } => serde_json::from_str(raw)
+                .map_err(|_| ValueError(format!("expected {}", self.expects())))?,
         };
         self.accept(&value)?;
         Ok(value)
@@ -406,7 +415,7 @@ const USER: &[ScopeKind] = &[ScopeKind::User];
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 8] = [
+static SETTINGS: [Setting; 11] = [
     Setting::new(
         "account",
         Group::Accounts,
@@ -519,6 +528,57 @@ static SETTINGS: [Setting; 8] = [
              données, entre 1 et 5 Gio.",
             "Free space under which tmrw warns about the journal. `auto`: 5% of the data disk, \
              from 1 to 5 GiB.",
+        ),
+    ),
+    Setting::new(
+        "theme",
+        Group::Interface,
+        Kind::Choice {
+            options: &["dark", "light", "dark-daltonized", "light-daltonized"],
+            default: "dark",
+        },
+        USER_AND_PROJECT,
+        Localized::new("Thème", "Theme"),
+        Localized::new(
+            "Couleurs du terminal : sombre, clair, ou une variante pour le daltonisme (bleu et \
+             orange à la place du vert et du rouge). Sans valeur, le `theme` de `~/.claude.json` \
+             s'applique, puis `dark`. Pris en compte au prochain démarrage.",
+            "Terminal colours: dark, light, or a colour-blind variant (blue and orange instead of \
+             green and red). With no value, the `theme` of `~/.claude.json` applies, then \
+             `dark`. Read at the next start.",
+        ),
+    ),
+    Setting::new(
+        "statusLine",
+        Group::Interface,
+        Kind::Object,
+        USER_AND_PROJECT,
+        Localized::new("Ligne de statut", "Status line"),
+        Localized::new(
+            "Commande de la ligne de statut, au format de Claude Code : `{ \"type\": \"command\", \
+             \"command\": \"~/bin/statusline.sh\" }`. Elle reçoit le JSON de la session sur \
+             stdin ; sa première ligne s'affiche. Elle l'emporte sur le `statusLine` des \
+             réglages de Claude Code. Sans valeur : modèle, mode de permission, contexte utilisé.",
+            "Status line command, in Claude Code's format: `{ \"type\": \"command\", \"command\": \
+             \"~/bin/statusline.sh\" }`. It gets the session's JSON on stdin; its first line is \
+             shown. It overrides the `statusLine` of Claude Code's settings. With no value: model, \
+             permission mode, context used.",
+        ),
+    ),
+    Setting::new(
+        "keybindings",
+        Group::Interface,
+        Kind::Object,
+        USER_AND_PROJECT,
+        Localized::new("Raccourcis clavier", "Key bindings"),
+        Localized::new(
+            "Touche → action, par exemple `{ \"ctrl+e\": \"chat:lineEnd\", \"ctrl+d\": null }` \
+             (`null` libère la touche). Mêmes noms d'actions que le `keybindings.json` de Claude \
+             Code, qui est lu aussi ; ces réglages l'emportent. Pris en compte au prochain \
+             démarrage.",
+            "Key → action, for example `{ \"ctrl+e\": \"chat:lineEnd\", \"ctrl+d\": null }` \
+             (`null` frees the key). Same action names as Claude Code's `keybindings.json`, which \
+             is read too; these settings override it. Read at the next start.",
         ),
     ),
 ];
@@ -647,6 +707,34 @@ mod tests {
         assert_eq!(mode.parse("slow").unwrap(), json!("slow"));
         let error = mode.parse("medium").unwrap_err().to_string();
         assert!(error.contains("fast, slow"), "{error}");
+    }
+
+    #[test]
+    fn the_theme_is_a_choice_and_the_status_line_and_key_bindings_are_objects() {
+        let theme = setting("theme");
+        assert_eq!(theme.default_value(), Some(json!("dark")));
+        assert_eq!(theme.parse("light").unwrap(), json!("light"));
+        assert!(theme.parse("neon").is_err());
+
+        for key in ["statusLine", "keybindings"] {
+            let object = setting(key);
+            assert_eq!(object.group(), Group::Interface);
+            assert_eq!(object.default_value(), None);
+            assert_eq!(
+                object.parse(r#"{"ctrl+e": null}"#).unwrap(),
+                json!({ "ctrl+e": null })
+            );
+            assert!(object.parse(r#"["a"]"#).is_err());
+            assert!(object.parse("nope").is_err());
+        }
+        assert_eq!(
+            setting("statusLine").combine([
+                Some(&json!({ "command": "a", "padding": 1 })),
+                Some(&json!({ "command": "b" })),
+            ]),
+            (Some(json!({ "command": "b" })), vec![1]),
+            "the more specific scope replaces the object whole"
+        );
     }
 
     #[test]
