@@ -20,7 +20,7 @@ serde_json.workspace = true
 tmrw-config.workspace = true
 tmrw-core.workspace = true
 tmrw-provider.workspace = true
-tokio = { workspace = true, features = ["macros", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "signal", "sync", "time"] }
 unicode-width.workspace = true
 
 [dev-dependencies]

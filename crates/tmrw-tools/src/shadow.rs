@@ -3,7 +3,10 @@
 //!
 //! It never touches the user's git. Its `GIT_DIR` lives under tmrw's data directory, one per
 //! project, and the project is only its `GIT_WORK_TREE`: the user's `.git`, index and config are
-//! not read or written, while the `.gitignore` files of the project still say what is left out.
+//! not read or written, while the `.gitignore` files of the project still say what is left out. On
+//! top of them, the shadow git leaves out what is never worth a snapshot: dependencies and build
+//! output ([`DEFAULT_EXCLUDES`], in the `info/exclude` of its own `GIT_DIR`) and the files bigger
+//! than a limit.
 
 use std::fmt;
 use std::io::Write as _;
@@ -60,16 +63,48 @@ const INHERITED: [&str; 7] = [
     "GIT_CEILING_DIRECTORIES",
 ];
 
+/// What the shadow git leaves out whatever the `.gitignore` of the project says: dependencies and
+/// build output, which are big, change by the thousand and are made again by a command. Written
+/// to the `info/exclude` of the shadow `GIT_DIR`, never to the project.
+const DEFAULT_EXCLUDES: &str = "# Written by tmrw: what a snapshot never holds.\n\
+node_modules/\n\
+target/\n\
+.venv/\n\
+dist/\n\
+build/\n\
+.next/\n\
+__pycache__/\n";
+
+/// A file bigger than this (bytes) is not part of a snapshot: a database, an archive or a
+/// video is not what a turn edits, and hashing it at each turn would stall the snapshot.
+const MAX_FILE_SIZE: u64 = 2 * 1024 * 1024;
+
+/// In the shadow `GIT_DIR`: the patterns of the files over the size limit, as of the last snapshot.
+/// Git reads it as `core.excludesFile`.
+const LARGE_FILES: &str = "tmrw-large-files";
+
 /// The shadow repository of one project. Nothing is created until the first snapshot.
 #[derive(Debug, Clone)]
 pub struct ShadowRepo {
     git_dir: PathBuf,
     work_tree: PathBuf,
+    max_file_size: u64,
 }
 
 impl ShadowRepo {
     pub fn new(git_dir: PathBuf, work_tree: PathBuf) -> Self {
-        Self { git_dir, work_tree }
+        Self {
+            git_dir,
+            work_tree,
+            max_file_size: MAX_FILE_SIZE,
+        }
+    }
+
+    /// The size, in bytes, above which a file stays out of the snapshots.
+    #[must_use]
+    pub fn with_max_file_size(mut self, bytes: u64) -> Self {
+        self.max_file_size = bytes;
+        self
     }
 
     /// The shadow repository of `project` among those kept under `data_dir`: one directory per
@@ -212,6 +247,7 @@ impl ShadowRepo {
     /// The tree of the files now: the shadow index follows the work tree, then is written out.
     fn current_tree(&self) -> Result<String, ShadowError> {
         self.ensure_init()?;
+        self.leave_out_large_files()?;
         self.run(&["add", "--all"], None)?;
         let out = self.run(&["write-tree"], None)?;
         Ok(text(&out).trim().to_owned())
@@ -267,19 +303,76 @@ impl ShadowRepo {
     }
 
     fn ensure_init(&self) -> Result<(), ShadowError> {
-        if self.git_dir.join("HEAD").exists() {
+        if !self.git_dir.join("HEAD").exists() {
+            std::fs::create_dir_all(&self.git_dir).map_err(|error| {
+                ShadowError::new(format!("cannot create the shadow git: {error}"))
+            })?;
+            self.run(&["init", "--quiet", "--template="], None)?;
+        }
+        self.write_excludes()
+    }
+
+    /// Puts [`DEFAULT_EXCLUDES`] in the `info/exclude` of the shadow repository, also in one made
+    /// before they existed.
+    fn write_excludes(&self) -> Result<(), ShadowError> {
+        let file = self.git_dir.join("info").join("exclude");
+        if std::fs::read_to_string(&file).is_ok_and(|current| current == DEFAULT_EXCLUDES) {
             return Ok(());
         }
-        std::fs::create_dir_all(&self.git_dir)
-            .map_err(|error| ShadowError::new(format!("cannot create the shadow git: {error}")))?;
-        self.run(&["init", "--quiet", "--template="], None)
-            .map(drop)
+        self.write(&file, DEFAULT_EXCLUDES)
+    }
+
+    /// Lists in `tmrw-large-files` the files the shadow index does not hold yet that are over the
+    /// size limit, so that `git add` neither reads nor stores them. A file already in a snapshot
+    /// stays in the next ones.
+    fn leave_out_large_files(&self) -> Result<(), ShadowError> {
+        // Without the list of the last time, which is what this one replaces.
+        let untracked = self.run(
+            &[
+                "-c",
+                "core.excludesFile=/dev/null",
+                "ls-files",
+                "-z",
+                "--others",
+                "--exclude-standard",
+            ],
+            None,
+        )?;
+        let mut patterns = String::new();
+        for path in text(&untracked).split('\0').filter(|path| !path.is_empty()) {
+            let large = std::fs::symlink_metadata(self.work_tree.join(path))
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() > self.max_file_size);
+            if large && !path.contains('\n') {
+                patterns.push_str(&exclusion_of(path));
+                patterns.push('\n');
+            }
+        }
+        let file = self.git_dir.join(LARGE_FILES);
+        if std::fs::read_to_string(&file).unwrap_or_default() == patterns {
+            return Ok(());
+        }
+        self.write(&file, &patterns)
+    }
+
+    fn write(&self, file: &Path, content: &str) -> Result<(), ShadowError> {
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                ShadowError::new(format!("cannot write in the shadow git: {error}"))
+            })?;
+        }
+        std::fs::write(file, content)
+            .map_err(|error| ShadowError::new(format!("cannot write in the shadow git: {error}")))
     }
 
     fn run(&self, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, ShadowError> {
         let mut command = Command::new("git");
         command
             .args(FIXED_CONFIG)
+            .arg("-c")
+            .arg(format!(
+                "core.excludesFile={}",
+                self.git_dir.join(LARGE_FILES).display()
+            ))
             .args(args)
             .current_dir(&self.work_tree)
             .env("GIT_DIR", &self.git_dir)
@@ -314,7 +407,10 @@ impl ShadowRepo {
         } else {
             Err(ShadowError::new(format!(
                 "git {} failed: {}",
-                args.first().copied().unwrap_or_default(),
+                args.iter()
+                    .copied()
+                    .find(|arg| !arg.starts_with('-') && !arg.contains('='))
+                    .unwrap_or_default(),
                 text(&output.stderr).trim()
             )))
         }
@@ -323,6 +419,22 @@ impl ShadowRepo {
 
 fn text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
     String::from_utf8_lossy(bytes)
+}
+
+/// The line of an exclude file that leaves out exactly the file at `path` (from the work tree):
+/// anchored, with what git reads as a pattern escaped.
+fn exclusion_of(path: &str) -> String {
+    let mut line = String::from("/");
+    for ch in path.chars() {
+        if matches!(ch, '\\' | '*' | '?' | '[') {
+            line.push('\\');
+        }
+        line.push(ch);
+    }
+    if line.ends_with(' ') {
+        line.insert(line.len() - 1, '\\');
+    }
+    line
 }
 
 enum Kind {

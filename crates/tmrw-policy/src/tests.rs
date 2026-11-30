@@ -1035,6 +1035,67 @@ fn the_local_file_of_tmrw_is_read_as_jsonc_beside_the_settings_of_claude_code() 
 }
 
 #[test]
+fn the_user_file_of_tmrw_is_read_as_user_settings_and_merged_with_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let user = root.join("config/tmrw");
+    let claude = root.join("config/claude");
+    let project = root.join("project");
+    for path in [&user, &claude, &project] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    std::fs::write(
+        user.join("tmrw.jsonc"),
+        "{\n  // personal\n  \"account\": \"max\",\n  \"permissions\": { \"allow\": [\"Bash(git log:*)\", \"Read(/notes/**)\"], \"deny\": [\"Bash(rm:*)\"], \"ask\": [\"Bash(git push:*)\"] },\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        claude.join("settings.json"),
+        r#"{"permissions":{"allow":["Bash(rm:*)","Bash(ls:*)"]}}"#,
+    )
+    .unwrap();
+    let load = || {
+        let mut policy = Policy::new(Mode::Default, &project, None);
+        policy.load_settings(&claude);
+        policy.load_user_settings(&user);
+        policy
+    };
+
+    let policy = load();
+    assert!(is_allow(&bash(&policy, "git log -3")));
+    assert!(is_allow(&bash(&policy, "ls")));
+    assert!(is_ask(&bash(&policy, "git push")));
+    assert!(is_ask(&bash(&policy, "make")));
+    // A deny of the user file wins over an allow of the Claude Code settings.
+    let Decision::Deny(reason) = bash(&policy, "rm x") else {
+        panic!("the deny rule applies");
+    };
+    assert!(
+        reason.contains("Bash(rm:*)") && reason.contains("user settings"),
+        "{reason}"
+    );
+    // `/notes/**` is relative to the directory of tmrw.
+    assert!(is_allow(&read(
+        &policy,
+        &user.join("notes/a.md").to_string_lossy()
+    )));
+    assert!(is_ask(&read(
+        &policy,
+        &claude.join("notes/a.md").to_string_lossy()
+    )));
+
+    std::fs::write(user.join("tmrw.jsonc"), "{ nope").unwrap();
+    let Decision::Deny(reason) = read(&load(), "a") else {
+        panic!("a broken file blocks");
+    };
+    assert!(reason.contains("tmrw.jsonc"), "{reason}");
+
+    let mut absent = Policy::new(Mode::Default, &project, None);
+    absent.load_user_settings(&root.join("nothing"));
+    assert!(is_allow(&read(&absent, "a")));
+}
+
+#[test]
 fn the_shared_file_of_tmrw_is_read_and_merged_with_the_local_one_as_claude_code_does() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".tmrw")).unwrap();

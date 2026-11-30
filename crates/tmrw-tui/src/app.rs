@@ -22,7 +22,7 @@ use crate::picker::{Choice as Picked, Picker};
 use crate::slash::{self, Dispatch};
 use crate::suggest::Suggestions;
 use crate::viewport::Viewport;
-use crate::workspace::Workspace;
+use crate::workspace::{Job, JobOutcome, Workspace};
 
 /// What the user asks for. One per key; see [`crate::controller`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +61,8 @@ pub enum Hint {
     QuitArmed,
     /// The user sent a prompt while a turn runs.
     TurnRunning,
+    /// The user sent a prompt while `/undo` or `/diff` still works on the files.
+    FilesBusy,
 }
 
 /// What the host tells the screen outside of the core's events: what its background work
@@ -107,6 +109,10 @@ pub struct App {
     frame: usize,
     /// What keeps the project's snapshots, when the host has one.
     workspace: Option<Arc<dyn Workspace>>,
+    /// The `/undo` or `/diff` the user asked for, that the loop of the screen has not started.
+    job: Option<Job>,
+    /// The `/undo` or `/diff` that runs away from the screen's thread, until its outcome comes.
+    busy: Option<Job>,
     /// A text over the conversation (`/diff`), until the user closes it.
     pager: Option<Pager>,
     /// The settings files, when the host has them: what `/config` edits.
@@ -155,6 +161,8 @@ impl App {
             quit: false,
             frame: 0,
             workspace: None,
+            job: None,
+            busy: None,
             pager: None,
             settings: None,
             config: None,
@@ -235,6 +243,16 @@ impl App {
             );
             return true;
         }
+        if let Some(job) = self.busy {
+            self.notice(
+                Level::Warning,
+                format!(
+                    "{} is still running: wait for it before {command}.",
+                    job.command()
+                ),
+            );
+            return true;
+        }
         if self.host.is_none() {
             self.notice(
                 Level::Warning,
@@ -243,6 +261,39 @@ impl App {
             return true;
         }
         false
+    }
+
+    /// Asks for `job` to run away from the screen's thread; the loop of the screen starts it
+    /// ([`Self::take_job`]) and hands the outcome back to [`Self::finish`]. One at a time.
+    pub(crate) fn run_job(&mut self, job: Job) {
+        if self.workspace.is_none() {
+            self.notice(
+                Level::Warning,
+                format!("{} is not available in this session.", job.command()),
+            );
+            return;
+        }
+        if let Some(busy) = self.busy {
+            self.notice(
+                Level::Warning,
+                format!("{} is still running: wait for it.", busy.command()),
+            );
+            return;
+        }
+        self.job = Some(job);
+        self.busy = Some(job);
+    }
+
+    /// The job to start, once, with what it works on.
+    pub(crate) fn take_job(&mut self) -> Option<(Job, Arc<dyn Workspace>)> {
+        let workspace = self.workspace.clone()?;
+        self.job.take().map(|job| (job, workspace))
+    }
+
+    /// A job came to `outcome`: the screen shows it and takes the next one.
+    pub(crate) fn finish(&mut self, outcome: JobOutcome) {
+        self.busy = None;
+        slash::finish(self, outcome);
     }
 
     pub(crate) fn picker(&self) -> Option<&Picker> {
@@ -304,10 +355,6 @@ impl App {
     /// The host could not open the session.
     pub fn switch_failed(&mut self, message: &str) {
         self.notice(Level::Error, message);
-    }
-
-    pub(crate) fn workspace(&self) -> Option<Arc<dyn Workspace>> {
-        self.workspace.clone()
     }
 
     pub(crate) fn pager(&self) -> Option<&Pager> {
@@ -750,6 +797,10 @@ impl App {
         }
         if self.is_running() {
             self.hint = Some(Hint::TurnRunning);
+            return None;
+        }
+        if self.busy.is_some() {
+            self.hint = Some(Hint::FilesBusy);
             return None;
         }
         let text = self.composer.take();

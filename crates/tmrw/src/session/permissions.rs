@@ -46,7 +46,7 @@ struct Live {
     mode: PermissionMode,
 }
 
-/// The rules of `~/.claude/settings.json`, `.claude/settings.json` and
+/// The rules of `~/.claude/settings.json`, `~/.config/tmrw/tmrw.jsonc`, `.claude/settings.json` and
 /// `.claude/settings.local.json`, `.tmrw/tmrw.jsonc`, `.tmrw/tmrw.local.jsonc`, `--allowedTools`,
 /// `--disallowedTools` and the permission mode, evaluated by `tmrw-policy` (ADR 0010). The clones share the rules and the mode: what a person
 /// allows or switches applies to every tool at once.
@@ -114,6 +114,10 @@ impl Permissions {
             .or_else(|| home.as_ref().map(|home| home.join(".claude")));
         if let Some(config_dir) = &config_dir {
             policy.load_settings(config_dir);
+        }
+        // The user's own file of tmrw, `~/.config/tmrw/tmrw.jsonc`, counts as user settings too.
+        if let Ok(dirs) = tmrw_config::Dirs::from_env() {
+            policy.load_user_settings(dirs.config());
         }
         // The output files of background commands: the model reads them with `Read`.
         policy.add_read_directory(&tmrw_tools::scratch_dir());

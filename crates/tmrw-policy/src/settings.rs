@@ -74,6 +74,8 @@ impl Settings {
 const TMRW_SHARED: &str = ".tmrw/tmrw.jsonc";
 /// The personal settings file of tmrw in a project, from its root.
 const TMRW_LOCAL: &str = ".tmrw/tmrw.local.jsonc";
+/// The settings file of tmrw in the user's directory of tmrw.
+const TMRW_USER: &str = "tmrw.jsonc";
 
 /// A settings file that was read.
 pub(crate) struct SettingsFile {
@@ -97,13 +99,25 @@ impl SettingsFiles {
     /// local settings (ADR 0019). A missing file is skipped.
     pub(crate) fn read(cwd: &Path, config_dir: &Path) -> Self {
         let project = cwd.join(".claude");
-        let candidates = [
+        Self::from_candidates([
             (Source::User, config_dir.join("settings.json"), config_dir),
             (Source::Project, project.join("settings.json"), cwd),
             (Source::Project, cwd.join(TMRW_SHARED), cwd),
             (Source::Local, project.join("settings.local.json"), cwd),
             (Source::Local, cwd.join(TMRW_LOCAL), cwd),
-        ];
+        ])
+    }
+
+    /// Reads the user's own file of tmrw, `tmrw.jsonc` in `tmrw_dir` (`~/.config/tmrw`), as a
+    /// user settings file: its path rules are relative to `tmrw_dir` (ADR 0019). A missing file is
+    /// skipped.
+    pub(crate) fn read_user_tmrw(tmrw_dir: &Path) -> Self {
+        Self::from_candidates([(Source::User, tmrw_dir.join(TMRW_USER), tmrw_dir)])
+    }
+
+    fn from_candidates<'a>(
+        candidates: impl IntoIterator<Item = (Source, PathBuf, &'a Path)>,
+    ) -> Self {
         let mut found = Self {
             files: Vec::new(),
             unreadable: None,

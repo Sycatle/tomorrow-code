@@ -127,6 +127,17 @@ impl Policy {
     /// cannot be known.
     pub fn load_settings(&mut self, config_dir: &Path) {
         let found = SettingsFiles::read(self.workspace.cwd(), config_dir);
+        self.apply(found);
+    }
+
+    /// Reads the `permissions` and `sandbox` of `tmrw.jsonc` in `tmrw_dir` (`~/.config/tmrw`) as
+    /// user settings, like the `settings.json` of `~/.claude`. A missing file is skipped; an
+    /// unreadable or invalid one blocks every call, as the other settings files do.
+    pub fn load_user_settings(&mut self, tmrw_dir: &Path) {
+        self.apply(SettingsFiles::read_user_tmrw(tmrw_dir));
+    }
+
+    fn apply(&mut self, found: SettingsFiles) {
         if let Some(unreadable) = found.unreadable {
             self.broken = Some(unreadable);
         }

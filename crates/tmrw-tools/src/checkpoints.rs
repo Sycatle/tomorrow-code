@@ -16,16 +16,19 @@ use crate::{Failure, Tool};
 /// journal of the session says which snapshot belongs to which prompt.
 ///
 /// The host marks each turn with [`Self::begin_turn`]; the first tool of the turn that changes
-/// files ([`Checkpointed`]) takes the snapshot, whatever the number of tools that follow.
+/// files ([`Checkpointed`]) takes the snapshot, whatever the number of tools that follow. The
+/// session is the one the screen shows: the host tells it with [`Self::follow`] when `/clear` or
+/// `/resume` opens another.
 #[derive(Debug)]
 pub struct Checkpoints {
     repo: ShadowRepo,
-    session: String,
     state: Mutex<State>,
 }
 
 #[derive(Debug, Default)]
 struct State {
+    /// The session whose snapshots these are.
+    session: String,
     turn: u64,
     /// The turn has its snapshot, or the attempt failed.
     taken: bool,
@@ -39,9 +42,25 @@ impl Checkpoints {
     pub fn new(repo: ShadowRepo, session: impl Into<String>) -> Self {
         Self {
             repo,
-            session: session.into(),
-            state: Mutex::default(),
+            state: Mutex::new(State {
+                session: session.into(),
+                ..State::default()
+            }),
         }
+    }
+
+    /// The host opened `session` (`/clear`, `/resume`): the snapshots are now its own, those it
+    /// took earlier included, and the next turn starts afresh. Nothing changes for the session
+    /// that is already the one followed.
+    pub fn follow(&self, session: &str) {
+        let mut state = self.state();
+        if state.session == session {
+            return;
+        }
+        state.session = session.to_owned();
+        state.turn = 0;
+        state.taken = false;
+        state.failure = None;
     }
 
     /// A new turn starts: its first change takes a snapshot.
@@ -66,7 +85,7 @@ impl Checkpoints {
         state.taken = true;
         let message = format!(
             "tmrw snapshot\n\nsession: {}\nturn: {}",
-            self.session, state.turn
+            state.session, state.turn
         );
         // Names sort by time, and two snapshots never share one.
         let millis = SystemTime::now()
@@ -74,7 +93,7 @@ impl Checkpoints {
             .map_or(0, |elapsed| elapsed.as_millis())
             .max(state.last_millis + 1);
         state.last_millis = millis;
-        let reference = format!("{}{millis:020}", self.prefix());
+        let reference = format!("{}{millis:020}", Self::prefix(&state));
         state.failure = self.repo.snapshot(&reference, &message).err();
     }
 
@@ -121,15 +140,15 @@ impl Checkpoints {
     /// The snapshots of the session, oldest first. When there is none and the last attempt
     /// failed, that failure.
     fn references(&self, state: &State) -> Result<Vec<String>, ShadowError> {
-        let references = self.repo.references(&self.prefix())?;
+        let references = self.repo.references(&Self::prefix(state))?;
         match (&state.failure, references.is_empty()) {
             (Some(failure), true) => Err(failure.clone()),
             _ => Ok(references),
         }
     }
 
-    fn prefix(&self) -> String {
-        format!("refs/tmrw/{}/", self.session)
+    fn prefix(state: &State) -> String {
+        format!("refs/tmrw/{}/", state.session)
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -382,6 +401,124 @@ mod tests {
 
         assert_eq!(second.undo().unwrap(), None);
         assert_eq!(first.undo().unwrap().unwrap(), ["f.txt"]);
+    }
+
+    #[test]
+    fn dependencies_and_build_output_are_not_snapshotted_and_the_project_is_not_written() {
+        let project = Project::new();
+        let left_out = [
+            "node_modules/pkg/index.js",
+            "target/debug/app",
+            ".venv/lib/a.py",
+            "dist/bundle.js",
+            "build/out.o",
+            ".next/cache/page",
+            "pkg/__pycache__/m.pyc",
+        ];
+        project.write("src.txt", "one");
+        for name in left_out {
+            project.write(name, "before");
+        }
+        let before = contents(project.dir.path());
+        let checkpoints = project.checkpoints("s1");
+
+        checkpoints.begin_turn();
+        checkpoints.before_mutation();
+        project.write("src.txt", "two");
+        for name in left_out {
+            project.write(name, "after");
+        }
+        let diff = checkpoints.diff_last_turn().unwrap();
+        let touched = checkpoints.undo().unwrap().unwrap();
+
+        assert!(diff.contains("+two") && !diff.contains("after"), "{diff}");
+        assert_eq!(touched, ["src.txt"]);
+        assert_eq!(project.read("src.txt"), "one");
+        for name in left_out {
+            assert_eq!(project.read(name), "after", "{name} is left alone");
+        }
+        let mut expected = before;
+        for name in left_out {
+            expected.insert(name.to_owned(), b"after".to_vec());
+        }
+        expected.insert("src.txt".to_owned(), b"one".to_vec());
+        assert_eq!(contents(project.dir.path()), expected);
+    }
+
+    #[test]
+    fn the_exclusions_are_written_again_to_a_shadow_repository_that_lost_them() {
+        let project = Project::new();
+        project.write("src.txt", "one");
+        project.write("node_modules/a.js", "before");
+        let checkpoints = project.checkpoints("s1");
+        checkpoints.begin_turn();
+        checkpoints.before_mutation();
+        let git_dir = std::fs::read_dir(project.shadow.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        std::fs::remove_file(git_dir.join("info/exclude")).unwrap();
+
+        project.write("src.txt", "two");
+        project.write("node_modules/a.js", "after");
+        let diff = checkpoints.diff_session().unwrap();
+
+        assert!(diff.contains("+two") && !diff.contains("after"), "{diff}");
+        assert!(git_dir.join("info/exclude").is_file(), "written again");
+    }
+
+    #[test]
+    fn a_file_over_the_size_limit_is_left_out_and_left_alone() {
+        let project = Project::new();
+        project.write("small.txt", "one");
+        project.write("big.bin", &"x".repeat(200));
+        project.write("odd [name]*.bin", &"y".repeat(200));
+        let repo = ShadowRepo::for_project(project.shadow.path(), project.dir.path())
+            .with_max_file_size(100);
+        let checkpoints = Checkpoints::new(repo, "s1");
+
+        checkpoints.begin_turn();
+        checkpoints.before_mutation();
+        project.write("small.txt", "two");
+        project.write("big.bin", &"z".repeat(300));
+        project.write("odd [name]*.bin", &"z".repeat(300));
+        project.write("born-big.bin", &"w".repeat(300));
+        let diff = checkpoints.diff_last_turn().unwrap();
+        let touched = checkpoints.undo().unwrap().unwrap();
+
+        assert!(diff.contains("+two") && !diff.contains("zzz"), "{diff}");
+        assert_eq!(touched, ["small.txt"]);
+        assert_eq!(project.read("small.txt"), "one");
+        assert_eq!(project.read("big.bin"), "z".repeat(300));
+        assert_eq!(project.read("odd [name]*.bin"), "z".repeat(300));
+        assert_eq!(project.read("born-big.bin"), "w".repeat(300));
+    }
+
+    #[test]
+    fn the_snapshots_follow_the_session_the_host_opens() {
+        let project = Project::new();
+        project.write("f.txt", "v0");
+        let checkpoints = project.checkpoints("a");
+
+        checkpoints.begin_turn();
+        checkpoints.before_mutation();
+        project.write("f.txt", "v1");
+
+        checkpoints.follow("b");
+        assert_eq!(checkpoints.undo().unwrap(), None, "b has no snapshot yet");
+        checkpoints.begin_turn();
+        checkpoints.before_mutation();
+        project.write("f.txt", "v2");
+        assert!(checkpoints.diff_last_turn().unwrap().contains("-v1"));
+        assert_eq!(checkpoints.undo().unwrap().unwrap(), ["f.txt"]);
+        assert_eq!(project.read("f.txt"), "v1");
+
+        checkpoints.follow("a");
+        checkpoints.follow("a");
+        assert_eq!(checkpoints.undo().unwrap().unwrap(), ["f.txt"]);
+        assert_eq!(project.read("f.txt"), "v0");
     }
 
     struct Touch;

@@ -8,12 +8,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
-use tmrw_context::Instructions;
+use tmrw_context::{Family, Instructions, Profile};
 use tmrw_core::{AgentConfig, Core, SessionId, ToolFactory};
 use tmrw_provider::{
     ANTHROPIC, COMPAT, ContentBlock, Effort, GEMINI, OPENAI, Provider, route, split_endpoint,
 };
 use tmrw_store::{Journal, SessionSummary};
+use tmrw_tools::Checkpoints;
 use tmrw_tui::{Header, Opened, SessionEntry, SessionHost, Switch};
 
 use super::plan::SessionPlan;
@@ -23,13 +24,147 @@ const LISTED: usize = 50;
 /// Characters of a title.
 const TITLE: usize = 80;
 
+/// How a model gets its [`Profile`] in this session. `--provider` decides the family of a model
+/// whose name does not say; a model behind a local endpoint of the user's is a small local model,
+/// whatever the endpoint is called.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ProfileRule {
+    provider: Option<&'static str>,
+    local: bool,
+}
+
+impl ProfileRule {
+    pub fn new(provider: Option<&'static str>, local: bool) -> Self {
+        Self { provider, local }
+    }
+
+    pub fn of(self, model: &str) -> Profile {
+        match (self.provider, self.local) {
+            (Some(provider), _) => Family::served_by(provider).profile(),
+            (None, true) => Family::Local.profile().behind_endpoint(),
+            (None, false) => Profile::of(model),
+        }
+    }
+}
+
+/// The model in use and its profile, as `/model` left them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Active {
+    pub model: String,
+    pub profile: Profile,
+}
+
+/// The model that answers the screen, shared by what depends on it beyond the core: the tools
+/// that are built when a session opens, and so the subagents' and `WebFetch`'s. [`Switcher`]
+/// changes it before it opens the session of the new model.
+#[derive(Debug, Clone)]
+pub(super) struct ActiveModel {
+    shared: Arc<ActiveShared>,
+}
+
+#[derive(Debug)]
+struct ActiveShared {
+    rule: ProfileRule,
+    model: Mutex<String>,
+}
+
+impl ActiveModel {
+    pub fn new(rule: ProfileRule, model: String) -> Self {
+        Self {
+            shared: Arc::new(ActiveShared {
+                rule,
+                model: Mutex::new(model),
+            }),
+        }
+    }
+
+    pub fn use_model(&self, model: &str) {
+        *self.model() = model.to_owned();
+    }
+
+    pub fn current(&self) -> Active {
+        let model = self.model().clone();
+        let profile = self.shared.rule.of(&model);
+        Active { model, profile }
+    }
+
+    fn model(&self) -> std::sync::MutexGuard<'_, String> {
+        self.shared
+            .model
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The system prompt of a session, but for the layer of the model's family: `--system-prompt`
+/// replaces the base and the layer, `--append-system-prompt` and the note on MCP servers follow.
+/// The project instructions are not here: they open the conversation (ADR 0015).
+#[derive(Debug)]
+pub(super) struct SystemPrompt {
+    replacement: Option<String>,
+    cwd: String,
+    appended: Vec<String>,
+}
+
+impl SystemPrompt {
+    /// `appended` goes after the prompt, in order: it only changes with the MCP servers, never
+    /// within a session.
+    pub fn new(replacement: Option<String>, cwd: &str, appended: Vec<String>) -> Self {
+        Self {
+            replacement,
+            cwd: cwd.to_owned(),
+            appended,
+        }
+    }
+
+    /// `layer` is the family's addition to the default prompt.
+    pub fn render(&self, layer: &str) -> String {
+        let mut system = self.replacement.clone().unwrap_or_else(|| {
+            let layer = if layer.is_empty() {
+                String::new()
+            } else {
+                format!("\n\n{layer}")
+            };
+            format!(
+                "{}{layer}\n\nWorking directory: {}",
+                super::DEFAULT_SYSTEM,
+                self.cwd
+            )
+        });
+        for part in &self.appended {
+            system.push_str("\n\n");
+            system.push_str(part);
+        }
+        system
+    }
+}
+
+/// What a model changes of the framing of a session: the layer of the system prompt and the
+/// default effort come from its profile.
+#[derive(Debug)]
+pub(super) struct Framing {
+    pub profiles: ProfileRule,
+    pub system: SystemPrompt,
+    /// What `--effort` asked for.
+    pub effort: Option<Effort>,
+}
+
+impl Framing {
+    fn system(&self, model: &str) -> String {
+        self.system.render(self.profiles.of(model).system_layer())
+    }
+
+    fn effort(&self, model: &str) -> Option<Effort> {
+        self.effort.or(self.profiles.of(model).effort())
+    }
+}
+
 /// What every session of the harness is made of: only the model changes from one to the next.
 pub(super) struct Template {
     pub provider: Arc<dyn Provider>,
     pub tools: ToolFactory,
-    pub system: Arc<str>,
+    pub framing: Framing,
     pub context: Option<String>,
-    pub effort: Option<Effort>,
     pub journal: Arc<dyn tmrw_core::Journal>,
     pub max_turns: Option<u32>,
 }
@@ -40,10 +175,10 @@ impl Template {
             provider: self.provider.clone(),
             tools: self.tools.clone(),
             model: model.to_owned(),
-            system: self.system.clone(),
+            system: self.framing.system(model).into(),
             context: self.context.clone(),
             allowed_tools: None,
-            effort: self.effort,
+            effort: self.framing.effort(model),
             journal: Some(self.journal.clone()),
             max_turns: self.max_turns,
         })
@@ -66,6 +201,9 @@ struct Inner {
     provider: &'static str,
     /// `--provider` named it: any model name goes to it.
     chosen: bool,
+    active: ActiveModel,
+    /// The snapshots of the files, which belong to the session on the screen.
+    checkpoints: Option<Arc<Checkpoints>>,
     current: Mutex<Current>,
 }
 
@@ -84,6 +222,8 @@ pub(super) struct Setup {
     pub permission_mode: String,
     pub provider: &'static str,
     pub chosen: bool,
+    pub active: ActiveModel,
+    pub checkpoints: Option<Arc<Checkpoints>>,
     pub session: String,
     pub model: String,
 }
@@ -99,6 +239,8 @@ impl Switcher {
                 permission_mode: setup.permission_mode,
                 provider: setup.provider,
                 chosen: setup.chosen,
+                active: setup.active,
+                checkpoints: setup.checkpoints,
                 current: Mutex::new(Current {
                     id: setup.session,
                     model: setup.model,
@@ -258,6 +400,11 @@ impl SessionHost for Switcher {
                 history,
                 past,
             } = prepared;
+            // What the session builds when it opens (its tools) reads the model: tell it first.
+            inner.active.use_model(&model);
+            if let Some(checkpoints) = &inner.checkpoints {
+                checkpoints.follow(&id);
+            }
             let (commands, events) = inner
                 .template
                 .core(&model)
@@ -341,6 +488,75 @@ mod tests {
         assert_eq!(title(&opening), "fix the build");
         assert_eq!(title(&[]), "(no text)");
         assert_eq!(title(&["not json".to_owned()]), "(no text)");
+    }
+
+    fn framing(effort: Option<Effort>) -> Framing {
+        Framing {
+            profiles: ProfileRule::new(None, false),
+            system: SystemPrompt::new(None, "/work", vec!["MCP note".to_owned()]),
+            effort,
+        }
+    }
+
+    #[test]
+    fn the_layer_and_the_default_effort_follow_the_model_of_the_session() {
+        let default = framing(None);
+        let layer = Profile::of("gpt-5.2").system_layer();
+        assert!(!layer.is_empty());
+
+        let before = default.system("claude-sonnet-4-5");
+        let after = default.system("gpt-5.2");
+
+        assert!(!before.contains(layer), "{before}");
+        assert!(after.contains(layer), "{after}");
+        for system in [&before, &after] {
+            assert!(system.contains("Working directory: /work"), "{system}");
+            assert!(system.ends_with("\n\nMCP note"), "{system}");
+        }
+        assert_eq!(default.effort("claude-sonnet-4-5"), None);
+        assert_eq!(default.effort("gpt-5.2"), Some(Effort::Medium));
+        assert_eq!(
+            framing(Some(Effort::High)).effort("gpt-5.2"),
+            Some(Effort::High),
+            "what the user asked for wins"
+        );
+    }
+
+    #[test]
+    fn a_system_prompt_of_the_user_replaces_the_base_and_the_layer_for_every_model() {
+        let prompt = SystemPrompt::new(Some("Be brief.".into()), "/work", vec!["extra".into()]);
+
+        for model in ["claude-sonnet-4-5", "gpt-5.2"] {
+            let layer = ProfileRule::new(None, false).of(model).system_layer();
+            assert_eq!(prompt.render(layer), "Be brief.\n\nextra");
+        }
+    }
+
+    #[test]
+    fn the_profile_rule_decides_the_family_as_the_session_started() {
+        let local = ProfileRule::new(None, true);
+        assert_eq!(local.of("qwen3").family(), Family::Local);
+        assert_eq!(local.of("qwen3").fetch_model(), None);
+
+        let chosen = ProfileRule::new(Some(OPENAI), false);
+        assert_eq!(chosen.of("my-model").family(), Family::Gpt);
+
+        let by_name = ProfileRule::new(None, false);
+        assert_eq!(by_name.of("gpt-5.2").family(), Family::Gpt);
+        assert_eq!(by_name.of("claude-opus-4-5").family(), Family::Claude);
+    }
+
+    #[test]
+    fn the_active_model_gives_the_profile_of_the_model_it_was_told() {
+        let active = ActiveModel::new(ProfileRule::new(None, false), "claude-opus-4-5".into());
+        let shared = active.clone();
+        assert_eq!(active.current().profile.family(), Family::Claude);
+
+        shared.use_model("gpt-5.2");
+
+        let now = active.current();
+        assert_eq!(now.model, "gpt-5.2");
+        assert_eq!(now.profile.family(), Family::Gpt);
     }
 
     #[test]

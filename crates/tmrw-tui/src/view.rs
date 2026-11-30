@@ -503,6 +503,7 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
     let hint = match app.hint() {
         Some(Hint::QuitArmed) => Some("Press Ctrl+C again to quit"),
         Some(Hint::TurnRunning) => Some("A turn is running: wait for it or press Esc"),
+        Some(Hint::FilesBusy) => Some("The files are being read: wait for /undo or /diff"),
         None => None,
     };
     let (usage, cost) = app.totals();

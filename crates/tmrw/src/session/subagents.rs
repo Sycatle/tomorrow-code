@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use serde_json::json;
-use tmrw_context::{EditFormat, Profile, ToolSet};
+use tmrw_context::{EditFormat, ToolSet};
 use tmrw_core::{Child, Journal, SubagentHost, Subagents, ToolFactory};
-use tmrw_provider::{Capabilities, Effort, Provider};
+use tmrw_provider::{Effort, Provider};
 use tmrw_tools::{
     ApplyPatch, Bash, Checkpointed, Checkpoints, DeferredTools, Edit, ExtensionRoots, FileState,
     Glob, Grep, NotebookEdit, Read, Shells, Skill, SkillDef, SubagentRun, Task, TaskStop, TodoList,
@@ -17,13 +17,14 @@ use tmrw_tools::{
 
 use super::permissions::{Guarded, Permissions};
 use super::services::Services;
+use super::switcher::{Active, ActiveModel};
 
-/// What the session runs on: the provider, the model, and the profile of the model's family that
-/// shapes the tools it is given.
+/// What the session runs on: the provider, and the model with the profile of its family that
+/// shapes the tools it is given. The model is the one in use: `/model` changes it, and the
+/// sessions opened after it get the tools of the new one.
 pub struct Target {
     pub provider: Arc<dyn Provider>,
-    pub model: String,
-    pub profile: Profile,
+    pub active: ActiveModel,
     /// What `--effort` asked for; subagents without it use the default of their family.
     pub effort: Option<Effort>,
     /// The project context (`CLAUDE.md`) that subagents open with, as the main conversation does.
@@ -55,13 +56,10 @@ pub fn registry(
 ) -> ToolFactory {
     let background = services.background();
     let shells = services.shells();
-    let capabilities = target.provider.capabilities(&target.model);
     let host = Arc::new(Host {
         cwd: cwd.to_path_buf(),
         provider: target.provider,
-        model: target.model,
-        profile: target.profile,
-        capabilities,
+        active: target.active,
         effort: target.effort,
         context: target.context,
         permissions: permissions.clone(),
@@ -81,10 +79,12 @@ pub fn registry(
     // The sessions of this factory get the same tools: the specs are built for the first one.
     let specs = OnceLock::new();
     let factory: ToolFactory = Arc::new(move || {
-        let mut tools = host.tools();
-        if host.profile.tools() == ToolSet::Full {
+        let active = host.active.current();
+        let mut tools = host.registry(&active);
+        if active.profile.tools() == ToolSet::Full {
             tools.register_shared(task.clone());
         }
+        let capabilities = host.provider.capabilities(&active.model);
         tools.enable_tool_search(capabilities.deferred_tools);
         tools.set_background(background.clone());
         tools.adopt_specs(specs.get_or_init(|| tools.shared_specs()).clone());
@@ -96,9 +96,8 @@ pub fn registry(
 struct Host {
     cwd: PathBuf,
     provider: Arc<dyn Provider>,
-    model: String,
-    profile: Profile,
-    capabilities: Capabilities,
+    /// The model of the session on the screen, read each time the tools are built.
+    active: ActiveModel,
     effort: Option<Effort>,
     context: Option<String>,
     permissions: Permissions,
@@ -123,17 +122,18 @@ impl Host {
             None => Guarded::new(tool, &self.permissions),
         }
     }
-}
 
-impl SubagentHost for Host {
-    fn tools(&self) -> ToolRegistry {
+    /// The tools of the model `active` names: the edit format and the tool set of its profile.
+    fn registry(&self, active: &Active) -> ToolRegistry {
+        let profile = &active.profile;
+        let capabilities = self.provider.capabilities(&active.model);
         let mut tools = ToolRegistry::new();
         let files = FileState::default();
         tools.register(Guarded::new(Read::new(files.clone()), &self.permissions));
         tools.register(Guarded::new(Grep::new(self.cwd.clone()), &self.permissions));
         tools.register(Guarded::new(Glob::new(self.cwd.clone()), &self.permissions));
         tools.register(self.changing(self.bash.clone()));
-        match self.profile.edit_format() {
+        match profile.edit_format() {
             EditFormat::EditWrite => {
                 tools.register(self.changing(Edit::new(files.clone())));
                 tools.register(self.changing(tmrw_tools::Write::new(files.clone())));
@@ -144,7 +144,7 @@ impl SubagentHost for Host {
         }
         // A small model picks the wrong tool among many: it gets these six and nothing else, no
         // subagents and no MCP tools.
-        if self.profile.tools() == ToolSet::Core {
+        if profile.tools() == ToolSet::Core {
             return tools;
         }
         tools.register(Guarded::new(
@@ -155,15 +155,14 @@ impl SubagentHost for Host {
         tools.register(Guarded::new(
             WebFetch::new(
                 self.provider.clone(),
-                self.profile.fetch_model().unwrap_or(&self.model),
+                profile.fetch_model().unwrap_or(&active.model),
             ),
             &self.permissions,
         ));
         // WebSearch runs on the API side: the policy decides here whether the request carries it,
         // as nobody could answer a prompt later. It sits before `Task` and `ToolSearch`, which
         // carry the cache breakpoint, so that the position of every tool is the same all session.
-        if self.capabilities.server_tools && self.permissions.check("WebSearch", &json!({})).is_ok()
-        {
+        if capabilities.server_tools && self.permissions.check("WebSearch", &json!({})).is_ok() {
             tools.register(WebSearch::new(self.permissions.blocked_search_domains()));
         }
         tools.register(self.changing(NotebookEdit::new(files)));
@@ -177,6 +176,12 @@ impl SubagentHost for Host {
         }
         tools.share_deferred(&self.deferred);
         tools
+    }
+}
+
+impl SubagentHost for Host {
+    fn tools(&self) -> ToolRegistry {
+        self.registry(&self.active.current())
     }
 
     fn effort(&self) -> Option<Effort> {

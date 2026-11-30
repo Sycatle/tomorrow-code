@@ -1,6 +1,7 @@
 //! The loop that joins the terminal, the app and the core: keys in, commands out, events drawn.
 
 use std::io::{self, Write};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{Event as Input, EventStream};
@@ -9,11 +10,12 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use tmrw_core::{Command, Event};
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::mpsc::{Receiver, Sender, UnboundedReceiver};
+use tokio::sync::mpsc::{self, Receiver, Sender, UnboundedReceiver, UnboundedSender};
 
 use crate::app::{App, Update};
 use crate::conversation::Level;
 use crate::terminal::{self, TerminalGuard};
+use crate::workspace::{Job, JobOutcome, Workspace};
 use crate::{controller, view};
 
 /// How often the spinner and the clock of a running turn move.
@@ -63,6 +65,7 @@ async fn drive<W: Write>(
     let mut ticks = tokio::time::interval(TICK);
     let mut agent_open = true;
     let mut host_open = true;
+    let (done, mut finished) = mpsc::unbounded_channel();
     if let Some(command) = initial.and_then(|text| app.send(text)) {
         agent_open = commands.send(command).await.is_ok();
     }
@@ -95,6 +98,7 @@ async fn drive<W: Write>(
                 Some(update) => app.update(update),
                 None => host_open = false,
             },
+            Some(outcome) = finished.recv() => app.finish(outcome),
             panics = terminal::background_panics() => {
                 for panic in panics {
                     app.notice(Level::Error, panic);
@@ -111,6 +115,9 @@ async fn drive<W: Write>(
             agent_open = false;
             app.agent_stopped();
         }
+        if let Some((job, workspace)) = app.take_job() {
+            start(job, workspace, done.clone());
+        }
         if let Some(switch) = app.take_switch()
             && let Some(host) = app.host()
         {
@@ -126,6 +133,19 @@ async fn drive<W: Write>(
             }
         }
     }
+}
+
+/// Runs `job` on a blocking thread, so that git over a whole project does not stop the screen,
+/// and sends its outcome to `done`; a job whose thread dies is reported as a failure.
+fn start(job: Job, workspace: Arc<dyn Workspace>, done: UnboundedSender<JobOutcome>) {
+    let work = tokio::task::spawn_blocking(move || job.run(workspace.as_ref()));
+    tokio::spawn(async move {
+        let outcome = work
+            .await
+            .unwrap_or_else(|error| job.lost(format!("the task stopped: {error}")));
+        // The screen is gone when nobody listens: nothing to tell.
+        let _ = done.send(outcome);
+    });
 }
 
 #[cfg(test)]
@@ -339,6 +359,80 @@ mod tests {
                 Ok(Input::Key(KeyEvent::new(code, KeyModifiers::NONE)))
             })
             .collect()
+    }
+
+    /// A workspace whose `undo` waits for the test to open the gate, as git over a big project
+    /// would take its time.
+    #[derive(Debug)]
+    struct Gated(std::sync::Mutex<std::sync::mpsc::Receiver<()>>);
+
+    impl Workspace for Gated {
+        fn begin_turn(&self) {}
+
+        fn undo(&self) -> Result<crate::workspace::Undo, String> {
+            self.0
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(|_| "the gate stayed shut".to_owned())?;
+            Ok(crate::workspace::Undo::Restored(vec!["a.rs".into()]))
+        }
+
+        fn diff(&self, _scope: crate::workspace::DiffScope) -> Result<String, String> {
+            Ok(String::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn undo_runs_off_the_screens_thread_and_its_result_is_shown_when_it_arrives() {
+        let _one = ONE_LOOP.lock().await;
+        let (open, gate) = std::sync::mpsc::channel();
+        let (mut commands, _commands) = mpsc::channel(1);
+        let (_events_in, mut events) = mpsc::channel(1);
+        let (updates_in, mut updates) = mpsc::unbounded_channel();
+        let (keys, input) = futures::channel::mpsc::unbounded();
+        let mut app = app().with_workspace(Arc::new(Gated(std::sync::Mutex::new(gate))));
+        let mut terminal = screen();
+        let run = drive(
+            &mut app,
+            &mut terminal,
+            input,
+            &mut commands,
+            &mut events,
+            &mut updates,
+            None,
+        );
+        let scene = async {
+            for key in typed("/undo") {
+                keys.unbounded_send(key).unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            // The undo is stuck on the gate: the screen still takes what the host tells it.
+            updates_in
+                .send(Update::Notice(Level::Info, "still alive".into()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            open.send(()).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            keys.unbounded_send(ctrl_c()).unwrap();
+            keys.unbounded_send(ctrl_c()).unwrap();
+        };
+
+        let (outcome, ()) = tokio::join!(timeout(Duration::from_secs(10), run), scene);
+
+        assert!(matches!(outcome, Ok(Ok(()))), "{outcome:?}");
+        let notices: Vec<&str> = app
+            .conversation()
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Notice { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notices.len(), 2, "{notices:?}");
+        assert_eq!(notices[0], "still alive");
+        assert!(notices[1].contains("Restored 1 file(s)"), "{notices:?}");
     }
 
     #[tokio::test]

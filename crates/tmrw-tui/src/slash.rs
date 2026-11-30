@@ -9,7 +9,7 @@ use crate::host::{SessionEntry, Switch};
 use crate::pager::Pager;
 use crate::picker::{Choice, Item, Picker};
 use crate::suggest::CommandInfo;
-use crate::workspace::{DiffScope, Undo as Undone};
+use crate::workspace::{DiffScope, Job, JobOutcome, Undo as Undone};
 
 pub(crate) trait SlashCommand: Sync {
     /// What follows the slash.
@@ -107,42 +107,62 @@ impl SlashCommand for Undo {
             );
             return;
         }
-        let Some(workspace) = app.workspace() else {
-            app.notice(Level::Warning, "/undo is not available in this session.");
-            return;
-        };
-        match workspace.undo() {
-            Ok(Undone::Nothing) => {
-                app.notice(Level::Info, "Nothing to undo: no turn changed files.")
+        app.run_job(Job::Undo);
+    }
+}
+
+/// Shows what a [`Job`] came to: the loop of the screen calls it when the blocking task answers.
+pub(crate) fn finish(app: &mut App, outcome: JobOutcome) {
+    match outcome {
+        JobOutcome::Undone(result) => finish_undo(app, result),
+        JobOutcome::Diffed(scope, result) => finish_diff(app, scope, result),
+    }
+}
+
+fn finish_undo(app: &mut App, result: Result<Undone, String>) {
+    match result {
+        Ok(Undone::Nothing) => app.notice(Level::Info, "Nothing to undo: no turn changed files."),
+        Ok(Undone::Restored(paths)) if paths.is_empty() => app.notice(
+            Level::Info,
+            "The last turn that changed files left them as they were: nothing to restore.",
+        ),
+        Ok(Undone::Restored(paths)) => {
+            let mut shown = paths.iter().take(LISTED).cloned().collect::<Vec<_>>();
+            if paths.len() > LISTED {
+                shown.push(format!("and {} more", paths.len() - LISTED));
             }
-            Ok(Undone::Restored(paths)) if paths.is_empty() => app.notice(
+            let shown = shown.join(", ");
+            app.notice(
                 Level::Info,
-                "The last turn that changed files left them as they were: nothing to restore.",
-            ),
-            Ok(Undone::Restored(paths)) => {
-                let mut shown = paths.iter().take(LISTED).cloned().collect::<Vec<_>>();
-                if paths.len() > LISTED {
-                    shown.push(format!("and {} more", paths.len() - LISTED));
-                }
-                let shown = shown.join(", ");
-                app.notice(
-                    Level::Info,
-                    format!(
-                        "Restored {} file(s) to their state before the last turn that changed \
-                         files: {shown}.",
-                        paths.len()
-                    ),
-                );
-                // The history of the conversation is not rewritten: the model learns it with the
-                // next prompt.
-                app.tell_model(format!(
-                    "The user ran /undo: the files changed by the last turn that modified files \
-                     were restored to their previous state ({shown}). What the tool results of \
-                     that turn said about them is out of date."
-                ));
-            }
-            Err(message) => app.notice(Level::Error, format!("/undo failed: {message}")),
+                format!(
+                    "Restored {} file(s) to their state before the last turn that changed \
+                     files: {shown}.",
+                    paths.len()
+                ),
+            );
+            // The history of the conversation is not rewritten: the model learns it with the
+            // next prompt.
+            app.tell_model(format!(
+                "The user ran /undo: the files changed by the last turn that modified files \
+                 were restored to their previous state ({shown}). What the tool results of \
+                 that turn said about them is out of date."
+            ));
         }
+        Err(message) => app.notice(Level::Error, format!("/undo failed: {message}")),
+    }
+}
+
+fn finish_diff(app: &mut App, scope: DiffScope, result: Result<String, String>) {
+    let title = match scope {
+        DiffScope::Session => "Changes of the session",
+        DiffScope::LastTurn => "Changes of the last turn that changed files",
+    };
+    match result {
+        Ok(patch) if patch.trim().is_empty() => {
+            app.notice(Level::Info, "No file changed since the snapshot.");
+        }
+        Ok(patch) => app.show(Pager::new(title, &patch)),
+        Err(message) => app.notice(Level::Error, format!("/diff failed: {message}")),
     }
 }
 
@@ -159,28 +179,15 @@ impl SlashCommand for Diff {
     }
 
     fn run(&self, app: &mut App, args: &str) {
-        let (scope, title) = match args {
-            "" | "session" => (DiffScope::Session, "Changes of the session"),
-            "turn" => (
-                DiffScope::LastTurn,
-                "Changes of the last turn that changed files",
-            ),
+        let scope = match args {
+            "" | "session" => DiffScope::Session,
+            "turn" => DiffScope::LastTurn,
             _ => {
                 app.notice(Level::Error, "Usage: /diff [session|turn]");
                 return;
             }
         };
-        let Some(workspace) = app.workspace() else {
-            app.notice(Level::Warning, "/diff is not available in this session.");
-            return;
-        };
-        match workspace.diff(scope) {
-            Ok(patch) if patch.trim().is_empty() => {
-                app.notice(Level::Info, "No file changed since the snapshot.");
-            }
-            Ok(patch) => app.show(Pager::new(title, &patch)),
-            Err(message) => app.notice(Level::Error, format!("/diff failed: {message}")),
-        }
+        app.run_job(Job::Diff(scope));
     }
 }
 
@@ -439,7 +446,7 @@ mod tests {
     use futures::future::BoxFuture;
 
     use super::*;
-    use crate::app::{Action, Header};
+    use crate::app::{Action, Header, Hint};
     use crate::conversation::Entry;
     use crate::host::{Opened, SessionHost};
     use crate::workspace::Workspace;
@@ -487,6 +494,14 @@ mod tests {
         app.apply(Action::Submit)
     }
 
+    /// Does what the loop of the screen does with the job a command asked for.
+    fn settle(app: &mut App) {
+        if let Some((job, workspace)) = app.take_job() {
+            let outcome = job.run(workspace.as_ref());
+            app.finish(outcome);
+        }
+    }
+
     fn last_notice(app: &App) -> String {
         match app.conversation().entries().last() {
             Some(Entry::Notice { text, .. }) => text.clone(),
@@ -513,6 +528,11 @@ mod tests {
         let mut app = app(&fake);
 
         assert_eq!(submit(&mut app, "/undo"), None);
+        assert!(
+            fake.calls.lock().unwrap().is_empty(),
+            "nothing on the screen's thread"
+        );
+        settle(&mut app);
 
         assert_eq!(*fake.calls.lock().unwrap(), ["undo"]);
         assert!(!app.is_running());
@@ -548,11 +568,65 @@ mod tests {
         let mut app = app(&fake);
 
         submit(&mut app, "/undo");
+        settle(&mut app);
 
         assert!(last_notice(&app).contains("Nothing to undo"));
         *fake.undo.lock().unwrap() = Some(Err("git is missing".into()));
         submit(&mut app, "/undo");
+        settle(&mut app);
         assert!(last_notice(&app).contains("/undo failed: git is missing"));
+    }
+
+    #[test]
+    fn one_job_at_a_time_and_no_prompt_while_it_runs() {
+        let fake = Arc::new(Fake::default());
+        let mut app = app(&fake);
+        submit(&mut app, "/undo");
+        let (job, workspace) = app.take_job().expect("the loop takes the job");
+        assert!(app.take_job().is_none(), "once");
+
+        submit(&mut app, "/diff");
+        assert!(last_notice(&app).contains("/undo is still running"));
+        assert!(app.take_job().is_none());
+        submit(&mut app, "/undo");
+        assert!(app.take_job().is_none());
+        assert_eq!(submit(&mut app, "go on"), None);
+        assert_eq!(app.hint(), Some(Hint::FilesBusy));
+        assert_eq!(app.composer().text(), "go on", "the prompt is kept");
+
+        app.finish(job.run(workspace.as_ref()));
+
+        assert!(last_notice(&app).contains("Nothing to undo"));
+        assert!(matches!(
+            app.apply(Action::Submit),
+            Some(tmrw_core::Command::Prompt { .. })
+        ));
+    }
+
+    #[test]
+    fn a_switch_waits_for_the_job() {
+        let fake = Arc::new(Fake::default());
+        let mut app = app(&fake).with_host(Arc::new(FakeHost::default()));
+        submit(&mut app, "/undo");
+
+        submit(&mut app, "/clear");
+
+        assert!(last_notice(&app).contains("/undo is still running"));
+        assert_eq!(app.take_switch(), None);
+    }
+
+    #[test]
+    fn a_job_that_died_is_reported_as_a_failure_of_its_command() {
+        let fake = Arc::new(Fake::default());
+        let mut app = app(&fake);
+        submit(&mut app, "/diff turn");
+        let (job, _) = app.take_job().unwrap();
+
+        app.finish(job.lost("the task panicked".into()));
+
+        assert!(last_notice(&app).contains("/diff failed: the task panicked"));
+        submit(&mut app, "/diff");
+        assert!(app.take_job().is_some(), "free again");
     }
 
     #[test]
@@ -574,6 +648,7 @@ mod tests {
         let mut app = app(&fake);
 
         submit(&mut app, "/diff turn");
+        settle(&mut app);
 
         assert_eq!(*fake.calls.lock().unwrap(), ["diff LastTurn"]);
         assert!(app.pager().is_some());
@@ -584,6 +659,7 @@ mod tests {
         assert!(app.pager().is_none());
 
         submit(&mut app, "/diff");
+        settle(&mut app);
         assert_eq!(fake.calls.lock().unwrap()[1], "diff Session");
         app.apply(Action::Insert('q'));
         assert!(app.pager().is_none());
@@ -595,6 +671,7 @@ mod tests {
         let mut app = app(&fake);
 
         submit(&mut app, "/diff");
+        settle(&mut app);
         assert!(app.pager().is_none());
         assert!(last_notice(&app).contains("No file changed"));
 

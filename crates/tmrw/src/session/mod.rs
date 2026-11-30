@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tmrw_context::{Family, Instructions, Profile};
+use tmrw_context::Instructions;
 use tmrw_core::{Command, Event, SessionId};
 use tmrw_mcp::Settings;
 use tmrw_provider::Provider;
@@ -28,12 +28,12 @@ use tmrw_tools::{Checkpoints, ExtensionRoots, ShadowRepo};
 use tmrw_tui::{SessionHost, Workspace};
 use tokio::sync::{mpsc, watch};
 
-use crate::cli::{Cli, PermissionMode};
+use crate::cli::{Cli, LoginProvider, PermissionMode};
 pub use permissions::{Audience, Permissions};
 pub use plan::SessionPlan;
 pub use services::{Progress, Services, Startup};
 use subagents::Recording;
-use switcher::{Setup, Switcher, Template};
+use switcher::{ActiveModel, Framing, ProfileRule, Setup, Switcher, SystemPrompt, Template};
 use workspace::SnapshotWorkspace;
 
 const DEFAULT_SYSTEM: &str = "You are Tomorrow Code, a coding agent running in a terminal. \
@@ -202,13 +202,9 @@ impl Harness {
         settings.strict = cli.strict_mcp_config;
         let (services, mcp_warnings) = Services::start(settings, &permissions, startup).await?;
         warnings.extend(mcp_warnings);
-        // `--provider` decides the family of a model whose name does not say; a model behind a local
-        // endpoint of the user's is a small local model, whatever the endpoint is called.
-        let profile = match (cli.provider, env.local) {
-            (Some(provider), _) => Family::served_by(provider.name()).profile(),
-            (None, true) => Family::Local.profile().behind_endpoint(),
-            (None, false) => Profile::of(&model),
-        };
+        // What `/model` changes beside the core: the profile of the model in use.
+        let profiles = ProfileRule::new(cli.provider.map(LoginProvider::name), env.local);
+        let active = ActiveModel::new(profiles, model.clone());
         let context = instructions.render();
         // Snapshots are for `/undo` and `/diff`, which only the terminal client has. They live
         // beside the journal, one shadow git per project.
@@ -230,8 +226,7 @@ impl Harness {
             },
             subagents::Target {
                 provider: provider.clone(),
-                model: model.clone(),
-                profile,
+                active: active.clone(),
                 effort: cli.effort,
                 context: context.clone(),
             },
@@ -239,7 +234,14 @@ impl Harness {
             bash,
             &services,
         );
-        let system = system_prompt(cli, &cwd, profile.system_layer(), services.note());
+        let system = SystemPrompt::new(
+            cli.system_prompt.clone(),
+            &cwd,
+            [cli.append_system_prompt.clone(), services.note()]
+                .into_iter()
+                .flatten()
+                .collect(),
+        );
         let tool_names = tools()
             .specs()
             .into_iter()
@@ -250,9 +252,12 @@ impl Harness {
             template: Template {
                 provider,
                 tools,
-                system: system.into(),
+                framing: Framing {
+                    profiles,
+                    system,
+                    effort: cli.effort,
+                },
                 context,
-                effort: cli.effort.or(profile.effort()),
                 journal: Arc::new(writer.clone()),
                 max_turns: cli.max_turns,
             },
@@ -262,6 +267,8 @@ impl Harness {
             permission_mode: mode.name().to_owned(),
             provider: provider_name,
             chosen: cli.provider.is_some(),
+            active,
+            checkpoints: checkpoints.clone(),
             session: session_id.clone(),
             model: model.clone(),
         });
@@ -319,28 +326,6 @@ impl Harness {
     pub async fn shutdown(self) {
         self.services.shutdown().await;
     }
-}
-
-/// `layer` is the family's addition to the default prompt: a `--system-prompt` replaces both.
-/// The note on MCP servers follows, so that the prompt only changes with the servers, never within
-/// a session. The project instructions are not here: they open the conversation (ADR 0015).
-fn system_prompt(cli: &Cli, cwd: &str, layer: &str, mcp_note: Option<String>) -> String {
-    let mut system = cli.system_prompt.clone().unwrap_or_else(|| {
-        let layer = if layer.is_empty() {
-            String::new()
-        } else {
-            format!("\n\n{layer}")
-        };
-        format!("{DEFAULT_SYSTEM}{layer}\n\nWorking directory: {cwd}")
-    });
-    for part in [cli.append_system_prompt.clone(), mcp_note]
-        .into_iter()
-        .flatten()
-    {
-        system.push_str("\n\n");
-        system.push_str(&part);
-    }
-    system
 }
 
 pub(crate) fn is_uuid(value: &str) -> bool {
