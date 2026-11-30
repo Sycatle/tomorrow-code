@@ -934,3 +934,19 @@ sont dans `web/mockups/archive/`.
 - **Contrat :** `StartSession(NewSession)` renvoie `Reply::Started` ; `GET /api/starters?p=` fournit les départs.
 - **Chargement :** le tiroir de décision et la palette ne se chargent qu'à l'ouverture (JS initial 38 Ko avec la saisie complète).
 
+### État de W10 (2026-11-30)
+
+- **Fait :** Code. Arbre paresseux (un dossier se lit à l'ouverture, état d'ouverture mémorisé), Recherche (⌃⇧F, résultats groupés,
+  clic = ouvre à la ligne), Git (modifications, worktrees des sessions, commit), éditeur CodeMirror 6, onglets en deux groupes
+  (⌃\ découpe), terminaux xterm.js sur WebSocket `/api/terminal`, diff et récit de session en onglets, ouverture rapide (⌃P),
+  panneau projet (skills et agents lancent une session préremplie : `/nouvelle?q=`), barre d'état. Rail compact forcé.
+- **Chargement :** l'éditeur (≈ 100 Ko gzip) et xterm (≈ 84 Ko gzip) sont deux chunks ; la grammaire du fichier ouvert en est un
+  troisième ; rien de cela n'est chargé hors de Code. JS initial 38,4 Ko.
+- **Contrat :** `GET /api/tree?dir=`, `/api/file?path=`, `/api/files`, `/api/search?q=`, `/api/git?p=`, commandes `SaveFile` et
+  `Commit`, WebSocket `/api/terminal?id=&program=&p=` (flux brut vers le PTY, `\0resize:cols,rows` pour la taille).
+  Un terminal fermé reste dans le menu Terminal tant que la page vit ; le daemon, lui, ne l'arrête pas.
+- **Écarts avec la maquette, à lever avec le daemon :**
+  - le sélecteur de worktree n'affiche que la copie de travail (l'API de l'arbre ne prend pas encore de worktree) ;
+  - « Rédiger » (message de commit par un agent) et « détacher » (terminal d'une session) attendent leurs commandes ;
+  - le faux serveur ouvre un shell local par connexion et ignore le redimensionnement ; les terminaux d'agents y sont des shells ;
+  - la recherche est une sous-chaîne, sans regex ni filtres.

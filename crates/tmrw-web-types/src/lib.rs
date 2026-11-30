@@ -570,6 +570,15 @@ pub enum Command {
     RunMaintenance {
         id: String,
     },
+    SaveFile {
+        project: String,
+        path: String,
+        text: String,
+    },
+    Commit {
+        project: String,
+        message: String,
+    },
     SetSetting {
         scope: String,
         key: String,
@@ -1504,6 +1513,94 @@ pub struct Pairing {
     pub code: String,
     pub expires_at: Timestamp,
     pub qr_svg: String,
+}
+
+// ---------------------------------------------------------------------------
+// Code page: the project workspace (files, search, git, terminals).
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum GitMark {
+    Modified,
+    Untracked,
+    Added,
+    Deleted,
+}
+
+/// One entry of a directory; the children of a directory are read when it opens.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TreeEntry {
+    pub name: String,
+    /// Path relative to the project root.
+    pub path: String,
+    pub dir: bool,
+    pub git: Option<GitMark>,
+    /// A session that modifies this file in its worktree.
+    pub session: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FileContent {
+    pub path: String,
+    pub text: String,
+    /// `rust`, `typescript`, `markdown`, `json`, `toml`, `shell`, or `text`.
+    pub language: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SearchHit {
+    pub line: u32,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FileHits {
+    pub path: String,
+    pub hits: Vec<SearchHit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct GitChange {
+    pub mark: GitMark,
+    pub path: String,
+    /// "17 fichiers" for an untracked folder.
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Worktree {
+    pub session: String,
+    pub branch: String,
+    pub title: String,
+    pub state: SessionState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct GitState {
+    pub branch: String,
+    pub ahead: u32,
+    pub changes: Vec<GitChange>,
+    pub worktrees: Vec<Worktree>,
+}
+
+/// A persistent terminal served by the daemon: closing its tab hides it, it keeps running.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TerminalInfo {
+    pub id: String,
+    /// `shell`, `claude`, `codex` or `tmrw`.
+    pub program: String,
+    pub title: String,
+    pub session: Option<String>,
 }
 
 /// Answer of the daemon to an `Intent`.

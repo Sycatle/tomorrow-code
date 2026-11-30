@@ -44,7 +44,7 @@ export const [pick, setPick] = createStore(fresh());
 
 export function Composer(props: { variant?: "home" | "new"; seed?: () => string }) {
   const isNew = () => props.variant === "new";
-  const [text, setText] = createSignal("");
+  const [text, setText] = createSignal(props.seed?.() ?? "");
   const [open, setOpen] = createSignal(false);
   const [pop, setPop] = createSignal<{
     for: string;

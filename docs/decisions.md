@@ -828,3 +828,10 @@ CodeMirror et de xterm.js, donc d'un bundler. Le binaire reste unique, le front 
 - Chaque bloc de la Vue a un plafond de hauteur : T'attend (7 lignes + une ligne de puces par type), Travail (4 objectifs,
   3 sessions sur les 2 premiers). Au-delà, renvoi vers la page dédiée. Banc et e2e rejouent 145 décisions et 120 sessions.
 - Ce qui est sous la ligne de flottaison n'est pas construit avant d'en approcher.
+
+### Espace Code : CodeMirror 6 et xterm.js (2026-11-30)
+
+- Éditeur CodeMirror 6, chargé à l'ouverture d'un fichier, grammaire par fichier en chunk séparé : un éditeur maison (textarea sur
+  `pre`, comme la maquette) n'aurait ni sélection multiple, ni historique, ni accessibilité.
+- Terminaux xterm.js sur WebSocket brut vers un PTY du daemon, qui reste propriétaire du processus : fermer l'onglet masque, ne tue pas.
+- Rien de tout cela n'entre dans le JS initial (budget 40 Ko) : Code est une page paresseuse.

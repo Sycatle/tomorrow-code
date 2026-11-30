@@ -3,7 +3,7 @@ import { state } from "../../data";
 import type { Starter } from "../../gen/Starter";
 import type { Key } from "../../i18n";
 import { t } from "../../i18n";
-import { href, project } from "../../router";
+import { href, param, project } from "../../router";
 import { Icon } from "../../shell/Icon";
 import type { IconName } from "../../shell/icons";
 import { Composer, pick } from "../view/Composer";
@@ -66,7 +66,7 @@ export default function Nouvelle() {
           </p>
         </div>
 
-        <Composer variant="new" />
+        <Composer variant="new" seed={() => param("q") ?? ""} />
         <div class="what-next" classList={{ full: full() }}>
           <Show
             when={full()}

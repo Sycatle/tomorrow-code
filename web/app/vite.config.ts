@@ -40,7 +40,9 @@ function serviceWorker(): Plugin {
 
 export default defineConfig({
   plugins: [solid(), serviceWorker()],
+  // The Code page loads these lazily: pre-bundled, so the dev server does not reload when they are first met.
+  optimizeDeps: { include: ["@xterm/xterm", "@xterm/addon-fit"] },
   build: { target: "es2022", cssCodeSplit: true, assetsInlineLimit: 0 },
-  server: { proxy: { "/api": DEV_SERVER } },
+  server: { proxy: { "/api": { target: DEV_SERVER, ws: true } } },
   test: { environment: "node" },
 });

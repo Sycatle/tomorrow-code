@@ -19,6 +19,7 @@ import type { SessionDetail } from "../src/gen/SessionDetail.ts";
 import type { Snapshot } from "../src/gen/Snapshot.ts";
 import type { SystemReport } from "../src/gen/SystemReport.ts";
 import { applyDetailChange } from "../src/sessionState.ts";
+import { attachTerminals, files, git, readFile, saveFile, search, tree } from "./code.ts";
 import { extra, makeDecision, makeSession, type Scenario, snapshot } from "./scenarios.ts";
 import { detailFor, liveScript } from "./session.ts";
 import { setSetting, settingsDoc } from "./settings.ts";
@@ -162,7 +163,7 @@ function fakeQr(): string {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   if (latency) await sleep(latency);
   const url = new URL(req.url ?? "/", "http://x");
   if (url.pathname === "/api/snapshot") {
@@ -289,6 +290,31 @@ createServer(async (req, res) => {
     const p = url.searchParams.get("p") ?? "";
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify(p ? all.filter((x) => x.project === p) : all));
+  } else if (url.pathname === "/api/tree") {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(tree(url.searchParams.get("dir") ?? "")));
+  } else if (url.pathname === "/api/file") {
+    try {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(readFile(url.searchParams.get("path") ?? "")));
+    } catch {
+      res.statusCode = 404;
+      res.end();
+    }
+  } else if (url.pathname === "/api/files") {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(files()));
+  } else if (url.pathname === "/api/search") {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(search(url.searchParams.get("q") ?? "")));
+  } else if (url.pathname === "/api/git") {
+    const p = url.searchParams.get("p") ?? "";
+    const sess = state.sessions
+      .filter((x) => x.project === p && x.state !== "queued")
+      .slice(0, 4)
+      .map((x) => ({ session: x.id, branch: x.branch, title: x.title, state: x.state }));
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(git(sess)));
   } else if (url.pathname === "/api/capacity") {
     const report = JSON.parse(
       readFileSync(new URL("./fixtures/capacity.json", import.meta.url), "utf8"),
@@ -349,6 +375,7 @@ createServer(async (req, res) => {
         for (const c of stream.clients) c.write(`id: ${delta.seq}\ndata: ${JSON.stringify(delta)}\n\n`);
       }
     }
+    if (cmd.cmd === "save_file") saveFile(cmd.path, cmd.text);
     if (cmd.cmd === "revoke_device") revoked.add(cmd.name);
     if (cmd.cmd === "forget_host") forgotten.add(cmd.host);
     if (cmd.cmd === "set_setting") setSetting(cmd.scope, cmd.key, cmd.value);
@@ -391,6 +418,8 @@ createServer(async (req, res) => {
     res.statusCode = 404;
     res.end();
   }
-}).listen(Number(values.port), "127.0.0.1", () =>
+});
+attachTerminals(server);
+server.listen(Number(values.port), "127.0.0.1", () =>
   console.log(`faux daemon sur http://127.0.0.1:${values.port} (${values.scenario})`),
 );
