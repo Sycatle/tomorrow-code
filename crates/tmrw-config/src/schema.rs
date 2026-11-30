@@ -187,6 +187,9 @@ pub enum Kind {
     AutoText,
     /// One JSON object, replaced as a whole by the more specific scope.
     Object,
+    /// A JSON object of settings of its own, some of them objects too. The scopes add up: the
+    /// more specific one overrides it field by field, down to the leaves.
+    Section,
 }
 
 /// Why a value is not acceptable for a setting.
@@ -209,7 +212,7 @@ impl Kind {
             Self::Bool { default } => Some(Value::from(default)),
             Self::Integer { default, .. } => Some(Value::from(default)),
             Self::Choice { default, .. } => Some(Value::from(default)),
-            Self::Table | Self::Object => None,
+            Self::Table | Self::Object | Self::Section => None,
             Self::AutoInteger { .. } | Self::AutoText => Some(Value::from(AUTO)),
         }
     }
@@ -231,7 +234,7 @@ impl Kind {
                 format!("auto or a whole number from {min} to {max}")
             }
             Self::AutoText => "auto or a text".to_owned(),
-            Self::Object => "a JSON object".to_owned(),
+            Self::Object | Self::Section => "a JSON object".to_owned(),
         }
     }
 
@@ -258,7 +261,7 @@ impl Kind {
                 .is_some_and(|number| (*min..=*max).contains(&number)),
             (Self::AutoInteger { .. }, Value::String(text)) => text == AUTO,
             (Self::AutoText, Value::String(text)) => !text.is_empty(),
-            (Self::Object, Value::Object(_)) => true,
+            (Self::Object | Self::Section, Value::Object(_)) => true,
             _ => false,
         };
         if accepted {
@@ -280,6 +283,7 @@ impl Kind {
             | Self::Integer { .. }
             | Self::Table
             | Self::Object
+            | Self::Section
             | Self::AutoInteger { .. } => serde_json::from_str(raw)
                 .map_err(|_| ValueError(format!("expected {}", self.expects())))?,
         };
@@ -400,6 +404,10 @@ impl Setting {
                     }
                     from.push(at);
                 }
+                (Kind::Section, Some(Value::Object(into)), Value::Object(fields)) => {
+                    merge_fields(into, fields);
+                    from.push(at);
+                }
                 _ => {
                     merged = Some(value.clone());
                     from = vec![at];
@@ -407,6 +415,21 @@ impl Setting {
             }
         }
         (merged, from)
+    }
+}
+
+/// Lays `fields` over `into`: an object meets an object field by field, anything else replaces.
+fn merge_fields(
+    into: &mut serde_json::Map<String, Value>,
+    fields: &serde_json::Map<String, Value>,
+) {
+    for (name, value) in fields {
+        match (into.get_mut(name), value) {
+            (Some(Value::Object(into)), Value::Object(fields)) => merge_fields(into, fields),
+            _ => {
+                into.insert(name.clone(), value.clone());
+            }
+        }
     }
 }
 
@@ -445,18 +468,28 @@ static SETTINGS: [Setting; 11] = [
     Setting::new(
         "context",
         Group::Context,
-        Kind::Table,
+        Kind::Section,
         USER_AND_PROJECT,
         Localized::new("Moteur de contexte", "Context engine"),
         Localized::new(
-            "Réglages du contexte, par section. `tool_output` borne les résultats d'outils : \
-             `budget_tokens` (25 000 par défaut, 7 500 pour Bash), `preview_chars` (2 000) et \
-             `per_tool` (`{ \"Bash\": 5000 }`, en tokens). Au-delà, le modèle reçoit un aperçu \
-             et `output:<id>`, que Read et Grep relisent.",
-            "Context settings, by section. `tool_output` bounds tool results: `budget_tokens` \
-             (25,000 by default, 7,500 for Bash), `preview_chars` (2,000) and `per_tool` \
-             (`{ \"Bash\": 5000 }`, in tokens). Past it, the model gets a preview and \
-             `output:<id>`, which Read and Grep read back.",
+            "Réglages du contexte, champ par champ. `autocompact` (`true`, `false` ou les \
+             tokens où commence la zone de qualité ; `/autocompact` le change en séance), \
+             `quality_tokens`, `hard_percent` (plafond dur, en % de la fenêtre), `margin`, \
+             `quality_weight`, `latency_weight`, `horizon_turns` (`auto` ou un nombre), \
+             `cold_cleanup` (nettoyer à froid) et `prices` (`read`, `write`, `output`, \
+             `ttl_secs`) règlent le modèle de coût qui décide des réécritures. `tool_output` \
+             borne les résultats d'outils : `budget_tokens` (25 000 par défaut, 7 500 pour \
+             Bash), `preview_chars` (2 000) et `per_tool` (`{ \"Bash\": 5000 }`, en tokens). \
+             Au-delà, le modèle reçoit un aperçu et `output:<id>`, que Read et Grep relisent.",
+            "Context settings, field by field. `autocompact` (`true`, `false` or the tokens \
+             where the quality zone starts; `/autocompact` changes it in a session), \
+             `quality_tokens`, `hard_percent` (hard ceiling, in % of the window), `margin`, \
+             `quality_weight`, `latency_weight`, `horizon_turns` (`auto` or a number), \
+             `cold_cleanup` (clean up when cold) and `prices` (`read`, `write`, `output`, \
+             `ttl_secs`) tune the cost model that decides the rewrites. `tool_output` bounds \
+             tool results: `budget_tokens` (25,000 by default, 7,500 for Bash), \
+             `preview_chars` (2,000) and `per_tool` (`{ \"Bash\": 5000 }`, in tokens). Past \
+             it, the model gets a preview and `output:<id>`, which Read and Grep read back.",
         ),
     ),
     Setting::new(
@@ -652,6 +685,31 @@ mod tests {
         assert!(endpoints.parse(r#"{"a": 1}"#).is_err());
         assert!(endpoints.parse("[]").is_err());
         assert!(endpoints.parse("nope").is_err());
+    }
+
+    #[test]
+    fn a_section_takes_values_that_are_not_objects_and_merges_down_to_its_leaves() {
+        let context = setting("context");
+        assert_eq!(
+            context
+                .parse(r#"{"autocompact": true, "tool_output": {"budget_tokens": 1}}"#)
+                .unwrap(),
+            json!({ "autocompact": true, "tool_output": { "budget_tokens": 1 } })
+        );
+        assert!(context.parse("[]").is_err());
+        assert!(context.parse("true").is_err());
+        assert_eq!(context.default_value(), None);
+
+        let user = json!({ "autocompact": false, "margin": 2,
+            "prices": { "read": 0.2, "ttl_secs": 3600 } });
+        let project = json!({ "autocompact": 150000, "prices": { "read": 0.1 } });
+        let (merged, from) = context.combine([Some(&user), None, Some(&project)]);
+        assert_eq!(
+            merged,
+            Some(json!({ "autocompact": 150000, "margin": 2,
+                "prices": { "read": 0.1, "ttl_secs": 3600 } }))
+        );
+        assert_eq!(from, [0, 2]);
     }
 
     const KINDS: [Setting; 3] = [

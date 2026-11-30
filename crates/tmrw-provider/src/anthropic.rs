@@ -530,6 +530,7 @@ pub(crate) fn prepare(request: &Request, oauth: bool) -> Prepared {
     let turn = Turn {
         key: turn_key(&request.model, first_user.map(|(_, message)| message)),
         segments: segments(&body, &rebuilt, head_at),
+        messages: messages.clone(),
         ttl: longest_ttl(&body, &rebuilt, head_at),
     };
     Prepared {
@@ -752,6 +753,8 @@ fn segments(body: &Value, rebuilt: &Rebuilt, head_at: Option<usize>) -> Segments
     Segments {
         tools: digest(json!(tools)),
         system: digest(json!([body["system"], long_head(rebuilt, head_at)])),
+        effort: digest(body["output_config"]["effort"].clone()),
+        tool_choice: digest(body["tool_choice"].clone()),
     }
 }
 
@@ -992,7 +995,7 @@ impl Decoding {
                 ..
             }) => tracing::info!(
                 target: "tmrw_provider::cache",
-                cause = MissCause::FirstTurn.as_str(),
+                cause = MissCause::FirstTurn.name(),
                 cache_creation_input_tokens = created,
                 input_tokens = usage.input_tokens,
                 "prompt cache miss"
@@ -1002,7 +1005,7 @@ impl Decoding {
                 idle_secs,
             }) => tracing::warn!(
                 target: "tmrw_provider::cache",
-                cause = MissCause::PrefixMismatch.as_str(),
+                cause = MissCause::PrefixMismatch.name(),
                 blocks = prefix_mismatches,
                 idle_secs,
                 cache_read_input_tokens = read,
@@ -1012,7 +1015,7 @@ impl Decoding {
             ),
             Some(CacheMiss { cause, idle_secs }) => tracing::warn!(
                 target: "tmrw_provider::cache",
-                cause = cause.as_str(),
+                cause = cause.name(),
                 idle_secs,
                 cache_creation_input_tokens = created,
                 input_tokens = usage.input_tokens,

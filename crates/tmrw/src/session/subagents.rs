@@ -7,7 +7,9 @@ use std::sync::{Arc, OnceLock};
 
 use serde_json::json;
 use tmrw_context::{EditFormat, ToolSet};
-use tmrw_core::{Child, Journal, SubagentHost, Subagents, ToolFactory, ToolOutputBudget};
+use tmrw_core::{
+    Child, ContextPolicy, Journal, SubagentHost, Subagents, ToolFactory, ToolOutputBudget,
+};
 use tmrw_provider::{Effort, Provider};
 use tmrw_tools::{
     ApplyPatch, Bash, Checkpointed, Checkpoints, DeferredTools, Edit, ExtensionRoots, FileState,
@@ -37,6 +39,8 @@ pub struct Recording {
     pub journal: Option<Arc<dyn Journal>>,
     /// What the subagents are shown of their tool results before the journal keeps the rest.
     pub tool_output: ToolOutputBudget,
+    /// When the subagents rewrite their own context; they never wait for a person.
+    pub context: ContextPolicy,
     pub checkpoints: Option<Arc<Checkpoints>>,
 }
 
@@ -76,6 +80,7 @@ pub fn registry(
         background.clone(),
         recording.journal,
         recording.tool_output,
+        recording.context,
     );
     let agents = load_agents(extensions);
     let task: Arc<dyn Tool> = Arc::new(Guarded::new(

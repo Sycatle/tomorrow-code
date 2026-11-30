@@ -62,11 +62,17 @@ impl ToolOutputs {
     /// journal and replaced by a preview and the reference; what is shown is what the journal
     /// records as the message, so a resume replays the same bytes. Blocks (references to tools) are
     /// not text a tool prints and stay as they are.
-    pub(crate) async fn bound(&self, tool: &str, content: ToolContent) -> ToolContent {
+    ///
+    /// `scale` shrinks the budget once the conversation is past its quality zone, where each
+    /// token that enters is read at every turn that follows. `Read` is the exception: the pages
+    /// of a cut output are read through it, at a size the shelf fixed, and a budget under it
+    /// would cut them again, for ever.
+    pub(crate) async fn bound(&self, tool: &str, content: ToolContent, scale: f64) -> ToolContent {
         let ToolContent::Text(text) = content else {
             return content;
         };
-        match self.budget.bound(tool, text) {
+        let scale = if tool == "Read" { 1.0 } else { scale };
+        match self.budget.bound_scaled(tool, text, scale) {
             Bounded::Whole(text) => ToolContent::Text(text),
             Bounded::Cut(cut) => {
                 let reference = match &self.journal {

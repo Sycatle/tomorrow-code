@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use tmrw_core::Event;
+use tmrw_core::{Autocompact, ContextChange, Event};
 use tmrw_provider::{ContentBlock, Message, Role, ToolContent, Usage};
 
 use crate::shell::ShellOutput;
@@ -280,7 +280,27 @@ impl Conversation {
             // The dialog shows it, not the conversation.
             Event::PermissionRequest { .. } => {}
             // `/context` shows them, in a pager.
-            Event::CacheTurn { .. } | Event::Context { .. } => {}
+            Event::CacheTurn { .. } | Event::Context { .. } | Event::ContextDecision { .. } => {}
+            Event::ContextChanged { change, .. } => match change {
+                ContextChange::Autocompact { setting, quality } => self.notice(
+                    Level::Info,
+                    match setting {
+                        Autocompact::Off => "Autocompact off: only the ceiling of the window \
+                                             compacts."
+                            .to_owned(),
+                        _ => {
+                            format!("Autocompact on: the quality zone starts at {quality} tokens.")
+                        }
+                    },
+                ),
+                ContextChange::Pinned { text } => self.notice(
+                    Level::Info,
+                    format!(
+                        "Pinned, a compaction will carry it over: {}",
+                        first_line(text)
+                    ),
+                ),
+            },
             Event::Interrupted { .. } => {
                 self.close_turn();
                 self.notice(Level::Info, "Interrupted");

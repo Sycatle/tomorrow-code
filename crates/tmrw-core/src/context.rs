@@ -1,16 +1,23 @@
-//! Keeps a session inside the context window of its model (ADR 0007, 0018): before each model call
-//! it masks the old tool outputs once the conversation is half way to the threshold, and compacts
-//! it at the threshold. `Command::Compact` compacts on demand. Each is a [`ContextEdit`] the
-//! session applies to its history and the journal records, so that a resume replays it.
+//! Keeps a session inside the context window of its model, at the least cost (ADR 0007, 0018).
+//! Before each model call the session looks at its conversation, now and then: the cost model
+//! weighs continuing, masking the old tool outputs and compacting against the cache the rewrite
+//! breaks, and the session does what pays. A conversation that would not fit the window is
+//! compacted whatever it costs. `Command::Compact` compacts on demand. Each rewrite is a
+//! [`ContextEdit`] the session applies to its history and the journal records, with the decision
+//! that led to it, so that a resume replays the one and the cache turn that follows can name the
+//! other.
 //!
 //! A model whose [`RewritePolicy`] forbids it is never masked, and its compactions keep no turn:
-//! only the summary and the project context carry on.
+//! only the summary, the facts and the project context carry on.
 
+use std::collections::VecDeque;
 use std::io;
+use std::time::Duration;
 
 use futures::StreamExt;
 use tmrw_context::{
-    BYTES_PER_TOKEN, ContextMeter, ContextWindow, RewritePolicy, Summary, summary_request,
+    Action, Autocompact, BYTES_PER_TOKEN, ContextMeter, ContextPolicy, ContextWindow, CostInputs,
+    CostModel, Decision, Reason, RewritePolicy, Summary, summary_request,
 };
 use tmrw_provider::{
     Compaction, ContentBlock, ErrorKind, Message, ProviderError, Request, Role, StopReason,
@@ -18,7 +25,7 @@ use tmrw_provider::{
 };
 
 use crate::agent::{Closed, MAX_TOKENS, Session};
-use crate::history::History;
+use crate::history::{History, MaskPlan};
 use crate::{CompactTrigger, ContextEdit, Event};
 
 /// Message of the error of a compaction asked of a conversation with nothing to summarize.
@@ -34,40 +41,68 @@ enum Served {
     /// The provider cannot, or would not: the session summarizes by itself.
     Declined,
     /// The call failed for a reason a summary would not mend: the `Error` to give.
-    Failed(Event),
+    Failed(Box<Event>),
 }
 
-/// What a session knows of the size of its conversation against the window of its model.
+/// The turns a session is expected to go on for when nothing says otherwise.
+const DEFAULT_HORIZON: u64 = 8;
+/// What the model writes to summarize, at most, in tokens, and the share of the prefix it takes
+/// at most.
+const SUMMARY_TOKENS: u64 = 8_000;
+/// The least tokens the facts and the project context are supposed to take after a compaction.
+const CARRIED_FLOOR_TOKENS: u64 = 500;
+/// The decisions `/context` shows.
+const RECENT_DECISIONS: usize = 3;
+
+/// What a session knows of the size of its conversation against the window of its model, and how
+/// it weighs rewriting it.
 pub(crate) struct ContextBudget {
+    model: String,
+    size: u64,
+    policy: ContextPolicy,
     window: ContextWindow,
+    cost: CostModel,
     rewrite: RewritePolicy,
     meter: ContextMeter,
     /// The bytes of the system prompt and of the tools, which no call has counted yet: measured
     /// when first needed, since the sessions that observe a call never need it.
     fixed_bytes: Option<u64>,
-    /// The bytes of the conversation when masking was last considered: the next look waits for it
-    /// to grow by a batch, so that a conversation that cannot be masked is not walked at each call.
-    mask_checked_at: u64,
-    /// The bytes of the conversation when a compaction was last tried, done or failed, for the
-    /// same reason: a window too small for its own summary, or a model that cannot write one,
-    /// costs one attempt, not one at each call.
+    /// The bytes of the conversation when it was last looked at: the next look waits for it to
+    /// grow by a batch, so that a conversation is not walked at each call.
+    looked_at: u64,
+    /// The cache went cold and the look it called for was made: the next one waits for a call to
+    /// warm it.
+    cold_seen: bool,
+    /// The bytes of the conversation when a compaction was last tried, done or failed: a window
+    /// too small for its own summary, or a model that cannot write one, costs one attempt, not
+    /// one at each call.
     compacted_at: Option<u64>,
-    /// The provider compacts the conversation on its own side, at the threshold of the window:
-    /// the session only steps in later, as the net under it.
+    /// The provider compacts the conversation on its own side, at the ceiling of the window: the
+    /// session only steps in later, as the net under it.
     server_compaction: bool,
+    /// The last decisions, for `/context`.
+    recent: VecDeque<Decision>,
 }
 
 impl ContextBudget {
-    /// The budget of a session on `model`, whose provider declares a window of `max_context` tokens.
-    pub(crate) fn new(model: &str, max_context: u64) -> Self {
+    /// The budget of a session on `model`, whose provider declares a window of `max_context`
+    /// tokens, under the settings of `policy`.
+    pub(crate) fn new(model: &str, max_context: u64, policy: ContextPolicy) -> Self {
+        let window = policy.window(model, max_context, u64::from(MAX_TOKENS));
         Self {
-            window: ContextWindow::new(model, max_context),
+            model: model.to_owned(),
+            size: max_context,
+            cost: policy.cost_model(model),
+            policy,
+            window,
             rewrite: RewritePolicy::of(model),
             meter: ContextMeter::default(),
             fixed_bytes: None,
-            mask_checked_at: 0,
+            looked_at: 0,
+            cold_seen: false,
             compacted_at: None,
             server_compaction: false,
+            recent: VecDeque::new(),
         }
     }
 
@@ -89,19 +124,18 @@ impl ContextBudget {
         self.server_compaction = false;
     }
 
-    /// What a request asks of the provider's compaction: the threshold of the window, where the
-    /// cost model of the session will put its own.
+    /// What a request asks of the provider's compaction: the hard ceiling of the window.
     pub(crate) fn compaction(&self) -> Compaction {
         match self.server_compaction {
-            true => Compaction::Threshold(self.window.compact_at()),
+            true => Compaction::Threshold(self.window.hard_at()),
             false => Compaction::Off,
         }
     }
 
-    /// Where the session compacts by itself: at the threshold, or half way from it to the window
-    /// when the provider compacts at the threshold and has not.
-    fn compact_threshold(&self) -> u64 {
-        let at = self.window.compact_at();
+    /// Where the session compacts by itself whatever it costs: at the hard ceiling, or half way
+    /// from it to the window when the provider compacts at the ceiling and has not.
+    fn ceiling(&self) -> u64 {
+        let at = self.window.hard_at();
         match self.server_compaction {
             true => at + self.window.size().saturating_sub(at) / 2,
             false => at,
@@ -110,8 +144,10 @@ impl ContextBudget {
 
     /// A call counted the conversation: `usage` is what it consumed, and the conversation is
     /// `history_bytes` bytes now that its answer is in. A provider that reports no input tokens
-    /// has not counted anything: the estimate from the bytes stays.
+    /// has not counted anything: the estimate from the bytes stays. Either way the call warmed
+    /// the cache.
     pub(crate) fn observe(&mut self, usage: &Usage, history_bytes: u64) {
+        self.cold_seen = false;
         if usage.context_tokens() == 0 {
             return;
         }
@@ -124,10 +160,42 @@ impl ContextBudget {
         self.window.size()
     }
 
+    pub(crate) fn window(&self) -> &ContextWindow {
+        &self.window
+    }
+
+    pub(crate) fn autocompact(&self) -> Autocompact {
+        self.policy.autocompact
+    }
+
+    /// `/autocompact`: the cost model acts, does not, or acts with the quality zone at `Quality`.
+    pub(crate) fn set_autocompact(&mut self, setting: Autocompact) {
+        self.policy.autocompact = setting;
+        self.window = self
+            .policy
+            .window(&self.model, self.size, u64::from(MAX_TOKENS));
+        self.cost = self.policy.cost_model(&self.model);
+    }
+
+    /// How long the cache of the model keeps a conversation; `None` when it has no such cache.
+    pub(crate) fn ttl(&self) -> Option<Duration> {
+        self.cost.prices().ttl()
+    }
+
+    /// Whether an expired cache is the moment to clean the old outputs.
+    pub(crate) fn cold_cleanup(&self) -> bool {
+        self.policy.cold_cleanup
+    }
+
+    /// Whether the model may be masked at all.
+    pub(crate) fn may_mask(&self) -> bool {
+        self.rewrite.allows_masking()
+    }
+
     fn tokens(&mut self, history_bytes: u64, system: &str, specs: &[ToolSpec]) -> u64 {
         // Far below where the session acts, the system prompt and the tools do not decide
         // anything: they are not measured, and the first call counts the whole request.
-        let far = self.window.mask_at() / 2;
+        let far = self.window.quality() / 2;
         let fixed = &mut self.fixed_bytes;
         self.meter.estimate(history_bytes, || {
             if history_bytes / BYTES_PER_TOKEN < far {
@@ -144,31 +212,95 @@ impl ContextBudget {
     }
 
     /// The bytes of a batch: what the conversation must gain before it is looked at again, and
-    /// the least that masking must free.
+    /// the budget of the turns a manual compaction keeps.
     fn batch_bytes(&self) -> u64 {
         self.window.batch() * BYTES_PER_TOKEN
     }
 
     /// How many of the last messages a manual compaction keeps: none where the model may not be
     /// rewritten in part.
-    fn kept_tail(&self, history: &History) -> usize {
+    pub(crate) fn kept_tail(&self, history: &History) -> usize {
         match self.rewrite.allows_kept_tail() {
             true => history.kept_tail(self.batch_bytes()),
             false => 0,
         }
     }
 
-    fn wants_masking(&self, tokens: u64, history_bytes: u64) -> bool {
-        self.rewrite.allows_masking()
-            && tokens >= self.window.mask_at()
-            && history_bytes >= self.mask_checked_at.saturating_add(self.batch_bytes())
+    /// Whether the conversation is worth looking at before this call: it would not fit the window,
+    /// it has grown by a batch since it was last looked at, or the cache just went cold, which
+    /// is when cleaning it costs nothing.
+    pub(crate) fn wants_look(&self, tokens: u64, history_bytes: u64, cold: bool) -> bool {
+        if tokens >= self.ceiling() {
+            return self
+                .compacted_at
+                .is_none_or(|at| history_bytes >= at.saturating_add(self.batch_bytes()));
+        }
+        if !self.cost.params().autocompact {
+            return false;
+        }
+        history_bytes >= self.looked_at.saturating_add(self.batch_bytes())
+            || (cold && !self.cold_seen && history_bytes >= self.batch_bytes())
     }
 
-    fn wants_compaction(&self, tokens: u64, history_bytes: u64) -> bool {
-        tokens >= self.compact_threshold()
-            && self
-                .compacted_at
-                .is_none_or(|at| history_bytes >= at.saturating_add(self.batch_bytes()))
+    /// The conversation was looked at, at `history_bytes` bytes, the cache cold or not.
+    pub(crate) fn looked(&mut self, history_bytes: u64, cold: bool) {
+        self.looked_at = history_bytes;
+        self.cold_seen = cold;
+    }
+
+    /// The sizes a decision is made from, in tokens. `plan` is what masking would do, if it may;
+    /// `carried_bytes` what a compaction keeps of the conversation whatever it writes; `left` the
+    /// calls the session may still make, when it has a limit.
+    pub(crate) fn inputs(
+        &self,
+        tokens: u64,
+        cold: bool,
+        plan: Option<&MaskPlan>,
+        carried_bytes: u64,
+        left: Option<u64>,
+    ) -> CostInputs {
+        let summary = SUMMARY_TOKENS.min(tokens / 4);
+        let carried = self
+            .meter
+            .tokens_of(carried_bytes)
+            .max(CARRIED_FLOOR_TOKENS);
+        CostInputs {
+            prompt: tokens,
+            tail: plan.map_or(0, |plan| self.meter.tokens_of(plan.tail)),
+            freed: plan.map_or(0, |plan| self.meter.tokens_of(plan.freed)),
+            summary,
+            kept: (summary + carried).min(tokens),
+            turns: self
+                .policy
+                .horizon_turns
+                .or(left)
+                .unwrap_or(DEFAULT_HORIZON)
+                .max(1),
+            cold,
+            quality: self.window.quality(),
+            hard: self.ceiling(),
+        }
+    }
+
+    pub(crate) fn decide(&self, inputs: &CostInputs) -> Decision {
+        self.cost.decide(inputs)
+    }
+
+    /// A compaction the person asked for, weighed all the same.
+    pub(crate) fn decide_manual(&self, inputs: &CostInputs) -> Decision {
+        self.cost.decide_as(inputs, Action::Compact, Reason::Manual)
+    }
+
+    /// Keeps `decision` for `/context`.
+    pub(crate) fn remember(&mut self, decision: Decision) {
+        if self.recent.len() == RECENT_DECISIONS {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(decision);
+    }
+
+    pub(crate) fn recent(&self) -> Vec<Decision> {
+        self.recent.iter().cloned().collect()
     }
 
     /// Whether `tokens` still fit the window: a compaction that failed ends the turn only when
@@ -177,28 +309,18 @@ impl ContextBudget {
         tokens < self.window.size()
     }
 
-    /// Masking was considered with the conversation at `history_bytes`.
-    fn mask_checked(&mut self, history_bytes: u64) {
-        self.mask_checked_at = history_bytes;
-    }
-
-    /// Whether masking that frees `freed_bytes` is worth rewriting the conversation for.
-    fn worth_masking(&self, freed_bytes: u64) -> bool {
-        freed_bytes >= self.batch_bytes()
-    }
-
     /// Masking freed `freed_bytes` bytes, and the conversation is `history_bytes` bytes now. What
     /// the last call counted still describes the rest of it.
     fn masked(&mut self, freed_bytes: u64, history_bytes: u64) {
         self.meter.shrunk(freed_bytes);
-        self.mask_checked_at = history_bytes;
+        self.looked_at = history_bytes;
     }
 
     /// The conversation was replaced by a summary and is `history_bytes` bytes now; what was
     /// counted of it no longer holds.
     fn compacted(&mut self, history_bytes: u64) {
         self.meter.forget();
-        self.mask_checked_at = history_bytes;
+        self.looked_at = history_bytes;
         self.compacted_at = Some(history_bytes);
     }
 
@@ -210,19 +332,56 @@ impl ContextBudget {
 }
 
 impl Session {
-    /// Brings the conversation under the threshold before a model call: masks the old tool
-    /// outputs when that is worth it, then compacts if it is still over.
+    /// Looks at the conversation before a model call, when it is time, and does what pays: leaves
+    /// it, masks the old tool outputs or compacts it. A conversation that no longer fits the
+    /// window is compacted whatever it costs.
     ///
     /// Returns the usage of the summary request, if one was made, or the `Error` that ends the
     /// turn: a compaction that failed while the conversation still fits the window does not end
     /// it, the host is told and the call goes on.
     pub(crate) async fn make_room(&mut self) -> Result<Result<Usage, Event>, Closed> {
-        self.mask_old_outputs().await;
-        let tokens = self.tokens();
-        if !self.budget.wants_compaction(tokens, self.history.bytes()) {
-            return Ok(Ok(Usage::default()));
+        // A masking may leave the conversation over the ceiling: one more look, for that.
+        for _ in 0..2 {
+            let tokens = self.tokens();
+            let bytes = self.history.bytes();
+            let cold = self.is_cold();
+            if !self.budget.wants_look(tokens, bytes, cold) {
+                break;
+            }
+            let (decision, plan) = self.decide(tokens, cold);
+            // A compaction is looked at once it has ended: one an interrupt cancels leaves the
+            // conversation to be looked at again by the next prompt.
+            if decision.action != Action::Compact {
+                self.budget.looked(bytes, cold);
+            }
+            match (decision.action, plan) {
+                (Action::Mask, Some(plan)) => self.mask(plan, decision).await?,
+                (Action::Compact, _) => {
+                    let outcome = self.auto_compact(tokens, decision).await;
+                    self.budget.looked(self.history.bytes(), cold);
+                    return outcome;
+                }
+                _ => {
+                    // A look that had only one thing to say is not worth a row.
+                    if decision.options.len() > 1 {
+                        self.log_decision(&decision).await?;
+                    }
+                    break;
+                }
+            }
         }
-        match self.compact(CompactTrigger::Auto, None).await? {
+        Ok(Ok(Usage::default()))
+    }
+
+    async fn auto_compact(
+        &mut self,
+        tokens: u64,
+        decision: Decision,
+    ) -> Result<Result<Usage, Event>, Closed> {
+        match self
+            .compact(CompactTrigger::Auto, None, Some(decision))
+            .await?
+        {
             Event::Error { kind, message, .. } => {
                 // A conversation that no longer fits ends the turn, and the next prompt tries
                 // again: one attempt a turn at most.
@@ -250,6 +409,58 @@ impl Session {
         }
     }
 
+    /// Weighs the options for the conversation as it is: the plan of the masking, if the model
+    /// may be masked, is made here, once.
+    fn decide(&mut self, tokens: u64, cold: bool) -> (Decision, Option<MaskPlan>) {
+        let plan = match self.budget.may_mask() {
+            true => self.history.mask_plan(),
+            false => None,
+        };
+        let inputs = self.inputs(tokens, cold, plan.as_ref());
+        (self.budget.decide(&inputs), plan)
+    }
+
+    fn inputs(&self, tokens: u64, cold: bool, plan: Option<&MaskPlan>) -> CostInputs {
+        let left = self
+            .max_turns
+            .map(|max| u64::from(max.saturating_sub(self.calls)));
+        self.budget
+            .inputs(tokens, cold, plan, self.history.carried_bytes(), left)
+    }
+
+    /// Whether the cache entry of the conversation is gone and a clean-up is allowed.
+    fn is_cold(&self) -> bool {
+        self.budget.cold_cleanup() && self.budget.ttl().is_some_and(|ttl| self.cache.cold(ttl))
+    }
+
+    /// Replaces the old tool outputs by their stub, on `decision`.
+    async fn mask(&mut self, plan: MaskPlan, decision: Decision) -> Result<(), Closed> {
+        let id = self.log_decision(&decision).await?;
+        let edit = ContextEdit::Mask { upto: plan.upto };
+        self.history.apply(&edit);
+        self.cache.edited(id);
+        self.budget.masked(plan.freed, self.history.bytes());
+        self.journal_edit(&edit).await;
+        Ok(())
+    }
+
+    /// Tells the journal and the host what the cost model decided. Resolves to the number the
+    /// journal gave it.
+    async fn log_decision(&mut self, decision: &Decision) -> Result<Option<u64>, Closed> {
+        let id = match &self.journal {
+            Some(journal) => journal.decision(&self.id, decision).await,
+            None => None,
+        };
+        self.budget.remember(decision.clone());
+        self.emit(Event::ContextDecision {
+            session_id: self.id.clone(),
+            id,
+            decision: decision.clone(),
+        })
+        .await?;
+        Ok(id)
+    }
+
     /// Replaces the conversation by a summary the model writes of it, and the recent turns when
     /// the trigger is manual. The request replays the conversation as the last one sent it, then
     /// asks for the summary: with the same model, system, tools and cache key, it reads the
@@ -259,11 +470,15 @@ impl Session {
     /// it does: the reasoning of the model survives its compaction, and a summary of the session
     /// would drop it. The session writes the summary itself when the provider cannot or will not.
     ///
+    /// `decision` is what the cost model decided; a compaction the person asked for has none and
+    /// gets the calculation of its own.
+    ///
     /// Returns `Compacted`, or the `Error` that says why not, the history unchanged.
     pub(crate) async fn compact(
         &mut self,
         trigger: CompactTrigger,
         instructions: Option<String>,
+        decision: Option<Decision>,
     ) -> Result<Event, Closed> {
         if self.history.len() < 2 {
             return Ok(self.error(ErrorKind::InvalidRequest, NOT_ENOUGH_MESSAGES.into()));
@@ -280,9 +495,10 @@ impl Session {
                         tokens_before,
                         tokens_after: 0,
                     };
-                    return self.commit(edit, trigger, tokens_before, usage).await;
+                    let id = self.log_compaction(decision, tokens_before).await?;
+                    return self.commit(edit, trigger, tokens_before, usage, id).await;
                 }
-                Served::Failed(error) => return Ok(error),
+                Served::Failed(error) => return Ok(*error),
                 Served::Declined => self.budget.server_compaction_declined(),
             }
         }
@@ -296,6 +512,7 @@ impl Session {
             Err(error) => return Ok(error),
         };
 
+        let id = self.log_compaction(decision, tokens_before).await?;
         let edit = ContextEdit::Compact {
             summary: summary.into_text(),
             kept,
@@ -303,20 +520,39 @@ impl Session {
             tokens_before,
             tokens_after: 0,
         };
-        self.commit(edit, trigger, tokens_before, usage).await
+        self.commit(edit, trigger, tokens_before, usage, id).await
+    }
+
+    /// Tells what the cost model made of a compaction that succeeded: `decision`, or the
+    /// calculation of its own for one the person asked for.
+    async fn log_compaction(
+        &mut self,
+        decision: Option<Decision>,
+        tokens_before: u64,
+    ) -> Result<Option<u64>, Closed> {
+        let decision = match decision {
+            Some(decision) => decision,
+            None => {
+                let cold = self.is_cold();
+                let inputs = self.inputs(tokens_before, cold, None);
+                self.budget.decide_manual(&inputs)
+            }
+        };
+        self.log_decision(&decision).await
     }
 
     /// Applies the compaction `edit` to the history, journals it and tells the host. `usage` is
-    /// what the call that made it consumed.
+    /// what the call that made it consumed, `id` the decision that led to it, if any.
     async fn commit(
         &mut self,
         edit: ContextEdit,
         trigger: CompactTrigger,
         tokens_before: u64,
         usage: Usage,
+        id: Option<u64>,
     ) -> Result<Event, Closed> {
         self.history.apply(&edit);
-        self.cache.edited();
+        self.cache.edited(id);
         self.budget.compacted(self.history.bytes());
         let tokens_after = self.tokens();
         self.journal_edit(&edit.leaving(tokens_after)).await;
@@ -346,8 +582,14 @@ impl Session {
             tokens_after: 0,
         };
         // What the call consumed was counted with the message.
-        self.commit(edit, CompactTrigger::Auto, tokens_before, Usage::default())
-            .await
+        self.commit(
+            edit,
+            CompactTrigger::Auto,
+            tokens_before,
+            Usage::default(),
+            None,
+        )
+        .await
     }
 
     /// Has the provider compact the conversation: with its own endpoint for a compaction asked
@@ -383,7 +625,7 @@ impl Session {
             // A reply with no item was no compaction: the provider took the request for another.
             Ok(_) => Served::Declined,
             Err(error) if error.kind == ErrorKind::InvalidRequest => Served::Declined,
-            Err(error) => Served::Failed(self.error(error.kind, error.message)),
+            Err(error) => Served::Failed(Box::new(self.error(error.kind, error.message))),
         })
     }
 
@@ -475,29 +717,25 @@ impl Session {
         })
     }
 
-    /// Masks the tool outputs before the last few, once the conversation is at the masking size
-    /// and that frees a batch.
-    async fn mask_old_outputs(&mut self) {
-        let tokens = self.tokens();
-        let bytes = self.history.bytes();
-        if !self.budget.wants_masking(tokens, bytes) {
-            return;
-        }
-        self.budget.mask_checked(bytes);
-        let Some(plan) = self.history.mask_plan() else {
-            return;
-        };
-        if !self.budget.worth_masking(plan.freed) {
-            return;
-        }
-        let edit = ContextEdit::Mask { upto: plan.upto };
+    /// `/pin`: the fact goes to the journal and to the facts a compaction carries over.
+    pub(crate) async fn pin(&mut self, text: String) {
+        let edit = ContextEdit::Pin { text };
         self.history.apply(&edit);
-        self.cache.edited();
-        self.budget.masked(plan.freed, self.history.bytes());
         self.journal_edit(&edit).await;
     }
 
-    fn tokens(&mut self) -> u64 {
+    /// `/autocompact`.
+    pub(crate) fn set_autocompact(&mut self, setting: Autocompact) {
+        self.budget.set_autocompact(setting);
+    }
+
+    /// The share of the budget of a tool result that the conversation as it is leaves.
+    pub(crate) fn tool_output_scale(&mut self) -> f64 {
+        let tokens = self.tokens();
+        self.budget.window().tool_output_scale(tokens)
+    }
+
+    pub(crate) fn tokens(&mut self) -> u64 {
         self.budget
             .tokens(self.history.bytes(), &self.system, &self.specs)
     }
@@ -531,8 +769,8 @@ mod tests {
     use super::*;
 
     fn budget() -> ContextBudget {
-        // 10 000 tokens: compaction at 8 000, masking at 5 000, a batch of 800 tokens.
-        ContextBudget::new("ollama/test", 10_000)
+        // 10 000 tokens: the ceiling at 6 500, the quality zone at 4 060, a batch of 406 tokens.
+        ContextBudget::new("ollama/test", 10_000, ContextPolicy::default())
     }
 
     fn usage(input_tokens: u64) -> Usage {
@@ -582,13 +820,14 @@ mod tests {
     #[test]
     fn a_failed_compaction_waits_for_a_batch_and_a_done_one_does_too() {
         let mut budget = budget();
-        assert!(budget.wants_compaction(8_000, 32_000));
-        budget.compaction_failed(32_000);
-        assert!(!budget.wants_compaction(8_100, 32_400));
-        assert!(budget.wants_compaction(8_900, 35_200));
+        let batch = budget.batch_bytes();
+        assert!(budget.wants_look(6_500, 26_000, false));
+        budget.compaction_failed(26_000);
+        assert!(!budget.wants_look(6_600, 26_000 + batch - 1, false));
+        assert!(budget.wants_look(6_900, 26_000 + batch, false));
 
         budget.compacted(5_000);
-        assert!(!budget.wants_compaction(8_000, 5_100));
+        assert!(!budget.wants_look(6_500, 5_100, false));
     }
 
     #[test]
@@ -600,7 +839,7 @@ mod tests {
         }
         let allowed = budget();
         assert_eq!(allowed.kept_tail(&history), 4, "two turns of two messages");
-        assert!(allowed.wants_masking(5_000, 20_000));
+        assert!(allowed.may_mask());
 
         for model in [
             "claude-fable-5-1",
@@ -610,10 +849,10 @@ mod tests {
             "claude-haiku-5-5",
             "gpt-5.6",
         ] {
-            let forbidden = ContextBudget::new(model, 10_000);
+            let forbidden = ContextBudget::new(model, 10_000, ContextPolicy::default());
             assert_eq!(forbidden.kept_tail(&history), 0, "{model}");
-            assert!(!forbidden.wants_masking(9_999, u64::MAX / 2), "{model}");
-            assert!(forbidden.wants_compaction(9_999, 40_000), "{model}");
+            assert!(!forbidden.may_mask(), "{model}");
+            assert!(forbidden.wants_look(9_999, 40_000, false), "{model}");
         }
     }
 
@@ -625,13 +864,64 @@ mod tests {
     }
 
     #[test]
-    fn masking_is_looked_at_again_after_a_batch() {
+    fn the_conversation_is_looked_at_again_after_a_batch_or_when_the_cache_goes_cold() {
         let mut budget = budget();
-        assert!(!budget.wants_masking(4_999, 20_000));
-        assert!(budget.wants_masking(5_000, 20_000));
-        budget.mask_checked(20_000);
-        assert!(!budget.wants_masking(5_000, 21_000));
-        assert!(budget.wants_masking(5_000, 23_200));
-        assert!(!budget.worth_masking(3_199) && budget.worth_masking(3_200));
+        let batch = budget.batch_bytes();
+        assert!(!budget.wants_look(100, batch - 1, false));
+        assert!(budget.wants_look(100, batch, false));
+
+        budget.looked(20_000, false);
+        assert!(!budget.wants_look(100, 20_000 + batch - 1, false));
+        assert!(budget.wants_look(100, 20_000 + batch, false));
+
+        assert!(budget.wants_look(100, 20_100, true), "the cache went cold");
+        budget.looked(20_100, true);
+        assert!(!budget.wants_look(100, 20_200, true), "once");
+        budget.observe(&usage(0), 20_200);
+        assert!(
+            budget.wants_look(100, 20_200, true),
+            "cold again after a call"
+        );
+    }
+
+    #[test]
+    fn a_session_that_turns_autocompact_off_is_only_looked_at_at_the_ceiling() {
+        let mut budget = budget();
+        budget.set_autocompact(Autocompact::Off);
+        assert!(!budget.wants_look(5_000, 1_000_000, true));
+        assert!(budget.wants_look(6_500, 26_000, false));
+
+        budget.set_autocompact(Autocompact::Quality(1_000));
+        assert_eq!(budget.window().quality(), 1_000);
+        assert!(budget.wants_look(2_000, 20_000, false));
+    }
+
+    #[test]
+    fn the_horizon_is_the_setting_then_the_calls_left_then_eight() {
+        let inputs =
+            |budget: &ContextBudget, left| budget.inputs(1_000, false, None, 0, left).turns;
+        let mut budget = budget();
+        assert_eq!(inputs(&budget, None), DEFAULT_HORIZON);
+        assert_eq!(inputs(&budget, Some(3)), 3);
+        assert_eq!(inputs(&budget, Some(0)), 1);
+        budget.policy.horizon_turns = Some(20);
+        assert_eq!(inputs(&budget, Some(3)), 20);
+    }
+
+    #[test]
+    fn only_the_last_decisions_are_kept() {
+        let mut budget = budget();
+        let inputs = budget.inputs(1_000, false, None, 0, None);
+        for at in 0..5 {
+            let mut decision = budget.decide(&inputs);
+            decision.inputs.prompt = at;
+            budget.remember(decision);
+        }
+        let prompts = budget
+            .recent()
+            .iter()
+            .map(|decision| decision.inputs.prompt)
+            .collect::<Vec<_>>();
+        assert_eq!(prompts, [2, 3, 4]);
     }
 }

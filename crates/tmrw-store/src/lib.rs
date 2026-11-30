@@ -13,7 +13,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use tmrw_provider::{AccountSwitch, CacheTurn, MissCause, Role, SharedMessage};
 
 pub use tmrw_core::INTERRUPTED;
-use tmrw_core::{ContextEdit, JournaledEdit, JournaledMessage};
+use tmrw_core::{ContextEdit, Decision, JournaledEdit, JournaledMessage};
 pub use writer::Writer;
 
 /// Messages read per query when a session is loaded: memory stays bounded by the page.
@@ -36,7 +36,9 @@ pub enum Error {
 /// committed before the edit, which tells a resume where to apply it. Version 5 adds
 /// `tool_outputs`, the full text of the tool results that the model was shown cut (ADR 0018):
 /// `seq` is the number in the `output:<seq>` reference the cut result carries. Version 6 adds
-/// `cache_turns`, what the prompt cache did on each call to the model (ADR 0018).
+/// `cache_turns`, what the prompt cache did on each call to the model (ADR 0018). Version 7 adds
+/// `context_decisions`, what the cost model decided about the context and the calculation that led
+/// to it: `seq` is the number in the `own_edit(<seq>)` cause of the cache miss the rewrite made.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -95,6 +97,17 @@ CREATE INDEX IF NOT EXISTS cache_turns_by_session ON cache_turns(session_id, seq
 CREATE TRIGGER IF NOT EXISTS cache_turns_no_update BEFORE UPDATE ON cache_turns
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS cache_turns_no_delete BEFORE DELETE ON cache_turns
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TABLE IF NOT EXISTS context_decisions (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    decision TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS context_decisions_by_session ON context_decisions(session_id, seq);
+CREATE TRIGGER IF NOT EXISTS context_decisions_no_update BEFORE UPDATE ON context_decisions
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS context_decisions_no_delete BEFORE DELETE ON context_decisions
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS context_edits_no_update BEFORE UPDATE ON context_edits
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
@@ -324,6 +337,35 @@ impl Journal {
         insert_cache_turn(&self.conn, session_id, turn)
     }
 
+    /// Records what the cost model decided about the context, and returns its number: the one
+    /// `own_edit(<id>)` names as the cause of the cache miss that follows a rewrite.
+    pub fn record_decision(&self, session_id: &str, decision: &Decision) -> Result<u64, Error> {
+        insert_decision(&self.conn, session_id, decision)?;
+        Ok(u64::try_from(self.conn.last_insert_rowid()).unwrap_or_default())
+    }
+
+    /// The decisions of a session with their numbers, oldest first. A row that this version does
+    /// not read (a decision of a later one) is left out.
+    pub fn decisions(&self, session_id: &str) -> Result<Vec<(u64, Decision)>, Error> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT seq, decision FROM context_decisions WHERE session_id = ?1 ORDER BY seq",
+        )?;
+        let rows = statement.query_map([session_id], |row| {
+            Ok((
+                u64::try_from(row.get::<_, i64>(0)?).unwrap_or_default(),
+                row.get::<_, String>(1)?,
+            ))
+        })?;
+        let mut decisions = Vec::new();
+        for row in rows {
+            let (id, json) = row?;
+            if let Ok(decision) = serde_json::from_str(&json) {
+                decisions.push((id, decision));
+            }
+        }
+        Ok(decisions)
+    }
+
     /// The cache turns of a session, oldest first. A cause this version does not know reads as
     /// `unknown`.
     pub fn cache_turns(&self, session_id: &str) -> Result<Vec<CacheTurn>, Error> {
@@ -483,6 +525,10 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
         // `cache_turns` is created with the schema.
         conn.pragma_update(None, "user_version", 6)?;
     }
+    if version < 7 {
+        // `context_decisions` is created with the schema.
+        conn.pragma_update(None, "user_version", 7)?;
+    }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(
         "CREATE INDEX IF NOT EXISTS sessions_by_cwd ON sessions(cwd, parent_id)",
@@ -506,8 +552,21 @@ fn insert_cache_turn(conn: &Connection, session_id: &str, turn: &CacheTurn) -> R
         count(turn.written),
         count(turn.written_1h),
         count(turn.input),
-        turn.miss.map(MissCause::as_str),
+        turn.miss.map(|cause| cause.to_string()),
         turn.idle_secs.map(count),
+        now_ms()
+    ])?;
+    Ok(())
+}
+
+/// Inserts a decision: what [`Journal::record_decision`] and the writer thread both do.
+fn insert_decision(conn: &Connection, session_id: &str, decision: &Decision) -> Result<(), Error> {
+    conn.prepare_cached(
+        "INSERT INTO context_decisions (session_id, decision, created_at) VALUES (?1, ?2, ?3)",
+    )?
+    .execute(params![
+        session_id,
+        serde_json::to_string(decision).expect("a decision is plain data"),
         now_ms()
     ])?;
     Ok(())

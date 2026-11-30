@@ -8,11 +8,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
 use rusqlite::{Connection, params};
-use tmrw_core::{ContextEdit, SessionId};
+use tmrw_core::{ContextEdit, Decision, SessionId};
 use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::{Error, Journal, connect, edit_json, insert_cache_turn, now_ms, role_name};
+use crate::{
+    Error, Journal, connect, edit_json, insert_cache_turn, insert_decision, now_ms, role_name,
+};
 
 /// Rows waiting for the thread; a session that finds it full waits for room.
 const CAPACITY: usize = 1024;
@@ -61,6 +63,12 @@ enum Op {
     CacheTurn {
         session: String,
         turn: CacheTurn,
+    },
+    Decision {
+        session: String,
+        decision: Decision,
+        /// Sent the number of the row once it is committed; dropped if it never is.
+        reply: Cell<Option<oneshot::Sender<u64>>>,
     },
     /// Writes nothing: resolves once what is queued before it is committed.
     Barrier,
@@ -199,6 +207,16 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
                 }
             }
             Op::CacheTurn { session, turn } => insert_cache_turn(&tx, session, turn)?,
+            Op::Decision {
+                session,
+                decision,
+                reply,
+            } => {
+                insert_decision(&tx, session, decision)?;
+                if let Some(reply) = reply.take() {
+                    numbered.push((reply, u64::try_from(tx.last_insert_rowid()).unwrap_or(0)));
+                }
+            }
             Op::Barrier => {}
         }
     }
@@ -288,6 +306,23 @@ impl tmrw_core::Journal for Writer {
         self.send(Op::CacheTurn {
             session: session.0.clone(),
             turn: *turn,
+        })
+    }
+
+    fn decision(
+        &self,
+        session: &SessionId,
+        decision: &Decision,
+    ) -> BoxFuture<'static, Option<u64>> {
+        let (reply, number) = oneshot::channel();
+        let committed = self.send(Op::Decision {
+            session: session.0.clone(),
+            decision: decision.clone(),
+            reply: Cell::new(Some(reply)),
+        });
+        Box::pin(async move {
+            committed.await;
+            number.await.ok()
         })
     }
 

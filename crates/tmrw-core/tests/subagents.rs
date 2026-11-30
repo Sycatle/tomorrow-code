@@ -7,8 +7,8 @@ use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
 use serde_json::{Value, json};
 use tmrw_core::{
-    AgentConfig, Child, Command, Event, ResumedHistory, SessionId, SubagentHost, Subagents,
-    ToolOutputBudget,
+    AgentConfig, Child, Command, ContextPolicy, Event, ResumedHistory, SessionId, SubagentHost,
+    Subagents, ToolOutputBudget,
 };
 use tmrw_provider::{
     ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role, SharedMessage,
@@ -239,6 +239,7 @@ impl Core {
             background.clone(),
             None,
             ToolOutputBudget::default(),
+            ContextPolicy::default(),
         );
         let task: Arc<dyn Tool> = Arc::new(Task::new(
             background.clone(),

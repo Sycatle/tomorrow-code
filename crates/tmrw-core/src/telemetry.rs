@@ -6,9 +6,10 @@
 //! answer to `Command::Context`: the parts of the request, the window, and the ledger.
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tmrw_context::BYTES_PER_TOKEN;
+use tmrw_context::{Autocompact, BYTES_PER_TOKEN, Decision};
 use tmrw_provider::{
     CacheMiss, CacheMode, CacheTurn, Capabilities, ContentBlock, MissCause, Usage,
 };
@@ -81,6 +82,13 @@ pub struct ContextReport {
     pub cache: CacheSummary,
     /// The tool results shown cut to their budget.
     pub bounded: BoundedOutputs,
+    /// Where the quality zone of the model starts, in tokens: past it the cost model shrinks the
+    /// context and the tool results.
+    pub quality: u64,
+    /// Whether the cost model rewrites the context by itself.
+    pub autocompact: Autocompact,
+    /// The last decisions of the cost model, the oldest first.
+    pub decisions: Vec<Decision>,
 }
 
 /// The calls of a session, seen from the cache.
@@ -92,7 +100,14 @@ pub(crate) struct CacheLedger {
     /// diagnosis, a move to another account, an edit of the conversation since the last call.
     diagnosed: Option<CacheMiss>,
     switched: bool,
-    edited: bool,
+    /// The session rewrote its conversation since the last call, by the decision of that number
+    /// when the journal kept it.
+    edited: Option<Option<u64>>,
+    /// When the last counted call ended: the cache entry it left lives from then.
+    last_at: Option<Instant>,
+    /// The conversation had a past before this run, whose cache entry is long gone if this run has
+    /// made no call.
+    past: bool,
     turns: u64,
     misses: BTreeMap<MissCause, u64>,
     total: Usage,
@@ -110,7 +125,9 @@ impl CacheLedger {
             cached: capabilities.cache != CacheMode::None,
             diagnosed: None,
             switched: false,
-            edited: false,
+            edited: None,
+            last_at: None,
+            past: false,
             turns: 0,
             misses: BTreeMap::new(),
             total: Usage::default(),
@@ -122,8 +139,14 @@ impl CacheLedger {
 
     /// The ledger of a session that goes on after a stop: the `turns` its journal holds are
     /// counted, and the first call of this run is not the first of the conversation.
-    pub(crate) fn resumed(model: &str, capabilities: &Capabilities, turns: &[CacheTurn]) -> Self {
+    pub(crate) fn resumed(
+        model: &str,
+        capabilities: &Capabilities,
+        turns: &[CacheTurn],
+        has_history: bool,
+    ) -> Self {
         let mut ledger = Self::new(model, capabilities);
+        ledger.past = has_history || !turns.is_empty();
         for turn in turns {
             // The journal does not hold what the short calls cost: it is worked out again.
             ledger.record(turn.short_by(ledger.last.as_ref(), ledger.step));
@@ -160,19 +183,30 @@ impl CacheLedger {
         self.switched = true;
     }
 
-    /// The session rewrote its conversation: the next call sends another prefix.
-    pub(crate) fn edited(&mut self) {
-        self.edited = true;
+    /// The session rewrote its conversation, on the decision `decision` of the journal: the next
+    /// call sends another prefix.
+    pub(crate) fn edited(&mut self, decision: Option<u64>) {
+        self.edited = Some(decision);
+    }
+
+    /// Whether the cache entry of the conversation is gone, for a cache that lives `ttl`: the
+    /// last call is older than that, or this run has made none and the conversation has a past.
+    pub(crate) fn cold(&self, ttl: Duration) -> bool {
+        match self.last_at {
+            Some(at) => at.elapsed() >= ttl,
+            None => self.past,
+        }
     }
 
     /// Closes the call that ran with `usage`. `None` when the provider counted nothing.
     pub(crate) fn finish(&mut self, usage: &Usage) -> Option<CacheTurn> {
         let diagnosed = self.diagnosed.take();
         let switched = std::mem::take(&mut self.switched);
-        let edited = std::mem::take(&mut self.edited);
+        let edited = self.edited.take();
         if usage.context_tokens() == 0 {
             return None;
         }
+        self.last_at = Some(Instant::now());
         // A provider that says nothing still tells a call that read nothing.
         let silent = self.cached && usage.cache_read_input_tokens == 0;
         let miss = diagnosed.or_else(|| {
@@ -188,7 +222,11 @@ impl CacheLedger {
             cause: match miss.cause {
                 MissCause::PrefixMismatch => miss.cause,
                 _ if switched => MissCause::AccountSwitched,
-                MissCause::FirstTurn | MissCause::Unknown if edited => MissCause::OwnEdit,
+                MissCause::FirstTurn | MissCause::Unknown | MissCause::MessagesChanged
+                    if edited.is_some() =>
+                {
+                    MissCause::OwnEdit(edited.flatten())
+                }
                 // The provider of this run has not seen the conversation: its cache may well be
                 // warm from the run before.
                 MissCause::FirstTurn if self.turns > 0 => MissCause::Unknown,
@@ -285,6 +323,9 @@ impl Session {
             parts,
             cache: self.cache.summary(),
             bounded: self.outputs.summary(),
+            quality: self.budget.window().quality(),
+            autocompact: self.budget.autocompact(),
+            decisions: self.budget.recent(),
         }
     }
 
@@ -349,7 +390,7 @@ mod tests {
             CacheTurn::new(&usage(10, 0, 900), Some(miss(MissCause::FirstTurn))),
             CacheTurn::new(&usage(10, 900, 40), None),
         ];
-        let mut ledger = CacheLedger::resumed("claude-sonnet-4-5", &capabilities, &before);
+        let mut ledger = CacheLedger::resumed("claude-sonnet-4-5", &capabilities, &before, true);
 
         let summary = ledger.summary();
         assert_eq!(summary.turns, 2);
@@ -400,7 +441,7 @@ mod tests {
                 ..*turn
             })
             .collect();
-        let resumed = CacheLedger::resumed("gemini-4-pro", &capabilities, &journaled);
+        let resumed = CacheLedger::resumed("gemini-4-pro", &capabilities, &journaled, true);
         assert_eq!(resumed.summary().reprocessed, 3_800);
 
         // A provider with no minimum never has any.
@@ -433,7 +474,7 @@ mod tests {
         ledger.diagnosed(miss(MissCause::TtlExpired));
         let expired = ledger.finish(&usage(10, 0, 900)).unwrap();
         ledger.diagnosed(miss(MissCause::Unknown));
-        ledger.edited();
+        ledger.edited(Some(12));
         let edited = ledger.finish(&usage(10, 0, 900)).unwrap();
         ledger.diagnosed(miss(MissCause::FirstTurn));
         ledger.switched();
@@ -442,11 +483,15 @@ mod tests {
         ledger.switched();
         let mismatch = ledger.finish(&usage(10, 800, 100)).unwrap();
         ledger.diagnosed(miss(MissCause::TtlExpired));
-        ledger.edited();
+        ledger.edited(None);
         let late = ledger.finish(&usage(10, 0, 900)).unwrap();
+        ledger.diagnosed(miss(MissCause::MessagesChanged));
+        ledger.edited(None);
+        let changed = ledger.finish(&usage(10, 0, 900)).unwrap();
 
         assert_eq!(expired.miss, Some(MissCause::TtlExpired));
-        assert_eq!(edited.miss, Some(MissCause::OwnEdit));
+        assert_eq!(edited.miss, Some(MissCause::OwnEdit(Some(12))));
+        assert_eq!(changed.miss, Some(MissCause::OwnEdit(None)));
         assert_eq!(switched.miss, Some(MissCause::AccountSwitched));
         assert_eq!(mismatch.miss, Some(MissCause::PrefixMismatch));
         assert_eq!(
@@ -457,10 +502,29 @@ mod tests {
     }
 
     #[test]
+    fn a_cache_is_cold_once_its_ttl_is_over_or_before_the_first_call_of_a_resume() {
+        let capabilities = Capabilities {
+            cache: CacheMode::Breakpoints,
+            ..Capabilities::default()
+        };
+        let ttl = Duration::from_secs(300);
+        let mut fresh = ledger(CacheMode::Breakpoints);
+        let mut resumed = CacheLedger::resumed("claude-sonnet-4-5", &capabilities, &[], true);
+
+        assert!(!fresh.cold(ttl), "nothing was ever cached");
+        assert!(resumed.cold(ttl), "the entry of the run before is gone");
+        for ledger in [&mut fresh, &mut resumed] {
+            ledger.finish(&usage(10, 0, 900));
+            assert!(!ledger.cold(ttl));
+            assert!(ledger.cold(Duration::ZERO));
+        }
+    }
+
+    #[test]
     fn an_edit_explains_the_next_call_only() {
         let mut ledger = ledger(CacheMode::Breakpoints);
         ledger.finish(&usage(10, 0, 900));
-        ledger.edited();
+        ledger.edited(None);
         ledger.diagnosed(miss(MissCause::Unknown));
         ledger.finish(&usage(10, 0, 900));
 

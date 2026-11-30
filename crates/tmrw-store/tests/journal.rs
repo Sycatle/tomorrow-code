@@ -1,5 +1,8 @@
 use serde_json::json;
-use tmrw_core::{CompactTrigger, ContextEdit, Journal as _, JournaledMessage, SessionId};
+use tmrw_core::{
+    Action, Candidate, CompactTrigger, ContextEdit, CostInputs, Decision, Journal as _,
+    JournaledMessage, Reason, SessionId,
+};
 use tmrw_provider::{
     AccountSwitch, CacheTurn, ContentBlock, ImageSource, Message, MissCause, Recorded, Role,
     SharedMessage,
@@ -565,13 +568,18 @@ fn a_version_3_journal_gains_the_context_edits_and_keeps_its_rows() {
     let version: i64 = rusqlite_connection(&path)
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     assert_eq!(
         Journal::open(&path).unwrap().output("old", 1).unwrap(),
         None,
         "the outputs table exists after the migration"
     );
     assert!(journal_cache_turns_exist(&path));
+    assert!(
+        rusqlite_connection(&path)
+            .prepare("SELECT 1 FROM context_decisions")
+            .is_ok()
+    );
 }
 
 fn journal_cache_turns_exist(path: &std::path::Path) -> bool {
@@ -691,6 +699,104 @@ async fn the_writer_journals_the_cache_turns_of_a_session() {
     writer.cache_turn(&id, &turn).await;
 
     assert_eq!(journal.cache_turns("s1").unwrap(), [turn]);
+}
+
+fn decision(action: Action, prompt: u64) -> Decision {
+    let inputs = CostInputs {
+        prompt,
+        tail: 1_000,
+        freed: 40_000,
+        summary: 8_000,
+        kept: 9_000,
+        turns: 8,
+        cold: true,
+        quality: 200_000,
+        hard: 900_000,
+    };
+    Decision {
+        action,
+        reason: Reason::Cost,
+        inputs,
+        options: vec![
+            Candidate {
+                action: Action::Continue,
+                cost: 0.0,
+                gain: 0.0,
+                net: 0.0,
+            },
+            Candidate {
+                action,
+                cost: -12.5,
+                gain: 3.25,
+                net: 26.0,
+            },
+        ],
+    }
+}
+
+#[test]
+fn decisions_round_trip_with_their_numbers_and_are_append_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    journal.open_session("s1", "/work").unwrap();
+    journal.open_session("s2", "/work").unwrap();
+    let decisions = [
+        decision(Action::Mask, 150_000),
+        decision(Action::Compact, 300_000),
+    ];
+
+    let ids: Vec<u64> = decisions
+        .iter()
+        .map(|decision| journal.record_decision("s1", decision).unwrap())
+        .collect();
+    let other = journal
+        .record_decision("s2", &decision(Action::Mask, 1))
+        .unwrap();
+
+    assert!(ids[0] < ids[1] && ids[1] < other);
+    assert_eq!(
+        journal.decisions("s1").unwrap(),
+        [
+            (ids[0], decisions[0].clone()),
+            (ids[1], decisions[1].clone())
+        ]
+    );
+    assert_eq!(journal.decisions("s2").unwrap().len(), 1);
+    drop(journal);
+
+    let raw = rusqlite_connection(&dir.path().join("journal.db"));
+    assert!(
+        raw.execute("UPDATE context_decisions SET decision = '{}'", [])
+            .is_err()
+    );
+    assert!(raw.execute("DELETE FROM context_decisions", []).is_err());
+}
+
+#[tokio::test]
+async fn the_writer_gives_the_id_of_a_decision_which_a_later_miss_names_as_its_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    journal.open_session("s1", "/work").unwrap();
+    let writer = Writer::start(&path).unwrap();
+    let id = SessionId("s1".into());
+    let decided = decision(Action::Compact, 300_000);
+
+    let first = writer.decision(&id, &decided).await.unwrap();
+    let second = writer.decision(&id, &decided).await.unwrap();
+    assert!(second > first);
+    let turn = cache_turn(0, Some(MissCause::OwnEdit(Some(second))));
+    writer.cache_turn(&id, &turn).await;
+
+    assert_eq!(
+        journal.decisions("s1").unwrap(),
+        [(first, decided.clone()), (second, decided)]
+    );
+    assert_eq!(journal.cache_turns("s1").unwrap(), [turn]);
+    assert_eq!(
+        turn.miss.unwrap().to_string(),
+        format!("own_edit({second})")
+    );
 }
 
 #[tokio::test]

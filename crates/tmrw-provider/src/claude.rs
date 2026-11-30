@@ -90,6 +90,17 @@ impl ClaudeModel {
     pub fn price_tier(&self) -> Option<u64> {
         (self.line == Line::Haiku && self.at_least(5, 5)).then_some(HAIKU_PRICE_TIER)
     }
+
+    /// What reading a cached token costs, in units of the base input price: a fortieth for
+    /// Fable and Mythos 5.1 and later, a twentieth for Opus and Sonnet 5.5 and later, a tenth
+    /// for the others.
+    pub fn cache_read_ratio(&self) -> f64 {
+        match self.line {
+            Line::Fable | Line::Mythos if self.at_least(5, 1) => 0.025,
+            Line::Opus | Line::Sonnet if self.at_least(5, 5) => 0.05,
+            _ => 0.1,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -167,6 +178,24 @@ mod tests {
         assert_eq!(model("claude-haiku-5-5").price_tier(), Some(100_000));
         for name in ["claude-haiku-4-5", "claude-sonnet-5-5", "claude-fable-5-1"] {
             assert_eq!(model(name).price_tier(), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn reading_the_cache_costs_a_fortieth_a_twentieth_or_a_tenth_by_model() {
+        for name in ["claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-1"] {
+            assert_eq!(model(name).cache_read_ratio(), 0.025, "{name}");
+        }
+        for name in ["claude-opus-5-5", "claude-sonnet-5-5"] {
+            assert_eq!(model(name).cache_read_ratio(), 0.05, "{name}");
+        }
+        for name in [
+            "claude-haiku-5-5",
+            "claude-opus-4-8",
+            "claude-sonnet-4-5",
+            "claude-fable",
+        ] {
+            assert_eq!(model(name).cache_read_ratio(), 0.1, "{name}");
         }
     }
 }

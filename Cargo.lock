@@ -3024,6 +3024,7 @@ dependencies = [
 name = "tmrw-context"
 version = "0.0.0"
 dependencies = [
+ "serde",
  "tempfile",
  "tmrw-provider",
 ]

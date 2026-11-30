@@ -10,7 +10,10 @@ mod schema;
 mod store;
 mod tuning;
 
-pub use config::{Config, ConfigError, ToolOutputSettings, project_root};
+pub use config::{
+    AutocompactSetting, Config, ConfigError, ContextSettings, PriceSettings, ToolOutputSettings,
+    project_root,
+};
 pub use dirs::{Dirs, NoHome};
 pub use jsonc::to_json as jsonc_to_json;
 pub use jsonc_edit::{Document, EditError};

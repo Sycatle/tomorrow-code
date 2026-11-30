@@ -42,6 +42,11 @@ pub(super) struct Cell {
     /// at one pointer a cell, since an assembly that learned it would visit the new messages a
     /// second time at each request.
     first_user: Option<(usize, SharedMessage)>,
+    /// Whether an image is in this message or in one before it: the cache diagnostics compare it
+    /// from one request to the next, without walking the history.
+    images: bool,
+    /// The blocks of this message and of those before it.
+    blocks: u64,
     /// Added by one request for itself (the results that close an interrupted call): no
     /// assembled prefix is kept at it, since the session never holds it.
     provisional: bool,
@@ -58,12 +63,16 @@ impl Cell {
             None if message.role() == Role::User => Some((index, message.clone())),
             kept => kept,
         };
+        let images = message.has_images() || prev.is_some_and(|prev| prev.images);
+        let blocks = u64::from(message.block_count()) + prev.map_or(0, |prev| prev.blocks);
         Arc::new(Cell {
             prev: prev.cloned(),
             index,
             message,
             references,
             first_user,
+            images,
+            blocks,
             provisional,
         })
     }
@@ -162,9 +171,18 @@ impl Transcript {
         messages
     }
 
+    /// Whether an image is anywhere in the conversation.
+    pub(crate) fn has_images(&self) -> bool {
+        self.head.as_ref().is_some_and(|head| head.images)
+    }
+
+    /// The blocks of all the messages.
+    pub(crate) fn block_count(&self) -> u64 {
+        self.head.as_ref().map_or(0, |head| head.blocks)
+    }
+
     /// The messages, first to last. Costs the length of the transcript: a request does not call
     /// it.
-    #[cfg(any(test, feature = "bench"))]
     pub fn iter(&self) -> std::vec::IntoIter<&SharedMessage> {
         self.range(0, self.len()).into_iter()
     }

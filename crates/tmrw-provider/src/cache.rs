@@ -5,12 +5,15 @@
 //! the lifetime of the entry is to blame. [`CacheTurn`] is what a session records of one call.
 
 use std::collections::HashMap;
+use std::fmt;
+use std::str::FromStr;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use crate::Usage;
+use crate::shared::{SharedMessage, Transcript};
 
 /// The lifetime of the entry that holds the tools and the system.
 pub(crate) const PREFIX_TTL: Duration = Duration::from_secs(3600);
@@ -21,10 +24,15 @@ const RETENTION: Duration = Duration::from_secs(24 * 3600);
 /// The shortest prefix the API caches. Anthropic's is 512 tokens on the recent Claude models and
 /// 1 024 on the others: a request under the greater one may legitimately read and write nothing.
 const MIN_CACHEABLE_TOKENS: u64 = 1_024;
+/// How many blocks before a breakpoint the API looks for an entry of the cache: a request that
+/// added more since the previous one cannot find it.
+const LOOKBACK_BLOCKS: u64 = 20;
 
 /// Why a call did not read what it was expected to from the cache.
+///
+/// Written as text (`ttl_expired`, `own_edit(12)`) in the journal and in what a host reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(into = "String", try_from = "String")]
 pub enum MissCause {
     /// Nothing was cached for this conversation yet.
     FirstTurn,
@@ -32,42 +40,126 @@ pub enum MissCause {
     ToolsChanged,
     /// The system prompt or the project context differ from the previous call's.
     SystemChanged,
+    /// The effort differs from the previous call's.
+    EffortChanged,
+    /// The tool choice differs from the previous call's.
+    ToolChoiceChanged,
+    /// An image entered or left the conversation since the previous call.
+    ImagesChanged,
     /// The previous call is older than the lifetime of the prefix entry.
     TtlExpired,
+    /// More than the lookback of the API was added since the previous call: it cannot find its
+    /// entry from the new breakpoint.
+    LookbackExceeded,
     /// Same prefix, within the lifetime, yet nothing was cached: the request is shorter than the
     /// least the API caches.
     BelowMinimum,
+    /// The last message of the previous call is no longer where it was, or the conversation is
+    /// shorter: the messages were changed by something other than the session's own edit.
+    MessagesChanged,
     /// The API reports thinking blocks that failed the prefix check, dropped or let through: what
     /// follows the first of them was not read from the cache, whatever the other diagnostics say.
     PrefixMismatch,
     /// The request moved to another account, which has no cache of this conversation.
     AccountSwitched,
-    /// The session rewrote its own conversation (masking, compaction) since the previous call.
-    OwnEdit,
+    /// The session rewrote its own conversation (masking, compaction) since the previous call,
+    /// by the decision of that id when the journal recorded one.
+    OwnEdit(Option<u64>),
     /// Same prefix, within the lifetime, long enough, yet nothing was read: evicted, or the
     /// provider says nothing.
     Unknown,
 }
 
 impl MissCause {
-    pub fn as_str(self) -> &'static str {
+    /// The name of the cause, without the decision of an `OwnEdit`.
+    pub fn name(self) -> &'static str {
         match self {
             Self::FirstTurn => "first_turn",
             Self::ToolsChanged => "tools_changed",
             Self::SystemChanged => "system_changed",
+            Self::EffortChanged => "effort_changed",
+            Self::ToolChoiceChanged => "tool_choice_changed",
+            Self::ImagesChanged => "images_changed",
             Self::TtlExpired => "ttl_expired",
+            Self::LookbackExceeded => "lookback_exceeded",
             Self::BelowMinimum => "below_minimum",
+            Self::MessagesChanged => "messages_changed",
             Self::PrefixMismatch => "prefix_mismatch",
             Self::AccountSwitched => "account_switched",
-            Self::OwnEdit => "own_edit",
+            Self::OwnEdit(_) => "own_edit",
             Self::Unknown => "unknown",
         }
     }
 }
 
-impl std::fmt::Display for MissCause {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
+impl fmt::Display for MissCause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OwnEdit(Some(decision)) => write!(f, "own_edit({decision})"),
+            _ => f.write_str(self.name()),
+        }
+    }
+}
+
+/// Not a cause this version knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownCause(String);
+
+impl fmt::Display for UnknownCause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "`{}` is not a cause of a cache miss", self.0)
+    }
+}
+
+impl std::error::Error for UnknownCause {}
+
+impl FromStr for MissCause {
+    type Err = UnknownCause;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        const NAMED: [MissCause; 13] = [
+            MissCause::FirstTurn,
+            MissCause::ToolsChanged,
+            MissCause::SystemChanged,
+            MissCause::EffortChanged,
+            MissCause::ToolChoiceChanged,
+            MissCause::ImagesChanged,
+            MissCause::TtlExpired,
+            MissCause::LookbackExceeded,
+            MissCause::BelowMinimum,
+            MissCause::MessagesChanged,
+            MissCause::PrefixMismatch,
+            MissCause::AccountSwitched,
+            MissCause::Unknown,
+        ];
+        if text == "own_edit" {
+            return Ok(Self::OwnEdit(None));
+        }
+        if let Some(id) = text
+            .strip_prefix("own_edit(")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .and_then(|id| id.parse().ok())
+        {
+            return Ok(Self::OwnEdit(Some(id)));
+        }
+        NAMED
+            .into_iter()
+            .find(|cause| cause.name() == text)
+            .ok_or_else(|| UnknownCause(text.to_owned()))
+    }
+}
+
+impl From<MissCause> for String {
+    fn from(cause: MissCause) -> Self {
+        cause.to_string()
+    }
+}
+
+impl TryFrom<String> for MissCause {
+    type Error = UnknownCause;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
     }
 }
 
@@ -173,13 +265,20 @@ pub(crate) struct Segments {
     pub(crate) tools: [u8; 32],
     /// The system prompt and the frozen project context.
     pub(crate) system: [u8; 32],
+    /// The effort of the request (`output_config.effort`).
+    pub(crate) effort: [u8; 32],
+    /// The tool choice of the request.
+    pub(crate) tool_choice: [u8; 32],
 }
 
 /// Identity of one call for the cache diagnostics: which conversation it belongs to (model and
-/// first user message) and the segments of its cached prefix.
+/// first user message), the segments of its cached prefix and the conversation it sends.
 pub(crate) struct Turn {
     pub(crate) key: [u8; 32],
     pub(crate) segments: Segments,
+    /// The conversation of the request, a handle that costs nothing to hold: it is read on a
+    /// miss only, and only at the message the previous call ended on.
+    pub(crate) messages: Transcript,
     /// The lifetime of the longest entry the call writes: [`PREFIX_TTL`] when the request has a
     /// breakpoint on its prefix (tools, system, frozen context), [`TURN_TTL`] when the end of the
     /// conversation is its only one. Past it, the call can read nothing.
@@ -191,6 +290,39 @@ struct LastTurn {
     at: Instant,
     segments: Segments,
     ttl: Duration,
+    images: bool,
+    blocks: u64,
+    /// How many messages the call sent and the last of them.
+    count: usize,
+    last: Option<SharedMessage>,
+}
+
+impl LastTurn {
+    fn of(turn: &Turn, at: Instant) -> Self {
+        Self {
+            at,
+            segments: turn.segments,
+            ttl: turn.ttl,
+            images: turn.messages.has_images(),
+            blocks: turn.messages.block_count(),
+            count: turn.messages.len(),
+            last: turn.messages.last().cloned(),
+        }
+    }
+
+    /// Whether the conversation of `turn` no longer starts with the one this call sent: shorter,
+    /// or another message where this call ended. Costs the messages added since.
+    fn messages_changed(&self, turn: &Turn) -> bool {
+        let Some(last) = &self.last else {
+            return false;
+        };
+        turn.messages.len() < self.count
+            || turn
+                .messages
+                .range(self.count - 1, self.count)
+                .first()
+                .is_none_or(|now| *now != last)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -211,14 +343,7 @@ impl CacheTracker {
     ) -> Option<CacheMiss> {
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
         last.retain(|_, last| now.saturating_duration_since(last.at) < RETENTION);
-        let previous = last.insert(
-            turn.key,
-            LastTurn {
-                at: now,
-                segments: turn.segments,
-                ttl: turn.ttl,
-            },
-        );
+        let previous = last.insert(turn.key, LastTurn::of(turn, now));
         let idle = previous
             .as_ref()
             .map(|previous| now.saturating_duration_since(previous.at));
@@ -236,16 +361,27 @@ impl CacheTracker {
                 idle_secs: None,
             });
         };
-        let cause = if previous.segments.tools != turn.segments.tools {
+        let (before, now) = (&previous.segments, &turn.segments);
+        let cause = if before.tools != now.tools {
             MissCause::ToolsChanged
-        } else if previous.segments.system != turn.segments.system {
+        } else if before.system != now.system {
             MissCause::SystemChanged
+        } else if before.effort != now.effort {
+            MissCause::EffortChanged
+        } else if before.tool_choice != now.tool_choice {
+            MissCause::ToolChoiceChanged
+        } else if previous.images != turn.messages.has_images() {
+            MissCause::ImagesChanged
         } else if idle > previous.ttl {
             MissCause::TtlExpired
+        } else if turn.messages.block_count().saturating_sub(previous.blocks) > LOOKBACK_BLOCKS {
+            MissCause::LookbackExceeded
         } else if usage.cache_creation_input_tokens == 0
             && usage.context_tokens() < MIN_CACHEABLE_TOKENS
         {
             MissCause::BelowMinimum
+        } else if previous.messages_changed(turn) {
+            MissCause::MessagesChanged
         } else {
             MissCause::Unknown
         };
@@ -257,13 +393,27 @@ impl CacheTracker {
 mod tests {
     use super::*;
 
+    use crate::{ContentBlock, Message, Role};
+
+    /// An entry of the simulated cache: what the call that wrote it sent, and when.
+    struct Entry {
+        segments: Segments,
+        written_at: Instant,
+        ttl: Duration,
+        messages: Vec<SharedMessage>,
+        images: bool,
+        blocks: u64,
+    }
+
     /// A provider with a prompt cache, as far as the diagnostics see it: an entry per
-    /// conversation that holds the segments it was written with, for the lifetime of the prefix.
-    /// It answers what the API would for a call at a given time, the check of the thinking blocks
-    /// included.
+    /// conversation that holds what it was written with, for its lifetime. It answers what the
+    /// API would for a call at a given time, the check of the thinking blocks included: it reads
+    /// only when the segments, the images, the messages up to where the entry ends and the
+    /// lookback all agree. It does not use the tracker's reasoning: it holds the whole of what it
+    /// was sent.
     #[derive(Default)]
     struct Simulator {
-        written: Option<(Segments, Instant, Duration)>,
+        written: Option<Entry>,
         /// Tokens of the conversation the entry covers.
         covered: u64,
     }
@@ -277,24 +427,37 @@ mod tests {
         tokens: u64,
         /// Thinking blocks sent back on a prefix that is not the one they were signed on.
         stale_thinking: usize,
+        messages: Transcript,
     }
 
     impl Simulator {
         fn serve(&mut self, call: &Call, at: Instant) -> (Usage, usize) {
-            let live = self.written.filter(|(segments, written_at, ttl)| {
-                *segments == call.segments && at.saturating_duration_since(*written_at) <= *ttl
+            let sent = call.messages.messages();
+            let live = self.written.as_ref().filter(|entry| {
+                entry.segments == call.segments
+                    && entry.images == call.messages.has_images()
+                    && at.saturating_duration_since(entry.written_at) <= entry.ttl
+                    && call.messages.block_count().saturating_sub(entry.blocks) <= LOOKBACK_BLOCKS
+                    && sent.starts_with(&entry.messages)
             });
             let cacheable = call.tokens >= MIN_CACHEABLE_TOKENS;
-            let (read, written) = match (live, cacheable) {
-                (Some(_), _) => (
+            let (read, written) = match (live.is_some(), cacheable) {
+                (true, _) => (
                     self.covered.min(call.tokens),
                     call.tokens.saturating_sub(self.covered),
                 ),
-                (None, true) => (0, call.tokens),
-                (None, false) => (0, 0),
+                (false, true) => (0, call.tokens),
+                (false, false) => (0, 0),
             };
             if cacheable {
-                self.written = Some((call.segments, at, call.ttl));
+                self.written = Some(Entry {
+                    segments: call.segments,
+                    written_at: at,
+                    ttl: call.ttl,
+                    messages: sent,
+                    images: call.messages.has_images(),
+                    blocks: call.messages.block_count(),
+                });
                 self.covered = call.tokens;
             }
             (
@@ -313,6 +476,8 @@ mod tests {
         Segments {
             tools: [tools; 32],
             system: [system; 32],
+            effort: [0; 32],
+            tool_choice: [0; 32],
         }
     }
 
@@ -322,6 +487,7 @@ mod tests {
             ttl: PREFIX_TTL,
             tokens,
             stale_thinking: 0,
+            messages: Transcript::new(),
         }
     }
 
@@ -330,6 +496,35 @@ mod tests {
         Call {
             ttl: TURN_TTL,
             ..call(tools, system, tokens)
+        }
+    }
+
+    fn text(role: Role, text: &str) -> SharedMessage {
+        SharedMessage::new(&Message {
+            role,
+            content: vec![ContentBlock::Text { text: text.into() }],
+        })
+    }
+
+    /// A conversation of `count` messages, each a block of its own.
+    fn chat(count: usize) -> Vec<SharedMessage> {
+        (0..count)
+            .map(|at| {
+                let role = if at % 2 == 0 {
+                    Role::User
+                } else {
+                    Role::Assistant
+                };
+                text(role, &format!("message {at}"))
+            })
+            .collect()
+    }
+
+    /// `call` as it is sent with `messages` as its conversation.
+    fn sending(call: Call, messages: Vec<SharedMessage>) -> Call {
+        Call {
+            messages: messages.into(),
+            ..call
         }
     }
 
@@ -347,6 +542,7 @@ mod tests {
                 let turn = Turn {
                     key: [1; 32],
                     segments: call.segments,
+                    messages: call.messages.clone(),
                     ttl: call.ttl,
                 };
                 tracker
@@ -429,6 +625,7 @@ mod tests {
         let turn = Turn {
             key: [1; 32],
             segments: segments(1, 1),
+            messages: Transcript::new(),
             ttl: PREFIX_TTL,
         };
         let usage = |read, written| Usage {
@@ -451,6 +648,7 @@ mod tests {
         let turn = Turn {
             key: [1; 32],
             segments: segments(1, 1),
+            messages: Transcript::new(),
             ttl: PREFIX_TTL,
         };
         let usage = Usage {
@@ -488,6 +686,7 @@ mod tests {
         let turn = |key| Turn {
             key: [key; 32],
             segments: segments(1, 1),
+            messages: Transcript::new(),
             ttl: PREFIX_TTL,
         };
 
@@ -495,6 +694,147 @@ mod tests {
         let miss = tracker.observe(&turn(9), &usage, 0, now);
 
         assert_eq!(miss.map(|miss| miss.cause), Some(MissCause::FirstTurn));
+    }
+
+    /// A conversation that grows by two messages a call, the first `n` of `chat(10)`.
+    fn growing(n: usize) -> Call {
+        sending(call(1, 1, 5_000 + 400 * n as u64), chat(n))
+    }
+
+    #[test]
+    fn a_conversation_that_only_grows_is_not_a_miss() {
+        let causes = run(&[(0, growing(2)), (1, growing(4)), (2, growing(6))]);
+        assert_eq!(causes, [Some(MissCause::FirstTurn), None, None]);
+    }
+
+    #[test]
+    fn another_effort_or_tool_choice_is_a_miss_of_its_own() {
+        let with = |effort, tool_choice, n| {
+            let mut next = growing(n);
+            next.segments.effort = [effort; 32];
+            next.segments.tool_choice = [tool_choice; 32];
+            next
+        };
+        let causes = run(&[
+            (0, with(0, 0, 2)),
+            (1, with(5, 0, 4)),
+            (2, with(5, 7, 6)),
+            (3, with(5, 7, 8)),
+        ]);
+        assert_eq!(causes[1], Some(MissCause::EffortChanged));
+        assert_eq!(causes[2], Some(MissCause::ToolChoiceChanged));
+        assert_eq!(causes[3], None);
+        // Both at once: the effort comes first.
+        let causes = run(&[(0, with(0, 0, 2)), (1, with(5, 7, 4))]);
+        assert_eq!(causes[1], Some(MissCause::EffortChanged));
+    }
+
+    #[test]
+    fn an_image_that_enters_or_leaves_the_conversation_is_a_miss_of_the_images() {
+        let image = SharedMessage::new(&Message {
+            role: Role::User,
+            content: vec![ContentBlock::Image {
+                source: crate::ImageSource::base64("image/png", b"AA"),
+            }],
+        });
+        let mut with_image = chat(3);
+        with_image.push(image);
+        let mut later = with_image.clone();
+        later.push(text(Role::Assistant, "seen"));
+        let causes = run(&[
+            (0, sending(call(1, 1, 5_000), chat(3))),
+            (1, sending(call(1, 1, 5_400), with_image)),
+            (2, sending(call(1, 1, 5_800), later)),
+            // A rewrite that drops it.
+            (3, sending(call(1, 1, 6_000), chat(2))),
+        ]);
+        assert_eq!(causes[1], Some(MissCause::ImagesChanged));
+        assert_eq!(causes[2], None, "an image that stays changes nothing");
+        assert_eq!(causes[3], Some(MissCause::ImagesChanged));
+    }
+
+    #[test]
+    fn more_than_twenty_blocks_since_the_previous_call_is_a_lookback_miss() {
+        let causes = run(&[
+            (0, sending(call(1, 1, 5_000), chat(2))),
+            (1, sending(call(1, 1, 9_000), chat(22))),
+        ]);
+        assert_eq!(causes[1], None, "twenty blocks are within the lookback");
+        let causes = run(&[
+            (0, sending(call(1, 1, 5_000), chat(2))),
+            (1, sending(call(1, 1, 9_000), chat(23))),
+        ]);
+        assert_eq!(causes[1], Some(MissCause::LookbackExceeded));
+    }
+
+    #[test]
+    fn a_message_that_is_no_longer_where_the_previous_call_ended_is_a_miss_of_the_messages() {
+        let mut edited = chat(6);
+        edited[3] = text(Role::Assistant, "an answer that was rewritten");
+        let causes = run(&[
+            (0, sending(call(1, 1, 5_000), chat(4))),
+            (1, sending(call(1, 1, 5_400), edited)),
+        ]);
+        assert_eq!(causes[1], Some(MissCause::MessagesChanged));
+        // A shorter conversation too.
+        let causes = run(&[
+            (0, sending(call(1, 1, 5_000), chat(6))),
+            (1, sending(call(1, 1, 5_400), chat(3))),
+        ]);
+        assert_eq!(causes[1], Some(MissCause::MessagesChanged));
+    }
+
+    #[test]
+    fn the_causes_come_in_the_order_the_api_checks_them() {
+        let mut every = sending(call(2, 2, 9_000), chat(40));
+        every.segments.effort = [1; 32];
+        every.segments.tool_choice = [1; 32];
+        let causes = run(&[(0, sending(call(1, 1, 5_000), chat(2))), (120, every)]);
+        assert_eq!(causes[1], Some(MissCause::ToolsChanged));
+        let mut late = sending(call(1, 1, 9_000), chat(40));
+        late.segments.system = [2; 32];
+        let causes = run(&[(0, sending(call(1, 1, 5_000), chat(2))), (120, late)]);
+        assert_eq!(causes[1], Some(MissCause::SystemChanged));
+        // Expired, and a lookback too: the expiry is told first.
+        let causes = run(&[
+            (0, sending(call(1, 1, 5_000), chat(2))),
+            (120, sending(call(1, 1, 9_000), chat(40))),
+        ]);
+        assert_eq!(causes[1], Some(MissCause::TtlExpired));
+        // Below the minimum, and a message changed: the minimum is told first.
+        let mut changed = chat(4);
+        changed[1] = text(Role::Assistant, "other");
+        let causes = run(&[
+            (0, sending(call(1, 1, 300), chat(2))),
+            (1, sending(call(1, 1, 400), changed)),
+        ]);
+        assert_eq!(causes[1], Some(MissCause::BelowMinimum));
+    }
+
+    #[test]
+    fn a_cause_is_written_as_text_with_the_decision_of_an_own_edit() {
+        for (cause, text) in [
+            (MissCause::FirstTurn, "first_turn"),
+            (MissCause::EffortChanged, "effort_changed"),
+            (MissCause::ToolChoiceChanged, "tool_choice_changed"),
+            (MissCause::ImagesChanged, "images_changed"),
+            (MissCause::MessagesChanged, "messages_changed"),
+            (MissCause::LookbackExceeded, "lookback_exceeded"),
+            (MissCause::OwnEdit(None), "own_edit"),
+            (MissCause::OwnEdit(Some(12)), "own_edit(12)"),
+        ] {
+            assert_eq!(cause.to_string(), text);
+            assert_eq!(text.parse::<MissCause>(), Ok(cause));
+            assert_eq!(serde_json::to_value(cause).unwrap(), text);
+            assert_eq!(
+                serde_json::from_value::<MissCause>(text.into()).unwrap(),
+                cause
+            );
+        }
+        assert_eq!(MissCause::OwnEdit(Some(12)).name(), "own_edit");
+        assert!("own_edit(x)".parse::<MissCause>().is_err());
+        assert!("nonsense".parse::<MissCause>().is_err());
+        assert!(MissCause::OwnEdit(Some(1)) < MissCause::OwnEdit(Some(2)));
     }
 
     #[test]

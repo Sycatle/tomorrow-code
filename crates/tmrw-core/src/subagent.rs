@@ -6,6 +6,7 @@
 
 use std::sync::{Arc, OnceLock, Weak};
 
+use tmrw_context::ContextPolicy;
 use tmrw_provider::{ANTHROPIC, Effort, ErrorKind, Provider, route};
 use tmrw_tools::{
     Background, MAX_DEPTH, OnBehalfOf, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry,
@@ -57,24 +58,31 @@ pub struct Subagents {
     background: Arc<Background>,
     journal: Option<Arc<dyn Journal>>,
     tool_output: Arc<ToolOutputBudget>,
+    context: ContextPolicy,
     /// Held weakly: the main registry owns `Task`, which owns this runner.
     task: OnceLock<Weak<dyn Tool>>,
 }
 
 impl Subagents {
     /// `journal` is the one of the sessions that launch them, `tool_output` their budget for the
-    /// results of their tools.
+    /// results of their tools, `context` the settings of their context. Nobody waits for a
+    /// subagent: whatever `context` says, it is not interactive.
     pub fn new(
         host: Arc<dyn SubagentHost>,
         background: Arc<Background>,
         journal: Option<Arc<dyn Journal>>,
         tool_output: ToolOutputBudget,
+        context: ContextPolicy,
     ) -> Arc<Self> {
         Arc::new(Self {
             host,
             background,
             journal,
             tool_output: Arc::new(tool_output),
+            context: ContextPolicy {
+                interactive: false,
+                ..context
+            },
             task: OnceLock::new(),
         })
     }
@@ -130,7 +138,7 @@ impl SubagentRunner for Subagents {
                 .host
                 .effort()
                 .or(tmrw_context::Profile::of(&model).effort()),
-            budget: ContextBudget::new(&model, capabilities.max_context)
+            budget: ContextBudget::new(&model, capabilities.max_context, self.context.clone())
                 .with_server_compaction(capabilities.server_compaction),
             outputs: ToolOutputs::new(
                 SessionId(id.clone()),

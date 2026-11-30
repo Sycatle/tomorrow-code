@@ -11,19 +11,22 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
+use tmrw_context::PriceOverride;
 use tmrw_core::{
-    AgentConfig, Command, CompactTrigger, ContextEdit, Core, Event, Journal, JournaledEdit,
-    JournaledMessage, ResumedHistory, SessionId,
+    Action, AgentConfig, Autocompact, Command, CompactTrigger, ContextChange, ContextEdit,
+    ContextPolicy, Core, Decision, Event, Journal, JournaledEdit, JournaledMessage, Reason,
+    ResumedHistory, SessionId,
 };
 use tmrw_provider::{
-    AccountSwitch, Capabilities, Compacted, Compaction, ContentBlock, ErrorKind, Message, Provider,
-    ProviderError, Request, Role, SharedMessage, StopReason, StreamEvent, ToolSpec, Usage,
+    AccountSwitch, CacheMode, CacheTurn, Capabilities, Compacted, Compaction, ContentBlock,
+    ErrorKind, Message, MissCause, Provider, ProviderError, Request, Role, SharedMessage,
+    StopReason, StreamEvent, ToolSpec, Usage,
 };
 use tmrw_tools::{Tool, ToolRegistry};
 use tokio::sync::mpsc;
 
-/// The window of the simulated model, in tokens. The compaction starts at 80 % of it, the
-/// masking at five eighths of that.
+/// The window of the simulated model, in tokens. The compaction is forced at 90 % of it less the
+/// reply, the masking pays past five eighths of that (the quality zone).
 const WINDOW: u64 = 8_000;
 /// The bytes of the output of each call of the tool.
 const OUTPUT: usize = 3_000;
@@ -298,6 +301,7 @@ impl Provider for Simulated {
         Capabilities {
             max_context: self.window,
             server_compaction: self.server != Server::None,
+            cache: CacheMode::Breakpoints,
             ..Capabilities::default()
         }
     }
@@ -342,9 +346,20 @@ impl Tool for Dump {
 struct RecordingJournal {
     messages: Mutex<Vec<SharedMessage>>,
     edits: Mutex<Vec<JournaledEdit>>,
+    decisions: Mutex<Vec<Decision>>,
+    cache_turns: Mutex<Vec<CacheTurn>>,
 }
 
 impl RecordingJournal {
+    /// What the cost model decided, in order: the number a decision has is its place, from one.
+    fn decisions(&self) -> Vec<Decision> {
+        self.decisions.lock().unwrap().clone()
+    }
+
+    fn cache_turns(&self) -> Vec<CacheTurn> {
+        self.cache_turns.lock().unwrap().clone()
+    }
+
     fn rows(&self) -> Vec<JournaledMessage> {
         self.messages
             .lock()
@@ -392,7 +407,15 @@ impl Journal for RecordingJournal {
         Box::pin(async {})
     }
 
-    fn cache_turn(&self, _: &SessionId, _: &tmrw_provider::CacheTurn) -> BoxFuture<'static, ()> {
+    fn decision(&self, _: &SessionId, decision: &Decision) -> BoxFuture<'static, Option<u64>> {
+        let mut decisions = self.decisions.lock().unwrap();
+        decisions.push(decision.clone());
+        let id = decisions.len() as u64;
+        Box::pin(async move { Some(id) })
+    }
+
+    fn cache_turn(&self, _: &SessionId, turn: &CacheTurn) -> BoxFuture<'static, ()> {
+        self.cache_turns.lock().unwrap().push(*turn);
         Box::pin(async {})
     }
 }
@@ -405,7 +428,31 @@ fn core(provider: Arc<Simulated>, journal: Arc<RecordingJournal>) -> Core {
     core_on("test-model", provider, journal)
 }
 
+/// A model behind a cache that costs nothing to break: a rewrite that frees tokens pays as soon
+/// as the context is past the quality zone, which is what these tests look at.
 fn core_on(model: &str, provider: Arc<Simulated>, journal: Arc<RecordingJournal>) -> Core {
+    core_with(
+        model,
+        ContextPolicy {
+            prices: PriceOverride {
+                read: Some(1.0),
+                write: Some(1.0),
+                output: Some(4.0),
+                ttl: None,
+            },
+            ..ContextPolicy::default()
+        },
+        provider,
+        journal,
+    )
+}
+
+fn core_with(
+    model: &str,
+    policy: ContextPolicy,
+    provider: Arc<Simulated>,
+    journal: Arc<RecordingJournal>,
+) -> Core {
     Core::new(AgentConfig {
         provider,
         tools: Arc::new(|| {
@@ -421,6 +468,7 @@ fn core_on(model: &str, provider: Arc<Simulated>, journal: Arc<RecordingJournal>
         journal: Some(journal),
         max_turns: None,
     })
+    .with_context(policy)
 }
 
 struct Harness {
@@ -828,7 +876,8 @@ async fn an_automatic_compaction_in_the_middle_of_a_turn_bills_the_turn_and_goes
 #[tokio::test]
 async fn a_failed_summary_below_the_window_does_not_stop_the_session_and_is_not_retried_at_each_call()
  {
-    const BIG: u64 = 16_000;
+    // A batch (a tenth of the quality zone) is several turns of growth.
+    const BIG: u64 = 100_000;
     let provider = Simulated::new(BIG);
     provider.summaries(Summaries::Fail);
     let journal = Arc::new(RecordingJournal::default());
@@ -945,8 +994,9 @@ async fn an_interrupt_during_the_summary_of_the_threshold_leaves_the_turn_to_be_
     let provider = Simulated::new(WINDOW);
     provider.summaries(Summaries::Hang);
     let journal = Arc::new(RecordingJournal::default());
+    // A model that is not masked: only the compaction frees tokens.
     let mut session = Harness::open(
-        &core(provider.clone(), journal.clone()),
+        &core_on("claude-sonnet-5-5", provider.clone(), journal.clone()),
         ResumedHistory::default(),
     );
     let mut turns = 0;
@@ -1028,10 +1078,22 @@ fn masks(journal: &RecordingJournal) -> usize {
 async fn the_simulated_api_refuses_a_conversation_masked_after_signed_reasoning() {
     let provider = Simulated::reasoning(WINDOW);
     let journal = Arc::new(RecordingJournal::default());
-    let mut session = Harness::open(
-        &core(provider.clone(), journal.clone()),
-        ResumedHistory::default(),
+    // A summary that costs a lot to write: only the masking pays.
+    let core = core_with(
+        "test-model",
+        ContextPolicy {
+            prices: PriceOverride {
+                read: Some(1.0),
+                write: Some(1.0),
+                output: Some(1_000.0),
+                ttl: None,
+            },
+            ..ContextPolicy::default()
+        },
+        provider.clone(),
+        journal.clone(),
     );
+    let mut session = Harness::open(&core, ResumedHistory::default());
     let mut refused = None;
     for turn in 1..=40 {
         let events = session.turn(&format!("prompt {turn}")).await;
@@ -1181,8 +1243,13 @@ fn reasoning_follows_the_items(request: &Request) -> bool {
 async fn an_openai_session_is_compacted_by_the_provider_with_no_drift_and_resumes_the_same() {
     let provider = Simulated::openai(WINDOW, Server::Compacts);
     let journal = Arc::new(RecordingJournal::default());
+    // The cost model would compact before the provider does: only the ceiling is left to it.
+    let policy = ContextPolicy {
+        autocompact: Autocompact::Off,
+        ..ContextPolicy::default()
+    };
     let mut live = Harness::open(
-        &core_on(GPT, provider.clone(), journal.clone()),
+        &core_with(GPT, policy.clone(), provider.clone(), journal.clone()),
         ResumedHistory::default(),
     );
     let mut compacted = 0;
@@ -1230,8 +1297,9 @@ async fn an_openai_session_is_compacted_by_the_provider_with_no_drift_and_resume
     let resumed_provider = Simulated::openai(WINDOW, Server::Compacts);
     let history = ResumedHistory::replay(&sid(), journal.rows(), journal.edits()).unwrap();
     let mut resumed = Harness::open(
-        &core_on(
+        &core_with(
             GPT,
+            policy,
             resumed_provider.clone(),
             Arc::new(RecordingJournal::default()),
         ),
@@ -1243,6 +1311,69 @@ async fn an_openai_session_is_compacted_by_the_provider_with_no_drift_and_resume
         resumed_provider.requests()[0].messages,
         provider.requests()[requests.len()].messages,
         "the first request after the resume"
+    );
+}
+
+/// A model with a cache that lives five minutes and may be masked, at the prices of its family.
+const CACHED: &str = "claude-sonnet-4-5";
+
+#[tokio::test]
+async fn a_session_resumed_after_its_cache_expired_is_cleaned_before_its_first_send() {
+    let provider = Simulated::new(WINDOW);
+    let journal = Arc::new(RecordingJournal::default());
+    let live = core_with(
+        CACHED,
+        ContextPolicy::default(),
+        provider.clone(),
+        journal.clone(),
+    );
+    let mut session = Harness::open(&live, ResumedHistory::default());
+    for turn in 1..=5 {
+        session.turn(&format!("prompt {turn}")).await;
+    }
+    assert_eq!(
+        masks(&journal),
+        0,
+        "a warm cache is not broken for so little"
+    );
+    assert!(
+        journal
+            .decisions()
+            .iter()
+            .all(|decision| decision.action == Action::Continue)
+    );
+
+    // The next run finds the same conversation with a cache that is gone.
+    let resumed = Simulated::new(WINDOW);
+    let after = Arc::new(RecordingJournal::default());
+    let history = ResumedHistory::replay(&sid(), journal.rows(), journal.edits()).unwrap();
+    let core = core_with(
+        CACHED,
+        ContextPolicy::default(),
+        resumed.clone(),
+        after.clone(),
+    );
+    let mut session = Harness::open(&core, history);
+    let events = session.turn("after the pause").await;
+    assert!(matches!(events.last(), Some(Event::TurnEnd { .. })));
+
+    let first = resumed.requests().remove(0);
+    assert!(
+        told(&first).contains("masked to save context"),
+        "the first send is already cleaned"
+    );
+    assert_eq!(masks(&after), 1);
+    let decisions = after.decisions();
+    let decision = &decisions[0];
+    assert_eq!(
+        (decision.action, decision.reason),
+        (Action::Mask, Reason::Cost)
+    );
+    assert!(decision.inputs.cold);
+    assert_eq!(
+        after.cache_turns()[0].miss,
+        Some(MissCause::OwnEdit(Some(1))),
+        "the miss of the first call names the decision"
     );
 }
 
@@ -1391,4 +1522,82 @@ async fn a_provider_without_compaction_is_never_asked_for_one() {
             .iter()
             .all(|request| request.compaction == Compaction::Off)
     );
+}
+
+#[tokio::test]
+async fn a_pinned_fact_survives_a_compaction_and_is_replayed_on_resume() {
+    const FACT: &str = "the database is postgres 16";
+    let provider = Simulated::new(200_000);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    session.turn("prompt 1").await;
+    session.send(Command::Pin { text: FACT.into() }).await;
+    let Event::ContextChanged { change, .. } = session.next().await else {
+        panic!("a pin is answered with the change");
+    };
+    assert_eq!(change, ContextChange::Pinned { text: FACT.into() });
+    session.turn("prompt 2").await;
+    assert!(matches!(
+        session.compact(None).await,
+        Event::Compacted { .. }
+    ));
+    session.turn("prompt 3").await;
+    assert!(
+        told(&provider.requests().pop().unwrap()).contains(FACT),
+        "the fact is in what the model reads after the summary"
+    );
+
+    let resumed = Simulated::new(200_000);
+    let history = ResumedHistory::replay(&sid(), journal.rows(), journal.edits()).unwrap();
+    let mut session = Harness::open(
+        &core(resumed.clone(), Arc::new(RecordingJournal::default())),
+        history,
+    );
+    session.turn("after").await;
+    let told = told(&resumed.requests()[0]);
+    assert!(told.contains(FACT) && told.contains("continued from a previous conversation"));
+}
+
+#[tokio::test]
+async fn autocompact_off_leaves_the_masking_alone_and_only_the_ceiling_compacts() {
+    let provider = Simulated::new(WINDOW);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    session
+        .send(Command::Autocompact {
+            setting: Autocompact::Off,
+        })
+        .await;
+    let Event::ContextChanged { change, .. } = session.next().await else {
+        panic!("the setting is answered with the change");
+    };
+    assert!(matches!(
+        change,
+        ContextChange::Autocompact {
+            setting: Autocompact::Off,
+            ..
+        }
+    ));
+
+    let mut compacted = 0;
+    for turn in 1..=40 {
+        let events = session.turn(&format!("prompt {turn}")).await;
+        assert!(matches!(events.last(), Some(Event::TurnEnd { .. })));
+        compacted += compactions(&events);
+    }
+    assert!(compacted >= 1, "the ceiling still forces a compaction");
+    assert_eq!(masks(&journal), 0, "nothing else rewrites");
+    assert!(
+        journal
+            .decisions()
+            .iter()
+            .all(|decision| decision.reason == Reason::Ceiling)
+    );
+    assert!(provider.tokens().iter().all(|tokens| *tokens < WINDOW));
 }

@@ -51,23 +51,35 @@ impl ToolOutputBudget {
 
     /// The most bytes the text of a result of `tool` may weigh.
     pub fn limit_bytes(&self, tool: &str) -> usize {
-        let tokens = self
-            .per_tool
-            .get(tool)
-            .copied()
-            .or(self.tokens)
-            .unwrap_or(if tool == "Bash" {
-                BASH_TOKENS
-            } else {
-                DEFAULT_TOKENS
-            })
-            .max(MIN_TOKENS);
+        self.limit_bytes_scaled(tool, 1.0)
+    }
+
+    /// The most bytes a result of `tool` may weigh when the context is past its quality zone and
+    /// the budgets shrink by `scale` (`ContextWindow::tool_output_scale`); never under
+    /// [`MIN_TOKENS`].
+    pub fn limit_bytes_scaled(&self, tool: &str, scale: f64) -> usize {
+        let tokens =
+            self.per_tool
+                .get(tool)
+                .copied()
+                .or(self.tokens)
+                .unwrap_or(if tool == "Bash" {
+                    BASH_TOKENS
+                } else {
+                    DEFAULT_TOKENS
+                });
+        let tokens = ((tokens as f64 * scale.clamp(0.0, 1.0)) as u64).max(MIN_TOKENS);
         usize::try_from(tokens.saturating_mul(BYTES_PER_TOKEN)).unwrap_or(usize::MAX)
     }
 
     /// `text`, the result of `tool`, as it is when it fits the budget; else the cut that holds it.
     pub fn bound(&self, tool: &str, text: String) -> Bounded {
-        let limit = self.limit_bytes(tool);
+        self.bound_scaled(tool, text, 1.0)
+    }
+
+    /// Like [`Self::bound`], with the budget shrunk by `scale`.
+    pub fn bound_scaled(&self, tool: &str, text: String, scale: f64) -> Bounded {
+        let limit = self.limit_bytes_scaled(tool, scale);
         if text.len() <= limit {
             return Bounded::Whole(text);
         }
@@ -184,6 +196,30 @@ mod tests {
         let budget = ToolOutputBudget::new(Some(1), None, BTreeMap::from([("Read".to_owned(), 0)]));
         assert_eq!(budget.limit_bytes("Bash"), 8_000);
         assert_eq!(budget.limit_bytes("Read"), 8_000);
+    }
+
+    #[test]
+    fn past_the_quality_zone_the_budget_shrinks_by_the_scale_down_to_the_floor() {
+        let budget = ToolOutputBudget::default();
+        assert_eq!(budget.limit_bytes_scaled("Bash", 1.0), 30_000);
+        assert_eq!(budget.limit_bytes_scaled("Bash", 0.5), 15_000);
+        assert_eq!(budget.limit_bytes_scaled("Read", 0.5), 50_000);
+        assert_eq!(budget.limit_bytes_scaled("Bash", 0.0), 8_000);
+        assert_eq!(
+            budget.limit_bytes_scaled("Bash", 7.0),
+            30_000,
+            "never above"
+        );
+
+        let text = "x".repeat(20_000);
+        assert!(matches!(
+            budget.bound_scaled("Bash", text.clone(), 1.0),
+            Bounded::Whole(_)
+        ));
+        assert!(matches!(
+            budget.bound_scaled("Bash", text, 0.5),
+            Bounded::Cut(_)
+        ));
     }
 
     #[test]

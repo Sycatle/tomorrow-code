@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use futures::{StreamExt, stream};
 use serde_json::Value;
+use tmrw_context::ContextPolicy;
 use tmrw_provider::{
     AccountSwitch, ContentBlock, Effort, ErrorKind, ImageSource, Message, Provider, Role,
     StopReason, StreamEvent, ToolContent, ToolSpec, Usage,
@@ -17,7 +18,8 @@ use crate::history::History;
 use crate::outputs::ToolOutputs;
 use crate::telemetry::CacheLedger;
 use crate::{
-    Command, CompactTrigger, Event, Journal, ResumedHistory, SessionId, ToolOutputBudget, ansi,
+    Autocompact, Command, CompactTrigger, ContextChange, Event, Journal, ResumedHistory, SessionId,
+    ToolOutputBudget, ansi,
 };
 
 const CHANNEL_CAPACITY: usize = 256;
@@ -57,6 +59,7 @@ pub struct AgentConfig {
 pub struct Core {
     config: Arc<AgentConfig>,
     tool_output: Arc<ToolOutputBudget>,
+    context: Arc<ContextPolicy>,
 }
 
 impl Core {
@@ -64,7 +67,16 @@ impl Core {
         Self {
             config: Arc::new(config),
             tool_output: Arc::default(),
+            context: Arc::default(),
         }
+    }
+
+    /// How the sessions this opens keep their context: when the cost model rewrites it, where the
+    /// quality zone starts, what the margins are. Subagents have their own
+    /// ([`crate::Subagents::new`]).
+    pub fn with_context(mut self, policy: ContextPolicy) -> Self {
+        self.context = Arc::new(policy);
+        self
     }
 
     /// The budget of a tool result in the sessions this opens: what is over it reaches the model
@@ -99,6 +111,12 @@ impl Core {
             events: event_tx,
             approver: Some(Arc::new(desk.clone())),
             frozen_head: history.opens_with_context(),
+            cache: CacheLedger::resumed(
+                &config.model,
+                &capabilities,
+                &cache_turns,
+                !history.is_empty(),
+            ),
             history,
             depth: 0,
             specs: tools.shared_specs(),
@@ -113,9 +131,12 @@ impl Core {
             journal: config.journal.clone(),
             max_turns: config.max_turns,
             calls: 0,
-            budget: ContextBudget::new(&config.model, capabilities.max_context)
-                .with_server_compaction(capabilities.server_compaction),
-            cache: CacheLedger::resumed(&config.model, &capabilities, &cache_turns),
+            budget: ContextBudget::new(
+                &config.model,
+                capabilities.max_context,
+                (*self.context).clone(),
+            )
+            .with_server_compaction(capabilities.server_compaction),
             reads_images: capabilities.images,
         };
         tokio::spawn(run_session(session, command_rx, desk));
@@ -169,6 +190,23 @@ enum Queued {
     Prompt(String, Vec<ImageSource>),
     Compact(Option<String>),
     Context,
+    Autocompact(Autocompact),
+    Pin(String),
+}
+
+impl Queued {
+    /// What a command queues. `Interrupt` and `Permission` are the business of the turn in
+    /// progress and queue nothing.
+    fn of(command: Command) -> Option<Self> {
+        match command {
+            Command::Prompt { text, images } => Some(Queued::Prompt(text, images)),
+            Command::Compact { instructions } => Some(Queued::Compact(instructions)),
+            Command::Context => Some(Queued::Context),
+            Command::Autocompact { setting } => Some(Queued::Autocompact(setting)),
+            Command::Pin { text } => Some(Queued::Pin(text)),
+            Command::Interrupt | Command::Permission { .. } => None,
+        }
+    }
 }
 
 /// Runs `work` until it ends, or until an `Interrupt` cancels it (`None`): dropping it cancels
@@ -186,15 +224,9 @@ async fn until_interrupted<T>(
         tokio::select! {
             outcome = &mut work => break Some(outcome),
             command = commands.recv(), if *commands_open => match command {
-                Some(Command::Prompt { text, images }) => {
-                    queued.push_back(Queued::Prompt(text, images));
-                }
-                Some(Command::Compact { instructions }) => {
-                    queued.push_back(Queued::Compact(instructions));
-                }
-                Some(Command::Context) => queued.push_back(Queued::Context),
                 Some(Command::Interrupt) => break None,
                 Some(Command::Permission { id, answer }) => desk.answer(&id, answer),
+                Some(command) => queued.extend(Queued::of(command)),
                 None => *commands_open = false,
             },
         }
@@ -209,14 +241,15 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
             Some(next) => next,
             None if !commands_open => return,
             None => match commands.recv().await {
-                Some(Command::Prompt { text, images }) => Queued::Prompt(text, images),
-                Some(Command::Compact { instructions }) => Queued::Compact(instructions),
-                Some(Command::Context) => Queued::Context,
                 Some(Command::Interrupt) => continue,
                 Some(Command::Permission { id, answer }) => {
                     desk.answer(&id, answer);
                     continue;
                 }
+                Some(command) => match Queued::of(command) {
+                    Some(next) => next,
+                    None => continue,
+                },
                 None => return,
             },
         };
@@ -240,7 +273,7 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
             },
             Queued::Compact(instructions) => {
                 until_interrupted(
-                    session.compact(CompactTrigger::Manual, instructions),
+                    session.compact(CompactTrigger::Manual, instructions, None),
                     &mut commands,
                     &mut queued,
                     &mut commands_open,
@@ -249,6 +282,23 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
                 .await
             }
             Queued::Context => Some(Ok(session.context_event())),
+            Queued::Autocompact(setting) => {
+                session.set_autocompact(setting);
+                Some(Ok(Event::ContextChanged {
+                    session_id: session.id.clone(),
+                    change: ContextChange::Autocompact {
+                        setting,
+                        quality: session.budget.window().quality(),
+                    },
+                }))
+            }
+            Queued::Pin(text) => {
+                session.pin(text.clone()).await;
+                Some(Ok(Event::ContextChanged {
+                    session_id: session.id.clone(),
+                    change: ContextChange::Pinned { text },
+                }))
+            }
         };
 
         let sent = match outcome {
@@ -396,7 +446,8 @@ impl Session {
                 continue;
             }
 
-            let mut results = self.run_tools(tool_uses).await?;
+            let scale = self.tool_output_scale();
+            let mut results = self.run_tools(tool_uses, scale).await?;
             // Background results that arrived meanwhile follow the tool results in the same message.
             let finished = match self.tools.background() {
                 Some(background) => background.drain(&self.id.0),
@@ -470,10 +521,12 @@ impl Session {
     }
 
     /// Runs the calls of one message and returns their results, in the order of the calls.
-    /// Consecutive calls of tools that allow it run at the same time; any other runs alone.
+    /// Consecutive calls of tools that allow it run at the same time; any other runs alone. The
+    /// budget of each result shrinks by `scale` (see [`ToolOutputs::bound`]).
     async fn run_tools(
         &self,
         calls: Vec<(String, String, Value)>,
+        scale: f64,
     ) -> Result<Vec<ContentBlock>, Closed> {
         let mut results = Vec::with_capacity(calls.len());
         let mut calls = calls.into_iter().peekable();
@@ -509,7 +562,7 @@ impl Session {
                         (ansi::strip_content(failure.into_content()), true, denied)
                     }
                 };
-                let content = self.outputs.bound(&name, content).await;
+                let content = self.outputs.bound(&name, content, scale).await;
                 self.emit(Event::ToolResult {
                     session_id: self.id.clone(),
                     id: id.clone(),

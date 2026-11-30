@@ -3,7 +3,7 @@
 //! new command is a type that implements [`SlashCommand`], listed in [`COMMANDS`]; the list
 //! under the input and `/help` read it from there.
 
-use tmrw_core::Command;
+use tmrw_core::{Autocompact as Setting, Command};
 
 use crate::app::App;
 use crate::conversation::Level;
@@ -25,7 +25,19 @@ pub(crate) trait SlashCommand: Sync {
 }
 
 const COMMANDS: &[&dyn SlashCommand] = &[
-    &Help, &Clear, &Model, &Resume, &Cost, &Status, &Config, &Context, &Undo, &Diff, &Exit,
+    &Help,
+    &Clear,
+    &Model,
+    &Resume,
+    &Cost,
+    &Status,
+    &Config,
+    &Context,
+    &Autocompact,
+    &Pin,
+    &Undo,
+    &Diff,
+    &Exit,
 ];
 
 /// The commands, for the list under the input.
@@ -469,6 +481,72 @@ impl SlashCommand for Context {
     }
 }
 
+/// `/autocompact` says whether the cost model rewrites the context by itself, and from which size
+/// it shrinks it. The ceiling of the window compacts whatever it says.
+struct Autocompact;
+
+impl SlashCommand for Autocompact {
+    fn name(&self) -> &'static str {
+        "autocompact"
+    }
+
+    fn summary(&self) -> &'static str {
+        "on, off or a size in tokens (150k): when the context is rewritten by itself"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        match setting(args) {
+            Some(setting) => app.ask(Command::Autocompact { setting }),
+            None => app.notice(
+                Level::Error,
+                "Usage: /autocompact on | off | <tokens>, e.g. 150k",
+            ),
+        }
+    }
+}
+
+/// `on`, `off`, or a number of tokens, with `k` for thousands.
+fn setting(args: &str) -> Option<Setting> {
+    match args.to_ascii_lowercase().as_str() {
+        "on" => Some(Setting::On),
+        "off" => Some(Setting::Off),
+        tokens => {
+            let (digits, factor) = match tokens.strip_suffix('k') {
+                Some(digits) => (digits, 1_000),
+                None => (tokens, 1),
+            };
+            digits
+                .parse::<u64>()
+                .ok()
+                .and_then(|n| n.checked_mul(factor))
+                .filter(|tokens| *tokens > 0)
+                .map(Setting::Quality)
+        }
+    }
+}
+
+/// `/pin <text>` keeps a fact through the compactions: the summary may lose it, this does not.
+struct Pin;
+
+impl SlashCommand for Pin {
+    fn name(&self) -> &'static str {
+        "pin"
+    }
+
+    fn summary(&self) -> &'static str {
+        "keep a fact word for word through the compactions"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        match args.is_empty() {
+            true => app.notice(Level::Error, "Usage: /pin <what the model must not forget>"),
+            false => app.ask(Command::Pin {
+                text: args.to_owned(),
+            }),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -720,10 +798,45 @@ mod tests {
         assert!(
             notice.contains("Unknown command /nope")
                 && notice.contains("/help")
-                && notice.contains("/context, /undo, /diff"),
+                && notice.contains("/context, /autocompact, /pin, /undo, /diff"),
             "{notice}"
         );
         assert_eq!(app.composer().text(), "/nope now");
+        assert!(!app.is_running());
+    }
+
+    #[test]
+    fn autocompact_and_pin_go_to_the_core_and_say_what_they_expect_when_misused() {
+        let fake = Arc::new(Fake::default());
+        let mut app = app(&fake);
+
+        for (line, setting) in [
+            ("/autocompact on", Setting::On),
+            ("/autocompact OFF", Setting::Off),
+            ("/autocompact 150k", Setting::Quality(150_000)),
+            ("/autocompact 90000", Setting::Quality(90_000)),
+        ] {
+            assert_eq!(
+                submit(&mut app, line),
+                Some(Command::Autocompact { setting }),
+                "{line}"
+            );
+        }
+        assert_eq!(
+            submit(&mut app, "/pin  the API stays v2 "),
+            Some(Command::Pin {
+                text: "the API stays v2".into()
+            })
+        );
+
+        for line in [
+            "/autocompact",
+            "/autocompact maybe",
+            "/autocompact 0",
+            "/pin",
+        ] {
+            assert_eq!(submit(&mut app, line), None, "{line}");
+        }
         assert!(!app.is_running());
     }
 
@@ -780,6 +893,7 @@ mod tests {
                     count: 2,
                     saved_tokens: 7_000,
                 },
+                ..ContextReport::default()
             },
         });
 

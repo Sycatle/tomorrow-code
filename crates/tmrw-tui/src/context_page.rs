@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use tmrw_core::ContextReport;
+use tmrw_core::{Action, Autocompact, Candidate, ContextReport, Decision};
 
 /// A [`ContextReport`] as the pager shows it.
 pub(crate) struct ContextPage<'a>(pub(crate) &'a ContextReport);
@@ -32,9 +32,21 @@ impl fmt::Display for ContextPage<'_> {
             parts,
             cache,
             bounded,
+            quality,
+            autocompact,
+            decisions,
         } = self.0;
         let estimated = parts.total();
         writeln!(f, "Window: {} tokens", grouped(*window))?;
+        writeln!(
+            f,
+            "Autocompact: {}, quality zone from {} tokens",
+            match autocompact {
+                Autocompact::Off => "off (only the ceiling of the window compacts)",
+                _ => "on",
+            },
+            grouped(*quality)
+        )?;
         match measured {
             Some(tokens) => writeln!(
                 f,
@@ -117,13 +129,40 @@ impl fmt::Display for ContextPage<'_> {
                 .collect();
             writeln!(f, "  Misses: {}", misses.join(", "))?;
         }
+        if !decisions.is_empty() {
+            writeln!(f)?;
+            writeln!(f, "Last decisions on the context")?;
+            for decision in decisions {
+                writeln!(f, "  {}", decision_line(decision))?;
+            }
+        }
         Ok(())
     }
 }
 
+/// One decision of the cost model in a line: what it did, why, at what size, and when it pays.
+fn decision_line(decision: &Decision) -> String {
+    let inputs = &decision.inputs;
+    let mut line = format!(
+        "{} ({}) at {} tokens{}",
+        decision.action.as_str(),
+        decision.reason.as_str(),
+        grouped(inputs.prompt),
+        if inputs.cold { ", cache expired" } else { "" }
+    );
+    if let Some(turns) = decision
+        .option(decision.action)
+        .filter(|_| decision.action != Action::Continue)
+        .and_then(Candidate::pays_back_after)
+    {
+        line.push_str(&format!(", pays back after {turns:.0} turn(s)"));
+    }
+    line
+}
+
 #[cfg(test)]
 mod tests {
-    use tmrw_core::{BoundedOutputs, CacheSummary, ContextParts};
+    use tmrw_core::{BoundedOutputs, CacheSummary, ContextParts, CostInputs, Reason};
     use tmrw_provider::{CacheTurn, MissCause};
 
     use super::*;
@@ -161,6 +200,37 @@ mod tests {
                 count: 3,
                 saved_tokens: 12_500,
             },
+            quality: 125_000,
+            autocompact: Autocompact::On,
+            decisions: vec![Decision {
+                action: Action::Mask,
+                reason: Reason::Cost,
+                inputs: CostInputs {
+                    prompt: 90_000,
+                    tail: 20_000,
+                    freed: 15_000,
+                    summary: 8_000,
+                    kept: 10_000,
+                    turns: 8,
+                    cold: true,
+                    quality: 125_000,
+                    hard: 160_000,
+                },
+                options: vec![
+                    Candidate {
+                        action: Action::Continue,
+                        cost: 0.0,
+                        gain: 0.0,
+                        net: 0.0,
+                    },
+                    Candidate {
+                        action: Action::Mask,
+                        cost: 50.0,
+                        gain: 10.0,
+                        net: 17.5,
+                    },
+                ],
+            }],
         }
     }
 
@@ -181,6 +251,29 @@ mod tests {
         );
         assert!(page.contains("Cost avoided: $0.2431"), "{page}");
         assert!(page.contains("first_turn x1, ttl_expired x1"), "{page}");
+        assert!(
+            page.contains("Autocompact: on, quality zone from 125 000 tokens"),
+            "{page}"
+        );
+        assert!(
+            page.contains("mask (cost) at 90 000 tokens, cache expired, pays back after 5 turn(s)"),
+            "{page}"
+        );
+    }
+
+    #[test]
+    fn autocompact_off_says_that_only_the_ceiling_compacts() {
+        let page = ContextPage(&ContextReport {
+            autocompact: Autocompact::Off,
+            ..ContextReport::default()
+        })
+        .to_string();
+
+        assert!(
+            page.contains("Autocompact: off (only the ceiling"),
+            "{page}"
+        );
+        assert!(!page.contains("Last decisions"), "{page}");
     }
 
     #[test]

@@ -9,6 +9,7 @@
 //! context edits of the journal (masked outputs, compactions, see [`ContextEdit`]) replayed over
 //! the messages, in the order they were made.
 
+mod facts;
 mod projection;
 mod repair;
 
@@ -18,6 +19,8 @@ use tmrw_context::BYTES_PER_TOKEN;
 use tmrw_provider::{CacheTurn, ContentBlock, Message, Recorded, Role, SharedMessage, Transcript};
 
 use crate::{ContextEdit, JournaledEdit, SessionId};
+use facts::PinnedFacts;
+pub(crate) use projection::MaskPlan;
 pub use repair::INTERRUPTED;
 
 /// A message as the journal holds it: its role and its blocks as the JSON text it was stored
@@ -116,6 +119,8 @@ pub(crate) struct History {
     /// The bytes of the messages of the transcript, kept as they are added: the size of the
     /// conversation costs nothing to ask.
     bytes: u64,
+    /// What a compaction carries over of the messages it replaces.
+    facts: PinnedFacts,
 }
 
 impl History {
@@ -225,6 +230,7 @@ impl History {
         let mut asked = Self {
             transcript: self.transcript.clone(),
             bytes: self.bytes,
+            facts: PinnedFacts::default(),
         };
         asked.fold(Recorded::new(message));
         asked.request()
@@ -480,6 +486,9 @@ mod tests {
         let upto = live.history.mask_plan().expect("a plan").upto;
         live.edit(&ContextEdit::Mask { upto });
         live.record(text(Role::Assistant, "done"));
+        live.edit(&ContextEdit::Pin {
+            text: "the answer is 42".into(),
+        });
         live.edit(&ContextEdit::Compact {
             summary: "the summary".into(),
             kept: 0,
@@ -497,6 +506,12 @@ mod tests {
         } = live;
         let resumed = History::open(&session(), messages.clone(), edits.clone()).unwrap();
         assert_eq!(resumed.request(), history.request());
+        assert!(
+            resumed.request()[0]
+                .content_json()
+                .contains("the answer is 42"),
+            "the fact is replayed with the compaction that carries it"
+        );
         assert_eq!(resumed.bytes(), history.bytes());
         edits.pop();
         let short = History::open(&session(), messages, edits).unwrap();

@@ -42,6 +42,8 @@ struct Index {
     /// How many `image` blocks, and the length of their base64 text.
     images: u64,
     image_data: u64,
+    /// How many blocks the message has.
+    blocks: u32,
 }
 
 impl Index {
@@ -90,6 +92,7 @@ impl Index {
             results,
             images,
             image_data,
+            blocks: u32::try_from(blocks.len()).unwrap_or(u32::MAX),
         }
     }
 
@@ -100,6 +103,7 @@ impl Index {
             results: self.results || next.results,
             images: self.images + next.images,
             image_data: self.image_data + next.image_data,
+            blocks: self.blocks.saturating_add(next.blocks),
             calls: self.calls.iter().chain(&next.calls).cloned().collect(),
             references: self
                 .references
@@ -296,6 +300,16 @@ impl SharedMessage {
         self.0.index.cacheable
     }
 
+    /// Whether an image is among the blocks of the message.
+    pub(crate) fn has_images(&self) -> bool {
+        self.0.index.images > 0
+    }
+
+    /// How many blocks the message has.
+    pub(crate) fn block_count(&self) -> u32 {
+        self.0.index.blocks
+    }
+
     pub(crate) fn tool_calls(&self) -> &[ToolCall] {
         &self.0.index.calls
     }
@@ -356,6 +370,32 @@ mod tests {
             role,
             content: vec![ContentBlock::Text { text: text.into() }],
         }
+    }
+
+    #[test]
+    fn the_index_knows_the_images_and_the_blocks_of_a_message() {
+        let with = SharedMessage::new(&Message {
+            role: Role::User,
+            content: vec![
+                ContentBlock::Text { text: "a".into() },
+                ContentBlock::Image {
+                    source: crate::ImageSource::base64("image/png", b"AA"),
+                },
+            ],
+        });
+        assert!(with.has_images());
+        assert_eq!(with.block_count(), 2);
+
+        let plain = SharedMessage::new(&text(Role::User, r#"{"type":"image"}"#));
+        assert!(
+            !plain.has_images(),
+            "an image named in a text is escaped there"
+        );
+        assert_eq!(plain.block_count(), 1);
+
+        let joined = plain.joined(&with);
+        assert!(joined.has_images());
+        assert_eq!(joined.block_count(), 3);
     }
 
     fn assistant_call(id: &str, name: &str) -> Message {

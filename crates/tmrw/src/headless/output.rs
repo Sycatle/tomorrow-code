@@ -3,9 +3,7 @@
 //! prices of the main model; a model without a known price reports 0.
 
 use serde_json::{Value, json};
-use tmrw_provider::{
-    CacheTurn, ContentBlock, ErrorKind, MissCause, StopReason, ToolContent, Usage,
-};
+use tmrw_provider::{CacheTurn, ContentBlock, ErrorKind, StopReason, ToolContent, Usage};
 
 pub fn init(
     session_id: &str,
@@ -52,7 +50,7 @@ pub fn cache_turn(session_id: &str, turn: &CacheTurn) -> Value {
         "cache_creation_input_tokens": turn.written,
         "input_tokens": turn.input,
         "hit_rate": turn.hit_rate(),
-        "miss_cause": turn.miss.map(MissCause::as_str),
+        "miss_cause": turn.miss.map(|cause| cause.to_string()),
         "idle_secs": turn.idle_secs,
         "uuid": crate::session::uuid(),
     })

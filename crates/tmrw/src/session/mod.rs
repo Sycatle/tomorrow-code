@@ -20,9 +20,11 @@ mod workspace;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use tmrw_context::Instructions;
-use tmrw_core::{Command, Event, SessionId, ToolOutputBudget};
+use tmrw_config::AutocompactSetting;
+use tmrw_context::{Autocompact, Instructions, PriceOverride};
+use tmrw_core::{Command, ContextPolicy, Event, SessionId, ToolOutputBudget};
 use tmrw_mcp::Settings;
 use tmrw_provider::Provider;
 use tmrw_store::Writer;
@@ -230,6 +232,12 @@ impl Harness {
                 ))
             });
         let tool_output = tool_output_budget(&env.cwd, tmrw_dir.as_deref(), warnings);
+        let context_policy = context_policy(
+            &env.cwd,
+            tmrw_dir.as_deref(),
+            audience == Audience::Terminal,
+            warnings,
+        );
         let shell = UserShell::new(Guarded::new(bash.clone(), &permissions));
         let tools = subagents::registry(
             &env.cwd,
@@ -237,6 +245,7 @@ impl Harness {
             Recording {
                 journal: Some(Arc::new(writer.clone())),
                 tool_output: tool_output.clone(),
+                context: context_policy.clone(),
                 checkpoints: checkpoints.clone(),
             },
             subagents::Target {
@@ -276,6 +285,7 @@ impl Harness {
                 journal: Arc::new(writer.clone()),
                 max_turns: cli.max_turns,
                 tool_output,
+                context_policy,
             },
             journal: env.journal.clone(),
             cwd: cwd.clone(),
@@ -372,6 +382,52 @@ fn tool_output_budget(
                 "{error}: the default budget of tool results applies"
             ));
             ToolOutputBudget::default()
+        }
+    }
+}
+
+/// The settings of the context engine from `context.*` in `tmrw.jsonc`: when the cost model
+/// rewrites the context, and with which prices and weights. A file that cannot give them is a
+/// warning, and the defaults apply. Only a session with a person at the screen lets the model
+/// weigh the wait of a compaction.
+fn context_policy(
+    cwd: &std::path::Path,
+    user_dir: Option<&std::path::Path>,
+    interactive: bool,
+    warnings: &mut Vec<String>,
+) -> ContextPolicy {
+    let defaults = ContextPolicy {
+        interactive,
+        ..ContextPolicy::default()
+    };
+    let Some(user_dir) = user_dir else {
+        return defaults;
+    };
+    match tmrw_config::Config::load(cwd, user_dir).context() {
+        Ok(settings) => ContextPolicy {
+            autocompact: match settings.autocompact {
+                None | Some(AutocompactSetting::On) => Autocompact::On,
+                Some(AutocompactSetting::Off) => Autocompact::Off,
+                Some(AutocompactSetting::Quality(tokens)) => Autocompact::Quality(tokens),
+            },
+            quality_tokens: settings.quality_tokens,
+            hard_percent: settings.hard_percent,
+            margin: settings.margin,
+            quality_weight: settings.quality_weight,
+            latency_weight: settings.latency_weight,
+            horizon_turns: settings.horizon_turns,
+            cold_cleanup: settings.cold_cleanup.unwrap_or(defaults.cold_cleanup),
+            interactive,
+            prices: PriceOverride {
+                read: settings.prices.read,
+                write: settings.prices.write,
+                output: settings.prices.output,
+                ttl: settings.prices.ttl_secs.map(Duration::from_secs),
+            },
+        },
+        Err(error) => {
+            warnings.push(format!("{error}: the default context settings apply"));
+            defaults
         }
     }
 }

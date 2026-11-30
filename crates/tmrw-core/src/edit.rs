@@ -45,6 +45,9 @@ pub enum ContextEdit {
         tokens_before: u64,
         tokens_after: u64,
     },
+    /// A fact the person pinned (`/pin`): it changes no message, and the next compaction carries
+    /// it into the summary it leaves.
+    Pin { text: String },
 }
 
 impl ContextEdit {

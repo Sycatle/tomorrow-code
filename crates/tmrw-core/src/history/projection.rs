@@ -26,6 +26,9 @@ pub(crate) struct MaskPlan {
     pub(crate) upto: usize,
     /// The bytes it frees.
     pub(crate) freed: u64,
+    /// The bytes from the first message it changes to the end: what the request writes to the
+    /// cache again, the cache being a prefix.
+    pub(crate) tail: u64,
 }
 
 impl History {
@@ -38,6 +41,7 @@ impl History {
             }
             ContextEdit::Compact { summary, kept, .. } => self.compact(summary, *kept),
             ContextEdit::Opaque { blocks, kept, .. } => self.compact_opaque(blocks, *kept),
+            ContextEdit::Pin { text } => self.facts.pin(text),
         }
     }
 
@@ -54,8 +58,28 @@ impl History {
                 seen += results(message).map_or(0, |blocks| blocks.len());
                 (seen >= KEPT_RESULTS).then_some(at)
             })?;
-        let freed = masked(&messages, upto).freed;
-        (freed > 0).then_some(MaskPlan { upto, freed })
+        let masking = masked(&messages, upto);
+        let first = masking.first_changed?;
+        let tail = messages[first..].iter().map(size).sum();
+        (masking.freed > 0).then_some(MaskPlan {
+            upto,
+            freed: masking.freed,
+            tail,
+        })
+    }
+
+    /// The bytes of what a compaction keeps whatever the summary says: the project context and
+    /// the facts, as they are now.
+    pub(crate) fn carried_bytes(&self) -> u64 {
+        let head = self
+            .transcript
+            .first()
+            .and_then(context_block)
+            .map_or(0, |block| match block {
+                ContentBlock::Text { text } => text.len() as u64,
+                _ => 0,
+            });
+        head + self.facts.render().map_or(0, |block| block.len() as u64)
     }
 
     /// How many of the last messages a compaction keeps as they are: up to [`KEPT_TURNS`]
@@ -92,21 +116,30 @@ impl History {
     /// it, the message that resumes from `summary`, then the last `kept` messages.
     pub(crate) fn compact(&mut self, summary: &str, kept: usize) {
         let messages = self.transcript.messages();
-        let tail = &messages[messages.len() - kept.min(messages.len())..];
-        let mut next = History::default();
+        let split = messages.len() - kept.min(messages.len());
+        // The messages that go are read for the facts before they do.
+        self.facts.absorb(&messages[..split]);
+        let mut next = History {
+            facts: std::mem::take(&mut self.facts),
+            ..History::default()
+        };
         if let Some(head) = messages.first().and_then(context_block) {
             next.record(Message {
                 role: Role::User,
                 content: vec![head],
             });
         }
+        let mut resumed = vec![ContentBlock::Text {
+            text: continuation(summary),
+        }];
+        if let Some(facts) = next.facts.render() {
+            resumed.push(ContentBlock::Text { text: facts });
+        }
         next.record(Message {
             role: Role::User,
-            content: vec![ContentBlock::Text {
-                text: continuation(summary),
-            }],
+            content: resumed,
         });
-        for message in tail {
+        for message in &messages[split..] {
             next.fold(Recorded::new(message.message()));
         }
         *self = next;
@@ -117,17 +150,27 @@ impl History {
     /// follows the items they hold.
     pub(crate) fn compact_opaque(&mut self, items: &[ContentBlock], kept: usize) {
         let messages = self.transcript.messages();
-        let tail = &messages[messages.len() - kept.min(messages.len())..];
-        let mut next = History::default();
+        let split = messages.len() - kept.min(messages.len());
+        let tail = &messages[split..];
+        // The messages that go are read for the facts before they do, as for a summary.
+        self.facts.absorb(&messages[..split]);
+        let mut next = History {
+            facts: std::mem::take(&mut self.facts),
+            ..History::default()
+        };
         if let Some(head) = messages.first().and_then(context_block) {
             next.record(Message {
                 role: Role::User,
                 content: vec![head],
             });
         }
+        let mut resumed = items.to_vec();
+        if let Some(facts) = next.facts.render() {
+            resumed.push(ContentBlock::Text { text: facts });
+        }
         next.record(Message {
             role: Role::User,
-            content: items.to_vec(),
+            content: resumed,
         });
         for message in tail {
             let Message { role, mut content } = message.message();
@@ -154,12 +197,15 @@ impl History {
 struct Masking {
     messages: Vec<SharedMessage>,
     freed: u64,
+    /// The first message that changes.
+    first_changed: Option<usize>,
 }
 
 /// `messages` with the big text outputs before `upto` replaced by their stub.
 fn masked(messages: &[SharedMessage], upto: usize) -> Masking {
     let mut out = Vec::with_capacity(messages.len());
     let mut freed = 0;
+    let mut first_changed = None;
     for (at, message) in messages.iter().enumerate() {
         // Only the messages before `upto` are read; the others are kept as they are.
         let Some(mut blocks) = (at < upto).then(|| results(message)).flatten() else {
@@ -204,11 +250,13 @@ fn masked(messages: &[SharedMessage], upto: usize) -> Masking {
                 .collect(),
         });
         freed += before.saturating_sub(size(&rebuilt));
+        first_changed.get_or_insert(at);
         out.push(rebuilt);
     }
     Masking {
         messages: out,
         freed,
+        first_changed,
     }
 }
 
@@ -536,6 +584,76 @@ mod tests {
         });
         compacted_by_the_provider(&mut history, vec![item("a")], 1);
         assert_eq!(history.request().messages().len(), 1);
+    }
+
+    fn call_with(id: &str, tool: &str, input: serde_json::Value) -> Message {
+        Message {
+            role: Role::Assistant,
+            content: vec![ContentBlock::ToolUse {
+                id: id.into(),
+                name: tool.into(),
+                input,
+            }],
+        }
+    }
+
+    #[test]
+    fn the_facts_survive_a_compaction_and_the_next_one_and_a_pin() {
+        let mut history = History::default();
+        history.record(text(Role::User, "go"));
+        history.record(call_with("a", "Edit", json!({"file_path": "/src/lib.rs"})));
+        history.record(result("a", "edited"));
+        history.record(text(Role::Assistant, "done"));
+        history.apply(&ContextEdit::Pin {
+            text: "keep the journal append-only".into(),
+        });
+        compacted(&mut history, 0);
+
+        let sent = history.request().messages();
+        assert_eq!(sent.len(), 1);
+        let json = sent[0].content_json();
+        assert!(json.contains("the summary"), "{json}");
+        assert!(json.contains("/src/lib.rs (edited)"), "{json}");
+        assert!(json.contains("keep the journal append-only"), "{json}");
+
+        history.record(text(Role::Assistant, "more"));
+        history.record(call_with("b", "Read", json!({"file_path": "/src/main.rs"})));
+        history.record(result("b", "fn main() {}"));
+        compacted(&mut history, 0);
+        let json = history.request().messages()[0].content_json().to_owned();
+        assert!(
+            json.contains("/src/lib.rs (edited)"),
+            "the first facts stay"
+        );
+        assert!(json.contains("/src/main.rs (read)"), "the new ones join");
+    }
+
+    #[test]
+    fn what_a_compaction_keeps_in_the_tail_is_not_yet_a_fact_it_loses() {
+        let mut history = History::default();
+        history.record(text(Role::User, "go"));
+        history.record(call_with("a", "Read", json!({"file_path": "/kept.rs"})));
+        history.record(result("a", "x"));
+        history.record(text(Role::Assistant, "done"));
+        compacted(&mut history, 3);
+
+        let json = history.request().messages()[0].content_json().to_owned();
+        assert!(!json.contains("/kept.rs"), "the tail still says it: {json}");
+    }
+
+    #[test]
+    fn the_plan_of_a_masking_says_what_the_cache_writes_again() {
+        let history = session(6, 4_000);
+        let plan = history.mask_plan().unwrap();
+        let sizes = history
+            .request()
+            .messages()
+            .iter()
+            .map(size)
+            .collect::<Vec<_>>();
+        // The first output is the third message: everything from it on is written again.
+        assert_eq!(plan.tail, sizes[2..].iter().sum::<u64>());
+        assert!(plan.tail > plan.freed);
     }
 
     #[test]

@@ -260,6 +260,9 @@ async fn run_turn(
             }
             // Only a host that sends `Command::Context` gets the answer.
             Event::Context { .. } => {}
+            // The decisions are in the journal; a run has no one to tell, and no command that
+            // changes the settings.
+            Event::ContextDecision { .. } | Event::ContextChanged { .. } => {}
             // What the model said before the result is not the answer.
             Event::BackgroundResult { .. } => text.clear(),
             Event::AssistantMessage {

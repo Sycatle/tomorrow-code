@@ -40,6 +40,12 @@ pub enum ConfigError {
     ToolOutput {
         file: PathBuf,
     },
+    /// The setting `field` (`context.margin`) holds a value it cannot take.
+    Context {
+        file: PathBuf,
+        field: String,
+        expected: &'static str,
+    },
 }
 
 impl fmt::Display for ConfigError {
@@ -70,6 +76,11 @@ impl fmt::Display for ConfigError {
                  `preview_chars` (numbers or null) and `per_tool` (tool names and numbers)",
                 file.display()
             ),
+            Self::Context {
+                file,
+                field,
+                expected,
+            } => write!(f, "{}: `{field}` must be {expected}", file.display()),
         }
     }
 }
@@ -123,12 +134,191 @@ impl ToolOutputSettings {
     }
 }
 
+/// `context.autocompact`: whether the cost model rewrites the context by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutocompactSetting {
+    On,
+    Off,
+    /// On, with the quality zone starting at this many tokens.
+    Quality(u64),
+}
+
+/// `context.prices`: the prices the cost model weighs the options with, over the ones it knows
+/// for the model. The reads and writes are shares of the base input price, the output a multiple
+/// of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PriceSettings {
+    pub read: Option<f64>,
+    pub write: Option<f64>,
+    pub output: Option<f64>,
+    /// How long, in seconds, the prompt cache keeps an entry that is not read again.
+    pub ttl_secs: Option<u64>,
+}
+
+/// The `context` settings besides `tool_output` (ADR 0018). A field left out keeps its default.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ContextSettings {
+    pub autocompact: Option<AutocompactSetting>,
+    /// `P_q`, in tokens.
+    pub quality_tokens: Option<u64>,
+    /// The hard ceiling, in percent of the window.
+    pub hard_percent: Option<u64>,
+    /// `σ`: how much more than its cost a rewrite must save.
+    pub margin: Option<f64>,
+    /// `κ`: the weight of the quality term.
+    pub quality_weight: Option<f64>,
+    /// `λ`: how much better a cold compaction must be to make a person wait for it.
+    pub latency_weight: Option<f64>,
+    /// `N̂` in turns; `auto` (or nothing) estimates it.
+    pub horizon_turns: Option<u64>,
+    pub cold_cleanup: Option<bool>,
+    pub prices: PriceSettings,
+}
+
+impl ContextSettings {
+    fn from_value(file: &Path, value: &Value) -> Result<Self, ConfigError> {
+        let section = match &value["context"] {
+            Value::Null => return Ok(Self::default()),
+            Value::Object(section) => section,
+            _ => {
+                return Err(ConfigError::Context {
+                    file: file.into(),
+                    field: "context".to_owned(),
+                    expected: "an object",
+                });
+            }
+        };
+        let fields = Fields {
+            file,
+            path: "context",
+            map: section,
+        };
+        let autocompact = match fields.get("autocompact") {
+            None => None,
+            Some(Value::Bool(true)) => Some(AutocompactSetting::On),
+            Some(Value::Bool(false)) => Some(AutocompactSetting::Off),
+            Some(value) => Some(AutocompactSetting::Quality(
+                value.as_u64().filter(|tokens| *tokens > 0).ok_or_else(|| {
+                    fields.invalid(
+                        "autocompact",
+                        "true, false, or the tokens where the quality zone starts",
+                    )
+                })?,
+            )),
+        };
+        let horizon_turns = match fields.get("horizon_turns") {
+            Some(Value::String(text)) if text == crate::schema::AUTO => None,
+            _ => fields.count(
+                "horizon_turns",
+                1,
+                u64::MAX,
+                "auto or a whole number above 0",
+            )?,
+        };
+        let cold_cleanup = match fields.get("cold_cleanup") {
+            None => None,
+            Some(Value::Bool(on)) => Some(*on),
+            Some(_) => return Err(fields.invalid("cold_cleanup", "true or false")),
+        };
+        let prices = match fields.get("prices") {
+            None => PriceSettings::default(),
+            Some(Value::Object(prices)) => {
+                let prices = Fields {
+                    file,
+                    path: "context.prices",
+                    map: prices,
+                };
+                PriceSettings {
+                    read: prices.real("read", 0.0, "a number, 0 or more")?,
+                    write: prices.real("write", 0.0, "a number, 0 or more")?,
+                    output: prices.real("output", 0.0, "a number, 0 or more")?,
+                    ttl_secs: prices.count("ttl_secs", 1, u64::MAX, "a whole number above 0")?,
+                }
+            }
+            Some(_) => return Err(fields.invalid("prices", "an object")),
+        };
+        Ok(Self {
+            autocompact,
+            quality_tokens: fields.count(
+                "quality_tokens",
+                1,
+                u64::MAX,
+                "a whole number above 0",
+            )?,
+            hard_percent: fields.count("hard_percent", 1, 100, "a whole number from 1 to 100")?,
+            margin: fields.real("margin", f64::MIN_POSITIVE, "a number above 0")?,
+            quality_weight: fields.real("quality_weight", 0.0, "a number, 0 or more")?,
+            latency_weight: fields.real("latency_weight", 0.0, "a number, 0 or more")?,
+            horizon_turns,
+            cold_cleanup,
+            prices,
+        })
+    }
+}
+
+/// The fields of one object of a file, read with the error that names the key of each.
+struct Fields<'a> {
+    file: &'a Path,
+    /// The key of the object in the file, for the errors.
+    path: &'static str,
+    map: &'a Map<String, Value>,
+}
+
+impl Fields<'_> {
+    /// The value of `name`; a `null` says nothing, as a missing key does.
+    fn get(&self, name: &str) -> Option<&Value> {
+        self.map.get(name).filter(|value| !value.is_null())
+    }
+
+    fn invalid(&self, name: &str, expected: &'static str) -> ConfigError {
+        ConfigError::Context {
+            file: self.file.into(),
+            field: format!("{}.{name}", self.path),
+            expected,
+        }
+    }
+
+    fn count(
+        &self,
+        name: &str,
+        min: u64,
+        max: u64,
+        expected: &'static str,
+    ) -> Result<Option<u64>, ConfigError> {
+        self.get(name)
+            .map(|value| {
+                value
+                    .as_u64()
+                    .filter(|count| (min..=max).contains(count))
+                    .ok_or_else(|| self.invalid(name, expected))
+            })
+            .transpose()
+    }
+
+    fn real(
+        &self,
+        name: &str,
+        min: f64,
+        expected: &'static str,
+    ) -> Result<Option<f64>, ConfigError> {
+        self.get(name)
+            .map(|value| {
+                value
+                    .as_f64()
+                    .filter(|real| real.is_finite() && *real >= min)
+                    .ok_or_else(|| self.invalid(name, expected))
+            })
+            .transpose()
+    }
+}
+
 /// What one file says. A field of the wrong type is kept as its error and reported only to the
 /// reader of that field: the file that `account` stops at is not blamed for its `endpoints`.
 struct Settings {
     account: Result<Option<String>, ConfigError>,
     endpoints: Result<Vec<Endpoint>, ConfigError>,
     tool_output: Result<ToolOutputSettings, ConfigError>,
+    context: Result<ContextSettings, ConfigError>,
 }
 
 impl Settings {
@@ -142,6 +332,7 @@ impl Settings {
             },
             endpoints: Self::endpoints_from(file, &value["endpoints"]),
             tool_output: ToolOutputSettings::from_value(file, value),
+            context: ContextSettings::from_value(file, value),
         }
     }
 
@@ -167,7 +358,7 @@ impl Settings {
 /// A file that exists: its settings, or why it cannot give any.
 enum Layer {
     Unusable(ConfigError),
-    Settings(Settings),
+    Settings(Box<Settings>),
 }
 
 impl Layer {
@@ -185,7 +376,7 @@ impl Layer {
             }
         };
         Some(match serde_json::from_str(&jsonc::to_json(&text)) {
-            Ok(value) => Self::Settings(Settings::from_value(file, &value)),
+            Ok(value) => Self::Settings(Box::new(Settings::from_value(file, &value))),
             Err(source) => Self::Unusable(ConfigError::Invalid {
                 file: file.into(),
                 source,
@@ -341,6 +532,30 @@ impl Config {
             for (tool, tokens) in &found.per_tool {
                 merged.per_tool.entry(tool.clone()).or_insert(*tokens);
             }
+        }
+        Ok(merged)
+    }
+
+    /// The settings of the context engine besides the tool results: each field from the nearest
+    /// file that sets it.
+    pub fn context(&self) -> Result<ContextSettings, &ConfigError> {
+        let mut merged = ContextSettings::default();
+        for layer in &self.layers {
+            let found = layer.settings()?.context.as_ref()?;
+            merged.autocompact = merged.autocompact.or(found.autocompact);
+            merged.quality_tokens = merged.quality_tokens.or(found.quality_tokens);
+            merged.hard_percent = merged.hard_percent.or(found.hard_percent);
+            merged.margin = merged.margin.or(found.margin);
+            merged.quality_weight = merged.quality_weight.or(found.quality_weight);
+            merged.latency_weight = merged.latency_weight.or(found.latency_weight);
+            merged.horizon_turns = merged.horizon_turns.or(found.horizon_turns);
+            merged.cold_cleanup = merged.cold_cleanup.or(found.cold_cleanup);
+            merged.prices = PriceSettings {
+                read: merged.prices.read.or(found.prices.read),
+                write: merged.prices.write.or(found.prices.write),
+                output: merged.prices.output.or(found.prices.output),
+                ttl_secs: merged.prices.ttl_secs.or(found.prices.ttl_secs),
+            };
         }
         Ok(merged)
     }
@@ -626,6 +841,95 @@ mod tests {
                 .to_string()
                 .contains("context.tool_output")
         );
+    }
+
+    #[test]
+    fn the_context_settings_come_from_the_nearest_file_that_sets_each_field() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let context = || {
+            Config::load(project.path(), user.path())
+                .context()
+                .map_err(ToString::to_string)
+        };
+        assert_eq!(context().unwrap(), ContextSettings::default());
+
+        write(
+            user.path(),
+            r#"{ "context": { "autocompact": false, "margin": 2.5, "hard_percent": 90,
+                "horizon_turns": 12, "prices": { "read": 0.2, "ttl_secs": 3600 },
+                "tool_output": { "budget_tokens": 10000 } } }"#,
+        );
+        write(
+            project.path(),
+            r#"{ "context": { "autocompact": 150000, "horizon_turns": "auto",
+                "cold_cleanup": false, "quality_weight": 0, "margin": null,
+                "prices": { "read": 0.1, "write": 1 } } }"#,
+        );
+        let settings = context().unwrap();
+        assert_eq!(
+            settings.autocompact,
+            Some(AutocompactSetting::Quality(150_000))
+        );
+        assert_eq!(settings.margin, Some(2.5), "a null says nothing");
+        assert_eq!(settings.hard_percent, Some(90));
+        assert_eq!(settings.horizon_turns, Some(12), "auto leaves the user's");
+        assert_eq!(settings.cold_cleanup, Some(false));
+        assert_eq!(settings.quality_weight, Some(0.0));
+        assert_eq!(
+            settings.prices,
+            PriceSettings {
+                read: Some(0.1),
+                write: Some(1.0),
+                output: None,
+                ttl_secs: Some(3_600),
+            }
+        );
+        write(project.path(), r#"{ "context": { "autocompact": true } }"#);
+        assert_eq!(context().unwrap().autocompact, Some(AutocompactSetting::On));
+    }
+
+    #[test]
+    fn a_context_setting_that_cannot_hold_its_value_names_its_key() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        for (text, key) in [
+            (
+                r#"{ "context": { "autocompact": "yes" } }"#,
+                "context.autocompact",
+            ),
+            (
+                r#"{ "context": { "autocompact": 0 } }"#,
+                "context.autocompact",
+            ),
+            (
+                r#"{ "context": { "hard_percent": 150 } }"#,
+                "context.hard_percent",
+            ),
+            (r#"{ "context": { "margin": 0 } }"#, "context.margin"),
+            (r#"{ "context": { "margin": "big" } }"#, "context.margin"),
+            (
+                r#"{ "context": { "horizon_turns": "soon" } }"#,
+                "context.horizon_turns",
+            ),
+            (
+                r#"{ "context": { "cold_cleanup": 1 } }"#,
+                "context.cold_cleanup",
+            ),
+            (
+                r#"{ "context": { "prices": { "read": -1 } } }"#,
+                "context.prices.read",
+            ),
+            (r#"{ "context": { "prices": [] } }"#, "context.prices"),
+            (r#"{ "context": 3 }"#, "`context`"),
+        ] {
+            write(project.path(), text);
+            let config = Config::load(project.path(), user.path());
+            let error = config.context().unwrap_err().to_string();
+            assert!(error.contains(key), "{text}: {error}");
+            // The other readers of the file are not blamed for it.
+            assert!(config.tool_output().is_ok(), "{text}");
+        }
     }
 
     #[test]

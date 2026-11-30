@@ -27,7 +27,9 @@ pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory};
 pub use outputs::BoundedOutputs;
 pub use subagent::{Child, SubagentHost, Subagents};
 pub use telemetry::{CacheSummary, ContextParts, ContextReport};
-pub use tmrw_context::ToolOutputBudget;
+pub use tmrw_context::{
+    Action, Autocompact, Candidate, ContextPolicy, CostInputs, Decision, Reason, ToolOutputBudget,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -53,6 +55,16 @@ pub enum Command {
         instructions: Option<String>,
     },
     Interrupt,
+    /// Sets how far the cost model rewrites the context by itself (`/autocompact`), for this
+    /// session: queued like a prompt, answered with [`Event::ContextChanged`].
+    Autocompact {
+        setting: Autocompact,
+    },
+    /// Pins a fact (`/pin`): a compaction carries it over. Queued like a prompt, journaled,
+    /// answered with [`Event::ContextChanged`].
+    Pin {
+        text: String,
+    },
     /// Asks how the context of the session divides and what the prompt cache did: answered with
     /// [`Event::Context`]. Queued like a prompt, and cheap: it changes nothing.
     Context,
@@ -97,6 +109,16 @@ pub trait Journal: Send + Sync {
     ) -> BoxFuture<'static, Result<Option<String>, String>> {
         Box::pin(async { Ok(None) })
     }
+    /// Records a decision of the cost model about the context (ADR 0018). Resolves, once it is
+    /// committed, to its number, which the cache turn that follows a rewrite names as its cause
+    /// (`own_edit(<id>)`); `None` when nothing kept it. A journal that keeps none is the default.
+    fn decision(
+        &self,
+        _session: &SessionId,
+        _decision: &Decision,
+    ) -> BoxFuture<'static, Option<u64>> {
+        Box::pin(async { None })
+    }
     /// Records what the prompt cache did on a call to the model (ADR 0018).
     fn cache_turn(&self, session: &SessionId, turn: &CacheTurn) -> BoxFuture<'static, ()>;
     /// Resolves once every row queued before the call is committed: the barrier before a read of
@@ -105,6 +127,17 @@ pub trait Journal: Send + Sync {
     fn flush(&self) -> BoxFuture<'static, ()> {
         Box::pin(async {})
     }
+}
+
+/// What `Command::Autocompact` and `Command::Pin` changed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ContextChange {
+    /// The cost model works as `setting` says from now on, with the quality zone at `quality`
+    /// tokens.
+    Autocompact { setting: Autocompact, quality: u64 },
+    /// The fact is pinned.
+    Pinned { text: String },
 }
 
 /// A turn runs tools until the model stops asking for them; `TurnEnd` closes it with the usage
@@ -159,6 +192,18 @@ pub enum Event {
     Context {
         session_id: SessionId,
         report: ContextReport,
+    },
+    /// The answer to `Command::Autocompact` and `Command::Pin`: what the session now holds.
+    ContextChanged {
+        session_id: SessionId,
+        change: ContextChange,
+    },
+    /// The cost model looked at the context and decided: `id` is its number in the journal, the
+    /// one a following `own_edit(<id>)` cache miss names. Sent before the rewrite it decided.
+    ContextDecision {
+        session_id: SessionId,
+        id: Option<u64>,
+        decision: Decision,
     },
     /// A subagent launched with `run_in_background` ended. Its report reaches the model as a user
     /// message; the host uses this event to tell it apart from the answer to the prompt.
