@@ -613,7 +613,8 @@ impl Session {
                     let blocks = message
                         .content
                         .into_iter()
-                        .filter(ContentBlock::is_compaction)
+                        // The settings the provider put back after its window go with it.
+                        .filter(|block| block.is_compaction() || block.is_configuration_update())
                         .collect();
                     Ok((blocks, usage))
                 }

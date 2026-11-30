@@ -179,12 +179,20 @@ impl Provider for GeminiProvider {
                 false => 1_048_576,
             },
             server_compaction: false,
-            // Gemini 4 caches a turn only when it adds 2 050 tokens: a shorter one has the last
-            // 2 050 tokens of its request processed again, at the full price. There is no
-            // explicit cache to avoid it, so the cost is reported (`CacheTurn::reprocessed`).
+            // On Gemini 4 a call that adds fewer than 2 050 tokens to the conversation has the last
+            // 2 050 tokens of its (reprocessed) final window processed again, at the full price.
+            // There is no explicit cache to avoid it, so the cost is reported
+            // (`CacheTurn::reprocessed`).
             min_cached_turn: match fourth {
                 true => 2_050,
                 false => 0,
+            },
+            // The implicit cache takes a request only from a minimum size, which is not the
+            // 2 050 above: 4 096 tokens for the 3.x and 4 models, 2 048 for the 2.5 ones.
+            min_cacheable: match (fourth, model.contains("gemini-3"), thinks) {
+                (true, _, _) | (_, true, _) => 4_096,
+                (_, _, true) => 2_048,
+                _ => 0,
             },
         }
     }

@@ -2,23 +2,29 @@
 //! after any change of the prefix of a conversation (a tool result shortened, a summary written
 //! by the client), the encrypted reasoning that follows the change is dropped, and the model
 //! reasons again from nothing. A change that is a compaction item is the one exception: the
-//! reasoning after it stays valid. It reads the bodies of [`OpenAiProvider::api_body`], the
-//! bytes the adapter would send.
+//! reasoning after it stays valid. The reasoning of another model goes too (`model_mismatch`,
+//! when the model is not a later one of the family), and, for the models before gpt-5.6, the
+//! reasoning of the turns before the last message of the user (`turn_boundary`). It reads the
+//! bodies of [`OpenAiProvider::api_body`], the bytes the adapter would send.
 
 use super::*;
 use crate::{ToolContent, Transcript};
 
-/// The server side of a conversation: the input it saw last.
+/// The server side of a conversation: the input and the model it saw last, and what it removed
+/// from the input it read last, as the `reason` of an `input_transformations` entry.
 #[derive(Default)]
 struct Simulator {
     previous: Vec<Value>,
+    model: Option<String>,
+    removed: Vec<&'static str>,
 }
 
 impl Simulator {
     /// The input of `body` as the model gets it: its reasoning items without the ones the change
-    /// of prefix dropped.
+    /// of prefix, of model or of turn dropped.
     fn read(&mut self, body: &Body) -> Vec<Value> {
         let body: Value = serde_json::from_str(&body.text()).expect("the body is JSON");
+        let model = body["model"].as_str().unwrap_or_default().to_owned();
         let input = body["input"].as_array().cloned().unwrap_or_default();
         let changed = self
             .previous
@@ -29,18 +35,35 @@ impl Simulator {
         let by_compaction = changed
             .and_then(|at| input.get(at))
             .is_some_and(|item| item["type"] == "compaction");
-        let read = input
+        let moved = self
+            .model
+            .as_deref()
+            .is_some_and(|before| before != model && gpt_version(&model) <= gpt_version(before));
+        let last_user = input
             .iter()
-            .enumerate()
-            .filter(|(at, item)| {
-                let dropped = item["type"] == "reasoning"
-                    && !by_compaction
-                    && changed.is_some_and(|changed| *at >= changed);
-                !dropped
-            })
-            .map(|(_, item)| item.clone())
-            .collect();
+            .rposition(|item| item["type"] == "message" && item["role"] == "user");
+        let turns_apart = !takes_explicit_cache(&model);
+        self.removed.clear();
+        let mut read = Vec::new();
+        for (at, item) in input.iter().enumerate() {
+            let reason = if item["type"] != "reasoning" {
+                None
+            } else if moved {
+                Some("model_mismatch")
+            } else if turns_apart && last_user.is_some_and(|user| at < user) {
+                Some("turn_boundary")
+            } else if !by_compaction && changed.is_some_and(|changed| at >= changed) {
+                Some("prefix_mismatch")
+            } else {
+                None
+            };
+            match reason {
+                Some(reason) => self.removed.push(reason),
+                None => read.push(item.clone()),
+            }
+        }
         self.previous = input;
+        self.model = Some(model);
         read
     }
 }
@@ -92,8 +115,12 @@ fn conversation(first_output: &str) -> Vec<crate::SharedMessage> {
 }
 
 fn body_of(messages: Vec<crate::SharedMessage>) -> Body {
+    body_on("gpt-5.5", messages)
+}
+
+fn body_on(model: &str, messages: Vec<crate::SharedMessage>) -> Body {
     let request = Request {
-        model: "gpt-5.5".into(),
+        model: model.into(),
         system: "Be brief.".into(),
         messages: Transcript::from(messages),
         ..Request::default()
@@ -146,6 +173,60 @@ fn a_summary_written_by_the_client_drops_the_reasoning() {
     let read = server.read(&body_of(summarized));
 
     assert_eq!(reasoning_items(&read), 0);
+}
+
+#[test]
+fn what_is_removed_is_named_by_its_reason() {
+    let mut server = Simulator::default();
+    server.read(&body_of(conversation("the whole output of the first call")));
+    assert!(server.removed.is_empty());
+
+    server.read(&body_of(conversation("the output, masked")));
+
+    assert_eq!(server.removed, ["prefix_mismatch"]);
+}
+
+/// The conversation, then a new message of the user after an answer.
+fn next_turn() -> Vec<crate::SharedMessage> {
+    let mut all = conversation("first");
+    all.push(message(Role::Assistant, vec![text("done")]));
+    all.push(message(Role::User, vec![text("and now?")]));
+    all
+}
+
+#[test]
+fn the_reasoning_of_another_model_is_dropped_unless_the_model_is_a_later_one() {
+    let mut server = Simulator::default();
+    server.read(&body_on("gpt-5.5", conversation("first")));
+
+    let read = server.read(&body_on("gpt-5.4", conversation("first")));
+
+    assert_eq!(reasoning_items(&read), 0);
+    assert_eq!(server.removed, ["model_mismatch", "model_mismatch"]);
+
+    let read = server.read(&body_on("gpt-5.6-terra", conversation("first")));
+
+    assert_eq!(reasoning_items(&read), 2, "a later model of the family");
+    assert!(server.removed.is_empty());
+}
+
+#[test]
+fn before_gpt_5_6_the_reasoning_of_the_turns_before_the_last_message_is_dropped() {
+    let mut server = Simulator::default();
+    server.read(&body_on("gpt-5.5", conversation("first")));
+
+    let read = server.read(&body_on("gpt-5.5", next_turn()));
+
+    assert_eq!(reasoning_items(&read), 0);
+    assert_eq!(server.removed, ["turn_boundary", "turn_boundary"]);
+
+    let mut later = Simulator::default();
+    later.read(&body_on("gpt-5.6-terra", conversation("first")));
+
+    let read = later.read(&body_on("gpt-5.6-terra", next_turn()));
+
+    assert_eq!(reasoning_items(&read), 2, "the later models keep them");
+    assert!(later.removed.is_empty());
 }
 
 #[test]

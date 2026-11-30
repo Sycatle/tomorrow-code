@@ -4,20 +4,44 @@
 //! the `response.output_item.done` events, which carry each item whole, so no argument or text
 //! fragment is ever reassembled here.
 
-use super::{ApiError, COMPACTION_PREFIX, REASONING_PREFIX, map_error};
+use super::{
+    ApiError, COMPACTION_PREFIX, CONFIGURATION_PREFIX, Configuration, REASONING_PREFIX, map_error,
+};
 use crate::{
-    ContentBlock, ErrorKind, Message, ProviderError, Role, StopReason, StreamEvent, Usage,
+    CacheMiss, ContentBlock, ErrorKind, Message, MissCause, ProviderError, Role, StopReason,
+    StreamEvent, Usage,
 };
 use serde_json::{Value, json};
+
+/// The `reason` of an `input_transformations` entry, from the one the client can act on first:
+/// the cause of the miss it is reported as. Organization and end user mismatches are the
+/// conversation of another account.
+const REMOVAL_CAUSES: [(&str, MissCause); 5] = [
+    ("prefix_mismatch", MissCause::PrefixMismatch),
+    ("model_mismatch", MissCause::ModelMismatch),
+    ("organization_mismatch", MissCause::AccountSwitched),
+    ("end_user_mismatch", MissCause::AccountSwitched),
+    ("turn_boundary", MissCause::TurnBoundary),
+];
 
 #[derive(Default)]
 pub(crate) struct Decoder {
     blocks: Vec<ContentBlock>,
     refused: bool,
+    /// The settings of the conversation, to write after a compaction the server wrote without
+    /// them: the one a client asked for (`compaction_trigger`) comes without a fresh update.
+    restore: Option<Configuration>,
     pub(crate) done: bool,
 }
 
 impl Decoder {
+    pub(crate) fn new(restore: Option<Configuration>) -> Self {
+        Self {
+            restore,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn feed(&mut self, data: &str) -> Result<Vec<StreamEvent>, ProviderError> {
         if data.trim() == "[DONE]" {
             return Ok(Vec::new());
@@ -48,7 +72,12 @@ impl Decoder {
             }
             "response.completed" | "response.incomplete" => {
                 self.done = true;
-                vec![self.finish(&event["response"])]
+                // The miss comes before the message it belongs to.
+                let miss = removal(&event["response"]["input_transformations"]);
+                miss.map(StreamEvent::CacheMiss)
+                    .into_iter()
+                    .chain([self.finish(&event["response"])])
+                    .collect()
             }
             "response.failed" => {
                 return Err(map_error(
@@ -118,13 +147,23 @@ impl Decoder {
             // What the server compaction wrote: kept as it is, to be sent back in place of the
             // conversation it replaces.
             "compaction" => self.blocks.push(compaction_block(item)),
+            // The settings the server writes after a compaction: replayed at the same place.
+            "configuration_update" => self.blocks.push(ContentBlock::Thinking {
+                thinking: String::new(),
+                signature: format!("{CONFIGURATION_PREFIX}{item}"),
+            }),
             _ => {}
         }
         Ok(())
     }
 
     fn finish(&mut self, response: &Value) -> StreamEvent {
-        let blocks = std::mem::take(&mut self.blocks);
+        let mut blocks = std::mem::take(&mut self.blocks);
+        let compacted = blocks.iter().any(ContentBlock::is_compaction);
+        let updated = blocks.iter().any(ContentBlock::is_configuration_update);
+        if let (true, false, Some(settings)) = (compacted, updated, self.restore.take()) {
+            blocks.push(settings.block());
+        }
         let reason = response["incomplete_details"]["reason"].as_str();
         let stop_reason = if self.refused || reason == Some("content_filter") {
             StopReason::Refusal
@@ -158,14 +197,50 @@ pub(super) fn compaction_block(item: &Value) -> ContentBlock {
     }
 }
 
-/// `input_tokens` includes the cached ones; the contract counts them apart.
+/// What the API removed from the input of the call, as the miss it explains: the `removed`
+/// entries of `input_transformations`, whose `reason` says whose doing it was. `None` when it
+/// removed nothing.
+fn removal(entries: &Value) -> Option<CacheMiss> {
+    let reasons: Vec<&str> = entries
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["action"] == "removed")
+        .filter_map(|entry| entry["reason"].as_str())
+        .collect();
+    let (_, cause) = REMOVAL_CAUSES
+        .iter()
+        .find(|(reason, _)| reasons.contains(reason))?;
+    tracing::info!(
+        target: "tmrw_provider::cache",
+        cause = cause.name(),
+        removed = reasons.len(),
+        "the API removed reasoning items from the input"
+    );
+    Some(CacheMiss {
+        cause: *cause,
+        idle_secs: None,
+    })
+}
+
+/// `input_tokens` includes the cached ones and the ones written to the cache; the contract
+/// counts them apart. `cached_tokens` is what was billed as a read, and the writes are billed
+/// as such, whatever their lifetime: 30 minutes (1.25 times the input price) or 12 hours
+/// (2.5 times), which `cache_creation_1h_input_tokens` holds as the long one.
 pub(super) fn usage(usage: &Value) -> Usage {
     let count = |value: &Value| value.as_u64().unwrap_or_default();
-    let cached = count(&usage["input_tokens_details"]["cached_tokens"]);
+    let details = &usage["input_tokens_details"];
+    let cached = count(&details["cached_tokens"]);
+    let written = count(&details["cache_write_tokens"]);
     Usage {
-        input_tokens: count(&usage["input_tokens"]).saturating_sub(cached),
+        input_tokens: count(&usage["input_tokens"]).saturating_sub(cached + written),
         output_tokens: count(&usage["output_tokens"]),
         cache_read_input_tokens: cached,
+        cache_creation_input_tokens: written,
+        cache_creation_1h_input_tokens: count(
+            &details["cache_write_tokens_details"]["ttl_12h_tokens"],
+        )
+        .min(written),
         ..Usage::default()
     }
 }

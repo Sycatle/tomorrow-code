@@ -900,6 +900,21 @@ fn gemini_4_caches_by_itself_and_declares_what_a_call_must_add_to_be_cached() {
     );
 }
 
+#[test]
+fn the_implicit_cache_takes_a_request_only_from_its_floor() {
+    let provider = GeminiProvider::with_config(GeminiConfig::default());
+    for (model, floor) in [
+        ("gemini-4-pro", 4_096),
+        ("gemini-3-pro-preview", 4_096),
+        ("gemini-3-flash", 4_096),
+        ("gemini-2.5-pro", 2_048),
+        ("gemini-2.5-flash", 2_048),
+        ("gemini-2.0-flash", 0),
+    ] {
+        assert_eq!(provider.capabilities(model).min_cacheable, floor, "{model}");
+    }
+}
+
 #[tokio::test]
 async fn a_gemini_cli_login_is_imported_and_an_api_key_account_lives_in_tmrws_own_file() {
     let dir = TempDir::new();

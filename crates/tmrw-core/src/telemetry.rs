@@ -58,7 +58,9 @@ pub struct CacheSummary {
     pub saved_usd: Option<f64>,
     /// The input tokens the cache would have served had the short calls added more to the
     /// conversation: the provider caches a call only from a minimum of tokens added (Gemini 4:
-    /// 2 050) and processes the last ones of a shorter call again at the full price.
+    /// 2 050, the final window it processes again) and processes the last ones of a shorter call
+    /// again at the full price. The size under which a request is not cached at all (Gemini:
+    /// 4 096 or 2 048 tokens) is the `BelowMinimum` miss, not this.
     #[serde(default)]
     pub reprocessed: u64,
 }
@@ -114,6 +116,9 @@ pub(crate) struct CacheLedger {
     last: Option<CacheTurn>,
     /// What a call must add for the provider to cache the addition (`min_cached_turn`).
     step: u64,
+    /// What a request must hold for the provider to cache it at all (`min_cacheable`), 0 when
+    /// the provider has no such floor or tells it itself.
+    floor: u64,
     /// The tokens the short calls had processed again.
     reprocessed: u64,
 }
@@ -133,6 +138,7 @@ impl CacheLedger {
             total: Usage::default(),
             last: None,
             step: capabilities.min_cached_turn,
+            floor: capabilities.min_cacheable,
             reprocessed: 0,
         }
     }
@@ -207,20 +213,23 @@ impl CacheLedger {
             return None;
         }
         self.last_at = Some(Instant::now());
-        // A provider that says nothing still tells a call that read nothing.
+        // A provider that says nothing still tells a call that read nothing, and a request
+        // under the floor of its cache could not have been cached at all.
         let silent = self.cached && usage.cache_read_input_tokens == 0;
+        let below = usage.context_tokens() < self.floor;
         let miss = diagnosed.or_else(|| {
             silent.then_some(CacheMiss {
-                cause: match self.turns {
-                    0 => MissCause::FirstTurn,
-                    _ => MissCause::Unknown,
+                cause: match (below, self.turns) {
+                    (true, _) => MissCause::BelowMinimum,
+                    (false, 0) => MissCause::FirstTurn,
+                    (false, _) => MissCause::Unknown,
                 },
                 idle_secs: None,
             })
         });
         let miss = miss.map(|miss| CacheMiss {
             cause: match miss.cause {
-                MissCause::PrefixMismatch => miss.cause,
+                MissCause::PrefixMismatch | MissCause::BelowMinimum => miss.cause,
                 _ if switched => MissCause::AccountSwitched,
                 MissCause::FirstTurn | MissCause::Unknown | MissCause::MessagesChanged
                     if edited.is_some() =>
@@ -448,6 +457,37 @@ mod tests {
         let mut plain = CacheLedger::new("gemini-4-pro", &Capabilities::default());
         plain.finish(&calls[0]);
         assert_eq!(plain.finish(&calls[1]).unwrap().reprocessed, 0);
+    }
+
+    #[test]
+    fn a_request_under_the_floor_of_the_cache_is_a_miss_of_that_cause() {
+        let capabilities = Capabilities {
+            cache: CacheMode::Automatic,
+            min_cacheable: 4_096,
+            ..Capabilities::default()
+        };
+        let mut ledger = CacheLedger::new("gemini-4-pro", &capabilities);
+
+        let small = ledger.finish(&usage(3_000, 0, 0)).unwrap();
+        ledger.switched();
+        let still = ledger.finish(&usage(4_000, 0, 0)).unwrap();
+        let first_above = ledger.finish(&usage(5_000, 0, 0)).unwrap();
+        let hit = ledger.finish(&usage(300, 4_900, 0)).unwrap();
+        let after = ledger.finish(&usage(300, 0, 0)).unwrap();
+
+        assert_eq!(small.miss, Some(MissCause::BelowMinimum));
+        assert_eq!(still.miss, Some(MissCause::BelowMinimum));
+        assert_eq!(first_above.miss, Some(MissCause::Unknown));
+        assert_eq!(hit.miss, None);
+        assert_eq!(
+            after.miss,
+            Some(MissCause::BelowMinimum),
+            "a call that reads nothing and is small is below the floor"
+        );
+        assert_eq!(
+            ledger.summary().misses,
+            [(MissCause::BelowMinimum, 3), (MissCause::Unknown, 1)]
+        );
     }
 
     #[test]

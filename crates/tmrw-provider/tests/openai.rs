@@ -13,10 +13,10 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 use tmrw_provider::{
     Account, AccountPlan, AccountRegistry, AuthStore, CacheMode, CacheTtl, Compaction,
-    ContentBlock, Effort, ErrorKind, ExplicitCache, Message, Method, OPENAI, OpenAiConfig,
-    OpenAiProvider, Provider, ProviderError, Request, ResultBlock, Role, Secret, SharedMessage,
-    Source, StopReason, StreamEvent, TokenState, ToolContent, ToolSpec, Usage, import_account,
-    login_account_api_key_for, logout_account, route,
+    ContentBlock, Effort, ErrorKind, ExplicitCache, Message, Method, MissCause, OPENAI,
+    OpenAiConfig, OpenAiProvider, Provider, ProviderError, Request, ResultBlock, Role, Secret,
+    SharedMessage, Source, StopReason, StreamEvent, TokenState, ToolContent, ToolSpec, Usage,
+    import_account, login_account_api_key_for, logout_account, route,
 };
 
 type Events = Vec<Result<StreamEvent, ProviderError>>;
@@ -93,6 +93,60 @@ fn gpt() -> Request {
         model: "gpt-5.5".into(),
         ..request()
     }
+}
+
+/// A request on a model that has the explicit cache and the update items.
+fn explicit() -> Request {
+    Request {
+        model: "gpt-5.6-terra".into(),
+        ..request()
+    }
+}
+
+fn gpt6() -> Request {
+    Request {
+        model: "gpt-6-luna".into(),
+        ..request()
+    }
+}
+
+/// `request` with an effort update of the session after its first message.
+fn with_update(request: Request, effort: Effort) -> Request {
+    let update = tmrw_provider::effort_update(&request.model, effort).expect("a model with it");
+    let held = Message {
+        role: Role::User,
+        content: vec![update],
+    };
+    let asked = Message {
+        role: Role::User,
+        content: vec![ContentBlock::Text {
+            text: "Weather in Paris?".into(),
+        }],
+    };
+    let messages: Vec<SharedMessage> = vec![asked.into(), held.into()];
+    Request {
+        messages: messages.into(),
+        ..request
+    }
+}
+
+/// A reply that completes a response with `fields` (usage, input_transformations...) after
+/// `items` (output items already written as JSON).
+fn completed(items: &[&str], fields: &str) -> Reply {
+    let mut stream = String::new();
+    for item in items {
+        stream.push_str(&format!(
+            "event: response.output_item.done\n\
+             data: {{\"type\":\"response.output_item.done\",\"item\":{item}}}\n\n"
+        ));
+    }
+    // An event is one line.
+    let fields = fields.replace('\n', "");
+    stream.push_str(&format!(
+        "event: response.completed\n\
+         data: {{\"type\":\"response.completed\",\"response\":{{\"output\":[],{fields}}}}}\n\n"
+    ));
+    Reply::sse(&stream)
 }
 
 async fn run(provider: &OpenAiProvider, request: Request) -> Events {
@@ -613,19 +667,41 @@ async fn the_explicit_cache_marks_the_breakpoint_and_asks_for_the_long_ttl() {
     });
     let provider = OpenAiProvider::with_config(config);
 
-    run(&provider, gpt()).await;
+    run(&provider, explicit()).await;
 
     let (sent, _) = body(&server);
     assert_eq!(sent["prompt_cache_options"]["mode"], "explicit");
     assert_eq!(sent["prompt_cache_options"]["ttl"], "12h");
     assert!(sent["prompt_cache_options"].get("prewarm").is_none());
-    let last = sent["input"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()
-        .to_string();
-    assert!(last.contains("prompt_cache_breakpoint"), "{last}");
+    assert!(sent.get("prompt_cache_retention").is_none());
+    let last = sent["input"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        last["content"].as_array().unwrap().last().unwrap()["prompt_cache_breakpoint"],
+        json!({"mode": "explicit"}),
+        "{last}"
+    );
+}
+
+#[tokio::test]
+async fn a_model_before_the_explicit_cache_gets_the_retention_and_no_breakpoint() {
+    let server = TestServer::start(vec![Reply::sse(&fixture_text("openai_text.sse"))]).await;
+    let dir = TempDir::new();
+    let mut config = config(&server, &dir);
+    config
+        .tmrw_auth
+        .save_api_key(&Secret::new("sk-test-key"))
+        .unwrap();
+    config.explicit_cache = Some(ExplicitCache {
+        ttl: CacheTtl::Long,
+    });
+    let provider = OpenAiProvider::with_config(config);
+
+    run(&provider, gpt()).await;
+
+    let (sent, _) = body(&server);
+    assert!(sent.get("prompt_cache_options").is_none());
+    assert_eq!(sent["prompt_cache_retention"], "24h");
+    assert!(!sent.to_string().contains("prompt_cache_breakpoint"));
 }
 
 #[tokio::test]
@@ -651,7 +727,7 @@ async fn a_prewarm_only_writes_the_cache_and_a_refused_cache_option_goes_again_w
         &provider,
         Request {
             prewarm: true,
-            ..gpt()
+            ..explicit()
         },
     )
     .await;
@@ -665,6 +741,192 @@ async fn a_prewarm_only_writes_the_cache_and_a_refused_cache_option_goes_again_w
     assert!(sent[0]["prompt_cache_options"].get("ttl").is_none());
     assert!(sent[1].get("prompt_cache_options").is_none());
     assert!(!sent[1].to_string().contains("prompt_cache_breakpoint"));
+    assert!(
+        sent[1].get("prompt_cache_retention").is_none(),
+        "a model that has the options has no retention to fall back on"
+    );
+}
+
+#[tokio::test]
+async fn the_cache_writes_are_counted_apart_and_by_lifetime() {
+    let server = TestServer::start(vec![completed(
+        &[],
+        r#""usage":{"input_tokens":1000,"output_tokens":7,"input_tokens_details":{
+            "cached_tokens":300,"cache_write_tokens":500,
+            "cache_write_tokens_details":{"ttl_30m_tokens":200,"ttl_12h_tokens":300}}}"#,
+    )])
+    .await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let events = run(&provider, explicit()).await;
+
+    let (_, usage, _) = done(&events);
+    assert_eq!(usage.input_tokens, 200, "what is neither read nor written");
+    assert_eq!(usage.cache_read_input_tokens, 300);
+    assert_eq!(usage.cache_creation_input_tokens, 500);
+    assert_eq!(usage.cache_creation_1h_input_tokens, 300);
+}
+
+#[tokio::test]
+async fn what_the_api_removed_from_the_input_is_the_miss_of_the_call() {
+    let reasons = [
+        ("prefix_mismatch", MissCause::PrefixMismatch),
+        ("model_mismatch", MissCause::ModelMismatch),
+        ("turn_boundary", MissCause::TurnBoundary),
+        ("organization_mismatch", MissCause::AccountSwitched),
+        ("end_user_mismatch", MissCause::AccountSwitched),
+    ];
+    for (reason, cause) in reasons {
+        let fields = format!(
+            r#""usage":{{"input_tokens":10,"output_tokens":1}},
+               "input_transformations":[{{"id":"rs_1","action":"removed","reason":"{reason}"}}]"#
+        );
+        let server = TestServer::start(vec![completed(&[], &fields)]).await;
+        let dir = TempDir::new();
+        let provider = chatgpt_provider(&server, &dir).await;
+
+        let events = run(&provider, gpt()).await;
+
+        let miss = events.iter().position(
+            |event| matches!(event, Ok(StreamEvent::CacheMiss(miss)) if miss.cause == cause),
+        );
+        assert_eq!(miss, Some(events.len() - 2), "{reason}: before the message");
+        done(&events);
+    }
+}
+
+#[tokio::test]
+async fn the_most_telling_removal_wins_and_none_is_no_miss() {
+    let both = r#""input_transformations":[
+        {"id":"rs_1","action":"removed","reason":"turn_boundary"},
+        {"id":"rs_2","action":"removed","reason":"prefix_mismatch"}]"#;
+    let server = TestServer::start(vec![
+        completed(&[], both),
+        completed(&[], r#""input_transformations":[]"#),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let first = run(&provider, gpt()).await;
+    let second = run(&provider, gpt()).await;
+
+    let misses = |events: &Events| -> Vec<MissCause> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Ok(StreamEvent::CacheMiss(miss)) => Some(miss.cause),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(misses(&first), [MissCause::PrefixMismatch]);
+    assert!(misses(&second).is_empty());
+}
+
+const UPDATE: &str = r#"{"type":"configuration_update","reasoning":{"effort":"low"}}"#;
+
+#[tokio::test]
+async fn a_configuration_update_of_the_server_is_kept_and_goes_back_where_it_was() {
+    let server = TestServer::start(vec![
+        completed(&[UPDATE], r#""usage":{"input_tokens":1,"output_tokens":1}"#),
+        completed(&[], r#""usage":{"input_tokens":1,"output_tokens":1}"#),
+        completed(&[], r#""usage":{"input_tokens":1,"output_tokens":1}"#),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let events = run(&provider, gpt6()).await;
+
+    let (message, _, _) = done(&events);
+    assert!(matches!(message.content.as_slice(), [block] if block.is_configuration_update()));
+    let mut next = gpt6();
+    next.messages = vec![SharedMessage::new(message)].into();
+    run(&provider, next.clone()).await;
+    let (sent, _) = body(&server);
+    assert_eq!(
+        sent["input"][0],
+        json!({"type": "configuration_update", "reasoning": {"effort": "low"}})
+    );
+
+    next.model = "gpt-5.5".into();
+    run(&provider, next).await;
+    let (sent, _) = body(&server);
+    assert!(
+        !sent.to_string().contains("configuration_update"),
+        "a model before gpt-6 has no such item"
+    );
+}
+
+#[tokio::test]
+async fn the_effort_changed_in_the_conversation_is_a_block_for_gpt6_and_none_before() {
+    let server = TestServer::start(vec![completed(
+        &[],
+        r#""usage":{"input_tokens":1,"output_tokens":1}"#,
+    )])
+    .await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let block = tmrw_provider::effort_update("gpt-6-luna", Effort::High).expect("a gpt-6 item");
+    assert!(block.is_configuration_update());
+    assert!(tmrw_provider::effort_update("gpt-5.5", Effort::High).is_none());
+    run(&provider, with_update(gpt6(), Effort::High)).await;
+
+    let (sent, _) = body(&server);
+    let input = sent["input"].as_array().unwrap();
+    assert!(
+        input.contains(&json!({"type": "configuration_update", "reasoning": {"effort": "high"}})),
+        "{input:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_compact_endpoint_never_sees_the_updates_and_the_window_gets_the_last_back() {
+    let server = TestServer::start(vec![Reply::json(
+        200,
+        r#"{"output":[{"type":"compaction","id":"cmp_1","encrypted_content":"opaque"}],
+            "usage":{"input_tokens":120,"output_tokens":5}}"#,
+    )])
+    .await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+
+    let compacted = provider
+        .compact(with_update(gpt6(), Effort::Low))
+        .await
+        .unwrap();
+
+    let sent: Value = serde_json::from_str(&server.requests().pop().unwrap().body).unwrap();
+    assert!(!sent.to_string().contains("configuration_update"));
+    assert!(sent.get("instructions").is_none());
+    assert!(compacted.blocks[0].is_compaction());
+    assert!(
+        compacted
+            .blocks
+            .last()
+            .is_some_and(ContentBlock::is_configuration_update),
+        "the settings come back after the window"
+    );
+}
+
+#[tokio::test]
+async fn a_compaction_the_client_asked_for_comes_back_with_the_settings_of_the_conversation() {
+    let server = TestServer::start(vec![Reply::sse(&compaction_stream())]).await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+    let request = Request {
+        compaction: Compaction::Trigger,
+        ..with_update(gpt6(), Effort::Low)
+    };
+
+    let events = run(&provider, request).await;
+
+    let (message, _, _) = done(&events);
+    assert!(message.content[0].is_compaction());
+    assert!(message.content[1].is_configuration_update());
 }
 
 #[tokio::test]

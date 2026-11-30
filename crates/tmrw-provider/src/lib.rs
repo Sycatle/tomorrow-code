@@ -41,7 +41,7 @@ pub use cache::{CacheMiss, CacheTurn, MissCause};
 pub use claude::ClaudeModel;
 pub use compat::{CompatConfig, CompatProvider, Endpoint, Probed, endpoints, is_local_endpoint};
 pub use gemini::{GeminiConfig, GeminiProvider};
-pub use openai::{CacheTtl, ExplicitCache, OpenAiConfig, OpenAiProvider};
+pub use openai::{CacheTtl, ExplicitCache, OpenAiConfig, OpenAiProvider, effort_update};
 pub use secret::Secret;
 pub use shared::{Recorded, SharedMessage, Transcript};
 
@@ -130,9 +130,14 @@ pub struct Capabilities {
     /// survives it; a summary the client writes would not.
     pub server_compaction: bool,
     /// The least a call must add to what the cache holds for the addition to be cached; below it
-    /// the last tokens of the request are processed again at the full price (Gemini 4 caches a
-    /// turn only when it adds 2 050 tokens). 0 where no such step exists.
+    /// the last tokens of the request are processed again at the full price (Gemini 4: the last
+    /// 2 050 tokens of the request, when the call adds fewer). 0 where no such step exists.
     pub min_cached_turn: u64,
+    /// The least a request must hold for the implicit cache to take it at all: below it nothing
+    /// is cached, whatever the call adds (Gemini: 4 096 tokens for the 3.x and 4 models, 2 048 for
+    /// the 2.5 ones). Distinct from `min_cached_turn`, which is about what a call adds to a
+    /// conversation that is already cached. 0 where the adapter diagnoses it itself or has none.
+    pub min_cacheable: u64,
 }
 
 impl Default for Capabilities {
@@ -148,6 +153,7 @@ impl Default for Capabilities {
             max_context: 128_000,
             server_compaction: false,
             min_cached_turn: 0,
+            min_cacheable: 0,
         }
     }
 }
@@ -219,7 +225,9 @@ pub trait Provider: Send + Sync {
 }
 
 /// What a provider keeps of a conversation it compacted: opaque items, to be sent back as they
-/// are in place of what they replace. Each one is a [`ContentBlock::is_compaction`] block.
+/// are in place of what they replace. Each one is a [`ContentBlock::is_compaction`] block, but
+/// for the [`ContentBlock::is_configuration_update`] block that restores the settings of the
+/// conversation after them, when it had any.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Compacted {
     pub blocks: Vec<ContentBlock>,
@@ -439,6 +447,13 @@ impl ContentBlock {
     pub fn is_compaction(&self) -> bool {
         matches!(self, Self::Thinking { signature, .. } if signature.starts_with(openai::COMPACTION_PREFIX))
     }
+
+    /// A `configuration_update` item of OpenAI: the effort or the output format of the session
+    /// changed here. It stays where it was made, and goes back with the conversation; a
+    /// compaction keeps the last one in force.
+    pub fn is_configuration_update(&self) -> bool {
+        matches!(self, Self::Thinking { signature, .. } if signature.starts_with(openai::CONFIGURATION_PREFIX))
+    }
 }
 
 /// What a `tool_result` holds. Text is a plain string, as the journal has always stored it; blocks
@@ -544,8 +559,8 @@ pub struct Usage {
     pub output_tokens: u64,
     pub cache_read_input_tokens: u64,
     pub cache_creation_input_tokens: u64,
-    /// The part of `cache_creation_input_tokens` written with the 1 h TTL, billed 2× the input
-    /// price instead of 1.25×.
+    /// The part of `cache_creation_input_tokens` written with the long TTL, billed more than the
+    /// other writes (1.25× the input price): Anthropic's 1 h at 2×, OpenAI's 12 h at 2.5×.
     #[serde(default)]
     pub cache_creation_1h_input_tokens: u64,
     /// Searches the API ran for `web_search` calls, billed 10 USD per 1000.
@@ -580,6 +595,7 @@ impl Usage {
     /// List-price cost in USD, searches included, or `None` for a model whose prices are unknown.
     pub fn cost_usd(&self, model: &str) -> Option<f64> {
         let (input, output, cached) = list_prices(model)?;
+        let (short_write, long_write) = cache_write_prices(model);
         let created_1h = self
             .cache_creation_1h_input_tokens
             .min(self.cache_creation_input_tokens);
@@ -589,8 +605,8 @@ impl Usage {
             input
                 * (millions(self.input_tokens)
                     + cached * millions(self.cache_read_input_tokens)
-                    + 1.25 * millions(created_5m)
-                    + 2.0 * millions(created_1h))
+                    + short_write * millions(created_5m)
+                    + long_write * millions(created_1h))
                 + output * millions(self.output_tokens)
                 + WEB_SEARCH_USD * self.web_search_requests as f64,
         )
@@ -604,6 +620,7 @@ impl Usage {
     /// unknown.
     pub fn cache_saving_usd(&self, model: &str) -> Option<f64> {
         let (input, _, cached) = list_prices(model)?;
+        let (short_write, long_write) = cache_write_prices(model);
         let created_1h = self
             .cache_creation_1h_input_tokens
             .min(self.cache_creation_input_tokens);
@@ -612,8 +629,8 @@ impl Usage {
         Some(
             input
                 * ((1.0 - cached) * millions(self.cache_read_input_tokens)
-                    - 0.25 * millions(created_5m)
-                    - 1.0 * millions(created_1h)),
+                    - (short_write - 1.0) * millions(created_5m)
+                    - (long_write - 1.0) * millions(created_1h)),
         )
     }
 
@@ -628,6 +645,16 @@ impl Usage {
 
 /// USD per `web_search` request, whatever the model.
 const WEB_SEARCH_USD: f64 = 0.01;
+
+/// What a token written to the cache costs, as a multiple of the input price, for the short
+/// lifetime and for the long one: Anthropic's 5 min and 1 h (1.25 and 2), OpenAI's 30 min and
+/// 12 h (1.25 and 2.5).
+fn cache_write_prices(model: &str) -> (f64, f64) {
+    match route(model) {
+        OPENAI => (1.25, 2.5),
+        _ => (1.25, 2.0),
+    }
+}
 
 /// USD per million input and output tokens, and the share of the input price a cached input token
 /// costs, from the public price lists.
@@ -883,6 +910,25 @@ mod tests {
         expect("claude-opus-4-1-20250805", 15.0, 75.0);
         expect("claude-opus-4-20250514", 15.0, 75.0);
         assert_eq!(usage.cost_usd("some-local-model"), None);
+    }
+
+    #[test]
+    fn an_openai_write_for_12_hours_costs_two_and_a_half_times_the_input() {
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            cache_read_input_tokens: 1_000_000,
+            cache_creation_input_tokens: 2_000_000,
+            cache_creation_1h_input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        // gpt-4.1 reads at 0.25 of the input price; the writes are 1.25 (30 min) and 2.5 (12 h).
+        let cost = usage.cost_usd("gpt-4.1").unwrap();
+        assert!(
+            (cost - 2.0 * (1.0 + 0.25 + 1.25 + 2.5)).abs() < 1e-9,
+            "{cost}"
+        );
+        let saved = usage.cache_saving_usd("gpt-4.1").unwrap();
+        assert!((saved - 2.0 * (0.75 - 0.25 - 1.5)).abs() < 1e-9, "{saved}");
     }
 
     #[test]

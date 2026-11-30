@@ -7,8 +7,9 @@
 //! Three things the endpoint may refuse ride on a request and are given up on the first refusal,
 //! the request going again without them: the server compaction (`context_management`, the
 //! `compaction_trigger` item and `/responses/compact`), and the explicit cache
-//! (`prompt_cache_options` and the breakpoint on the last item). The reasoning items and the
-//! compaction items are carried back as the API wrote them.
+//! (`prompt_cache_options` and the breakpoint on the last content block of the conversation),
+//! which only the models from gpt-5.6 on take. The reasoning items, the compaction items and the
+//! `configuration_update` items (gpt-6 and later) are carried back as the API wrote them.
 
 #[cfg(test)]
 mod simulator;
@@ -49,10 +50,17 @@ pub(crate) const REASONING_PREFIX: &str = "openai-reasoning:";
 /// Marks a `Thinking` block that carries an item of the server compaction, whose JSON follows:
 /// opaque and encrypted, sent back as the API wrote it.
 pub(crate) const COMPACTION_PREFIX: &str = "openai-compaction:";
+/// Marks a `Thinking` block that carries a `configuration_update` item, whose JSON follows: the
+/// effort and the output format of the session changed without touching the prefix. It lives in
+/// the conversation at the place the update was made, so the journal and the replay keep it there.
+pub(crate) const CONFIGURATION_PREFIX: &str = "openai-configuration:";
 /// The input item that has the server compact the conversation now.
 const COMPACTION_TRIGGER: &str = r#"{"type":"compaction_trigger"}"#;
 /// The lifetime of an explicit cache write that is not the default one.
 const LONG_TTL: &str = "12h";
+/// The retention of the models that have no `prompt_cache_options` (deprecated, and the only
+/// control they have), used where the explicit cache is asked for and the model cannot take it.
+const FALLBACK_RETENTION: &str = "24h";
 /// The Codex backend refuses an empty `instructions`.
 const FALLBACK_INSTRUCTIONS: &str = "You are a coding agent running in a terminal.";
 
@@ -74,7 +82,12 @@ pub struct OpenAiConfig {
     /// `prompt_cache_retention` (`24h`) of an API-key request; unset keeps the API default.
     pub cache_retention: Option<String>,
     /// The cache written at the places the client chooses, instead of the prefix the API caches
-    /// by itself; unset keeps the implicit cache. It replaces `cache_retention`.
+    /// by itself; unset keeps the implicit cache. Only the models from gpt-5.6 on take it; an
+    /// older model gets `prompt_cache_retention` instead (`cache_retention`, else `24h`).
+    ///
+    /// The API has two independent fields here, `prompt_cache_retention` for the older models
+    /// and `prompt_cache_options.ttl` for the newer ones. This client sends only one of them per
+    /// request, the one the model has, so that a lifetime is never asked for twice.
     pub explicit_cache: Option<ExplicitCache>,
 }
 
@@ -226,11 +239,17 @@ impl Provider for OpenAiProvider {
             let opened = inner
                 .open(&request, Endpoint::Responses, &mut switches)
                 .await;
-            (switches, opened)
+            // The compaction the client asked for comes without the update of the settings,
+            // which the client puts back after it.
+            let restore = match request.compaction == Compaction::Trigger {
+                true => Configuration::latest(&request),
+                false => None,
+            };
+            (switches, opened, restore)
         })
-        .flat_map(|(switches, opened)| {
+        .flat_map(|(switches, opened, restore)| {
             let rest = match opened {
-                Ok(response) => decode(response).boxed(),
+                Ok(response) => decode(response, Decoder::new(restore)).boxed(),
                 Err(error) => stream::once(async move { Err(error) }).boxed(),
             };
             crate::with_switches(switches, rest)
@@ -258,6 +277,7 @@ impl Provider for OpenAiProvider {
             // The reasoning of the model is what a compaction of the client would lose.
             server_compaction: reasoning && !self.inner.refused.compaction(),
             min_cached_turn: 0,
+            min_cacheable: 0,
         }
     }
 
@@ -617,6 +637,7 @@ impl Inner {
             Endpoint::Responses => Extras {
                 compaction: request.compaction != Compaction::Off && !self.refused.compaction(),
                 cache_options: self.config.explicit_cache.is_some()
+                    && takes_explicit_cache(&request.model)
                     && !self.refused.cache_options(),
             },
         }
@@ -658,7 +679,7 @@ impl Inner {
             kind: ErrorKind::Server,
             message: format!("the compaction is not JSON: {error}"),
         })?;
-        let blocks: Vec<ContentBlock> = reply["output"]
+        let mut blocks: Vec<ContentBlock> = reply["output"]
             .as_array()
             .into_iter()
             .flatten()
@@ -670,25 +691,28 @@ impl Inner {
                 message: "the compaction came back with no item".into(),
             });
         }
+        // The endpoint took the updates out of the conversation: they go back after its window.
+        if let Some(update) = Configuration::latest(request) {
+            blocks.push(update.block());
+        }
         Ok(Compacted {
             blocks,
             usage: sse::usage(&reply["usage"]),
         })
     }
 
-    /// The body of `/responses/compact`: the instructions and the conversation, with nothing
-    /// that changes the configuration of the session.
+    /// The body of `/responses/compact`: the conversation alone. The instructions are left out,
+    /// so that the window it returns keeps the prefix the next request has, and so are the
+    /// `configuration_update` items, which the endpoint rejects (they come back in
+    /// [`Self::compact`]). It carries no `prompt_cache_options`, whose `ttl` the endpoint only
+    /// takes as `30m`: the long lifetime of [`CacheTtl::Long`] never goes there.
     fn compact_body(&self, request: &Request) -> Body {
-        let top = json!({
-            "model": request.model,
-            "instructions": match request.system.is_empty() {
-                true => FALLBACK_INSTRUCTIONS,
-                false => &request.system,
-            },
-        });
-        let input = request
-            .messages
-            .prefix(&Plain(Responses), None, request.messages.len());
+        let top = json!({ "model": request.model });
+        let input = request.messages.prefix(
+            &Plain(Responses { updates: false }),
+            None,
+            request.messages.len(),
+        );
         Body::new(top, "input", |body| body.runs(&input.runs))
     }
 
@@ -736,22 +760,35 @@ impl Inner {
             if request.max_tokens > 0 {
                 body["max_output_tokens"] = request.max_tokens.into();
             }
-            if let (Some(retention), None) =
-                (&self.config.cache_retention, &self.config.explicit_cache)
-            {
-                body["prompt_cache_retention"] = retention.as_str().into();
+            // The options and the retention are two fields of the API, and a model that takes
+            // the options has no use of the retention: a request carries the one of its model.
+            let retention = match (explicit, &self.config.explicit_cache) {
+                (Some(_), _) => None,
+                (None, Some(_)) if takes_explicit_cache(&request.model) => None,
+                (None, Some(_)) => Some(
+                    self.config
+                        .cache_retention
+                        .as_deref()
+                        .unwrap_or(FALLBACK_RETENTION),
+                ),
+                (None, None) => self.config.cache_retention.as_deref(),
+            };
+            if let Some(retention) = retention {
+                body["prompt_cache_retention"] = retention.into();
             }
         }
         // The breakpoint is the end of the conversation: the last message goes apart, to mark
-        // its last item, and the messages before it keep the bytes they already are.
+        // its last block, and the messages before it keep the bytes they already are.
+        let wire = Responses {
+            updates: takes_configuration_updates(&request.model),
+        };
         let end = request.messages.len();
         let marked = explicit
             .and(request.messages.last())
-            .map(|last| breakpoint(items(&last.message())));
-        let head =
-            request
-                .messages
-                .prefix(&Plain(Responses), None, end - usize::from(marked.is_some()));
+            .map(|last| breakpoint(items(&last.message(), wire.updates)));
+        let head = request
+            .messages
+            .prefix(&Plain(wire), None, end - usize::from(marked.is_some()));
         let trigger = request.compaction == Compaction::Trigger && extras.compaction;
         Body::new(body, "input", |body| {
             body.runs(&head.runs);
@@ -765,12 +802,60 @@ impl Inner {
     }
 }
 
-/// `items` with the cache breakpoint on the last one.
+/// The breakpoint of the explicit cache: its lifetime is the one of the request.
+fn breakpoint_mark() -> Value {
+    json!({ "mode": "explicit" })
+}
+
+/// `items` with the cache breakpoint on the last content block that takes one: the last
+/// `input_*` block of a message, or the result of a tool call, which is read as one block of
+/// text. Reasoning items, calls and the messages of the model have none; the search goes back to
+/// the item before them.
 fn breakpoint(mut items: Vec<Value>) -> Vec<Value> {
-    if let Some(last) = items.last_mut() {
-        last["prompt_cache_breakpoint"] = true.into();
+    for item in items.iter_mut().rev() {
+        if mark(item) {
+            break;
+        }
     }
     items
+}
+
+/// Puts the breakpoint on the last block of `item` when the API takes it there.
+fn mark(item: &mut Value) -> bool {
+    match item["type"].as_str() {
+        Some("message") => {
+            let block = item["content"]
+                .as_array_mut()
+                .and_then(|blocks| blocks.last_mut());
+            match block {
+                Some(block)
+                    if block["type"]
+                        .as_str()
+                        .is_some_and(|kind| kind.starts_with("input_")) =>
+                {
+                    block["prompt_cache_breakpoint"] = breakpoint_mark();
+                    true
+                }
+                _ => false,
+            }
+        }
+        Some("function_call_output") => {
+            if let Some(text) = item["output"].as_str() {
+                item["output"] = json!([{ "type": "input_text", "text": text }]);
+            }
+            match item["output"]
+                .as_array_mut()
+                .and_then(|blocks| blocks.last_mut())
+            {
+                Some(block) => {
+                    block["prompt_cache_breakpoint"] = breakpoint_mark();
+                    true
+                }
+                None => false,
+            }
+        }
+        _ => false,
+    }
 }
 
 fn chatgpt(file: &TokenFile, token: Secret) -> Credential {
@@ -861,17 +946,119 @@ fn reads_images(model: &str) -> bool {
 /// gpt-5.1-codex-max; `max` with gpt-5.6 and gpt-6.
 fn wire_effort(model: &str, effort: Effort) -> &'static str {
     let model = model.to_ascii_lowercase();
-    let version = model
-        .strip_prefix("gpt-")
-        .and_then(|rest| rest.split('-').next())
-        .and_then(|version| version.parse::<f32>().ok());
-    let highest = match version {
-        Some(version) if version >= 5.6 => Effort::Max,
-        Some(version) if version >= 5.2 => Effort::XHigh,
+    let highest = match gpt_version(&model) {
+        Some(version) if version >= (5, 6) => Effort::Max,
+        Some(version) if version >= (5, 2) => Effort::XHigh,
         _ if model.contains("codex-max") => Effort::XHigh,
         _ => Effort::High,
     };
     effort.min(highest).as_str()
+}
+
+/// The `(major, minor)` of a `gpt-<major>[.<minor>]…` model: `gpt-5.6-terra` is `(5, 6)`,
+/// `gpt-6-luna` `(6, 0)`. `None` for the other families.
+fn gpt_version(model: &str) -> Option<(u32, u32)> {
+    let lower = model.to_ascii_lowercase();
+    let version = lower.strip_prefix("gpt-")?.split('-').next()?;
+    let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// The models that take `prompt_cache_options` and the explicit breakpoints: gpt-5.6 and later.
+/// The earlier ones have the implicit cache and `prompt_cache_retention`.
+fn takes_explicit_cache(model: &str) -> bool {
+    gpt_version(model).is_some_and(|version| version >= (5, 6))
+}
+
+/// The models that take `configuration_update` items (the effort and the output format changed
+/// without touching the prefix): gpt-6 and later.
+fn takes_configuration_updates(model: &str) -> bool {
+    gpt_version(model).is_some_and(|version| version >= (6, 0))
+}
+
+/// The block that has the effort of the session change from here, for a conversation on `model`:
+/// it goes into the conversation ahead of the next message of the user, where the API reads it,
+/// and the request-level effort stays what it was when the conversation began, which is what
+/// keeps the prefix (and its cache) as it is. `None` for a model that has no such item: its
+/// effort can only change with the request, and the prefix with it.
+pub fn effort_update(model: &str, effort: Effort) -> Option<ContentBlock> {
+    takes_configuration_updates(model).then(|| {
+        Configuration {
+            effort: Some(wire_effort(model, effort).to_owned()),
+            format: None,
+        }
+        .block()
+    })
+}
+
+/// The settings of a conversation a `configuration_update` item sets, and that stay in effect
+/// until a later one replaces them: the reasoning effort and the output format.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Configuration {
+    effort: Option<String>,
+    /// `text.format`, kept as the API wrote it.
+    format: Option<Value>,
+}
+
+impl Configuration {
+    /// What a `configuration_update` item sets; the fields it leaves out are not set.
+    fn of(item: &Value) -> Self {
+        Self {
+            effort: item["reasoning"]["effort"].as_str().map(str::to_owned),
+            format: Some(item["text"]["format"].clone()).filter(|format| !format.is_null()),
+        }
+    }
+
+    /// `self` as it is once `later` came after it: each field is the last one set.
+    fn then(self, later: Self) -> Self {
+        Self {
+            effort: later.effort.or(self.effort),
+            format: later.format.or(self.format),
+        }
+    }
+
+    /// The settings the conversation of `request` ends up with, when its model takes the update
+    /// items and the conversation holds some.
+    fn latest(request: &Request) -> Option<Self> {
+        if !takes_configuration_updates(&request.model) {
+            return None;
+        }
+        let mut latest = None::<Self>;
+        for message in request.messages.iter() {
+            for block in &message.message().content {
+                let ContentBlock::Thinking { signature, .. } = block else {
+                    continue;
+                };
+                let Some(item) = signature
+                    .strip_prefix(CONFIGURATION_PREFIX)
+                    .and_then(|json| serde_json::from_str::<Value>(json).ok())
+                else {
+                    continue;
+                };
+                latest = Some(latest.unwrap_or_default().then(Self::of(&item)));
+            }
+        }
+        latest
+    }
+
+    fn item(&self) -> Value {
+        let mut item = json!({ "type": "configuration_update" });
+        if let Some(effort) = &self.effort {
+            item["reasoning"] = json!({ "effort": effort });
+        }
+        if let Some(format) = &self.format {
+            item["text"] = json!({ "format": format });
+        }
+        item
+    }
+
+    /// The block of the conversation that holds the update.
+    fn block(&self) -> ContentBlock {
+        ContentBlock::Thinking {
+            thinking: String::new(),
+            signature: format!("{CONFIGURATION_PREFIX}{}", self.item()),
+        }
+    }
 }
 
 fn function_tool(tool: &ToolSpec) -> Value {
@@ -889,30 +1076,54 @@ fn function_tool(tool: &ToolSpec) -> Value {
 }
 
 /// The Responses API way of writing a message.
-struct Responses;
+#[derive(Clone, Copy)]
+struct Responses {
+    /// The `configuration_update` items go out: the model takes them (gpt-6 and later), and the
+    /// request is not the one of `/responses/compact`, which rejects them.
+    updates: bool,
+}
 
 impl WireFormat for Responses {
-    type Variant = ();
+    type Variant = bool;
 
-    fn variant(&self) {}
+    fn variant(&self) -> bool {
+        self.updates
+    }
 
     fn translate(&self, message: &Message) -> Fragment {
-        joined(items(message)).into()
+        joined(items(message, self.updates)).into()
     }
 }
 
-/// The item a `Thinking` block carries: a reasoning item or an item of the compaction, which
-/// go back as the API wrote them. A signature of another provider carries none.
-fn carried_item(signature: &str) -> Option<Value> {
+/// The item a `Thinking` block carries: a reasoning item, an item of the compaction or a
+/// `configuration_update`, which go back as the API wrote them. A signature of another provider
+/// carries none, and an update goes only where `updates` allows it.
+fn carried_item(signature: &str, updates: bool) -> Option<Value> {
+    let parse = |json: &str| serde_json::from_str::<Value>(json).ok();
+    if let Some(json) = signature.strip_prefix(REASONING_PREFIX) {
+        return parse(json);
+    }
+    if let Some(json) = signature.strip_prefix(COMPACTION_PREFIX) {
+        // The API documents these three fields as input; the others (`created_by`) it only
+        // writes.
+        let item = parse(json)?;
+        let mut kept =
+            json!({ "type": "compaction", "encrypted_content": item["encrypted_content"] });
+        if let Some(id) = item.get("id").filter(|id| id.is_string()) {
+            kept["id"] = id.clone();
+        }
+        return Some(kept);
+    }
     signature
-        .strip_prefix(REASONING_PREFIX)
-        .or_else(|| signature.strip_prefix(COMPACTION_PREFIX))
-        .and_then(|json| serde_json::from_str::<Value>(json).ok())
+        .strip_prefix(CONFIGURATION_PREFIX)
+        .filter(|_| updates)
+        .and_then(parse)
 }
 
 /// A message as Responses input items. Text of one turn is grouped in one message item; tool
-/// calls and results are items of their own.
-fn items(message: &Message) -> Vec<Value> {
+/// calls and results are items of their own. The `configuration_update` items go out only with
+/// `updates`.
+fn items(message: &Message, updates: bool) -> Vec<Value> {
     let mut items = Vec::new();
     let (role, kind) = match message.role {
         Role::User => ("user", "input_text"),
@@ -932,7 +1143,7 @@ fn items(message: &Message) -> Vec<Value> {
                 "image_url": source.data_url(),
             })),
             ContentBlock::Thinking { signature, .. } => {
-                if let Some(item) = carried_item(signature) {
+                if let Some(item) = carried_item(signature, updates) {
                     flush(&mut text, &mut items);
                     items.push(item);
                 }
@@ -1077,6 +1288,7 @@ struct Decoding {
 
 fn decode(
     response: reqwest::Response,
+    decoder: Decoder,
 ) -> impl futures::Stream<Item = Result<StreamEvent, ProviderError>> {
     let state = Decoding {
         body: response
@@ -1084,7 +1296,7 @@ fn decode(
             .map(|chunk| chunk.map(|bytes| bytes.to_vec()))
             .boxed(),
         parser: SseParser::default(),
-        decoder: Decoder::default(),
+        decoder,
         queue: VecDeque::new(),
         finished: false,
     };
@@ -1248,28 +1460,105 @@ mod tests {
         assert!(body.get("context_management").is_none());
     }
 
+    /// `request` on a model that has the explicit cache.
+    fn explicit(request: Request) -> Request {
+        Request {
+            model: "gpt-5.6-terra".into(),
+            ..request
+        }
+    }
+
     #[test]
-    fn the_explicit_cache_marks_the_end_of_the_conversation() {
+    fn the_explicit_cache_marks_the_last_block_of_the_conversation() {
         let cache = ExplicitCache {
             ttl: CacheTtl::Standard,
         };
-        let request = asking(Compaction::Off);
+        let request = explicit(asking(Compaction::Off));
         let plain = sent(&provider(None), &request);
         let body = sent(&provider(Some(cache)), &request);
 
         assert_eq!(body["prompt_cache_options"], json!({ "mode": "explicit" }));
         let input = body["input"].as_array().unwrap();
-        assert_eq!(input[2]["prompt_cache_breakpoint"], true);
+        assert_eq!(
+            input[2]["content"][0]["prompt_cache_breakpoint"],
+            json!({ "mode": "explicit" })
+        );
+        assert!(input[2].get("prompt_cache_breakpoint").is_none());
         assert_eq!(&input[..2], &plain["input"].as_array().unwrap()[..2]);
         let mut last = input[2].clone();
-        last.as_object_mut()
+        last["content"][0]
+            .as_object_mut()
             .unwrap()
             .remove("prompt_cache_breakpoint");
         assert_eq!(last, plain["input"][2], "only the breakpoint is added");
         assert!(
             body.get("prompt_cache_retention").is_none(),
-            "the explicit cache replaces the retention"
+            "a model with the options has no use of the retention"
         );
+    }
+
+    #[test]
+    fn a_tool_result_carries_the_breakpoint_in_its_own_blocks() {
+        let cache = ExplicitCache {
+            ttl: CacheTtl::Standard,
+        };
+        let mut request = explicit(asking(Compaction::Off));
+        let result: crate::SharedMessage = Message {
+            role: Role::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "call_1".into(),
+                content: "done".into(),
+                is_error: false,
+            }],
+        }
+        .into();
+        request.messages = vec![result].into();
+
+        let body = sent(&provider(Some(cache)), &request);
+
+        let output = &body["input"][0]["output"];
+        assert_eq!(
+            output,
+            &json!([{
+                "type": "input_text",
+                "text": "done",
+                "prompt_cache_breakpoint": { "mode": "explicit" }
+            }])
+        );
+    }
+
+    #[test]
+    fn a_model_without_the_options_keeps_the_retention() {
+        let cache = ExplicitCache {
+            ttl: CacheTtl::Standard,
+        };
+        let request = asking(Compaction::Off);
+
+        let body = sent(&provider(Some(cache)), &request);
+
+        assert!(body.get("prompt_cache_options").is_none());
+        assert!(!body.to_string().contains("prompt_cache_breakpoint"));
+        assert_eq!(body["prompt_cache_retention"], "24h");
+        let unset = OpenAiProvider::with_config(OpenAiConfig {
+            explicit_cache: Some(cache),
+            ..OpenAiConfig::default()
+        });
+        assert_eq!(sent(&unset, &request)["prompt_cache_retention"], "24h");
+    }
+
+    #[test]
+    fn the_models_that_take_the_options_and_the_updates() {
+        for (model, explicit, updates) in [
+            ("gpt-5.5", false, false),
+            ("gpt-5.6-terra", true, false),
+            ("gpt-5.10", true, false),
+            ("gpt-6-luna", true, true),
+            ("gpt-4.1", false, false),
+            ("o3", false, false),
+        ] {
+            assert_eq!(takes_explicit_cache(model), explicit, "{model}");
+            assert_eq!(takes_configuration_updates(model), updates, "{model}");
+        }
     }
 
     #[test]
@@ -1279,7 +1568,7 @@ mod tests {
         };
         let request = Request {
             prewarm: true,
-            ..asking(Compaction::Off)
+            ..explicit(asking(Compaction::Off))
         };
 
         let body = sent(&provider(Some(cache)), &request);
@@ -1296,10 +1585,16 @@ mod tests {
             ttl: CacheTtl::Standard,
         };
 
-        let body = sent(&provider(Some(cache)), &asking(Compaction::Trigger));
+        let body = sent(
+            &provider(Some(cache)),
+            &explicit(asking(Compaction::Trigger)),
+        );
 
         let input = body["input"].as_array().unwrap();
-        assert_eq!(input[2]["prompt_cache_breakpoint"], true);
+        assert_eq!(
+            input[2]["content"][0]["prompt_cache_breakpoint"],
+            json!({ "mode": "explicit" })
+        );
         assert_eq!(input[3], json!({ "type": "compaction_trigger" }));
     }
 
@@ -1309,7 +1604,7 @@ mod tests {
             ttl: CacheTtl::Standard,
         };
         let provider = provider(Some(cache));
-        let request = asking(Compaction::Threshold(1_000));
+        let request = explicit(asking(Compaction::Threshold(1_000)));
         let carried = provider.inner.extras(&request, Endpoint::Responses);
         assert_eq!(
             carried,
@@ -1373,7 +1668,7 @@ mod tests {
 
         assert_eq!(
             body.as_object().unwrap().keys().collect::<Vec<_>>(),
-            ["input", "instructions", "model"]
+            ["input", "model"]
         );
         assert!(!body.to_string().contains("configuration_update"));
         assert_eq!(body["input"].as_array().map(Vec::len), Some(3));
@@ -1382,13 +1677,20 @@ mod tests {
     #[test]
     fn a_compaction_item_goes_back_as_the_api_wrote_it() {
         let item = json!({ "type": "compaction", "id": "cmp_1", "encrypted_content": "opaque" });
-        let block = compaction_block(&item);
+        let written = json!({
+            "type": "compaction", "id": "cmp_1", "encrypted_content": "opaque",
+            "created_by": "server"
+        });
+        let block = compaction_block(&written);
 
         assert!(block.is_compaction());
-        let kept = items(&Message {
-            role: Role::User,
-            content: vec![block],
-        });
+        let kept = items(
+            &Message {
+                role: Role::User,
+                content: vec![block],
+            },
+            false,
+        );
         assert_eq!(kept, [item]);
         let other = ContentBlock::Thinking {
             thinking: String::new(),

@@ -52,7 +52,8 @@ pub enum MissCause {
     /// entry from the new breakpoint.
     LookbackExceeded,
     /// Same prefix, within the lifetime, yet nothing was cached: the request is shorter than the
-    /// least the API caches.
+    /// least the API caches (Anthropic: 512 or 1 024 tokens; Gemini: 4 096 for the 3.x and 4
+    /// models, 2 048 for the 2.5 ones, told by `Capabilities::min_cacheable`).
     BelowMinimum,
     /// The last message of the previous call is no longer where it was, or the conversation is
     /// shorter: the messages were changed by something other than the session's own edit.
@@ -60,6 +61,12 @@ pub enum MissCause {
     /// The API reports thinking blocks that failed the prefix check, dropped or let through: what
     /// follows the first of them was not read from the cache, whatever the other diagnostics say.
     PrefixMismatch,
+    /// The API removed the reasoning of another model from the request (OpenAI: a switch of
+    /// model family, or to a less capable model): what follows it was not read from the cache.
+    ModelMismatch,
+    /// The API removed the reasoning of earlier turns from the request (OpenAI: the model uses
+    /// the reasoning of the current turn only): what follows it was not read from the cache.
+    TurnBoundary,
     /// The request moved to another account, which has no cache of this conversation.
     AccountSwitched,
     /// The session rewrote its own conversation (masking, compaction) since the previous call,
@@ -85,6 +92,8 @@ impl MissCause {
             Self::BelowMinimum => "below_minimum",
             Self::MessagesChanged => "messages_changed",
             Self::PrefixMismatch => "prefix_mismatch",
+            Self::ModelMismatch => "model_mismatch",
+            Self::TurnBoundary => "turn_boundary",
             Self::AccountSwitched => "account_switched",
             Self::OwnEdit(_) => "own_edit",
             Self::Unknown => "unknown",
@@ -117,7 +126,7 @@ impl FromStr for MissCause {
     type Err = UnknownCause;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        const NAMED: [MissCause; 13] = [
+        const NAMED: [MissCause; 15] = [
             MissCause::FirstTurn,
             MissCause::ToolsChanged,
             MissCause::SystemChanged,
@@ -129,6 +138,8 @@ impl FromStr for MissCause {
             MissCause::BelowMinimum,
             MissCause::MessagesChanged,
             MissCause::PrefixMismatch,
+            MissCause::ModelMismatch,
+            MissCause::TurnBoundary,
             MissCause::AccountSwitched,
             MissCause::Unknown,
         ];
@@ -186,8 +197,9 @@ pub struct CacheTurn {
     pub miss: Option<MissCause>,
     pub idle_secs: Option<u64>,
     /// The part of `input` that the cache would have served had the call added enough to it:
-    /// a provider that caches a turn only from a minimum (Gemini 4: 2 050 tokens) processes the
-    /// last tokens of a shorter one again at the full price. Not counted by the provider: the
+    /// a provider that caches a turn only from a minimum added (Gemini 4: 2 050 tokens, the
+    /// final window it processes again) processes the last tokens of a shorter one again at the
+    /// full price. Not the floor under which a request is not cached at all. Not counted by the provider: the
     /// session works it out from the size of the call and of the one before it
     /// ([`CacheTurn::short_by`]).
     #[serde(default)]
@@ -820,6 +832,8 @@ mod tests {
             (MissCause::ImagesChanged, "images_changed"),
             (MissCause::MessagesChanged, "messages_changed"),
             (MissCause::LookbackExceeded, "lookback_exceeded"),
+            (MissCause::ModelMismatch, "model_mismatch"),
+            (MissCause::TurnBoundary, "turn_boundary"),
             (MissCause::OwnEdit(None), "own_edit"),
             (MissCause::OwnEdit(Some(12)), "own_edit(12)"),
         ] {

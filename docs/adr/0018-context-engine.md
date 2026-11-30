@@ -30,7 +30,9 @@ différés, code mode, orientation, plafonds de sortie comme valeurs par défaut
 
 Deux paliers tarifaires bornent les fenêtres : Haiku 5.5 au-delà de 100 000 tokens (lecture
 0,10 $ → 0,50 $ le million) et Gemini 3.1 Pro au-delà de 200 000 (prix doublés). Minimum
-cacheable : 512 tokens (Claude 5.x récents), 1 024 (Sonnet 5, OpenAI), 4 096 (Gemini 3.x et 4).
+cacheable (plancher d'entrée du cache implicite) : 512 tokens (Claude 5.x récents), 1 024 (Sonnet 5,
+OpenAI), 4 096 (Gemini 3.x et 4), 2 048 (Gemini 2.5). Ce plancher n'est pas le seuil de 2 050 tokens
+de Gemini 4, qui porte sur l'ajout d'un tour (voir plus bas).
 
 **Faits qui comptent** (état au 2026-11-30) :
 
@@ -61,12 +63,21 @@ cacheable : 512 tokens (Claude 5.x récents), 1 024 (Sonnet 5, OpenAI), 4 096 (G
   (`context_management: [{type: "compaction", compact_threshold}]`), explicite
   (`{"type": "compaction_trigger"}`) ou autonome (`POST /v1/responses/compact`, qui rejette
   `configuration_update` et dont on n'élague pas la sortie) ; l'item est chiffré et opaque. Cache
-  explicite : `prompt_cache_options.mode`, `prompt_cache_breakpoint` (4 écritures au plus), TTL 12 h,
-  `prewarm`, diagnostic `comparison_response_id`. L'effort, le schéma et les outils changent par
-  `configuration_update` et `additional_tools`, sans toucher au préfixe.
-- **Gemini 4 :** cache implicite seul, pas d'explicite. Un tour n'est mis en cache que s'il ajoute au
-  moins 2 050 tokens ; sinon les 2 050 derniers sont retraités. Le cache explicite (bêta, Gemini 3 et
-  2.5) facture un stockage à l'heure.
+  explicite (GPT-5.6 et suivants seulement ; avant, `prompt_cache_retention`) :
+  `prompt_cache_options.mode`, `prompt_cache_breakpoint` (objet `{"mode": "explicit"}` posé sur un
+  bloc `input_text`, `input_image` ou `input_file`, ou dans le tableau `output` d'un
+  `function_call_output`; 4 écritures au plus), TTL 12 h, `prewarm`, diagnostic
+  `comparison_response_id`. `/responses/compact` n'accepte que le TTL `30m`. Usage :
+  `cache_write_tokens` et `ttl_12h_tokens` (écriture 1,25× en 30 min, 2,5× en 12 h ; `cached_tokens`
+  ne compte pas les écritures). La réponse liste ce que l'API a retiré de l'entrée dans
+  `input_transformations` (`prefix_mismatch`, `model_mismatch`, `organization_mismatch`,
+  `end_user_mismatch`, `turn_boundary`). L'effort, le schéma et les outils changent par
+  `configuration_update` (GPT-6 et suivants) et `additional_tools`, sans toucher au préfixe.
+- **Gemini :** cache implicite seul sur Gemini 4, pas d'explicite. Plancher d'entrée : 4 096 tokens
+  (3.x et 4), 2 048 (2.5) ; en dessous, rien n'est mis en cache. Sur Gemini 4, un tour n'est mis en
+  cache que s'il ajoute au moins 2 050 tokens ; sinon les 2 050 derniers de la fenêtre finale
+  retraitée sont retraités à plein prix. Le cache explicite (bêta, Gemini 3 et 2.5) facture un
+  stockage à l'heure.
 - **Références :** Claude Code compacte à l'inactivité quand le contexte dépasse 200 000 tokens et
   juste avant l'expiration du cache 1 h (2.1.299), garde les gros résultats sur disque (50 000
   caractères) et échelonne les frères d'un fan-out ; Codex expose `tool_output_token_limit` et
@@ -382,12 +393,14 @@ pas, et quand le TTL est inconnu, comme sur Gemini) :
 - **Compaction :** serveur par seuil posé par le modèle de coût, `compaction_trigger` explicite pour
   les chapitres et la reprise de relais, `/responses/compact` pour la préparation anticipée. Les
   sorties de `/compact` ne sont pas élaguées.
-- **Cache :** `prompt_cache_options.mode: explicit` avec `prompt_cache_breakpoint` (4 écritures au plus),
-  TTL 12 h quand la formule du TTL le justifie (écriture 2,5×), `prewarm` avant un fan-out et à la
-  reprise d'une session froide, `prompt_cache_key` par préfixe de projet, `comparison_response_id` pour
-  la cause des miss. Avant GPT-5.6 : `prompt_cache_retention`.
-- **Changements d'effort, de schéma ou d'outils :** `configuration_update` et `additional_tools`, jamais
-  une réécriture du préfixe.
+- **Cache :** `prompt_cache_options.mode: explicit` avec `prompt_cache_breakpoint` (objet, sur le
+  dernier bloc de la conversation ; 4 écritures au plus), TTL 12 h quand la formule du TTL le
+  justifie (écriture 2,5×), `prewarm` avant un fan-out et à la reprise d'une session froide,
+  `prompt_cache_key` par préfixe de projet, `comparison_response_id` et `input_transformations` pour
+  la cause des miss. Avant GPT-5.6 : `prompt_cache_retention` (`24h`), sans breakpoint.
+- **Changements d'effort, de schéma ou d'outils :** `configuration_update` (GPT-6 et suivants ; retiré
+  avant `/responses/compact` et réémis après, le serveur en écrit un après une compaction par seuil) et
+  `additional_tools`, jamais une réécriture du préfixe.
 - **`previous_response_id` :** autorisé comme optimisation de transport seulement quand la politique
   (ADR 0010) accepte l'état côté serveur. Le journal reste la source de vérité et le repli est le
   rejeu complet. Il ne change pas le taux de cache, il épargne des octets : le lot 6 ne l'adopte que si
@@ -397,9 +410,10 @@ pas, et quand le TTL est inconnu, comme sur Gemini) :
 - **Cache implicite seul.** Pas de cache explicite (absent de Gemini 4, stockage facturé à l'heure sur
   3 et 2.5) : on retire de `parity.md` la ligne qui le prévoit au lot 6, pas ici.
 - **Prix :** `W = 1`, `r ≈ 0,1`, palier doublé de Gemini 3.1 Pro au-delà de 200 000 (compté dans `r`
-  et `P_q`). Sous 4 096 tokens, aucun cache : `r = 1`.
+  et `P_q`). Sous le plancher d'entrée (4 096 tokens sur 3.x et 4, 2 048 sur 2.5), aucun cache : `r = 1`,
+  et la télémétrie note le miss `below_minimum` (`Capabilities::min_cacheable`).
 - **Gemini 4, tours courts :** un tour qui ajoute moins de 2 050 tokens fait retraiter les 2 050 derniers
-  à plein prix. Le modèle de coût ajoute ce surcoût aux tours courts ; il ne regroupe pas d'appels (le
+  (fenêtre finale retraitée, distincte du plancher d'entrée) à plein prix. Le modèle de coût ajoute ce surcoût aux tours courts ; il ne regroupe pas d'appels (le
   modèle attend les résultats).
 - **Aucun TTL connu :** ni ping, ni relais, ni choix de TTL. L'effacement et la compaction restent
   décidés par le coût, avec `W = 1`.
@@ -612,8 +626,9 @@ Chaque lot est une PR, vert sur `cargo fmt`, `clippy -D warnings`, `cargo test` 
      tâche inférieur à celui du lot 4.
 6. **OpenAI et Gemini.**
    - Compaction OpenAI (seuil, `compaction_trigger`, `/responses/compact`), `prompt_cache_options`
-     explicite et `prewarm`, TTL 12 h, `configuration_update` ; Gemini implicite avec surcoût des tours de
-     moins de 2 050 tokens ; retrait du cache explicite Gemini de `docs/parity.md`.
+      explicite et `prewarm`, TTL 12 h, `configuration_update` ; Gemini implicite avec surcoût des tours de
+     moins de 2 050 tokens et miss `below_minimum` sous le plancher d'entrée (4 096 ou 2 048 tokens) ;
+     retrait du cache explicite Gemini de `docs/parity.md`.
    - Critères : le simulateur OpenAI retire le raisonnement quand le préfixe change, et aucune
      intervention client n'en provoque ; la compaction OpenAI conserve le raisonnement ; au banc, taux de
      cache OpenAI supérieur à la base du lot 3 ; Gemini 4 : le coût des tours courts apparaît dans la
