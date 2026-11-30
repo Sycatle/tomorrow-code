@@ -7,9 +7,13 @@
 //! exposes the proxy on `127.0.0.1:3128` and `:1080` and sets `HTTP_PROXY` and `ALL_PROXY` for
 //! the command. A tool that ignores them fails instead of reaching the network.
 
+mod config;
 mod helper;
 mod mounts;
+mod protected;
 mod proxy;
+mod scope;
+mod seccomp;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -21,8 +25,14 @@ use tokio::process::Command;
 use tokio::sync::OnceCell;
 use tokio::task::JoinHandle;
 
+pub use config::Config;
 pub use helper::run_if_requested as run_helper;
-pub use mounts::protected_paths;
+pub use scope::NotAbsolute;
+
+use mounts::{Layout, Plan, Stubs};
+use proxy::{Mark, Proxy};
+use scope::FilesystemScope;
+use seccomp::SeccompOptions;
 
 /// What the proxy does with a connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,27 +53,6 @@ pub struct Blocked {
     pub host: String,
     pub port: u16,
     pub reason: String,
-}
-
-pub struct Config {
-    /// Where the command starts, and the first writable root.
-    pub cwd: PathBuf,
-    /// More writable roots: the directories added to the session.
-    pub write_roots: Vec<PathBuf>,
-    /// `sandbox.filesystem.allowWrite`: absolute paths.
-    pub allow_write: Vec<PathBuf>,
-    pub deny_write: Vec<PathBuf>,
-    pub deny_read: Vec<PathBuf>,
-    pub allow_read: Vec<PathBuf>,
-    /// Never writable, even inside a writable root: see [`protected_paths`].
-    pub protected: Vec<PathBuf>,
-    /// `false` is `sandbox.filesystem.disabled`: the network stays isolated, the files do not.
-    pub filesystem: bool,
-    /// `sandbox.network.allowAllUnixSockets`: the seccomp filter lets Unix sockets be created.
-    pub allow_unix_sockets: bool,
-    /// `sandbox.allowNestedUserNamespaces`: the filter lets the command create namespaces.
-    pub allow_nested_userns: bool,
-    pub gate: Arc<dyn Gate>,
 }
 
 /// Why the sandbox cannot run commands on this machine.
@@ -87,12 +76,13 @@ pub fn set_helper(path: impl Into<PathBuf>) {
 }
 
 pub struct Sandbox {
-    config: Config,
+    fs: FilesystemScope,
+    seccomp: SeccompOptions,
     bwrap: PathBuf,
     helper: PathBuf,
     /// Holds the proxy socket and the helper mount point, and goes with the sandbox.
     runtime: tempfile::TempDir,
-    proxy: Arc<proxy::Proxy>,
+    proxy: Arc<Proxy>,
     serving: OnceCell<JoinHandle<()>>,
 }
 
@@ -104,10 +94,21 @@ impl Drop for Sandbox {
     }
 }
 
-/// A command that was started in the sandbox: [`Sandbox::finish`] collects what it left.
+/// A command that was started in the sandbox. [`Run::finish`] collects the connections the proxy
+/// refused meanwhile. The empty files `bwrap` created on the host go when the run is dropped,
+/// finished or not, so that a failure or a cancellation leaves nothing in the project.
 pub struct Run {
-    mark: usize,
-    stubs: Vec<PathBuf>,
+    mark: Mark,
+    proxy: Arc<Proxy>,
+    /// Dropped after the command, whatever ended it.
+    _stubs: Stubs,
+}
+
+impl Run {
+    /// The connections refused while the command ran.
+    pub fn finish(self) -> Vec<Blocked> {
+        self.proxy.blocked_since(self.mark)
+    }
 }
 
 impl Sandbox {
@@ -138,9 +139,11 @@ impl Sandbox {
         std::fs::write(runtime.path().join("helper"), b"").map_err(|error| {
             Unavailable(format!("cannot create the sandbox directory: {error}"))
         })?;
+        let Config { fs, seccomp, gate } = config;
         let sandbox = Self {
-            proxy: proxy::Proxy::new(config.gate.clone()),
-            config,
+            proxy: Proxy::new(gate),
+            fs,
+            seccomp,
             bwrap,
             helper,
             runtime,
@@ -156,7 +159,7 @@ impl Sandbox {
             .args(plan.args)
             .stdin(Stdio::null())
             .output();
-        remove_stubs(&plan.stubs);
+        drop(plan.stubs);
         let output = output.map_err(|error| Unavailable(format!("cannot run bwrap: {error}")))?;
         if output.status.success() && output.stdout.starts_with(b"tmrw-sandbox-ok") {
             return Ok(());
@@ -174,10 +177,10 @@ impl Sandbox {
         )))
     }
 
-    fn arguments(&self, script: &str) -> mounts::Plan {
-        let mut plan = mounts::plan(
-            &self.config,
-            &mounts::Layout {
+    fn arguments(&self, script: &str) -> Plan {
+        let mut plan = Plan::build(
+            &self.fs,
+            &Layout {
                 runtime: self.runtime.path(),
                 helper: &self.helper,
             },
@@ -188,12 +191,7 @@ impl Sandbox {
             helper::INIT.into(),
             runtime.join("proxy.sock").into(),
         ]);
-        if self.config.allow_unix_sockets {
-            plan.args.push("--allow-unix-sockets".into());
-        }
-        if self.config.allow_nested_userns {
-            plan.args.push("--allow-nested-userns".into());
-        }
+        plan.args.extend(self.seccomp.to_args());
         plan.args
             .extend(["--", "bash", "-c", script].map(OsString::from));
         plan
@@ -216,25 +214,10 @@ impl Sandbox {
         }
         let run = Run {
             mark: self.proxy.mark(),
-            stubs: plan.stubs,
+            proxy: self.proxy.clone(),
+            _stubs: plan.stubs,
         };
         Ok((command, run))
-    }
-
-    /// The connections refused while the command ran, then removes the files `bwrap` left.
-    pub fn finish(&self, run: Run) -> Vec<Blocked> {
-        remove_stubs(&run.stubs);
-        self.proxy.blocked_since(run.mark)
-    }
-}
-
-fn remove_stubs(stubs: &[PathBuf]) {
-    for stub in stubs {
-        let empty =
-            std::fs::symlink_metadata(stub).is_ok_and(|meta| meta.is_file() && meta.len() == 0);
-        if empty {
-            let _ = std::fs::remove_file(stub);
-        }
     }
 }
 
@@ -282,8 +265,6 @@ pub const NETWORK_REFUSED: &str = "Sandbox refused network access to";
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
 
     #[test]
@@ -300,98 +281,5 @@ mod tests {
     #[test]
     fn a_missing_program_is_not_found_in_path() {
         assert!(find_in_path("no-such-program-tmrw").is_none());
-    }
-
-    #[test]
-    fn protected_paths_cover_the_settings_and_the_env_files() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join(".git")).unwrap();
-        std::fs::write(dir.path().join(".env.local"), "").unwrap();
-        let paths = protected_paths(dir.path(), None, None);
-        for name in [
-            ".claude",
-            ".tmrw",
-            ".env",
-            ".env.local",
-            ".git/hooks",
-            ".git/config",
-        ] {
-            assert!(paths.contains(&dir.path().join(name)), "{name}");
-        }
-        let no_git = protected_paths(tempfile::tempdir().unwrap().path(), None, None);
-        assert!(!no_git.iter().any(|path| path.ends_with(".git/hooks")));
-    }
-
-    #[test]
-    fn mounts_make_the_root_read_only_and_bind_the_writable_roots() {
-        struct Open;
-        impl Gate for Open {
-            fn check(&self, _: &str, _: u16) -> Verdict {
-                Verdict::Allow
-            }
-        }
-        let cwd = tempfile::tempdir().unwrap();
-        let cwd_path = cwd.path().canonicalize().unwrap();
-        std::fs::write(cwd_path.join(".env"), "").unwrap();
-        let config = Config {
-            cwd: cwd_path.clone(),
-            write_roots: Vec::new(),
-            allow_write: Vec::new(),
-            deny_write: Vec::new(),
-            deny_read: Vec::new(),
-            allow_read: Vec::new(),
-            protected: vec![cwd_path.join(".env"), cwd_path.join(".claude")],
-            filesystem: true,
-            allow_unix_sockets: false,
-            allow_nested_userns: false,
-            gate: Arc::new(Open),
-        };
-        let runtime = tempfile::tempdir().unwrap();
-        let plan = mounts::plan(
-            &config,
-            &mounts::Layout {
-                runtime: runtime.path(),
-                helper: Path::new("/usr/bin/true"),
-            },
-        );
-        let args = plan
-            .args
-            .iter()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        let has = |sequence: &[&str]| args.windows(sequence.len()).any(|w| w == sequence);
-        let path = cwd_path.to_string_lossy();
-        assert!(has(&["--ro-bind", "/", "/"]));
-        assert!(has(&["--unshare-net"]));
-        assert!(has(&["--bind", &path, &path]));
-        assert!(has(&[
-            "--ro-bind",
-            &format!("{path}/.env"),
-            &format!("{path}/.env")
-        ]));
-        // `.claude` does not exist: it is mounted over so that a command cannot create it.
-        assert!(has(&["--ro-bind", "/dev/null", &format!("{path}/.claude")]));
-        assert_eq!(plan.stubs, [cwd_path.join(".claude")]);
-        // The protected paths come after the bind of the working directory.
-        let bind_at = args.iter().position(|arg| arg == "--bind").unwrap();
-        let env_at = args
-            .iter()
-            .position(|arg| *arg == format!("{path}/.env"))
-            .unwrap();
-        assert!(bind_at < env_at);
-
-        let open = Config {
-            filesystem: false,
-            ..config
-        };
-        let plan = mounts::plan(
-            &open,
-            &mounts::Layout {
-                runtime: runtime.path(),
-                helper: Path::new("/usr/bin/true"),
-            },
-        );
-        assert!(plan.args.iter().any(|arg| arg == "--bind"));
-        assert!(plan.stubs.is_empty());
     }
 }

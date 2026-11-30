@@ -158,9 +158,12 @@ impl Tool for Bash {
                     .timeout
                     .map_or(DEFAULT_LIMIT, Duration::from_millis)
                     .min(MAX_LIMIT);
+                // The proxy and the runtime directory live as long as the sandbox: a background
+                // command keeps it alive until it ends.
                 let sandbox = sandbox.cloned();
                 let started = shells.start(command, &input.command, limit, move || {
-                    let blocked = finish(sandbox.as_ref(), run);
+                    let _sandbox = sandbox;
+                    let blocked = finish(run);
                     (!blocked.is_empty()).then(|| tmrw_sandbox::blocked_note(&blocked))
                 })?;
                 return Ok(format!(
@@ -180,7 +183,7 @@ impl Tool for Bash {
             let (path, file) = match self.output_file().await {
                 Ok(created) => created,
                 Err(err) => {
-                    finish(sandbox, run);
+                    finish(run);
                     return Err(format!("Cannot create the output file: {err}"));
                 }
             };
@@ -196,7 +199,7 @@ impl Tool for Bash {
             let mut child = match spawned {
                 Ok(child) => child,
                 Err(err) => {
-                    finish(sandbox, run);
+                    finish(run);
                     let _ = tokio::fs::remove_file(&path).await;
                     return Err(format!("Failed to start bash: {err}"));
                 }
@@ -204,7 +207,7 @@ impl Tool for Bash {
             // Kills what the command started if the call is cancelled or times out.
             let mut group = Group(child.id().unwrap_or_default());
             let status = tokio::time::timeout(Duration::from_millis(timeout), child.wait()).await;
-            let blocked = finish(sandbox, run);
+            let blocked = finish(run);
             let Ok(status) = status else {
                 drop(group);
                 let _ = child.wait().await;
@@ -235,15 +238,10 @@ impl Tool for Bash {
     }
 }
 
-/// The connections the proxy refused while the command ran; cleans up after the sandbox.
-fn finish(
-    sandbox: Option<&Arc<Sandbox>>,
-    run: Option<tmrw_sandbox::Run>,
-) -> Vec<tmrw_sandbox::Blocked> {
-    match (sandbox, run) {
-        (Some(sandbox), Some(run)) => sandbox.finish(run),
-        _ => Vec::new(),
-    }
+/// The connections the proxy refused while the command ran. The sandbox cleans up after the
+/// run when it is dropped, finished or not.
+fn finish(run: Option<tmrw_sandbox::Run>) -> Vec<tmrw_sandbox::Blocked> {
+    run.map(tmrw_sandbox::Run::finish).unwrap_or_default()
 }
 
 /// Kills a process group when dropped; 0 is none.

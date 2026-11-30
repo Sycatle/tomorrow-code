@@ -4,9 +4,9 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::Config;
+use crate::scope::FilesystemScope;
 
-/// What the arguments need besides the config.
+/// What the arguments need besides the scope.
 pub(crate) struct Layout<'a> {
     /// Private directory holding the proxy socket and the helper.
     pub runtime: &'a Path,
@@ -14,104 +14,171 @@ pub(crate) struct Layout<'a> {
     pub helper: &'a Path,
 }
 
-pub(crate) struct Plan {
-    pub args: Vec<OsString>,
-    /// Empty files `bwrap` creates on the host to mount over a protected path that does not
-    /// exist yet. They are removed once the command ends.
-    pub stubs: Vec<PathBuf>,
+/// Empty files `bwrap` creates on the host to mount over a protected path that does not exist
+/// yet. Dropping them removes the ones still empty, so that nothing is left in the project when
+/// the command ends, fails or is cancelled.
+#[derive(Default)]
+pub(crate) struct Stubs(Vec<PathBuf>);
+
+impl Stubs {
+    #[cfg(test)]
+    pub fn as_slice(&self) -> &[PathBuf] {
+        &self.0
+    }
 }
 
-pub(crate) fn plan(config: &Config, layout: &Layout) -> Plan {
-    let mut args = ["--die-with-parent", "--new-session", "--unshare-user"]
-        .into_iter()
-        .chain(["--unshare-pid", "--unshare-ipc", "--unshare-net"])
-        .map(OsString::from)
-        .collect::<Vec<_>>();
-    let mut stubs = Vec::new();
-    let root = if config.filesystem {
-        "--ro-bind"
-    } else {
-        "--bind"
-    };
-    args.extend([root.into(), "/".into(), "/".into()]);
-    args.extend(["--dev", "/dev", "--proc", "/proc"].map(OsString::from));
-
-    if config.filesystem {
-        let roots = writable_roots(config);
-        for (path, hide) in read_masks(config) {
-            match hide {
-                true => hide_path(&mut args, &path),
-                false => bind(&mut args, "--ro-bind", &path),
+impl Drop for Stubs {
+    fn drop(&mut self) {
+        for stub in &self.0 {
+            let empty =
+                std::fs::symlink_metadata(stub).is_ok_and(|meta| meta.is_file() && meta.len() == 0);
+            if empty {
+                let _ = std::fs::remove_file(stub);
             }
         }
-        for path in &roots {
-            bind(&mut args, "--bind", path);
+    }
+}
+
+pub(crate) struct Plan {
+    pub args: Vec<OsString>,
+    pub stubs: Stubs,
+}
+
+impl Plan {
+    pub fn build(scope: &FilesystemScope, layout: &Layout) -> Self {
+        let mut plan = Self {
+            args: Vec::new(),
+            stubs: Stubs::default(),
+        };
+        plan.isolate_namespaces();
+        plan.mount_root(scope);
+        if scope.isolated {
+            let roots = writable_roots(scope);
+            plan.mask_reads(scope);
+            plan.bind_writable(&roots);
+            plan.hide_reads_in_roots(scope, &roots);
+            plan.protect_writes(scope, &roots);
         }
-        // A read-denied path inside a writable root: the bind of the root brought it back.
-        for path in existing(&config.deny_read) {
+        plan.mount_runtime(scope, layout);
+        plan
+    }
+
+    fn isolate_namespaces(&mut self) {
+        self.args.extend(
+            [
+                "--die-with-parent",
+                "--new-session",
+                "--unshare-user",
+                "--unshare-pid",
+                "--unshare-ipc",
+                "--unshare-net",
+            ]
+            .map(OsString::from),
+        );
+    }
+
+    fn mount_root(&mut self, scope: &FilesystemScope) {
+        let root = if scope.isolated {
+            "--ro-bind"
+        } else {
+            "--bind"
+        };
+        self.args.extend([root.into(), "/".into(), "/".into()]);
+        self.args
+            .extend(["--dev", "/dev", "--proc", "/proc"].map(OsString::from));
+    }
+
+    fn mask_reads(&mut self, scope: &FilesystemScope) {
+        for (path, hide) in read_masks(scope) {
+            match hide {
+                true => self.hide(&path),
+                false => self.bind("--ro-bind", &path),
+            }
+        }
+    }
+
+    fn bind_writable(&mut self, roots: &[PathBuf]) {
+        for path in roots {
+            self.bind("--bind", path);
+        }
+    }
+
+    /// A read-denied path inside a writable root: the bind of the root brought it back.
+    fn hide_reads_in_roots(&mut self, scope: &FilesystemScope, roots: &[PathBuf]) {
+        for path in existing(&scope.deny_read) {
             if roots
                 .iter()
                 .any(|root| path.starts_with(root) && path != *root)
             {
-                hide_path(&mut args, &path);
+                self.hide(&path);
             }
         }
-        let denied = config.deny_write.iter().chain(&config.protected);
-        for path in denied.filter_map(|path| absolute(path)) {
+    }
+
+    fn protect_writes(&mut self, scope: &FilesystemScope, roots: &[PathBuf]) {
+        let denied = scope.deny_write.iter().chain(scope.protected.iter());
+        for path in denied {
             if !roots.iter().any(|root| path.starts_with(root)) {
                 continue;
             }
             match path.canonicalize() {
-                Ok(real) => bind(&mut args, "--ro-bind", &real),
+                Ok(real) => self.bind("--ro-bind", &real),
                 // Mounting `/dev/null` there keeps a command from creating the path. The
                 // directory it lives in must exist, or `bwrap` would create that one too.
                 Err(_) if path.parent().is_some_and(Path::is_dir) => {
-                    args.extend(["--ro-bind".into(), "/dev/null".into(), path.clone().into()]);
-                    stubs.push(path);
+                    self.args
+                        .extend(["--ro-bind".into(), "/dev/null".into(), path.into()]);
+                    self.stubs.0.push(path.clone());
                 }
                 Err(_) => {}
             }
         }
     }
 
-    // The runtime directory is read-only: connecting to the socket needs no write access.
-    bind(&mut args, "--ro-bind", layout.runtime);
-    args.extend([
-        "--ro-bind".into(),
-        layout.helper.into(),
-        layout.runtime.join("helper").into(),
-        "--chdir".into(),
-        config.cwd.clone().into(),
-    ]);
-    Plan { args, stubs }
-}
+    fn mount_runtime(&mut self, scope: &FilesystemScope, layout: &Layout) {
+        // The runtime directory is read-only: connecting to the socket needs no write access.
+        self.bind("--ro-bind", layout.runtime);
+        self.args.extend([
+            "--ro-bind".into(),
+            layout.helper.into(),
+            layout.runtime.join("helper").into(),
+            "--chdir".into(),
+            scope.cwd.clone().into(),
+        ]);
+    }
 
-fn bind(args: &mut Vec<OsString>, flag: &str, path: &Path) {
-    args.extend([flag.into(), path.into(), path.into()]);
-}
+    fn bind(&mut self, flag: &str, path: &Path) {
+        self.args.extend([flag.into(), path.into(), path.into()]);
+    }
 
-fn hide_path(args: &mut Vec<OsString>, path: &Path) {
-    match path.is_dir() {
-        true => args.extend(["--tmpfs".into(), path.into()]),
-        false => args.extend(["--ro-bind".into(), "/dev/null".into(), path.into()]),
+    fn hide(&mut self, path: &Path) {
+        match path.is_dir() {
+            true => self.args.extend(["--tmpfs".into(), path.into()]),
+            false => self
+                .args
+                .extend(["--ro-bind".into(), "/dev/null".into(), path.into()]),
+        }
     }
 }
 
 /// The working directory, the directories added to the session, the temporary directories and
 /// `allowWrite`, as existing real paths.
-fn writable_roots(config: &Config) -> Vec<PathBuf> {
+fn writable_roots(scope: &FilesystemScope) -> Vec<PathBuf> {
+    // A relative `TMPDIR` would not name the same directory in the sandbox.
     let temporary = [
         Some(PathBuf::from("/tmp")),
-        std::env::var_os("TMPDIR").map(PathBuf::from),
+        std::env::var_os("TMPDIR")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute()),
     ];
     let mut roots = Vec::<PathBuf>::new();
-    let candidates = [config.cwd.clone()]
+    let candidates = [scope.cwd.clone()]
         .into_iter()
-        .chain(config.write_roots.iter().cloned())
-        .chain(config.allow_write.iter().cloned())
+        .chain(scope.write_roots.iter().cloned())
+        .chain(scope.allow_write.iter().cloned())
         .chain(temporary.into_iter().flatten());
     for path in candidates {
-        if let Some(real) = absolute(&path).and_then(|path| path.canonicalize().ok())
+        if let Ok(real) = path.canonicalize()
             && real.is_dir()
             && !roots.contains(&real)
         {
@@ -123,12 +190,12 @@ fn writable_roots(config: &Config) -> Vec<PathBuf> {
 
 /// `denyRead` and `allowRead` entries, narrowest last, so that the narrower rule wins. `true`
 /// hides the path. An allow is ordered before a deny of the same depth: the deny holds.
-fn read_masks(config: &Config) -> Vec<(PathBuf, bool)> {
-    let mut masks = existing(&config.deny_read)
+fn read_masks(scope: &FilesystemScope) -> Vec<(PathBuf, bool)> {
+    let mut masks = existing(&scope.deny_read)
         .into_iter()
         .map(|path| (path, true))
         .chain(
-            existing(&config.allow_read)
+            existing(&scope.allow_read)
                 .into_iter()
                 .map(|path| (path, false)),
         )
@@ -140,52 +207,73 @@ fn read_masks(config: &Config) -> Vec<(PathBuf, bool)> {
 fn existing(paths: &[PathBuf]) -> Vec<PathBuf> {
     paths
         .iter()
-        .filter_map(|path| absolute(path)?.canonicalize().ok())
+        .filter_map(|path| path.canonicalize().ok())
         .collect()
 }
 
-fn absolute(path: &Path) -> Option<PathBuf> {
-    path.is_absolute().then(|| path.to_path_buf())
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protected::ProtectedPaths;
 
-/// Files and directories of the working directory that a command must not change, since
-/// Claude Code or the shell would later run or load them with more rights than the sandbox: the
-/// settings, hooks, MCP servers and `.env` files of the project, git hooks and config, and the
-/// shell and editor startup files.
-pub fn protected_paths(cwd: &Path, home: Option<&Path>, config_dir: Option<&Path>) -> Vec<PathBuf> {
-    let names = [
-        ".claude",
-        ".tmrw",
-        ".mcp.json",
-        ".env",
-        ".gitconfig",
-        ".bashrc",
-        ".bash_profile",
-        ".zshrc",
-        ".zprofile",
-        ".profile",
-        ".vscode",
-        ".idea",
-    ];
-    let env_files = std::fs::read_dir(cwd)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.file_name())
-        .filter(|name| name.to_string_lossy().starts_with(".env."))
-        .map(|name| cwd.join(name));
-    let git = cwd.join(".git");
-    let git_files = git
-        .is_dir()
-        .then(|| [git.join("hooks"), git.join("config")])
-        .into_iter()
-        .flatten();
-    names
-        .iter()
-        .map(|name| cwd.join(name))
-        .chain(env_files)
-        .chain(git_files)
-        .chain(config_dir.map(Path::to_path_buf))
-        .chain(home.map(|home| home.join(".claude.json")))
-        .collect()
+    #[test]
+    fn mounts_make_the_root_read_only_and_bind_the_writable_roots() {
+        let cwd = tempfile::tempdir().unwrap();
+        let cwd_path = cwd.path().canonicalize().unwrap();
+        std::fs::write(cwd_path.join(".env"), "").unwrap();
+        let mut scope = FilesystemScope::new(cwd_path.clone()).unwrap();
+        scope.protected =
+            ProtectedPaths::only(vec![cwd_path.join(".env"), cwd_path.join(".claude")]);
+        let runtime = tempfile::tempdir().unwrap();
+        let layout = Layout {
+            runtime: runtime.path(),
+            helper: Path::new("/usr/bin/true"),
+        };
+        let plan = Plan::build(&scope, &layout);
+        let args = plan
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let has = |sequence: &[&str]| args.windows(sequence.len()).any(|w| w == sequence);
+        let path = cwd_path.to_string_lossy();
+        assert!(has(&["--ro-bind", "/", "/"]));
+        assert!(has(&["--unshare-net"]));
+        assert!(has(&["--bind", &path, &path]));
+        assert!(has(&[
+            "--ro-bind",
+            &format!("{path}/.env"),
+            &format!("{path}/.env")
+        ]));
+        // `.claude` does not exist: it is mounted over so that a command cannot create it.
+        assert!(has(&["--ro-bind", "/dev/null", &format!("{path}/.claude")]));
+        assert_eq!(plan.stubs.as_slice(), [cwd_path.join(".claude")]);
+        // The protected paths come after the bind of the working directory.
+        let bind_at = args.iter().position(|arg| arg == "--bind").unwrap();
+        let env_at = args
+            .iter()
+            .position(|arg| *arg == format!("{path}/.env"))
+            .unwrap();
+        assert!(bind_at < env_at);
+
+        scope.isolated = false;
+        let plan = Plan::build(&scope, &layout);
+        assert!(plan.args.iter().any(|arg| arg == "--bind"));
+        assert!(plan.stubs.as_slice().is_empty());
+    }
+
+    #[test]
+    fn dropping_the_stubs_removes_the_empty_files_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (empty, written) = (dir.path().join("empty"), dir.path().join("written"));
+        std::fs::write(&empty, "").unwrap();
+        std::fs::write(&written, "data").unwrap();
+        drop(Stubs(vec![
+            empty.clone(),
+            written.clone(),
+            dir.path().join("missing"),
+        ]));
+        assert!(!empty.exists());
+        assert!(written.exists());
+    }
 }

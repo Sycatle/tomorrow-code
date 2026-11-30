@@ -9,7 +9,7 @@ use futures::future::BoxFuture;
 use serde_json::Value;
 use tmrw_policy::{Behavior, Decision, Mode, Policy, Run};
 use tmrw_provider::ToolSpec;
-use tmrw_sandbox::{Gate, Sandbox, Verdict};
+use tmrw_sandbox::{Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
 use tmrw_tools::{Bash, Tool};
 
 use crate::cli::PermissionMode;
@@ -98,29 +98,45 @@ impl Permissions {
 
     /// Builds the sandbox the settings ask for, if this machine can run it.
     fn start_sandbox(&mut self, cwd: &Path, home: Option<&Path>, config_dir: Option<&Path>) {
-        let settings = self.policy.sandbox();
-        if !settings.enabled {
+        if !self.policy.sandbox().enabled {
             return;
         }
-        let config = tmrw_sandbox::Config {
-            cwd: cwd.to_path_buf(),
-            write_roots: self.policy.working_directories().to_vec(),
-            allow_write: settings.allow_write.clone(),
-            deny_write: settings.deny_write.clone(),
-            deny_read: settings.deny_read.clone(),
-            allow_read: settings.allow_read.clone(),
-            protected: tmrw_sandbox::protected_paths(cwd, home, config_dir),
-            filesystem: !settings.filesystem_disabled,
-            allow_unix_sockets: settings.allow_all_unix_sockets,
-            allow_nested_userns: settings.allow_nested_user_namespaces,
-            gate: Arc::new(PolicyGate(self.policy.clone())),
-        };
-        self.sandbox = match Sandbox::new(config) {
+        self.sandbox = match self
+            .sandbox_config(cwd, home, config_dir)
+            .map_err(|error| Unavailable(format!("invalid sandbox rule: {error}")))
+            .and_then(Sandbox::new)
+        {
             Ok(sandbox) => SandboxState::On(Arc::new(sandbox)),
             Err(unavailable) => SandboxState::Unavailable(unavailable.0),
         };
         self.policy
             .set_sandbox_available(matches!(self.sandbox, SandboxState::On(_)));
+    }
+
+    /// A rule that is not an absolute path is skipped and the rest of the sandbox stays in force:
+    /// refusing the whole configuration would leave Bash unsandboxed when `failIfUnavailable` is
+    /// off. Only the working directory, which is no rule, can make the configuration fail.
+    fn sandbox_config(
+        &self,
+        cwd: &Path,
+        home: Option<&Path>,
+        config_dir: Option<&Path>,
+    ) -> Result<tmrw_sandbox::Config, NotAbsolute> {
+        let settings = self.policy.sandbox();
+        let gate = Arc::new(PolicyGate(self.policy.clone()));
+        Ok(tmrw_sandbox::Config::new(cwd.to_path_buf(), gate)?
+            .write_roots(&absolute_rules(self.policy.working_directories()))?
+            .allow_write(&absolute_rules(&settings.allow_write))?
+            .deny_write(&absolute_rules(&settings.deny_write))?
+            .deny_read(&absolute_rules(&settings.deny_read))?
+            .allow_read(&absolute_rules(&settings.allow_read))?
+            .protect_user_files(
+                home.filter(|path| path.is_absolute()),
+                config_dir.filter(|path| path.is_absolute()),
+            )?
+            .filesystem_isolated(!settings.filesystem_disabled)
+            .allow_unix_sockets(settings.allow_all_unix_sockets)
+            .allow_nested_userns(settings.allow_nested_user_namespaces))
     }
 
     /// The Bash tool, in the sandbox when the settings ask for it. Without a working sandbox it
@@ -237,6 +253,15 @@ impl Tool for Guarded {
             Err(refusal) => Box::pin(async move { Err(refusal) }),
         }
     }
+}
+
+/// The absolute paths of a list of sandbox rules. A relative one is dropped, as it always was.
+fn absolute_rules(paths: &[PathBuf]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .filter(|path| path.is_absolute())
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]
@@ -363,6 +388,58 @@ mod tests {
                 p.check("Edit", &json!({ "file_path": "a" })).is_err(),
                 "{mode:?}"
             );
+        }
+    }
+
+    /// A policy whose sandbox is on and whose rules are anchored on a relative directory, so
+    /// that `out` and `secret` come out relative.
+    fn with_relative_rules() -> Permissions {
+        let mut policy = Policy::new(policy_mode(PermissionMode::Default), Path::new(CWD), None);
+        let settings = json!({ "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": false,
+            "filesystem": {
+                "allowWrite": ["out", "/abs/out"],
+                "denyWrite": ["secret"],
+                "denyRead": ["secret"],
+                "allowRead": ["docs"],
+            },
+        }});
+        policy
+            .add_settings(
+                tmrw_policy::Source::Project,
+                Path::new("relative"),
+                &settings.to_string(),
+            )
+            .unwrap();
+        Permissions::with_flags(policy, &[], &[])
+    }
+
+    #[test]
+    fn a_relative_sandbox_rule_is_skipped_and_the_configuration_stays_valid() {
+        let p = with_relative_rules();
+        let settings = p.policy.sandbox();
+        assert!(settings.allow_write.iter().any(|path| path.is_relative()));
+        assert!(settings.deny_read.iter().all(|path| path.is_relative()));
+        assert!(
+            p.sandbox_config(Path::new(CWD), None, None).is_ok(),
+            "a relative rule must not refuse the configuration"
+        );
+        let relative_user_files = p.sandbox_config(
+            Path::new(CWD),
+            Some(Path::new("home")),
+            Some(Path::new("home/.claude")),
+        );
+        assert!(relative_user_files.is_ok());
+    }
+
+    #[test]
+    fn a_relative_sandbox_rule_does_not_make_the_sandbox_unavailable() {
+        let mut p = with_relative_rules();
+        p.start_sandbox(Path::new(CWD), None, None);
+        // Without `bwrap` on the machine the sandbox is unavailable for that reason only.
+        if let SandboxState::Unavailable(reason) = &p.sandbox {
+            assert!(!reason.contains("invalid sandbox rule"), "{reason}");
         }
     }
 }

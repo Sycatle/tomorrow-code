@@ -17,6 +17,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
 
+use crate::seccomp::SeccompOptions;
+
 pub(crate) const INIT: &str = "__tmrw-sandbox-init";
 const RELAY: &str = "__tmrw-sandbox-relay";
 pub(crate) const HTTP_PORT: u16 = 3128;
@@ -54,7 +56,6 @@ fn init(args: &[std::ffi::OsString]) -> u8 {
         eprintln!("tmrw sandbox: the helper needs a command after `--`");
         return 2;
     };
-    let flag = |name: &str| flags.iter().any(|flag| flag == name);
 
     // Kept alive until the command replaces this process: the relay stops if its parent's
     // namespace ends, not when this handle drops.
@@ -82,7 +83,7 @@ fn init(args: &[std::ffi::OsString]) -> u8 {
         return 1;
     }
 
-    if let Err(error) = filter::apply(flag("--allow-unix-sockets"), flag("--allow-nested-userns")) {
+    if let Err(error) = SeccompOptions::parse(flags).apply() {
         eprintln!("tmrw sandbox: cannot install the seccomp filter: {error}");
         return 1;
     }
@@ -134,136 +135,4 @@ fn pipe(client: TcpStream, socket: &Path) {
     let _ = io::copy(&mut proxy_in, &mut client_out);
     let _ = client_out.shutdown(std::net::Shutdown::Write);
     let _ = upstream.join();
-}
-
-/// The seccomp filter of the command, after srt: no Unix sockets, hence no way around the proxy
-/// relay, and nothing that could undo the confinement or reach the unfiltered relay.
-pub(crate) mod filter {
-    use std::collections::BTreeMap;
-
-    use seccompiler::{
-        BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
-        SeccompRule, TargetArch,
-    };
-
-    const AF_UNIX: u64 = 1;
-    const AF_VSOCK: u64 = 40;
-    /// `CLONE_NEWNS`, `NEWCGROUP`, `NEWUTS`, `NEWIPC`, `NEWUSER`, `NEWPID`, `NEWNET`.
-    const CLONE_NEW: [u64; 7] = [
-        0x0002_0000,
-        0x0200_0000,
-        0x0400_0000,
-        0x0800_0000,
-        0x1000_0000,
-        0x2000_0000,
-        0x4000_0000,
-    ];
-
-    pub fn apply(allow_unix_sockets: bool, allow_nested_userns: bool) -> Result<(), String> {
-        for program in programs(allow_unix_sockets, allow_nested_userns)? {
-            seccompiler::apply_filter(&program).map_err(|error| error.to_string())?;
-        }
-        Ok(())
-    }
-
-    /// Two filters, installed one after the other: most calls fail with `EPERM`, `clone3` with
-    /// `ENOSYS` so that libc falls back to `clone`, whose flags the filter can read.
-    pub fn programs(
-        allow_unix_sockets: bool,
-        allow_nested_userns: bool,
-    ) -> Result<Vec<BpfProgram>, String> {
-        let arch = target_arch()?;
-        let always = |rules: &mut BTreeMap<i64, Vec<SeccompRule>>, calls: &[i64]| {
-            calls.iter().for_each(|call| {
-                rules.insert(*call, Vec::new());
-            });
-        };
-        let when = |index: u8, size: SeccompCmpArgLen, op: SeccompCmpOp, value: u64| {
-            SeccompRule::new(vec![
-                SeccompCondition::new(index, size, op, value).map_err(|e| e.to_string())?,
-            ])
-            .map_err(|error| error.to_string())
-        };
-
-        let mut denied = BTreeMap::new();
-        // io_uring can open sockets without going through `socket`, so the filter would miss it.
-        always(
-            &mut denied,
-            &[
-                libc::SYS_ptrace,
-                libc::SYS_process_vm_readv,
-                libc::SYS_process_vm_writev,
-                libc::SYS_io_uring_setup,
-                libc::SYS_io_uring_enter,
-                libc::SYS_io_uring_register,
-                libc::SYS_mount,
-                libc::SYS_umount2,
-                libc::SYS_pivot_root,
-                libc::SYS_open_by_handle_at,
-                libc::SYS_kexec_load,
-                libc::SYS_open_tree,
-                libc::SYS_move_mount,
-                libc::SYS_fsopen,
-                libc::SYS_fsconfig,
-                libc::SYS_fsmount,
-                libc::SYS_fspick,
-                libc::SYS_mount_setattr,
-            ],
-        );
-        if !allow_nested_userns {
-            always(&mut denied, &[libc::SYS_unshare, libc::SYS_setns]);
-            let flags = CLONE_NEW
-                .iter()
-                .map(|flag| {
-                    when(
-                        0,
-                        SeccompCmpArgLen::Qword,
-                        SeccompCmpOp::MaskedEq(*flag),
-                        *flag,
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            denied.insert(libc::SYS_clone, flags);
-        }
-        if !allow_unix_sockets {
-            let domains = [AF_UNIX, AF_VSOCK]
-                .map(|domain| when(0, SeccompCmpArgLen::Dword, SeccompCmpOp::Eq, domain));
-            let mut rules = Vec::new();
-            for rule in domains {
-                rules.push(rule?);
-            }
-            denied.insert(libc::SYS_socket, rules);
-        }
-
-        let compile = |rules, errno: i32| -> Result<BpfProgram, String> {
-            SeccompFilter::new(
-                rules,
-                SeccompAction::Allow,
-                SeccompAction::Errno(errno as u32),
-                arch,
-            )
-            .and_then(BpfProgram::try_from)
-            .map_err(|error| error.to_string())
-        };
-        let mut programs = vec![compile(denied, libc::EPERM)?];
-        if !allow_nested_userns {
-            let clone3 = BTreeMap::from([(libc::SYS_clone3, Vec::new())]);
-            programs.push(compile(clone3, libc::ENOSYS)?);
-        }
-        Ok(programs)
-    }
-
-    fn target_arch() -> Result<TargetArch, String> {
-        TargetArch::try_from(std::env::consts::ARCH)
-            .map_err(|_| format!("no seccomp filter for {}", std::env::consts::ARCH))
-    }
-
-    #[cfg(test)]
-    mod tests {
-        #[test]
-        fn the_filters_compile() {
-            assert_eq!(super::programs(false, false).unwrap().len(), 2);
-            assert_eq!(super::programs(true, true).unwrap().len(), 1);
-        }
-    }
 }
