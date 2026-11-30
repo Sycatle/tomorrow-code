@@ -170,6 +170,42 @@ fn latest_session_is_the_one_of_the_cwd_with_the_newest_message() {
 }
 
 #[test]
+fn recent_sessions_list_the_sessions_of_the_cwd_newest_first_with_their_opening() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    for (id, cwd) in [
+        ("a", "/work"),
+        ("b", "/work"),
+        ("c", "/elsewhere"),
+        ("e", "/work"),
+    ] {
+        journal.open_session(id, cwd).unwrap();
+    }
+    journal.open_child_session("sub", "a", "/work").unwrap();
+    journal.append("a", &user("context")).unwrap();
+    journal.append("a", &user("first prompt")).unwrap();
+    journal.append("b", &user("other")).unwrap();
+    journal.append("c", &user("elsewhere")).unwrap();
+    journal.append("sub", &user("child")).unwrap();
+    journal
+        .append("a", &SharedMessage::new(&assistant_text("answer")))
+        .unwrap();
+
+    let sessions = journal.recent_sessions("/work", 10).unwrap();
+
+    let ids: Vec<&str> = sessions.iter().map(|session| session.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["a", "b"],
+        "no empty session, no subagent, no other cwd"
+    );
+    assert_eq!(sessions[0].opening.len(), 2);
+    assert!(sessions[0].opening[1].contains("first prompt"));
+    assert!(sessions[0].last_message_ms > 0);
+    assert_eq!(journal.recent_sessions("/work", 1).unwrap().len(), 1);
+}
+
+#[test]
 fn the_journal_refuses_updates_and_deletes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("journal.db");

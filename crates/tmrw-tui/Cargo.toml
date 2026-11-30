@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 crossterm.workspace = true
 futures.workspace = true
+ignore.workspace = true
 ratatui.workspace = true
 serde_json.workspace = true
 tmrw-core.workspace = true
@@ -22,4 +23,5 @@ tokio = { workspace = true, features = ["macros", "signal", "sync", "time"] }
 unicode-width.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 tokio = { workspace = true, features = ["rt"] }

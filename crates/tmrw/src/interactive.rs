@@ -11,10 +11,11 @@
 //! that fails, and what the provider's preflight finds, come as notices when they are known.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use tmrw_provider::{Message, Provider};
-use tmrw_tui::{App, Header, Level, PermissionControl, Update};
+use tmrw_tui::{App, FileIndex, Header, Level, PermissionControl, Update};
 use tokio::sync::{mpsc, watch};
 
 use crate::cli::Cli;
@@ -74,7 +75,9 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
         }
     };
     let mut app = opening_screen(&info, &past, warnings)
-        .with_control(Arc::new(Controls(harness.permissions())));
+        .with_control(Arc::new(Controls(harness.permissions())))
+        .with_host(harness.host())
+        .with_files(FileIndex::start(PathBuf::from(&info.cwd)));
     if let Some(workspace) = harness.workspace() {
         app = app.with_workspace(workspace);
     }

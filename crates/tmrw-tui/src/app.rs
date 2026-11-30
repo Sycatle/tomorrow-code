@@ -1,6 +1,7 @@
 //! The state of the screen and what the user can do to it. It knows neither the terminal nor the
 //! keyboard: the controller turns keys into [`Action`]s, the view draws what this holds.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,9 +11,14 @@ use tmrw_provider::{Message, Usage};
 use crate::cache::LineCache;
 use crate::composer::Composer;
 use crate::conversation::{Conversation, Level};
+use crate::files::FileIndex;
+use crate::host::{SessionHost, Switch};
+use crate::mentions;
 use crate::pager::Pager;
 use crate::permission::{Choice, Decision, Dialog, PermissionControl};
+use crate::picker::{Choice as Picked, Picker};
 use crate::slash::{self, Dispatch};
+use crate::suggest::Suggestions;
 use crate::viewport::Viewport;
 use crate::workspace::Workspace;
 
@@ -35,6 +41,8 @@ pub enum Action {
     Interrupt,
     /// Shift+Tab: the next permission mode.
     CycleMode,
+    /// Tab: takes the suggestion under the cursor.
+    Complete,
     /// Ctrl+C: quits when pressed twice in a row.
     Quit,
     /// Ctrl+D: quits on an empty input.
@@ -102,6 +110,18 @@ pub struct App {
     /// What the model must hear with the next prompt: it is added to the prompt, and the history
     /// that was sent is not touched.
     notes: Vec<String>,
+    /// What opens other sessions and names the models, when the host has one.
+    host: Option<Arc<dyn SessionHost>>,
+    /// The files of the project, for `@`.
+    files: Option<FileIndex>,
+    /// A list over the conversation (`/model`, `/resume`) that the keys go to.
+    picker: Option<Picker>,
+    /// The list under the input: the commands or the files that fit the word being typed.
+    suggestions: Option<Suggestions>,
+    /// The text the user sent the suggestions away for: they stay away until it changes.
+    dismissed: Option<String>,
+    /// The session the user asked to go to; the loop of the screen takes it.
+    switch: Option<Switch>,
 }
 
 impl std::fmt::Debug for dyn PermissionControl {
@@ -131,6 +151,12 @@ impl App {
             workspace: None,
             pager: None,
             notes: Vec::new(),
+            host: None,
+            files: None,
+            picker: None,
+            suggestions: None,
+            dismissed: None,
+            switch: None,
         }
     }
 
@@ -139,6 +165,114 @@ impl App {
     pub fn with_workspace(mut self, workspace: Arc<dyn Workspace>) -> Self {
         self.workspace = Some(workspace);
         self
+    }
+
+    /// Gives `/clear`, `/model` and `/resume` a host to open sessions with.
+    #[must_use]
+    pub fn with_host(mut self, host: Arc<dyn SessionHost>) -> Self {
+        self.host = Some(host);
+        self
+    }
+
+    /// Gives `@` the files of the project to offer.
+    #[must_use]
+    pub fn with_files(mut self, files: FileIndex) -> Self {
+        self.files = Some(files);
+        self
+    }
+
+    pub fn host(&self) -> Option<Arc<dyn SessionHost>> {
+        self.host.clone()
+    }
+
+    /// Asks to go to another session; the loop of the screen does it.
+    pub(crate) fn request(&mut self, switch: Switch) {
+        self.switch = Some(switch);
+    }
+
+    /// The session the user asked to go to, once.
+    pub fn take_switch(&mut self) -> Option<Switch> {
+        self.switch.take()
+    }
+
+    /// Whether a command that changes session or model cannot go on, and says why.
+    pub(crate) fn refuses_to_switch(&mut self, command: &str) -> bool {
+        if self.is_running() {
+            self.notice(
+                Level::Warning,
+                format!("A turn is running: wait for it, or press Esc, before {command}."),
+            );
+            return true;
+        }
+        if self.host.is_none() {
+            self.notice(
+                Level::Warning,
+                format!("{command} is not available in this session."),
+            );
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn picker(&self) -> Option<&Picker> {
+        self.picker.as_ref()
+    }
+
+    pub(crate) fn picker_mut(&mut self) -> Option<&mut Picker> {
+        self.picker.as_mut()
+    }
+
+    /// Puts `picker` over the conversation: the keys go to it until it is closed.
+    pub(crate) fn pick(&mut self, picker: Picker) {
+        self.picker = Some(picker);
+        self.suggestions = None;
+    }
+
+    pub(crate) fn suggestions(&self) -> Option<&Suggestions> {
+        self.suggestions.as_ref()
+    }
+
+    /// The user leaves.
+    pub(crate) fn leave(&mut self) {
+        self.quit = true;
+    }
+
+    /// The host opened the session `switch` led to: the screen is now that session's.
+    pub fn enter(&mut self, switch: &Switch, header: Header, past: &[Message]) {
+        match switch {
+            Switch::Model(_) => {
+                self.conversation.use_model(&header.model);
+                self.notice(
+                    Level::Info,
+                    format!("Model: {}, from the next turn on.", header.model),
+                );
+                self.header = header;
+            }
+            Switch::New | Switch::Resume(_) => {
+                self.conversation = Conversation::new(&header.model);
+                self.lines = LineCache::default();
+                self.viewport = Viewport::default();
+                self.totals = Usage::default();
+                self.cost = Some(0.0);
+                self.turn_started = None;
+                self.hint = None;
+                self.stopped = false;
+                self.pager = None;
+                self.notes.clear();
+                let note = match switch {
+                    Switch::New => format!("New session {}.", header.session_id),
+                    _ => format!("Resumed session {}.", header.session_id),
+                };
+                self.header = header;
+                self.conversation.replay(past);
+                self.notice(Level::Info, note);
+            }
+        }
+    }
+
+    /// The host could not open the session.
+    pub fn switch_failed(&mut self, message: &str) {
+        self.notice(Level::Error, message);
     }
 
     pub(crate) fn workspace(&self) -> Option<Arc<dyn Workspace>> {
@@ -265,6 +399,11 @@ impl App {
         if let Some(workspace) = &self.workspace {
             workspace.begin_turn();
         }
+        // The files the prompt mentions go after it, the notes before it.
+        let text = match mentions::attachments(Path::new(&self.header.cwd), &text) {
+            Some(files) => format!("{text}\n\n{files}"),
+            None => text,
+        };
         let text = if self.notes.is_empty() {
             text
         } else {
@@ -286,6 +425,10 @@ impl App {
                     .map(|(sum, turn)| sum + turn);
                 self.turn_started = None;
                 self.dialog.clear();
+                // The turn may have made or removed files.
+                if let Some(files) = &self.files {
+                    files.rescan();
+                }
             }
             Event::Interrupted { .. } | Event::Error { .. } => {
                 self.turn_started = None;
@@ -330,9 +473,25 @@ impl App {
         {
             return self.answer(action);
         }
-        if self.page(&action) {
+        if self.page(&action) || self.choose(&action) {
             return None;
         }
+        if self.navigate(&action) {
+            return None;
+        }
+        let scrolls = matches!(
+            action,
+            Action::ScrollUp(_) | Action::ScrollDown(_) | Action::PageUp | Action::PageDown
+        );
+        let command = self.act(action, hint);
+        if !scrolls {
+            self.refresh_suggestions();
+        }
+        command
+    }
+
+    /// The keys of the input.
+    fn act(&mut self, action: Action, hint: Option<Hint>) -> Option<Command> {
         match action {
             Action::Insert(ch) => self.composer.insert(ch),
             Action::Paste(text) => self.composer.paste(&text),
@@ -347,7 +506,7 @@ impl App {
             Action::LineStart => self.composer.line_start(),
             Action::LineEnd => self.composer.line_end(),
             Action::Interrupt if self.is_running() => return Some(Command::Interrupt),
-            Action::Interrupt => {}
+            Action::Interrupt | Action::Complete => {}
             Action::CycleMode => {
                 if let Some(control) = &self.control {
                     self.header.permission_mode = control.cycle_mode();
@@ -449,6 +608,77 @@ impl App {
                 format!("Allowed for this session only, {rule} was not saved: {error}"),
             ),
         }
+    }
+
+    /// While a list is open over the conversation (`/model`, `/resume`), the keys go to it: typing
+    /// narrows it, Enter chooses, Esc leaves. Quitting stays available. Returns whether the list
+    /// took `action`.
+    fn choose(&mut self, action: &Action) -> bool {
+        let Some(picker) = self.picker.as_mut() else {
+            return false;
+        };
+        match action {
+            Action::Quit | Action::EndOfInput => return false,
+            Action::Insert(ch) => picker.type_char(*ch),
+            Action::Paste(text) => text.chars().for_each(|ch| picker.type_char(ch)),
+            Action::Backspace => picker.backspace(),
+            Action::Up | Action::ScrollUp(_) | Action::PageUp => picker.up(),
+            Action::Down | Action::ScrollDown(_) | Action::PageDown => picker.down(),
+            Action::Interrupt => self.picker = None,
+            Action::Submit => {
+                let choice = picker.chosen().cloned();
+                self.picker = None;
+                match choice {
+                    Some(Picked::Model(name)) => self.request(Switch::Model(name)),
+                    Some(Picked::Session(id)) => self.request(Switch::Resume(id)),
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// While a list of suggestions is under the input, the arrows move in it, Tab takes the
+    /// suggestion, and so does Enter unless the word is already the suggestion, which Enter then
+    /// sends. Esc sends the list away until the text changes. Returns whether the list took
+    /// `action`.
+    fn navigate(&mut self, action: &Action) -> bool {
+        let Some(suggestions) = self.suggestions.as_mut() else {
+            return false;
+        };
+        match action {
+            Action::Up => suggestions.up(),
+            Action::Down => suggestions.down(),
+            Action::Complete => suggestions.accept(&mut self.composer),
+            Action::Submit if !suggestions.is_typed_in_full() => {
+                suggestions.accept(&mut self.composer);
+            }
+            Action::Interrupt => {
+                self.dismissed = Some(self.composer.text());
+                self.suggestions = None;
+                return true;
+            }
+            _ => return false,
+        }
+        // The input changed with the choice: the list is worked out again, but not when the
+        // cursor only moved in it.
+        if !matches!(action, Action::Up | Action::Down) {
+            self.refresh_suggestions();
+        }
+        true
+    }
+
+    /// Works out the suggestions for the word before the cursor.
+    fn refresh_suggestions(&mut self) {
+        let text = self.composer.text();
+        if self.dismissed.as_deref() == Some(text.as_str()) {
+            self.suggestions = None;
+            return;
+        }
+        self.dismissed = None;
+        self.suggestions =
+            Suggestions::compute(&self.composer, &slash::catalog(), self.files.as_ref());
     }
 
     fn submit(&mut self) -> Option<Command> {
@@ -841,5 +1071,75 @@ mod tests {
 
         assert_eq!(app.send("hello".into()), None);
         assert_eq!(app.conversation().entries().len(), 1, "the notice only");
+    }
+
+    #[test]
+    fn tab_and_enter_take_the_suggested_command_and_enter_runs_it_once_it_is_typed() {
+        let mut app = app();
+        type_text(&mut app, "/mo");
+        assert!(app.suggestions().is_some());
+
+        app.apply(Action::Complete);
+        assert!(app.composer().text().starts_with("/model"));
+
+        app.composer.take();
+        type_text(&mut app, "/res");
+        assert_eq!(app.apply(Action::Submit), None);
+        assert!(
+            app.composer().text().starts_with("/resume"),
+            "Enter takes the suggestion first"
+        );
+
+        app.composer.take();
+        type_text(&mut app, "/status");
+        assert_eq!(app.apply(Action::Submit), None);
+        assert!(app.composer().is_empty(), "typed in full, Enter runs it");
+    }
+
+    #[test]
+    fn escape_dismisses_the_suggestions_until_the_text_changes() {
+        let mut app = app();
+        type_text(&mut app, "/mo");
+
+        app.apply(Action::Interrupt);
+        assert!(app.suggestions().is_none());
+        assert_eq!(app.composer().text(), "/mo");
+
+        type_text(&mut app, "d");
+        assert!(app.suggestions().is_some());
+    }
+
+    #[test]
+    fn an_at_offers_the_files_and_taking_one_writes_its_path() {
+        let mut app = app().with_files(FileIndex::from_paths(["src/main.rs", "README.md"]));
+        type_text(&mut app, "read @mai");
+        assert!(app.suggestions().is_some());
+
+        app.apply(Action::Complete);
+
+        assert!(app.composer().text().starts_with("read @src/main.rs"));
+        let mut without = self::app();
+        type_text(&mut without, "read @mai");
+        assert!(without.suggestions().is_none(), "no index, no list");
+    }
+
+    #[test]
+    fn a_mentioned_file_is_attached_after_the_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "alpha").unwrap();
+        let mut app = App::new(Header {
+            model: "m".into(),
+            session_id: "s".into(),
+            permission_mode: "default".into(),
+            cwd: dir.path().to_string_lossy().into_owned(),
+        });
+
+        let Some(Command::Prompt { text }) = app.send("look at @a.txt".into()) else {
+            panic!("a prompt goes out");
+        };
+
+        assert!(text.starts_with("look at @a.txt\n\n"));
+        assert!(text.contains("The user mentioned files with @"));
+        assert!(text.contains("alpha"));
     }
 }

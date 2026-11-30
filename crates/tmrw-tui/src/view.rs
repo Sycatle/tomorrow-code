@@ -6,7 +6,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use tmrw_provider::Usage;
 use unicode_width::UnicodeWidthStr;
 
@@ -44,8 +44,11 @@ pub fn render(app: &mut App, frame: &mut Frame) {
 
     if app.pager().is_some() {
         draw_pager(app, frame, conversation);
+    } else if app.picker().is_some() {
+        draw_picker(app, frame, conversation);
     } else {
         draw_conversation(app, frame, conversation);
+        draw_suggestions(app, frame, conversation);
     }
     draw_input(frame, input, input_lines, cursor);
     frame.render_widget(
@@ -126,6 +129,93 @@ fn draw_pager(app: &mut App, frame: &mut Frame, area: Rect) {
     frame.render_widget(Paragraph::new(rows), area);
 }
 
+/// The list of `/model` or `/resume` over the conversation: a title row, what is typed to narrow
+/// it, then the rows that fit, the one under the cursor reversed.
+fn draw_picker(app: &mut App, frame: &mut Frame, area: Rect) {
+    let Some(picker) = app.picker_mut() else {
+        return;
+    };
+    let width = area.width as usize;
+    let title = wrap::truncate(
+        &format!(
+            "{} · ↑↓ move · Enter chooses · Esc closes",
+            clean(picker.title())
+        ),
+        width,
+    );
+    let mut rows = vec![
+        Line::from(Span::styled(
+            title,
+            Style::new().add_modifier(Modifier::BOLD),
+        )),
+        Line::from(vec![
+            Span::raw(PROMPT),
+            Span::raw(clean(picker.filter())),
+            Span::styled("▏", Style::new().fg(Color::DarkGray)),
+        ]),
+    ];
+    if picker.is_empty() {
+        rows.push(dim("  No match"));
+    }
+    let height = (area.height as usize).saturating_sub(rows.len());
+    for (item, selected) in picker.window(height) {
+        let mark = if item.current { "● " } else { "  " };
+        let detail = if item.detail.is_empty() {
+            String::new()
+        } else {
+            format!("  {}", clean(&item.detail))
+        };
+        let text = wrap::truncate(&format!("{mark}{}{detail}", clean(&item.label)), width);
+        let style = if selected {
+            Style::new().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::new()
+        };
+        rows.push(Line::from(Span::styled(text, style)));
+    }
+    frame.render_widget(Paragraph::new(rows), area);
+}
+
+/// The suggestions over the bottom of the conversation, right above the input.
+fn draw_suggestions(app: &App, frame: &mut Frame, area: Rect) {
+    let Some(suggestions) = app.suggestions() else {
+        return;
+    };
+    let items = suggestions.items();
+    let height = (items.len() as u16).min(area.height);
+    if height == 0 {
+        return;
+    }
+    let list = Rect::new(area.x, area.bottom() - height, area.width, height);
+    let label_width = items
+        .iter()
+        .map(|item| item.label.width())
+        .max()
+        .unwrap_or(0);
+    let width = list.width as usize;
+    let rows: Vec<Line> = items
+        .iter()
+        .enumerate()
+        .map(|(at, item)| {
+            let padding = " ".repeat(label_width - item.label.width());
+            let detail = if item.detail.is_empty() {
+                String::new()
+            } else {
+                format!("  {}", clean(&item.detail))
+            };
+            let text = wrap::truncate(&format!("  {}{padding}{detail}", clean(&item.label)), width);
+            let style = if at == suggestions.selected() {
+                Style::new().add_modifier(Modifier::REVERSED)
+            } else {
+                Style::new().fg(Color::Gray)
+            };
+            Line::from(Span::styled(text, style))
+        })
+        .collect();
+    frame.render_widget(Clear, list);
+    frame.render_widget(Paragraph::new(rows), list);
+}
+
 fn welcome(app: &App) -> Vec<Line<'static>> {
     let header = app.header();
     vec![
@@ -140,6 +230,7 @@ fn welcome(app: &App) -> Vec<Line<'static>> {
             "  Enter sends · Shift+Enter or Alt+Enter adds a line · Esc interrupts · Ctrl+C twice quits",
         ),
         dim("  Shift+Tab changes the permission mode: default, acceptEdits, plan"),
+        dim("  / commands (/help) · @ mentions a file"),
     ]
 }
 

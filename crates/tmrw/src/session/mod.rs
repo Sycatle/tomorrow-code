@@ -12,6 +12,7 @@ mod plan;
 mod rules;
 mod services;
 mod subagents;
+mod switcher;
 mod workspace;
 
 use std::collections::HashMap;
@@ -19,12 +20,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tmrw_context::{Family, Instructions, Profile};
-use tmrw_core::{AgentConfig, Command, Core, Event, SessionId};
+use tmrw_core::{Command, Event, SessionId};
 use tmrw_mcp::Settings;
 use tmrw_provider::Provider;
 use tmrw_store::Writer;
 use tmrw_tools::{Checkpoints, ExtensionRoots, ShadowRepo};
-use tmrw_tui::Workspace;
+use tmrw_tui::{SessionHost, Workspace};
 use tokio::sync::{mpsc, watch};
 
 use crate::cli::{Cli, PermissionMode};
@@ -32,6 +33,7 @@ pub use permissions::{Audience, Permissions};
 pub use plan::SessionPlan;
 pub use services::{Progress, Services, Startup};
 use subagents::Recording;
+use switcher::{Setup, Switcher, Template};
 use workspace::SnapshotWorkspace;
 
 const DEFAULT_SYSTEM: &str = "You are Tomorrow Code, a coding agent running in a terminal. \
@@ -101,6 +103,8 @@ pub struct Harness {
     /// The snapshots of the project, kept for the terminal client only.
     checkpoints: Option<Arc<Checkpoints>>,
     permissions: Permissions,
+    /// Opens the other sessions of the terminal client: `/clear`, `/resume`, `/model`.
+    switcher: Switcher,
 }
 
 impl Harness {
@@ -143,6 +147,9 @@ impl Harness {
         let writer = opened.writer;
 
         let model = cli.model_name();
+        let provider_name = cli
+            .provider
+            .map_or_else(|| tmrw_provider::route(&model), |chosen| chosen.name());
         let mode = if cli.dangerously_skip_permissions {
             PermissionMode::BypassPermissions
         } else {
@@ -239,18 +246,28 @@ impl Harness {
             .map(|spec| spec.name)
             .collect::<Vec<_>>();
 
-        let core = Core::new(AgentConfig {
-            provider,
-            tools,
+        let switcher = Switcher::new(Setup {
+            template: Template {
+                provider,
+                tools,
+                system: system.into(),
+                context,
+                effort: cli.effort.or(profile.effort()),
+                journal: Arc::new(writer.clone()),
+                max_turns: cli.max_turns,
+            },
+            journal: env.journal.clone(),
+            cwd: cwd.clone(),
+            account: env.account.clone(),
+            permission_mode: mode.name().to_owned(),
+            provider: provider_name,
+            chosen: cli.provider.is_some(),
+            session: session_id.clone(),
             model: model.clone(),
-            system: system.into(),
-            context,
-            allowed_tools: None,
-            effort: cli.effort.or(profile.effort()),
-            journal: Some(Arc::new(writer.clone())),
-            max_turns: cli.max_turns,
         });
-        let (commands, events) = core.open(SessionId(session_id.clone()), opened.history);
+        let (commands, events) = switcher
+            .core(&model)
+            .open(SessionId(session_id.clone()), opened.history);
         let info = SessionInfo {
             id: session_id,
             cwd,
@@ -267,6 +284,7 @@ impl Harness {
                 services,
                 checkpoints,
                 permissions,
+                switcher,
             },
             connection: Connection { commands, events },
             info,
@@ -284,6 +302,11 @@ impl Harness {
     /// The permissions of the session, to change while it runs: the rules and the mode.
     pub fn permissions(&self) -> Permissions {
         self.permissions.clone()
+    }
+
+    /// What the terminal client asks to change the session or its model.
+    pub fn host(&self) -> Arc<dyn SessionHost> {
+        Arc::new(self.switcher.clone())
     }
 
     /// The error that stopped the journal from recording, once.

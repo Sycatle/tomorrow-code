@@ -74,6 +74,42 @@ impl SessionPlan {
         })
     }
 
+    /// A session for a client that is already running: `id` resumed, or a new session. Nothing is
+    /// written.
+    ///
+    /// # Errors
+    /// A message for the user: the journal cannot be read, or the session is unknown.
+    pub(super) fn for_switch(
+        journal: &std::path::Path,
+        cwd: &str,
+        id: Option<&str>,
+    ) -> Result<Self, String> {
+        let journal =
+            Journal::open(journal).map_err(|error| format!("cannot open the journal: {error}"))?;
+        let store_error = |error: tmrw_store::Error| format!("cannot read the journal: {error}");
+        let Some(id) = id else {
+            return Ok(Self {
+                id: uuid(),
+                cwd: cwd.to_owned(),
+                journal,
+                rows: Vec::new(),
+                edits: Vec::new(),
+            });
+        };
+        if !journal.has_session(id).map_err(store_error)? {
+            return Err(format!("No conversation found with session ID: {id}"));
+        }
+        let rows = journal.messages(id).map_err(store_error)?;
+        let edits = journal.context_edits(id).map_err(store_error)?;
+        Ok(Self {
+            id: id.to_owned(),
+            cwd: cwd.to_owned(),
+            journal,
+            rows,
+            edits,
+        })
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -103,6 +139,19 @@ impl SessionPlan {
 
     /// Records the session in the journal under `account` and starts the writer the session uses.
     pub(super) fn open(self, env: &Env) -> Result<Opened, String> {
+        let (id, history) = self.begin(env.account.as_deref())?;
+        let writer = Writer::start(&env.journal)
+            .map_err(|error| format!("cannot open the journal: {error}"))?;
+        Ok(Opened {
+            id,
+            writer,
+            history,
+        })
+    }
+
+    /// Records the session in the journal under `account`, for a client whose writer already
+    /// runs. Returns the id and the history the session starts from.
+    pub(super) fn begin(self, account: Option<&str>) -> Result<(String, ResumedHistory), String> {
         let Self {
             id,
             cwd,
@@ -114,15 +163,8 @@ impl SessionPlan {
         let history = ResumedHistory::replay(&SessionId(id.clone()), rows, edits)
             .map_err(|error| format!("cannot read the journal: {error}"))?;
         journal
-            .open_session_as(&id, &cwd, env.account.as_deref())
+            .open_session_as(&id, &cwd, account)
             .map_err(|error| format!("cannot write the journal: {error}"))?;
-        drop(journal);
-        let writer = Writer::start(&env.journal)
-            .map_err(|error| format!("cannot open the journal: {error}"))?;
-        Ok(Opened {
-            id,
-            writer,
-            history,
-        })
+        Ok((id, history))
     }
 }

@@ -46,6 +46,7 @@ fn key_action(key: KeyEvent) -> Option<Action> {
         KeyCode::Esc => Action::Interrupt,
         KeyCode::BackTab => Action::CycleMode,
         KeyCode::Tab if shift => Action::CycleMode,
+        KeyCode::Tab if !control && !alt => Action::Complete,
         KeyCode::Backspace => Action::Backspace,
         KeyCode::Delete => Action::Delete,
         KeyCode::Left => Action::Left,
@@ -93,6 +94,16 @@ mod tests {
         for ch in text.chars() {
             handle(app, &plain(KeyCode::Char(ch)));
         }
+    }
+
+    #[test]
+    fn tab_completes_the_suggestion() {
+        let mut app = app();
+        type_text(&mut app, "/he");
+
+        handle(&mut app, &plain(KeyCode::Tab));
+
+        assert!(app.composer().text().starts_with("/help"));
     }
 
     #[test]
@@ -184,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn shift_tab_cycles_the_mode_and_a_plain_tab_does_nothing() {
+    fn shift_tab_cycles_the_mode_and_a_plain_tab_completes() {
         assert_eq!(
             action(&key(KeyCode::BackTab, KeyModifiers::SHIFT)),
             Some(Action::CycleMode)
@@ -193,7 +204,7 @@ mod tests {
             action(&key(KeyCode::Tab, KeyModifiers::SHIFT)),
             Some(Action::CycleMode)
         );
-        assert_eq!(action(&plain(KeyCode::Tab)), None);
+        assert_eq!(action(&plain(KeyCode::Tab)), Some(Action::Complete));
     }
 
     #[test]

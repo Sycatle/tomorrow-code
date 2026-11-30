@@ -1,0 +1,259 @@
+//! A list the user chooses from, over the conversation: the models of `/model`, the sessions of
+//! `/resume`. Typing narrows it, the arrows move in it, Enter chooses and Esc leaves.
+
+use crate::fuzzy::{self, Query};
+
+/// What choosing an item does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Choice {
+    Model(String),
+    Session(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Item {
+    pub choice: Choice,
+    pub label: String,
+    /// What is said beside the label, dimmed.
+    pub detail: String,
+    /// The one the session uses now.
+    pub current: bool,
+}
+
+impl Item {
+    pub fn new(choice: Choice, label: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            choice,
+            label: label.into(),
+            detail: detail.into(),
+            current: false,
+        }
+    }
+
+    #[must_use]
+    pub fn current(mut self) -> Self {
+        self.current = true;
+        self
+    }
+}
+
+/// A row to draw: the item, and whether the cursor is on it.
+pub(crate) type Row<'a> = (&'a Item, bool);
+
+#[derive(Debug)]
+pub(crate) struct Picker {
+    title: String,
+    items: Vec<Item>,
+    /// `items` lowercased, to match.
+    lower: Vec<String>,
+    filter: String,
+    /// The indices of the items that match, best first.
+    shown: Vec<usize>,
+    /// The cursor, among `shown`.
+    selected: usize,
+    /// The first row drawn.
+    top: usize,
+}
+
+impl Picker {
+    /// The cursor starts on the current item when there is one.
+    pub fn new(title: impl Into<String>, items: Vec<Item>) -> Self {
+        let lower = items
+            .iter()
+            .map(|item| fuzzy::lower(&format!("{} {}", item.label, item.detail)))
+            .collect();
+        let mut picker = Self {
+            title: title.into(),
+            items,
+            lower,
+            filter: String::new(),
+            shown: Vec::new(),
+            selected: 0,
+            top: 0,
+        };
+        picker.refilter();
+        picker.selected = picker
+            .shown
+            .iter()
+            .position(|at| picker.items[*at].current)
+            .unwrap_or(0);
+        picker
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn filter(&self) -> &str {
+        &self.filter
+    }
+
+    /// How many items match what is typed.
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.shown.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.shown.is_empty()
+    }
+
+    pub fn type_char(&mut self, ch: char) {
+        if !ch.is_control() {
+            self.filter.push(ch);
+            self.refilter();
+        }
+    }
+
+    pub fn backspace(&mut self) {
+        if self.filter.pop().is_some() {
+            self.refilter();
+        }
+    }
+
+    pub fn up(&mut self) {
+        self.selected = self.selected.saturating_sub(1);
+    }
+
+    pub fn down(&mut self) {
+        self.selected = (self.selected + 1).min(self.shown.len().saturating_sub(1));
+    }
+
+    /// The choice under the cursor; `None` when nothing matches.
+    pub fn chosen(&self) -> Option<&Choice> {
+        self.shown
+            .get(self.selected)
+            .map(|at| &self.items[*at].choice)
+    }
+
+    /// The rows that fit `height`, scrolled so that the cursor is among them.
+    pub fn window(&mut self, height: usize) -> Vec<Row<'_>> {
+        let height = height.max(1);
+        if self.selected < self.top {
+            self.top = self.selected;
+        } else if self.selected >= self.top + height {
+            self.top = self.selected + 1 - height;
+        }
+        self.shown
+            .iter()
+            .enumerate()
+            .skip(self.top)
+            .take(height)
+            .map(|(row, at)| (&self.items[*at], row == self.selected))
+            .collect()
+    }
+
+    fn refilter(&mut self) {
+        let query = Query::new(&self.filter);
+        let mut scored: Vec<(i32, usize)> = self
+            .lower
+            .iter()
+            .enumerate()
+            .filter_map(|(at, lower)| query.score(lower).map(|score| (score, at)))
+            .collect();
+        // Stable: the order of the list is kept among equals.
+        scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        self.shown = scored.into_iter().map(|(_, at)| at).collect();
+        self.selected = 0;
+        self.top = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn models() -> Picker {
+        Picker::new(
+            "Model",
+            vec![
+                Item::new(
+                    Choice::Model("claude-opus-4-5".into()),
+                    "claude-opus-4-5",
+                    "",
+                ),
+                Item::new(
+                    Choice::Model("claude-sonnet-4-5".into()),
+                    "claude-sonnet-4-5",
+                    "",
+                )
+                .current(),
+                Item::new(
+                    Choice::Model("claude-haiku-4-5".into()),
+                    "claude-haiku-4-5",
+                    "",
+                ),
+            ],
+        )
+    }
+
+    fn chosen(picker: &Picker) -> Option<String> {
+        match picker.chosen()? {
+            Choice::Model(name) | Choice::Session(name) => Some(name.clone()),
+        }
+    }
+
+    #[test]
+    fn the_cursor_starts_on_the_current_item_and_stays_in_the_list() {
+        let mut picker = models();
+        assert_eq!(chosen(&picker).as_deref(), Some("claude-sonnet-4-5"));
+
+        picker.down();
+        picker.down();
+        assert_eq!(chosen(&picker).as_deref(), Some("claude-haiku-4-5"));
+        picker.up();
+        picker.up();
+        picker.up();
+        assert_eq!(chosen(&picker).as_deref(), Some("claude-opus-4-5"));
+    }
+
+    #[test]
+    fn typing_narrows_the_list_and_backspace_widens_it() {
+        let mut picker = models();
+
+        "hai".chars().for_each(|ch| picker.type_char(ch));
+        assert_eq!(picker.len(), 1);
+        assert_eq!(chosen(&picker).as_deref(), Some("claude-haiku-4-5"));
+
+        picker.type_char('z');
+        assert_eq!(picker.len(), 0);
+        assert_eq!(picker.chosen(), None);
+
+        for _ in 0..4 {
+            picker.backspace();
+        }
+        assert_eq!(picker.filter(), "");
+        assert_eq!(picker.len(), 3);
+        assert_eq!(
+            chosen(&picker).as_deref(),
+            Some("claude-opus-4-5"),
+            "list order kept"
+        );
+    }
+
+    #[test]
+    fn the_window_follows_the_cursor() {
+        let items = (0..30)
+            .map(|n| Item::new(Choice::Session(format!("s{n}")), format!("session {n}"), ""))
+            .collect();
+        let mut picker = Picker::new("Resume", items);
+        assert_eq!(picker.window(5).len(), 5);
+
+        for _ in 0..12 {
+            picker.down();
+        }
+        let rows = picker.window(5);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[4].0.label, "session 12");
+        assert!(rows[4].1, "the cursor is the last row shown");
+
+        for _ in 0..40 {
+            picker.down();
+        }
+        assert_eq!(chosen(&picker).as_deref(), Some("s29"));
+        for _ in 0..40 {
+            picker.up();
+        }
+        assert_eq!(picker.window(5)[0].0.label, "session 0");
+    }
+}

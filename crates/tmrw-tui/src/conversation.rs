@@ -124,6 +124,11 @@ impl Conversation {
         }
     }
 
+    /// The turns from now on are priced for `model`.
+    pub fn use_model(&mut self, model: &str) {
+        model.clone_into(&mut self.model);
+    }
+
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }

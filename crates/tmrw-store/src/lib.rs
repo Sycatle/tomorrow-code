@@ -286,6 +286,56 @@ impl Journal {
     }
 }
 
+/// What a session picker shows of a session of a directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSummary {
+    pub id: String,
+    /// When the session received its last message, in milliseconds since the epoch.
+    pub last_message_ms: i64,
+    /// The first user messages, as stored: the context message comes first when the session has
+    /// one, then the first prompt. Enough to find a title.
+    pub opening: Vec<String>,
+}
+
+/// How many user messages of a session [`Journal::recent_sessions`] reads to find its title.
+const OPENING: i64 = 3;
+
+impl Journal {
+    /// The sessions of `cwd` that hold messages, most recently active first, at most `limit`.
+    /// Subagent sessions are left out, as for [`Journal::latest_session`].
+    pub fn recent_sessions(&self, cwd: &str, limit: usize) -> Result<Vec<SessionSummary>, Error> {
+        let mut sessions = self.conn.prepare(
+            "SELECT id, last, last_ms FROM (
+                 SELECT s.id AS id,
+                        (SELECT MAX(m.seq) FROM messages m WHERE m.session_id = s.id) AS last,
+                        (SELECT m.created_at FROM messages m WHERE m.session_id = s.id
+                         ORDER BY m.seq DESC LIMIT 1) AS last_ms
+                 FROM sessions s WHERE s.cwd = ?1 AND s.parent_id IS NULL
+             ) WHERE last IS NOT NULL ORDER BY last DESC LIMIT ?2",
+        )?;
+        let mut opening = self.conn.prepare(
+            "SELECT content FROM messages WHERE session_id = ?1 AND role = 'user'
+             ORDER BY seq LIMIT ?2",
+        )?;
+        let rows = sessions.query_map(params![cwd, limit as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(2)?))
+        })?;
+        let mut found = Vec::new();
+        for row in rows {
+            let (id, last_message_ms) = row?;
+            let opening = opening
+                .query_map(params![id, OPENING], |row| row.get::<_, String>(0))?
+                .collect::<Result<_, _>>()?;
+            found.push(SessionSummary {
+                id,
+                last_message_ms,
+                opening,
+            });
+        }
+        Ok(found)
+    }
+}
+
 /// A connection with the schema migrated. WAL with `synchronous = NORMAL`: a commit survives
 /// the process being killed; only a power loss may take the last ones.
 fn connect(path: &Path) -> Result<Connection, Error> {

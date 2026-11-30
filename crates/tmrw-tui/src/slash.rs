@@ -1,21 +1,41 @@
-//! The commands the user types in the input: `/undo`, `/diff`. A line that starts with `/` and a
-//! lowercase name is a command and never reaches the model. A new command is a type that
-//! implements [`SlashCommand`], listed in [`COMMANDS`].
+//! The commands the user types in the input: `/help`, `/clear`, `/model`, `/resume`, `/undo`...
+//! A line that starts with `/` and a lowercase name is a command and never reaches the model. A
+//! new command is a type that implements [`SlashCommand`], listed in [`COMMANDS`]; the list
+//! under the input and `/help` read it from there.
 
 use crate::app::App;
 use crate::conversation::Level;
+use crate::host::{SessionEntry, Switch};
 use crate::pager::Pager;
+use crate::picker::{Choice, Item, Picker};
+use crate::suggest::CommandInfo;
 use crate::workspace::{DiffScope, Undo as Undone};
 
 pub(crate) trait SlashCommand: Sync {
     /// What follows the slash.
     fn name(&self) -> &'static str;
 
+    /// One line for the list of commands.
+    fn summary(&self) -> &'static str;
+
     /// Does the command; `args` is what follows its name, trimmed.
     fn run(&self, app: &mut App, args: &str);
 }
 
-const COMMANDS: &[&dyn SlashCommand] = &[&Undo, &Diff];
+const COMMANDS: &[&dyn SlashCommand] = &[
+    &Help, &Clear, &Model, &Resume, &Cost, &Status, &Undo, &Diff, &Exit,
+];
+
+/// The commands, for the list under the input.
+pub(crate) fn catalog() -> Vec<CommandInfo> {
+    COMMANDS
+        .iter()
+        .map(|command| CommandInfo {
+            name: command.name(),
+            summary: command.summary(),
+        })
+        .collect()
+}
 
 /// What became of a line the user sent.
 #[derive(Debug, PartialEq, Eq)]
@@ -75,6 +95,10 @@ impl SlashCommand for Undo {
         "undo"
     }
 
+    fn summary(&self) -> &'static str {
+        "put the files back as before the last turn that changed them"
+    }
+
     fn run(&self, app: &mut App, _args: &str) {
         if app.is_running() {
             app.notice(
@@ -130,6 +154,10 @@ impl SlashCommand for Diff {
         "diff"
     }
 
+    fn summary(&self) -> &'static str {
+        "show what the session changed (/diff turn: the last turn)"
+    }
+
     fn run(&self, app: &mut App, args: &str) {
         let (scope, title) = match args {
             "" | "session" => (DiffScope::Session, "Changes of the session"),
@@ -156,13 +184,243 @@ impl SlashCommand for Diff {
     }
 }
 
+/// `/help` lists the commands and the keys.
+struct Help;
+
+impl SlashCommand for Help {
+    fn name(&self) -> &'static str {
+        "help"
+    }
+
+    fn summary(&self) -> &'static str {
+        "list the commands"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let mut text = String::from("Commands:");
+        for command in COMMANDS {
+            text.push_str(&format!("\n  /{:<7} {}", command.name(), command.summary()));
+        }
+        text.push_str(
+            "\nType @ and part of a name to mention a file: it goes with the prompt.\n\
+             Tab or Enter picks a suggestion, Esc closes the list.",
+        );
+        app.notice(Level::Info, text);
+    }
+}
+
+/// `/clear` starts a new session; the old one stays in the journal for `/resume`.
+struct Clear;
+
+impl SlashCommand for Clear {
+    fn name(&self) -> &'static str {
+        "clear"
+    }
+
+    fn summary(&self) -> &'static str {
+        "start a new session (the old one stays for /resume)"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        if app.refuses_to_switch("/clear") {
+            return;
+        }
+        app.request(Switch::New);
+    }
+}
+
+/// `/model` chooses the model from the ones the provider serves; `/model name` goes straight to it.
+struct Model;
+
+impl SlashCommand for Model {
+    fn name(&self) -> &'static str {
+        "model"
+    }
+
+    fn summary(&self) -> &'static str {
+        "choose the model for the next turns"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        if app.refuses_to_switch("/model") {
+            return;
+        }
+        if !args.is_empty() {
+            app.request(Switch::Model(args.to_owned()));
+            return;
+        }
+        let Some(host) = app.host() else {
+            return;
+        };
+        let current = app.header().model.clone();
+        let mut names = host.models();
+        if !names.contains(&current) {
+            names.insert(0, current.clone());
+        }
+        let items = names
+            .into_iter()
+            .map(|name| {
+                let item = Item::new(Choice::Model(name.clone()), name.clone(), "");
+                if name == current {
+                    item.current()
+                } else {
+                    item
+                }
+            })
+            .collect();
+        app.pick(Picker::new("Model for the next turns", items));
+    }
+}
+
+/// `/resume` opens one of the sessions of the project; `/resume id` goes straight to it.
+struct Resume;
+
+impl SlashCommand for Resume {
+    fn name(&self) -> &'static str {
+        "resume"
+    }
+
+    fn summary(&self) -> &'static str {
+        "reopen a past session of this project"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        if app.refuses_to_switch("/resume") {
+            return;
+        }
+        if !args.is_empty() {
+            app.request(Switch::Resume(args.to_owned()));
+            return;
+        }
+        let Some(host) = app.host() else {
+            return;
+        };
+        let here = app.header().session_id.clone();
+        match host.sessions() {
+            Ok(sessions) => {
+                let now = now_ms();
+                let items: Vec<Item> = sessions
+                    .into_iter()
+                    .filter(|session| session.id != here)
+                    .map(|session| session_item(&session, now))
+                    .collect();
+                if items.is_empty() {
+                    app.notice(Level::Info, "No other session of this project to resume.");
+                } else {
+                    app.pick(Picker::new("Resume a session", items));
+                }
+            }
+            Err(message) => app.notice(Level::Error, format!("/resume failed: {message}")),
+        }
+    }
+}
+
+fn session_item(session: &SessionEntry, now_ms: i64) -> Item {
+    let short: String = session.id.chars().take(8).collect();
+    Item::new(
+        Choice::Session(session.id.clone()),
+        session.title.clone(),
+        format!("{} · {short}", age(now_ms, session.last_active_ms)),
+    )
+}
+
+/// How long ago `then_ms` was, for a list: `just now`, `5 min ago`, `3 h ago`, `2 d ago`.
+fn age(now_ms: i64, then_ms: i64) -> String {
+    let seconds = (now_ms - then_ms).max(0) / 1_000;
+    match seconds {
+        0..=59 => "just now".to_owned(),
+        60..=3_599 => format!("{} min ago", seconds / 60),
+        3_600..=86_399 => format!("{} h ago", seconds / 3_600),
+        _ => format!("{} d ago", seconds / 86_400),
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as i64)
+}
+
+/// `/cost` says what the session used and what it cost.
+struct Cost;
+
+impl SlashCommand for Cost {
+    fn name(&self) -> &'static str {
+        "cost"
+    }
+
+    fn summary(&self) -> &'static str {
+        "tokens used and cost of the session"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let (usage, cost) = app.totals();
+        let cost = cost.map_or("no price known for this model".to_owned(), |cost| {
+            format!("${cost:.4}")
+        });
+        app.notice(
+            Level::Info,
+            format!(
+                "{} in · {} out · {} read from cache · {cost}",
+                usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens
+            ),
+        );
+    }
+}
+
+/// `/status` says which session this is.
+struct Status;
+
+impl SlashCommand for Status {
+    fn name(&self) -> &'static str {
+        "status"
+    }
+
+    fn summary(&self) -> &'static str {
+        "model, session, permissions and directory"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let header = app.header();
+        let text = format!(
+            "Model: {}\nSession: {}\nPermissions: {}\nDirectory: {}\nTurn: {}",
+            header.model,
+            header.session_id,
+            header.permission_mode,
+            header.cwd,
+            if app.is_running() { "running" } else { "idle" }
+        );
+        app.notice(Level::Info, text);
+    }
+}
+
+/// `/exit` leaves tmrw.
+struct Exit;
+
+impl SlashCommand for Exit {
+    fn name(&self) -> &'static str {
+        "exit"
+    }
+
+    fn summary(&self) -> &'static str {
+        "leave tmrw"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        app.leave();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
 
+    use futures::future::BoxFuture;
+
     use super::*;
     use crate::app::{Action, Header};
     use crate::conversation::Entry;
+    use crate::host::{Opened, SessionHost};
     use crate::workspace::Workspace;
 
     /// A workspace that records what it was asked and answers as told.
@@ -331,7 +589,12 @@ mod tests {
         assert_eq!(submit(&mut app, "/nope now"), None);
 
         let notice = last_notice(&app);
-        assert!(notice.contains("Unknown command /nope") && notice.contains("/undo, /diff"));
+        assert!(
+            notice.contains("Unknown command /nope")
+                && notice.contains("/help")
+                && notice.contains("/undo, /diff"),
+            "{notice}"
+        );
         assert_eq!(app.composer().text(), "/nope now");
         assert!(!app.is_running());
     }
@@ -349,5 +612,230 @@ mod tests {
         assert!(last_notice(&app).contains("not available"));
         submit(&mut app, "/diff");
         assert!(last_notice(&app).contains("not available"));
+    }
+
+    /// A host that lists what it was given and opens nothing: the screen only asks.
+    #[derive(Debug, Default)]
+    struct FakeHost {
+        models: Vec<String>,
+        sessions: Vec<SessionEntry>,
+    }
+
+    impl SessionHost for FakeHost {
+        fn models(&self) -> Vec<String> {
+            self.models.clone()
+        }
+
+        fn sessions(&self) -> Result<Vec<SessionEntry>, String> {
+            Ok(self.sessions.clone())
+        }
+
+        fn open(&self, _switch: Switch) -> BoxFuture<'static, Result<Opened, String>> {
+            Box::pin(async { Err("not in this test".to_owned()) })
+        }
+    }
+
+    fn hosted(models: &[&str], sessions: &[(&str, &str)]) -> App {
+        let host = FakeHost {
+            models: models.iter().map(|name| (*name).to_owned()).collect(),
+            sessions: sessions
+                .iter()
+                .map(|(id, title)| SessionEntry {
+                    id: (*id).to_owned(),
+                    title: (*title).to_owned(),
+                    last_active_ms: now_ms() - 2 * 3_600_000,
+                })
+                .collect(),
+        };
+        App::new(Header {
+            model: "m".into(),
+            session_id: "current".into(),
+            permission_mode: "default".into(),
+            cwd: "/".into(),
+        })
+        .with_host(Arc::new(host))
+    }
+
+    #[test]
+    fn help_lists_every_command_and_the_mention() {
+        let mut app = hosted(&[], &[]);
+
+        assert_eq!(submit(&mut app, "/help"), None);
+
+        let help = last_notice(&app);
+        for command in COMMANDS {
+            assert!(help.contains(&format!("/{}", command.name())), "{help}");
+            assert!(help.contains(command.summary()), "{help}");
+        }
+        assert!(help.contains('@'));
+        assert!(app.composer().is_empty());
+    }
+
+    #[test]
+    fn clear_asks_the_host_for_a_new_session_and_never_reaches_the_model() {
+        let mut app = hosted(&[], &[]);
+
+        assert_eq!(submit(&mut app, "/clear"), None);
+
+        assert_eq!(app.take_switch(), Some(Switch::New));
+        assert_eq!(app.take_switch(), None, "asked once");
+        assert!(!app.is_running());
+        assert!(app.composer().is_empty());
+    }
+
+    #[test]
+    fn a_switch_waits_for_the_turn_and_needs_a_host() {
+        let mut app = hosted(&["a"], &[]);
+        submit(&mut app, "work");
+
+        for command in ["/clear", "/model", "/model a", "/resume", "/resume x"] {
+            submit(&mut app, command);
+            assert!(last_notice(&app).contains("A turn is running"), "{command}");
+        }
+        assert_eq!(app.take_switch(), None);
+        assert!(app.picker().is_none());
+
+        let fake = Arc::new(Fake::default());
+        let mut alone = self::app(&fake);
+        submit(&mut alone, "/clear");
+        assert!(last_notice(&alone).contains("not available"));
+        assert_eq!(alone.take_switch(), None);
+    }
+
+    #[test]
+    fn model_opens_the_selector_on_the_current_model_and_choosing_asks_for_it() {
+        let mut app = hosted(&["opus", "m", "haiku"], &[]);
+
+        submit(&mut app, "/model");
+
+        let picker = app.picker().expect("the selector is open");
+        assert_eq!(picker.len(), 3);
+        assert_eq!(
+            picker.chosen(),
+            Some(&Choice::Model("m".into())),
+            "on the current one"
+        );
+        app.apply(Action::Down);
+        assert_eq!(app.take_switch(), None, "nothing is asked before Enter");
+        assert_eq!(app.apply(Action::Submit), None);
+
+        assert!(app.picker().is_none());
+        assert_eq!(app.take_switch(), Some(Switch::Model("haiku".into())));
+    }
+
+    #[test]
+    fn the_model_selector_filters_while_typing_and_escape_leaves_it() {
+        let mut app = hosted(&["opus", "m", "haiku"], &[]);
+        submit(&mut app, "/model");
+
+        app.apply(Action::Insert('o'));
+        app.apply(Action::Insert('p'));
+        assert_eq!(app.picker().unwrap().len(), 1);
+        assert!(app.composer().is_empty(), "the keys go to the selector");
+        app.apply(Action::Interrupt);
+
+        assert!(app.picker().is_none());
+        assert_eq!(app.take_switch(), None);
+        submit(&mut app, "/model");
+        app.apply(Action::Insert('z'));
+        assert_eq!(app.apply(Action::Submit), None);
+        assert!(app.picker().is_none(), "Enter on an empty list leaves it");
+        assert_eq!(app.take_switch(), None);
+    }
+
+    #[test]
+    fn a_model_given_to_the_command_is_asked_for_at_once() {
+        let mut app = hosted(&[], &[]);
+
+        submit(&mut app, "/model claude-opus-4-5");
+
+        assert_eq!(
+            app.take_switch(),
+            Some(Switch::Model("claude-opus-4-5".into()))
+        );
+        assert!(app.picker().is_none());
+    }
+
+    #[test]
+    fn the_model_in_use_is_in_the_list_even_when_the_host_does_not_name_it() {
+        let mut app = hosted(&["opus"], &[]);
+
+        submit(&mut app, "/model");
+
+        let picker = app.picker().unwrap();
+        assert_eq!(picker.len(), 2);
+        assert_eq!(picker.chosen(), Some(&Choice::Model("m".into())));
+    }
+
+    #[test]
+    fn resume_lists_the_other_sessions_with_their_age_and_choosing_asks_for_one() {
+        let mut app = hosted(
+            &[],
+            &[("current", "this one"), ("abc12345678", "fix the build")],
+        );
+
+        submit(&mut app, "/resume");
+
+        let picker = app.picker().expect("the selector is open");
+        assert_eq!(picker.len(), 1, "the session in use is not offered");
+        assert_eq!(
+            picker.chosen(),
+            Some(&Choice::Session("abc12345678".into()))
+        );
+        app.apply(Action::Submit);
+        assert_eq!(
+            app.take_switch(),
+            Some(Switch::Resume("abc12345678".into()))
+        );
+    }
+
+    #[test]
+    fn resume_without_another_session_says_so() {
+        let mut app = hosted(&[], &[("current", "this one")]);
+
+        submit(&mut app, "/resume");
+
+        assert!(app.picker().is_none());
+        assert!(last_notice(&app).contains("No other session"));
+        submit(&mut app, "/resume 0123");
+        assert_eq!(app.take_switch(), Some(Switch::Resume("0123".into())));
+    }
+
+    #[test]
+    fn a_session_is_listed_with_its_title_and_how_long_ago_it_moved() {
+        let entry = SessionEntry {
+            id: "abcdef0123456789".into(),
+            title: "fix the build".into(),
+            last_active_ms: 0,
+        };
+
+        let item = session_item(&entry, 3 * 3_600_000 + 5);
+
+        assert_eq!(item.label, "fix the build");
+        assert_eq!(item.detail, "3 h ago · abcdef01");
+        assert_eq!(age(10_000, 0), "just now");
+        assert_eq!(age(5 * 60_000, 0), "5 min ago");
+        assert_eq!(age(2 * 86_400_000, 0), "2 d ago");
+        assert_eq!(age(0, 5_000), "just now", "a clock that went back");
+    }
+
+    #[test]
+    fn exit_quits_and_status_and_cost_report() {
+        let mut app = hosted(&[], &[]);
+
+        submit(&mut app, "/status");
+        let status = last_notice(&app);
+        assert!(
+            status.contains("Model: m")
+                && status.contains("Session: current")
+                && status.contains("idle"),
+            "{status}"
+        );
+        submit(&mut app, "/cost");
+        assert!(last_notice(&app).contains("0 in · 0 out"));
+
+        assert!(!app.should_quit());
+        submit(&mut app, "/exit");
+        assert!(app.should_quit());
     }
 }

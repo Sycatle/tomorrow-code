@@ -161,6 +161,25 @@ impl Composer {
         }
     }
 
+    /// The line of the cursor, up to the cursor.
+    pub fn before_cursor(&self) -> &str {
+        &self.lines[self.row][..self.byte_at(self.col)]
+    }
+
+    /// The line of the cursor, from the cursor on.
+    pub fn after_cursor(&self) -> &str {
+        &self.lines[self.row][self.byte_at(self.col)..]
+    }
+
+    /// Swaps the `count` characters before the cursor for `text`, which holds no line break.
+    pub fn replace_before(&mut self, count: usize, text: &str) {
+        let count = count.min(self.col);
+        let from = self.byte_at(self.col - count);
+        let to = self.byte_at(self.col);
+        self.lines[self.row].replace_range(from..to, text);
+        self.col = self.col - count + text.chars().count();
+    }
+
     pub fn line_start(&mut self) {
         self.col = 0;
     }
@@ -285,6 +304,22 @@ mod tests {
         assert!(composer.continue_line());
         assert_eq!(composer.lines(), ["first", ""]);
         assert!(!composer.continue_line());
+    }
+
+    #[test]
+    fn the_text_around_the_cursor_can_be_read_and_the_text_before_it_replaced() {
+        let mut composer = typed("look at @sr and more");
+        for _ in 0..9 {
+            composer.left();
+        }
+        assert_eq!(composer.before_cursor(), "look at @sr");
+        assert_eq!(composer.after_cursor(), " and more");
+
+        composer.replace_before(3, "@src/é.rs");
+
+        assert_eq!(composer.text(), "look at @src/é.rs and more");
+        assert_eq!(composer.cursor(), (0, 17));
+        assert_eq!(composer.before_cursor(), "look at @src/é.rs");
     }
 
     #[test]

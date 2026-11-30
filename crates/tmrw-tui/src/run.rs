@@ -29,7 +29,7 @@ const TICK: Duration = Duration::from_millis(100);
 /// The terminal cannot be set up, drawn on or read.
 pub async fn run(
     mut app: App,
-    commands: Sender<Command>,
+    mut commands: Sender<Command>,
     mut events: Receiver<Event>,
     mut updates: UnboundedReceiver<Update>,
     initial: Option<String>,
@@ -39,7 +39,7 @@ pub async fn run(
         &mut app,
         guard.terminal(),
         EventStream::new(),
-        &commands,
+        &mut commands,
         &mut events,
         &mut updates,
         initial,
@@ -53,7 +53,7 @@ async fn drive<W: Write>(
     app: &mut App,
     terminal: &mut Terminal<CrosstermBackend<W>>,
     mut input: impl Stream<Item = io::Result<Input>> + Unpin,
-    commands: &Sender<Command>,
+    commands: &mut Sender<Command>,
     events: &mut Receiver<Event>,
     updates: &mut UnboundedReceiver<Update>,
     initial: Option<String>,
@@ -111,6 +111,20 @@ async fn drive<W: Write>(
             agent_open = false;
             app.agent_stopped();
         }
+        if let Some(switch) = app.take_switch()
+            && let Some(host) = app.host()
+        {
+            match host.open(switch.clone()).await {
+                Ok(opened) => {
+                    // The session that ran ends when its sender is dropped.
+                    *commands = opened.commands;
+                    *events = opened.events;
+                    agent_open = true;
+                    app.enter(&switch, opened.header, &opened.past);
+                }
+                Err(message) => app.switch_failed(&message),
+            }
+        }
     }
 }
 
@@ -123,9 +137,12 @@ mod tests {
     use tokio::sync::{Mutex, mpsc};
     use tokio::time::timeout;
 
+    use std::sync::Arc;
+
     use super::*;
     use crate::app::Header;
     use crate::conversation::Entry;
+    use crate::host::{Opened, SessionHost, Switch};
 
     /// The signals and the panic hook belong to the whole process: one loop at a time.
     static ONE_LOOP: Mutex<()> = Mutex::const_new(());
@@ -164,7 +181,7 @@ mod tests {
         let _guard_hup = signal(SignalKind::hangup()).unwrap();
 
         for name in ["TERM", "HUP"] {
-            let (commands, _commands) = mpsc::channel(1);
+            let (mut commands, _commands) = mpsc::channel(1);
             let (_events_in, mut events) = mpsc::channel(1);
             let (_updates_in, mut updates) = mpsc::unbounded_channel();
             let mut app = app();
@@ -173,7 +190,7 @@ mod tests {
                 &mut app,
                 &mut terminal,
                 stream::pending(),
-                &commands,
+                &mut commands,
                 &mut events,
                 &mut updates,
                 None,
@@ -200,7 +217,7 @@ mod tests {
     async fn a_panic_of_another_task_shows_as_an_error_and_the_screen_stays() {
         let _one = ONE_LOOP.lock().await;
         terminal::pretend_active(true);
-        let (commands, _commands) = mpsc::channel(1);
+        let (mut commands, _commands) = mpsc::channel(1);
         let (_events_in, mut events) = mpsc::channel(1);
         let (_updates_in, mut updates) = mpsc::unbounded_channel();
         let (keys, input) = futures::channel::mpsc::unbounded();
@@ -210,7 +227,7 @@ mod tests {
             &mut app,
             &mut terminal,
             input,
-            &commands,
+            &mut commands,
             &mut events,
             &mut updates,
             None,
@@ -244,7 +261,7 @@ mod tests {
     #[tokio::test]
     async fn the_updates_of_the_host_reach_the_screen_while_the_user_types() {
         let _one = ONE_LOOP.lock().await;
-        let (commands, _commands) = mpsc::channel(1);
+        let (mut commands, _commands) = mpsc::channel(1);
         let (_events_in, mut events) = mpsc::channel(1);
         let (updates_in, mut updates) = mpsc::unbounded_channel();
         let (keys, input) = futures::channel::mpsc::unbounded();
@@ -254,7 +271,7 @@ mod tests {
             &mut app,
             &mut terminal,
             input,
-            &commands,
+            &mut commands,
             &mut events,
             &mut updates,
             None,
@@ -276,5 +293,104 @@ mod tests {
         assert!(matches!(outcome, Ok(Ok(()))), "{outcome:?}");
         assert_eq!(app.status(), Some("MCP: connecting docs"));
         assert_eq!(app.conversation().entries().len(), 1);
+    }
+
+    /// A host that opens a session whose channels the test keeps the other ends of.
+    struct OneSession(std::sync::Mutex<Option<Opened>>);
+
+    impl std::fmt::Debug for OneSession {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("OneSession")
+        }
+    }
+
+    impl SessionHost for OneSession {
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn sessions(&self) -> Result<Vec<crate::host::SessionEntry>, String> {
+            Ok(Vec::new())
+        }
+
+        fn open(
+            &self,
+            _switch: Switch,
+        ) -> futures::future::BoxFuture<'static, Result<Opened, String>> {
+            let opened = self
+                .0
+                .lock()
+                .unwrap()
+                .take()
+                .ok_or("already opened".to_owned());
+            Box::pin(async move { opened })
+        }
+    }
+
+    fn typed(text: &str) -> Vec<io::Result<Input>> {
+        text.chars()
+            .chain(['\n'])
+            .map(|ch| {
+                let code = if ch == '\n' {
+                    KeyCode::Enter
+                } else {
+                    KeyCode::Char(ch)
+                };
+                Ok(Input::Key(KeyEvent::new(code, KeyModifiers::NONE)))
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn clear_moves_the_loop_to_the_new_session_whose_channel_gets_the_next_prompt() {
+        let _one = ONE_LOOP.lock().await;
+        let (mut commands, mut old_commands) = mpsc::channel(4);
+        let (_old_events, mut events) = mpsc::channel(4);
+        let (new_commands, mut new_commands_out) = mpsc::channel(4);
+        let (_new_events, new_events) = mpsc::channel(4);
+        let host = OneSession(std::sync::Mutex::new(Some(Opened {
+            header: Header {
+                model: "m".into(),
+                session_id: "fresh".into(),
+                permission_mode: "default".into(),
+                cwd: "/work".into(),
+            },
+            past: Vec::new(),
+            commands: new_commands,
+            events: new_events,
+        })));
+        let (_updates_in, mut updates) = mpsc::unbounded_channel();
+        let (keys, input) = futures::channel::mpsc::unbounded();
+        let mut app = app().with_host(Arc::new(host));
+        let mut terminal = screen();
+        let run = drive(
+            &mut app,
+            &mut terminal,
+            input,
+            &mut commands,
+            &mut events,
+            &mut updates,
+            None,
+        );
+        let scene = async {
+            for key in typed("/clear").into_iter().chain(typed("hi")) {
+                keys.unbounded_send(key).unwrap();
+            }
+            keys.unbounded_send(ctrl_c()).unwrap();
+            keys.unbounded_send(ctrl_c()).unwrap();
+        };
+
+        let (outcome, ()) = tokio::join!(timeout(Duration::from_secs(10), run), scene);
+
+        assert!(matches!(outcome, Ok(Ok(()))), "{outcome:?}");
+        assert_eq!(app.header().session_id, "fresh");
+        assert_eq!(
+            new_commands_out.try_recv().ok(),
+            Some(Command::Prompt { text: "hi".into() })
+        );
+        assert!(
+            old_commands.try_recv().is_err(),
+            "the old session got nothing"
+        );
     }
 }
