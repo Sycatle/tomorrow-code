@@ -104,7 +104,7 @@ export const fr = {
   "cmp.placeholder": "Demande, commande ou travail à lancer · / skill · @ agent ou fichier",
   "cmp.aria": "Message",
   "cmp.attach": "Joindre un fichier ou une image",
-  "cmp.mic": "Dictée vocale (bientôt)",
+  "cmp.mic": "Dictée vocale",
   "cmp.send": "Envoyer (Entrée)",
   "cmp.deduced": "Projet déduit",
   "cmp.deduced_note": "d'après le texte",

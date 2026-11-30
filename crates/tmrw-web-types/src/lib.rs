@@ -492,6 +492,7 @@ pub struct NewSession {
     pub budget_pct: Option<u32>,
     pub new_worktree: bool,
     pub when: StartWhen,
+    /// Ids returned by `POST /api/upload?name=` (the file as the request body), one per attachment.
     pub attachments: Vec<String>,
 }
 

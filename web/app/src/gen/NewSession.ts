@@ -13,4 +13,8 @@ account: string | null, model: string | null, effort: string | null,
 /**
  * Stops the session beyond this share of the 5 h window, in percent; `None` follows the project rule.
  */
-budget_pct: number | null, new_worktree: boolean, when: StartWhen, attachments: Array<string>, };
+budget_pct: number | null, new_worktree: boolean, when: StartWhen, 
+/**
+ * Ids returned by `POST /api/upload?name=` (the file as the request body), one per attachment.
+ */
+attachments: Array<string>, };

@@ -42,7 +42,15 @@ export default defineConfig({
   plugins: [solid(), serviceWorker()],
   // The Code page loads these lazily: pre-bundled, so the dev server does not reload when they are first met.
   optimizeDeps: { include: ["@xterm/xterm", "@xterm/addon-fit"] },
-  build: { target: "es2022", cssCodeSplit: true, assetsInlineLimit: 0 },
+  build: {
+    target: "es2022",
+    cssCodeSplit: true,
+    assetsInlineLimit: 0,
+    rollupOptions: {
+      // One runtime chunk: left to itself the bundler splits solid-js into core, web and store, which compresses worse.
+      output: { manualChunks: (id) => (id.includes("/solid-js/") ? "solid" : undefined) },
+    },
+  },
   server: { proxy: { "/api": { target: DEV_SERVER, ws: true } } },
   test: { environment: "node" },
 });

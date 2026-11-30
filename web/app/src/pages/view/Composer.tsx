@@ -1,14 +1,31 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+} from "solid-js";
 import { createStore } from "solid-js/store";
 import { ask, state } from "../../data";
 import type { Autonomy } from "../../gen/Autonomy";
 import type { Reply } from "../../gen/Reply";
 import type { Key } from "../../i18n";
-import { t } from "../../i18n";
+import { loadStrings, t } from "../../i18n";
 import { navigate, project } from "../../router";
 import { Icon, ProviderLogo } from "../../shell/Icon";
 import type { IconName } from "../../shell/icons";
 import { toast } from "../../ui";
+import type { Attached } from "./tray";
+
+const Tray = {
+  Files: lazy(() => import("./tray").then((m) => ({ default: m.Files }))),
+  Recording: lazy(() => import("./tray").then((m) => ({ default: m.Recording }))),
+  Drop: lazy(() => import("./tray").then((m) => ({ default: m.Drop }))),
+};
 
 const WS = "workspace";
 const LEVEL_INDEX: Record<Autonomy, number> = { cautious: 0, balanced: 1, autonomous: 2 };
@@ -48,12 +65,16 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
   const [open, setOpen] = createSignal(false);
   const [pop, setPop] = createSignal<{
     for: string;
-    items: (Option & { i: number; active: boolean; grp?: string; pid: string })[];
+    items: (Option & { i: number; active: boolean; grp?: string; pid: string; ins?: string })[];
     left: number;
   } | null>(null);
   const [popSel, setPopSel] = createSignal(0);
   const [answer, setAnswer] = createSignal<Answer>(null);
-  const [files, setFiles] = createSignal<string[]>([]);
+  const [files, setFiles] = createSignal<Attached[]>([]);
+  const [drag, setDrag] = createSignal(false);
+  const [rec, setRec] = createSignal<number | null>(null);
+  let stopDictation: (() => void) | undefined;
+  let acSeq = 0;
   let form: HTMLFormElement | undefined;
   let field: HTMLTextAreaElement | undefined;
   let fileInput: HTMLInputElement | undefined;
@@ -228,7 +249,23 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
       left: Math.max(0, Math.min(ar.left - (fr?.left ?? 0), (fr?.width ?? 400) - 280)),
     });
   };
-  const choose = (it: { pid: string; i: number; label: string }) => {
+  const choose = (it: { pid: string; i: number; label: string; ins?: string }) => {
+    if (it.pid === "ac") {
+      setPop(null);
+      const f = field;
+      if (f && it.ins)
+        void import("./assist").then((a) => {
+          const next = a.insert(f, it.ins ?? "");
+          if (!next) return;
+          setText(next.text);
+          queueMicrotask(() => {
+            f.focus();
+            f.setSelectionRange(next.pos, next.pos);
+            grow();
+          });
+        });
+      return;
+    }
     setPick(it.pid as keyof typeof pick, it.i);
     if (it.pid === "proj") {
       setPick("obj", 0);
@@ -238,6 +275,63 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
     if (it.pid === "model" || it.pid === "when")
       toast(`${more().find((m) => m.id === it.pid)?.title} : ${it.label}`, { ms: 1800 });
     setPop(null);
+  };
+
+  const autocomplete = () => {
+    const f = field;
+    const mine = ++acSeq;
+    if (!f) return;
+    void Promise.all([loadStrings("composer"), import("./assist")]).then(async ([, a]) => {
+      const found = await a.complete(f, projNow());
+      if (mine !== acSeq) return;
+      if (!found.length) return pop()?.for === "ac" ? setPop(null) : undefined;
+      setPopSel(0);
+      setPop({
+        for: "ac",
+        left: Math.max(0, Math.min(40, (form?.getBoundingClientRect().width ?? 400) - 280)),
+        items: found.map((x, i) => ({ ...x, i, pid: "ac", active: false })),
+      });
+    });
+  };
+
+  const addFiles = (list: Iterable<File>) => {
+    const picked = [...list];
+    void Promise.all([loadStrings("composer"), import("./assist")]).then(([, a]) =>
+      a.attach(picked, {
+        add: (x) => setFiles((all) => [...all, x]),
+        id: (key, id) => {
+          const name = files().find((x) => x.key === key)?.name ?? "";
+          setFiles((all) =>
+            id ? all.map((x) => (x.key === key ? { ...x, id } : x)) : all.filter((x) => x.key !== key),
+          );
+          if (!id) toast(t("att.failed", { name }));
+        },
+      }),
+    );
+  };
+  const clearFiles = () => {
+    for (const f of files()) if (f.url) URL.revokeObjectURL(f.url);
+    setFiles([]);
+  };
+  const toggleMic = async () => {
+    if (stopDictation) return stopDictation();
+    const [, a] = await Promise.all([loadStrings("composer"), import("./assist")]);
+    const stop = a.listen({
+      text: (said) => {
+        setText((v) => (v ? `${v.trimEnd()} ` : "") + said);
+        grow();
+      },
+      tick: setRec,
+      end: (failed) => {
+        stopDictation = undefined;
+        setRec(null);
+        if (failed) toast(t("rec.error"));
+        field?.focus();
+      },
+    });
+    if (!stop) return toast(t("rec.unsupported"));
+    stopDictation = stop;
+    setRec(0);
   };
 
   const go = async (value: string, p: string) => {
@@ -252,7 +346,7 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
     const v = value.trim();
     if (!v && files().length === 0) return field?.focus();
     setText("");
-    setFiles([]);
+    clearFiles();
     if (field) field.style.height = "";
     if (isNew()) return void start(v);
     void go(v, QUESTION.test(v) ? "" : projNow());
@@ -283,7 +377,7 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
         budget_pct: pick.budget === 1 ? 15 : pick.budget === 2 ? 30 : null,
         new_worktree: pick.wt === 0,
         when: (["now", "night", "after_current"] as const)[pick.when] ?? "now",
-        attachments: files(),
+        attachments: files().flatMap((f) => (f.id ? [f.id] : [])),
       },
     });
     if (reply?.reply === "started") {
@@ -310,6 +404,7 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
     document.addEventListener("mousedown", onDown);
   });
   onCleanup(() => {
+    stopDictation?.();
     document.removeEventListener("keydown", onSlash);
     document.removeEventListener("mousedown", onDown);
   });
@@ -332,23 +427,35 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
             e.preventDefault();
             submit(text());
           }}
-          onFocusIn={() => setOpen(true)}
+          onFocusIn={() => {
+            setOpen(true);
+            void loadStrings("composer");
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDrag(true);
+          }}
+          onDragLeave={(e) => {
+            if (!form?.contains(e.relatedTarget as Node)) setDrag(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDrag(false);
+            addFiles(e.dataTransfer?.files ?? []);
+          }}
           onFocusOut={() => setTimeout(shut, 150)}
         >
-          <div class="cmp-att" hidden={files().length === 0}>
-            <For each={files()}>
-              {(name) => (
-                <span class="atch">
-                  <span class="att-ico">
-                    <Icon name="file" />
-                  </span>
-                  <span class="att-name">
-                    <b>{name}</b>
-                  </span>
-                </span>
-              )}
-            </For>
-          </div>
+          <Show when={files().length > 0}>
+            <Suspense>
+              <Tray.Files
+                files={files()}
+                onRemove={(f) => {
+                  if (f.url) URL.revokeObjectURL(f.url);
+                  setFiles((a) => a.filter((x) => x.key !== f.key));
+                }}
+              />
+            </Suspense>
+          </Show>
           <Show when={!isNew()}>
             <svg class="i cmp-lead" viewBox="0 0 24 24" aria-hidden="true">
               <path d="m9 18 6-6-6-6" />
@@ -364,6 +471,18 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
             onInput={(e) => {
               setText(e.currentTarget.value);
               grow();
+              if (
+                pop()?.for === "ac" ||
+                /(^|\s)[@/][^\s]*$/.test(field?.value.slice(0, field.selectionStart) ?? "")
+              )
+                autocomplete();
+            }}
+            onPaste={(e) => {
+              const pasted = e.clipboardData?.files;
+              if (pasted?.length) {
+                e.preventDefault();
+                addFiles(pasted);
+              }
             }}
             onKeyDown={(e) => {
               if (pop()) {
@@ -389,6 +508,11 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
               }
             }}
           />
+          <Show when={rec() !== null}>
+            <Suspense>
+              <Tray.Recording seconds={rec() ?? 0} />
+            </Suspense>
+          </Show>
           <div class="cmp-bar">
             <button class="ib" type="button" title={t("cmp.attach")} onClick={() => fileInput?.click()}>
               <Icon name="clip" />
@@ -399,7 +523,7 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
               hidden
               ref={fileInput}
               onChange={(e) => {
-                setFiles((f) => [...f, ...[...(e.currentTarget.files ?? [])].map((x) => x.name)]);
+                addFiles(e.currentTarget.files ?? []);
                 e.currentTarget.value = "";
               }}
             />
@@ -427,13 +551,23 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
               <Icon name="more" />
             </button>
             <span class="sp" />
-            <button class="ib" type="button" title={t("cmp.mic")} disabled>
+            <button
+              class={`ib ${rec() === null ? "" : "on"}`}
+              type="button"
+              title={t("cmp.mic")}
+              onClick={toggleMic}
+            >
               <Icon name="mic" />
             </button>
             <button class="btn primary icon send" type="submit" title={t("cmp.send")}>
               <Icon name="up" />
             </button>
           </div>
+          <Show when={drag()}>
+            <Suspense>
+              <Tray.Drop />
+            </Suspense>
+          </Show>
           <div class="cmp-pop" role="listbox" hidden={!pop()} style={{ left: `${pop()?.left ?? 0}px` }}>
             <Show when={pop()}>
               {(p) => (

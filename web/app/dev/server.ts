@@ -291,6 +291,11 @@ const server = createServer(async (req, res) => {
     const p = url.searchParams.get("p") ?? "";
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify(p ? all.filter((x) => x.project === p) : all));
+  } else if (url.pathname === "/api/upload" && req.method === "POST") {
+    let size = 0;
+    for await (const chunk of req) size += (chunk as Buffer).length;
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ id: `att-${Date.now().toString(36)}-${size}` }));
   } else if (url.pathname === "/api/discover" || url.pathname === "/api/welcome") {
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify(url.pathname === "/api/welcome" ? WELCOME : DISCOVERY));

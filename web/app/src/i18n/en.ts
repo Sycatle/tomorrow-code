@@ -105,7 +105,7 @@ export const en: Record<CoreKey, string> = {
   "cmp.placeholder": "Ask, command or work to start · / skill · @ agent or file",
   "cmp.aria": "Message",
   "cmp.attach": "Attach a file or an image",
-  "cmp.mic": "Voice dictation (soon)",
+  "cmp.mic": "Voice dictation",
   "cmp.send": "Send (Enter)",
   "cmp.deduced": "Project deduced",
   "cmp.deduced_note": "from the text",

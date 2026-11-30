@@ -958,5 +958,16 @@ sont dans `web/mockups/archive/`.
   le menu, le sélecteur de contexte et Bienvenue, états vides d'Objectifs, Capacité et Journal (une explication, une action).
 - **Contrat :** `GET /api/welcome` (`Welcome`), `GET /api/discover?host=` (`Discovery`), commande `AddProject(NewProject::{Create, Open, Clone})`
   qui répond par un `ProjectUpsert`. Les chaînes vivent dans l'espace de noms `onboarding`, chargé avec la page qui s'en sert.
-- **Écarts :** l'état vide de Système (« un seul appareil ») et la dictée, les pièces jointes réelles et l'autocomplétion `@` et `/`
-  de la saisie restent à faire.
+- **Écarts :** l'état vide de Système (« un seul appareil ») reste à faire.
+
+### État de W12 (2026-11-30)
+
+- **Fait :** la saisie gagne l'autocomplétion `@` (agents, fichiers du projet) et `/` (skills, commandes), les pièces jointes réelles
+  (bouton, glisser-déposer, collage, vignette des images, taille, retrait) et la dictée vocale.
+- **Contrat :** `POST /api/upload?name=` (le fichier en corps) renvoie `{ id }` ; `StartSession.attachments` porte ces identifiants.
+  Les suggestions lisent `/api/extensions?p=` et `/api/files?p=`.
+- **Dictée :** l'API de reconnaissance du navigateur ; le bouton prévient quand elle n'existe pas. Chrome l'envoie à un service de
+  Google : à signaler dans Réglages quand le daemon proposera une dictée locale.
+- **Chargement :** tout cela est un chunk (`assist`) chargé à la première utilisation ; le tiroir de pièces jointes, la barre d'écoute
+  et la zone de dépôt aussi. Le bundler découpait solid-js en trois fichiers qui se compressent moins bien : un seul chunk
+  `solid` (`vite.config.ts`). JS initial 39,7 Ko sur 40 : la marge est faible, le prochain ajout à la Vue doit être paresseux.
