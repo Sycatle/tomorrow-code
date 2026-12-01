@@ -12,6 +12,7 @@ use tmrw_provider::{
 use tmrw_tools::{APPROVER, Approver, CALLER, Caller, Failure, Finished, SHELF, ToolRegistry};
 use tokio::sync::mpsc;
 
+use crate::allowed::AllowedTools;
 use crate::context::ContextBudget;
 use crate::desk::Desk;
 use crate::effort::EffortState;
@@ -47,7 +48,10 @@ pub struct AgentConfig {
     /// conversation, ahead of its first prompt and journaled with it. A resumed conversation keeps
     /// the one its journal holds, so the bytes of its prefix do not change (ADR 0015).
     pub context: Option<String>,
-    /// Tool names the model may run; `None` allows every registered tool.
+    /// Tool names the model may use; `None` allows every registered tool. The registry of each
+    /// session is cut down to them when it opens, `ToolSearch` and the deferred tools of MCP
+    /// servers included, and so is that of its subagents ([`crate::Subagents::new`]): the others
+    /// are not announced to the model, and a call to one is an unknown tool.
     pub allowed_tools: Option<Vec<String>>,
     /// The reasoning effort of every request; the adapter maps it to what the model accepts.
     pub effort: Option<Effort>,
@@ -61,6 +65,7 @@ pub struct AgentConfig {
 #[derive(Clone)]
 pub struct Core {
     config: Arc<AgentConfig>,
+    allowed: AllowedTools,
     tool_output: Arc<ToolOutputBudget>,
     context: Arc<ContextPolicy>,
 }
@@ -68,6 +73,7 @@ pub struct Core {
 impl Core {
     pub fn new(config: AgentConfig) -> Self {
         Self {
+            allowed: AllowedTools::new(config.allowed_tools.clone()),
             config: Arc::new(config),
             tool_output: Arc::default(),
             context: Arc::default(),
@@ -104,7 +110,8 @@ impl Core {
         let (event_tx, event_rx) = mpsc::channel(CHANNEL_CAPACITY);
         let config = &self.config;
         let capabilities = config.provider.capabilities(&config.model);
-        let tools = (config.tools)();
+        let mut tools = (config.tools)();
+        self.allowed.restrict(&mut tools);
         // Before the specs: a tool that joins in between is read at the first request.
         let specs_version = tools.deferred_version();
         let desk = Desk::new(id.clone(), event_tx.clone());
@@ -131,7 +138,6 @@ impl Core {
             system: config.system.clone(),
             context: config.context.clone(),
             effort,
-            allowed_tools: config.allowed_tools.clone(),
             journal: config.journal.clone(),
             max_turns: config.max_turns,
             calls: 0,
@@ -173,7 +179,6 @@ pub(crate) struct Session {
     /// The conversation opens with its context message.
     pub(crate) frozen_head: bool,
     pub(crate) effort: EffortState,
-    pub(crate) allowed_tools: Option<Vec<String>>,
     pub(crate) journal: Option<Arc<dyn Journal>>,
     pub(crate) max_turns: Option<u32>,
     /// The model calls made so far.
@@ -734,16 +739,6 @@ impl Session {
     }
 
     async fn run_tool(&self, name: &str, input: Value) -> Result<ToolContent, Failure> {
-        let allowed = self
-            .allowed_tools
-            .as_ref()
-            .is_none_or(|allowed| allowed.iter().any(|entry| entry == name));
-        if !allowed {
-            return Err(Failure::error(format!(
-                "Tool {name} is not allowed in this session (allowedTools). \
-                 Use one of the allowed tools or finish without it."
-            )));
-        }
         let Some(tool) = self.tools.get(name) else {
             return Err(Failure::error(format!("Unknown tool: {name}")));
         };

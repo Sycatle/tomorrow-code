@@ -15,6 +15,7 @@ use tmrw_tools::{
 use tokio::sync::mpsc;
 
 use crate::agent::Session;
+use crate::allowed::AllowedTools;
 use crate::context::ContextBudget;
 use crate::effort::EffortState;
 use crate::history::History;
@@ -64,6 +65,8 @@ pub struct Subagents {
     context: ContextPolicy,
     /// The prefixes the subagents open with: siblings wait for one of them to write it.
     stagger: Arc<Stagger>,
+    /// What the registry of every subagent is cut down to, besides its own agent definition.
+    allowed: AllowedTools,
     /// Held weakly: the main registry owns `Task`, which owns this runner.
     task: OnceLock<Weak<dyn Tool>>,
 }
@@ -71,13 +74,16 @@ pub struct Subagents {
 impl Subagents {
     /// `journal` is the one of the sessions that launch them, `tool_output` their budget for the
     /// results of their tools, `context` the settings of their context. Nobody waits for a
-    /// subagent: whatever `context` says, it is not interactive.
+    /// subagent: whatever `context` says, it is not interactive. `allowed_tools` is that of the
+    /// sessions that launch them ([`crate::AgentConfig::allowed_tools`]): a subagent has none of
+    /// the tools it leaves out either.
     pub fn new(
         host: Arc<dyn SubagentHost>,
         background: Arc<Background>,
         journal: Option<Arc<dyn Journal>>,
         tool_output: ToolOutputBudget,
         context: ContextPolicy,
+        allowed_tools: Option<Vec<String>>,
     ) -> Arc<Self> {
         Arc::new(Self {
             host,
@@ -89,6 +95,7 @@ impl Subagents {
                 interactive: false,
                 ..context
             },
+            allowed: AllowedTools::new(allowed_tools),
             task: OnceLock::new(),
         })
     }
@@ -108,6 +115,7 @@ impl Subagents {
         }
         let agent = run.agent.clone();
         tools.retain(move |name| agent.allows(name));
+        self.allowed.restrict(&mut tools);
         // After the filter: a subagent that keeps an MCP tool can always search for it.
         tools.enable_tool_search(deferred_tools);
         tools.set_background(self.background.clone());
@@ -157,7 +165,6 @@ impl SubagentRunner for Subagents {
             system: child.system.into(),
             context: self.host.context(),
             frozen_head: false,
-            allowed_tools: None,
             journal: self.journal.clone(),
             max_turns: None,
             calls: 0,

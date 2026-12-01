@@ -166,6 +166,9 @@ pub struct ToolRegistry {
     deferred: DeferredTools,
     /// The deferred tools this registry leaves out, when it is narrower than the set.
     deferred_filter: Option<Filter>,
+    /// Set by [`Self::enable_tool_search`]: whether the search describes each tool in text.
+    /// [`Self::retain`] makes the search again from it, over the narrower view.
+    search: Option<bool>,
     background: Option<Arc<Background>>,
     /// `shared_specs()`, built once; a change to the tools, or a deferred tool that joins, makes
     /// the next call build it again.
@@ -200,14 +203,20 @@ impl ToolRegistry {
     }
 
     /// Keeps the tools, deferred ones included, for which `keep` returns true, in their order. It
-    /// holds for the deferred tools that join later too.
+    /// holds for the deferred tools that join later too. A [`ToolSearch`] already enabled is made
+    /// again over what is kept: it never finds a tool the registry left out.
     pub fn retain(&mut self, keep: impl Fn(&str) -> bool + Send + Sync + 'static) {
         self.tools.retain(|entry| keep(&entry.name));
+        // A search that `keep` leaves out is gone for good; the others are made again below.
+        if !keep(tool_search::NAME) {
+            self.search = None;
+        }
         let keep: Filter = match self.deferred_filter.take() {
             Some(before) => Arc::new(move |name| before(name) && keep(name)),
             None => Arc::new(keep),
         };
         self.deferred_filter = Some(keep);
+        self.install_search();
         self.forget_specs();
     }
 
@@ -245,15 +254,28 @@ impl ToolRegistry {
     /// Adds [`ToolSearch`] over the deferred tools, unless there are none and none is expected
     /// (or, for a registry narrowed by [`Self::retain`], none that it keeps):
     /// then `specs()` stays what it would be without MCP. Call it after the other tools, as its
-    /// spec comes last of the tools that are not deferred, and once, as it is then fixed for the
-    /// session whatever the deferred tools become. `deferred_tools` is the provider's capability:
-    /// without it, the search also describes each tool in text.
+    /// spec comes last of the tools that are not deferred. `deferred_tools` is the provider's
+    /// capability: without it, the search also describes each tool in text.
+    ///
+    /// A registry narrowed afterwards by [`Self::retain`] has the search made again, and loses it
+    /// when `retain` leaves `ToolSearch` out or no deferred tool is kept. Without the search the
+    /// deferred tools it keeps are listed without `defer_loading`: the model has no other way to
+    /// load them.
     pub fn enable_tool_search(&mut self, deferred_tools: bool) {
-        let view = self.deferred_view();
-        if !view.is_open() {
+        self.search = Some(!deferred_tools);
+        self.install_search();
+    }
+
+    /// The search over the current view, in place of the one there was, if the view needs one.
+    fn install_search(&mut self) {
+        let Some(describe) = self.search else {
             return;
+        };
+        self.tools.retain(|entry| entry.name != tool_search::NAME);
+        let view = self.deferred_view();
+        if view.is_open() {
+            self.register(ToolSearch::new(view, describe));
         }
-        self.register(ToolSearch::new(view, !deferred_tools));
     }
 
     /// Changes whenever a deferred tool joins: a holder of [`Self::shared_specs`] reads them again
@@ -273,10 +295,22 @@ impl ToolRegistry {
     /// keeps the cache breakpoint on a tool that can carry it, and the deferred tools, which the
     /// API leaves out of the cached prefix, after it.
     pub fn specs(&self) -> Vec<ToolSpec> {
+        let searchable = self
+            .tools
+            .iter()
+            .any(|entry| entry.name == tool_search::NAME);
         self.tools
             .iter()
             .map(|entry| entry.tool.spec())
-            .chain(self.deferred_view().specs())
+            .chain(
+                self.deferred_view()
+                    .specs()
+                    .into_iter()
+                    .map(|spec| ToolSpec {
+                        defer_loading: searchable,
+                        ..spec
+                    }),
+            )
             .collect()
     }
 
@@ -367,4 +401,100 @@ impl DeferredView {
 
 fn parse_input<T: DeserializeOwned>(tool: &str, input: Value) -> Result<T, String> {
     serde_json::from_value(input).map_err(|err| format!("Invalid input for {tool}: {err}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    struct Named(&'static str);
+
+    impl Tool for Named {
+        fn spec(&self) -> ToolSpec {
+            ToolSpec {
+                defer_loading: false,
+                name: self.0.into(),
+                description: "does a thing".into(),
+                input_schema: json!({ "type": "object" }),
+            }
+        }
+
+        fn call(&self, _input: Value) -> BoxFuture<'_, Result<String, String>> {
+            Box::pin(async { Ok(String::new()) })
+        }
+    }
+
+    /// A registry with `Read`, two deferred tools and the search, narrowed to `allowed`.
+    fn narrowed(allowed: &[&str]) -> ToolRegistry {
+        let mut tools = ToolRegistry::new();
+        tools.register(Named("Read"));
+        tools.register_deferred(Named("mcp__a__one"));
+        tools.register_deferred(Named("mcp__a__two"));
+        tools.enable_tool_search(true);
+        let allowed = allowed.iter().map(ToString::to_string).collect::<Vec<_>>();
+        tools.retain(move |name| allowed.iter().any(|entry| entry == name));
+        tools
+    }
+
+    async fn found(tools: &ToolRegistry, query: &str) -> Vec<String> {
+        let search = tools.get("ToolSearch").expect("the search is registered");
+        let content = search
+            .call_content(json!({ "query": query }))
+            .await
+            .ok()
+            .unwrap();
+        match content {
+            ToolContent::Blocks(blocks) => blocks
+                .into_iter()
+                .filter_map(|block| match block {
+                    tmrw_provider::ResultBlock::ToolReference { tool_name } => Some(tool_name),
+                    tmrw_provider::ResultBlock::Text { .. } => None,
+                })
+                .collect(),
+            ToolContent::Text(_) => Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_search_enabled_before_retain_finds_only_what_the_registry_kept() {
+        let tools = narrowed(&["Read", "ToolSearch", "mcp__a__one"]);
+
+        let specs = tools.specs();
+        let names = specs.iter().map(|spec| spec.name.as_str());
+        assert_eq!(
+            names.collect::<Vec<_>>(),
+            ["Read", "ToolSearch", "mcp__a__one"]
+        );
+        assert!(specs[2].defer_loading);
+        assert!(tools.get("mcp__a__two").is_none());
+        let selected = found(&tools, "select:mcp__a__one,mcp__a__two").await;
+        assert_eq!(selected, ["mcp__a__one"]);
+        assert_eq!(found(&tools, "mcp").await, ["mcp__a__one"]);
+    }
+
+    #[test]
+    fn a_deferred_tool_kept_without_the_search_is_listed_without_defer_loading() {
+        let tools = narrowed(&["Read", "mcp__a__one"]);
+
+        assert!(tools.get("ToolSearch").is_none());
+        let specs = tools.specs();
+        assert_eq!(
+            specs
+                .iter()
+                .map(|spec| spec.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Read", "mcp__a__one"]
+        );
+        assert!(specs.iter().all(|spec| !spec.defer_loading));
+        assert!(tools.get("mcp__a__one").is_some());
+    }
+
+    #[test]
+    fn the_search_goes_when_no_deferred_tool_is_kept() {
+        let tools = narrowed(&["Read", "ToolSearch"]);
+        assert!(tools.get("ToolSearch").is_none());
+        assert_eq!(tools.specs().len(), 1);
+    }
 }

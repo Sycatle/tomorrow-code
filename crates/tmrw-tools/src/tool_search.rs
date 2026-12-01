@@ -7,6 +7,8 @@ use tmrw_provider::{ResultBlock, ToolContent, ToolSpec};
 
 use crate::{DeferredView, Failure, Tool, parse_input};
 
+/// What the model calls it, and what a registry looks for to know it can load deferred tools.
+pub(crate) const NAME: &str = "ToolSearch";
 const DEFAULT_MAX_RESULTS: usize = 5;
 /// The name counts three times against the description: a tool is mostly found by what it is called.
 const NAME_WEIGHT: usize = 3;
@@ -167,7 +169,7 @@ impl Tool for ToolSearch {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             defer_loading: false,
-            name: "ToolSearch".into(),
+            name: NAME.into(),
             description: "Finds deferred tools so they can be called. Deferred tools, such as \
                 those of connected MCP servers, are not shown to you: their names look like \
                 mcp__<server>__<tool>. The result holds a reference to every match, which loads \

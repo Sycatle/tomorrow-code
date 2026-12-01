@@ -81,6 +81,7 @@ pub fn registry(
         recording.journal,
         recording.tool_output,
         recording.context,
+        None,
     );
     let agents = load_agents(extensions);
     let task: Arc<dyn Tool> = Arc::new(Guarded::new(

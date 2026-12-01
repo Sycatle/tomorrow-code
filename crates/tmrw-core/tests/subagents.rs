@@ -300,12 +300,21 @@ impl Core {
             false,
             PARENT_MODEL,
             Background::new(),
+            None,
         )
     }
 
     /// The `Bash` of the subagents asks the user before it answers.
     fn start_asking(provider: Arc<Router>, dir: &std::path::Path) -> Self {
-        Self::build(provider, dir, None, true, PARENT_MODEL, Background::new())
+        Self::build(
+            provider,
+            dir,
+            None,
+            true,
+            PARENT_MODEL,
+            Background::new(),
+            None,
+        )
     }
 
     /// A Claude model, whose cache keeps an entry for a known time, and room for `subagents` at
@@ -323,6 +332,21 @@ impl Core {
             false,
             "claude-sonnet-5-5",
             Background::with_limit(subagents),
+            None,
+        )
+    }
+
+    /// `allowed` is the `allowed_tools` of the main session and of its subagents.
+    fn start_allowing(provider: Arc<Router>, dir: &std::path::Path, allowed: &[&str]) -> Self {
+        let allowed = allowed.iter().map(ToString::to_string).collect();
+        Self::build(
+            provider,
+            dir,
+            None,
+            false,
+            PARENT_MODEL,
+            Background::new(),
+            Some(allowed),
         )
     }
 
@@ -333,6 +357,7 @@ impl Core {
         asking: bool,
         model: &str,
         background: Arc<Background>,
+        allowed_tools: Option<Vec<String>>,
     ) -> Self {
         let host = Arc::new(TestHost {
             cwd: dir.to_path_buf(),
@@ -348,6 +373,7 @@ impl Core {
             None,
             ToolOutputBudget::default(),
             ContextPolicy::default(),
+            allowed_tools.clone(),
         );
         let task: Arc<dyn Tool> = Arc::new(Task::new(
             background.clone(),
@@ -367,7 +393,7 @@ impl Core {
             model: model.into(),
             system: "parent system".into(),
             context: None,
-            allowed_tools: None,
+            allowed_tools,
             effort: None,
             journal: None,
             max_turns: None,
@@ -874,4 +900,27 @@ async fn a_fan_out_on_a_cold_prefix_writes_it_once() {
         8,
         "the first call writes the prefix, no request is added"
     );
+}
+
+#[tokio::test]
+async fn allowed_tools_cut_the_registry_of_a_subagent_as_well() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = Router::new(|request| {
+        Some(match &*request.system {
+            "parent system" if request.messages.len() == 1 => {
+                tool_call("t", "Task", task_input("general-purpose", "do it"))
+            }
+            "parent system" => text("done"),
+            _ => text("report"),
+        })
+    });
+    let mut core = Core::start_allowing(router.clone(), dir.path(), &["Read", "Grep", "Task"]);
+
+    core.prompt("go").await;
+    core.turn().await;
+
+    let parent = &router.of("parent system")[0];
+    let child = &router.of("child system")[0];
+    assert_eq!(tool_names(parent), ["Read", "Grep", "Task"]);
+    assert_eq!(tool_names(child), ["Read", "Grep", "Task"]);
 }

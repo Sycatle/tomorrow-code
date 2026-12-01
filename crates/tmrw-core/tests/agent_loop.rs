@@ -468,7 +468,7 @@ async fn history_carries_over_between_turns() {
 }
 
 #[tokio::test]
-async fn tool_outside_allowed_tools_is_refused_without_running() {
+async fn tool_outside_allowed_tools_is_not_announced_and_cannot_run() {
     let dir = tempfile::tempdir().unwrap();
     let marker = dir.path().join("marker");
     let command = format!("touch {}", marker.display());
@@ -482,7 +482,7 @@ async fn tool_outside_allowed_tools_is_refused_without_running() {
         tool_reply("toolu_2", "Nope", json!({}), usage(1, 1)),
         text_reply("ok", 1, 1),
     ]);
-    let mut core = Harness::start(provider, dir.path(), Some(vec!["Read".into()]));
+    let mut core = Harness::start(provider.clone(), dir.path(), Some(vec!["Read".into()]));
 
     core.prompt("run it").await;
     let events = core.turn().await;
@@ -498,14 +498,18 @@ async fn tool_outside_allowed_tools_is_refused_without_running() {
         .collect::<Vec<_>>();
     assert_eq!(results.len(), 2);
     assert!(
-        results[0].1 && results[0].0.contains("Tool Bash is not allowed"),
+        results[0].1 && results[0].0.contains("Unknown tool: Bash"),
         "{results:?}"
     );
     assert!(
-        results[1].1 && results[1].0.contains("Tool Nope is not allowed"),
+        results[1].1 && results[1].0.contains("Unknown tool: Nope"),
         "{results:?}"
     );
     assert!(!marker.exists());
+    for request in provider.requests() {
+        let names = request.tools.iter().map(|tool| tool.name.as_str());
+        assert_eq!(names.collect::<Vec<_>>(), ["Read"]);
+    }
 }
 
 #[tokio::test]
@@ -1607,4 +1611,115 @@ async fn the_effort_already_in_force_is_not_said_again() {
     }
 
     assert_eq!(system_messages(&scripted.requests()[2]).len(), 1);
+}
+
+struct Stub(&'static str);
+
+impl Tool for Stub {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            defer_loading: false,
+            name: self.0.into(),
+            description: "a tool of a server".into(),
+            input_schema: json!({ "type": "object" }),
+        }
+    }
+
+    fn call(&self, _input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async { Ok("called".into()) })
+    }
+}
+
+/// What a factory does with MCP tools: deferred, and a search over them, before `allowed_tools`.
+fn tools_with_two_deferred(cwd: &std::path::Path) -> ToolRegistry {
+    let mut tools = ToolRegistry::core(cwd);
+    tools.register_deferred(Stub("mcp__srv__kept"));
+    tools.register_deferred(Stub("mcp__srv__left"));
+    tools.enable_tool_search(true);
+    tools
+}
+
+#[tokio::test]
+async fn a_deferred_tool_outside_allowed_tools_is_neither_announced_nor_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_path_buf();
+    let provider = ScriptedProvider::new(vec![
+        tool_reply(
+            "t1",
+            "ToolSearch",
+            json!({ "query": "select:mcp__srv__left" }),
+            usage(1, 1),
+        ),
+        tool_reply("t2", "mcp__srv__left", json!({}), usage(1, 1)),
+        text_reply("ok", 1, 1),
+    ]);
+    let mut core = Harness::open(AgentConfig {
+        tools: Arc::new(move || tools_with_two_deferred(&cwd)),
+        allowed_tools: Some(vec![
+            "Read".into(),
+            "ToolSearch".into(),
+            "mcp__srv__kept".into(),
+        ]),
+        ..config(provider.clone(), dir.path())
+    });
+
+    core.prompt("go").await;
+    let events = core.turn().await;
+
+    let announced = provider.requests()[0]
+        .tools
+        .iter()
+        .map(|tool| (tool.name.clone(), tool.defer_loading))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        announced,
+        [
+            ("Read".to_string(), false),
+            ("ToolSearch".to_string(), false),
+            ("mcp__srv__kept".to_string(), true),
+        ]
+    );
+    let results = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::ToolResult { content, .. } => Some(content.text()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        results[0].contains("No deferred tool matches"),
+        "{results:?}"
+    );
+    assert!(
+        results[1].contains("Unknown tool: mcp__srv__left"),
+        "{results:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_deferred_tool_allowed_without_the_search_is_announced_loaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_path_buf();
+    let provider = ScriptedProvider::new(vec![text_reply("ok", 1, 1)]);
+    let mut core = Harness::open(AgentConfig {
+        tools: Arc::new(move || tools_with_two_deferred(&cwd)),
+        allowed_tools: Some(vec!["Read".into(), "mcp__srv__kept".into()]),
+        ..config(provider.clone(), dir.path())
+    });
+
+    core.prompt("go").await;
+    core.turn().await;
+
+    let announced = provider.requests()[0]
+        .tools
+        .iter()
+        .map(|tool| (tool.name.clone(), tool.defer_loading))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        announced,
+        [
+            ("Read".to_string(), false),
+            ("mcp__srv__kept".to_string(), false)
+        ]
+    );
 }

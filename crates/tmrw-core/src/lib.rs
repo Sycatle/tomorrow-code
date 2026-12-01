@@ -3,6 +3,7 @@
 //! (ADR 0002, 0008, 0014).
 
 mod agent;
+mod allowed;
 mod ansi;
 mod chapter;
 mod clock;
