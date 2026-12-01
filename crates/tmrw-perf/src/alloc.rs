@@ -48,6 +48,27 @@ pub fn reset_peak() {
     PEAK.store(LIVE.load(Relaxed), Relaxed);
 }
 
+unsafe extern "C" {
+    /// glibc: consolidates the free lists of every arena and gives what it can back to the
+    /// system.
+    fn malloc_trim(pad: usize) -> i32;
+}
+
+/// Has the system allocator sort out what the setup of a measure freed, before the measure.
+///
+/// A load point frees millions of blocks while it builds its sessions (the template history,
+/// the rows of each replay). glibc keeps them unsorted until a later allocation in the same arena
+/// needs a block it cannot take from the top: that allocation then walks them all, a cost of
+/// about 12 million instructions at 10 000 turns that lands in whichever measured turn makes it
+/// first, or in none, depending on which arena each thread got. Sorting them here makes the
+/// measured turns pay only for themselves.
+pub fn release_freed() {
+    // SAFETY: `malloc_trim` takes no pointer and only reorganizes the allocator's own lists.
+    unsafe {
+        malloc_trim(0);
+    }
+}
+
 fn grew(by: usize) {
     ALLOCS.fetch_add(1, Relaxed);
     BYTES.fetch_add(by as u64, Relaxed);

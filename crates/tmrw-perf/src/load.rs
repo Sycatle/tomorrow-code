@@ -12,7 +12,15 @@
 //! - `idle_heap_kib_per_session`: the same from the allocator's live bytes (exact);
 //! - `active_rss_kib_per_session`, `active_heap_kib_per_session`: after the live turn;
 //! - `solo_first_response_ms`, `solo_turn_ms`: one prompt alone among the idle sessions, to its
-//!   first event and to `TurnEnd`: what a user waits for (journal commits included);
+//!   first event and to `TurnEnd`: what a user waits for (journal commits included). It runs on
+//!   one of [`SOLO_TURNS`] extra sessions with the same history, opened after the idle memory
+//!   and closed before the 50 turns, which are then the first turns of their sessions;
+//! - `solo_turn_peak_heap_kib`: the highest live heap of a solo turn over the live heap at its
+//!   prompt, the lowest of [`SOLO_TURNS`] solo turns on as many sessions. One of the two copies
+//!   of the tool result (5.3 KiB) is freed by another thread before or after the session grows
+//!   its next buffers, so one turn's peak moves by that much from run to run, and a buffer shared
+//!   by the sessions grows now and then within a turn; the lowest is the transient that no
+//!   interleaving avoids, the same on every run;
 //! - `solo_turn_instr`, `turn_instr`: retired user-space instructions of the solo turn and of the
 //!   50-session turn phase (prompts sent to the last `TurnEnd`, event draining of the bench
 //!   included). The counter is opened before the runtime is built, with `inherit`, so its workers,
@@ -21,8 +29,18 @@
 //! - `first_response_ms_{p50,p95,max}`: all sessions prompted at once, prompt sent to first event
 //!   of the session;
 //! - `turn_ms_{p50,p95,max}`: prompt sent to `TurnEnd`;
-//! - `turn_allocs`, `turn_alloc_mib`, `turn_peak_heap_mib`: allocator counters over the live turns,
-//!   event draining of the bench included.
+//! - `turn_allocs`, `turn_alloc_mib`: allocator counters over the 50 live turns, event draining of
+//!   the bench included;
+//! - `turn_peak_heap_mib`: the highest live heap of the 50 turns over the live heap before them.
+//!   It adds up whichever turns overlap, so it moves with the interleaving: the guard compares it
+//!   with its target only, 1.5 x the solo peak times the session count.
+//!
+//! Two costs of the bench itself made `solo_turn_instr` and `turn_instr` move between runs of the
+//! same commit. The scripted provider reads only the last message of a request: a walk of the
+//! history (`Transcript::iter` collects it into a `Vec` of 160 to 320 KB) costs as much as the
+//! history, and the path of that allocation varied. And what the setup freed is sorted out
+//! before the first measured turn (`alloc::release_freed`), not by whichever turn allocates
+//! first.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -67,14 +85,12 @@ struct Scripted {
 
 impl Provider for Scripted {
     fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
-        // The results of a tool follow the message that called it: the index says so, the bench
-        // does not time a parse of the message.
+        // The request ends on the results of the tool it called: answer. Only the last message is
+        // read, as `Transcript::iter` would cost the whole history to the bench, not to `tmrw`.
         let after_tool = request
             .messages
-            .iter()
-            .rev()
-            .nth(1)
-            .is_some_and(SharedMessage::calls_tools);
+            .last()
+            .is_some_and(SharedMessage::has_tool_results);
         let usage = Usage {
             input_tokens: 25,
             output_tokens: 120,
@@ -154,9 +170,12 @@ pub async fn run_point(
     let ids: Vec<_> = (0..sessions)
         .map(|index| SessionId(format!("session-{index:03}")))
         .collect();
+    let solo_ids: Vec<_> = (0..SOLO_TURNS)
+        .map(|index| SessionId(format!("solo-{index:03}")))
+        .collect();
     let journal_path = dir.path().join("journal.db");
     let journal = Journal::open(&journal_path).map_err(|error| error.to_string())?;
-    for id in &ids {
+    for id in ids.iter().chain(&solo_ids) {
         journal
             .open_session(&id.0, &dir.path().to_string_lossy())
             .map_err(|error| error.to_string())?;
@@ -181,59 +200,37 @@ pub async fn run_point(
     let start = Memory::now();
 
     // Each session has its own channels; the bench reads them all as one stream.
-    let mut commands = Vec::with_capacity(sessions);
-    let mut events = SelectAll::new();
-    let history_kib = {
-        let template = workload::history(turns, 42);
-        let journaled: Vec<_> = template.iter().map(SharedMessage::new).collect();
-        for id in &ids {
-            // Each session reads its own rows from the journal: its bytes are not shared with the
-            // other sessions'.
-            let rows = journaled
-                .iter()
-                .map(|message| JournaledMessage {
-                    role: message.role(),
-                    json: message.content_json().to_owned(),
-                })
-                .collect();
-            // A history made by the bench has never been edited.
-            let history =
-                ResumedHistory::replay(id, rows, Vec::new()).map_err(|error| error.to_string())?;
-            let (tx, mut rx) = core.open(id.clone(), history);
-            commands.push(tx);
-            events.push(futures::stream::poll_fn(move |cx| rx.poll_recv(cx)).boxed());
-        }
-        workload::wire_len(&template) as f64 / 1024.0
-    };
+    let (commands, mut events, history_kib) = open_sessions(&core, &ids, turns)?;
     settle().await;
     let idle = Memory::now();
 
-    // One prompt alone, the other sessions resident and idle: what a user waits for.
-    instructions.start();
-    let solo = Instant::now();
-    commands[0]
-        .send(Command::Prompt {
-            text: PROMPT.into(),
-            images: Vec::new(),
-        })
-        .await
-        .map_err(|error| error.to_string())?;
-    let mut solo_first = None;
-    loop {
-        let event = next(&mut events).await?;
-        let at = solo.elapsed().as_secs_f64() * 1000.0;
-        match event {
-            Event::Error { message, .. } => return Err(format!("session error: {message}")),
-            Event::Compacted { .. } => return Err(COMPACTED.into()),
-            Event::TextDelta { .. } | Event::ToolCall { .. } => {
-                solo_first.get_or_insert(at);
-            }
-            Event::TurnEnd { .. } => break,
-            _ => {}
-        }
+    // The solo turns run on sessions of their own, opened after the idle memory and closed
+    // before the 50 turns: those measure first turns, and the memory per session counts the 50.
+    let (solo_commands, mut solo_events, _) = open_sessions(&core, &solo_ids, turns)?;
+    // What the setup freed is sorted out now, not by the first turn that allocates (see
+    // `alloc::release_freed`).
+    alloc::release_freed();
+
+    // One prompt alone, the other sessions resident and idle: what a user waits for. The first
+    // one gives the times and the instructions; the peak is the lowest of `SOLO_TURNS`, each on a
+    // session of its own (see `solo_turn_peak_heap_kib` in the module documentation).
+    let mut solo = None;
+    let mut solo_peak = i64::MAX;
+    for tx in &solo_commands {
+        let turn = solo_turn(&mut instructions, tx, &mut solo_events).await?;
+        solo_peak = solo_peak.min(turn.peak);
+        solo.get_or_insert(turn);
     }
-    let solo_turn = solo.elapsed().as_secs_f64() * 1000.0;
-    let solo_turn_instr = instructions.stop();
+    let solo = solo.ok_or("no session to prompt")?;
+    drop(solo_commands);
+    // The solo sessions end once their commands close: their streams end with them.
+    while tokio::time::timeout(Duration::from_secs(120), solo_events.next())
+        .await
+        .map_err(|_| "a solo session did not close for 120 s")?
+        .is_some()
+    {}
+    settle().await;
+    alloc::release_freed();
 
     alloc::reset_peak();
     let before = alloc::snapshot();
@@ -279,7 +276,7 @@ pub async fn run_point(
 
     // Masking is silent but journaled: a point that masked measured another conversation.
     let journal = Journal::open(&journal_path).map_err(|error| error.to_string())?;
-    for id in &ids {
+    for id in ids.iter().chain(&solo_ids) {
         let edits = journal
             .context_edits(&id.0)
             .map_err(|error| error.to_string())?;
@@ -311,9 +308,12 @@ pub async fn run_point(
         "active_heap_kib_per_session".into(),
         per_session(&active, |memory| memory.heap_kib),
     );
-    values.insert("solo_first_response_ms".into(), solo_first.unwrap_or(0.0));
-    values.insert("solo_turn_ms".into(), solo_turn);
-    values.insert("solo_turn_instr".into(), solo_turn_instr as f64);
+    values.insert(
+        "solo_first_response_ms".into(),
+        solo.first_ms.unwrap_or(0.0),
+    );
+    values.insert("solo_turn_ms".into(), solo.turn_ms);
+    values.insert("solo_turn_instr".into(), solo.instr as f64);
     values.insert("turn_instr".into(), turn_instr as f64);
     for (name, series) in [("first_response_ms", &first), ("turn_ms", &done)] {
         values.insert(format!("{name}_p50"), percentile(series, 50));
@@ -325,6 +325,7 @@ pub async fn run_point(
         "turn_alloc_mib".into(),
         (after.bytes - before.bytes) as f64 / 1_048_576.0,
     );
+    values.insert("solo_turn_peak_heap_kib".into(), solo_peak as f64 / 1024.0);
     values.insert(
         "turn_peak_heap_mib".into(),
         (after.peak - before.live) as f64 / 1_048_576.0,
@@ -339,7 +340,95 @@ pub async fn run_point(
 
 const PROMPT: &str = "Read the notes and tell me what changed.";
 
-async fn next(events: &mut SelectAll<BoxStream<'static, Event>>) -> Result<Event, String> {
+type Events = SelectAll<BoxStream<'static, Event>>;
+
+/// Opens `ids`, each resumed with its own copy of a `turns`-turn history, and returns their
+/// command senders, their events as one stream, and the size of one history as sent, in KiB.
+fn open_sessions(
+    core: &Core,
+    ids: &[SessionId],
+    turns: usize,
+) -> Result<(Vec<tokio::sync::mpsc::Sender<Command>>, Events, f64), String> {
+    let template = workload::history(turns, 42);
+    let journaled: Vec<_> = template.iter().map(SharedMessage::new).collect();
+    let mut commands = Vec::with_capacity(ids.len());
+    let mut events = SelectAll::new();
+    for id in ids {
+        // Each session reads its own rows from the journal: its bytes are not shared with the
+        // other sessions'.
+        let rows = journaled
+            .iter()
+            .map(|message| JournaledMessage {
+                role: message.role(),
+                json: message.content_json().to_owned(),
+            })
+            .collect();
+        // A history made by the bench has never been edited.
+        let history =
+            ResumedHistory::replay(id, rows, Vec::new()).map_err(|error| error.to_string())?;
+        let (tx, mut rx) = core.open(id.clone(), history);
+        commands.push(tx);
+        events.push(futures::stream::poll_fn(move |cx| rx.poll_recv(cx)).boxed());
+    }
+    Ok((
+        commands,
+        events,
+        workload::wire_len(&template) as f64 / 1024.0,
+    ))
+}
+
+/// Solo turns run one after the other, each on its own session, for the peak of the heap.
+const SOLO_TURNS: usize = 5;
+
+/// One prompt alone, measured from its sending to its `TurnEnd`.
+struct Solo {
+    first_ms: Option<f64>,
+    turn_ms: f64,
+    instr: u64,
+    /// Highest live heap over the live heap at the prompt, in bytes.
+    peak: i64,
+}
+
+async fn solo_turn(
+    instructions: &mut Instructions,
+    tx: &tokio::sync::mpsc::Sender<Command>,
+    events: &mut Events,
+) -> Result<Solo, String> {
+    alloc::reset_peak();
+    let live = alloc::snapshot().live;
+    instructions.start();
+    let started = Instant::now();
+    tx.send(Command::Prompt {
+        text: PROMPT.into(),
+        images: Vec::new(),
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    let mut first_ms = None;
+    loop {
+        let event = next(events).await?;
+        let at = started.elapsed().as_secs_f64() * 1000.0;
+        match event {
+            Event::Error { message, .. } => return Err(format!("session error: {message}")),
+            Event::Compacted { .. } => return Err(COMPACTED.into()),
+            Event::TextDelta { .. } | Event::ToolCall { .. } => {
+                first_ms.get_or_insert(at);
+            }
+            Event::TurnEnd { .. } => break,
+            _ => {}
+        }
+    }
+    let turn_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let instr = instructions.stop();
+    Ok(Solo {
+        first_ms,
+        turn_ms,
+        instr,
+        peak: alloc::snapshot().peak - live,
+    })
+}
+
+async fn next(events: &mut Events) -> Result<Event, String> {
     tokio::time::timeout(Duration::from_secs(120), events.next())
         .await
         .map_err(|_| "no event for 120 s".to_string())?

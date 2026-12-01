@@ -34,6 +34,9 @@ pub const TARGET_ACTIVE_KIB: f64 = 25.0 * 1024.0;
 pub const TARGET_TURNS: usize = 10_000;
 /// Target: what preparing a request on a history holds, as a multiple of the history.
 pub const TARGET_PEAK_RATIO: f64 = 1.5;
+/// Target: the heap peak of the concurrent turns of a load point, as a multiple of what that many
+/// solo turns peak at side by side (`sessions` x `solo_turn_peak_heap_kib`).
+pub const TARGET_CONCURRENT_PEAK_RATIO: f64 = 1.5;
 
 /// Format version of the report; the committed baseline must match it.
 pub const SCHEMA: u32 = 2;
@@ -115,12 +118,20 @@ pub enum Unit {
     Kib,
     /// Counts and sizes from the allocator: deterministic.
     Count,
+    /// An allocator figure that depends on how threads interleave (the heap peak of concurrent
+    /// turns): compared with its target only.
+    Interleaved,
 }
 
 impl Unit {
     /// Whether the figure is wall-clock time, which CPU frequency scaling moves.
     pub fn is_time(self) -> bool {
         matches!(self, Self::Ms | Self::Ns)
+    }
+
+    /// Whether growth over the baseline blocks.
+    fn is_gated(self) -> bool {
+        !matches!(self, Self::Ms | Self::Ns | Self::Interleaved)
     }
 
     /// Smallest absolute increase worth failing on.
@@ -131,7 +142,7 @@ impl Unit {
             Self::Ns => 25.0,
             Self::Kib => 16.0,
             // Deterministic: no floor (spread of 6 runs, see `bench/README.md`).
-            Self::Instr | Self::Count => 0.0,
+            Self::Instr | Self::Count | Self::Interleaved => 0.0,
         }
     }
 }
@@ -182,6 +193,10 @@ impl Report {
             let id = |name: &str| format!("load.{}.{name}", point.turns);
             let idle_target = (point.turns == 0).then_some(TARGET_IDLE_KIB);
             let active_target = (point.turns == TARGET_TURNS).then_some(TARGET_ACTIVE_KIB);
+            let concurrent_peak_target = point
+                .values
+                .get("solo_turn_peak_heap_kib")
+                .map(|kib| point.sessions as f64 * kib * TARGET_CONCURRENT_PEAK_RATIO / 1024.0);
             for (name, unit, target) in [
                 ("idle_rss_kib_per_session", Unit::Kib, idle_target),
                 ("active_rss_kib_per_session", Unit::Kib, active_target),
@@ -196,7 +211,13 @@ impl Report {
                 ("turn_instr", Unit::Instr, None),
                 ("turn_allocs", Unit::Count, None),
                 ("turn_alloc_mib", Unit::Count, None),
-                ("turn_peak_heap_mib", Unit::Count, None),
+                // In KiB, but without the floor of `Unit::Kib`: 16 KiB would be +60 % here.
+                ("solo_turn_peak_heap_kib", Unit::Count, None),
+                (
+                    "turn_peak_heap_mib",
+                    Unit::Interleaved,
+                    concurrent_peak_target,
+                ),
             ] {
                 if let Some(&value) = point.values.get(name) {
                     push(id(name), value, unit, target);
@@ -297,7 +318,7 @@ pub fn compare(current: &[Metric], baseline: &Report, tolerance: f64) -> Vec<Row
             let shrank = base.is_some_and(|base| {
                 metric.value < base * (1.0 - tolerance / 100.0) && base - metric.value > floor
             });
-            let gated = !metric.unit.is_time();
+            let gated = metric.unit.is_gated();
             let missed = metric.target.is_some_and(|target| metric.value > target);
             let waived = baseline.known_misses.contains_key(&metric.id);
             let status = if missed {
@@ -312,8 +333,10 @@ pub fn compare(current: &[Metric], baseline: &Report, tolerance: f64) -> Vec<Row
             } else if grew {
                 if gated {
                     Status::Regressed
-                } else {
+                } else if metric.unit.is_time() {
                     Status::Slower
+                } else {
+                    Status::Ok
                 }
             } else if shrank && gated {
                 Status::Improved
@@ -570,6 +593,35 @@ mod tests {
         // Under the floor of its unit, a rise is not even shown.
         let rows = compare(&report(20.0).metrics(), &baseline, TOLERANCE);
         assert_eq!(status(&rows, "micro.case.ns"), Status::Ok);
+    }
+
+    fn with_peaks(solo_kib: f64, concurrent_mib: f64) -> Report {
+        let mut report = report(10.0);
+        report.load = vec![Point {
+            sessions: 50,
+            turns: 0,
+            history_kib: 0.0,
+            values: BTreeMap::from([
+                ("solo_turn_peak_heap_kib".into(), solo_kib),
+                ("turn_peak_heap_mib".into(), concurrent_mib),
+            ]),
+        }];
+        report
+    }
+
+    #[test]
+    fn the_solo_peak_is_gated_at_five_percent_and_the_concurrent_one_by_its_target() {
+        // 50 sessions x 26 KiB x 1.5 = 1.90 MiB.
+        let baseline = with_peaks(26.0, 1.0);
+        let rows = compare(&with_peaks(27.5, 1.5).metrics(), &baseline, TOLERANCE);
+        assert_eq!(
+            status(&rows, "load.0.solo_turn_peak_heap_kib"),
+            Status::Regressed
+        );
+        assert_eq!(status(&rows, "load.0.turn_peak_heap_mib"), Status::Ok);
+        let rows = compare(&with_peaks(26.0, 2.0).metrics(), &baseline, TOLERANCE);
+        assert_eq!(status(&rows, "load.0.solo_turn_peak_heap_kib"), Status::Ok);
+        assert_eq!(status(&rows, "load.0.turn_peak_heap_mib"), Status::Missed);
     }
 
     #[test]
