@@ -13,7 +13,7 @@
 //! choice, made with `tmrw login --provider gemini --api-key --account NAME`.
 
 mod sse;
-mod wire;
+pub(crate) mod wire;
 
 use crate::accounts::{Account, AccountPlan, Method};
 use crate::anthropic::{describe, in_account, network_error};

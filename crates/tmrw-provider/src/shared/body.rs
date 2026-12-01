@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 
 use super::json::canonical;
 use super::runs::{Run, Runs};
+use super::tools::Canonical;
 
 /// A request body as pieces: the messages of the history go out as the bytes they already are, so
 /// sending a long conversation copies none of it. The history comes as the runs an adapter kept
@@ -22,12 +23,133 @@ enum Part {
     Runs(Arc<Run>),
 }
 
+/// The object a body is assembled in: entries as values, and entries already written, which go
+/// out as the bytes they are.
+pub(crate) struct Top {
+    entries: Map<String, Value>,
+    written: Vec<(&'static str, Bytes)>,
+}
+
+impl From<Value> for Top {
+    /// The entries of `value` with sorted keys; a value that is not an object has none.
+    fn from(value: Value) -> Self {
+        let entries = match canonical(value) {
+            Value::Object(entries) => entries,
+            _ => Map::new(),
+        };
+        Self {
+            entries,
+            written: Vec::new(),
+        }
+    }
+}
+
+impl Top {
+    /// The object with `value` under `key` in place of any entry of that key. `None` adds
+    /// nothing.
+    pub(crate) fn with(mut self, key: &'static str, value: Option<Canonical>) -> Self {
+        if let Some(value) = value {
+            self.entries.remove(key);
+            self.written.retain(|(name, _)| *name != key);
+            self.written.push((key, value.bytes().clone()));
+        }
+        self
+    }
+
+    /// The text of the object cut where `key` goes among its entries: what precedes it and what
+    /// follows it, the braces, siblings and commas included. `key` itself is left out.
+    fn cut(&self, key: &str) -> (Text, Text) {
+        let mut entries: Vec<(&str, Entry)> = self
+            .entries
+            .iter()
+            .map(|(name, value)| (name.as_str(), Entry::Value(value)))
+            .chain(
+                self.written
+                    .iter()
+                    .map(|(name, bytes)| (*name, Entry::Written(bytes))),
+            )
+            .filter(|(name, _)| *name != key)
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(b.0));
+        let at = entries.partition_point(|(name, _)| *name < key);
+        let (before, after) = entries.split_at(at);
+        let mut head = Text::default();
+        head.push_str("{");
+        for (name, entry) in before {
+            entry.write(name, &mut head);
+            head.push_str(",");
+        }
+        let mut tail = Text::default();
+        for (name, entry) in after {
+            tail.push_str(",");
+            entry.write(name, &mut tail);
+        }
+        tail.push_str("}");
+        (head, tail)
+    }
+}
+
+/// An entry of a [`Top`].
+enum Entry<'a> {
+    Value(&'a Value),
+    Written(&'a Bytes),
+}
+
+impl Entry<'_> {
+    fn write(&self, name: &str, text: &mut Text) {
+        match self {
+            Entry::Value(value) => text.push_str(&format!("{}:{value}", Value::from(name))),
+            Entry::Written(bytes) => {
+                text.push_str(&format!("{}:", Value::from(name)));
+                text.push_bytes((*bytes).clone());
+            }
+        }
+    }
+}
+
+/// Text made of literal text and of bytes already written, which are shared and not copied.
+#[derive(Default)]
+struct Text {
+    pieces: Vec<Bytes>,
+    open: String,
+}
+
+impl Text {
+    fn push_str(&mut self, text: &str) {
+        self.open.push_str(text);
+    }
+
+    fn push_bytes(&mut self, bytes: Bytes) {
+        self.close();
+        self.pieces.push(bytes);
+    }
+
+    fn append(&mut self, other: Text) {
+        for piece in other.pieces {
+            self.push_bytes(piece);
+        }
+        self.open.push_str(&other.open);
+    }
+
+    fn close(&mut self) {
+        if !self.open.is_empty() {
+            self.pieces
+                .push(Bytes::from(std::mem::take(&mut self.open)));
+        }
+    }
+
+    fn finish(mut self) -> Vec<Bytes> {
+        self.close();
+        self.pieces
+    }
+}
+
 impl Body {
     /// `top` with sorted keys and, under `key` at its sorted place, the array of the items `fill`
     /// adds. The array takes the place of any `key` of `top`, so the body holds it once. A `top`
     /// that is not an object has no entry to keep.
-    pub(crate) fn new(top: Value, key: &str, fill: impl FnOnce(&mut Body)) -> Body {
-        let (head, tail) = cut(&object(top), key);
+    pub(crate) fn new(top: impl Into<Top>, key: &str, fill: impl FnOnce(&mut Body)) -> Body {
+        let (head, tail) = top.into().cut(key);
         Self::assemble(head, key, tail, fill)
     }
 
@@ -35,27 +157,37 @@ impl Body {
     /// array of the items `fill` adds under `key`, as [`Body::new`] puts it at the top. The object
     /// takes the place of any `within` of `outer`.
     pub(crate) fn within(
-        outer: Value,
+        outer: impl Into<Top>,
         within: &str,
-        inner: Value,
+        inner: impl Into<Top>,
         key: &str,
         fill: impl FnOnce(&mut Body),
     ) -> Body {
-        let (outer_head, outer_tail) = cut(&object(outer), within);
-        let (inner_head, inner_tail) = cut(&object(inner), key);
-        let head = format!("{outer_head}{}:{inner_head}", Value::from(within));
-        Self::assemble(head, key, format!("{inner_tail}{outer_tail}"), fill)
+        let (mut head, outer_tail) = outer.into().cut(within);
+        let (inner_head, mut tail) = inner.into().cut(key);
+        head.push_str(&format!("{}:", Value::from(within)));
+        head.append(inner_head);
+        tail.append(outer_tail);
+        Self::assemble(head, key, tail, fill)
     }
 
-    fn assemble(head: String, key: &str, tail: String, fill: impl FnOnce(&mut Body)) -> Body {
+    fn assemble(mut head: Text, key: &str, tail: Text, fill: impl FnOnce(&mut Body)) -> Body {
         let mut body = Body {
             parts: Vec::new(),
             len: 0,
             items: 0,
         };
-        body.push(Bytes::from(format!("{head}{}:[", Value::from(key))));
+        head.push_str(&format!("{}:[", Value::from(key)));
+        for piece in head.finish() {
+            body.push(piece);
+        }
         fill(&mut body);
-        body.push(Bytes::from(format!("]{tail}")));
+        let mut close = Text::default();
+        close.push_str("]");
+        close.append(tail);
+        for piece in close.finish() {
+            body.push(piece);
+        }
         body
     }
 
@@ -162,42 +294,6 @@ impl Body {
             .header(reqwest::header::CONTENT_LENGTH, len)
             .body(reqwest::Body::wrap_stream(futures::stream::iter(chunks)))
     }
-}
-
-/// The entries of an object with sorted keys; a value that is not an object has none.
-fn object(value: Value) -> Map<String, Value> {
-    match canonical(value) {
-        Value::Object(entries) => entries,
-        _ => Map::new(),
-    }
-}
-
-/// The text of `entries` cut where `key` goes among them: what precedes it and what follows it,
-/// the braces, siblings and commas included. `key` itself is left out.
-fn cut(entries: &Map<String, Value>, key: &str) -> (String, String) {
-    let around = |keep: fn(&str, &str) -> bool| -> Vec<String> {
-        entries
-            .iter()
-            .filter(|(name, _)| keep(name, key))
-            .map(|(name, value)| format!("{}:{value}", Value::from(name.as_str())))
-            .collect()
-    };
-    let (before, after) = (
-        around(|name, key| name < key),
-        around(|name, key| name > key),
-    );
-    let mut head = String::from("{");
-    head.push_str(&before.join(","));
-    if !before.is_empty() {
-        head.push(',');
-    }
-    let mut tail = String::new();
-    if !after.is_empty() {
-        tail.push(',');
-        tail.push_str(&after.join(","));
-    }
-    tail.push('}');
-    (head, tail)
 }
 
 #[cfg(test)]
@@ -324,6 +420,51 @@ mod tests {
         assert_eq!(
             nested(json!({ "request": 1, "z": 2 }), json!({}), &[]),
             r#"{"request":{"k":[]},"z":2}"#
+        );
+    }
+
+    #[test]
+    fn a_written_entry_goes_out_as_its_bytes_at_its_sorted_place() {
+        let tools = crate::shared::array(vec![json!({ "name": "Read" })]).unwrap();
+        let top = || {
+            Top::from(json!({ "model": "m", "tools": "replaced", "a": 1 }))
+                .with("tools", Some(tools.clone()))
+                .with("none", None)
+        };
+        let body = Body::new(top(), "messages", fill(&["1"]));
+        assert_eq!(body.len(), body.text().len());
+        assert_eq!(
+            text(&body),
+            r#"{"a":1,"messages":[1],"model":"m","tools":[{"name":"Read"}]}"#
+        );
+        assert!(
+            body.chunks()
+                .iter()
+                .any(|chunk| chunk.as_ptr() == tools.bytes().as_ptr()),
+            "the bytes are a piece of the body, not a copy"
+        );
+        assert_eq!(
+            text(&Body::new(top(), "b", fill(&[]))),
+            r#"{"a":1,"b":[],"model":"m","tools":[{"name":"Read"}]}"#
+        );
+        assert_eq!(
+            text(&Body::new(top(), "z", fill(&[]))),
+            r#"{"a":1,"model":"m","tools":[{"name":"Read"}],"z":[]}"#
+        );
+        let nested = Body::within(
+            json!({ "model": "m" }),
+            "request",
+            top(),
+            "contents",
+            fill(&["2"]),
+        );
+        assert_eq!(nested.len(), nested.text().len());
+        assert_eq!(
+            text(&nested),
+            concat!(
+                r#"{"model":"m","request":{"a":1,"contents":[2],"model":"m","#,
+                r#""tools":[{"name":"Read"}]}}"#
+            )
         );
     }
 

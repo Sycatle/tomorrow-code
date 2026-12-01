@@ -10,6 +10,7 @@
 //! - `persistent`: the tables that grow with the messages without being copied;
 //! - `wire`: how an adapter writes a message, and the holes of what it writes;
 //! - `body`: the request body assembled from the pieces;
+//! - `tools`: the tools of a request, written once per adapter and kept with their specs;
 //! - `json`: the canonical form of the JSON the adapters write.
 
 mod body;
@@ -18,10 +19,11 @@ mod message;
 mod persistent;
 mod prefix;
 mod runs;
+mod tools;
 mod transcript;
 mod wire;
 
-pub(crate) use body::Body;
+pub(crate) use body::{Body, Top};
 pub(crate) use json::{canonical, joined};
 pub(crate) use message::Anchor;
 pub use message::{Recorded, SharedMessage};
@@ -29,5 +31,7 @@ pub use message::{Recorded, SharedMessage};
 pub(crate) use prefix::assembled;
 pub(crate) use prefix::{Assembly, Plain};
 pub(crate) use runs::Items;
+pub use tools::ToolSpecs;
+pub(crate) use tools::{Canonical, Referenced, ToolFormat, array};
 pub use transcript::Transcript;
 pub(crate) use wire::{Fragment, FragmentBuilder, ToolNames, WireFormat};

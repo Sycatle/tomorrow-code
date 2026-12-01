@@ -21,7 +21,9 @@ use crate::anthropic::{describe, in_account, network_error};
 use crate::auth::{self, AuthStore, OAuthTokens, StoredCredential, TokenFile};
 use crate::quota::{Exhausted, Quota};
 use crate::secret::Secret;
-use crate::shared::{Body, Fragment, Plain, WireFormat, joined};
+use crate::shared::{
+    self, Body, Canonical, Fragment, Plain, Referenced, ToolFormat, Top, WireFormat, joined,
+};
 use crate::sse::SseParser;
 use crate::{
     AccountSwitch, CacheMode, Capabilities, Compacted, Compaction, ContentBlock, Effort, ErrorKind,
@@ -749,13 +751,7 @@ impl Inner {
 
     fn body(&self, request: &Request, subscription: bool, extras: Extras) -> Body {
         let reasoning = is_reasoning(&request.model);
-        let tools: Vec<Value> = request
-            .tools
-            .iter()
-            .filter(|tool| !tool.is_server())
-            .filter(|tool| !tool.defer_loading || request.messages.references(&tool.name))
-            .map(function_tool)
-            .collect();
+        let tools = request.tools.written(&Tools(Referenced::of(request)));
         let explicit = self.config.explicit_cache.filter(|_| extras.cache_options);
         // The system goes in the input, as a message of the developer, where a breakpoint can
         // hold it (`instructions` cannot) or where the model would put `instructions` after the
@@ -780,8 +776,7 @@ impl Inner {
         if let Some(instructions) = instructions {
             body["instructions"] = instructions.into();
         }
-        if !tools.is_empty() {
-            body["tools"] = tools.into();
+        if tools.is_some() {
             body["tool_choice"] = "auto".into();
         }
         if reasoning {
@@ -836,7 +831,8 @@ impl Inner {
         };
         let head = request.messages.prefix(&Plain(wire), None, head_end);
         let trigger = request.compaction == Compaction::Trigger && extras.compaction;
-        Body::new(body, "input", |body| {
+        let top = Top::from(body).with("tools", tools.as_ref().clone());
+        Body::new(top, "input", |body| {
             if let Some(developer) = &developer {
                 body.item([developer.bytes(explicit.is_some())]);
             }
@@ -1198,6 +1194,25 @@ impl Configuration {
             thinking: String::new(),
             signature: format!("{CONFIGURATION_PREFIX}{}", self.item()),
         }
+    }
+}
+
+/// The tools as the Responses API takes them: functions, the deferred ones only once referenced.
+/// The tools the API runs itself are not sent.
+#[derive(Clone, PartialEq)]
+struct Tools(Referenced);
+
+impl ToolFormat for Tools {
+    type Wire = Option<Canonical>;
+
+    fn write(&self, specs: &[ToolSpec]) -> Option<Canonical> {
+        shared::array(
+            self.0
+                .sent(specs)
+                .filter(|tool| !tool.is_server())
+                .map(function_tool)
+                .collect(),
+        )
     }
 }
 

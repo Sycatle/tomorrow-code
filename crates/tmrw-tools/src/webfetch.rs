@@ -136,7 +136,7 @@ impl WebFetch {
                 .into(),
             ]
             .into(),
-            tools: Arc::default(),
+            tools: Default::default(),
             max_tokens: EXTRACTION_MAX_TOKENS,
             ..Request::default()
         };

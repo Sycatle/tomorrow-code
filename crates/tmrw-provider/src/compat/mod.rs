@@ -10,10 +10,12 @@ mod repair;
 mod sse;
 
 use crate::anthropic::network_error;
-use crate::shared::{Body, Fragment, Plain, WireFormat, joined};
+use crate::shared::{
+    self, Body, Canonical, Fragment, Plain, Referenced, ToolFormat, Top, WireFormat, joined,
+};
 use crate::{
     CacheMode, Capabilities, ContentBlock, ErrorKind, Message, Provider, ProviderError, Request,
-    Role, StreamEvent, split_endpoint,
+    Role, StreamEvent, ToolSpec, split_endpoint,
 };
 use bytes::Bytes;
 use futures::StreamExt;
@@ -458,34 +460,12 @@ pub(crate) fn request_body(endpoint: &Endpoint, model: &str, request: &Request) 
 }
 
 fn body(endpoint: &Endpoint, model: &str, request: &Request) -> Body {
-    let tools: Vec<Value> = request
-        .tools
-        .iter()
-        .filter(|tool| !tool.is_server())
-        .filter(|tool| !tool.defer_loading || request.messages.references(&tool.name))
-        .map(|tool| {
-            let mut parameters = tool.input_schema.clone();
-            if let Some(schema) = parameters.as_object_mut() {
-                schema.remove("$schema");
-            }
-            json!({
-                "type": "function",
-                "function": {
-                    "name": tool.name,
-                    "description": tool.description,
-                    "parameters": parameters,
-                },
-            })
-        })
-        .collect();
+    let tools = request.tools.written(&Tools(Referenced::of(request)));
     let mut body = json!({
         "model": model,
         "stream": true,
         "stream_options": { "include_usage": true },
     });
-    if !tools.is_empty() {
-        body["tools"] = tools.into();
-    }
     if request.max_tokens > 0 {
         body["max_tokens"] = request.max_tokens.into();
     }
@@ -495,13 +475,46 @@ fn body(endpoint: &Endpoint, model: &str, request: &Request) -> Body {
     let history = request
         .messages
         .prefix(&format, None, request.messages.len());
-    Body::new(body, "messages", |body| {
+    let top = Top::from(body).with("tools", tools.as_ref().clone());
+    Body::new(top, "messages", |body| {
         if !request.system.is_empty() {
             let system = json!({ "role": "system", "content": request.system });
             body.item([Bytes::from(joined(vec![system]))]);
         }
         body.runs(&history.runs);
     })
+}
+
+/// The tools as Chat Completions takes them: functions, the deferred ones only once referenced. The
+/// tools a provider runs itself are not sent.
+#[derive(Clone, PartialEq)]
+struct Tools(Referenced);
+
+impl ToolFormat for Tools {
+    type Wire = Option<Canonical>;
+
+    fn write(&self, specs: &[ToolSpec]) -> Option<Canonical> {
+        shared::array(
+            self.0
+                .sent(specs)
+                .filter(|tool| !tool.is_server())
+                .map(|tool| {
+                    let mut parameters = tool.input_schema.clone();
+                    if let Some(schema) = parameters.as_object_mut() {
+                        schema.remove("$schema");
+                    }
+                    json!({
+                        "type": "function",
+                        "function": {
+                            "name": tool.name,
+                            "description": tool.description,
+                            "parameters": parameters,
+                        },
+                    })
+                })
+                .collect(),
+        )
+    }
 }
 
 /// The Chat Completions way of writing a message, with the ids of tool calls as the endpoint

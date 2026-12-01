@@ -8,7 +8,9 @@ use crate::context_management::{self, AppliedEdit, SystemPolicy};
 use crate::key_helper::ApiKeyHelper;
 use crate::quota::{self, Exhausted, Quota};
 use crate::secret::Secret;
-use crate::shared::{Anchor, Assembly, Body, Items, SharedMessage, canonical};
+use crate::shared::{
+    self, Anchor, Assembly, Body, Canonical, Items, SharedMessage, ToolFormat, Top, canonical,
+};
 use crate::sse::{Decoder, SseParser, WireError};
 use crate::{
     AccountSwitch, Capabilities, Compaction, Effort, ErrorKind, Feature, Provider, ProviderError,
@@ -761,8 +763,13 @@ pub(crate) fn prepare(request: &Request, oauth: bool, refused: &[Feature]) -> Pr
     features.extend(policy.carried(messages.notices()));
     let mut rebuilt = Rebuilt::default();
     let moved_at = write_system(&mut body, request, oauth, first_user, &mut rebuilt);
-    write_tools(&mut body, request);
-    mark_prefix_breakpoints(&mut body, moved_at.is_some());
+    let has_system = body["system"]
+        .as_array()
+        .is_some_and(|system| !system.is_empty());
+    let tools = request.tools.written(&Tools {
+        marked: !has_system,
+    });
+    mark_system_breakpoint(&mut body, moved_at.is_some());
     let frozen_at = freeze_head(request, first_user, moved_at.is_some(), &mut rebuilt);
     // The first message is rebuilt when it carries the moved system prompt or the frozen context.
     let head_at = moved_at.or(frozen_at);
@@ -774,13 +781,13 @@ pub(crate) fn prepare(request: &Request, oauth: bool, refused: &[Feature]) -> Pr
     tail.mark(&mut rebuilt);
     let turn = Turn {
         key: turn_key(&request.model, first_user.map(|(_, message)| message)),
-        segments: segments(&body, &rebuilt, head_at),
+        segments: segments(&body, &tools, &rebuilt, head_at),
         messages: messages.clone(),
-        ttl: longest_ttl(&body, &rebuilt, head_at, turn_ttl),
+        ttl: longest_ttl(&body, &tools, &rebuilt, head_at, turn_ttl),
     };
     Prepared {
         body: assemble(
-            body,
+            Top::from(body).with("tools", tools.array.clone()),
             messages,
             &Messages { policy },
             head_at,
@@ -926,29 +933,58 @@ fn write_system(
     Some(index)
 }
 
-fn write_tools(body: &mut Value, request: &Request) {
-    if !request.tools.is_empty() {
-        body["tools"] = request.tools.iter().map(ToolSpec::wire).collect();
+/// The tools as the Messages API takes them, every one of them, deferred ones included. `marked`:
+/// the request has no system, and the 1 h breakpoint on the end of the shared prefix sits on its
+/// last tool.
+#[derive(Clone, PartialEq)]
+struct Tools {
+    marked: bool,
+}
+
+/// What a request reads of its tools, written once for the specs.
+struct WrittenTools {
+    /// The `tools` array, `None` when the request has no tool.
+    array: Option<Canonical>,
+    /// The hash of the tools that are not deferred, which the 1 h points cache ([`segments`]).
+    digest: [u8; 32],
+    /// Whether a 1 h breakpoint sits on a tool.
+    long: bool,
+}
+
+impl ToolFormat for Tools {
+    type Wire = WrittenTools;
+
+    fn write(&self, specs: &[ToolSpec]) -> WrittenTools {
+        let mut tools: Vec<Value> = specs.iter().map(ToolSpec::wire).collect();
+        // A deferred tool cannot carry `cache_control`: the breakpoint sits on the last tool that
+        // is not.
+        if self.marked
+            && let Some(last) = tools
+                .iter_mut()
+                .rfind(|tool| tool.get("defer_loading").is_none())
+        {
+            last["cache_control"] = cache_control(PREFIX_TTL);
+        }
+        // The API keeps the deferred tools out of the cached prefix, so a change of theirs is no
+        // miss. A request with no tool hashes as one without the key.
+        let cached = (!tools.is_empty()).then(|| {
+            tools
+                .iter()
+                .filter(|tool| tool.get("defer_loading").is_none())
+                .collect::<Vec<_>>()
+        });
+        WrittenTools {
+            digest: digest(json!(cached)),
+            long: tools.iter().any(is_long),
+            array: shared::array(tools),
+        }
     }
 }
 
 /// The 1 h breakpoint on the end of the shared prefix: the end of `system`, which the tools come
 /// before, unless the system prompt moved into the first message, which then carries it. A request
-/// with no system has it on its last tool.
-fn mark_prefix_breakpoints(body: &mut Value, system_moved: bool) {
-    let has_system = body["system"]
-        .as_array()
-        .is_some_and(|system| !system.is_empty());
-    if !has_system
-        // A deferred tool cannot carry `cache_control`: the breakpoint sits on the last tool that is not.
-        && let Some(last) = body["tools"].as_array_mut().and_then(|tools| {
-            tools
-                .iter_mut()
-                .rfind(|tool| tool.get("defer_loading").is_none())
-        })
-    {
-        last["cache_control"] = cache_control(PREFIX_TTL);
-    }
+/// with no system has it on its last tool ([`Tools`]).
+fn mark_system_breakpoint(body: &mut Value, system_moved: bool) {
     if !system_moved
         && let Some(last) = body["system"]
             .as_array_mut()
@@ -1078,20 +1114,21 @@ fn is_long(block: &Value) -> bool {
     block["cache_control"]["ttl"] == "1h"
 }
 
+fn digest(value: Value) -> [u8; 32] {
+    Sha256::digest(canonical(value).to_string()).into()
+}
+
 /// A hash of each segment up to the last 1 h breakpoint, which is what the 1 h points cache: the
-/// tools that are not deferred (the API keeps those out of the cached prefix, so a change of
-/// theirs is no miss), then the system with the blocks of the first message up to that breakpoint
-/// when it was rebuilt for them (`head_at`).
-fn segments(body: &Value, rebuilt: &Rebuilt, head_at: Option<usize>) -> Segments {
-    let digest = |value: Value| -> [u8; 32] { Sha256::digest(canonical(value).to_string()).into() };
-    let tools = body["tools"].as_array().map(|tools| {
-        tools
-            .iter()
-            .filter(|tool| tool.get("defer_loading").is_none())
-            .collect::<Vec<_>>()
-    });
+/// tools that are not deferred ([`WrittenTools::digest`]), then the system with the blocks of the
+/// first message up to that breakpoint when it was rebuilt for them (`head_at`).
+fn segments(
+    body: &Value,
+    tools: &WrittenTools,
+    rebuilt: &Rebuilt,
+    head_at: Option<usize>,
+) -> Segments {
     Segments {
-        tools: digest(json!(tools)),
+        tools: tools.digest,
         system: digest(json!([body["system"], long_head(rebuilt, head_at)])),
         effort: digest(body["output_config"]["effort"].clone()),
         tool_choice: digest(body["tool_choice"].clone()),
@@ -1102,13 +1139,12 @@ fn segments(body: &Value, rebuilt: &Rebuilt, head_at: Option<usize>) -> Segments
 /// tools, its system or its frozen context, that of the conversation tail (`turn_ttl`) otherwise.
 fn longest_ttl(
     body: &Value,
+    tools: &WrittenTools,
     rebuilt: &Rebuilt,
     head_at: Option<usize>,
     turn_ttl: Duration,
 ) -> Duration {
-    let in_tools = body["tools"]
-        .as_array()
-        .is_some_and(|tools| tools.iter().any(is_long));
+    let in_tools = tools.long;
     let in_system = body["system"]
         .as_array()
         .is_some_and(|system| system.iter().any(is_long));
@@ -1124,7 +1160,7 @@ fn longest_ttl(
 /// after the first one when that one is rebuilt, the rebuilt one, and the tail as the bytes of its
 /// messages, with the breakpoints written in them.
 fn assemble(
-    body: Value,
+    body: Top,
     messages: &Transcript,
     assembly: &Messages,
     moved_at: Option<usize>,
@@ -1516,36 +1552,52 @@ mod tests {
         (body, bound)
     }
 
+    fn spec(name: &str, defer_loading: bool) -> ToolSpec {
+        ToolSpec {
+            name: name.into(),
+            description: String::new(),
+            input_schema: json!({ "type": "object" }),
+            defer_loading,
+        }
+    }
+
     #[test]
     fn deferred_tools_are_not_part_of_the_hashed_tools() {
-        let body = |deferred: &[&str]| {
-            let mut tools =
-                vec![json!({ "name": "Read", "cache_control": cache_control(PREFIX_TTL) })];
-            tools.extend(
-                deferred
-                    .iter()
-                    .map(|name| json!({ "name": name, "defer_loading": true })),
-            );
-            json!({ "tools": tools, "system": [{ "type": "text", "text": "s" }] })
+        let written = |deferred: &[&str], marked: bool| {
+            let mut specs = vec![spec("Read", false)];
+            specs.extend(deferred.iter().map(|name| spec(name, true)));
+            Tools { marked }.write(&specs)
         };
-        let rebuilt = Rebuilt::default();
-
-        let none = segments(&body(&[]), &rebuilt, None);
-        let some = segments(&body(&["mcp__a__one", "mcp__a__two"]), &rebuilt, None);
-
-        assert_eq!(none.tools, some.tools);
+        for marked in [false, true] {
+            let none = written(&[], marked);
+            let some = written(&["mcp__a__one", "mcp__a__two"], marked);
+            assert_eq!(none.digest, some.digest);
+        }
+        assert_ne!(written(&[], true).digest, written(&[], false).digest);
     }
 
     #[test]
     fn the_lifetime_of_a_request_is_its_longest_breakpoint() {
         let rebuilt = Rebuilt::default();
-        let long =
-            json!({ "tools": [{ "name": "Read", "cache_control": cache_control(PREFIX_TTL) }] });
-        let short = json!({ "tools": [{ "name": "Read" }], "system": [{ "type": "text" }] });
+        let specs = [spec("Read", false)];
+        let (long, short) = (
+            Tools { marked: true }.write(&specs),
+            Tools { marked: false }.write(&specs),
+        );
+        let system = json!({ "system": [{ "type": "text" }] });
 
-        assert_eq!(longest_ttl(&long, &rebuilt, None, TURN_TTL), PREFIX_TTL);
-        assert_eq!(longest_ttl(&short, &rebuilt, None, TURN_TTL), TURN_TTL);
-        assert_eq!(longest_ttl(&short, &rebuilt, None, PREFIX_TTL), PREFIX_TTL);
+        assert_eq!(
+            longest_ttl(&json!({}), &long, &rebuilt, None, TURN_TTL),
+            PREFIX_TTL
+        );
+        assert_eq!(
+            longest_ttl(&system, &short, &rebuilt, None, TURN_TTL),
+            TURN_TTL
+        );
+        assert_eq!(
+            longest_ttl(&system, &short, &rebuilt, None, PREFIX_TTL),
+            PREFIX_TTL
+        );
     }
 
     #[test]

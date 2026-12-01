@@ -53,7 +53,7 @@ pub use gemini::{GeminiConfig, GeminiProvider};
 pub use key_helper::{ApiKeyHelper, DEFAULT_HELPER_TTL};
 pub use openai::{CacheTtl, ExplicitCache, OpenAiConfig, OpenAiProvider, effort_update};
 pub use secret::Secret;
-pub use shared::{Recorded, SharedMessage, Transcript};
+pub use shared::{Recorded, SharedMessage, ToolSpecs, Transcript};
 
 use base64::Engine;
 use futures::StreamExt;
@@ -341,9 +341,9 @@ pub struct Request {
     /// Shared: a session sends the same prompt every turn without copying it.
     pub system: std::sync::Arc<str>,
     pub messages: Transcript,
-    /// Shared: the sessions of one configuration send the same tools, and a request does not copy
-    /// their schemas.
-    pub tools: std::sync::Arc<[ToolSpec]>,
+    /// Shared: the sessions of one configuration send the same tools, and a request copies neither
+    /// their schemas nor what an adapter wrote of them.
+    pub tools: ToolSpecs,
     pub max_tokens: u32,
     /// Asked reasoning effort; an adapter without the capability ignores it.
     pub effort: Option<Effort>,

@@ -7,7 +7,7 @@ use serde_json::Value;
 use tmrw_context::ContextPolicy;
 use tmrw_provider::{
     AccountSwitch, ContentBlock, Effort, ErrorKind, ImageSource, Message, ModelFallback, Provider,
-    Role, StopReason, StreamEvent, SystemNotice, ToolContent, ToolSpec, Usage,
+    Role, StopReason, StreamEvent, SystemNotice, ToolContent, ToolSpecs, Usage,
 };
 use tmrw_tools::{APPROVER, Approver, CALLER, Caller, Failure, Finished, SHELF, ToolRegistry};
 use tokio::sync::mpsc;
@@ -186,7 +186,7 @@ pub(crate) struct Session {
     pub(crate) depth: u32,
     pub(crate) tools: ToolRegistry,
     /// The specs of `tools`, as the requests send them.
-    pub(crate) specs: Arc<[ToolSpec]>,
+    pub(crate) specs: ToolSpecs,
     /// The version of the deferred tools `specs` were read at: MCP tools that arrive later change
     /// it, and the next request reads the specs again.
     pub(crate) specs_version: u64,

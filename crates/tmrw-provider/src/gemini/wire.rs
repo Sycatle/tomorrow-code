@@ -1,10 +1,10 @@
 //! The `generateContent` request body: history as `contents`, tools as `functionDeclarations`.
 
 use crate::shared::{
-    Assembly, Body, Fragment, FragmentBuilder, Items, SharedMessage, ToolNames, WireFormat,
-    canonical,
+    self, Assembly, Body, Canonical, Fragment, FragmentBuilder, Items, Referenced, SharedMessage,
+    ToolFormat, ToolNames, Top, WireFormat, canonical,
 };
-use crate::{ContentBlock, Effort, Message, Request, Role};
+use crate::{ContentBlock, Effort, Message, Request, Role, ToolSpec};
 use bytes::Bytes;
 use serde_json::{Map, Value, json};
 
@@ -17,27 +17,11 @@ pub(crate) const SIGNATURE_PREFIX: &str = "gemini-signature:";
 const SKIP_SIGNATURE: &str = "skip_thought_signature_validator";
 
 /// The body without its history: the `contents` key is the one [`contents`] adds.
-pub(crate) fn body(request: &Request) -> Value {
+pub(crate) fn body(request: &Request) -> Top {
     let model = request.model.to_ascii_lowercase();
     let mut body = json!({});
     if !request.system.is_empty() {
         body["systemInstruction"] = json!({ "parts": [{ "text": request.system }] });
-    }
-    let declarations: Vec<Value> = request
-        .tools
-        .iter()
-        .filter(|tool| !tool.is_server())
-        .filter(|tool| !tool.defer_loading || request.messages.references(&tool.name))
-        .map(|tool| {
-            let mut declaration = json!({ "name": tool.name, "description": tool.description });
-            if let Some(parameters) = project(&sanitize(&tool.input_schema)) {
-                declaration["parameters"] = parameters;
-            }
-            declaration
-        })
-        .collect();
-    if !declarations.is_empty() {
-        body["tools"] = json!([{ "functionDeclarations": declarations }]);
     }
     if request.max_tokens > 0 {
         body["generationConfig"]["maxOutputTokens"] = request.max_tokens.into();
@@ -45,7 +29,35 @@ pub(crate) fn body(request: &Request) -> Value {
     if let Some(thinking) = thinking_config(&model, request.effort) {
         body["generationConfig"]["thinkingConfig"] = thinking;
     }
-    body
+    let tools = request.tools.written(&Tools(Referenced::of(request)));
+    Top::from(body).with("tools", tools.as_ref().clone())
+}
+
+/// The tools as `functionDeclarations`, the deferred ones only once referenced. The tools a
+/// provider runs itself are not sent.
+#[derive(Clone, PartialEq)]
+struct Tools(Referenced);
+
+impl ToolFormat for Tools {
+    type Wire = Option<Canonical>;
+
+    fn write(&self, specs: &[ToolSpec]) -> Option<Canonical> {
+        let declarations: Vec<Value> = self
+            .0
+            .sent(specs)
+            .filter(|tool| !tool.is_server())
+            .map(|tool| {
+                let mut declaration = json!({ "name": tool.name, "description": tool.description });
+                if let Some(parameters) = project(&sanitize(&tool.input_schema)) {
+                    declaration["parameters"] = parameters;
+                }
+                declaration
+            })
+            .collect();
+        (!declarations.is_empty())
+            .then(|| json!({ "functionDeclarations": declarations }))
+            .and_then(|tools| shared::array(vec![tools]))
+    }
 }
 
 /// Gemini 2.5, 3 and 4 think, and show a summary of it when asked to.
@@ -95,7 +107,7 @@ fn thinking_config(model: &str, effort: Option<Effort>) -> Option<Value> {
 }
 
 /// `body` with the history as its `contents`.
-pub(crate) fn with_contents(body: Value, request: &Request) -> Body {
+pub(crate) fn with_contents(body: Top, request: &Request) -> Body {
     Body::new(body, "contents", |body| contents(request, body))
 }
 
@@ -300,7 +312,7 @@ fn has_intent(schema: &Value) -> bool {
 
 /// Repairs the shapes Gemini rejects: numeric enums, a `required` that names a property that is
 /// not there, an array with no `items`, `properties` on a scalar.
-fn sanitize(schema: &Value) -> Value {
+pub(crate) fn sanitize(schema: &Value) -> Value {
     let object = match schema {
         Value::Object(object) => object,
         Value::Array(items) => return Value::Array(items.iter().map(sanitize).collect()),
@@ -368,7 +380,7 @@ fn sanitize(schema: &Value) -> Value {
 
 /// The subset of JSON Schema Gemini accepts. `None` for an object with nothing in it, which
 /// Gemini refuses to receive.
-fn project(schema: &Value) -> Option<Value> {
+pub(crate) fn project(schema: &Value) -> Option<Value> {
     let object = schema.as_object()?;
     let kind = object.get("type");
     let empty_object = kind.is_some_and(|kind| kind == "object")

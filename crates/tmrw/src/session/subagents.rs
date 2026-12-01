@@ -2,15 +2,16 @@
 //! the same guarded tools as the main conversation, so that the parent's permissions apply to
 //! every call a subagent makes.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::json;
 use tmrw_context::{EditFormat, Environment, ToolSet};
 use tmrw_core::{
     Child, ContextPolicy, Journal, SubagentHost, Subagents, ToolFactory, ToolOutputBudget,
 };
-use tmrw_provider::{Effort, Provider};
+use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
     ApplyPatch, Bash, Checkpointed, Checkpoints, DeferredTools, Edit, ExtensionRoots, FileState,
     Glob, Grep, NotebookEdit, Read, Shells, Skill, SkillDef, SubagentRun, Task, TaskStop, TodoList,
@@ -96,8 +97,10 @@ pub fn registry(
         permissions,
     ));
     runner.install(&task);
-    // The sessions of this factory get the same tools: the specs are built for the first one.
-    let specs = OnceLock::new();
+    // The sessions of this factory on one model get the same tools: the specs are built for the
+    // first one. The model is the key, as what it can do changes the specs (the text of
+    // `ToolSearch`), not only their names, which are all `adopt_specs` checks.
+    let specs: Mutex<HashMap<String, ToolSpecs>> = Mutex::default();
     let output = target.output;
     let factory: ToolFactory = Arc::new(move || {
         let active = host.active.current();
@@ -112,7 +115,13 @@ pub fn registry(
         tools.enable_tool_search(capabilities.deferred_tools);
         host.selection.apply(&mut tools);
         tools.set_background(background.clone());
-        tools.adopt_specs(specs.get_or_init(|| tools.shared_specs()).clone());
+        let shared = specs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(active.model.clone())
+            .or_insert_with(|| tools.shared_specs())
+            .clone();
+        tools.adopt_specs(shared);
         tools
     });
     factory

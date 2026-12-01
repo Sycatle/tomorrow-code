@@ -36,7 +36,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::future::BoxFuture;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tmrw_provider::{ToolContent, ToolSpec};
+use tmrw_provider::{ToolContent, ToolSpec, ToolSpecs};
 
 pub use apply_patch::ApplyPatch;
 pub use approval::{APPROVER, Answer, Approver, OnBehalfOf, Question, ask_user, current_approver};
@@ -200,7 +200,7 @@ type Filter = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 /// were built at.
 struct SharedSpecs {
     version: u64,
-    specs: Arc<[ToolSpec]>,
+    specs: ToolSpecs,
 }
 
 #[derive(Default)]
@@ -361,7 +361,7 @@ impl ToolRegistry {
     /// copy the schemas. Built again once the tools change or a deferred tool joins; the version
     /// read before the build is the one it is kept under, so that a tool that joins meanwhile
     /// makes the next call build it again.
-    pub fn shared_specs(&self) -> Arc<[ToolSpec]> {
+    pub fn shared_specs(&self) -> ToolSpecs {
         let version = self.deferred.version();
         let mut cache = self
             .shared_specs
@@ -370,7 +370,7 @@ impl ToolRegistry {
         match &*cache {
             Some(kept) if kept.version == version => kept.specs.clone(),
             _ => {
-                let specs: Arc<[ToolSpec]> = self.specs().into();
+                let specs: ToolSpecs = self.specs().into();
                 *cache = Some(SharedSpecs {
                     version,
                     specs: specs.clone(),
@@ -383,7 +383,7 @@ impl ToolRegistry {
     /// Takes `specs`, built by another registry, instead of building them: for a factory that
     /// opens many registries of the same tools. Ignored unless they list exactly the names of this
     /// registry, in the order of [`Self::specs`].
-    pub fn adopt_specs(&mut self, specs: Arc<[ToolSpec]>) {
+    pub fn adopt_specs(&mut self, specs: ToolSpecs) {
         let version = self.deferred.version();
         let view = self.deferred_view();
         let names = self

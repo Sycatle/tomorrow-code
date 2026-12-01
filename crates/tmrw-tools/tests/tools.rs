@@ -24,7 +24,10 @@ fn lines(output: &str) -> Vec<&str> {
 fn shared_specs_are_built_once_and_follow_the_tools() {
     let mut registry = ToolRegistry::core(fixture());
     let first = registry.shared_specs();
-    assert!(std::sync::Arc::ptr_eq(&first, &registry.shared_specs()));
+    assert!(tmrw_provider::ToolSpecs::ptr_eq(
+        &first,
+        &registry.shared_specs()
+    ));
     assert_eq!(first.len(), 4);
 
     registry.retain(|name| name != "Grep");
@@ -41,7 +44,10 @@ fn shared_specs_are_built_once_and_follow_the_tools() {
     assert_eq!(names(&registry.shared_specs()), ["Read", "Glob", "Bash"]);
     let mut same = ToolRegistry::core(fixture());
     same.adopt_specs(first.clone());
-    assert!(std::sync::Arc::ptr_eq(&first, &same.shared_specs()));
+    assert!(tmrw_provider::ToolSpecs::ptr_eq(
+        &first,
+        &same.shared_specs()
+    ));
 }
 
 #[test]
