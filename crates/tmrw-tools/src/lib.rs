@@ -20,6 +20,7 @@ mod read;
 mod shadow;
 mod shell;
 mod skill;
+mod structured_output;
 mod task;
 mod todo;
 mod tool_search;
@@ -52,6 +53,7 @@ pub use read::Read;
 pub use shadow::{ShadowError, ShadowRepo};
 pub use shell::{Shells, TaskStop};
 pub use skill::{ExtensionRoots, Skill, SkillDef, load_skills};
+pub use structured_output::StructuredOutput;
 pub use task::{
     AgentDef, Background, CALLER, Caller, Finished, MAX_CONCURRENT, MAX_DEPTH, Slot, Started,
     SubagentRun, SubagentRunner, Task, builtin_agents, load_agents, parse_agent,
@@ -168,6 +170,12 @@ pub trait Tool: Send + Sync {
                 .map(ToolContent::from)
                 .map_err(Failure::from)
         })
+    }
+
+    /// Whether a call of this tool that succeeds ends the turn: the model is not called again
+    /// with its result, as Claude Code does for `StructuredOutput`.
+    fn ends_turn(&self) -> bool {
+        false
     }
 }
 
@@ -389,6 +397,11 @@ impl ToolRegistry {
                 .get_mut()
                 .unwrap_or_else(PoisonError::into_inner) = Some(SharedSpecs { version, specs });
         }
+    }
+
+    /// Whether a tool that is not deferred ends the turn when it succeeds.
+    pub fn ends_turn_any(&self) -> bool {
+        self.tools.iter().any(|entry| entry.tool.ends_turn())
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {

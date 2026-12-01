@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use clap::Parser;
 use tmrw::accounts;
-use tmrw::cli::{Cli, Command, LoginProvider};
-use tmrw::headless::{self, Env};
+use tmrw::cli::{Cli, Command, InputFormat, LoginProvider};
+use tmrw::headless::{self, Env, Stdin};
 use tmrw::interactive;
 use tmrw::login::LoginSettings;
 use tmrw::session::Preflight;
@@ -171,11 +171,20 @@ async fn session(cli: Cli) -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
+    // A text prompt is read whole before anything else is set up, as it always was: the process
+    // holds little while it waits for it. A `stream-json` client writes as the turns go, so its
+    // lines are read when the run asks.
     let stdin = match cli.prompt {
-        None if cli.print && !io::stdin().is_terminal() => {
-            let mut input = String::new();
-            io::stdin().read_to_string(&mut input).ok().map(|_| input)
-        }
+        None if cli.print && !io::stdin().is_terminal() => match cli.input_format {
+            InputFormat::Text => {
+                let mut input = String::new();
+                io::stdin()
+                    .read_to_string(&mut input)
+                    .ok()
+                    .map(|_| Stdin::from(input))
+            }
+            InputFormat::StreamJson => Some(Stdin::new(tokio::io::stdin())),
+        },
         _ => None,
     };
     let (env, provider, preflight) = match wire(&cli, stdin) {
@@ -199,7 +208,7 @@ async fn session(cli: Cli) -> ExitCode {
 /// The provider the model asks for, the environment of a session in this process, and what the
 /// provider has to say about the model once asked (which may take a while: no client waits for it
 /// unless it has nothing else to do).
-fn wire(cli: &Cli, stdin: Option<String>) -> Result<(Env, Arc<dyn Provider>, Preflight), String> {
+fn wire(cli: &Cli, stdin: Option<Stdin>) -> Result<(Env, Arc<dyn Provider>, Preflight), String> {
     let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
     let cwd = std::env::current_dir().unwrap_or_default();
     for warning in tmrw_config::Config::load(&cwd, dirs.config()).warnings() {

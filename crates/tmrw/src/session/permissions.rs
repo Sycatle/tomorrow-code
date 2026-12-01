@@ -1,8 +1,9 @@
 //! Tool permissions of a session: a tool is allowed up front, refused, or, for a client that can
-//! ask, put to the person (`tmrw -p` has nobody to ask and refuses, as `claude -p` does).
+//! ask, put to the person (`tmrw -p` has nobody to ask and refuses, as `claude -p` does, unless
+//! `--permission-prompt-tool` names an MCP tool that answers).
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
@@ -13,6 +14,7 @@ use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::{Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
 use tmrw_tools::{Answer, Bash, CALLER, Failure, Question, Tool, WorkingDirs, ask_user};
 
+use super::prompt_tool::PromptTool;
 use super::rules::{LocalSettings, rule_for, summarize};
 use crate::cli::PermissionMode;
 
@@ -59,6 +61,8 @@ pub struct Permissions {
     /// The sandbox rules the sandbox does not apply, one warning each.
     ignored_rules: Vec<String>,
     audience: Audience,
+    /// The MCP tool that answers in place of a person, once the servers have brought it.
+    prompter: Arc<OnceLock<PromptTool>>,
     cwd: PathBuf,
     local: LocalSettings,
     /// Where the shell of each session is, which Bash keeps and the checks resolve paths from.
@@ -153,6 +157,7 @@ impl Permissions {
             sandbox: SandboxState::Off,
             ignored_rules: Vec::new(),
             audience,
+            prompter: Arc::default(),
             cwd: cwd.to_path_buf(),
             local,
             dirs: Arc::new(WorkingDirs::new(cwd.to_path_buf())),
@@ -192,6 +197,12 @@ impl Permissions {
             .policy
             .add_rules(Behavior::Allow, &[rule.to_owned()]);
         self.local.allow(rule)
+    }
+
+    /// Puts the calls that would ask to `prompter` from now on, in every clone, when nobody is
+    /// there to answer them (`--permission-prompt-tool`). Only the first one set counts.
+    pub fn delegate(&self, prompter: PromptTool) {
+        let _ = self.prompter.set(prompter);
     }
 
     /// Moves to the next mode of Shift+Tab: `default`, `acceptEdits`, `plan`, `bypassPermissions`
@@ -318,6 +329,20 @@ impl Permissions {
         }
     }
 
+    /// Whether the model is shown `tool`, which is checked when it is called: the policy allows it,
+    /// or it would ask and the `--permission-prompt-tool` can answer.
+    pub fn offers(&self, tool: &str) -> bool {
+        match self.read().policy.check(tool, &json!({})) {
+            Decision::Allow => true,
+            Decision::Deny(_) => false,
+            Decision::Ask(ask) => {
+                matches!(ask.kind(), AskKind::Rule | AskKind::Mode)
+                    && !self.audience.can_ask()
+                    && self.prompter.get().is_some()
+            }
+        }
+    }
+
     /// The refusal of a call that would ask and has nobody to ask.
     fn unanswered(&self, ask: &Ask) -> String {
         let cannot_ask = self.audience.cannot_ask();
@@ -356,7 +381,7 @@ impl Permissions {
         match decision {
             Decision::Allow => {}
             Decision::Deny(reason) => return Err(format!("{DENIED_PREFIX} {reason}.")),
-            Decision::Ask(ask) => self.consult(tool, &input, &ask).await?,
+            Decision::Ask(ask) => input = self.consult(tool, input, &ask).await?,
         }
         let live = self.read();
         if tool == "Bash"
@@ -368,27 +393,49 @@ impl Permissions {
         Ok(input)
     }
 
-    /// Puts a call that would ask to the person, when there is one. A run outside the sandbox
-    /// is never put to them: no answer grants it.
-    async fn consult(&self, tool: &str, input: &Value, ask: &Ask) -> Result<(), String> {
-        if !self.audience.can_ask() || ask.kind() == AskKind::SandboxEscape {
+    /// Puts a call that would ask to the person, when there is one, else to the prompt tool, and
+    /// returns the input to run it with. A run outside the sandbox is never put to them: no answer
+    /// grants it.
+    async fn consult(&self, tool: &str, input: Value, ask: &Ask) -> Result<Value, String> {
+        if ask.kind() == AskKind::SandboxEscape {
             return Err(self.unanswered(ask));
+        }
+        if !self.audience.can_ask() {
+            // No answer of the prompt tool settles a protected path.
+            return match self.prompter.get() {
+                Some(prompter) if ask.kind() != AskKind::Protected => {
+                    let updated = prompter.ask(tool, input.clone()).await?;
+                    self.recheck(tool, &input, updated)
+                }
+                _ => Err(self.unanswered(ask)),
+            };
         }
         let question = Question {
             tool: tool.to_owned(),
-            summary: summarize(tool, input),
+            summary: summarize(tool, &input),
             reason: ask.reason().to_owned(),
             // An allow rule would not stop the question for a protected path: none is offered.
             rule: (ask.kind() != AskKind::Protected)
-                .then(|| rule_for(tool, input, &self.cwd))
+                .then(|| rule_for(tool, &input, &self.cwd))
                 .flatten(),
             agent: None,
         };
         match ask_user(question).await {
             None => Err(self.unanswered(ask)),
-            Some(Answer::Allow) => Ok(()),
+            Some(Answer::Allow) => Ok(input),
             Some(Answer::Deny { instruction }) => Err(declined(tool, instruction.as_deref())),
         }
+    }
+}
+
+impl Permissions {
+    /// An input the prompt tool changed is checked again: it runs only if the policy allows it as
+    /// it is now, so that an `updatedInput` cannot carry a call the rules refuse (ADR 0010).
+    fn recheck(&self, tool: &str, asked: &Value, updated: Value) -> Result<Value, String> {
+        if updated == *asked {
+            return Ok(updated);
+        }
+        self.check(tool, &updated).map(|()| updated)
     }
 }
 
@@ -438,6 +485,10 @@ impl Tool for Guarded {
 
     fn concurrent(&self) -> bool {
         self.inner.concurrent()
+    }
+
+    fn ends_turn(&self) -> bool {
+        self.inner.ends_turn()
     }
 
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {

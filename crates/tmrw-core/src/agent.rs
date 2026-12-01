@@ -31,6 +31,12 @@ pub(crate) const MAX_TOKENS: u32 = 32_000;
 /// How many calls of one turn run at once, among those whose tools allow it.
 const MAX_PARALLEL_TOOLS: usize = 10;
 
+/// What the model reads when a call of its message asked to end the turn and another failed:
+/// Claude Code's words.
+const NOT_ENDED: &str = "The turn did not end: a tool call in your last message asked to end it, \
+    but another call in that message failed. Deal with the failure, then finish the turn. The \
+    calls that succeeded took effect, so do not repeat them.";
+
 /// Message of the error that ends a turn in place of a model call past
 /// [`AgentConfig::max_turns`]. The history stays valid.
 pub const MAX_TURNS: &str = "Reached the maximum number of turns";
@@ -471,7 +477,7 @@ impl Session {
                 .iter()
                 .filter_map(|block| match block {
                     ContentBlock::ToolUse { id, name, input } => {
-                        Some((id.clone(), name.clone(), input.clone()))
+                        Some((Arc::<str>::from(id.as_str()), name.clone(), input.clone()))
                     }
                     _ => None,
                 })
@@ -513,42 +519,83 @@ impl Session {
                 continue;
             }
             if stop_reason != StopReason::ToolUse || tool_uses.is_empty() {
-                // Subagents running in the background belong to this turn: the model gets their
-                // results and answers again before the turn ends.
-                let finished = match self.tools.background() {
-                    Some(background) => background.wait(&self.id.0).await,
-                    None => Vec::new(),
-                };
-                if finished.is_empty() {
-                    return Ok(Event::TurnEnd {
-                        session_id: self.id.clone(),
-                        stop_reason,
-                        usage,
-                    });
+                match self.end_turn(stop_reason, usage).await? {
+                    Some(end) => return Ok(end),
+                    None => continue,
                 }
-                let content = self.notify(finished).await?;
-                self.record(Message {
-                    role: Role::User,
-                    content,
-                })
-                .await;
-                continue;
             }
 
+            // A call that answers in place of the model (`StructuredOutput`) ends the turn once
+            // it succeeds, if every other call of the message succeeded too.
+            let ending = match self.tools.ends_turn_any() {
+                true => tool_uses
+                    .iter()
+                    .filter(|(_, name, _)| {
+                        self.tools.get(name).is_some_and(|tool| tool.ends_turn())
+                    })
+                    .map(|(id, _, _)| id.clone())
+                    .collect::<Vec<_>>(),
+                false => Vec::new(),
+            };
             let scale = self.tool_output_scale();
             let mut results = self.run_tools(tool_uses, scale).await?;
+            let asked_to_end = results.iter().any(|block| {
+                matches!(block, ContentBlock::ToolResult { tool_use_id, is_error: false, .. }
+                    if ending.iter().any(|id| **id == **tool_use_id))
+            });
+            let failed = results
+                .iter()
+                .any(|block| matches!(block, ContentBlock::ToolResult { is_error: true, .. }));
             // Background results that arrived meanwhile follow the tool results in the same message.
             let finished = match self.tools.background() {
                 Some(background) => background.drain(&self.id.0),
                 None => Vec::new(),
             };
             results.extend(self.notify(finished).await?);
+            if asked_to_end && failed {
+                results.push(ContentBlock::Text {
+                    text: NOT_ENDED.into(),
+                });
+            }
             self.record(Message {
                 role: Role::User,
                 content: results,
             })
             .await;
+            if asked_to_end
+                && !failed
+                && let Some(end) = self.end_turn(stop_reason, usage).await?
+            {
+                return Ok(end);
+            }
         }
+    }
+
+    /// Ends the turn, unless subagents running in the background still belong to it: the model
+    /// then gets their results and answers again before the turn ends (`None`).
+    async fn end_turn(
+        &mut self,
+        stop_reason: StopReason,
+        usage: Usage,
+    ) -> Result<Option<Event>, Closed> {
+        let finished = match self.tools.background() {
+            Some(background) => background.wait(&self.id.0).await,
+            None => Vec::new(),
+        };
+        if finished.is_empty() {
+            return Ok(Some(Event::TurnEnd {
+                session_id: self.id.clone(),
+                stop_reason,
+                usage,
+            }));
+        }
+        let content = self.notify(finished).await?;
+        self.record(Message {
+            role: Role::User,
+            content,
+        })
+        .await;
+        Ok(None)
     }
 
     /// Whether the session can send `images`: the model reads them, each is a known format, valid
@@ -689,7 +736,7 @@ impl Session {
     /// budget of each result shrinks by `scale` (see [`ToolOutputs::bound`]).
     async fn run_tools(
         &self,
-        calls: Vec<(String, String, Value)>,
+        calls: Vec<(Arc<str>, String, Value)>,
         scale: f64,
     ) -> Result<Vec<ContentBlock>, Closed> {
         let mut results = Vec::with_capacity(calls.len());
@@ -704,7 +751,7 @@ impl Session {
             for (id, name, input) in &group {
                 self.emit(Event::ToolCall {
                     session_id: self.id.clone(),
-                    id: id.clone(),
+                    id: id.to_string(),
                     name: name.clone(),
                     input: input.clone(),
                 })
@@ -712,7 +759,7 @@ impl Session {
             }
             let mut outcomes = stream::iter(group)
                 .map(|(id, name, input)| async move {
-                    let result = self.run_tool(&name, input).await;
+                    let result = self.run_tool(&id, &name, input).await;
                     (id, name, result)
                 })
                 .buffered(MAX_PARALLEL_TOOLS);
@@ -729,14 +776,14 @@ impl Session {
                 let content = self.outputs.bound(&name, content, scale).await;
                 self.emit(Event::ToolResult {
                     session_id: self.id.clone(),
-                    id: id.clone(),
+                    id: id.to_string(),
                     content: content.clone(),
                     is_error,
                     denied,
                 })
                 .await?;
                 results.push(ContentBlock::ToolResult {
-                    tool_use_id: id,
+                    tool_use_id: id.to_string(),
                     content,
                     is_error,
                 });
@@ -768,7 +815,12 @@ impl Session {
         Ok(blocks)
     }
 
-    async fn run_tool(&self, name: &str, input: Value) -> Result<ToolContent, Failure> {
+    async fn run_tool(
+        &self,
+        id: &Arc<str>,
+        name: &str,
+        input: Value,
+    ) -> Result<ToolContent, Failure> {
         let Some(tool) = self.tools.get(name) else {
             return Err(Failure::error(format!("Unknown tool: {name}")));
         };
@@ -776,6 +828,7 @@ impl Session {
             session: self.id.0.clone(),
             model: self.model.clone(),
             depth: self.depth,
+            call: id.clone(),
         };
         let call = CALLER.scope(caller, tool.call_content(input));
         let call = async {

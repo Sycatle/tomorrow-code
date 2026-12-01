@@ -83,6 +83,7 @@ async fn a_stdio_server_is_joined_and_its_tools_are_named_mcp_server_tool() {
     assert_eq!(
         names,
         [
+            "mcp__fake__approve",
             "mcp__fake__big",
             "mcp__fake__crash",
             "mcp__fake__echo",
@@ -105,7 +106,7 @@ async fn a_stdio_server_is_joined_and_its_tools_are_named_mcp_server_tool() {
 #[tokio::test]
 async fn a_server_with_fifty_tools_lists_them_all() {
     let project = Project::new();
-    project.mcp_json(json!({ "big": stdio(json!({ "FAKE_MCP_TOOLS": "45" })) }));
+    project.mcp_json(json!({ "big": stdio(json!({ "FAKE_MCP_TOOLS": "44" })) }));
     let manager = Manager::start(project.settings(&[])).await.unwrap();
     assert_eq!(manager.tools().len(), 50);
     manager.shutdown().await;
@@ -156,7 +157,7 @@ async fn scopes_merge_with_local_over_project_over_user() {
         .iter()
         .filter(|tool| tool.spec().name.starts_with("mcp__shared__"))
         .count();
-    assert_eq!(shared, 5 + 3);
+    assert_eq!(shared, 6 + 3);
     manager.shutdown().await;
 }
 
@@ -226,7 +227,7 @@ async fn variables_are_expanded_with_defaults_and_a_missing_one_fails_only_its_s
         .await
         .unwrap();
     assert_eq!(manager.status("expanded"), Some(Status::Connected));
-    assert_eq!(manager.tools().len(), 7);
+    assert_eq!(manager.tools().len(), 8);
     assert_eq!(
         manager.status("broken"),
         Some(Status::Failed(
@@ -540,7 +541,7 @@ async fn servers_whose_names_normalize_alike_keep_the_first_and_the_other_says_w
             .iter()
             .all(|tool| tool.spec().name.starts_with("mcp__a_b__"))
     );
-    assert_eq!(manager.tools().len(), 5);
+    assert_eq!(manager.tools().len(), 6);
     assert_eq!(manager.roster().pending(), 0);
     manager.shutdown().await;
 }
@@ -561,7 +562,7 @@ async fn a_server_that_cannot_start_does_not_take_the_prefix_of_a_valid_one() {
             "Missing environment variables: NOT_SET".into()
         ))
     );
-    assert_eq!(manager.tools().len(), 5);
+    assert_eq!(manager.tools().len(), 6);
     manager.shutdown().await;
 }
 

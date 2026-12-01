@@ -46,7 +46,8 @@ impl McpTool {
         }
     }
 
-    pub(crate) fn name(&self) -> &str {
+    /// The name the model and the policy know it by: `mcp__server__tool`.
+    pub fn name(&self) -> &str {
         &self.spec.name
     }
 

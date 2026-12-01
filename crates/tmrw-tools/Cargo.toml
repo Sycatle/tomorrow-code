@@ -19,6 +19,7 @@ grep-regex.workspace = true
 grep-searcher.workspace = true
 htmd.workspace = true
 ignore.workspace = true
+jsonschema.workspace = true
 nix.workspace = true
 reqwest.workspace = true
 serde.workspace = true

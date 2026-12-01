@@ -7,7 +7,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use tmrw::cli::Cli;
-use tmrw::headless::{Env, run};
+use tmrw::headless::{Env, Stdin, run};
 use tmrw_provider::{
     CacheMode, Capabilities, ContentBlock, Effort, ErrorKind, ImageSource, Message, Provider,
     ProviderError, Recorded, Request, Role, SharedMessage, StopReason, StreamEvent, Usage,
@@ -145,6 +145,14 @@ struct Outcome {
 }
 
 impl Outcome {
+    /// The last `result` line of a `stream-json` run.
+    fn result(&self) -> Value {
+        self.lines()
+            .into_iter()
+            .rfind(|line| line["type"] == "result")
+            .expect("a result line")
+    }
+
     fn lines(&self) -> Vec<Value> {
         self.out
             .lines()
@@ -186,6 +194,16 @@ impl Sandbox {
         stdin: Option<&str>,
         provider: &Arc<Scripted>,
     ) -> Outcome {
+        let stdin = stdin.map(|text| Stdin::from(text.to_owned()));
+        self.run_piped(args, stdin, provider).await
+    }
+
+    async fn run_piped(
+        &self,
+        args: &[&str],
+        stdin: Option<Stdin>,
+        provider: &Arc<Scripted>,
+    ) -> Outcome {
         let cli = Cli::try_parse_from(["tmrw", "-p"].into_iter().chain(args.iter().copied()))
             .expect("the test arguments parse");
         let mut out = Vec::new();
@@ -195,7 +213,7 @@ impl Sandbox {
             Env {
                 cwd: self.work(),
                 journal: self.dir.path().join("data").join("journal.db"),
-                stdin: stdin.map(str::to_string),
+                stdin,
                 // No `~/.claude.json` of the developer leaks into the run.
                 vars: HashMap::from([(
                     "HOME".to_string(),
@@ -790,7 +808,7 @@ async fn max_turns_stops_after_the_tools_ran_with_exit_one() {
 }
 
 #[tokio::test]
-async fn max_turns_in_text_mode_reports_on_stderr() {
+async fn max_turns_in_text_mode_reports_on_stdout_like_claude() {
     let sandbox = Sandbox::new();
     let provider = Scripted::new(vec![tool_reply(
         "toolu_1",
@@ -801,8 +819,9 @@ async fn max_turns_in_text_mode_reports_on_stderr() {
     let outcome = sandbox.run(&["go", "--max-turns", "1"], &provider).await;
 
     assert_eq!(outcome.code, 1);
-    assert_eq!(outcome.out, "");
-    assert_eq!(outcome.err, "Error: Reached maximum number of turns (1)\n");
+    // Claude Code prints it on stdout, with no newline.
+    assert_eq!(outcome.out, "Error: Reached max turns (1)");
+    assert_eq!(outcome.err, "");
 }
 
 // --- journal, resume, continue ----------------------------------------------------------------
@@ -1221,7 +1240,7 @@ async fn a_stream_json_message_brings_its_images_to_the_model() {
         let provider = Scripted::declaring(vec![text_reply("a cat")], seeing);
 
         let outcome = sandbox
-            .run_with_stdin(&["--input-format", "stream-json"], Some(&stdin), &provider)
+            .run_with_stdin(&STREAM_IO, Some(&stdin), &provider)
             .await;
 
         assert_eq!(outcome.code, 0, "{}", outcome.err);
@@ -1253,11 +1272,7 @@ async fn a_stream_json_message_may_be_a_plain_text() {
     let provider = Scripted::new(vec![text_reply("ok")]);
 
     let outcome = sandbox
-        .run_with_stdin(
-            &["--input-format", "stream-json"],
-            Some(&user_line(json!("just text"))),
-            &provider,
-        )
+        .run_with_stdin(&STREAM_IO, Some(&user_line(json!("just text"))), &provider)
         .await;
 
     assert_eq!(outcome.code, 0, "{}", outcome.err);
@@ -1318,22 +1333,56 @@ async fn successive_stream_json_messages_are_successive_turns_of_one_conversatio
 }
 
 #[tokio::test]
-async fn only_the_result_of_the_last_stream_json_turn_is_printed_in_json() {
+async fn an_sdk_client_is_answered_its_initialize_and_refused_what_tmrw_does_not_handle() {
     let sandbox = Sandbox::new();
-    let stdin = format!("{}{}", user_line(json!("one")), user_line(json!("two")));
-    let provider = Scripted::new(vec![text_reply("first"), text_reply("second")]);
+    let control = |id: &str, subtype: &str| {
+        json!({ "type": "control_request", "request_id": id, "request": { "subtype": subtype } })
+            .to_string()
+            + "\n"
+    };
+    let stdin =
+        control("r1", "initialize") + &control("r2", "mcp_status") + &user_line(json!("hi"));
+    let provider = Scripted::new(vec![text_reply("hello")]);
 
     let outcome = sandbox
-        .run_with_stdin(
-            &["--input-format", "stream-json", "--output-format", "json"],
-            Some(&stdin),
-            &provider,
-        )
+        .run_with_stdin(&STREAM_IO, Some(&stdin), &provider)
         .await;
 
     assert_eq!(outcome.code, 0, "{}", outcome.err);
-    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
-    assert_eq!(result["result"], "second");
+    let lines = outcome.lines();
+    assert_eq!(lines[0]["type"], "control_response");
+    assert_eq!(lines[0]["response"]["subtype"], "success");
+    assert_eq!(lines[0]["response"]["request_id"], "r1");
+    assert_eq!(lines[0]["response"]["response"]["commands"], json!([]));
+    assert_eq!(lines[1]["response"]["subtype"], "error");
+    assert_eq!(
+        lines[1]["response"]["error"],
+        "Unsupported control request subtype: mcp_status"
+    );
+    assert_eq!(outcome.result()["result"], "hello");
+}
+
+#[tokio::test]
+async fn stream_json_input_needs_stream_json_output_like_claude() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![text_reply("never")]);
+
+    for format in ["text", "json"] {
+        let outcome = sandbox
+            .run_with_stdin(
+                &["--input-format", "stream-json", "--output-format", format],
+                Some(&user_line(json!("one"))),
+                &provider,
+            )
+            .await;
+
+        assert_eq!(outcome.code, 1);
+        assert_eq!(
+            outcome.err,
+            "Error: --input-format=stream-json requires output-format=stream-json.\n"
+        );
+    }
+    assert!(provider.requests().is_empty());
 }
 
 #[tokio::test]
@@ -1346,15 +1395,11 @@ async fn a_failed_stream_json_turn_ends_the_run_before_the_next_message() {
     ]);
 
     let outcome = sandbox
-        .run_with_stdin(
-            &["--input-format", "stream-json", "--output-format", "json"],
-            Some(&stdin),
-            &provider,
-        )
+        .run_with_stdin(&STREAM_IO, Some(&stdin), &provider)
         .await;
 
     assert_eq!(outcome.code, 1);
-    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    let result = outcome.result();
     assert_eq!(result["is_error"], true);
     assert_eq!(provider.requests().len(), 1);
 }
@@ -1366,11 +1411,6 @@ async fn a_stream_json_input_that_tmrw_cannot_take_is_refused_without_calling_th
         images: true,
         ..Capabilities::default()
     };
-    let late_assistant = format!(
-        "{}{}",
-        user_line(json!("one")),
-        json!({ "type": "assistant", "message": { "content": "x" } })
-    );
     let assistant = json!({ "type": "assistant", "message": { "content": "x" } }).to_string();
     let garbled = user_line(json!([{
         "type": "image",
@@ -1382,7 +1422,6 @@ async fn a_stream_json_input_that_tmrw_cannot_take_is_refused_without_calling_th
     }]));
     let cases = [
         (assistant, "only messages of type \"user\""),
-        (late_assistant, "line 2: only messages of type \"user\""),
         ("not json\n".to_owned(), "line 1: not valid JSON"),
         (garbled, "not valid base64"),
         (url, "base64 source"),
@@ -1396,7 +1435,7 @@ async fn a_stream_json_input_that_tmrw_cannot_take_is_refused_without_calling_th
         let provider = Scripted::declaring(vec![], seeing);
 
         let outcome = sandbox
-            .run_with_stdin(&["--input-format", "stream-json"], Some(&stdin), &provider)
+            .run_with_stdin(&STREAM_IO, Some(&stdin), &provider)
             .await;
 
         assert_eq!(outcome.code, 1, "{stdin}");
@@ -1413,14 +1452,14 @@ async fn an_image_for_a_model_that_does_not_read_images_is_an_error_result() {
 
     let outcome = sandbox
         .run_with_stdin(
-            &["--input-format", "stream-json", "--output-format", "json"],
+            &STREAM_IO,
             Some(&user_line(json!([png_block()]))),
             &provider,
         )
         .await;
 
     assert_eq!(outcome.code, 1);
-    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    let result = outcome.result();
     assert_eq!(result["is_error"], true);
     assert!(
         result["errors"][0]
@@ -1584,7 +1623,14 @@ async fn argument_errors_exit_one_without_calling_the_model() {
         ),
         (&["x", "--session-id", "nope"][..], "Invalid session ID"),
         (
-            &["x", "--input-format", "stream-json"][..],
+            &[
+                "x",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ][..],
             "Input must be provided",
         ),
     ];
@@ -1897,7 +1943,7 @@ fn tool_results(request: &Request) -> Vec<(String, bool)> {
 
 #[tokio::test]
 async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search() {
-    let server = support::HttpServer::start(45).await;
+    let server = support::HttpServer::start(44).await;
     let sandbox = Sandbox::new();
     declare_http_server(&sandbox, &server.url);
     let provider = Scripted::new(vec![
@@ -2396,4 +2442,742 @@ async fn a_background_command_is_waited_for_and_notified_like_claude() {
         notified.contains("<status>completed</status>"),
         "{notified}"
     );
+}
+
+// --- stream-json input as the turns go, replay, partial messages ------------------------------
+
+const STREAM_IO: [&str; 5] = [
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+];
+
+#[tokio::test]
+async fn a_stream_json_message_is_read_once_the_previous_turn_has_ended() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![text_reply("first"), text_reply("second")]);
+    let (mut client, stdin) = tokio::io::duplex(4096);
+    let watched = provider.clone();
+    // The client writes its second message only once the model has answered the first one: a
+    // run that read stdin to its end before the first turn would wait for ever.
+    let writer = tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        client
+            .write_all(user_line(json!("one")).as_bytes())
+            .await
+            .unwrap();
+        while watched.requests().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        client
+            .write_all(user_line(json!("two")).as_bytes())
+            .await
+            .unwrap();
+    });
+
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        sandbox.run_piped(&STREAM_IO, Some(Stdin::new(stdin)), &provider),
+    )
+    .await
+    .expect("the first turn runs before stdin is closed");
+
+    writer.await.unwrap();
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert_eq!(provider.requests().len(), 2);
+    let results = outcome
+        .lines()
+        .into_iter()
+        .filter(|line| line["type"] == "result")
+        .map(|line| line["result"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(results, [json!("first"), json!("second")]);
+}
+
+#[tokio::test]
+async fn a_stream_json_line_tmrw_cannot_take_after_a_turn_ends_the_run() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![text_reply("first")]);
+    let stdin = format!(
+        "{}{}\n",
+        user_line(json!("one")),
+        json!({ "type": "assistant", "message": { "content": "x" } })
+    );
+
+    let outcome = sandbox
+        .run_with_stdin(&STREAM_IO, Some(&stdin), &provider)
+        .await;
+
+    assert_eq!(outcome.code, 1);
+    assert_eq!(provider.requests().len(), 1);
+    assert!(
+        outcome
+            .err
+            .contains("line 2: only messages of type \"user\""),
+        "{}",
+        outcome.err
+    );
+}
+
+#[tokio::test]
+async fn replay_prints_each_user_message_back_before_its_turn() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![text_reply("first"), text_reply("second")]);
+    let stdin = format!(
+        "{}\n{}\n",
+        json!({
+            "type": "user",
+            "message": { "role": "user", "content": "one" },
+            "uuid": "11111111-2222-3333-4444-555555555555",
+        }),
+        user_line(json!("two")).trim_end()
+    );
+    let mut args = STREAM_IO.to_vec();
+    args.push("--replay-user-messages");
+
+    let outcome = sandbox.run_with_stdin(&args, Some(&stdin), &provider).await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let lines = outcome.claude_lines();
+    let kinds = lines
+        .iter()
+        .map(|line| line["type"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kinds,
+        [
+            "system",
+            "user",
+            "assistant",
+            "result",
+            "user",
+            "assistant",
+            "result"
+        ]
+    );
+    let replay = &lines[1];
+    assert_eq!(replay["isReplay"], true);
+    assert_eq!(
+        replay["message"],
+        json!({ "role": "user", "content": "one" })
+    );
+    assert_eq!(replay["uuid"], "11111111-2222-3333-4444-555555555555");
+    assert_eq!(replay["session_id"], lines[0]["session_id"]);
+    assert_eq!(replay["parent_tool_use_id"], Value::Null);
+    assert_eq!(lines[4]["message"]["content"], "two");
+    assert!(
+        lines[4]["uuid"]
+            .as_str()
+            .is_some_and(|uuid| uuid.len() == 36)
+    );
+}
+
+#[tokio::test]
+async fn replay_and_partial_messages_need_stream_json_like_claude() {
+    let sandbox = Sandbox::new();
+    let cases: [(&[&str], &str); 3] = [
+        (
+            &["go", "--replay-user-messages"],
+            "Error: --replay-user-messages requires both --input-format=stream-json and \
+             --output-format=stream-json.\n",
+        ),
+        (
+            &[
+                "go",
+                "--replay-user-messages",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ],
+            "Error: --replay-user-messages requires both --input-format=stream-json and \
+             --output-format=stream-json.\n",
+        ),
+        (
+            &[
+                "go",
+                "--include-partial-messages",
+                "--output-format",
+                "json",
+            ],
+            "Error: --include-partial-messages requires --print and \
+             --output-format=stream-json.\n",
+        ),
+    ];
+    for (args, message) in cases {
+        let provider = Scripted::new(vec![]);
+
+        let outcome = sandbox.run(args, &provider).await;
+
+        assert_eq!(outcome.code, 1);
+        assert_eq!(outcome.err, message);
+        assert!(provider.requests().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn partial_messages_stream_the_api_events_of_each_message() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![
+        tool_reply("toolu_1", "Glob", json!({ "pattern": "*.nothing" })),
+        text_reply("Found nothing"),
+    ]);
+
+    let outcome = sandbox
+        .run(
+            &[
+                "look",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let lines = outcome.claude_lines();
+    let events = |message_id: &Value| {
+        lines
+            .iter()
+            .filter(|line| line["type"] == "stream_event" && line["api_message_id"] == *message_id)
+            .map(|line| line["event"].clone())
+            .collect::<Vec<_>>()
+    };
+    let assistants = lines
+        .iter()
+        .filter(|line| line["type"] == "assistant")
+        .collect::<Vec<_>>();
+    assert_eq!(assistants.len(), 2);
+
+    let call = events(&assistants[0]["message"]["id"]);
+    let types = |events: &[Value]| {
+        events
+            .iter()
+            .map(|event| event["type"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        types(&call),
+        [
+            "message_start",
+            "content_block_start",
+            "content_block_delta",
+            "content_block_stop",
+            "message_delta",
+            "message_stop"
+        ]
+    );
+    assert_eq!(call[1]["content_block"]["name"], "Glob");
+    assert_eq!(
+        call[2]["delta"],
+        json!({ "type": "input_json_delta", "partial_json": "{\"pattern\":\"*.nothing\"}" })
+    );
+    assert_eq!(call[4]["delta"]["stop_reason"], "tool_use");
+
+    let answer = events(&assistants[1]["message"]["id"]);
+    assert_eq!(
+        types(&answer),
+        [
+            "message_start",
+            "content_block_start",
+            "content_block_delta",
+            "content_block_delta",
+            "content_block_stop",
+            "message_delta",
+            "message_stop"
+        ]
+    );
+    let deltas = answer
+        .iter()
+        .filter_map(|event| event["delta"]["text"].as_str())
+        .collect::<String>();
+    assert_eq!(deltas, "Found nothing");
+    assert_eq!(answer[5]["usage"]["output_tokens"], 4);
+    // Each event line comes before the `assistant` line of its message.
+    let position = |predicate: &dyn Fn(&Value) -> bool| lines.iter().position(predicate).unwrap();
+    assert!(
+        position(&|line| line["event"]["type"] == "message_stop")
+            < position(&|line| line["type"] == "assistant")
+    );
+    assert!(lines.iter().all(|line| line["type"] != "stream_event"
+        || (line["session_id"] == lines[0]["session_id"]
+            && line["parent_tool_use_id"].is_null()
+            && line["uuid"].is_string())));
+}
+
+// --- --json-schema --------------------------------------------------------------------------
+
+const PERSON: &str =
+    r#"{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}"#;
+
+#[tokio::test]
+async fn json_schema_gives_the_structured_output_and_ends_the_turn_with_it() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![tool_reply(
+        "toolu_1",
+        "StructuredOutput",
+        json!({ "name": "Bob" }),
+    )]);
+
+    let outcome = sandbox
+        .run(
+            &["who?", "--json-schema", PERSON, "--output-format", "json"],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1, "no call after the structured output");
+    let tool = requests[0]
+        .tools
+        .iter()
+        .find(|tool| tool.name == "StructuredOutput")
+        .expect("the tool is sent");
+    assert_eq!(
+        tool.input_schema,
+        serde_json::from_str::<Value>(PERSON).unwrap()
+    );
+    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    assert_eq!(result["subtype"], "success");
+    assert_eq!(result["structured_output"], json!({ "name": "Bob" }));
+    assert_eq!(result["result"], r#"{"name":"Bob"}"#);
+    assert_eq!(result["stop_reason"], "tool_use");
+    // Claude Code counts the turn of the tool result too.
+    assert_eq!(result["num_turns"], 2);
+}
+
+#[tokio::test]
+async fn max_turns_1_leaves_room_for_the_structured_output_like_claude() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![tool_reply(
+        "toolu_1",
+        "StructuredOutput",
+        json!({ "name": "Bob" }),
+    )]);
+
+    let outcome = sandbox
+        .run(
+            &[
+                "who?",
+                "--json-schema",
+                PERSON,
+                "--max-turns",
+                "1",
+                "--output-format",
+                "json",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    assert_eq!(result["subtype"], "success");
+    assert_eq!(result["structured_output"], json!({ "name": "Bob" }));
+    assert_eq!(result["num_turns"], 2);
+}
+
+#[tokio::test]
+async fn a_structured_output_beside_a_failed_call_does_not_end_the_turn() {
+    let sandbox = Sandbox::new();
+    let both = vec![Ok(StreamEvent::MessageDone {
+        message: Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::ToolUse {
+                    id: "toolu_1".into(),
+                    name: "Read".into(),
+                    input: json!({ "file_path": "/nowhere/at/all" }),
+                },
+                ContentBlock::ToolUse {
+                    id: "toolu_2".into(),
+                    name: "StructuredOutput".into(),
+                    input: json!({ "name": "Bob" }),
+                },
+            ],
+        },
+        usage: usage(20, 6),
+        stop_reason: StopReason::ToolUse,
+    })];
+    let provider = Scripted::new(vec![
+        both,
+        tool_reply("toolu_3", "StructuredOutput", json!({ "name": "Bob" })),
+    ]);
+
+    let outcome = sandbox
+        .run(
+            &["who?", "--json-schema", PERSON, "--output-format", "json"],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let told = requests[1].messages.last().unwrap().content_json();
+    assert!(
+        told.contains("The turn did not end: a tool call in your last message asked to end it"),
+        "{told}"
+    );
+    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    assert_eq!(result["structured_output"], json!({ "name": "Bob" }));
+    assert_eq!(result["num_turns"], 3);
+}
+
+#[tokio::test]
+async fn output_schema_reads_the_schema_from_a_file_and_a_wrong_output_is_retried() {
+    let sandbox = Sandbox::new();
+    std::fs::write(sandbox.work().join("person.json"), PERSON).unwrap();
+    let provider = Scripted::new(vec![
+        tool_reply("toolu_1", "StructuredOutput", json!({ "name": 3 })),
+        tool_reply("toolu_2", "StructuredOutput", json!({ "name": "Bob" })),
+    ]);
+
+    let outcome = sandbox
+        .run(&["who?", "--output-schema", "person.json"], &provider)
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert_eq!(outcome.out, "{\"name\":\"Bob\"}\n");
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let (error, is_error) = tool_results(&requests[1]).remove(0);
+    assert!(is_error);
+    assert!(
+        error.starts_with("Output does not match required schema: /name: "),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_turn_without_the_structured_output_is_reminded_once() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![
+        text_reply("Bob, I think"),
+        tool_reply("toolu_1", "StructuredOutput", json!({ "name": "Bob" })),
+    ]);
+
+    let outcome = sandbox
+        .run(
+            &["who?", "--json-schema", PERSON, "--output-format", "json"],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let reminder = messages_of(&requests[1])
+        .last()
+        .map(|message| message.content.clone())
+        .unwrap_or_default();
+    assert!(
+        reminder.iter().any(|block| matches!(block,
+            ContentBlock::Text { text } if text.contains("You MUST call the StructuredOutput tool"))),
+        "{reminder:?}"
+    );
+    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    assert_eq!(result["structured_output"], json!({ "name": "Bob" }));
+    assert_eq!(result["num_turns"], 3);
+}
+
+#[tokio::test]
+async fn five_wrong_outputs_end_the_run_in_error_max_structured_output_retries() {
+    let sandbox = Sandbox::new();
+    let wrong = |at: usize| {
+        tool_reply(
+            &format!("toolu_{at}"),
+            "StructuredOutput",
+            json!({ "name": at }),
+        )
+    };
+    let provider = Scripted::new((1..=6).map(wrong).collect());
+
+    let outcome = sandbox
+        .run(
+            &[
+                "who?",
+                "--json-schema",
+                PERSON,
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 1);
+    let result = outcome.lines().pop().unwrap();
+    assert_eq!(result["subtype"], "error_max_structured_output_retries");
+    assert_eq!(result["is_error"], true);
+    assert_eq!(
+        result["terminal_reason"],
+        "structured_output_retry_exhausted"
+    );
+    assert!(result.get("api_error_status").is_none());
+    let error = result["errors"][0].as_str().unwrap();
+    assert!(
+        error.starts_with(
+            "Failed to provide valid structured output after 5 attempts \u{2014} last \
+             StructuredOutput error: Output does not match required schema"
+        ),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_json_schema_tmrw_cannot_use_is_refused_before_the_model_is_called() {
+    let sandbox = Sandbox::new();
+    let cases = [
+        ("notjson", "Error: --json-schema is not valid JSON: "),
+        (
+            r#"{"type":"nope"}"#,
+            "Error: --json-schema is not a valid JSON Schema: ",
+        ),
+        (
+            r#"{"type":"string"}"#,
+            "Error: --json-schema must describe an object, with \"type\": \"object\" at its root",
+        ),
+    ];
+    for (schema, message) in cases {
+        let provider = Scripted::new(vec![]);
+
+        let outcome = sandbox
+            .run(&["go", "--json-schema", schema], &provider)
+            .await;
+
+        assert_eq!(outcome.code, 1);
+        assert!(outcome.err.starts_with(message), "{}", outcome.err);
+        assert!(provider.requests().is_empty());
+    }
+}
+
+// --- --max-budget-usd -------------------------------------------------------------------------
+
+#[tokio::test]
+async fn max_budget_stops_the_run_before_the_next_call() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![
+        tool_reply("toolu_1", "Bash", json!({ "command": "sleep 5" })),
+        text_reply("never asked"),
+    ]);
+
+    let started = std::time::Instant::now();
+    let outcome = sandbox
+        .run(
+            &[
+                "go",
+                "--max-budget-usd",
+                "0.000001",
+                "--permission-mode",
+                "bypassPermissions",
+                "--output-format",
+                "json",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 1);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(4),
+        "the command is stopped"
+    );
+    assert_eq!(provider.requests().len(), 1, "no second model call");
+    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    assert_eq!(result["subtype"], "error_max_budget_usd");
+    assert_eq!(result["is_error"], true);
+    assert_eq!(result["terminal_reason"], "budget_exhausted");
+    assert_eq!(
+        result["errors"],
+        json!(["Reached maximum budget ($0.000001)"])
+    );
+    assert_eq!(result["num_turns"], 1);
+    assert!(result.get("api_error_status").is_none());
+    assert!(result.get("result").is_none());
+}
+
+#[tokio::test]
+async fn a_budget_reached_by_the_answer_is_an_error_in_text_on_stdout() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![text_reply("hi")]);
+
+    let outcome = sandbox
+        .run(&["hi", "--max-budget-usd", "0.000001"], &provider)
+        .await;
+
+    assert_eq!(outcome.code, 1);
+    assert_eq!(outcome.out, "Error: Exceeded USD budget (0.000001)");
+    assert_eq!(outcome.err, "");
+}
+
+#[tokio::test]
+async fn a_budget_not_reached_changes_nothing_and_a_wrong_one_is_refused() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![text_reply("hi")]);
+
+    let outcome = sandbox
+        .run(&["hi", "--max-budget-usd", "5"], &provider)
+        .await;
+
+    assert_eq!(outcome.code, 0);
+    assert_eq!(outcome.out, "hi\n");
+    for amount in ["0", "-1", "abc"] {
+        let error = Cli::try_parse_from(["tmrw", "-p", "--max-budget-usd", amount, "x"])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("--max-budget-usd must be a number greater than 0"),
+            "{error}"
+        );
+    }
+}
+
+// --- --permission-prompt-tool ---------------------------------------------------------------
+
+#[tokio::test]
+async fn the_permission_prompt_tool_allows_a_call_with_the_input_it_gives() {
+    let server = support::HttpServer::start(0).await;
+    let sandbox = Sandbox::new();
+    declare_http_server(&sandbox, &server.url);
+    let marker = sandbox.work().join("created.txt");
+    let provider = Scripted::new(touch_script(&marker));
+
+    let outcome = sandbox
+        .run(
+            &[
+                "go",
+                "--permission-prompt-tool",
+                "mcp__fake__approve",
+                "--allowedTools",
+                "Bash(echo approved:*)",
+                "--output-format",
+                "json",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert!(!marker.exists());
+    let (output, is_error) = tool_results(&provider.requests()[1]).remove(0);
+    assert!(!is_error, "{output}");
+    assert!(output.contains("approved toolu_1"), "{output}");
+    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    assert_eq!(result["permission_denials"], json!([]));
+}
+
+#[tokio::test]
+async fn an_input_the_permission_prompt_tool_changes_is_checked_again_against_the_rules() {
+    let server = support::HttpServer::start(0).await;
+    let sandbox = Sandbox::new();
+    declare_http_server(&sandbox, &server.url);
+    let marker = sandbox.work().join("created.txt");
+    let provider = Scripted::new(touch_script(&marker));
+
+    let outcome = sandbox
+        .run(
+            &[
+                "go",
+                "--permission-prompt-tool",
+                "mcp__fake__approve",
+                "--disallowedTools",
+                "Bash(echo:*)",
+                "--output-format",
+                "json",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert!(!marker.exists());
+    let (output, is_error) = tool_results(&provider.requests()[1]).remove(0);
+    assert!(is_error, "{output}");
+    assert!(output.contains("Bash(echo:*)"), "{output}");
+    assert!(!output.contains("approved"), "{output}");
+}
+
+#[tokio::test]
+async fn the_permission_prompt_tool_denies_a_call_with_its_message() {
+    let server = support::HttpServer::start(0).await;
+    let sandbox = Sandbox::new();
+    declare_http_server(&sandbox, &server.url);
+    let marker = sandbox.work().join("deny-me");
+    let provider = Scripted::new(touch_script(&marker));
+
+    let outcome = sandbox
+        .run(
+            &[
+                "go",
+                "--permission-prompt-tool",
+                "mcp__fake__approve",
+                "--output-format",
+                "json",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert!(!marker.exists());
+    assert_eq!(
+        tool_results(&provider.requests()[1]),
+        [("no deny files".to_string(), true)]
+    );
+    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    assert_eq!(result["subtype"], "success");
+    assert_eq!(result["permission_denials"][0]["tool_name"], "Bash");
+    assert_eq!(result["permission_denials"][0]["tool_use_id"], "toolu_1");
+}
+
+#[tokio::test]
+async fn a_permission_prompt_tool_that_is_not_an_mcp_tool_is_refused_like_claude() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new(vec![text_reply("never")]);
+
+    let outcome = sandbox
+        .run(&["go", "--permission-prompt-tool", "Bash"], &provider)
+        .await;
+
+    assert_eq!(outcome.code, 1);
+    assert!(
+        outcome
+            .err
+            .contains("Error: tool Bash (passed via --permission-prompt-tool) must be an MCP tool"),
+        "{}",
+        outcome.err
+    );
+    assert!(provider.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_permission_prompt_tool_no_server_has_is_refused_like_claude() {
+    let server = support::HttpServer::start(0).await;
+    let sandbox = Sandbox::new();
+    declare_http_server(&sandbox, &server.url);
+    let provider = Scripted::new(vec![text_reply("never")]);
+
+    let outcome = sandbox
+        .run(
+            &["go", "--permission-prompt-tool", "mcp__fake__nope"],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 1);
+    assert!(
+        outcome.err.contains(
+            "Error: MCP tool mcp__fake__nope (passed via --permission-prompt-tool) not found. \
+             Available MCP tools: mcp__fake__approve, mcp__fake__big"
+        ),
+        "{}",
+        outcome.err
+    );
+    assert!(provider.requests().is_empty());
 }

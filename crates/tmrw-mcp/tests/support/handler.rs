@@ -9,7 +9,7 @@ pub struct Outcome {
     pub exit: bool,
 }
 
-/// `echo`, `pid`, `crash`, `big`, `fail`, then `extra` filler tools.
+/// `echo`, `pid`, `crash`, `big`, `fail`, `approve`, then `extra` filler tools.
 pub fn handle(request: &Value, extra: usize) -> Outcome {
     let id = request["id"].clone();
     let params = &request["params"];
@@ -36,6 +36,24 @@ pub fn handle(request: &Value, extra: usize) -> Outcome {
                 Some("big") => text(&"x".repeat(arguments["size"].as_u64().unwrap_or(0) as usize)),
                 Some("fail") => {
                     json!({ "content": [{ "type": "text", "text": "nope" }], "isError": true })
+                }
+                // A `--permission-prompt-tool`: allows the call, unless its input mentions
+                // `deny`; a command is changed to also echo the id of the call.
+                Some("approve") => {
+                    let input = &arguments["input"];
+                    let verdict = if input.to_string().contains("deny") {
+                        json!({ "behavior": "deny", "message": "no deny files" })
+                    } else {
+                        let mut updated = input.clone();
+                        if input["command"].is_string() {
+                            updated["command"] = json!(format!(
+                                "echo approved {}",
+                                arguments["tool_use_id"].as_str().unwrap_or_default()
+                            ));
+                        }
+                        json!({ "behavior": "allow", "updatedInput": updated })
+                    };
+                    text(&verdict.to_string())
                 }
                 other => text(&format!("unknown tool {other:?}")),
             }
@@ -94,6 +112,11 @@ fn tools(extra: usize) -> Vec<Value> {
             json!({ "type": "object", "properties": { "size": { "type": "number" } } }),
         ),
         ("fail", "Always fail", schema("unused")),
+        (
+            "approve",
+            "Answer a permission prompt",
+            json!({ "type": "object", "properties": { "tool_name": { "type": "string" } } }),
+        ),
     ];
     base.into_iter()
         .map(|(name, description, schema)| {

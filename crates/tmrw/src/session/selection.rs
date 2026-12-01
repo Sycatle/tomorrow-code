@@ -3,7 +3,7 @@
 //! Code. What is taken out is not refused at the call: the model never hears of it.
 
 use tmrw_policy::split_entries;
-use tmrw_tools::ToolRegistry;
+use tmrw_tools::{StructuredOutput, ToolRegistry};
 
 const MCP_PREFIX: &str = "mcp__";
 /// The tool that loads the deferred MCP tools.
@@ -37,7 +37,7 @@ impl ToolSelection {
     }
 
     /// Whether the model is shown the tool `name`. `ToolSearch` stays with the MCP tools it
-    /// loads, unless it is named.
+    /// loads, and `StructuredOutput` with `--json-schema`, unless they are named.
     pub fn keeps(&self, name: &str) -> bool {
         let withheld = self.withheld.iter().any(|rule| {
             rule == name
@@ -48,6 +48,7 @@ impl ToolSelection {
         });
         let chosen = name.starts_with(MCP_PREFIX)
             || name == TOOL_SEARCH
+            || name == StructuredOutput::NAME
             || self
                 .built_in
                 .as_ref()

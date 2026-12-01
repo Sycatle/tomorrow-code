@@ -35,6 +35,21 @@ pub struct Cli {
     #[arg(long, value_enum, default_value_t)]
     pub input_format: InputFormat,
 
+    /// Print each `user` message read from stdin back on stdout, as an acknowledgment (needs
+    /// `--input-format stream-json` and `--output-format stream-json`)
+    #[arg(long)]
+    pub replay_user_messages: bool,
+
+    /// Print the chunks of each message as they arrive, as `stream_event` lines (needs
+    /// `--output-format stream-json`)
+    #[arg(long)]
+    pub include_partial_messages: bool,
+
+    /// A JSON Schema, inline or in a file, that the final answer must match: the model gives it
+    /// through the `StructuredOutput` tool and the result carries it in `structured_output`
+    #[arg(long, alias = "output-schema", value_name = "SCHEMA")]
+    pub json_schema: Option<String>,
+
     /// Resume a conversation by session ID, or pick it from a list (optionally with a search
     /// term); `-p` needs the ID
     #[arg(
@@ -156,6 +171,19 @@ pub struct Cli {
     #[arg(long, value_name = "N")]
     pub max_turns: Option<u32>,
 
+    /// Stop once the API calls of the run have cost this many dollars, at list prices
+    #[arg(long, value_name = "AMOUNT", value_parser = parse_budget, allow_negative_numbers = true)]
+    pub max_budget_usd: Option<f64>,
+
+    /// The MCP tool (`mcp__server__tool`) that answers, in `-p`, the calls that would ask
+    #[arg(long, value_name = "TOOL")]
+    pub permission_prompt_tool: Option<String>,
+
+    /// Who answers the calls that would ask, in `-p`: `host` (the `--permission-prompt-tool`) or
+    /// `none` (they are refused)
+    #[arg(long, value_enum, value_name = "TARGET", default_value_t)]
+    pub permission_prompts: PermissionPrompts,
+
     /// Required by `--output-format stream-json`, as in Claude Code
     #[arg(long)]
     pub verbose: bool,
@@ -167,6 +195,15 @@ pub struct Cli {
     /// Use only the MCP servers of --mcp-config
     #[arg(long)]
     pub strict_mcp_config: bool,
+}
+
+/// A budget is a number of dollars above 0, as Claude Code requires.
+fn parse_budget(value: &str) -> Result<f64, String> {
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|amount| amount.is_finite() && *amount > 0.0)
+        .ok_or_else(|| "--max-budget-usd must be a number greater than 0".to_owned())
 }
 
 #[derive(Debug, Subcommand)]
@@ -618,6 +655,15 @@ pub enum InputFormat {
     #[default]
     Text,
     StreamJson,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum PermissionPrompts {
+    /// The `--permission-prompt-tool`, when there is one
+    #[default]
+    Host,
+    /// Nobody: a call that would ask is refused
+    None,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum)]

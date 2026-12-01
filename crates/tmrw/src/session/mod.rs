@@ -10,6 +10,7 @@
 mod interface;
 mod permissions;
 mod plan;
+mod prompt_tool;
 mod rules;
 mod selection;
 mod services;
@@ -19,7 +20,7 @@ mod switcher;
 mod workspace;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,15 +30,16 @@ use tmrw_core::{Command, ContextPolicy, Event, SessionId, ToolOutputBudget};
 use tmrw_mcp::Settings;
 use tmrw_provider::{Effort, Provider};
 use tmrw_store::Writer;
-use tmrw_tools::{Checkpoints, ExtensionRoots, ShadowRepo};
+use tmrw_tools::{Checkpoints, ExtensionRoots, ShadowRepo, StructuredOutput, Tool};
 use tmrw_tui::{SessionHost, Shell, Workspace};
 use tokio::sync::{mpsc, watch};
 
-use crate::cli::{Cli, LoginProvider, PermissionMode};
+use crate::cli::{Cli, LoginProvider, PermissionMode, PermissionPrompts};
 pub use interface::Interface;
 use permissions::Guarded;
 pub use permissions::{Audience, Permissions};
 pub use plan::SessionPlan;
+use prompt_tool::PromptTool;
 use selection::ToolSelection;
 pub use services::{Progress, Services, Startup};
 use shell::UserShell;
@@ -51,8 +53,9 @@ Use the tools to read and search the code and to run commands, then answer conci
 pub struct Env {
     pub cwd: PathBuf,
     pub journal: PathBuf,
-    /// The prompt piped on stdin, when the prompt is not an argument.
-    pub stdin: Option<String>,
+    /// What is piped on stdin: the prompt when it is not an argument, or the `stream-json`
+    /// messages. Only `-p` reads it.
+    pub stdin: Option<crate::headless::Stdin>,
     /// The environment variables: `${VAR}` in MCP configs, `MCP_TIMEOUT`, `HOME`.
     pub vars: HashMap<String, String>,
     /// The account the run starts on, when the provider uses named accounts (ADR 0016).
@@ -156,6 +159,10 @@ impl Harness {
     ) -> Result<Started, String> {
         let cwd = env.cwd.to_string_lossy().into_owned();
         let opening = plan.opening();
+        let output = match &cli.json_schema {
+            Some(schema) => Some(structured_output(schema, &env.cwd)?),
+            None => None,
+        };
         let opened = plan.open(&env)?;
         let session_id = opened.id;
         let writer = opened.writer;
@@ -231,6 +238,14 @@ impl Harness {
         let (services, mcp_warnings) =
             Services::start(settings, &permissions, startup, subagents).await?;
         warnings.extend(mcp_warnings);
+        // Only a client without a person at the screen hands the questions to a tool.
+        if let Some(name) = &cli.permission_prompt_tool
+            && audience == Audience::Headless
+            && cli.permission_prompts == PermissionPrompts::Host
+        {
+            let tool = services.mcp_tool(name, "--permission-prompt-tool")?;
+            permissions.delegate(PromptTool::new(tool));
+        }
         // What `/model` changes beside the core: the profile of the model in use.
         let profiles = ProfileRule::new(cli.provider.map(LoginProvider::name), env.local);
         let active = ActiveModel::new(profiles, model.clone());
@@ -283,6 +298,7 @@ impl Harness {
                 effort: cli.effort,
                 context: context.clone(),
                 selection: ToolSelection::new(cli.tools.as_deref(), &cli.disallowed_tools),
+                output,
             },
             &permissions,
             bash,
@@ -391,6 +407,34 @@ impl Harness {
     pub async fn shutdown(self) {
         self.services.shutdown().await;
     }
+}
+
+/// The `StructuredOutput` tool of `--json-schema`, whose value is the schema itself or, when it is
+/// no JSON, the path of a file that holds it (relative to `cwd`).
+///
+/// # Errors
+/// Claude Code's messages: the value is not JSON, or not a JSON Schema that tmrw can use.
+fn structured_output(schema: &str, cwd: &Path) -> Result<Arc<dyn Tool>, String> {
+    let schema = match serde_json::from_str::<serde_json::Value>(schema) {
+        Ok(schema) => schema,
+        Err(error) => {
+            let path = cwd.join(schema);
+            if !path.is_file() {
+                return Err(format!("--json-schema is not valid JSON: {error}"));
+            }
+            let text = std::fs::read_to_string(&path).map_err(|error| {
+                format!("cannot read --json-schema {}: {error}", path.display())
+            })?;
+            serde_json::from_str(&text).map_err(|error| {
+                format!(
+                    "--json-schema {} is not valid JSON: {error}",
+                    path.display()
+                )
+            })?
+        }
+    };
+    let tool = StructuredOutput::new(schema).map_err(|error| format!("--json-schema {error}"))?;
+    Ok(Arc::new(tool))
 }
 
 /// The budget of the tool results from `context.tool_output` in `tmrw.jsonc`. A file that cannot

@@ -34,6 +34,9 @@ pub struct Target {
     pub context: Option<String>,
     /// Takes out, for the main conversation and the subagents, the tools the model is not shown.
     pub selection: ToolSelection,
+    /// The tool the main conversation gives its answer through (`--json-schema`); subagents
+    /// answer in text.
+    pub output: Option<Arc<dyn Tool>>,
 }
 
 /// What the session keeps of its work: the journal that records its messages, and the snapshots
@@ -95,9 +98,13 @@ pub fn registry(
     runner.install(&task);
     // The sessions of this factory get the same tools: the specs are built for the first one.
     let specs = OnceLock::new();
+    let output = target.output;
     let factory: ToolFactory = Arc::new(move || {
         let active = host.active.current();
         let mut tools = host.registry(&active);
+        if let Some(output) = &output {
+            tools.register_shared(output.clone());
+        }
         if active.profile.tools() == ToolSet::Full {
             tools.register_shared(task.clone());
         }
@@ -190,7 +197,7 @@ impl Host {
             &self.permissions,
         ));
         let skill = Skill::new(self.skills.clone());
-        if !skill.is_empty() && self.permissions.check("Skill", &json!({})).is_ok() {
+        if !skill.is_empty() && self.permissions.offers("Skill") {
             tools.register(Guarded::new(skill, &self.permissions));
         }
         tools.share_deferred(&self.deferred);

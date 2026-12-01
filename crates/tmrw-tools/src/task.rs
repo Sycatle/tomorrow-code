@@ -40,6 +40,8 @@ pub struct Caller {
     pub model: String,
     /// 0 for the main conversation, 1 for its subagents, and so on.
     pub depth: u32,
+    /// The id of the `tool_use` block the model asked for the call with.
+    pub call: Arc<str>,
 }
 
 /// A subagent definition: a built-in one or a Markdown file of an `agents` folder of `.tmrw`,

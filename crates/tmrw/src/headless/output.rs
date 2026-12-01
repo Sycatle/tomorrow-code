@@ -82,8 +82,36 @@ pub fn assistant(
     })
 }
 
+/// A `--include-partial-messages` line: one event of the API's stream, as Claude Code wraps it.
+pub fn stream_event(session_id: &str, message_id: &str, event: Value) -> Value {
+    json!({
+        "type": "stream_event",
+        "event": event,
+        "session_id": session_id,
+        "parent_tool_use_id": null,
+        "uuid": crate::session::uuid(),
+        "api_message_id": message_id,
+    })
+}
+
+/// A `--replay-user-messages` line: the `user` message read from stdin, printed back. Its `uuid`
+/// is the one the client gave, if any.
+pub fn replay(session_id: &str, line: &Value) -> Value {
+    let uuid = line["uuid"]
+        .as_str()
+        .map_or_else(crate::session::uuid, str::to_owned);
+    json!({
+        "type": "user",
+        "message": line["message"],
+        "session_id": session_id,
+        "parent_tool_use_id": null,
+        "uuid": uuid,
+        "isReplay": true,
+    })
+}
+
 /// Usage with the API's names, cache writes split by TTL like Claude Code reports them.
-fn usage_json(usage: &Usage) -> Value {
+pub fn usage_json(usage: &Usage) -> Value {
     let created_1h = usage
         .cache_creation_1h_input_tokens
         .min(usage.cache_creation_input_tokens);
@@ -117,14 +145,64 @@ pub fn user(session_id: &str, tool_use_id: &str, content: &ToolContent, is_error
     })
 }
 
+/// How a turn ended, with Claude Code's names: the `subtype` of the result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subtype {
+    Success,
+    ErrorDuringExecution,
+    /// `--max-turns` stopped the turn before a model call.
+    ErrorMaxTurns,
+    /// `--max-budget-usd` was reached.
+    ErrorMaxBudgetUsd,
+    /// The model gave no output that matches `--json-schema` in as many attempts as allowed.
+    ErrorMaxStructuredOutputRetries,
+}
+
+impl Subtype {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::ErrorDuringExecution => "error_during_execution",
+            Self::ErrorMaxTurns => "error_max_turns",
+            Self::ErrorMaxBudgetUsd => "error_max_budget_usd",
+            Self::ErrorMaxStructuredOutputRetries => "error_max_structured_output_retries",
+        }
+    }
+
+    pub fn terminal_reason(self) -> &'static str {
+        match self {
+            Self::Success => "completed",
+            Self::ErrorDuringExecution => "error",
+            Self::ErrorMaxTurns => "max_turns",
+            Self::ErrorMaxBudgetUsd => "budget_exhausted",
+            Self::ErrorMaxStructuredOutputRetries => "structured_output_retry_exhausted",
+        }
+    }
+
+    pub fn is_error(self) -> bool {
+        self != Self::Success
+    }
+
+    /// A limit of the run stopped it, rather than an error of the API or of tmrw: Claude Code's
+    /// result then has no `api_error_status`, and its text mode prints the error on stdout.
+    pub fn is_limit(self) -> bool {
+        match self {
+            Self::ErrorMaxTurns
+            | Self::ErrorMaxBudgetUsd
+            | Self::ErrorMaxStructuredOutputRetries => true,
+            Self::Success | Self::ErrorDuringExecution => false,
+        }
+    }
+}
+
 pub struct Outcome {
     pub session_id: String,
     pub model: String,
-    pub is_error: bool,
-    pub subtype: &'static str,
-    pub terminal_reason: &'static str,
+    pub subtype: Subtype,
     /// The final assistant text; absent on errors, which carry `errors` instead.
     pub result: Option<String>,
+    /// What the model gave through `StructuredOutput` (`--json-schema`).
+    pub structured_output: Option<Value>,
     pub errors: Vec<String>,
     pub stop_reason: Option<StopReason>,
     pub api_error_status: Option<u16>,
@@ -142,8 +220,8 @@ pub fn result(outcome: &Outcome) -> Value {
     let cost = outcome.cost_usd;
     let mut value = json!({
         "type": "result",
-        "subtype": outcome.subtype,
-        "is_error": outcome.is_error,
+        "subtype": outcome.subtype.name(),
+        "is_error": outcome.subtype.is_error(),
         "duration_ms": outcome.duration_ms as u64,
         "duration_api_ms": outcome.duration_api_ms as u64,
         "num_turns": outcome.num_turns,
@@ -162,19 +240,22 @@ pub fn result(outcome: &Outcome) -> Value {
             },
         },
         "permission_denials": outcome.permission_denials,
-        "terminal_reason": outcome.terminal_reason,
+        "terminal_reason": outcome.subtype.terminal_reason(),
         "uuid": crate::session::uuid(),
     });
     value["usage"]["server_tool_use"] = json!({
         "web_search_requests": outcome.usage.web_search_requests,
         "web_fetch_requests": 0,
     });
-    // Claude Code's `error_max_turns` result has no such field.
-    if outcome.subtype != "error_max_turns" {
+    // The results of Claude Code that a limit stopped have no such field.
+    if !outcome.subtype.is_limit() {
         value["api_error_status"] = json!(outcome.api_error_status);
     }
     if let Some(text) = &outcome.result {
         value["result"] = json!(text);
+    }
+    if let Some(output) = &outcome.structured_output {
+        value["structured_output"] = output.clone();
     }
     if !outcome.errors.is_empty() {
         value["errors"] = json!(outcome.errors);

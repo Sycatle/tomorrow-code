@@ -723,6 +723,7 @@ async fn a_subagent_may_launch_one_more_layer_and_no_further() {
                 session: "deep".into(),
                 model: "m".into(),
                 depth: 2,
+                call: "toolu_deep".into(),
             },
             core.task.call(task_input("Explore", "again")),
         )

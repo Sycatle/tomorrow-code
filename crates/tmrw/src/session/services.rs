@@ -134,6 +134,33 @@ impl Services {
         self.deferred.clone()
     }
 
+    /// The tool of a connected server named `name` (`mcp__server__tool`), as the server gives it:
+    /// the permissions do not wrap it.
+    ///
+    /// # Errors
+    /// Claude Code's messages: `name` is not an MCP tool name, or no server has it, with the names
+    /// of those there are.
+    pub fn mcp_tool(&self, name: &str, flag: &str) -> Result<Arc<dyn Tool>, String> {
+        if !name.starts_with("mcp__") {
+            return Err(format!(
+                "tool {name} (passed via {flag}) must be an MCP tool"
+            ));
+        }
+        let tools = self.mcp.tools();
+        if let Some(tool) = tools.iter().find(|tool| tool.name() == name) {
+            return Ok(Arc::new(tool.clone()));
+        }
+        let names = tools.iter().map(|tool| tool.name()).collect::<Vec<_>>();
+        let available = if names.is_empty() {
+            "none".to_owned()
+        } else {
+            names.join(", ")
+        };
+        Err(format!(
+            "MCP tool {name} (passed via {flag}) not found. Available MCP tools: {available}"
+        ))
+    }
+
     /// What the system prompt says of the servers.
     pub fn note(&self) -> Option<String> {
         self.mcp.note()
