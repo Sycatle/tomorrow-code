@@ -1,0 +1,312 @@
+//! `AskUserQuestion`: questions with choices that the model puts to the person, as Claude Code
+//! 2.1.330 does. The question travels through the approver of the call, like a permission
+//! question; the answer comes back as [`Answer::Replied`].
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use futures::future::BoxFuture;
+use serde::Deserialize;
+use serde_json::Value;
+use tmrw_provider::ToolSpec;
+
+use crate::approval::{Answer, Inquiry, Question, Reply, Topic, ask_user};
+use crate::{Tool, parse_input};
+
+pub(crate) const NAME: &str = "AskUserQuestion";
+
+/// The spec as Claude Code sends it.
+const SPEC: &str = include_str!("specs/ask_user_question.json");
+
+/// Asks the person; only a session with a person at the screen registers it, as `claude -p`
+/// leaves it out.
+#[derive(Default)]
+pub struct AskUserQuestion {
+    /// The model gets the paragraph of Claude Code for its generation (Opus and Sonnet 5.5).
+    reserved: bool,
+}
+
+/// What Claude Code adds to the description for the models of generation 5.5.
+const RESERVE: &str = " Reserve this for decisions where the user's answer changes what you do \
+    next \u{2014} not for choices with a conventional default or facts you can verify in the \
+    codebase yourself. In those cases pick the obvious option, mention it in your response, and \
+    proceed.";
+
+/// Claude Code's answer when the person refuses the dialog.
+const REFUSED: &str = "The user doesn't want to proceed with this tool use. The tool use was \
+    rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what \
+    you are doing and wait for the user to tell you how to proceed.";
+
+/// Claude Code's answer to a question with fewer than two options, which nobody is shown.
+const SINGLE_OPTION: &str = "This call included a question with fewer than 2 options, so it was \
+    rejected and the person never saw it. A question with a single option has no decision in it. \
+    Do not retry this call and do not invent a filler second option. Instead, state the one path \
+    you were going to offer as the approach you are taking, then continue with the task. If this \
+    call also contained questions with 2 to 4 options (each with distinct labels), you may re-ask \
+    those questions alone in a new call.";
+
+impl AskUserQuestion {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The tool as Claude Code describes it to `model`.
+    pub fn for_model(model: &str) -> Self {
+        Self {
+            reserved: ["opus-5-5", "sonnet-5-5"]
+                .iter()
+                .any(|generation| model.contains(generation)),
+        }
+    }
+}
+
+impl AskUserQuestion {
+    /// Claude Code's description, with the paragraph of the generation after its first sentence.
+    fn description(&self, base: &str) -> String {
+        match (self.reserved, base.split_once('\n')) {
+            (true, Some((first, rest))) => format!("{first}{RESERVE}\n{rest}"),
+            _ => base.to_owned(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Input {
+    questions: Vec<crate::approval::InquiryQuestion>,
+}
+
+impl Tool for AskUserQuestion {
+    fn spec(&self) -> ToolSpec {
+        static PARSED: OnceLock<Value> = OnceLock::new();
+        let spec = PARSED.get_or_init(|| {
+            serde_json::from_str(SPEC).expect("specs/ask_user_question.json is JSON")
+        });
+        ToolSpec {
+            defer_loading: false,
+            name: NAME.to_owned(),
+            description: self.description(spec["description"].as_str().unwrap_or_default()),
+            input_schema: spec["input_schema"].clone(),
+        }
+    }
+
+    fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move {
+            let input = parse_input::<Input>(NAME, input)?;
+            if input
+                .questions
+                .iter()
+                .any(|question| question.options.len() < 2)
+            {
+                return Err(SINGLE_OPTION.into());
+            }
+            let inquiry = Inquiry::new(input.questions)
+                .map_err(|why| format!("InputValidationError: {why}"))?;
+            let question = Question {
+                tool: NAME.to_owned(),
+                agent: None,
+                topic: Topic::Inquiry(inquiry.clone()),
+            };
+            match ask_user(question).await {
+                None => Err(
+                    "No one can answer questions in this session: decide with what \
+                     you know, and say what you assumed."
+                        .into(),
+                ),
+                Some(Answer::Replied { replies }) => Ok(result(&inquiry, &replies)),
+                // A mode to work in does not answer questions: a refusal, as the host makes it.
+                Some(Answer::Deny { .. } | Answer::AllowIn { .. }) => Err(REFUSED.into()),
+                Some(Answer::Allow) => Ok("The user did not answer the questions.".into()),
+            }
+        })
+    }
+}
+
+/// What the model reads, in Claude Code's words: the answers as `"question"="answer"`, and
+/// whether each one is an option offered or something the person wrote.
+fn result(inquiry: &Inquiry, replies: &BTreeMap<String, Reply>) -> String {
+    let answered = inquiry
+        .questions()
+        .iter()
+        .filter_map(|question| Some((question, replies.get(&question.question)?)))
+        .collect::<Vec<_>>();
+    if answered.is_empty() {
+        return "The user did not answer the questions.".into();
+    }
+    let listed = answered
+        .iter()
+        .map(|(question, reply)| {
+            let text = match reply {
+                Reply::Picked(labels) => labels.join(", "),
+                Reply::Wrote(text) => text.clone(),
+            };
+            format!("\"{}\"=\"{text}\"", question.question)
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    match answered
+        .iter()
+        .all(|(_, reply)| matches!(reply, Reply::Picked(_)))
+    {
+        true => format!(
+            "Your questions have been answered: {listed}. You can now continue with these \
+             answers in mind."
+        ),
+        false => format!(
+            "The user answered: {listed}. Read the answers carefully \u{2014} they may request \
+             clarification, changes, or that you not proceed \u{2014} and follow what they \
+             actually say."
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::approval::{APPROVER, Approver};
+
+    /// Answers every question with `answer`, and keeps what it was asked.
+    struct Person {
+        answer: Answer,
+        asked: Mutex<Vec<Question>>,
+    }
+
+    impl Approver for Person {
+        fn ask(&self, question: Question) -> BoxFuture<'static, Answer> {
+            self.asked.lock().unwrap().push(question);
+            let answer = self.answer.clone();
+            Box::pin(async move { answer })
+        }
+    }
+
+    fn input() -> Value {
+        json!({ "questions": [
+            {
+                "question": "Which library?", "header": "Library", "multiSelect": false,
+                "options": [
+                    { "label": "chrono (Recommended)", "description": "Mature" },
+                    { "label": "time", "description": "Smaller" }
+                ]
+            },
+            {
+                "question": "Which targets?", "header": "Targets", "multiSelect": true,
+                "options": [
+                    { "label": "Linux", "description": "-" },
+                    { "label": "macOS", "description": "-" }
+                ]
+            }
+        ]})
+    }
+
+    async fn ask(answer: Answer) -> (Result<String, String>, Vec<Question>) {
+        let person = Arc::new(Person {
+            answer,
+            asked: Mutex::default(),
+        });
+        let result = APPROVER
+            .scope(person.clone(), AskUserQuestion::new().call(input()))
+            .await;
+        let asked = std::mem::take(&mut *person.asked.lock().unwrap());
+        (result, asked)
+    }
+
+    fn replies(pairs: &[(&str, Reply)]) -> Answer {
+        Answer::Replied {
+            replies: pairs
+                .iter()
+                .map(|(question, reply)| ((*question).to_owned(), reply.clone()))
+                .collect(),
+        }
+    }
+
+    fn picked(labels: &[&str]) -> Reply {
+        Reply::Picked(labels.iter().map(|label| (*label).to_owned()).collect())
+    }
+
+    #[tokio::test]
+    async fn the_person_gets_the_questions_and_the_model_their_answers() {
+        let (result, asked) = ask(replies(&[
+            ("Which library?", picked(&["time"])),
+            ("Which targets?", picked(&["Linux", "macOS"])),
+        ]))
+        .await;
+        assert_eq!(
+            result.unwrap(),
+            "Your questions have been answered: \"Which library?\"=\"time\", \"Which \
+             targets?\"=\"Linux, macOS\". You can now continue with these answers in mind."
+        );
+        let Topic::Inquiry(inquiry) = &asked[0].topic else {
+            panic!("{:?}", asked[0].topic)
+        };
+        assert_eq!(inquiry.questions().len(), 2);
+        assert!(inquiry.questions()[1].multi_select);
+        assert_eq!(asked[0].tool, "AskUserQuestion");
+    }
+
+    #[tokio::test]
+    async fn an_answer_of_their_own_is_to_be_read_carefully_and_none_is_said() {
+        let (result, _) = ask(replies(&[(
+            "Which library?",
+            Reply::Wrote("neither, use std".into()),
+        )]))
+        .await;
+        assert!(
+            result
+                .unwrap()
+                .starts_with("The user answered: \"Which library?\"=\"neither, use std\". Read")
+        );
+        let (result, _) = ask(Answer::Deny { instruction: None }).await;
+        assert!(result.unwrap_err().contains("STOP what you are doing"));
+        let (result, _) = ask(Answer::Allow).await;
+        assert_eq!(result.unwrap(), "The user did not answer the questions.");
+    }
+
+    #[tokio::test]
+    async fn without_a_person_the_model_decides_and_bad_questions_are_refused() {
+        let result = AskUserQuestion::new().call(input()).await;
+        assert!(result.unwrap_err().starts_with("No one can answer"));
+        let one_option = json!({ "questions": [{
+            "question": "Q?", "header": "H", "multiSelect": false,
+            "options": [{ "label": "a", "description": "-" }]
+        }]});
+        let error = AskUserQuestion::new().call(one_option).await.unwrap_err();
+        assert!(
+            error.contains("do not invent a filler second option"),
+            "{error}"
+        );
+        let twice = json!({ "questions": [
+            { "question": "Q?", "header": "H", "multiSelect": false,
+              "options": [{ "label": "a", "description": "-" }, { "label": "a", "description": "-" }] }
+        ]});
+        let error = AskUserQuestion::new().call(twice).await.unwrap_err();
+        assert!(
+            error.starts_with("InputValidationError: Question texts must be unique"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_models_of_generation_5_5_get_claude_codes_paragraph() {
+        let plain = AskUserQuestion::for_model("claude-sonnet-4-5")
+            .spec()
+            .description;
+        let reserved = AskUserQuestion::for_model("claude-opus-5-5")
+            .spec()
+            .description;
+        assert!(!plain.contains("Reserve this for decisions"));
+        assert!(reserved.contains("genuinely the user's to make: one you cannot resolve from the request, the code, or sensible defaults. Reserve this for decisions"));
+    }
+
+    #[test]
+    fn the_spec_is_claude_codes() {
+        let spec = AskUserQuestion::new().spec();
+        assert_eq!(spec.input_schema["required"], json!(["questions"]));
+        assert!(
+            spec.description
+                .starts_with("Use this tool only when you are blocked")
+        );
+    }
+}

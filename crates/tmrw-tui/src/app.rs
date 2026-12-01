@@ -22,7 +22,7 @@ use crate::login::Login;
 use crate::mentions;
 use crate::pager::Pager;
 use crate::permission::{
-    CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
+    CallChoice, Choice, Decision, Dialog, EnterChoice, InquiryChoice, PermissionControl, PlanChoice,
 };
 use crate::picker::{Choice as Picked, Picker};
 use crate::shell::{self, Shell, ShellOutput, ShellRun};
@@ -1074,6 +1074,7 @@ impl App {
             choice,
             rule,
             instruction,
+            replies,
         } = decision;
         let answer = match choice {
             Choice::Call(CallChoice::Yes) | Choice::EnterPlan(EnterChoice::Enter) => Answer::Allow,
@@ -1091,6 +1092,9 @@ impl App {
             Choice::ExitPlan(PlanChoice::Manual) => Answer::AllowIn {
                 mode: ApprovedMode::Default,
             },
+            // Escape: Claude Code's refusal, the questions unanswered.
+            Choice::Inquiry(InquiryChoice::Dismiss) => Answer::Deny { instruction: None },
+            Choice::Inquiry(_) => Answer::Replied { replies },
         };
         Some(Command::Permission { id, answer })
     }

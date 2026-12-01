@@ -29,7 +29,7 @@ pub(crate) enum ToolKind {
     Agent,
     Skill,
     /// A tool that only manages the session (`TodoWrite`, the task list, `TaskStop`), or asks
-    /// the person by itself (`EnterPlanMode`, `ExitPlanMode`).
+    /// the person by itself (`EnterPlanMode`, `ExitPlanMode`, `AskUserQuestion`).
     Passive,
     Mcp,
     Other,
@@ -51,7 +51,7 @@ impl ToolKind {
             "Agent" | "Task" => Self::Agent,
             "Skill" => Self::Skill,
             "TodoWrite" | "TaskCreate" | "TaskGet" | "TaskList" | "TaskUpdate" | "TaskStop"
-            | "EnterPlanMode" | "ExitPlanMode" => Self::Passive,
+            | "EnterPlanMode" | "ExitPlanMode" | "AskUserQuestion" => Self::Passive,
             _ if name.starts_with("mcp__") => Self::Mcp,
             _ => Self::Other,
         }

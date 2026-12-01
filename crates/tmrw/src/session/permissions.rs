@@ -384,6 +384,11 @@ impl Permissions {
         }
     }
 
+    /// Whether a person can be asked: a session at a screen, not `-p`.
+    pub fn can_ask(&self) -> bool {
+        self.audience.can_ask()
+    }
+
     /// Whether the file `path`, which the user mentioned with `@`, may travel with their prompt:
     /// no when a rule denies `Read` on it or when it is a protected path.
     pub fn may_attach(&self, path: &Path) -> bool {
@@ -565,6 +570,8 @@ impl Permissions {
             // A call takes no mode to work in: the desk refuses such an answer already.
             Some(Answer::AllowIn { .. }) => Err(declined(tool, None)),
             Some(Answer::Deny { instruction }) => Err(declined(tool, instruction.as_deref())),
+            // Answers to questions with choices allow no call.
+            Some(Answer::Replied { .. }) => Err(declined(tool, None)),
         }
     }
 

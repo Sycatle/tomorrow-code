@@ -14,7 +14,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::app::{App, Hint};
 use crate::config_panel::{Emphasis, Screen};
 use crate::conversation::{Entry, Level, ToolCall, ToolState, TurnSummary};
-use crate::permission::{CallChoice, Choice, EnterChoice, PlanChoice};
+use crate::permission::{CallChoice, Choice, EnterChoice, InquiryChoice, PlanChoice};
 use crate::shell::ShellOutput;
 use crate::theme::Theme;
 use crate::wrap;
@@ -489,12 +489,16 @@ fn dialog_rows(
     let Some(question) = dialog.question() else {
         return (Vec::new(), None);
     };
+    if dialog.inquiry().is_some() {
+        return inquiry_rows(app, width);
+    }
     let (place, total) = dialog.position();
     let topic = &question.topic;
     let mut title = match topic {
         Topic::Call { .. } => question.tool.clone(),
         Topic::EnterPlan => "Enter plan mode?".to_owned(),
         Topic::ExitPlan { .. } => "Ready to code?".to_owned(),
+        Topic::Inquiry(_) => question.tool.clone(),
     };
     if let Some(agent) = &question.agent {
         title.push_str(&format!(" · asked by the {agent} agent"));
@@ -528,6 +532,7 @@ fn dialog_rows(
             Choice::ExitPlan(PlanChoice::AcceptEdits) => "Yes, auto-accept edits".to_owned(),
             Choice::ExitPlan(PlanChoice::Manual) => "Yes, manually approve edits".to_owned(),
             Choice::ExitPlan(PlanChoice::KeepPlanning) => "No, keep planning".to_owned(),
+            Choice::Inquiry(_) => continue,
         };
         let (mark, style) = match at == dialog.selected() {
             true => ("❯", Style::new().fg(theme.accent)),
@@ -591,6 +596,8 @@ fn dialog_rows(
             ));
             body.push(lead);
         }
+        // Shown by `inquiry_rows`.
+        Topic::Inquiry(_) => {}
     }
     let mut rows = vec![title];
     rows.extend(body);
@@ -644,6 +651,88 @@ fn plan_rows(
         .into_iter()
         .map(|text| Line::from(format!("  {text}")))
         .collect()
+}
+
+/// The rows of the question of an inquiry shown: its header and place, the question, the options
+/// with their descriptions (checked or not when several may be picked), the answer of one's own
+/// and, then, the text being typed.
+fn inquiry_rows(app: &App, width: usize) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
+    let dialog = app.dialog();
+    let theme = app.theme();
+    let Some((question, place, count)) = dialog.inquiry() else {
+        return (Vec::new(), None);
+    };
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let mut title = format!("[{}]", clean(&question.header));
+    if count > 1 {
+        title.push_str(&format!(" · {place} of {count}"));
+    }
+    if let Some(agent) = dialog.question().and_then(|asked| asked.agent.as_ref()) {
+        title.push_str(&format!(" · asked by the {} agent", clean(agent)));
+    }
+    let (_, waiting) = dialog.position();
+    if waiting > 1 {
+        title.push_str(&format!(" · {} more waiting", waiting - 1));
+    }
+    let mut rows = vec![Line::from(Span::styled(
+        wrap::truncate(&title, width.max(1)),
+        bold.fg(theme.accent),
+    ))];
+    rows.extend(
+        wrap::words(&clean(&question.question), width.saturating_sub(2).max(1))
+            .into_iter()
+            .map(|text| Line::from(Span::styled(format!("  {text}"), bold))),
+    );
+    for (at, choice) in dialog.choices().into_iter().enumerate() {
+        let label = match choice {
+            Choice::Inquiry(InquiryChoice::Pick(option)) => {
+                let option = &question.options[option];
+                let check = match (question.multi_select, dialog.is_checked(at)) {
+                    (false, _) => "",
+                    (true, true) => "[x] ",
+                    (true, false) => "[ ] ",
+                };
+                format!(
+                    "{check}{} · {}",
+                    clean(&option.label),
+                    clean(&option.description)
+                )
+            }
+            Choice::Inquiry(InquiryChoice::Other) => "Other: type your own answer".to_owned(),
+            Choice::Inquiry(InquiryChoice::Done) => "Send the options checked".to_owned(),
+            _ => continue,
+        };
+        let (mark, style) = match at == dialog.selected() {
+            true => ("❯", Style::new().fg(theme.accent)),
+            false => (" ", Style::new()),
+        };
+        rows.push(Line::from(Span::styled(
+            wrap::truncate(&format!("{mark} {}. {label}", at + 1), width.max(1)),
+            style,
+        )));
+    }
+    let mut cursor = None;
+    if let Some(text) = dialog.instruction() {
+        let lead = "  Your answer: ";
+        let tail = wrap::truncate(text, width.saturating_sub(lead.width() + 1).max(1));
+        cursor = Some((rows.len(), lead.width() + tail.width()));
+        rows.push(Line::from(format!("{lead}{tail}")));
+        rows.push(dim(
+            "  Enter sends · Esc leaves the questions unanswered",
+            theme,
+        ));
+    } else if question.multi_select {
+        rows.push(dim(
+            "  ↑/↓ choose · Enter checks or sends · Esc leaves the questions unanswered",
+            theme,
+        ));
+    } else {
+        rows.push(dim(
+            "  ↑/↓ choose · Enter answers · Esc leaves the questions unanswered",
+            theme,
+        ));
+    }
+    (rows, cursor)
 }
 
 fn draw_input(

@@ -826,6 +826,7 @@ impl Tool for Ask {
             match ask_user(question).await {
                 Some(Answer::Allow | Answer::AllowIn { .. }) => Ok("allowed".into()),
                 Some(Answer::Deny { instruction }) => Err(format!("denied: {instruction:?}")),
+                Some(Answer::Replied { .. }) => Err("replied".into()),
                 None => Err("nobody to ask".into()),
             }
         })

@@ -152,4 +152,43 @@ mod tests {
         };
         assert_eq!(answered(plan, mode.clone()).await, mode);
     }
+
+    #[tokio::test]
+    async fn replies_answer_an_inquiry_and_nothing_else() {
+        let option = |label: &str| tmrw_tools::InquiryOption {
+            label: label.into(),
+            description: "-".into(),
+            preview: None,
+        };
+        let inquiry = Topic::Inquiry(
+            tmrw_tools::Inquiry::new(vec![tmrw_tools::InquiryQuestion {
+                question: "Which?".into(),
+                header: "H".into(),
+                options: vec![option("a"), option("b")],
+                multi_select: false,
+            }])
+            .unwrap(),
+        );
+        let replied = Answer::Replied {
+            replies: [("Which?".to_owned(), tmrw_tools::Reply::Wrote("c".into()))].into(),
+        };
+        assert_eq!(answered(inquiry.clone(), replied.clone()).await, replied);
+        assert_eq!(answered(inquiry.clone(), Answer::Allow).await, refused());
+        let mode = Answer::AllowIn {
+            mode: ApprovedMode::Default,
+        };
+        assert_eq!(answered(inquiry, mode).await, refused());
+        let call = Topic::Call {
+            summary: "ls".into(),
+            reason: "r".into(),
+            rule: None,
+        };
+        let plan = Topic::ExitPlan {
+            plan: None,
+            file: None,
+        };
+        for other in [call, Topic::EnterPlan, plan] {
+            assert_eq!(answered(other, replied.clone()).await, refused());
+        }
+    }
 }

@@ -4,6 +4,7 @@
 //! the call has set an [`Approver`] around it: `tmrw-core` routes the question to the client and
 //! waits for the answer. Without one, nobody can be asked.
 
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
@@ -25,13 +26,16 @@ pub struct Question {
 }
 
 impl Question {
-    /// Whether `answer` answers this question: a refusal or a plain yes answer any question, a
-    /// mode to work in only a plan to approve. A host replaces any other answer with a refusal,
-    /// so that no client changes what the question does not offer.
+    /// Whether `answer` answers this question: a refusal answers any question, a plain yes any
+    /// but an inquiry, a mode to work in only a plan to approve, replies only an inquiry. A host
+    /// replaces any other answer with a refusal, so that no client changes what the question does
+    /// not offer.
     pub fn accepts(&self, answer: &Answer) -> bool {
         match answer {
-            Answer::Allow | Answer::Deny { .. } => true,
+            Answer::Deny { .. } => true,
+            Answer::Allow => !matches!(self.topic, Topic::Inquiry(_)),
             Answer::AllowIn { .. } => matches!(self.topic, Topic::ExitPlan { .. }),
+            Answer::Replied { .. } => matches!(self.topic, Topic::Inquiry(_)),
         }
     }
 }
@@ -60,6 +64,93 @@ pub enum Topic {
         /// Where the plan is kept.
         file: Option<String>,
     },
+    /// `AskUserQuestion`: questions with choices that the person answers ([`Answer::Replied`])
+    /// rather than allowing a call.
+    Inquiry(Inquiry),
+}
+
+/// Questions the model puts to the person, each with its choices: 1 to 4 questions of distinct
+/// texts, each with 2 to 4 options of distinct labels. A client keys the answers by the text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RawInquiry")]
+pub struct Inquiry {
+    questions: Vec<InquiryQuestion>,
+}
+
+#[derive(Deserialize)]
+struct RawInquiry {
+    questions: Vec<InquiryQuestion>,
+}
+
+impl TryFrom<RawInquiry> for Inquiry {
+    type Error = String;
+
+    fn try_from(raw: RawInquiry) -> Result<Self, String> {
+        Self::new(raw.questions)
+    }
+}
+
+impl Inquiry {
+    /// # Errors
+    /// What the questions break of the rules above, in a sentence for the model.
+    pub fn new(questions: Vec<InquiryQuestion>) -> Result<Self, String> {
+        if !(1..=4).contains(&questions.len()) {
+            return Err(format!("ask 1 to 4 questions, not {}", questions.len()));
+        }
+        if let Some(question) = questions
+            .iter()
+            .find(|question| !(2..=4).contains(&question.options.len()))
+        {
+            return Err(format!(
+                "\"{}\" has {} options; give 2 to 4",
+                question.question,
+                question.options.len()
+            ));
+        }
+        // Claude Code's refine: the answers are keyed by question, and an option by its label.
+        let mut texts = HashSet::new();
+        let unique = questions.iter().all(|question| {
+            let mut labels = HashSet::new();
+            texts.insert(question.question.as_str())
+                && question
+                    .options
+                    .iter()
+                    .all(|option| labels.insert(option.label.as_str()))
+        });
+        if !unique {
+            return Err(
+                "Question texts must be unique, option labels must be unique within each question"
+                    .into(),
+            );
+        }
+        Ok(Self { questions })
+    }
+
+    pub fn questions(&self) -> &[InquiryQuestion] {
+        &self.questions
+    }
+}
+
+/// One question and the options the person picks from; they may write their own answer too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InquiryQuestion {
+    pub question: String,
+    /// A short label for the question, a dozen characters.
+    pub header: String,
+    pub options: Vec<InquiryOption>,
+    /// Several options may be picked.
+    #[serde(rename = "multiSelect", default)]
+    pub multi_select: bool,
+}
+
+/// An option of a question.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InquiryOption {
+    pub label: String,
+    pub description: String,
+    /// What the client shows when the option has the focus: a mockup, a snippet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
 }
 
 /// The mode an approved plan goes on in: Claude Code's two choices, and nothing else.
@@ -84,6 +175,21 @@ pub enum Answer {
     Deny {
         instruction: Option<String>,
     },
+    /// The answers to an [`Inquiry`], by the text of the question. A question left out was not
+    /// answered. Only [`Topic::Inquiry`] takes it.
+    Replied {
+        replies: BTreeMap<String, Reply>,
+    },
+}
+
+/// The answer to one question of an [`Inquiry`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum Reply {
+    /// The labels of the options picked, in their order.
+    Picked(Vec<String>),
+    /// What the person wrote instead.
+    Wrote(String),
 }
 
 pub trait Approver: Send + Sync {
@@ -159,6 +265,52 @@ mod tests {
         assert!(!call.accepts(&mode));
         assert!(!question(Topic::EnterPlan).accepts(&mode));
         assert!(plan.accepts(&mode));
+    }
+
+    fn inquiry() -> Topic {
+        let option = |label: &str| InquiryOption {
+            label: label.into(),
+            description: "-".into(),
+            preview: None,
+        };
+        Topic::Inquiry(
+            Inquiry::new(vec![InquiryQuestion {
+                question: "Which?".into(),
+                header: "H".into(),
+                options: vec![option("a"), option("b")],
+                multi_select: false,
+            }])
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn an_inquiry_takes_only_replies_and_only_an_inquiry_takes_them() {
+        let replied = Answer::Replied {
+            replies: BTreeMap::from([("Which?".to_owned(), Reply::Picked(vec!["a".into()]))]),
+        };
+        let asked = question(inquiry());
+        assert!(asked.accepts(&replied));
+        assert!(asked.accepts(&Answer::Deny { instruction: None }));
+        assert!(!asked.accepts(&Answer::Allow));
+        assert!(!asked.accepts(&Answer::AllowIn {
+            mode: ApprovedMode::Default
+        }));
+        let others = [
+            question(Topic::Call {
+                summary: "ls".into(),
+                reason: "r".into(),
+                rule: None,
+            }),
+            question(Topic::EnterPlan),
+            question(Topic::ExitPlan {
+                plan: None,
+                file: None,
+            }),
+        ];
+        for other in &others {
+            assert!(!other.accepts(&replied), "{:?}", other.topic);
+        }
     }
 
     #[test]

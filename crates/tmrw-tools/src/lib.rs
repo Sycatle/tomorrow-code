@@ -6,6 +6,7 @@
 
 mod apply_patch;
 mod approval;
+mod ask;
 mod bash;
 mod checkpoints;
 mod deferred;
@@ -42,9 +43,10 @@ use tmrw_provider::{ToolContent, ToolSpec, ToolSpecs};
 
 pub use apply_patch::ApplyPatch;
 pub use approval::{
-    APPROVER, Answer, ApprovedMode, Approver, OnBehalfOf, Question, Topic, ask_user,
-    current_approver,
+    APPROVER, Answer, ApprovedMode, Approver, Inquiry, InquiryOption, InquiryQuestion, OnBehalfOf,
+    Question, Reply, Topic, ask_user, current_approver,
 };
+pub use ask::AskUserQuestion;
 pub use bash::{Bash, MAX_OUTPUT_CHARS, MIN_OUTPUT_CHARS};
 pub use checkpoints::{Checkpointed, Checkpoints};
 pub use deferred::{DeferredTools, UPFRONT_DESCRIPTION_CHARS};

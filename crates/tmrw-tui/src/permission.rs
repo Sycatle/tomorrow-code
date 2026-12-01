@@ -6,11 +6,11 @@
 //!
 //! [`App`]: crate::App
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use tmrw_core::{Question, Topic};
+use tmrw_core::{InquiryQuestion, Question, Reply, Topic};
 
 /// What the host does with the permissions of the session, outside the core's events.
 pub trait PermissionControl: Send + Sync {
@@ -44,6 +44,7 @@ pub enum Choice {
     Call(CallChoice),
     EnterPlan(EnterChoice),
     ExitPlan(PlanChoice),
+    Inquiry(InquiryChoice),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +75,19 @@ pub enum PlanChoice {
     KeepPlanning,
 }
 
+/// The choices of a question of an inquiry, the one shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InquiryChoice {
+    /// The option at this place: picked, or checked or unchecked when several may be.
+    Pick(usize),
+    /// Write an answer of one's own.
+    Other,
+    /// Send the options checked, when several may be.
+    Done,
+    /// Escape: the questions go unanswered. It is not shown.
+    Dismiss,
+}
+
 impl Choice {
     /// The choices of `topic`, in the order shown. `remembers`: the host can save a rule.
     fn of(topic: &Topic, remembers: bool) -> Vec<Self> {
@@ -95,7 +109,21 @@ impl Choice {
                 Self::ExitPlan(PlanChoice::Manual),
                 Self::ExitPlan(PlanChoice::KeepPlanning),
             ],
+            // The choices of the question shown come from the dialog, which knows which it is.
+            Topic::Inquiry(_) => Vec::new(),
         }
+    }
+
+    /// The choices of `question`, the one of an inquiry shown.
+    fn of_inquiry(question: &InquiryQuestion) -> Vec<Self> {
+        let mut choices = (0..question.options.len())
+            .map(|at| Self::Inquiry(InquiryChoice::Pick(at)))
+            .collect::<Vec<_>>();
+        choices.push(Self::Inquiry(InquiryChoice::Other));
+        if question.multi_select {
+            choices.push(Self::Inquiry(InquiryChoice::Done));
+        }
+        choices
     }
 
     /// The no of `topic`, which Escape picks without a word.
@@ -104,6 +132,7 @@ impl Choice {
             Topic::Call { .. } => Self::Call(CallChoice::No),
             Topic::EnterPlan => Self::EnterPlan(EnterChoice::Decline),
             Topic::ExitPlan { .. } => Self::ExitPlan(PlanChoice::KeepPlanning),
+            Topic::Inquiry(_) => Self::Inquiry(InquiryChoice::Dismiss),
         }
     }
 
@@ -125,6 +154,18 @@ pub struct Decision {
     pub rule: Option<String>,
     /// What the user typed for the model, for a choice that says something.
     pub instruction: Option<String>,
+    /// The answers to an inquiry, by the text of each question answered; empty otherwise.
+    pub replies: BTreeMap<String, Reply>,
+}
+
+/// How far the user is in the questions of an inquiry.
+#[derive(Debug, Default)]
+struct Answering {
+    /// The question shown.
+    index: usize,
+    /// The options checked of that question, when several may be.
+    checked: BTreeSet<usize>,
+    replies: BTreeMap<String, Reply>,
 }
 
 #[derive(Debug)]
@@ -139,8 +180,10 @@ pub struct Dialog {
     remembers: bool,
     queue: VecDeque<Pending>,
     selected: usize,
-    /// What the user types after choosing to say what to do instead.
+    /// What the user types after choosing to say what to do instead, or their own answer to the
+    /// question of an inquiry.
     instruction: Option<String>,
+    answering: Answering,
     /// When the question in front came up.
     shown: Option<Instant>,
     /// How far the plan in front is scrolled, in rows.
@@ -189,8 +232,27 @@ impl Dialog {
         (usize::from(self.is_open()), self.queue.len())
     }
 
+    /// The question of the inquiry in front that is shown, its place and the count; `None`
+    /// when the question in front is not an inquiry.
+    pub fn inquiry(&self) -> Option<(&InquiryQuestion, usize, usize)> {
+        let Topic::Inquiry(inquiry) = &self.question()?.topic else {
+            return None;
+        };
+        let questions = inquiry.questions();
+        let index = self.answering.index;
+        Some((questions.get(index)?, index + 1, questions.len()))
+    }
+
+    /// Whether option `at` of the question shown is checked.
+    pub fn is_checked(&self, at: usize) -> bool {
+        self.answering.checked.contains(&at)
+    }
+
     /// What the user can choose for the question in front, in the order shown.
     pub fn choices(&self) -> Vec<Choice> {
+        if let Some((question, _, _)) = self.inquiry() {
+            return Choice::of_inquiry(question);
+        }
         self.question()
             .map(|question| Choice::of(&question.topic, self.remembers))
             .unwrap_or_default()
@@ -248,6 +310,9 @@ impl Dialog {
     /// confirmation sends it.
     pub fn confirm(&mut self) -> Option<Decision> {
         let choice = *self.choices().get(self.selected)?;
+        if let Choice::Inquiry(choice) = choice {
+            return self.answer(choice);
+        }
         match (choice.says(), self.instruction.take()) {
             (true, None) => {
                 self.instruction = Some(String::new());
@@ -257,9 +322,11 @@ impl Dialog {
         }
     }
 
-    /// Escape: no, without a word.
+    /// Escape: no, without a word; an inquiry is left unanswered.
     pub fn refuse(&mut self) -> Option<Decision> {
         let choice = Choice::refusal(&self.question()?.topic);
+        // The answers given so far go with the refusal.
+        self.answering = Answering::default();
         self.resolve(choice, None)
     }
 
@@ -282,6 +349,66 @@ impl Dialog {
         self.instruction = None;
         self.scroll = 0;
         self.shown = None;
+        self.answering = Answering::default();
+    }
+
+    /// `choice` on the question of an inquiry shown: a single option answers it; with several
+    /// allowed, an option is checked or unchecked and `Done` answers with the ones checked; `Other`
+    /// opens the text, and confirming the text answers with it. The last answer decides.
+    fn answer(&mut self, choice: InquiryChoice) -> Option<Decision> {
+        let (question, _, _) = self.inquiry()?;
+        let text = question.question.clone();
+        let multi_select = question.multi_select;
+        let labels = question
+            .options
+            .iter()
+            .map(|option| option.label.clone())
+            .collect::<Vec<_>>();
+        let reply = match choice {
+            InquiryChoice::Pick(at) if multi_select => {
+                if !self.answering.checked.remove(&at) {
+                    self.answering.checked.insert(at);
+                }
+                return None;
+            }
+            InquiryChoice::Pick(at) => Some(Reply::Picked(vec![labels[at].clone()])),
+            InquiryChoice::Done => {
+                let picked = self
+                    .answering
+                    .checked
+                    .iter()
+                    .map(|&at| labels[at].clone())
+                    .collect::<Vec<_>>();
+                // Nothing checked: the question stays, it is not skipped.
+                if picked.is_empty() {
+                    return None;
+                }
+                Some(Reply::Picked(picked))
+            }
+            InquiryChoice::Other => match self.instruction.take() {
+                None => {
+                    self.instruction = Some(String::new());
+                    return None;
+                }
+                Some(written) => {
+                    let written = written.trim().to_owned();
+                    (!written.is_empty()).then_some(Reply::Wrote(written))
+                }
+            },
+            // Not shown: Escape refuses without the dialog.
+            InquiryChoice::Dismiss => return self.refuse(),
+        };
+        if let Some(reply) = reply {
+            self.answering.replies.insert(text, reply);
+        }
+        self.answering.index += 1;
+        self.answering.checked.clear();
+        self.selected = 0;
+        self.instruction = None;
+        if self.inquiry().is_some() {
+            return None;
+        }
+        self.resolve(Choice::Inquiry(choice), None)
     }
 
     fn resolve(&mut self, choice: Choice, instruction: Option<String>) -> Option<Decision> {
@@ -290,6 +417,7 @@ impl Dialog {
         self.instruction = None;
         self.scroll = 0;
         self.shown = (!self.queue.is_empty()).then(Instant::now);
+        let replies = std::mem::take(&mut self.answering).replies;
         let rule = match question.topic {
             Topic::Call { rule, .. } => rule,
             _ => None,
@@ -299,6 +427,7 @@ impl Dialog {
             choice,
             rule,
             instruction: instruction.filter(|text| !text.trim().is_empty()),
+            replies,
         })
     }
 }
@@ -545,6 +674,107 @@ mod tests {
             !dialog.settled(Instant::now()),
             "the next question settles anew"
         );
+    }
+
+    fn inquiry() -> Question {
+        let option = |label: &str| tmrw_core::InquiryOption {
+            label: label.into(),
+            description: "-".into(),
+            preview: None,
+        };
+        Question {
+            tool: "AskUserQuestion".into(),
+            agent: None,
+            topic: Topic::Inquiry(
+                tmrw_core::Inquiry::new(vec![
+                    InquiryQuestion {
+                        question: "Which library?".into(),
+                        header: "Library".into(),
+                        options: vec![option("chrono"), option("time")],
+                        multi_select: false,
+                    },
+                    InquiryQuestion {
+                        question: "Which targets?".into(),
+                        header: "Targets".into(),
+                        options: vec![option("Linux"), option("macOS"), option("Windows")],
+                        multi_select: true,
+                    },
+                    InquiryQuestion {
+                        question: "Anything else?".into(),
+                        header: "Notes".into(),
+                        options: vec![option("No"), option("Yes")],
+                        multi_select: false,
+                    },
+                ])
+                .unwrap(),
+            ),
+        }
+    }
+
+    #[test]
+    fn an_inquiry_is_answered_question_by_question_with_picks_checks_and_text() {
+        let mut dialog = Dialog::new(true);
+        dialog.push("q".into(), inquiry());
+        let pick = |at| Choice::Inquiry(InquiryChoice::Pick(at));
+        assert_eq!(
+            dialog.choices(),
+            [pick(0), pick(1), Choice::Inquiry(InquiryChoice::Other)]
+        );
+        assert_eq!(dialog.pick(2), None, "one answer of three");
+        assert_eq!(dialog.inquiry().unwrap().1, 2);
+
+        assert_eq!(
+            dialog.choices(),
+            [
+                pick(0),
+                pick(1),
+                pick(2),
+                Choice::Inquiry(InquiryChoice::Other),
+                Choice::Inquiry(InquiryChoice::Done)
+            ]
+        );
+        dialog.pick(3);
+        dialog.pick(1);
+        dialog.pick(3);
+        dialog.pick(2);
+        assert!(dialog.is_checked(1) && !dialog.is_checked(2));
+        assert_eq!(dialog.pick(5), None);
+
+        dialog.pick(3);
+        assert_eq!(dialog.instruction(), Some(""));
+        dialog.insert("keep the API stable");
+        let decision = dialog.confirm().unwrap();
+
+        assert_eq!(decision.choice, Choice::Inquiry(InquiryChoice::Other));
+        let replies = decision.replies;
+        assert_eq!(
+            replies["Which library?"],
+            Reply::Picked(vec!["time".into()])
+        );
+        assert_eq!(
+            replies["Which targets?"],
+            Reply::Picked(vec!["Linux".into(), "macOS".into()])
+        );
+        assert_eq!(
+            replies["Anything else?"],
+            Reply::Wrote("keep the API stable".into())
+        );
+        assert!(!dialog.is_open());
+    }
+
+    #[test]
+    fn escape_leaves_an_inquiry_unanswered() {
+        let mut dialog = Dialog::new(true);
+        dialog.push("q".into(), inquiry());
+        assert!(
+            !dialog.settled(Instant::now()),
+            "questions with choices wait too"
+        );
+        dialog.pick(1);
+        let decision = dialog.refuse().unwrap();
+        assert_eq!(decision.choice, Choice::Inquiry(InquiryChoice::Dismiss));
+        assert!(decision.replies.is_empty());
+        assert_eq!(dialog.inquiry(), None);
     }
 
     #[test]

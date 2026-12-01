@@ -27,7 +27,9 @@ use tmrw_provider::{
     AccountSwitch, CacheTurn, Effort, ErrorKind, ImageSource, Message, ModelFallback,
     SharedMessage, StopReason, ToolContent, Usage,
 };
-pub use tmrw_tools::{Answer, ApprovedMode, Question, Topic};
+pub use tmrw_tools::{
+    Answer, ApprovedMode, Inquiry, InquiryOption, InquiryQuestion, Question, Reply, Topic,
+};
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use chapter::chapter_text;

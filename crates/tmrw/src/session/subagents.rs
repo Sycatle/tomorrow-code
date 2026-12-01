@@ -14,10 +14,10 @@ use tmrw_core::{
 };
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
-    ApplyPatch, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools, Edit, ExtensionRoots,
-    FileState, Glob, Grep, NotebookEdit, Read, Shells, Skill, SkillDef, SubagentRun, Task,
-    TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite, Tool,
-    ToolRegistry, WebFetch, WebSearch, load_agents, load_skills,
+    ApplyPatch, AskUserQuestion, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools, Edit,
+    ExtensionRoots, FileState, Glob, Grep, NotebookEdit, Read, Shells, Skill, SkillDef,
+    SubagentRun, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoList,
+    TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, load_agents, load_skills,
 };
 
 use super::permissions::{Guard, Guarded};
@@ -254,6 +254,13 @@ impl Host {
         if self.tasks == TaskTools::TodoWrite {
             tools.register(Guarded::new(
                 TodoWrite::new(TodoList::default()),
+                &self.guard,
+            ));
+        }
+        // Like `claude -p`, a session nobody watches does not offer it.
+        if self.guard.permissions().can_ask() {
+            tools.register(Guarded::new(
+                AskUserQuestion::for_model(&active.model),
                 &self.guard,
             ));
         }
