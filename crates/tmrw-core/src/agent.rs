@@ -133,6 +133,7 @@ impl Core {
         let desk = Desk::new(id.clone(), event_tx.clone());
         let effort = EffortState::new(config.effort, history.noticed());
         let frozen_bytes = history.frozen_bytes();
+        let caller = (id.0.as_str().into(), config.model.as_str().into());
         let session = Session {
             outputs: ToolOutputs::new(id.clone(), self.tool_output.clone(), config.journal.clone()),
             id,
@@ -169,6 +170,8 @@ impl Core {
             reads_images: capabilities.images,
             relay: Relay::new(&self.context.relay),
             warmer: None,
+            prompt_id: None,
+            caller,
         };
         tokio::spawn(run_session(session, command_rx, desk));
         (command_tx, event_rx)
@@ -216,6 +219,10 @@ pub(crate) struct Session {
     pub(crate) relay: Relay,
     /// The subagent whose first call writes the prefix its siblings wait for.
     pub(crate) warmer: Option<Warmer>,
+    /// The prompt of the person the session works for; a subagent's is its parent's.
+    pub(crate) prompt_id: Option<Arc<str>>,
+    /// The session id and the model as each tool call is told them, shared.
+    pub(crate) caller: (Arc<str>, Arc<str>),
 }
 
 /// The event receiver was dropped: nobody listens, so the session stops.
@@ -312,6 +319,7 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
                         return;
                     }
                     turn = true;
+                    session.prompt_id = Some(crate::uuid());
                     session.record_prompt(text, images).await;
                     until_interrupted(
                         session.run_turn(),
@@ -825,10 +833,12 @@ impl Session {
             return Err(Failure::error(format!("Unknown tool: {name}")));
         };
         let caller = Caller {
-            session: self.id.0.clone(),
-            model: self.model.clone(),
+            session: self.caller.0.clone(),
+            model: self.caller.1.clone(),
             depth: self.depth,
             call: id.clone(),
+            prompt_id: self.prompt_id.clone(),
+            effort: self.effort.in_force(),
         };
         let call = CALLER.scope(caller, tool.call_content(input));
         let call = async {

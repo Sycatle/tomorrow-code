@@ -27,6 +27,7 @@ Machine au repos, un seul cargo à la fois. Un lot qui change les chiffres refai
 
 - `tmrw-core` : boucle d'agent, `spawn` (`Command` en entrée, `Event` en sortie), sous-agents.
 - `tmrw-provider` : Anthropic (OAuth, comptes, quotas), OpenAI, Gemini, endpoints compatibles.
+- `tmrw-hooks` : hooks au protocole de Claude Code (config, matchers, handlers, réponses).
 - `tmrw-tools`, `tmrw-sandbox`, `tmrw-policy`, `tmrw-mcp`, `tmrw-context`, `tmrw-config`, `tmrw-store`
   (journal SQLite), `tmrw-tui`.
 - `tmrw` : CLI, headless (`-p`), banc du corpus (`tmrw bench`).

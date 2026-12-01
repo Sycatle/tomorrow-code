@@ -43,6 +43,27 @@ pub use tmrw_context::{
 #[serde(transparent)]
 pub struct SessionId(pub String);
 
+/// A random version 4 UUID: the id of a prompt. One allocation: a prompt pays no more.
+pub(crate) fn uuid() -> std::sync::Arc<str> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("the system provides randomness");
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let mut text = [0u8; 36];
+    let mut at = 0;
+    for (index, byte) in bytes.iter().enumerate() {
+        if matches!(index, 4 | 6 | 8 | 10) {
+            text[at] = b'-';
+            at += 1;
+        }
+        text[at] = HEX[usize::from(byte >> 4)];
+        text[at + 1] = HEX[usize::from(byte & 0x0f)];
+        at += 2;
+    }
+    std::str::from_utf8(&text).map_or_else(|_| "".into(), Into::into)
+}
+
 /// What a session is told. The session is the one of the channel: [`Core::open`] gives each its own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

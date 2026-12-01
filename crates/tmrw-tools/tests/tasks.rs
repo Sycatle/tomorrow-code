@@ -31,6 +31,8 @@ async fn call(session: &str, tool: &impl Tool, input: Value) -> String {
         model: "m".into(),
         depth: 0,
         call: "toolu_test".into(),
+        prompt_id: None,
+        effort: None,
     };
     CALLER.scope(caller, tool.call(input)).await.unwrap()
 }

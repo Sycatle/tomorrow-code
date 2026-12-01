@@ -37,6 +37,8 @@ mimalloc = { version = "0.1.52", default-features = false, features = ["no_thp"]
 nix = { version = "0.31.4", default-features = false, features = ["signal"] }
 perf-event2 = "0.7.4"
 # No default features: the calendar widget and the macros are not used.
+# Hook matchers that are regular expressions; already in the tree through `globset` and `grep-regex`.
+regex = "1.13.2"
 ratatui = { version = "0.30.0", default-features = false, features = ["crossterm", "underline-color"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 rmcp = { version = "3.12.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }
@@ -54,6 +56,7 @@ tmrw = { path = "crates/tmrw" }
 tmrw-config = { path = "crates/tmrw-config" }
 tmrw-context = { path = "crates/tmrw-context" }
 tmrw-core = { path = "crates/tmrw-core" }
+tmrw-hooks = { path = "crates/tmrw-hooks" }
 tmrw-mcp = { path = "crates/tmrw-mcp" }
 tmrw-policy = { path = "crates/tmrw-policy" }
 tmrw-provider = { path = "crates/tmrw-provider" }

@@ -1,0 +1,394 @@
+//! The hooks of a session (`tmrw-hooks`): which settings files may define them, and the tool
+//! events of Claude Code around each call (`PreToolUse`, `PermissionRequest`, `PostToolUse`,
+//! `PostToolUseFailure`).
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tmrw_hooks::{
+    Common, Fire, HookEnv, HookEvent, HookSet, Hooks, Origin, Outcome, RequestVerdict,
+};
+use tmrw_policy::{Mode, Policy, SettingsFiles, Source};
+use tmrw_provider::{ResultBlock, ToolContent};
+use tmrw_tools::Caller;
+
+use super::permissions::Audience;
+
+/// Where the settings files of a session are.
+pub struct HookSources<'a> {
+    pub cwd: &'a Path,
+    /// The project root: the git repository that holds `cwd`, else `cwd`.
+    pub root: &'a Path,
+    pub home: Option<&'a Path>,
+    /// `~/.claude`, or `$CLAUDE_CONFIG_DIR`.
+    pub config_dir: Option<&'a Path>,
+    /// `~/.config/tmrw`.
+    pub tmrw_dir: Option<&'a Path>,
+}
+
+/// The tool events of a session's hooks.
+#[derive(Debug, Clone, Default)]
+pub struct ToolHooks {
+    hooks: Hooks,
+    cwd: PathBuf,
+    /// The journal, which `transcript_path` names.
+    transcript: Option<PathBuf>,
+}
+
+impl ToolHooks {
+    /// Reads the `hooks` of the settings files of Claude Code and tmrw, user ones first.
+    ///
+    /// `-p` runs every hook, as `claude -p` does: the folder counts as trusted. At the terminal,
+    /// Claude Code holds the hooks back until the person trusts the folder; tmrw has no such
+    /// dialog yet, so it runs the user's own hooks and holds back those of the project's files,
+    /// which a cloned repository brings, with a warning.
+    pub fn load(
+        sources: &HookSources<'_>,
+        audience: Audience,
+        transcript: Option<PathBuf>,
+        warnings: &mut Vec<String>,
+    ) -> Self {
+        let mut found = Vec::new();
+        if let Some(config_dir) = sources.config_dir {
+            found.push(SettingsFiles::read(sources.root, config_dir));
+        }
+        if let Some(tmrw_dir) = sources.tmrw_dir {
+            found.push(SettingsFiles::read_user_tmrw(tmrw_dir));
+        }
+        let mut files = found
+            .iter()
+            .flat_map(SettingsFiles::files)
+            .collect::<Vec<_>>();
+        // From the least specific to the most, as `disableAllHooks` wants.
+        files.sort_by_key(|file| match file.source() {
+            Source::User => 0,
+            Source::Project => 1,
+            Source::Local | Source::Cli => 2,
+        });
+        let mut set = HookSet::default();
+        let mut held_back = Vec::new();
+        for file in files {
+            let Ok(settings) = serde_json::from_str::<Value>(file.json()) else {
+                // The policy refuses every call over a file it cannot read, and says so.
+                continue;
+            };
+            let defines_hooks = settings.get("hooks").is_some();
+            if audience == Audience::Terminal && file.source() != Source::User {
+                if defines_hooks {
+                    held_back.push(file.path().display().to_string());
+                }
+                continue;
+            }
+            for warning in set.add_settings(Origin::Settings(file.source()), &settings) {
+                warnings.push(format!("{}: {warning}", file.path().display()));
+            }
+        }
+        if !held_back.is_empty() {
+            warnings.push(format!(
+                "the hooks of {} do not run: tmrw cannot ask yet whether this folder is trusted",
+                held_back.join(", ")
+            ));
+        }
+        let env = HookEnv {
+            cwd: sources.cwd.to_path_buf(),
+            project_dir: sources.cwd.to_path_buf(),
+            spill_dir: tmrw_tools::scratch_dir().join("hooks"),
+        };
+        let conditions = Policy::new(Mode::Default, sources.cwd, sources.home);
+        Self {
+            hooks: Hooks::new(set, env, conditions),
+            cwd: sources.cwd.to_path_buf(),
+            transcript,
+        }
+    }
+
+    pub fn listens(&self, event: HookEvent) -> bool {
+        self.hooks.listens(event)
+    }
+
+    /// Whether some hook listens to a tool event: when none does, a call needs nothing of them.
+    pub fn listens_to_tools(&self) -> bool {
+        [
+            HookEvent::PreToolUse,
+            HookEvent::PermissionRequest,
+            HookEvent::PostToolUse,
+            HookEvent::PostToolUseFailure,
+        ]
+        .into_iter()
+        .any(|event| self.listens(event))
+    }
+
+    /// The tool events of the call `caller` makes, in `cwd`, the directory of the session's
+    /// shell; `None` is where the session started.
+    pub fn for_call(&self, caller: Caller, cwd: Option<PathBuf>) -> CallHooks<'_> {
+        CallHooks {
+            cwd: cwd.unwrap_or_else(|| self.cwd.clone()),
+            hooks: self,
+            caller,
+        }
+    }
+}
+
+/// The tool events of one call: its session and the id of its `tool_use` block.
+pub struct CallHooks<'a> {
+    hooks: &'a ToolHooks,
+    caller: Caller,
+    /// Where the call runs: what `cwd` says and relative paths are relative to.
+    cwd: PathBuf,
+}
+
+impl CallHooks<'_> {
+    pub fn listens(&self, event: HookEvent) -> bool {
+        self.hooks.listens(event)
+    }
+
+    /// The input of a tool event: the common fields, the tool, its input with absolute file
+    /// paths, and the id of the call.
+    fn tool_event(&self, event: HookEvent, tool: &str, input: &Value, mode: &str) -> Fire {
+        let common = Common {
+            session_id: self.caller.session.to_string(),
+            transcript_path: self.hooks.transcript.clone(),
+            cwd: self.cwd.clone(),
+            permission_mode: Some(mode.to_owned()),
+        };
+        let mut fire = Fire::new(event, &common).tool_call(tool, &self.absolute_paths(input));
+        if let Some(prompt) = &self.caller.prompt_id {
+            fire = fire.field("prompt_id", prompt.to_string());
+        }
+        if let Some(effort) = self.caller.effort {
+            fire = fire.field("effort", json!({ "level": effort.as_str() }));
+        }
+        match event {
+            HookEvent::PermissionRequest => fire,
+            _ => fire.field("tool_use_id", self.caller.call.to_string()),
+        }
+    }
+
+    /// `file_path` and `notebook_path` made absolute, as Claude Code gives them to hooks: a hook
+    /// that matches on paths cannot be bypassed by a relative spelling.
+    fn absolute_paths(&self, input: &Value) -> Value {
+        let mut input = input.clone();
+        for key in ["file_path", "notebook_path"] {
+            if let Some(path) = input.get(key).and_then(Value::as_str)
+                && Path::new(path).is_relative()
+            {
+                input[key] = self.cwd.join(path).display().to_string().into();
+            }
+        }
+        input
+    }
+
+    pub async fn pre_tool_use(&self, tool: &str, input: &Value, mode: &str) -> Outcome {
+        let fire = self.tool_event(HookEvent::PreToolUse, tool, input, mode);
+        self.hooks.hooks.fire(fire).await
+    }
+
+    /// `suggestion` is the allow rule the person would be offered, which the hooks read in
+    /// `permission_suggestions`.
+    pub async fn permission_request(
+        &self,
+        tool: &str,
+        input: &Value,
+        mode: &str,
+        suggestion: Option<&str>,
+    ) -> Option<RequestVerdict> {
+        let suggestions = suggestion
+            .map(permission_suggestion)
+            .into_iter()
+            .collect::<Vec<_>>();
+        let fire = self
+            .tool_event(HookEvent::PermissionRequest, tool, input, mode)
+            .field("permission_suggestions", suggestions);
+        self.hooks.hooks.fire(fire).await.request_verdict().cloned()
+    }
+
+    pub async fn post_tool_use(
+        &self,
+        tool: &str,
+        input: &Value,
+        response: &ToolContent,
+        duration: Duration,
+        mode: &str,
+    ) -> Outcome {
+        let fire = self
+            .tool_event(HookEvent::PostToolUse, tool, input, mode)
+            .field("tool_response", tool_response(tool, response))
+            .field("duration_ms", millis(duration));
+        self.hooks.hooks.fire(fire).await
+    }
+
+    pub async fn post_tool_use_failure(
+        &self,
+        tool: &str,
+        input: &Value,
+        error: &str,
+        duration: Duration,
+        mode: &str,
+    ) -> Outcome {
+        let fire = self
+            .tool_event(HookEvent::PostToolUseFailure, tool, input, mode)
+            .field("error", error)
+            .field("is_interrupt", false)
+            .field("duration_ms", millis(duration));
+        self.hooks.hooks.fire(fire).await
+    }
+}
+
+/// An allow rule, `Tool(content)` or `Tool`, as a permission update entry that would keep it in
+/// the local settings.
+fn permission_suggestion(rule: &str) -> Value {
+    let rule = match rule.split_once('(') {
+        Some((tool, content)) => json!({
+            "toolName": tool,
+            "ruleContent": content.strip_suffix(')').unwrap_or(content),
+        }),
+        None => json!({ "toolName": rule }),
+    };
+    json!({
+        "type": "addRules",
+        "rules": [rule],
+        "behavior": "allow",
+        "destination": "localSettings",
+    })
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// What `PostToolUse` hooks read as `tool_response`: the output object of Bash, the text of the
+/// other tools.
+fn tool_response(tool: &str, content: &ToolContent) -> Value {
+    match tool {
+        "Bash" => json!({
+            "stdout": content.text(),
+            "stderr": "",
+            "interrupted": false,
+            "isImage": false,
+            "noOutputExpected": false,
+        }),
+        _ => content.text().into(),
+    }
+}
+
+/// The output a `PostToolUse` hook gave in place of the tool's: a string, the output object of
+/// Bash, or content blocks of an MCP tool. Another shape is ignored, as Claude Code ignores a
+/// value that does not match the tool's output.
+pub fn replaced_output(value: &Value) -> Option<ToolContent> {
+    match value {
+        Value::String(text) => Some(ToolContent::Text(text.clone())),
+        Value::Object(object) => {
+            let stdout = object.get("stdout")?.as_str()?;
+            let stderr = object.get("stderr").and_then(Value::as_str).unwrap_or("");
+            Some(ToolContent::Text(match stderr.is_empty() {
+                true => stdout.to_owned(),
+                false => format!("{stdout}\n{stderr}"),
+            }))
+        }
+        Value::Array(blocks) => blocks
+            .iter()
+            .map(|block| {
+                let text = block.get("text")?.as_str()?;
+                (block.get("type")?.as_str()? == "text").then(|| ResultBlock::Text {
+                    text: text.to_owned(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(ToolContent::Blocks),
+        _ => None,
+    }
+}
+
+/// `content` followed by the system reminders of hooks, which the model reads with the result.
+pub fn with_reminders(content: ToolContent, reminders: Vec<String>) -> ToolContent {
+    if reminders.is_empty() {
+        return content;
+    }
+    match content {
+        ToolContent::Text(text) => ToolContent::Text(
+            std::iter::once(text)
+                .chain(reminders)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        ToolContent::Blocks(mut blocks) => {
+            blocks.extend(reminders.into_iter().map(|text| ResultBlock::Text { text }));
+            ToolContent::Blocks(blocks)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_replaced_output_takes_a_string_the_bash_object_or_text_blocks() {
+        assert_eq!(
+            replaced_output(&json!("x")),
+            Some(ToolContent::Text("x".into()))
+        );
+        assert_eq!(
+            replaced_output(&json!({"stdout": "[redacted]", "stderr": "", "interrupted": false})),
+            Some(ToolContent::Text("[redacted]".into()))
+        );
+        assert_eq!(
+            replaced_output(&json!([{"type": "text", "text": "a"}])),
+            Some(ToolContent::Blocks(vec![ResultBlock::Text {
+                text: "a".into()
+            }]))
+        );
+        assert_eq!(replaced_output(&json!({"filePath": "/a"})), None);
+        assert_eq!(replaced_output(&json!(3)), None);
+    }
+
+    /// A user file with a `Stop` hook and a project file with a `PreToolUse` hook.
+    fn load(audience: Audience) -> (ToolHooks, Vec<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let (config, work) = (dir.path().join("claude"), dir.path().join("work"));
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::create_dir_all(work.join(".claude")).unwrap();
+        let hook = |event: &str| json!({"hooks": {event: [{"hooks": [{"command": "true"}]}]}});
+        std::fs::write(config.join("settings.json"), hook("Stop").to_string()).unwrap();
+        std::fs::write(
+            work.join(".claude/settings.json"),
+            hook("PreToolUse").to_string(),
+        )
+        .unwrap();
+        let mut warnings = Vec::new();
+        let sources = HookSources {
+            cwd: &work,
+            root: &work,
+            home: None,
+            config_dir: Some(&config),
+            tmrw_dir: None,
+        };
+        let hooks = ToolHooks::load(&sources, audience, None, &mut warnings);
+        (hooks, warnings)
+    }
+
+    #[test]
+    fn headless_runs_every_hook_and_the_terminal_holds_back_the_project_ones() {
+        let (headless, warnings) = load(Audience::Headless);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(headless.listens(HookEvent::Stop));
+        assert!(headless.listens(HookEvent::PreToolUse));
+
+        let (terminal, warnings) = load(Audience::Terminal);
+        assert!(terminal.listens(HookEvent::Stop));
+        assert!(!terminal.listens(HookEvent::PreToolUse));
+        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings[0].contains(".claude/settings.json"),
+            "{warnings:?}"
+        );
+        assert!(warnings[0].contains("trusted"), "{warnings:?}");
+    }
+
+    #[test]
+    fn reminders_follow_the_result() {
+        let content = with_reminders(ToolContent::Text("out".into()), vec!["<r>".into()]);
+        assert_eq!(content, ToolContent::Text("out\n<r>".into()));
+    }
+}

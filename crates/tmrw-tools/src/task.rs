@@ -36,12 +36,19 @@ tokio::task_local! {
 /// The session that runs a tool call.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Caller {
-    pub session: String,
-    pub model: String,
+    /// Shared with the session: a call copies no string of it.
+    pub session: Arc<str>,
+    pub model: Arc<str>,
     /// 0 for the main conversation, 1 for its subagents, and so on.
     pub depth: u32,
-    /// The id of the `tool_use` block the model asked for the call with.
+    /// The id of the `tool_use` block the model asked for the call with, which hooks read as
+    /// `tool_use_id`.
     pub call: Arc<str>,
+    /// The prompt of the person the call works for, which hooks read as `prompt_id`; `None`
+    /// before the first one.
+    pub prompt_id: Option<Arc<str>>,
+    /// The effort the model works at, which hooks read as `effort.level`.
+    pub effort: Option<tmrw_provider::Effort>,
 }
 
 /// A subagent definition: a built-in one or a Markdown file of an `agents` folder of `.tmrw`,

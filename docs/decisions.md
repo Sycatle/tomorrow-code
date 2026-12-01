@@ -868,3 +868,15 @@ CodeMirror et de xterm.js, donc d'un bundler. Le binaire reste unique, le front 
 - `apiKeyHelper` et `forceLoginMethod` ne sont lus que dans le `settings.json` de l'utilisateur : la commande tourne
   hors sandbox, et tout fichier `.claude` d'un projet peut venir d'un dépôt cloné, d'un dossier vendu, d'un
   sous-module, ou du modèle lui-même en `bypassPermissions`.
+
+### Hooks : protocole de Claude Code 2.1.330, hors sandbox, confiance du dossier (2026-12-01)
+
+- Les hooks suivent Claude Code 2.1.330 : sa référence `hooks` et les messages de son binaire (entrée JSON sur stdin,
+  codes de sortie, sortie JSON validée, textes que lit le modèle). Crate `tmrw-hooks` : config, matchers, un trait par
+  type de handler, lecture des réponses. Les événements d'outils passent par la garde des outils (`Guarded`), qui tient
+  déjà le flux de permission dont `PreToolUse` et `PermissionRequest` font partie.
+- Un hook tourne avec les droits de l'utilisateur, hors sandbox, comme dans Claude Code : le sandbox borne ce que fait
+  le modèle, pas la config de l'utilisateur. Son `if` reprend la syntaxe des règles de permission.
+- Confiance : `tmrw -p` exécute les hooks de tous les fichiers, comme `claude -p`. Au terminal, Claude Code retient les
+  hooks jusqu'au dialogue de confiance du dossier ; tant que tmrw ne l'a pas, il exécute ceux de l'utilisateur et
+  retient ceux des fichiers du projet (`.claude/settings*.json`, `.tmrw/tmrw*.jsonc`), qu'un dépôt cloné apporte.

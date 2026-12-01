@@ -7,6 +7,7 @@
 //! core (MCP servers, background commands), in the background when the client asks for it. The
 //! [`Harness`] assembles the core from them.
 
+mod hooks;
 mod interface;
 mod permissions;
 mod plan;
@@ -35,9 +36,10 @@ use tmrw_tui::{SessionHost, Shell, Workspace};
 use tokio::sync::{mpsc, watch};
 
 use crate::cli::{Cli, LoginProvider, PermissionMode, PermissionPrompts};
+use hooks::{HookSources, ToolHooks};
 pub use interface::Interface;
-use permissions::Guarded;
 pub use permissions::{Audience, Permissions};
+use permissions::{Guard, Guarded};
 pub use plan::SessionPlan;
 use prompt_tool::PromptTool;
 use selection::ToolSelection;
@@ -221,6 +223,20 @@ impl Harness {
             .map_err(|error| format!("cannot read the instructions: {error}"))?
         };
         warnings.extend(instructions.warnings().iter().cloned());
+        let project_root = permissions.project_root();
+        let hooks = ToolHooks::load(
+            &HookSources {
+                cwd: &env.cwd,
+                root: &project_root,
+                home: home.as_deref(),
+                config_dir: config_dir.as_deref(),
+                tmrw_dir: tmrw_dir.as_deref(),
+            },
+            audience,
+            Some(env.journal.clone()),
+            warnings,
+        );
+        let guard = Guard::new(&permissions, hooks);
         let subagents = crate::settings::subagent_limit(&env.cwd, &env.vars);
         // Made absolute once, so that no `cd` changes which file it is, and sealed: no call may
         // write what the shell runs before each command.
@@ -238,7 +254,7 @@ impl Harness {
         settings.config = cli.mcp_config.clone();
         settings.strict = cli.strict_mcp_config;
         let (services, mcp_warnings) =
-            Services::start(settings, &permissions, startup, subagents).await?;
+            Services::start(settings, &guard, startup, subagents).await?;
         warnings.extend(mcp_warnings);
         // Only a client without a person at the screen hands the questions to a tool.
         if let Some(name) = &cli.permission_prompt_tool
@@ -284,7 +300,11 @@ impl Harness {
             audience == Audience::Terminal,
             warnings,
         );
-        let shell = UserShell::new(Guarded::new(bash.clone(), &permissions));
+        // The commands the user types are theirs: no hook runs on them.
+        let shell = UserShell::new(Guarded::new(
+            bash.clone(),
+            &Guard::new(&permissions, ToolHooks::default()),
+        ));
         let tools = subagents::registry(
             &env.cwd,
             &extensions,
@@ -304,7 +324,7 @@ impl Harness {
                 tasks,
                 boards: boards.clone(),
             },
-            &permissions,
+            &guard,
             bash,
             &services,
         );

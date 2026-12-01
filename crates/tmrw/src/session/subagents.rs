@@ -19,7 +19,7 @@ use tmrw_tools::{
     ToolRegistry, WebFetch, WebSearch, load_agents, load_skills,
 };
 
-use super::permissions::{Guarded, Permissions};
+use super::permissions::{Guard, Guarded};
 use super::selection::ToolSelection;
 use super::services::Services;
 use super::switcher::{Active, ActiveModel};
@@ -93,7 +93,7 @@ pub fn registry(
     extensions: &ExtensionRoots,
     recording: Recording,
     target: Target,
-    permissions: &Permissions,
+    guard: &Guard,
     bash: Bash,
     services: &Services,
 ) -> ToolFactory {
@@ -105,7 +105,7 @@ pub fn registry(
         active: target.active,
         effort: target.effort,
         context: target.context,
-        permissions: permissions.clone(),
+        guard: guard.clone(),
         bash: bash.with_shells(shells.clone()),
         shells: shells.clone(),
         skills: load_skills(extensions),
@@ -120,10 +120,10 @@ pub fn registry(
         // each call's conversation, so the main conversation and the subagents share them.
         let boards = target.boards;
         services.deferred().add([
-            Arc::new(Guarded::new(TaskCreate::new(boards.clone()), permissions)) as Arc<dyn Tool>,
-            Arc::new(Guarded::new(TaskGet::new(boards.clone()), permissions)),
-            Arc::new(Guarded::new(TaskList::new(boards.clone()), permissions)),
-            Arc::new(Guarded::new(TaskUpdate::new(boards), permissions)),
+            Arc::new(Guarded::new(TaskCreate::new(boards.clone()), guard)) as Arc<dyn Tool>,
+            Arc::new(Guarded::new(TaskGet::new(boards.clone()), guard)),
+            Arc::new(Guarded::new(TaskList::new(boards.clone()), guard)),
+            Arc::new(Guarded::new(TaskUpdate::new(boards), guard)),
         ]);
     }
     let runner = Subagents::new(
@@ -137,7 +137,7 @@ pub fn registry(
     let agents = load_agents(extensions);
     let task: Arc<dyn Tool> = Arc::new(Guarded::new(
         Task::new(background.clone(), runner.clone(), agents),
-        permissions,
+        guard,
     ));
     runner.install(&task);
     // The sessions of this factory on one model get the same tools: the specs are built for the
@@ -177,7 +177,8 @@ struct Host {
     active: ActiveModel,
     effort: Option<Effort>,
     context: Option<String>,
-    permissions: Permissions,
+    /// The permissions and the hooks every call goes through.
+    guard: Guard,
     /// Built once from the permissions, so that subagents run in the parent's sandbox.
     bash: Bash,
     shells: Arc<Shells>,
@@ -196,11 +197,10 @@ impl Host {
     /// a refused call takes none.
     fn changing(&self, tool: impl Tool + 'static) -> Guarded {
         match &self.checkpoints {
-            Some(checkpoints) => Guarded::new(
-                Checkpointed::new(tool, checkpoints.clone()),
-                &self.permissions,
-            ),
-            None => Guarded::new(tool, &self.permissions),
+            Some(checkpoints) => {
+                Guarded::new(Checkpointed::new(tool, checkpoints.clone()), &self.guard)
+            }
+            None => Guarded::new(tool, &self.guard),
         }
     }
 
@@ -210,9 +210,9 @@ impl Host {
         let capabilities = self.provider.capabilities(&active.model);
         let mut tools = ToolRegistry::new();
         let files = FileState::default();
-        tools.register(Guarded::new(Read::new(files.clone()), &self.permissions));
-        tools.register(Guarded::new(Grep::new(self.cwd.clone()), &self.permissions));
-        tools.register(Guarded::new(Glob::new(self.cwd.clone()), &self.permissions));
+        tools.register(Guarded::new(Read::new(files.clone()), &self.guard));
+        tools.register(Guarded::new(Grep::new(self.cwd.clone()), &self.guard));
+        tools.register(Guarded::new(Glob::new(self.cwd.clone()), &self.guard));
         tools.register(self.changing(self.bash.clone()));
         match profile.edit_format() {
             EditFormat::EditWrite => {
@@ -232,7 +232,7 @@ impl Host {
         if self.tasks == TaskTools::TodoWrite {
             tools.register(Guarded::new(
                 TodoWrite::new(TodoList::default()),
-                &self.permissions,
+                &self.guard,
             ));
         }
         // The page reader calls the raw provider: its tokens stay out of the run's turn statistics.
@@ -241,22 +241,30 @@ impl Host {
                 self.provider.clone(),
                 profile.fetch_model().unwrap_or(&active.model),
             ),
-            &self.permissions,
+            &self.guard,
         ));
         // WebSearch runs on the API side: the policy decides here whether the request carries it,
         // as nobody could answer a prompt later. It sits before `Task` and `ToolSearch`, which
         // carry the cache breakpoint, so that the position of every tool is the same all session.
-        if capabilities.server_tools && self.permissions.check("WebSearch", &json!({})).is_ok() {
-            tools.register(WebSearch::new(self.permissions.blocked_search_domains()));
+        if capabilities.server_tools
+            && self
+                .guard
+                .permissions()
+                .check("WebSearch", &json!({}))
+                .is_ok()
+        {
+            tools.register(WebSearch::new(
+                self.guard.permissions().blocked_search_domains(),
+            ));
         }
         tools.register(self.changing(NotebookEdit::new(files)));
         tools.register(Guarded::new(
             TaskStop::new(self.shells.clone()),
-            &self.permissions,
+            &self.guard,
         ));
         let skill = Skill::new(self.skills.clone());
-        if !skill.is_empty() && self.permissions.offers("Skill") {
-            tools.register(Guarded::new(skill, &self.permissions));
+        if !skill.is_empty() && self.guard.permissions().offers("Skill") {
+            tools.register(Guarded::new(skill, &self.guard));
         }
         tools.share_deferred(&self.deferred);
         tools

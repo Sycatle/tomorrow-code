@@ -31,11 +31,18 @@ pub enum AskKind {
     /// The call changes a protected path (settings, hooks, `.env`...): no rule allows it, only a
     /// person's answer for this call, or the `bypassPermissions` mode.
     Protected,
+    /// A `PreToolUse` hook asked for the person's confirmation (`permissionDecision: "ask"`).
+    Hook,
 }
 
 impl Ask {
     pub(crate) fn new(reason: String, kind: AskKind) -> Self {
         Self { reason, kind }
+    }
+
+    /// The question a `PreToolUse` hook puts to the person, with its reason.
+    pub fn from_hook(reason: String) -> Self {
+        Self::new(reason, AskKind::Hook)
     }
 
     pub fn reason(&self) -> &str {

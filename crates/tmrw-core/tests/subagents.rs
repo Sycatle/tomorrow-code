@@ -267,7 +267,7 @@ impl SubagentHost for TestHost {
         self.parents
             .lock()
             .unwrap()
-            .push(run.parent.session.clone());
+            .push(run.parent.session.to_string());
         Ok(Child {
             id: format!("child-{n}"),
             system: format!("child system: {}", run.agent.prompt),
@@ -724,6 +724,7 @@ async fn a_subagent_may_launch_one_more_layer_and_no_further() {
                 model: "m".into(),
                 depth: 2,
                 call: "toolu_deep".into(),
+                ..Caller::default()
             },
             core.task.call(task_input("Explore", "again")),
         )

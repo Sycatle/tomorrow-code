@@ -4,16 +4,20 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::time::Instant;
 
+use clap::ValueEnum;
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
+use tmrw_hooks::{HookEvent, PermissionUpdate, RequestVerdict, RuleBehavior, ToolVerdict};
 use tmrw_policy::{
     Ask, AskKind, Behavior, Confinement, DENIED_PREFIX, Decision, Mode, NetworkPolicy, Policy,
 };
 use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::{Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
-use tmrw_tools::{Answer, Bash, CALLER, Failure, Question, Tool, WorkingDirs, ask_user};
+use tmrw_tools::{Answer, Bash, CALLER, Caller, Failure, Question, Tool, WorkingDirs, ask_user};
 
+use super::hooks::{CallHooks, ToolHooks, replaced_output, with_reminders};
 use super::prompt_tool::PromptTool;
 use super::rules::{LocalSettings, rule_for, summarize};
 use crate::cli::PermissionMode;
@@ -162,6 +166,19 @@ impl Permissions {
             local,
             dirs: Arc::new(WorkingDirs::new(cwd.to_path_buf())),
         }
+    }
+
+    /// The mode as hooks read it in `permission_mode`: `manual` is `default` there.
+    pub fn mode_name(&self) -> &'static str {
+        match self.read().mode {
+            PermissionMode::Manual => PermissionMode::Default.name(),
+            mode => mode.name(),
+        }
+    }
+
+    /// The root of the project, where its settings files are.
+    pub fn project_root(&self) -> PathBuf {
+        self.read().policy.project_root().to_path_buf()
     }
 
     /// No call may change `file`, whatever the mode or the rules: the environment file Bash
@@ -366,22 +383,37 @@ impl Permissions {
 }
 
 impl Permissions {
-    /// What the policy decides, then, for a call that would ask, what the person answers: the
-    /// input the tool runs with. Bash gets `dangerouslyDisableSandbox` set from the policy, so
-    /// that an excluded command leaves the sandbox and a request the settings do not allow is
-    /// ignored.
-    async fn admit(&self, tool: &str, mut input: Value) -> Result<Value, String> {
-        // The relative paths of the call are where the session's shell is now.
+    /// What the policy decides, with what `PreToolUse` hooks said (`verdict`), then, for a call
+    /// that would ask, what `PermissionRequest` hooks or the person answer: the input the tool
+    /// runs with. A hook's `allow` skips what the mode alone would ask, not an ask or deny rule
+    /// nor a protected path; its `ask` puts a call the policy allows to the person. Relative
+    /// paths are where the session's shell is now. Bash gets `dangerouslyDisableSandbox` set
+    /// from the policy, so that an excluded command leaves the sandbox and a request the
+    /// settings do not allow is ignored.
+    async fn admit(
+        &self,
+        tool: &str,
+        mut input: Value,
+        verdict: &ToolVerdict,
+        hooks: &CallHooks<'_>,
+    ) -> Result<Value, String> {
         let session = CALLER
             .try_with(|caller| caller.session.clone())
             .unwrap_or_default();
         let current = self.dirs.current(&session);
         // The decision is taken before the wait: the lock is never held across it.
         let decision = self.read().policy.check_at(tool, &input, &current);
-        match decision {
-            Decision::Allow => {}
-            Decision::Deny(reason) => return Err(format!("{DENIED_PREFIX} {reason}.")),
-            Decision::Ask(ask) => input = self.consult(tool, input, &ask).await?,
+        match (decision, verdict) {
+            (Decision::Deny(reason), _) => return Err(format!("{DENIED_PREFIX} {reason}.")),
+            (Decision::Ask(ask), ToolVerdict::Allow) if ask.kind() == AskKind::Mode => {}
+            (Decision::Ask(ask), _) => {
+                input = self.consult(tool, input, &ask, hooks, &current).await?;
+            }
+            (Decision::Allow, ToolVerdict::Ask(reason)) => {
+                let ask = Ask::from_hook(reason.clone());
+                input = self.consult(tool, input, &ask, hooks, &current).await?;
+            }
+            (Decision::Allow, _) => {}
         }
         let live = self.read();
         if tool == "Bash"
@@ -393,12 +425,50 @@ impl Permissions {
         Ok(input)
     }
 
-    /// Puts a call that would ask to the person, when there is one, else to the prompt tool, and
-    /// returns the input to run it with. A run outside the sandbox is never put to them: no answer
-    /// grants it.
-    async fn consult(&self, tool: &str, input: Value, ask: &Ask) -> Result<Value, String> {
+    /// Puts a call that would ask to `PermissionRequest` hooks first, as Claude Code does, then to
+    /// the person when there is one, else to the prompt tool, and returns the input it runs with. A run outside the sandbox is never put to them:
+    /// no answer grants it.
+    async fn consult(
+        &self,
+        tool: &str,
+        input: Value,
+        ask: &Ask,
+        hooks: &CallHooks<'_>,
+        current: &Path,
+    ) -> Result<Value, String> {
         if ask.kind() == AskKind::SandboxEscape {
             return Err(self.unanswered(ask));
+        }
+        // The rule the person would be offered, which the hooks are told of too.
+        let rule = (ask.kind() != AskKind::Protected)
+            .then(|| rule_for(tool, &input, &self.cwd))
+            .flatten();
+        if hooks.listens(HookEvent::PermissionRequest) {
+            let mode = self.mode_name();
+            match hooks
+                .permission_request(tool, &input, mode, rule.as_deref())
+                .await
+            {
+                Some(RequestVerdict::Allow {
+                    updated_input,
+                    updated_permissions,
+                }) => {
+                    self.apply_updates(&updated_permissions);
+                    let Some(updated) = updated_input else {
+                        return Ok(input);
+                    };
+                    return self.recheck_hook(tool, updated, ask, current);
+                }
+                Some(RequestVerdict::Deny { message, .. }) => {
+                    return Err(match message.trim() {
+                        "" => format!(
+                            "{DENIED_PREFIX} a PermissionRequest hook denied this {tool} call."
+                        ),
+                        message => format!("{DENIED_PREFIX} {message}"),
+                    });
+                }
+                None => {}
+            }
         }
         if !self.audience.can_ask() {
             // No answer of the prompt tool settles a protected path.
@@ -415,15 +485,86 @@ impl Permissions {
             summary: summarize(tool, &input),
             reason: ask.reason().to_owned(),
             // An allow rule would not stop the question for a protected path: none is offered.
-            rule: (ask.kind() != AskKind::Protected)
-                .then(|| rule_for(tool, &input, &self.cwd))
-                .flatten(),
+            rule,
             agent: None,
         };
         match ask_user(question).await {
             None => Err(self.unanswered(ask)),
             Some(Answer::Allow) => Ok(input),
             Some(Answer::Deny { instruction }) => Err(declined(tool, instruction.as_deref())),
+        }
+    }
+
+    /// The input a `PermissionRequest` hook allowed in place of the call's, checked again: the
+    /// hook answered the question `asked`, not another. A deny rule refuses it, as does a run
+    /// outside the sandbox, which no answer grants, or a protected path that the call did not
+    /// touch.
+    fn recheck_hook(
+        &self,
+        tool: &str,
+        updated: Value,
+        asked: &Ask,
+        current: &Path,
+    ) -> Result<Value, String> {
+        match self.read().policy.check_at(tool, &updated, current) {
+            Decision::Deny(reason) => Err(format!("{DENIED_PREFIX} {reason}.")),
+            Decision::Ask(ask)
+                if ask.kind() == AskKind::SandboxEscape
+                    || (ask.kind() == AskKind::Protected && asked.kind() != AskKind::Protected) =>
+            {
+                Err(format!(
+                    "{DENIED_PREFIX} the input a PermissionRequest hook gave this {tool} call \
+                     needs more than the hook was asked: {ask}."
+                ))
+            }
+            _ => Ok(updated),
+        }
+    }
+
+    /// Applies the `updatedPermissions` of a `PermissionRequest` hook that allowed a call:
+    /// `addRules` for the session, saved in the local settings for an allow rule meant to last,
+    /// `setMode` and `addDirectories`.
+    fn apply_updates(&self, updates: &[PermissionUpdate]) {
+        for update in updates {
+            match update {
+                PermissionUpdate::AddRules {
+                    behavior,
+                    rules,
+                    lasting,
+                } => {
+                    let behavior = match behavior {
+                        RuleBehavior::Allow => Behavior::Allow,
+                        RuleBehavior::Ask => Behavior::Ask,
+                        RuleBehavior::Deny => Behavior::Deny,
+                    };
+                    self.write().policy.add_rules(behavior, rules);
+                    if behavior == Behavior::Allow && *lasting {
+                        for rule in rules {
+                            let _ = self.local.allow(rule);
+                        }
+                    }
+                }
+                PermissionUpdate::SetMode(mode) => {
+                    let Ok(mode) = PermissionMode::from_str(mode, false) else {
+                        continue;
+                    };
+                    let mut live = self.write();
+                    // Bypass only when the session was started with it available.
+                    if mode == PermissionMode::BypassPermissions
+                        && !live.bypass_offered
+                        && live.mode != PermissionMode::BypassPermissions
+                    {
+                        continue;
+                    }
+                    live.mode = mode;
+                    live.policy.set_mode(policy_mode(mode));
+                }
+                PermissionUpdate::AddDirectories(directories) => {
+                    for directory in directories {
+                        self.write().policy.add_directory(Path::new(directory));
+                    }
+                }
+            }
         }
     }
 }
@@ -463,17 +604,116 @@ fn policy_mode(mode: PermissionMode) -> Mode {
     }
 }
 
-/// Wraps a tool so that every call goes through [`Permissions::check`].
+/// What every tool call goes through: the permissions and the hooks of the session.
+#[derive(Debug, Clone)]
+pub struct Guard {
+    permissions: Permissions,
+    hooks: ToolHooks,
+}
+
+impl Guard {
+    pub fn new(permissions: &Permissions, hooks: ToolHooks) -> Self {
+        Self {
+            permissions: permissions.clone(),
+            hooks,
+        }
+    }
+
+    pub fn permissions(&self) -> &Permissions {
+        &self.permissions
+    }
+}
+
+/// Wraps a tool so that every call goes through the protocol of Claude Code: `PreToolUse`
+/// hooks, the permissions (and `PermissionRequest` hooks for a call that would ask), the tool,
+/// then `PostToolUse` or `PostToolUseFailure` hooks.
 pub struct Guarded {
     inner: Box<dyn Tool>,
-    permissions: Permissions,
+    guard: Guard,
 }
 
 impl Guarded {
-    pub fn new(inner: impl Tool + 'static, permissions: &Permissions) -> Self {
+    pub fn new(inner: impl Tool + 'static, guard: &Guard) -> Self {
         Self {
             inner: Box::new(inner),
-            permissions: permissions.clone(),
+            guard: guard.clone(),
+        }
+    }
+
+    /// `PreToolUse` hooks: their verdict, the input they give the call, and their context for the
+    /// model. A hook that denies ends the call here.
+    async fn pre_tool_use(
+        &self,
+        hooks: &CallHooks<'_>,
+        name: &str,
+        input: Value,
+    ) -> Result<(ToolVerdict, Value, Vec<String>), Failure> {
+        if !hooks.listens(HookEvent::PreToolUse) {
+            return Ok((ToolVerdict::None, input, Vec::new()));
+        }
+        let mode = self.guard.permissions.mode_name();
+        let outcome = hooks.pre_tool_use(name, &input, mode).await;
+        match outcome.tool_verdict() {
+            ToolVerdict::Deny(message) => Err(Failure::denied(message)),
+            // tmrw cannot hand a call over to resume it later: the call goes through the
+            // permission flow, as Claude Code does when it cannot defer.
+            ToolVerdict::Defer => Ok((ToolVerdict::None, input, outcome.reminders())),
+            verdict => {
+                let input = outcome.updated_input().cloned().unwrap_or(input);
+                Ok((verdict, input, outcome.reminders()))
+            }
+        }
+    }
+
+    /// `PostToolUse` or `PostToolUseFailure` hooks on what the tool did: the output a hook
+    /// replaces it with, and their reminders after it. A refusal fires neither.
+    async fn post_tool_use(
+        &self,
+        hooks: &CallHooks<'_>,
+        name: &str,
+        input: Option<Value>,
+        result: Result<ToolContent, Failure>,
+        started: Instant,
+        mut reminders: Vec<String>,
+    ) -> Result<ToolContent, Failure> {
+        let mode = self.guard.permissions.mode_name();
+        let duration = started.elapsed();
+        match result {
+            Ok(content)
+                if let Some(input) = &input
+                    && hooks.listens(HookEvent::PostToolUse) =>
+            {
+                let outcome = hooks
+                    .post_tool_use(name, input, &content, duration, mode)
+                    .await;
+                let content = outcome
+                    .updated_output()
+                    .and_then(replaced_output)
+                    .unwrap_or(content);
+                reminders.extend(outcome.reminders());
+                Ok(with_reminders(content, reminders))
+            }
+            Err(failure)
+                if let Some(input) = &input
+                    && !failure.is_denied()
+                    && hooks.listens(HookEvent::PostToolUseFailure) =>
+            {
+                let error = failure.content().text();
+                let outcome = hooks
+                    .post_tool_use_failure(name, input, &error, duration, mode)
+                    .await;
+                reminders.extend(outcome.reminders());
+                Err(Failure::error(with_reminders(
+                    failure.into_content(),
+                    reminders,
+                )))
+            }
+            Ok(content) => Ok(with_reminders(content, reminders)),
+            Err(failure) if failure.is_denied() => Err(failure),
+            Err(failure) => Err(Failure::error(with_reminders(
+                failure.into_content(),
+                reminders,
+            ))),
         }
     }
 }
@@ -504,11 +744,30 @@ impl Tool for Guarded {
     fn call_content(&self, input: Value) -> BoxFuture<'_, Result<ToolContent, Failure>> {
         Box::pin(async move {
             let name = self.inner.spec().name;
-            let input = match self.permissions.admit(&name, input).await {
+            let (caller, cwd) = match self.guard.hooks.listens_to_tools() {
+                true => {
+                    let caller = CALLER.try_with(Clone::clone).unwrap_or_default();
+                    let cwd = self.guard.permissions.dirs.current(&caller.session);
+                    (caller, Some(cwd))
+                }
+                false => (Caller::default(), None),
+            };
+            let hooks = self.guard.hooks.for_call(caller, cwd);
+            let (verdict, input, reminders) = self.pre_tool_use(&hooks, &name, input).await?;
+            let permissions = &self.guard.permissions;
+            // What the hooks after the call read: the input before the sandbox flag is set.
+            let asked_escape = input.get(SANDBOX_FLAG).cloned();
+            let input = match permissions.admit(&name, input, &verdict, &hooks).await {
                 Ok(input) => input,
                 Err(refusal) => return Err(Failure::denied(refusal)),
             };
-            match self.inner.call_content(input).await {
+            // The input is kept for the hooks that read it after the call, only when there are.
+            let kept = [HookEvent::PostToolUse, HookEvent::PostToolUseFailure]
+                .into_iter()
+                .any(|event| hooks.listens(event))
+                .then(|| without_injected_flag(&input, asked_escape));
+            let started = Instant::now();
+            let result = match self.inner.call_content(input).await {
                 // A command the sandbox kept off the network is a refused request.
                 Err(failure)
                     if name == "Bash"
@@ -523,9 +782,26 @@ impl Tool for Guarded {
                     )))
                 }
                 other => other,
-            }
+            };
+            self.post_tool_use(&hooks, &name, kept, result, started, reminders)
+                .await
         })
     }
+}
+
+/// The field of a Bash call that asks to run outside the sandbox, which the permissions set.
+const SANDBOX_FLAG: &str = "dangerouslyDisableSandbox";
+
+/// `input` with the sandbox flag as the call had it before the permissions set it.
+fn without_injected_flag(input: &Value, asked: Option<Value>) -> Value {
+    let mut input = input.clone();
+    if let Some(fields) = input.as_object_mut() {
+        match asked {
+            Some(asked) => fields.insert(SANDBOX_FLAG.to_owned(), asked),
+            None => fields.remove(SANDBOX_FLAG),
+        };
+    }
+    input
 }
 
 /// The sandbox rules the sandbox leaves out, as warnings.
@@ -851,6 +1127,18 @@ mod tests {
         Permissions::with_flags(policy, mode, &[], &[], Audience::Terminal, dir)
     }
 
+    /// What the permissions decide with no hook.
+    async fn admit(permissions: &Permissions, tool: &str, input: Value) -> Result<Value, String> {
+        permissions
+            .admit(
+                tool,
+                input,
+                &ToolVerdict::None,
+                &ToolHooks::default().for_call(Default::default(), None),
+            )
+            .await
+    }
+
     async fn admit_with(
         person: &Arc<Person>,
         permissions: &Permissions,
@@ -858,7 +1146,7 @@ mod tests {
         input: Value,
     ) -> Result<Value, String> {
         APPROVER
-            .scope(person.clone(), permissions.admit(tool, input))
+            .scope(person.clone(), admit(permissions, tool, input))
             .await
     }
 
@@ -913,7 +1201,7 @@ mod tests {
             Audience::Headless,
             dir.path(),
         );
-        let refusal = headless.admit("Edit", settings).await.unwrap_err();
+        let refusal = admit(&headless, "Edit", settings).await.unwrap_err();
         assert!(refusal.contains("protected path"), "{refusal}");
     }
 
@@ -956,7 +1244,7 @@ mod tests {
     async fn without_an_approver_or_in_headless_mode_a_call_that_would_ask_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let p = at_terminal(dir.path(), PermissionMode::Default);
-        let refusal = p.admit("Bash", bash("ls")).await.unwrap_err();
+        let refusal = admit(&p, "Bash", bash("ls")).await.unwrap_err();
         assert!(refusal.contains("cannot ask"), "{refusal}");
 
         let policy = Policy::new(Mode::Default, dir.path(), None);
@@ -991,6 +1279,48 @@ mod tests {
         let saved: Value = serde_json::from_str(&saved.unwrap()).unwrap();
         assert_eq!(saved["permissions"]["allow"], json!(["Bash(git log:*)"]));
         assert!(!dir.path().join(".claude").exists());
+    }
+
+    #[test]
+    fn an_input_a_permission_request_hook_rewrites_cannot_reach_a_protected_path_or_leave_the_sandbox()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::Default);
+        let asked = Ask::from_hook("a hook asked".into());
+        let mode_ask = match p.read().policy.check("Bash", &bash("ls")) {
+            Decision::Ask(ask) => ask,
+            other => panic!("Bash asks in default mode: {other:?}"),
+        };
+        assert_eq!(
+            p.recheck_hook("Bash", bash("ls -la"), &mode_ask, dir.path()),
+            Ok(bash("ls -la"))
+        );
+
+        let hook = json!({ "file_path": ".git/hooks/pre-commit", "content": "x" });
+        let refusal = p
+            .recheck_hook("Write", hook, &mode_ask, dir.path())
+            .unwrap_err();
+        assert!(refusal.contains("protected"), "{refusal}");
+
+        let mut policy = Policy::new(Mode::Default, dir.path(), None);
+        let settings = json!({ "sandbox": { "enabled": true } }).to_string();
+        policy
+            .add_settings(tmrw_policy::Source::User, dir.path(), &settings)
+            .unwrap();
+        policy.set_sandbox_available(true);
+        let sandboxed = Permissions::with_flags(
+            policy,
+            PermissionMode::Default,
+            &[],
+            &[],
+            Audience::Terminal,
+            dir.path(),
+        );
+        let escape = json!({ "command": "curl example.com", "dangerouslyDisableSandbox": true });
+        let refusal = sandboxed
+            .recheck_hook("Bash", escape, &asked, dir.path())
+            .unwrap_err();
+        assert!(refusal.contains("sandbox_escape"), "{refusal}");
     }
 
     #[test]

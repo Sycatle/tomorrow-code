@@ -1,0 +1,25 @@
+[package]
+name = "tmrw-hooks"
+description = "Hooks at the exact protocol of Claude Code: configuration, matchers, handlers, outcomes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+futures.workspace = true
+nix.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+tmrw-policy.workspace = true
+tokio = { workspace = true, features = ["io-util", "process", "rt", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -148,6 +148,7 @@ impl SubagentRunner for Subagents {
             .host
             .effort()
             .or(tmrw_context::Profile::of(&model).effort());
+        let caller = (id.as_str().into(), model.as_str().into());
         let mut session = Session {
             id: SessionId(id.clone()),
             events,
@@ -178,8 +179,10 @@ impl SubagentRunner for Subagents {
             reads_images: capabilities.images,
             relay: Relay::new(&self.context.relay),
             warmer: None,
+            prompt_id: run.parent.prompt_id.clone(),
+            caller,
         };
-        let parent = SessionId(run.parent.session);
+        let parent = SessionId(run.parent.session.to_string());
         let prompt = run.prompt;
         // A prefix that a cache keeps for a known time is written once for the siblings.
         let caches = capabilities.cache != CacheMode::None && session.budget.cache_expires();

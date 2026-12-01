@@ -36,10 +36,11 @@ pub use mode::Mode;
 pub use network::NetworkPolicy;
 pub use rule::{Behavior, Source, split_entries};
 pub use sandbox::FilesystemRules;
+pub use settings::{SettingsFile, SettingsFiles};
 
 use matching::RuleSet;
 use rule::Rule;
-use settings::{Settings, SettingsFiles};
+use settings::Settings;
 use units::{Access, Cutter, Subject};
 use workspace::Workspace;
 
@@ -220,6 +221,24 @@ impl Policy {
     /// The domains `WebSearch` must leave out of its results.
     pub fn blocked_search_domains(&self) -> Vec<String> {
         self.network_policy().blocked_search_domains()
+    }
+
+    /// Whether the permission rule `rule` covers a part of the call: the `if` field of a hook. It
+    /// matches as a deny rule does, so a part it cannot evaluate counts, and a Bash command is
+    /// covered when any of its commands is. A rule that does not parse covers nothing.
+    pub fn covers(&self, rule: &str, tool: &str, input: &Value) -> bool {
+        let anchor = self.workspace.cwd().to_path_buf();
+        let Some(rule) = Rule::parse(Behavior::Deny, Source::Cli, anchor, rule) else {
+            return false;
+        };
+        let mut rules = RuleSet::default();
+        rules.extend([rule]);
+        let call = Cutter::new(&self.workspace).cut(tool, input);
+        call.units.iter().any(|unit| {
+            rules
+                .hit(Behavior::Deny, unit, input, &self.workspace)
+                .is_some()
+        })
     }
 
     pub fn check(&self, tool: &str, input: &Value) -> Decision {

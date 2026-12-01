@@ -8,7 +8,7 @@ use tmrw_tools::{Background, DeferredTools, Shells, Tool};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use super::permissions::{Guarded, Permissions};
+use super::permissions::{Guard, Guarded};
 
 /// Whether the session waits for its MCP servers before it starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +71,7 @@ pub struct Services {
 
 impl Services {
     /// Starts the MCP servers and the background commands. The tools of the servers are wrapped
-    /// in `permissions` as the others are. `subagents` is how many subagents run at once. Needs a
+    /// in `guard` as the others are. `subagents` is how many subagents run at once. Needs a
     /// Tokio runtime.
     ///
     /// # Errors
@@ -79,7 +79,7 @@ impl Services {
     /// [`Self::progress`].
     pub async fn start(
         settings: Settings,
-        permissions: &Permissions,
+        guard: &Guard,
         startup: Startup,
         subagents: usize,
     ) -> Result<(Self, Vec<String>), String> {
@@ -98,7 +98,7 @@ impl Services {
             unanswered: roster.pending(),
             roster,
             deferred: deferred.clone(),
-            permissions: permissions.clone(),
+            guard: guard.clone(),
             seen: 0,
             progress: sender,
         };
@@ -183,7 +183,7 @@ impl Services {
 struct Pump {
     roster: Roster,
     deferred: DeferredTools,
-    permissions: Permissions,
+    guard: Guard,
     /// How many of the tools that arrived are in `deferred`.
     seen: usize,
     /// The servers `deferred` still expects an answer from.
@@ -200,7 +200,7 @@ impl Pump {
         self.deferred.add(
             arrived
                 .into_iter()
-                .map(|tool| Arc::new(Guarded::new(tool, &self.permissions)) as Arc<dyn Tool>),
+                .map(|tool| Arc::new(Guarded::new(tool, &self.guard)) as Arc<dyn Tool>),
         );
         for _ in pending..self.unanswered {
             self.deferred.answered();

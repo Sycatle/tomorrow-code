@@ -28,6 +28,11 @@ impl EffortState {
         }
     }
 
+    /// The effort the model works at now.
+    pub(crate) fn in_force(&self) -> Option<Effort> {
+        self.in_force
+    }
+
     /// The effort of the requests.
     pub(crate) fn request(&self) -> Option<Effort> {
         self.requested

@@ -1,0 +1,348 @@
+//! What the hooks of one event decided together.
+
+use serde_json::Value;
+
+use crate::event::HookEvent;
+use crate::reply::{Output, Reply, TopDecision};
+use crate::spill::Spill;
+use crate::update::PermissionUpdate;
+
+/// A permission decision of `PreToolUse`, from the most lenient to the strictest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Strictness {
+    Allow,
+    Ask,
+    Defer,
+    Deny,
+}
+
+/// What `PreToolUse` hooks say about a tool call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolVerdict {
+    /// No hook decided: the permission flow applies as it is.
+    None,
+    /// The prompt is skipped; deny and ask rules still apply.
+    Allow,
+    /// The person confirms the call, told why.
+    Ask(String),
+    /// The call does not run; the model reads why.
+    Deny(String),
+    /// The turn ends so that the call is resumed later (`-p` only).
+    Defer,
+}
+
+/// What a `PermissionRequest` hook answered in place of the person.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RequestVerdict {
+    Allow {
+        /// Replaces the input of the call.
+        updated_input: Option<Value>,
+        /// The permission updates to apply.
+        updated_permissions: Vec<PermissionUpdate>,
+    },
+    Deny {
+        message: String,
+        /// Stops the model as well.
+        interrupt: bool,
+    },
+}
+
+/// A blocking error: exit code 2, a blocking decision, or a failure of a hook that blocks on
+/// failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Block {
+    command: String,
+    reason: String,
+}
+
+/// The decisions and messages of the hooks that ran for one occurrence of an event, read in the
+/// order of the configuration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outcome {
+    /// `PreToolUse:Bash`, `SessionStart:startup`, `Stop`: what messages call these hooks.
+    name: String,
+    blocks: Vec<Block>,
+    permission: Option<(Strictness, Option<String>)>,
+    updated_input: Option<Value>,
+    contexts: Vec<String>,
+    successes: Vec<String>,
+    request: Option<RequestVerdict>,
+    updated_output: Option<Value>,
+    #[cfg(test)]
+    ran: usize,
+}
+
+impl Outcome {
+    /// How many hooks ran.
+    #[cfg(test)]
+    pub(crate) fn ran(&self) -> usize {
+        self.ran
+    }
+
+    pub(crate) fn new(name: String) -> Self {
+        Self {
+            name,
+            blocks: Vec::new(),
+            permission: None,
+            updated_input: None,
+            contexts: Vec::new(),
+            successes: Vec::new(),
+            request: None,
+            updated_output: None,
+            #[cfg(test)]
+            ran: 0,
+        }
+    }
+
+    /// Adds the reply of hook `command` on `event`.
+    pub(crate) fn absorb(&mut self, event: HookEvent, command: &str, reply: Reply, spill: &Spill) {
+        #[cfg(test)]
+        {
+            self.ran += 1;
+        }
+        match reply {
+            Reply::Success { output, plain } => {
+                if !plain.is_empty() && event.reads_plain_stdout() {
+                    self.successes.push(spill.bound(plain));
+                }
+                if let Some(output) = output {
+                    self.apply(event, command, output, spill);
+                }
+            }
+            Reply::Blocking { reason, output } => {
+                // A blocking decision of the JSON gives its reason instead of stderr: applying
+                // the output records the block.
+                let decides = output
+                    .as_ref()
+                    .is_some_and(|output| blocks_by_itself(event, output));
+                if !decides {
+                    self.blocks.push(Block {
+                        command: command.to_owned(),
+                        reason,
+                    });
+                }
+                if let Some(output) = output {
+                    self.apply(event, command, output, spill);
+                }
+                self.decide(Strictness::Deny, None);
+            }
+            Reply::Failure(message) => {
+                if event == HookEvent::PermissionRequest {
+                    self.request = Some(RequestVerdict::Deny {
+                        message,
+                        interrupt: false,
+                    });
+                } else {
+                    self.blocks.push(Block {
+                        command: command.to_owned(),
+                        reason: message,
+                    });
+                    self.decide(Strictness::Deny, None);
+                }
+            }
+            Reply::Error(message) => tracing::warn!("{} hook error: {message}", self.name),
+        }
+        // A `PermissionRequest` hook that blocks, by exit code 2 or `decision: "block"`, denies:
+        // a guard that fails must not leave the question to the person.
+        if event == HookEvent::PermissionRequest
+            && !matches!(self.request, Some(RequestVerdict::Deny { .. }))
+            && let Some(block) = self.blocks.first()
+        {
+            self.request = Some(RequestVerdict::Deny {
+                message: block.reason.clone(),
+                interrupt: false,
+            });
+        }
+    }
+
+    fn apply(&mut self, event: HookEvent, command: &str, output: Output, spill: &Spill) {
+        // Shown to nobody yet: tmrw has no channel for hook messages.
+        if let Some(message) = &output.system_message {
+            tracing::info!("{} hook says: {message}", self.name);
+        }
+        if let Some(reason) = &output.stop {
+            tracing::info!(
+                "{} hook asks to stop ({reason}); tmrw does not stop yet",
+                self.name
+            );
+        }
+        match output.decision {
+            Some(TopDecision::Approve) => self.decide(Strictness::Allow, output.reason.clone()),
+            Some(TopDecision::Block) => {
+                self.blocks.push(Block {
+                    command: command.to_owned(),
+                    reason: output
+                        .reason
+                        .clone()
+                        .unwrap_or_else(|| "Blocked by hook".into()),
+                });
+                self.decide(Strictness::Deny, output.reason.clone());
+            }
+            None => {}
+        }
+        if let Some(context) = output.specific_str("additionalContext")
+            && !context.is_empty()
+        {
+            self.contexts.push(spill.bound(context.to_owned()));
+        }
+        match event {
+            HookEvent::PreToolUse => self.apply_pre_tool_use(command, &output),
+            HookEvent::PermissionRequest => self.apply_permission_request(&output),
+            HookEvent::PostToolUse => {
+                let replaced = output
+                    .specific
+                    .get("updatedToolOutput")
+                    .or_else(|| output.specific.get("updatedMCPToolOutput"));
+                if let Some(replaced) = replaced {
+                    self.updated_output = Some(replaced.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn apply_pre_tool_use(&mut self, command: &str, output: &Output) {
+        // A rewrite applies with or without a decision: the policy checks the new input.
+        if let Some(input) = output.specific.get("updatedInput") {
+            self.updated_input = Some(input.clone());
+        }
+        let reason = output
+            .specific_str("permissionDecisionReason")
+            .map(str::to_owned);
+        let strictness = match output.specific_str("permissionDecision") {
+            Some("allow") => Strictness::Allow,
+            Some("ask") => Strictness::Ask,
+            Some("defer") => Strictness::Defer,
+            Some("deny") => {
+                self.blocks.push(Block {
+                    command: command.to_owned(),
+                    reason: reason
+                        .clone()
+                        .or_else(|| output.reason.clone())
+                        .unwrap_or_else(|| "Blocked by hook".into()),
+                });
+                Strictness::Deny
+            }
+            _ => return,
+        };
+        self.decide(strictness, reason);
+    }
+
+    fn apply_permission_request(&mut self, output: &Output) {
+        let Some(decision) = output.specific.get("decision") else {
+            return;
+        };
+        let verdict = match decision.get("behavior").and_then(Value::as_str) {
+            Some("allow") => RequestVerdict::Allow {
+                updated_input: decision
+                    .get("updatedInput")
+                    .filter(|v| v.is_object())
+                    .cloned(),
+                updated_permissions: decision
+                    .get("updatedPermissions")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(PermissionUpdate::parse)
+                    .collect(),
+            },
+            _ => RequestVerdict::Deny {
+                message: decision
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                interrupt: decision.get("interrupt").and_then(Value::as_bool) == Some(true),
+            },
+        };
+        // A deny wins over an allow of another hook.
+        if !matches!(self.request, Some(RequestVerdict::Deny { .. })) {
+            self.request = Some(verdict);
+        }
+    }
+
+    fn decide(&mut self, strictness: Strictness, reason: Option<String>) {
+        match &self.permission {
+            Some((held, _)) if *held >= strictness => {}
+            _ => self.permission = Some((strictness, reason)),
+        }
+    }
+
+    /// What `PreToolUse` hooks decided about the call.
+    pub fn tool_verdict(&self) -> ToolVerdict {
+        if let Some(block) = self.blocks.first() {
+            return ToolVerdict::Deny(format!("{} hook error: {}", self.name, block.reason));
+        }
+        match &self.permission {
+            None => ToolVerdict::None,
+            Some((Strictness::Allow, _)) => ToolVerdict::Allow,
+            Some((Strictness::Ask, reason)) => {
+                ToolVerdict::Ask(reason.clone().unwrap_or_else(|| {
+                    format!("Hook {} asked for confirmation for this tool", self.name)
+                }))
+            }
+            Some((Strictness::Defer, _)) => ToolVerdict::Defer,
+            Some((Strictness::Deny, reason)) => {
+                ToolVerdict::Deny(reason.clone().unwrap_or_else(|| "denied".into()))
+            }
+        }
+    }
+
+    /// The input a hook gave the call in place of the model's (`updatedInput`), the last one.
+    pub fn updated_input(&self) -> Option<&Value> {
+        self.updated_input.as_ref()
+    }
+
+    /// What `PermissionRequest` hooks answered, if one did.
+    pub fn request_verdict(&self) -> Option<&RequestVerdict> {
+        self.request.as_ref()
+    }
+
+    /// The output a `PostToolUse` hook gave the call in place of the tool's.
+    pub fn updated_output(&self) -> Option<&Value> {
+        self.updated_output.as_ref()
+    }
+
+    /// What the model reads of these hooks, each in its system reminder: their blocking errors
+    /// (where the action already happened), their `additionalContext`, and their plain stdout on
+    /// the events where it is context.
+    pub fn reminders(&self) -> Vec<String> {
+        let blocks = self.blocks.iter().map(|block| {
+            format!(
+                "{} hook blocking error from command: \"{}\": {}",
+                self.name, block.command, block.reason
+            )
+        });
+        let successes = self
+            .successes
+            .iter()
+            .map(|text| format!("{} hook success: {text}", self.name));
+        let context = (!self.contexts.is_empty()).then(|| {
+            format!(
+                "{} hook additional context: {}",
+                self.name,
+                self.contexts.join("\n")
+            )
+        });
+        blocks
+            .chain(successes)
+            .chain(context)
+            .map(|text| system_reminder(&text))
+            .collect()
+    }
+}
+
+/// Whether a valid JSON output blocks by itself, with its own reason.
+fn blocks_by_itself(event: HookEvent, output: &Output) -> bool {
+    output.decision == Some(TopDecision::Block)
+        || (event == HookEvent::PreToolUse
+            && output.specific_str("permissionDecision") == Some("deny"))
+}
+
+/// `text` in a system reminder. Tags of system reminders inside it lose their `<`.
+fn system_reminder(text: &str) -> String {
+    let text = text
+        .replace("<system-reminder>", "&lt;system-reminder>")
+        .replace("</system-reminder>", "&lt;/system-reminder>");
+    format!("<system-reminder>\n{text}\n</system-reminder>")
+}

@@ -77,16 +77,30 @@ const TMRW_LOCAL: &str = ".tmrw/tmrw.local.jsonc";
 /// The settings file of tmrw in the user's directory of tmrw.
 const TMRW_USER: &str = "tmrw.jsonc";
 
-/// A settings file that was read.
-pub(crate) struct SettingsFile {
+/// A settings file that was read, its JSONC already turned into JSON.
+pub struct SettingsFile {
     pub(crate) source: Source,
     pub(crate) path: PathBuf,
     pub(crate) anchor: PathBuf,
     pub(crate) json: String,
 }
 
+impl SettingsFile {
+    pub fn source(&self) -> Source {
+        self.source
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn json(&self) -> &str {
+        &self.json
+    }
+}
+
 /// The settings files found, in the order they apply, and why one of them could not be read.
-pub(crate) struct SettingsFiles {
+pub struct SettingsFiles {
     pub(crate) files: Vec<SettingsFile>,
     pub(crate) unreadable: Option<String>,
 }
@@ -97,7 +111,7 @@ impl SettingsFiles {
     /// the files of tmrw (JSONC): the shared `.tmrw/tmrw.jsonc` beside the project settings, and
     /// the personal `.tmrw/tmrw.local.jsonc`, where "don't ask again" rules are kept, beside the
     /// local settings (ADR 0019). A missing file is skipped.
-    pub(crate) fn read(root: &Path, config_dir: &Path) -> Self {
+    pub fn read(root: &Path, config_dir: &Path) -> Self {
         let project = root.join(".claude");
         Self::from_candidates([
             (Source::User, config_dir.join("settings.json"), config_dir),
@@ -111,8 +125,18 @@ impl SettingsFiles {
     /// Reads the user's own file of tmrw, `tmrw.jsonc` in `tmrw_dir` (`~/.config/tmrw`), as a
     /// user settings file: its path rules are relative to `tmrw_dir` (ADR 0019). A missing file is
     /// skipped.
-    pub(crate) fn read_user_tmrw(tmrw_dir: &Path) -> Self {
+    pub fn read_user_tmrw(tmrw_dir: &Path) -> Self {
         Self::from_candidates([(Source::User, tmrw_dir.join(TMRW_USER), tmrw_dir)])
+    }
+
+    /// The files that were read, from the least specific (the user's) to the most (local).
+    pub fn files(&self) -> &[SettingsFile] {
+        &self.files
+    }
+
+    /// Why a file that exists could not be read.
+    pub fn unreadable(&self) -> Option<&str> {
+        self.unreadable.as_deref()
     }
 
     fn from_candidates<'a>(
