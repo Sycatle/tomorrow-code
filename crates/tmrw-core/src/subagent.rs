@@ -19,6 +19,7 @@ use crate::allowed::AllowedTools;
 use crate::context::ContextBudget;
 use crate::effort::EffortState;
 use crate::history::History;
+use crate::hooked::{HookAgent, SessionHooks};
 use crate::outputs::ToolOutputs;
 use crate::relay::Relay;
 use crate::stagger::{PrefixKey, Stagger};
@@ -75,22 +76,42 @@ pub struct Subagents {
     allowed: AllowedTools,
     /// Held weakly: the main registry owns `Task`, which owns this runner.
     task: OnceLock<Weak<dyn Tool>>,
+    /// The hooks of the settings: `SubagentStart`, `SubagentStop` and the loop's own.
+    hooks: tmrw_hooks::Hooks,
+    /// The model calls a subagent may make, the parent's limit: a `SubagentStop` hook that
+    /// always sends it back cannot run it without end.
+    max_turns: Option<u32>,
+}
+
+/// What subagents take from the sessions that launch them, beyond their host.
+#[derive(Default)]
+pub struct Inherited {
+    /// [`crate::AgentConfig::allowed_tools`]: a subagent has none of the tools it leaves out
+    /// either.
+    pub allowed_tools: Option<Vec<String>>,
+    /// [`crate::AgentConfig::max_turns`]: the model calls each subagent may make.
+    pub max_turns: Option<u32>,
+    /// The hooks of the settings, which subagents fire too.
+    pub hooks: tmrw_hooks::Hooks,
 }
 
 impl Subagents {
     /// `journal` is the one of the sessions that launch them, `tool_output` their budget for the
     /// results of their tools, `context` the settings of their context. Nobody waits for a
-    /// subagent: whatever `context` says, it is not interactive. `allowed_tools` is that of the
-    /// sessions that launch them ([`crate::AgentConfig::allowed_tools`]): a subagent has none of
-    /// the tools it leaves out either.
+    /// subagent: whatever `context` says, it is not interactive.
     pub fn new(
         host: Arc<dyn SubagentHost>,
         background: Arc<Background>,
         journal: Option<Arc<dyn Journal>>,
         tool_output: ToolOutputBudget,
         context: ContextPolicy,
-        allowed_tools: Option<Vec<String>>,
+        inherited: Inherited,
     ) -> Arc<Self> {
+        let Inherited {
+            allowed_tools,
+            max_turns,
+            hooks,
+        } = inherited;
         Arc::new(Self {
             host,
             background,
@@ -103,6 +124,8 @@ impl Subagents {
             },
             allowed: AllowedTools::new(allowed_tools),
             task: OnceLock::new(),
+            hooks,
+            max_turns,
         })
     }
 
@@ -149,8 +172,18 @@ impl SubagentRunner for Subagents {
             .effort()
             .or(tmrw_context::Profile::of(&model).effort());
         let caller = (id.as_str().into(), model.as_str().into());
+        let agent = HookAgent {
+            id: id.clone(),
+            kind: run.agent.name.clone(),
+        };
         let mut session = Session {
             reminders: None,
+            hooks: SessionHooks::new(
+                self.hooks.clone(),
+                run.parent.session.to_string(),
+                Some(agent),
+                run.parent.prompt_id.clone(),
+            ),
             id: SessionId(id.clone()),
             events,
             approver,
@@ -175,12 +208,11 @@ impl SubagentRunner for Subagents {
             environment: self.host.environment().map(Into::into),
             frozen_head: false,
             journal: self.journal.clone(),
-            max_turns: None,
+            max_turns: self.max_turns,
             calls: 0,
             reads_images: capabilities.images,
             relay: Relay::new(&self.context.relay),
             warmer: None,
-            prompt_id: run.parent.prompt_id.clone(),
             caller,
         };
         let parent = SessionId(run.parent.session.to_string());
@@ -205,6 +237,7 @@ impl SubagentRunner for Subagents {
             if let Some((stagger, key)) = stagger {
                 session.warmer = stagger.enter(key).await;
             }
+            session.hooks.subagent_start().await;
             session.record_prompt(prompt, Vec::new()).await;
             let outcome = session.run_turn().await;
             let text = session.history.last_text();

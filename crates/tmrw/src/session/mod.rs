@@ -234,9 +234,15 @@ impl Harness {
                 home: home.as_deref(),
                 config_dir: config_dir.as_deref(),
                 tmrw_dir: tmrw_dir.as_deref(),
+                stop_continuations: env
+                    .vars
+                    .get("CLAUDE_CODE_STOP_HOOK_BLOCK_CAP")
+                    .and_then(|cap| cap.parse().ok())
+                    .unwrap_or(tmrw_hooks::STOP_CONTINUATIONS),
             },
             audience,
             Some(env.journal.clone()),
+            Arc::new(permissions.clone()),
             warnings,
         );
         let guard = Guard::new(&permissions, hooks);
@@ -350,6 +356,7 @@ impl Harness {
                 effort: cli.effort,
                 context: context.clone(),
                 selection: ToolSelection::new(cli.tools.as_deref(), &cli.disallowed_tools),
+                max_turns: cli.max_turns,
                 output,
                 disabled,
                 tasks,
@@ -389,6 +396,7 @@ impl Harness {
                 tool_output,
                 context_policy,
                 reminders,
+                hooks: guard.hooks().clone(),
             },
             journal: env.journal.clone(),
             cwd: cwd.clone(),
@@ -402,8 +410,10 @@ impl Harness {
             session: session_id.clone(),
             model: model.clone(),
         });
+        let start = opened.history.start();
         let (commands, events) = switcher
             .core(&model, opening)
+            .with_session_start(start)
             .open(SessionId(session_id.clone()), opened.history);
         let info = SessionInfo {
             id: session_id,

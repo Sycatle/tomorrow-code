@@ -790,7 +790,7 @@ impl App {
                     files.rescan();
                 }
             }
-            Event::Interrupted { .. } | Event::Error { .. } => {
+            Event::Interrupted { .. } | Event::Error { .. } | Event::PromptStopped { .. } => {
                 self.turn_started = None;
                 self.dialog.clear();
             }

@@ -290,6 +290,27 @@ mod tests {
     }
 
     #[test]
+    fn what_hooks_tell_the_model_is_no_second_prompt() {
+        let mut history = worked();
+        history.open_chapter("the summary", &[]);
+        history.record(text(Role::User, "next"));
+        history.record(text(
+            Role::User,
+            "<system-reminder>\nUserPromptSubmit hook additional context: x\n</system-reminder>",
+        ));
+        history.record(text(Role::Assistant, "done"));
+        // A `Stop` hook sends the model back to work.
+        history.record(text(
+            Role::User,
+            "<system-reminder>\nStop hook feedback:\n[check]: run the tests\n</system-reminder>",
+        ));
+        history.record(text(Role::Assistant, "tested"));
+
+        assert!(history.abandon_chapter().is_some());
+        assert_eq!(history.restore_chapter(2), Ok(()));
+    }
+
+    #[test]
     fn a_second_prompt_makes_the_chapter_final() {
         let mut history = worked();
         history.open_chapter("the summary", &[]);

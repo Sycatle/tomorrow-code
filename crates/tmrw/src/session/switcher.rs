@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::future::BoxFuture;
 use tmrw_context::{Environment, Family, Instructions, Profile};
 use tmrw_core::{
-    AgentConfig, ContextPolicy, Core, ReminderFactory, SessionId, ToolFactory, ToolOutputBudget,
+    AgentConfig, ContextPolicy, Core, ReminderFactory, SessionId, SessionStart, ToolFactory,
+    ToolOutputBudget,
 };
 use tmrw_provider::{
     ANTHROPIC, COMPAT, ContentBlock, Effort, GEMINI, OPENAI, Provider, route, split_endpoint,
@@ -193,6 +194,8 @@ pub(super) struct Template {
     pub context_policy: ContextPolicy,
     /// What each conversation is told as its turns go on: the reminders of plan mode.
     pub reminders: ReminderFactory,
+    /// The hooks of the settings files.
+    pub hooks: tmrw_hooks::Hooks,
 }
 
 impl Template {
@@ -211,7 +214,8 @@ impl Template {
         })
         .with_tool_output(self.tool_output.clone())
         .with_context(self.context_policy.clone())
-        .with_reminders(self.reminders.clone());
+        .with_reminders(self.reminders.clone())
+        .with_hooks(self.hooks.clone());
         match opening {
             Opening::Environment => core.with_environment(self.environment.render()),
             Opening::SystemSuffix => core,
@@ -345,6 +349,7 @@ struct Prepared {
     history: tmrw_core::ResumedHistory,
     past: Vec<tmrw_provider::Message>,
     opening: Opening,
+    start: Option<SessionStart>,
 }
 
 impl Inner {
@@ -384,6 +389,12 @@ impl Inner {
             let current = self.current();
             (current.id.clone(), current.model.clone())
         };
+        // What `SessionStart` hooks read; `/model` goes on with the same conversation.
+        let start = match &switch {
+            Switch::New => Some(SessionStart::Clear),
+            Switch::Resume(_) => Some(SessionStart::Resume),
+            Switch::Model(_) => None,
+        };
         let (model, id) = match &switch {
             Switch::New => (model, None),
             Switch::Resume(id) => (model, Some(id.clone())),
@@ -413,6 +424,7 @@ impl Inner {
             history,
             past,
             opening,
+            start,
         })
     }
 }
@@ -460,16 +472,19 @@ impl SessionHost for Switcher {
                 history,
                 past,
                 opening,
+                start,
             } = prepared;
             // What the session builds when it opens (its tools) reads the model: tell it first.
             inner.active.use_model(&model);
             if let Some(checkpoints) = &inner.checkpoints {
                 checkpoints.follow(&id);
             }
-            let (commands, events) = inner
-                .template
-                .core(&model, opening)
-                .open(SessionId(id.clone()), history);
+            let core = inner.template.core(&model, opening);
+            let core = match start {
+                Some(start) => core.with_session_start(start),
+                None => core,
+            };
+            let (commands, events) = core.open(SessionId(id.clone()), history);
             *inner.current() = Current {
                 id: id.clone(),
                 model: model.clone(),

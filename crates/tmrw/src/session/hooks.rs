@@ -3,11 +3,12 @@
 //! `PostToolUseFailure`).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tmrw_hooks::{
-    Common, Fire, HookEnv, HookEvent, HookSet, Hooks, Origin, Outcome, RequestVerdict,
+    Fire, HookEnv, HookEvent, HookSet, Hooks, ModeSource, Origin, Outcome, RequestVerdict,
 };
 use tmrw_policy::{Mode, Policy, SettingsFiles, Source};
 use tmrw_provider::{ResultBlock, ToolContent};
@@ -25,6 +26,8 @@ pub struct HookSources<'a> {
     pub config_dir: Option<&'a Path>,
     /// `~/.config/tmrw`.
     pub tmrw_dir: Option<&'a Path>,
+    /// `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`, or the default.
+    pub stop_continuations: u32,
 }
 
 /// The tool events of a session's hooks.
@@ -32,8 +35,6 @@ pub struct HookSources<'a> {
 pub struct ToolHooks {
     hooks: Hooks,
     cwd: PathBuf,
-    /// The journal, which `transcript_path` names.
-    transcript: Option<PathBuf>,
 }
 
 impl ToolHooks {
@@ -47,6 +48,7 @@ impl ToolHooks {
         sources: &HookSources<'_>,
         audience: Audience,
         transcript: Option<PathBuf>,
+        mode: Arc<dyn ModeSource>,
         warnings: &mut Vec<String>,
     ) -> Self {
         let mut found = Vec::new();
@@ -94,13 +96,20 @@ impl ToolHooks {
             cwd: sources.cwd.to_path_buf(),
             project_dir: sources.cwd.to_path_buf(),
             spill_dir: tmrw_tools::scratch_dir().join("hooks"),
+            transcript,
+            mode: Some(mode),
+            stop_continuations: sources.stop_continuations,
         };
         let conditions = Policy::new(Mode::Default, sources.cwd, sources.home);
         Self {
             hooks: Hooks::new(set, env, conditions),
             cwd: sources.cwd.to_path_buf(),
-            transcript,
         }
+    }
+
+    /// The hooks themselves, for the events of the core.
+    pub fn hooks(&self) -> &Hooks {
+        &self.hooks
     }
 
     pub fn listens(&self, event: HookEvent) -> bool {
@@ -143,16 +152,12 @@ impl CallHooks<'_> {
         self.hooks.listens(event)
     }
 
-    /// The input of a tool event: the common fields, the tool, its input with absolute file
-    /// paths, and the id of the call.
-    fn tool_event(&self, event: HookEvent, tool: &str, input: &Value, mode: &str) -> Fire {
-        let common = Common {
-            session_id: self.caller.session.to_string(),
-            transcript_path: self.hooks.transcript.clone(),
-            cwd: self.cwd.clone(),
-            permission_mode: Some(mode.to_owned()),
-        };
-        let mut fire = Fire::new(event, &common).tool_call(tool, &self.absolute_paths(input));
+    /// The input of a tool event: the session, the directory of the call, the tool, its input
+    /// with absolute file paths, and the id of the call.
+    fn tool_event(&self, event: HookEvent, tool: &str, input: &Value) -> Fire {
+        let mut fire = Fire::new(event, &self.caller.session)
+            .cwd(&self.cwd)
+            .tool_call(tool, &self.absolute_paths(input));
         if let Some(prompt) = &self.caller.prompt_id {
             fire = fire.field("prompt_id", prompt.to_string());
         }
@@ -179,8 +184,8 @@ impl CallHooks<'_> {
         input
     }
 
-    pub async fn pre_tool_use(&self, tool: &str, input: &Value, mode: &str) -> Outcome {
-        let fire = self.tool_event(HookEvent::PreToolUse, tool, input, mode);
+    pub async fn pre_tool_use(&self, tool: &str, input: &Value) -> Outcome {
+        let fire = self.tool_event(HookEvent::PreToolUse, tool, input);
         self.hooks.hooks.fire(fire).await
     }
 
@@ -190,7 +195,6 @@ impl CallHooks<'_> {
         &self,
         tool: &str,
         input: &Value,
-        mode: &str,
         suggestion: Option<&str>,
     ) -> Option<RequestVerdict> {
         let suggestions = suggestion
@@ -198,7 +202,7 @@ impl CallHooks<'_> {
             .into_iter()
             .collect::<Vec<_>>();
         let fire = self
-            .tool_event(HookEvent::PermissionRequest, tool, input, mode)
+            .tool_event(HookEvent::PermissionRequest, tool, input)
             .field("permission_suggestions", suggestions);
         self.hooks.hooks.fire(fire).await.request_verdict().cloned()
     }
@@ -209,10 +213,9 @@ impl CallHooks<'_> {
         input: &Value,
         response: &ToolContent,
         duration: Duration,
-        mode: &str,
     ) -> Outcome {
         let fire = self
-            .tool_event(HookEvent::PostToolUse, tool, input, mode)
+            .tool_event(HookEvent::PostToolUse, tool, input)
             .field("tool_response", tool_response(tool, response))
             .field("duration_ms", millis(duration));
         self.hooks.hooks.fire(fire).await
@@ -224,10 +227,9 @@ impl CallHooks<'_> {
         input: &Value,
         error: &str,
         duration: Duration,
-        mode: &str,
     ) -> Outcome {
         let fire = self
-            .tool_event(HookEvent::PostToolUseFailure, tool, input, mode)
+            .tool_event(HookEvent::PostToolUseFailure, tool, input)
             .field("error", error)
             .field("is_interrupt", false)
             .field("duration_ms", millis(duration));
@@ -343,6 +345,14 @@ mod tests {
         assert_eq!(replaced_output(&json!(3)), None);
     }
 
+    struct Plan;
+
+    impl ModeSource for Plan {
+        fn permission_mode(&self) -> &'static str {
+            "plan"
+        }
+    }
+
     /// A user file with a `Stop` hook and a project file with a `PreToolUse` hook.
     fn load(audience: Audience) -> (ToolHooks, Vec<String>) {
         let dir = tempfile::tempdir().unwrap();
@@ -363,8 +373,9 @@ mod tests {
             home: None,
             config_dir: Some(&config),
             tmrw_dir: None,
+            stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
         };
-        let hooks = ToolHooks::load(&sources, audience, None, &mut warnings);
+        let hooks = ToolHooks::load(&sources, audience, None, Arc::new(Plan), &mut warnings);
         (hooks, warnings)
     }
 

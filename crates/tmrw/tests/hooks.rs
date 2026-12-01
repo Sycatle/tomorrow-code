@@ -119,10 +119,15 @@ impl Project {
     }
 
     async fn run(&self, args: &[&str], provider: &Arc<Scripted>) -> i32 {
+        self.run_output(args, provider).await.0
+    }
+
+    /// The exit code and the lines of stdout.
+    async fn run_output(&self, args: &[&str], provider: &Arc<Scripted>) -> (i32, String) {
         let cli = Cli::try_parse_from(["tmrw", "-p", "go"].into_iter().chain(args.iter().copied()))
             .expect("the test arguments parse");
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        run(
+        let code = run(
             &cli,
             Env {
                 cwd: self.work(),
@@ -139,7 +144,8 @@ impl Project {
             &mut out,
             &mut err,
         )
-        .await
+        .await;
+        (code, String::from_utf8(out).unwrap())
     }
 }
 
@@ -504,4 +510,179 @@ async fn the_cwd_of_a_tool_hook_follows_the_directory_of_the_shell() {
     let cwds = cwds.lines().collect::<Vec<_>>();
     assert_eq!(cwds.len(), 2, "{cwds:?}");
     assert!(cwds[1].ends_with("/work/sub\""), "{cwds:?}");
+}
+
+// --- The events of the loop: SessionStart, UserPromptSubmit, PostToolBatch, Stop, StopFailure ---
+
+impl Scripted {
+    fn calls(&self) -> usize {
+        self.requests.lock().unwrap().len()
+    }
+
+    /// The text of every block of call `n`'s messages, in order.
+    fn texts(&self, n: usize) -> Vec<String> {
+        let requests = self.requests.lock().unwrap();
+        requests[n]
+            .messages
+            .iter()
+            .map(SharedMessage::message)
+            .flat_map(|message| message.content)
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text),
+                ContentBlock::ToolResult { content, .. } => Some(content.text()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn done() -> Vec<Script> {
+    vec![reply(
+        ContentBlock::Text {
+            text: "done".into(),
+        },
+        StopReason::EndTurn,
+    )]
+}
+
+#[tokio::test]
+async fn a_user_prompt_submit_hook_that_exits_2_refuses_the_prompt_before_any_model_call() {
+    let project = Project::with_settings(hooks(
+        "UserPromptSubmit",
+        "",
+        "echo 'no secrets' >&2; exit 2",
+    ));
+    let provider = Scripted::new(done());
+
+    let (code, out) = project
+        .run_output(&["--output-format", "stream-json", "--verbose"], &provider)
+        .await;
+
+    // As `claude -p`: a success whose result is the block, after an informational line.
+    assert_eq!(provider.calls(), 0);
+    assert_eq!(code, 0);
+    let lines = out
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    let message = "UserPromptSubmit operation blocked by hook:\n[echo 'no secrets' >&2; exit 2]: \
+                   no secrets\n\n\nOriginal prompt: go";
+    let informational = lines
+        .iter()
+        .find(|line| line["subtype"] == "informational")
+        .unwrap();
+    assert_eq!(informational["content"], message);
+    assert_eq!(informational["level"], "warning");
+    assert_eq!(informational["prevent_continuation"], true);
+    assert_eq!(
+        informational["prompt_submit_outcome"]["kind"],
+        "blocked_by_hook"
+    );
+    let result = lines.last().unwrap();
+    assert_eq!(result["type"], "result");
+    assert_eq!(result["subtype"], "success");
+    assert_eq!(result["is_error"], false);
+    assert_eq!(result["num_turns"], 0);
+    assert_eq!(result["result"], message);
+}
+
+#[tokio::test]
+async fn session_start_and_user_prompt_submit_context_go_with_the_first_prompt() {
+    let output = json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "Ticket #42."}});
+    let mut settings = hooks("UserPromptSubmit", "", &answer(output));
+    settings["hooks"]["SessionStart"] =
+        json!([{"matcher": "startup", "hooks": [{"command": "echo 'Branch: main'"}]}]);
+    let project = Project::with_settings(settings);
+    let provider = Scripted::new(done());
+
+    project.run(&[], &provider).await;
+
+    let texts = provider.texts(0);
+    let prompt = texts.iter().position(|text| text == "go").unwrap();
+    assert_eq!(
+        texts[prompt + 1..],
+        [
+            "<system-reminder>\nSessionStart:startup hook success: Branch: main\n</system-reminder>",
+            "<system-reminder>\nUserPromptSubmit hook additional context: Ticket #42.\n</system-reminder>",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_stop_hook_sends_the_model_back_once_then_lets_it_stop() {
+    let project = Project::with_settings(json!({}));
+    let seen = project.dir.path().join("seen");
+    let input = project.dir.path().join("stop.json");
+    let command = format!(
+        "cat > {input}; if [ -e {seen} ]; then exit 0; fi; touch {seen}; echo 'Run the tests first' >&2; exit 2",
+        input = input.display(),
+        seen = seen.display()
+    );
+    std::fs::write(
+        project.work().join(".claude/settings.json"),
+        hooks("Stop", "", &command).to_string(),
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![done().remove(0), done().remove(0)]);
+
+    assert_eq!(project.run(&[], &provider).await, 0);
+
+    assert_eq!(provider.calls(), 2);
+    let last = provider.texts(1).pop().unwrap();
+    assert_eq!(
+        last,
+        format!(
+            "<system-reminder>\nStop hook feedback:\n[{command}]: Run the tests first\n\n\
+             </system-reminder>"
+        )
+    );
+    let input: Value = serde_json::from_str(&std::fs::read_to_string(input).unwrap()).unwrap();
+    assert_eq!(input["stop_hook_active"], true);
+    assert_eq!(input["last_assistant_message"], "done");
+    assert_eq!(input["prompt_id"].as_str().map(str::len), Some(36));
+    assert_eq!(input["background_tasks"], json!([]));
+}
+
+#[tokio::test]
+async fn a_post_tool_batch_hook_adds_context_and_can_stop_the_loop() {
+    let output = json!({"decision": "block", "reason": "Enough", "hookSpecificOutput": {"hookEventName": "PostToolBatch", "additionalContext": "Two files read."}});
+    let project = Project::with_settings(hooks("PostToolBatch", "", &answer(output)));
+    let provider = Scripted::new(bash_then_done("echo hi"));
+
+    assert_eq!(
+        project
+            .run(&["--permission-mode", "bypassPermissions"], &provider)
+            .await,
+        0
+    );
+
+    // The loop stopped before the second call.
+    assert_eq!(provider.calls(), 1);
+}
+
+#[tokio::test]
+async fn stop_failure_hooks_hear_of_an_api_error() {
+    let project = Project::with_settings(json!({}));
+    let input = project.dir.path().join("failure.json");
+    std::fs::write(
+        project.work().join(".claude/settings.json"),
+        hooks(
+            "StopFailure",
+            "rate_limit",
+            &format!("cat > {}", input.display()),
+        )
+        .to_string(),
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![vec![Err(ProviderError {
+        kind: ErrorKind::RateLimited,
+        message: "429 Too Many Requests".into(),
+    })]]);
+
+    project.run(&[], &provider).await;
+
+    let input: Value = serde_json::from_str(&std::fs::read_to_string(input).unwrap()).unwrap();
+    assert_eq!(input["hook_event_name"], "StopFailure");
+    assert_eq!(input["error"], "rate_limit");
+    assert_eq!(input["error_details"], "429 Too Many Requests");
 }

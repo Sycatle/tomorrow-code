@@ -1,0 +1,446 @@
+//! The hook events of the agent loop (ADR 0005): `SessionStart`, `UserPromptSubmit`,
+//! `PostToolBatch`, `Stop`, `StopFailure`, `SubagentStart` and `SubagentStop`, at the protocol
+//! of Claude Code. The tool events are fired around each call by the host's tools.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tmrw_hooks::{Fire, HookEvent, Hooks};
+use tmrw_provider::{ContentBlock, Effort, ErrorKind};
+
+/// How a session opened, as `SessionStart` hooks read it in `source`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStart {
+    /// A new conversation.
+    Startup,
+    /// `--resume`, `--continue`, `/resume`.
+    Resume,
+    /// `/clear`.
+    Clear,
+}
+
+impl SessionStart {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Startup => "startup",
+            Self::Resume => "resume",
+            Self::Clear => "clear",
+        }
+    }
+}
+
+/// Why hooks kept a prompt from the model, as Claude Code tells it in `prompt_submit_outcome`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PromptStop {
+    /// A blocking error: exit code 2 or `decision: "block"`.
+    BlockedByHook { reason: Option<String> },
+    /// `continue: false`.
+    StoppedByHook { reason: Option<String> },
+}
+
+/// What hooks know of a subagent: the session it runs in and the name of its agent.
+#[derive(Debug, Clone)]
+pub(crate) struct HookAgent {
+    pub(crate) id: String,
+    pub(crate) kind: String,
+}
+
+/// What `Stop` hooks say once the model ended its answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StopVerdict {
+    /// The turn ends.
+    End,
+    /// The model goes back to work, told this.
+    Continue(String),
+    /// Hooks sent the model back too many times in a row: the turn ends, with this warning.
+    Capped(String),
+}
+
+/// The hooks of a session and where their inputs place it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SessionHooks {
+    hooks: Hooks,
+    /// `session_id`: the main conversation, also in its subagents.
+    session: String,
+    /// The subagent the session is, if it is one.
+    agent: Option<HookAgent>,
+    /// Context of hooks that goes to the model with the next prompt.
+    pending: Vec<String>,
+    /// How many times in a row `Stop` hooks sent the model back to work.
+    continuations: u32,
+    /// `prompt_id`: the prompt of the person the session works for; a subagent's is its
+    /// parent's.
+    prompt: Option<std::sync::Arc<str>>,
+}
+
+impl SessionHooks {
+    pub(crate) fn new(
+        hooks: Hooks,
+        session: String,
+        agent: Option<HookAgent>,
+        prompt: Option<std::sync::Arc<str>>,
+    ) -> Self {
+        Self {
+            hooks,
+            session,
+            agent,
+            pending: Vec::new(),
+            continuations: 0,
+            prompt,
+        }
+    }
+
+    pub(crate) fn prompt_id(&self) -> Option<&std::sync::Arc<str>> {
+        self.prompt.as_ref()
+    }
+
+    /// Whether `PostToolBatch` hooks need the calls of a batch.
+    pub(crate) fn lists_batches(&self) -> bool {
+        self.hooks.listens(HookEvent::PostToolBatch)
+    }
+
+    fn fire(&self, event: HookEvent) -> Fire {
+        let mut fire = Fire::new(event, &self.session);
+        if let Some(prompt) = &self.prompt {
+            fire = fire.field("prompt_id", prompt.to_string());
+        }
+        match &self.agent {
+            Some(agent) => fire
+                .field("agent_id", agent.id.clone())
+                .field("agent_type", agent.kind.clone()),
+            None => fire,
+        }
+    }
+
+    /// The context that goes to the model with the next prompt, taken.
+    pub(crate) fn take_pending(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending)
+    }
+
+    /// `SessionStart`, for a session that opened the way `source` says: its context goes with
+    /// the next prompt. Its exit code 2 is for the person only.
+    pub(crate) async fn session_start(&mut self, source: SessionStart, model: &str) {
+        if !self.hooks.listens(HookEvent::SessionStart) {
+            return;
+        }
+        let fire = self
+            .fire(HookEvent::SessionStart)
+            .target(source.as_str())
+            .field("source", source.as_str())
+            .field("model", model);
+        let outcome = self.hooks.fire(fire).await;
+        self.pending.extend(outcome.context());
+    }
+
+    /// `SubagentStart`: its context goes with the subagent's prompt.
+    pub(crate) async fn subagent_start(&mut self) {
+        let Some(agent) = &self.agent else { return };
+        if !self.hooks.listens(HookEvent::SubagentStart) {
+            return;
+        }
+        let fire = self
+            .fire(HookEvent::SubagentStart)
+            .target(agent.kind.clone());
+        let outcome = self.hooks.fire(fire).await;
+        self.pending.extend(outcome.context());
+    }
+
+    /// A prompt of the person: it gets its id, the count of `Stop` continuations starts again,
+    /// and `UserPromptSubmit` hooks read it. `Err` keeps the prompt from the model, which is
+    /// then neither recorded nor sent, with what to tell the person; otherwise the hooks'
+    /// context goes with it.
+    pub(crate) async fn user_prompt_submit(
+        &mut self,
+        prompt: &str,
+    ) -> Result<(), (String, PromptStop)> {
+        self.prompt = Some(crate::uuid());
+        self.continuations = 0;
+        if !self.hooks.listens(HookEvent::UserPromptSubmit) {
+            return Ok(());
+        }
+        let fire = self
+            .fire(HookEvent::UserPromptSubmit)
+            .field("prompt", prompt);
+        let outcome = self.hooks.fire(fire).await;
+        if outcome.blocked() {
+            let reasons = outcome.block_reasons().join("\n");
+            return Err((
+                format!(
+                    "UserPromptSubmit operation blocked by hook:\n{reasons}\n\nOriginal prompt: {prompt}"
+                ),
+                PromptStop::BlockedByHook {
+                    reason: Some(reasons),
+                },
+            ));
+        }
+        if let Some(reason) = outcome.stop() {
+            let reason = (!reason.is_empty()).then(|| reason.to_owned());
+            let message = match &reason {
+                Some(reason) => format!("Operation stopped by hook: {reason}"),
+                None => "Operation stopped by hook".to_owned(),
+            };
+            return Err((message, PromptStop::StoppedByHook { reason }));
+        }
+        self.pending.extend(outcome.context());
+        Ok(())
+    }
+
+    /// `PostToolBatch`, once the calls of a message have their results: the reminders that join
+    /// the results, and whether the loop stops before the next model call.
+    pub(crate) async fn post_tool_batch(
+        &self,
+        calls: &[(std::sync::Arc<str>, String, Value)],
+        results: &[ContentBlock],
+    ) -> (Vec<String>, bool) {
+        let tool_calls = calls
+            .iter()
+            .map(|(id, name, input)| {
+                let response = results.iter().find_map(|block| match block {
+                    ContentBlock::ToolResult {
+                        tool_use_id,
+                        content,
+                        ..
+                    } if tool_use_id.as_str() == &**id => Some(content.text()),
+                    _ => None,
+                });
+                json!({
+                    "tool_name": name,
+                    "tool_input": input,
+                    "tool_use_id": &**id,
+                    "tool_response": response,
+                })
+            })
+            .collect::<Vec<_>>();
+        let fire = self
+            .fire(HookEvent::PostToolBatch)
+            .field("tool_calls", tool_calls);
+        let outcome = self.hooks.fire(fire).await;
+        let stops = outcome.blocked() || outcome.stop().is_some();
+        let mut reminders = outcome.reminders();
+        if let Some(reason) = outcome.stop().filter(|reason| !reason.is_empty()) {
+            reminders.push(reminder(&format!(
+                "PostToolBatch hook stopped continuation: {reason}"
+            )));
+        }
+        (reminders, stops)
+    }
+
+    /// `Stop`, or `SubagentStop` in a subagent, once the model ended its answer. A hook that
+    /// blocks the stop or gives feedback sends the model back to work, until it did so the
+    /// limit of times in a row; `after_tools` says the model called tools since the last time,
+    /// which starts the count again. `continue: false` ends the turn.
+    pub(crate) async fn stop(
+        &mut self,
+        last_assistant_message: impl FnOnce() -> String,
+        effort: Option<Effort>,
+        after_tools: bool,
+    ) -> StopVerdict {
+        if after_tools {
+            self.continuations = 0;
+        }
+        let event = match self.agent {
+            Some(_) => HookEvent::SubagentStop,
+            None => HookEvent::Stop,
+        };
+        if !self.hooks.listens(event) {
+            return StopVerdict::End;
+        }
+        let mut fire = self
+            .fire(event)
+            .field("stop_hook_active", self.continuations > 0)
+            .field("last_assistant_message", last_assistant_message());
+        if let Some(effort) = effort {
+            fire = fire.field("effort", json!({ "level": effort.as_str() }));
+        }
+        fire = match &self.agent {
+            Some(agent) => fire.target(agent.kind.clone()),
+            None => fire
+                .field("background_tasks", json!([]))
+                .field("session_crons", json!([])),
+        };
+        let outcome = self.hooks.fire(fire).await;
+        let feedback = match (outcome.stop(), outcome.stop_feedback()) {
+            (None, Some(feedback)) => feedback,
+            _ => {
+                self.continuations = 0;
+                return StopVerdict::End;
+            }
+        };
+        let cap = self.hooks.stop_continuations();
+        if self.continuations >= cap {
+            self.continuations = 0;
+            return StopVerdict::Capped(format!(
+                "A hook blocked the turn from ending {cap} consecutive times\u{2014}overriding and \
+                 ending turn. For Stop/SubagentStop hooks, check stop_hook_active in the input \
+                 and return success while it's true. Set CLAUDE_CODE_STOP_HOOK_BLOCK_CAP to raise \
+                 this limit."
+            ));
+        }
+        self.continuations += 1;
+        StopVerdict::Continue(feedback)
+    }
+
+    /// `StopFailure`, when the turn ends on an error of the API. Its answer changes nothing.
+    pub(crate) async fn stop_failure(
+        &self,
+        kind: ErrorKind,
+        message: &str,
+        last: impl FnOnce() -> String,
+    ) {
+        if self.agent.is_some() || !self.hooks.listens(HookEvent::StopFailure) {
+            return;
+        }
+        let last = last();
+        let error = match kind {
+            ErrorKind::RateLimited | ErrorKind::QuotaExhausted => "rate_limit",
+            ErrorKind::Auth | ErrorKind::UnauthorizedClient => "authentication_failed",
+            ErrorKind::InvalidRequest => "invalid_request",
+            ErrorKind::Overloaded | ErrorKind::Server => "server_error",
+            ErrorKind::Network => "unknown",
+        };
+        let fire = self
+            .fire(HookEvent::StopFailure)
+            .target(error)
+            .field("error", error)
+            .field("error_details", message)
+            .field(
+                "last_assistant_message",
+                match last.is_empty() {
+                    true => format!("API Error: {message}"),
+                    false => last,
+                },
+            );
+        self.hooks.fire(fire).await;
+    }
+}
+
+/// `text` in a system reminder, as a block of a user message: what hooks tell the model where
+/// it reads no system message.
+pub(crate) fn reminder_block(text: &str) -> ContentBlock {
+    ContentBlock::Text {
+        text: reminder(text),
+    }
+}
+
+fn reminder(text: &str) -> String {
+    format!("<system-reminder>\n{text}\n</system-reminder>")
+}
+
+/// Strings that are already system reminders, as text blocks.
+pub(crate) fn text_blocks(texts: Vec<String>) -> Vec<ContentBlock> {
+    texts
+        .into_iter()
+        .map(|text| ContentBlock::Text { text })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use tmrw_hooks::{HookEnv, HookSet, Origin};
+    use tmrw_policy::{Mode, Policy, Source};
+
+    use super::*;
+
+    fn hooks(dir: &Path, event: &str, matcher: &str, command: &str) -> Hooks {
+        let mut set = HookSet::default();
+        let settings =
+            json!({"hooks": {event: [{"matcher": matcher, "hooks": [{"command": command}]}]}});
+        assert!(
+            set.add_settings(Origin::Settings(Source::Project), &settings)
+                .is_empty()
+        );
+        let env = HookEnv {
+            cwd: dir.to_path_buf(),
+            project_dir: dir.to_path_buf(),
+            spill_dir: dir.join("spill"),
+            transcript: None,
+            mode: None,
+            stop_continuations: 3,
+        };
+        Hooks::new(set, env, Policy::new(Mode::Default, dir, None))
+    }
+
+    #[tokio::test]
+    async fn stop_hooks_send_the_model_back_up_to_the_limit_then_warn() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = SessionHooks::new(
+            hooks(dir.path(), "Stop", "", "echo again >&2; exit 2"),
+            "s".into(),
+            None,
+            None,
+        );
+        for _ in 0..3 {
+            assert_eq!(
+                session.stop(|| "done".into(), None, false).await,
+                StopVerdict::Continue(
+                    "Stop hook feedback:\n[echo again >&2; exit 2]: again\n".into()
+                )
+            );
+        }
+        let StopVerdict::Capped(warning) = session.stop(|| "done".into(), None, false).await else {
+            panic!("the fourth is over the limit");
+        };
+        assert!(warning.starts_with("A hook blocked the turn from ending 3 consecutive times"));
+        // Tools called since: the count starts again.
+        assert!(matches!(
+            session.stop(|| "done".into(), None, true).await,
+            StopVerdict::Continue(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_subagent_fires_subagent_stop_matched_on_its_agent_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.json");
+        let command = format!("cat > {}", input.display());
+        let agent = HookAgent {
+            id: "child".into(),
+            kind: "Explore".into(),
+        };
+        let mut session = SessionHooks::new(
+            hooks(dir.path(), "SubagentStop", "Explore", &command),
+            "main".into(),
+            Some(agent),
+            None,
+        );
+        assert_eq!(
+            session.stop(|| "found it".into(), None, false).await,
+            StopVerdict::End
+        );
+        let input: Value = serde_json::from_str(&std::fs::read_to_string(&input).unwrap()).unwrap();
+        assert_eq!(input["hook_event_name"], "SubagentStop");
+        assert_eq!(input["session_id"], "main");
+        assert_eq!(input["agent_id"], "child");
+        assert_eq!(input["agent_type"], "Explore");
+        assert_eq!(input["last_assistant_message"], "found it");
+    }
+
+    #[tokio::test]
+    async fn subagent_start_context_opens_the_subagent_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = json!({"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": "Read-only."}});
+        let agent = HookAgent {
+            id: "child".into(),
+            kind: "Plan".into(),
+        };
+        let mut session = SessionHooks::new(
+            hooks(
+                dir.path(),
+                "SubagentStart",
+                "Plan",
+                &format!("echo '{output}'"),
+            ),
+            "main".into(),
+            Some(agent),
+            None,
+        );
+        session.subagent_start().await;
+        assert_eq!(
+            session.take_pending(),
+            ["SubagentStart:Plan hook additional context: Read-only."]
+        );
+    }
+}

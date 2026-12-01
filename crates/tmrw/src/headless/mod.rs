@@ -467,6 +467,24 @@ impl Turns {
                         turn.finished = true;
                     }
                 }
+                // Like `claude -p`: the turn ends with success, the hook's text as its result.
+                Event::PromptStopped { message, stop, .. } => {
+                    if stream {
+                        emit(
+                            out,
+                            &output::informational(&self.session_id, &message, Some(&stop)),
+                        )?;
+                    }
+                    turn.stats.answer = Some(message);
+                    turn.finished = true;
+                }
+                Event::HookWarning { message, .. } => match stream {
+                    true => emit(
+                        out,
+                        &output::informational(&self.session_id, &message, None),
+                    )?,
+                    false => writeln!(err, "Warning: {message}")?,
+                },
                 Event::Error { kind, message, .. } => turn.fail(Some(kind), message),
                 Event::Interrupted { .. } => turn.fail(None, "the run was interrupted".into()),
             }

@@ -31,57 +31,54 @@ use config::{Hook, Mode};
 use handler::{Launch, Response};
 use spill::Spill;
 
-/// Where the hooks of a session run.
-#[derive(Debug, Clone)]
+/// The permission mode of the session when a hook fires: it changes while the session runs.
+pub trait ModeSource: Send + Sync {
+    /// `default`, `plan`, `acceptEdits`, `auto`, `dontAsk` or `bypassPermissions`.
+    fn permission_mode(&self) -> &'static str;
+}
+
+/// Where the hooks of a session run, and what every hook input says of the session.
+#[derive(Clone)]
 pub struct HookEnv {
-    /// The working directory of the hooks.
+    /// The working directory of the hooks, and their `cwd`.
     pub cwd: PathBuf,
     /// `CLAUDE_PROJECT_DIR`: the project root the session started in.
     pub project_dir: PathBuf,
     /// Where an output over the cap is saved.
     pub spill_dir: PathBuf,
+    /// `transcript_path`: the journal of the session.
+    pub transcript: Option<PathBuf>,
+    /// `permission_mode`; absent when nothing tells it.
+    pub mode: Option<Arc<dyn ModeSource>>,
+    /// How many times in a row `Stop` hooks may send the model back to work
+    /// (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`).
+    pub stop_continuations: u32,
 }
 
-/// What every hook input carries about the session.
-#[derive(Debug, Clone, Default)]
-pub struct Common {
-    pub session_id: String,
-    pub transcript_path: Option<PathBuf>,
-    pub cwd: PathBuf,
-    /// `default`, `plan`, `acceptEdits`, `auto`, `dontAsk` or `bypassPermissions`.
-    pub permission_mode: Option<String>,
-}
+/// The default of [`HookEnv::stop_continuations`], as in Claude Code.
+pub const STOP_CONTINUATIONS: u32 = 8;
 
 /// One occurrence of an event: its input JSON, the value its matchers filter, and the call its
-/// `if` conditions look at.
+/// `if` conditions look at. The engine adds the fields every input carries about the session.
 #[derive(Debug, Clone)]
 pub struct Fire {
     event: HookEvent,
+    /// The directory of the call, when it is not where the session started.
+    cwd: Option<String>,
     target: Option<String>,
     call: Option<(String, Value)>,
     input: Map<String, Value>,
 }
 
 impl Fire {
-    /// The input with its common fields and `hook_event_name`.
-    pub fn new(event: HookEvent, common: &Common) -> Self {
+    /// An occurrence of `event` in session `session_id`.
+    pub fn new(event: HookEvent, session_id: &str) -> Self {
         let mut input = Map::new();
-        input.insert("session_id".into(), common.session_id.clone().into());
-        input.insert(
-            "transcript_path".into(),
-            common
-                .transcript_path
-                .as_ref()
-                .map_or_else(String::new, |path| path.display().to_string())
-                .into(),
-        );
-        input.insert("cwd".into(), common.cwd.display().to_string().into());
-        if let Some(mode) = &common.permission_mode {
-            input.insert("permission_mode".into(), mode.clone().into());
-        }
+        input.insert("session_id".into(), session_id.into());
         input.insert("hook_event_name".into(), event.name().into());
         Self {
             event,
+            cwd: None,
             target: None,
             call: None,
             input,
@@ -104,6 +101,12 @@ impl Fire {
         self
     }
 
+    /// The directory the event happens in, which `cwd` says: where the session's shell is.
+    pub fn cwd(mut self, cwd: &std::path::Path) -> Self {
+        self.cwd = Some(cwd.display().to_string());
+        self
+    }
+
     /// Adds a field of the event's own input.
     pub fn field(mut self, key: &str, value: impl Into<Value>) -> Self {
         self.input.insert(key.to_owned(), value.into());
@@ -121,6 +124,10 @@ impl Fire {
 
 struct Engine {
     set: HookSet,
+    stop_continuations: u32,
+    transcript: String,
+    cwd: String,
+    mode: Option<Arc<dyn ModeSource>>,
     /// Evaluates the `if` conditions in the workspace of the session.
     conditions: Policy,
     launch: Launch,
@@ -145,7 +152,7 @@ impl Hooks {
             return Self::default();
         }
         let launch = Launch {
-            cwd: env.cwd,
+            cwd: env.cwd.clone(),
             env: vec![(
                 "CLAUDE_PROJECT_DIR".into(),
                 env.project_dir.display().to_string(),
@@ -153,10 +160,23 @@ impl Hooks {
         };
         Self(Some(Arc::new(Engine {
             set,
+            stop_continuations: env.stop_continuations,
+            transcript: env
+                .transcript
+                .map_or_else(String::new, |path| path.display().to_string()),
+            cwd: env.cwd.display().to_string(),
+            mode: env.mode,
             conditions,
             launch,
             spill: Spill::new(env.spill_dir),
         })))
+    }
+
+    /// How many times in a row `Stop` hooks may send the model back to work.
+    pub fn stop_continuations(&self) -> u32 {
+        self.0
+            .as_ref()
+            .map_or(STOP_CONTINUATIONS, |engine| engine.stop_continuations)
     }
 
     /// Whether some hook is configured for `event`: when none is, firing it costs nothing and
@@ -178,7 +198,14 @@ impl Hooks {
         if hooks.is_empty() {
             return outcome;
         }
-        let input = Value::Object(fire.input).to_string();
+        let mut input = fire.input;
+        input.insert("transcript_path".into(), engine.transcript.clone().into());
+        let cwd = fire.cwd.unwrap_or_else(|| engine.cwd.clone());
+        input.insert("cwd".into(), cwd.into());
+        if let Some(mode) = &engine.mode {
+            input.insert("permission_mode".into(), mode.permission_mode().into());
+        }
+        let input = Value::Object(input).to_string();
         let event = fire.event;
         let (background, blocking): (Vec<_>, Vec<_>) = hooks
             .into_iter()

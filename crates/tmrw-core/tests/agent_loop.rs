@@ -1729,3 +1729,63 @@ async fn a_deferred_tool_allowed_without_the_search_is_announced_loaded() {
         ]
     );
 }
+
+/// Hooks with a `SessionStart` hook that appends its `source` to `log`.
+fn session_start_hooks(dir: &std::path::Path, log: &std::path::Path) -> tmrw_hooks::Hooks {
+    let mut set = tmrw_hooks::HookSet::default();
+    let command = format!("grep -o '\"source\":\"[a-z]*\"' >> {}", log.display());
+    let settings =
+        serde_json::json!({"hooks": {"SessionStart": [{"hooks": [{"command": command}]}]}});
+    set.add_settings(
+        tmrw_hooks::Origin::Settings(tmrw_policy::Source::User),
+        &settings,
+    );
+    let env = tmrw_hooks::HookEnv {
+        cwd: dir.to_path_buf(),
+        project_dir: dir.to_path_buf(),
+        spill_dir: dir.join("spill"),
+        transcript: None,
+        mode: None,
+        stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
+    };
+    let conditions = tmrw_policy::Policy::new(tmrw_policy::Mode::Default, dir, None);
+    tmrw_hooks::Hooks::new(set, env, conditions)
+}
+
+#[tokio::test]
+async fn session_start_fires_on_a_real_opening_and_not_when_the_core_reopens_a_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("sources");
+    let provider = ScriptedProvider::new(vec![text_reply("one", 1, 1), text_reply("two", 1, 1)]);
+    let hooks = session_start_hooks(dir.path(), &log);
+
+    let core = Core::new(config(provider.clone(), dir.path())).with_hooks(hooks.clone());
+    let mut started = Harness::resume(
+        &core
+            .clone()
+            .with_session_start(tmrw_core::SessionStart::Startup),
+        sid(),
+        Vec::new(),
+    );
+    started.prompt("hi").await;
+    started.turn().await;
+    // `/model`: the same conversation on another core, without a start.
+    let history = vec![
+        Message {
+            role: Role::User,
+            content: vec![ContentBlock::Text { text: "hi".into() }],
+        },
+        Message {
+            role: Role::Assistant,
+            content: vec![ContentBlock::Text { text: "one".into() }],
+        },
+    ];
+    let mut reopened = Harness::resume(&core, sid(), history);
+    reopened.prompt("again").await;
+    reopened.turn().await;
+
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "\"source\":\"startup\"\n"
+    );
+}

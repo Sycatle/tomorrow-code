@@ -3,6 +3,7 @@
 //! prices of the main model; a model without a known price reports 0.
 
 use serde_json::{Value, json};
+use tmrw_core::PromptStop;
 use tmrw_provider::{CacheTurn, ContentBlock, ErrorKind, StopReason, ToolContent, Usage};
 
 pub fn init(
@@ -54,6 +55,31 @@ pub fn cache_turn(session_id: &str, turn: &CacheTurn) -> Value {
         "idle_secs": turn.idle_secs,
         "uuid": crate::session::uuid(),
     })
+}
+
+/// A `system/informational` line, as Claude Code prints the messages of hooks: a warning, and
+/// when hooks kept a prompt from the model, why (`prompt_submit_outcome`).
+pub fn informational(session_id: &str, content: &str, stop: Option<&PromptStop>) -> Value {
+    let mut line = json!({
+        "type": "system",
+        "subtype": "informational",
+        "content": content,
+        "level": "warning",
+        "uuid": crate::session::uuid(),
+        "session_id": session_id,
+    });
+    if let Some(stop) = stop {
+        let (kind, reason) = match stop {
+            PromptStop::BlockedByHook { reason } => ("blocked_by_hook", reason),
+            PromptStop::StoppedByHook { reason } => ("stopped_by_hook", reason),
+        };
+        line["prevent_continuation"] = true.into();
+        line["prompt_submit_outcome"] = json!({ "kind": kind, "prompt_kept": false });
+        if let Some(reason) = reason {
+            line["prompt_submit_outcome"]["reason"] = reason.clone().into();
+        }
+    }
+    line
 }
 
 /// Claude Code prints one `assistant` line per content block, all sharing the message id.

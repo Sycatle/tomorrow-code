@@ -128,6 +128,14 @@ impl ResumedHistory {
         self
     }
 
+    /// How a session that opens on this history starts: a new conversation, or one that goes on.
+    pub fn start(&self) -> crate::SessionStart {
+        match self.history.is_empty() {
+            true => crate::SessionStart::Startup,
+            false => crate::SessionStart::Resume,
+        }
+    }
+
     pub(crate) fn into_parts(self) -> (History, Vec<CacheTurn>) {
         (self.history, self.cache_turns)
     }

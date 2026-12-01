@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde_json::json;
 use tmrw_context::{EditFormat, Environment, ToolSet};
 use tmrw_core::{
-    Child, ContextPolicy, Journal, SubagentHost, Subagents, ToolFactory, ToolOutputBudget,
+    Child, ContextPolicy, Inherited, Journal, SubagentHost, Subagents, ToolFactory,
+    ToolOutputBudget,
 };
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
@@ -36,6 +37,8 @@ pub struct Target {
     pub context: Option<String>,
     /// Takes out, for the main conversation and the subagents, the tools the model is not shown.
     pub selection: ToolSelection,
+    /// `--max-turns`: the model calls of the main conversation, and of each subagent.
+    pub max_turns: Option<u32>,
     /// The tool the main conversation gives its answer through (`--json-schema`); subagents
     /// answer in text.
     pub output: Option<Arc<dyn Tool>>,
@@ -136,7 +139,11 @@ pub fn registry(
         recording.journal,
         recording.tool_output,
         recording.context,
-        None,
+        Inherited {
+            allowed_tools: None,
+            max_turns: target.max_turns,
+            hooks: guard.hooks().clone(),
+        },
     );
     let agents = load_agents(extensions);
     let task: Arc<dyn Tool> = Arc::new(Guarded::new(

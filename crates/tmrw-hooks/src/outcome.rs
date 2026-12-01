@@ -68,6 +68,8 @@ pub struct Outcome {
     successes: Vec<String>,
     request: Option<RequestVerdict>,
     updated_output: Option<Value>,
+    /// `continue: false`, with its `stopReason`.
+    stop: Option<String>,
     #[cfg(test)]
     ran: usize,
 }
@@ -89,6 +91,7 @@ impl Outcome {
             successes: Vec::new(),
             request: None,
             updated_output: None,
+            stop: None,
             #[cfg(test)]
             ran: 0,
         }
@@ -161,10 +164,7 @@ impl Outcome {
             tracing::info!("{} hook says: {message}", self.name);
         }
         if let Some(reason) = &output.stop {
-            tracing::info!(
-                "{} hook asks to stop ({reason}); tmrw does not stop yet",
-                self.name
-            );
+            self.stop.get_or_insert_with(|| reason.clone());
         }
         match output.decision {
             Some(TopDecision::Approve) => self.decide(Strictness::Allow, output.reason.clone()),
@@ -304,8 +304,8 @@ impl Outcome {
     }
 
     /// What the model reads of these hooks, each in its system reminder: their blocking errors
-    /// (where the action already happened), their `additionalContext`, and their plain stdout on
-    /// the events where it is context.
+    /// (where the action already happened, or on `Stop`, where they send the model back), then
+    /// their context.
     pub fn reminders(&self) -> Vec<String> {
         let blocks = self.blocks.iter().map(|block| {
             format!(
@@ -313,6 +313,15 @@ impl Outcome {
                 self.name, block.command, block.reason
             )
         });
+        blocks
+            .chain(self.context())
+            .map(|text| system_reminder(&text))
+            .collect()
+    }
+
+    /// The context these hooks give the model, as text the host frames: their plain stdout on
+    /// the events where it is context, then their `additionalContext`.
+    pub fn context(&self) -> Vec<String> {
         let successes = self
             .successes
             .iter()
@@ -324,10 +333,50 @@ impl Outcome {
                 self.contexts.join("\n")
             )
         });
-        blocks
-            .chain(successes)
-            .chain(context)
-            .map(|text| system_reminder(&text))
+        successes.chain(context).collect()
+    }
+
+    /// What a `Stop` hook that sends the model back tells it, as Claude Code words it: each
+    /// blocking reason as `[<command>]: <reason>`, then the `additionalContext`s. `None` when no
+    /// hook sends it back.
+    pub fn stop_feedback(&self) -> Option<String> {
+        if self.blocks.is_empty() && self.contexts.is_empty() {
+            return None;
+        }
+        let mut feedback = String::from("Stop hook feedback:\n");
+        for block in &self.blocks {
+            let labelled = format!("[{}]: ", block.command);
+            if !block.reason.starts_with(&labelled) {
+                feedback.push_str(&labelled);
+            }
+            feedback.push_str(&block.reason);
+            if !block.reason.ends_with('\n') {
+                feedback.push('\n');
+            }
+        }
+        for context in &self.contexts {
+            feedback.push_str(context);
+            feedback.push('\n');
+        }
+        Some(feedback)
+    }
+
+    /// Whether a hook blocked: exit code 2, `decision: "block"`, or a failure that blocks.
+    pub fn blocked(&self) -> bool {
+        !self.blocks.is_empty()
+    }
+
+    /// `continue: false`: the model stops, with this reason (empty when none was given). The
+    /// loop reads it on its own events; the tool events do not stop yet.
+    pub fn stop(&self) -> Option<&str> {
+        self.stop.as_deref()
+    }
+
+    /// The reasons of the blocking errors, one per line.
+    pub fn block_reasons(&self) -> Vec<&str> {
+        self.blocks
+            .iter()
+            .map(|block| block.reason.as_str())
             .collect()
     }
 }

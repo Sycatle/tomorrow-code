@@ -196,14 +196,6 @@ impl Permissions {
         }
     }
 
-    /// The mode as hooks read it in `permission_mode`: `manual` is `default` there.
-    pub fn mode_name(&self) -> &'static str {
-        match self.read().mode {
-            PermissionMode::Manual => PermissionMode::Default.name(),
-            mode => mode.name(),
-        }
-    }
-
     /// The root of the project, where its settings files are.
     pub fn project_root(&self) -> PathBuf {
         self.read().policy.project_root().to_path_buf()
@@ -515,9 +507,8 @@ impl Permissions {
             .then(|| rule_for(tool, &input, &self.cwd))
             .flatten();
         if hooks.listens(HookEvent::PermissionRequest) {
-            let mode = self.mode_name();
             match hooks
-                .permission_request(tool, &input, mode, rule.as_deref())
+                .permission_request(tool, &input, rule.as_deref())
                 .await
             {
                 Some(RequestVerdict::Allow {
@@ -713,6 +704,16 @@ fn policy_mode(mode: PermissionMode) -> Mode {
     }
 }
 
+impl tmrw_hooks::ModeSource for Permissions {
+    /// The mode as hooks read it: `manual` is `default` there.
+    fn permission_mode(&self) -> &'static str {
+        match self.read().mode {
+            PermissionMode::Manual => PermissionMode::Default.name(),
+            mode => mode.name(),
+        }
+    }
+}
+
 /// What every tool call goes through: the permissions and the hooks of the session.
 #[derive(Debug, Clone)]
 pub struct Guard {
@@ -730,6 +731,11 @@ impl Guard {
 
     pub fn permissions(&self) -> &Permissions {
         &self.permissions
+    }
+
+    /// The hooks of the settings, which the core fires around prompts and turns.
+    pub fn hooks(&self) -> &tmrw_hooks::Hooks {
+        self.hooks.hooks()
     }
 }
 
@@ -760,8 +766,7 @@ impl Guarded {
         if !hooks.listens(HookEvent::PreToolUse) {
             return Ok((ToolVerdict::None, input, Vec::new()));
         }
-        let mode = self.guard.permissions.mode_name();
-        let outcome = hooks.pre_tool_use(name, &input, mode).await;
+        let outcome = hooks.pre_tool_use(name, &input).await;
         match outcome.tool_verdict() {
             ToolVerdict::Deny(message) => Err(Failure::denied(message)),
             // tmrw cannot hand a call over to resume it later: the call goes through the
@@ -785,16 +790,13 @@ impl Guarded {
         started: Instant,
         mut reminders: Vec<String>,
     ) -> Result<ToolContent, Failure> {
-        let mode = self.guard.permissions.mode_name();
         let duration = started.elapsed();
         match result {
             Ok(content)
                 if let Some(input) = &input
                     && hooks.listens(HookEvent::PostToolUse) =>
             {
-                let outcome = hooks
-                    .post_tool_use(name, input, &content, duration, mode)
-                    .await;
+                let outcome = hooks.post_tool_use(name, input, &content, duration).await;
                 let content = outcome
                     .updated_output()
                     .and_then(replaced_output)
@@ -809,7 +811,7 @@ impl Guarded {
             {
                 let error = failure.content().text();
                 let outcome = hooks
-                    .post_tool_use_failure(name, input, &error, duration, mode)
+                    .post_tool_use_failure(name, input, &error, duration)
                     .await;
                 reminders.extend(outcome.reminders());
                 Err(Failure::error(with_reminders(

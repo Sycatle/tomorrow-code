@@ -12,6 +12,7 @@ mod desk;
 mod edit;
 mod effort;
 mod history;
+mod hooked;
 mod outputs;
 mod relay;
 mod reminders;
@@ -32,9 +33,10 @@ pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use chapter::chapter_text;
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
+pub use hooked::{PromptStop, SessionStart};
 pub use outputs::BoundedOutputs;
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
-pub use subagent::{Child, SubagentHost, Subagents};
+pub use subagent::{Child, Inherited, SubagentHost, Subagents};
 pub use telemetry::{CacheSummary, ContextParts, ContextReport, RelaysLost};
 pub use tmrw_context::{
     Action, Autocompact, Candidate, ContextPolicy, CostInputs, Decision, Reason, RelayPolicy,
@@ -318,6 +320,20 @@ pub enum Event {
     CompactionFailed {
         session_id: SessionId,
         kind: ErrorKind,
+        message: String,
+    },
+    /// `UserPromptSubmit` hooks kept the prompt from the model: it is neither recorded nor
+    /// sent, and no turn runs. `message` is what the person is told; `stop` says why, as Claude
+    /// Code tells it in `prompt_submit_outcome`.
+    PromptStopped {
+        session_id: SessionId,
+        message: String,
+        stop: PromptStop,
+    },
+    /// A warning about hooks for the person, such as `Stop` hooks overridden after sending the
+    /// model back too many times in a row.
+    HookWarning {
+        session_id: SessionId,
         message: String,
     },
     /// Closes a turn cut short by `Command::Interrupt`; no `TurnEnd` follows.

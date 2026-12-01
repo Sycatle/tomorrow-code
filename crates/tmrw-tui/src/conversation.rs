@@ -340,6 +340,12 @@ impl Conversation {
                 self.close_turn();
                 self.notice(Level::Info, "Interrupted");
             }
+            // The prompt never reached the model: it ends like an error.
+            Event::PromptStopped { message, .. } => {
+                self.close_turn();
+                self.notice(Level::Error, message.clone());
+            }
+            Event::HookWarning { message, .. } => self.notice(Level::Warning, message.clone()),
             Event::Error { kind, message, .. } => {
                 self.close_turn();
                 self.notice(Level::Error, format!("{kind:?}: {message}"));

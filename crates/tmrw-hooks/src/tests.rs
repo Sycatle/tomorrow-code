@@ -2,6 +2,7 @@
 //! Code 2.1.330.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -19,6 +20,9 @@ fn hooks(dir: &Path, settings: &[(Source, Value)]) -> Hooks {
         cwd: dir.to_path_buf(),
         project_dir: dir.to_path_buf(),
         spill_dir: dir.join("spill"),
+        transcript: None,
+        mode: Some(Arc::new(Default)),
+        stop_continuations: STOP_CONTINUATIONS,
     };
     Hooks::new(set, env, Policy::new(PolicyMode::Default, dir, None))
 }
@@ -27,17 +31,17 @@ fn pre_tool_use(command: &str) -> Value {
     json!({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}]}})
 }
 
-fn common(dir: &Path) -> Common {
-    Common {
-        session_id: "s1".into(),
-        transcript_path: None,
-        cwd: dir.to_path_buf(),
-        permission_mode: Some("default".into()),
+/// The `default` permission mode.
+struct Default;
+
+impl ModeSource for Default {
+    fn permission_mode(&self) -> &'static str {
+        "default"
     }
 }
 
-fn bash_call(dir: &Path, command: &str) -> Fire {
-    Fire::new(HookEvent::PreToolUse, &common(dir))
+fn bash_call(command: &str) -> Fire {
+    Fire::new(HookEvent::PreToolUse, "s1")
         .tool_call("Bash", &json!({"command": command}))
         .field("tool_use_id", "toolu_1")
 }
@@ -53,7 +57,7 @@ async fn the_hook_reads_the_input_of_claude_code_on_stdin() {
             pre_tool_use(&format!("cat > {}", out.display())),
         )],
     );
-    let outcome = hooks.fire(bash_call(dir.path(), "npm test")).await;
+    let outcome = hooks.fire(bash_call("npm test")).await;
     assert_eq!(outcome.ran(), 1);
     assert_eq!(outcome.tool_verdict(), ToolVerdict::None);
     let input: Value = serde_json::from_str(&std::fs::read_to_string(out).unwrap()).unwrap();
@@ -77,7 +81,7 @@ async fn exit_2_denies_with_the_message_claude_code_gives_the_model() {
     let dir = tempfile::tempdir().unwrap();
     let command = "echo 'Blocked: rm commands are not allowed' >&2; exit 2";
     let hooks = hooks(dir.path(), &[(Source::Project, pre_tool_use(command))]);
-    let outcome = hooks.fire(bash_call(dir.path(), "rm -rf x")).await;
+    let outcome = hooks.fire(bash_call("rm -rf x")).await;
     assert_eq!(
         outcome.tool_verdict(),
         ToolVerdict::Deny(format!(
@@ -103,7 +107,7 @@ async fn a_json_deny_gives_its_reason_and_wins_over_ask_and_allow() {
         {"command": answer("ask")},
     ]}]}});
     let hooks = hooks(dir.path(), &[(Source::User, settings)]);
-    let outcome = hooks.fire(bash_call(dir.path(), "ls")).await;
+    let outcome = hooks.fire(bash_call("ls")).await;
     assert_eq!(
         outcome.tool_verdict(),
         ToolVerdict::Deny("PreToolUse:Bash hook error: deny reason".into())
@@ -114,7 +118,7 @@ async fn a_json_deny_gives_its_reason_and_wins_over_ask_and_allow() {
         {"command": answer("ask")},
     ]}]}});
     let hooks = super::tests::hooks(dir.path(), &[(Source::User, ask)]);
-    let outcome = hooks.fire(bash_call(dir.path(), "ls")).await;
+    let outcome = hooks.fire(bash_call("ls")).await;
     assert_eq!(
         outcome.tool_verdict(),
         ToolVerdict::Ask("ask reason".into())
@@ -134,7 +138,7 @@ async fn updated_input_and_additional_context_come_back() {
         dir.path(),
         &[(Source::Project, pre_tool_use(&format!("echo '{output}'")))],
     );
-    let outcome = hooks.fire(bash_call(dir.path(), "npm run lnt")).await;
+    let outcome = hooks.fire(bash_call("npm run lnt")).await;
     assert_eq!(outcome.tool_verdict(), ToolVerdict::Allow);
     assert_eq!(
         outcome.updated_input(),
@@ -157,13 +161,11 @@ async fn the_matcher_and_the_if_condition_choose_the_hooks_that_run() {
         {"matcher": "Bash", "hooks": [{"command": "echo no >&2; exit 2", "if": "Bash(rm *)"}]},
     ]}});
     let hooks = hooks(dir.path(), &[(Source::Project, settings)]);
-    let safe = hooks.fire(bash_call(dir.path(), "npm test")).await;
+    let safe = hooks.fire(bash_call("npm test")).await;
     assert_eq!(safe.ran(), 0);
-    let chained = hooks
-        .fire(bash_call(dir.path(), "npm test && rm -rf build"))
-        .await;
+    let chained = hooks.fire(bash_call("npm test && rm -rf build")).await;
     assert!(matches!(chained.tool_verdict(), ToolVerdict::Deny(_)));
-    let hidden = hooks.fire(bash_call(dir.path(), "echo $(rm -rf /)")).await;
+    let hidden = hooks.fire(bash_call("echo $(rm -rf /)")).await;
     assert!(matches!(hidden.tool_verdict(), ToolVerdict::Deny(_)));
 }
 
@@ -172,9 +174,7 @@ async fn an_if_on_an_event_that_does_not_read_it_keeps_the_hook_from_running() {
     let dir = tempfile::tempdir().unwrap();
     let settings = json!({"hooks": {"Stop": [{"hooks": [{"command": "exit 2", "if": "Bash"}]}]}});
     let hooks = hooks(dir.path(), &[(Source::Project, settings)]);
-    let outcome = hooks
-        .fire(Fire::new(HookEvent::Stop, &common(dir.path())))
-        .await;
+    let outcome = hooks.fire(Fire::new(HookEvent::Stop, "s1")).await;
     assert_eq!(outcome.ran(), 0);
 }
 
@@ -190,7 +190,7 @@ async fn the_same_handler_in_two_settings_files_runs_once() {
             (Source::Project, settings),
         ],
     );
-    let outcome = hooks.fire(bash_call(dir.path(), "ls")).await;
+    let outcome = hooks.fire(bash_call("ls")).await;
     assert_eq!(outcome.ran(), 1);
     assert_eq!(std::fs::read_to_string(log).unwrap(), "x\n");
 }
@@ -204,12 +204,12 @@ async fn a_timed_out_hook_lets_the_call_through_unless_it_blocks_on_failure() {
         ]}]}})
     };
     let lenient = hooks(dir.path(), &[(Source::Project, slow("continue"))]);
-    let outcome = lenient.fire(bash_call(dir.path(), "ls")).await;
+    let outcome = lenient.fire(bash_call("ls")).await;
     assert_eq!(outcome.tool_verdict(), ToolVerdict::None);
 
     let strict = hooks(dir.path(), &[(Source::Project, slow("block"))]);
     let started = std::time::Instant::now();
-    let outcome = strict.fire(bash_call(dir.path(), "ls")).await;
+    let outcome = strict.fire(bash_call("ls")).await;
     assert!(started.elapsed() < Duration::from_secs(4));
     assert_eq!(
         outcome.tool_verdict(),
@@ -232,7 +232,7 @@ async fn disable_all_hooks_runs_nothing() {
         ],
     );
     assert!(!hooks.listens(HookEvent::PreToolUse));
-    assert_eq!(hooks.fire(bash_call(dir.path(), "ls")).await.ran(), 0);
+    assert_eq!(hooks.fire(bash_call("ls")).await.ran(), 0);
 }
 
 #[tokio::test]
@@ -243,8 +243,8 @@ async fn a_post_tool_use_block_and_exit_2_reach_the_model_as_reminders() {
         {"command": "echo 'lint failed' >&2; exit 2"},
     ]}]}});
     let hooks = hooks(dir.path(), &[(Source::Project, settings)]);
-    let fire = Fire::new(HookEvent::PostToolUse, &common(dir.path()))
-        .tool_call("Write", &json!({"file_path": "/a"}));
+    let fire =
+        Fire::new(HookEvent::PostToolUse, "s1").tool_call("Write", &json!({"file_path": "/a"}));
     let outcome = hooks.fire(fire).await;
     let first = "echo '{\"decision\":\"block\",\"reason\":\"Run the formatter\"}'";
     assert_eq!(
@@ -274,7 +274,7 @@ async fn a_permission_request_hook_answers_in_place_of_the_person() {
         {"command": format!("echo '{output}'")},
     ]}]}});
     let hooks = hooks(dir.path(), &[(Source::Project, settings)]);
-    let fire = Fire::new(HookEvent::PermissionRequest, &common(dir.path()))
+    let fire = Fire::new(HookEvent::PermissionRequest, "s1")
         .tool_call("Bash", &json!({"command": "npm run lnt"}));
     let outcome = hooks.fire(fire).await;
     assert_eq!(

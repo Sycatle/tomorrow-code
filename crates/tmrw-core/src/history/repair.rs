@@ -47,7 +47,7 @@ impl History {
         else {
             return;
         };
-        // What notices tell the model comes as system reminders: no prompt of the person.
+        // What hooks and notices tell the model comes as system reminders: no prompt of the person.
         if recorded.role() == Role::User
             && !recorded.shared().has_tool_results()
             && !reminders_only(&recorded.message().content)

@@ -17,6 +17,7 @@ use crate::context::{CachedTail, ContextBudget};
 use crate::desk::Desk;
 use crate::effort::EffortState;
 use crate::history::History;
+use crate::hooked::{SessionHooks, SessionStart, StopVerdict, reminder_block, text_blocks};
 use crate::outputs::ToolOutputs;
 use crate::relay::Relay;
 use crate::reminders::{ReminderFactory, Reminders, Step};
@@ -77,6 +78,10 @@ pub struct Core {
     context: Arc<ContextPolicy>,
     environment: Option<Arc<str>>,
     reminders: Option<ReminderFactory>,
+    hooks: tmrw_hooks::Hooks,
+    /// How the sessions this opens start, for `SessionStart` hooks; `None` fires none (a
+    /// `/model` that reopens the same conversation).
+    start: Option<SessionStart>,
 }
 
 impl Core {
@@ -87,6 +92,8 @@ impl Core {
             tool_output: Arc::default(),
             context: Arc::default(),
             environment: None,
+            hooks: tmrw_hooks::Hooks::default(),
+            start: None,
             reminders: None,
         }
     }
@@ -95,6 +102,20 @@ impl Core {
     /// in system messages at the end of the context. Subagents get none.
     pub fn with_reminders(mut self, reminders: ReminderFactory) -> Self {
         self.reminders = Some(reminders);
+        self
+    }
+
+    /// How the sessions this opens start, which their `SessionStart` hooks read; without it
+    /// none fires.
+    pub fn with_session_start(mut self, start: SessionStart) -> Self {
+        self.start = Some(start);
+        self
+    }
+
+    /// The hooks of the settings files (ADR 0005), fired by the sessions this opens around their
+    /// prompts and turns. Subagents have theirs ([`crate::Subagents::new`]).
+    pub fn with_hooks(mut self, hooks: tmrw_hooks::Hooks) -> Self {
+        self.hooks = hooks;
         self
     }
 
@@ -150,6 +171,7 @@ impl Core {
                 .as_ref()
                 .map(|make| make(&id, &history.recalled())),
             outputs: ToolOutputs::new(id.clone(), self.tool_output.clone(), config.journal.clone()),
+            hooks: SessionHooks::new(self.hooks.clone(), id.0.clone(), None, None),
             id,
             events: event_tx,
             approver: Some(Arc::new(desk.clone())),
@@ -184,10 +206,9 @@ impl Core {
             reads_images: capabilities.images,
             relay: Relay::new(&self.context.relay),
             warmer: None,
-            prompt_id: None,
             caller,
         };
-        tokio::spawn(run_session(session, command_rx, desk));
+        tokio::spawn(run_session(session, command_rx, desk, self.start));
         (command_tx, event_rx)
     }
 }
@@ -235,10 +256,10 @@ pub(crate) struct Session {
     pub(crate) warmer: Option<Warmer>,
     /// What the host tells the model as the turns go on; `None` for a subagent.
     pub(crate) reminders: Option<Box<dyn Reminders>>,
-    /// The prompt of the person the session works for; a subagent's is its parent's.
-    pub(crate) prompt_id: Option<Arc<str>>,
     /// The session id and the model as each tool call is told them, shared.
     pub(crate) caller: (Arc<str>, Arc<str>),
+    /// The hooks of its prompts and turns.
+    pub(crate) hooks: SessionHooks,
 }
 
 /// The event receiver was dropped: nobody listens, so the session stops.
@@ -302,9 +323,26 @@ async fn until_interrupted<T>(
     }
 }
 
-async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>, desk: Desk) {
+async fn run_session(
+    mut session: Session,
+    mut commands: mpsc::Receiver<Command>,
+    desk: Desk,
+    start: Option<SessionStart>,
+) {
     let mut queued = VecDeque::new();
     let mut commands_open = true;
+    // Before the first prompt, which waits in the queue; an interrupt cancels the hooks.
+    if let Some(start) = start {
+        let model = session.model.clone();
+        until_interrupted(
+            session.hooks.session_start(start, &model),
+            &mut commands,
+            &mut queued,
+            &mut commands_open,
+            &desk,
+        )
+        .await;
+    }
     loop {
         let next = match queued.pop_front() {
             Some(next) => next,
@@ -331,20 +369,38 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
             Queued::Prompt(text, images) => match session.check_images(&images) {
                 Err(message) => Some(Ok(session.error(ErrorKind::InvalidRequest, message))),
                 Ok(()) => {
-                    if session.on_prompt().await.is_err() {
-                        return;
-                    }
-                    turn = true;
-                    session.prompt_id = Some(crate::uuid());
-                    session.record_prompt(text, images).await;
-                    until_interrupted(
-                        session.run_turn(),
+                    // An interrupt cancels a slow hook, and the prompt with it.
+                    let checked = until_interrupted(
+                        session.hooks.user_prompt_submit(&text),
                         &mut commands,
                         &mut queued,
                         &mut commands_open,
                         &desk,
                     )
-                    .await
+                    .await;
+                    match checked {
+                        None => None,
+                        Some(Err((message, stop))) => Some(Ok(Event::PromptStopped {
+                            session_id: session.id.clone(),
+                            message,
+                            stop,
+                        })),
+                        Some(Ok(())) => {
+                            if session.on_prompt().await.is_err() {
+                                return;
+                            }
+                            turn = true;
+                            session.record_prompt(text, images).await;
+                            until_interrupted(
+                                session.run_turn(),
+                                &mut commands,
+                                &mut queued,
+                                &mut commands_open,
+                                &desk,
+                            )
+                            .await
+                        }
+                    }
                 }
             },
             Queued::Compact(instructions) => {
@@ -436,6 +492,8 @@ impl Session {
     /// that closes the turn: `TurnEnd` or `Error`.
     pub(crate) async fn run_turn(&mut self) -> Result<Event, Closed> {
         let mut usage = Usage::default();
+        // The model called tools since a `Stop` hook last sent it back.
+        let mut tools_since_stop = false;
         loop {
             if self.max_turns.is_some_and(|max| self.calls >= max) {
                 return Ok(self.error(ErrorKind::InvalidRequest, MAX_TURNS.into()));
@@ -484,14 +542,22 @@ impl Session {
                         usage,
                         stop_reason,
                     }) => done = Some((message, usage, stop_reason)),
-                    Err(err) => return Ok(self.error(err.kind, err.message)),
+                    Err(err) => {
+                        let history = &self.history;
+                        self.hooks
+                            .stop_failure(err.kind, &err.message, || history.last_text())
+                            .await;
+                        return Ok(self.error(err.kind, err.message));
+                    }
                 }
             }
             let Some((message, call_usage, stop_reason)) = done else {
-                return Ok(self.error(
-                    ErrorKind::Network,
-                    "the provider stream ended before the message was complete".into(),
-                ));
+                let incomplete = "the provider stream ended before the message was complete";
+                let history = &self.history;
+                self.hooks
+                    .stop_failure(ErrorKind::Network, incomplete, || history.last_text())
+                    .await;
+                return Ok(self.error(ErrorKind::Network, incomplete.into()));
             };
             let api_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             usage = usage + call_usage;
@@ -543,12 +609,17 @@ impl Session {
                 continue;
             }
             if stop_reason != StopReason::ToolUse || tool_uses.is_empty() {
-                match self.end_turn(stop_reason, usage).await? {
+                match self
+                    .end_turn(stop_reason, usage, &mut tools_since_stop)
+                    .await?
+                {
                     Some(end) => return Ok(end),
                     None => continue,
                 }
             }
 
+            tools_since_stop = true;
+            let batch = self.hooks.lists_batches().then(|| tool_uses.clone());
             // A call that answers in place of the model (`StructuredOutput`) ends the turn once
             // it succeeds, if every other call of the message succeeded too.
             let ending = match self.tools.ends_turn_any() {
@@ -570,6 +641,12 @@ impl Session {
             let failed = results
                 .iter()
                 .any(|block| matches!(block, ContentBlock::ToolResult { is_error: true, .. }));
+            let mut stops = false;
+            if let Some(calls) = batch {
+                let (reminders, stop) = self.hooks.post_tool_batch(&calls, &results).await;
+                results.extend(text_blocks(reminders));
+                stops = stop;
+            }
             // Background results that arrived meanwhile follow the tool results in the same message.
             let finished = match self.tools.background() {
                 Some(background) => background.drain(&self.id.0),
@@ -586,12 +663,22 @@ impl Session {
                 content: results,
             })
             .await;
+            // A `PostToolBatch` hook stopped the loop before the next model call.
+            if stops {
+                return Ok(Event::TurnEnd {
+                    session_id: self.id.clone(),
+                    stop_reason: StopReason::EndTurn,
+                    usage,
+                });
+            }
             if self.reminders.is_some() && self.provider.capabilities(&self.model).system_messages {
                 self.remind(Step::Results).await;
             }
             if asked_to_end
                 && !failed
-                && let Some(end) = self.end_turn(stop_reason, usage).await?
+                && let Some(end) = self
+                    .end_turn(stop_reason, usage, &mut tools_since_stop)
+                    .await?
             {
                 return Ok(end);
             }
@@ -604,12 +691,39 @@ impl Session {
         &mut self,
         stop_reason: StopReason,
         usage: Usage,
+        tools_since_stop: &mut bool,
     ) -> Result<Option<Event>, Closed> {
         let finished = match self.tools.background() {
             Some(background) => background.wait(&self.id.0).await,
             None => Vec::new(),
         };
         if finished.is_empty() {
+            // A `Stop` hook may send the model back to work, with what it says.
+            let effort = self.effort.in_force();
+            let history = &self.history;
+            let verdict = self
+                .hooks
+                .stop(|| history.last_text(), effort, *tools_since_stop)
+                .await;
+            match verdict {
+                StopVerdict::End => {}
+                StopVerdict::Continue(feedback) => {
+                    *tools_since_stop = false;
+                    self.record(Message {
+                        role: Role::User,
+                        content: vec![reminder_block(&feedback)],
+                    })
+                    .await;
+                    return Ok(None);
+                }
+                StopVerdict::Capped(warning) => {
+                    self.emit(Event::HookWarning {
+                        session_id: self.id.clone(),
+                        message: warning,
+                    })
+                    .await?;
+                }
+            }
             return Ok(Some(Event::TurnEnd {
                 session_id: self.id.clone(),
                 stop_reason,
@@ -692,6 +806,12 @@ impl Session {
         .await;
         if let Some(text) = reminder {
             self.notice(SystemNotice::text(text, ClearAt::Never)).await;
+        }
+        // What hooks say goes after the prompt: a system message where the provider takes one,
+        // a system reminder where it does not.
+        for context in self.hooks.take_pending() {
+            self.notice(SystemNotice::text(context, ClearAt::Never))
+                .await;
         }
     }
 
@@ -875,7 +995,7 @@ impl Session {
             model: self.caller.1.clone(),
             depth: self.depth,
             call: id.clone(),
-            prompt_id: self.prompt_id.clone(),
+            prompt_id: self.hooks.prompt_id().cloned(),
             effort: self.effort.in_force(),
         };
         let call = CALLER.scope(caller, tool.call_content(input));
