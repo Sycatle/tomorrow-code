@@ -235,20 +235,26 @@ fn masked(messages: &[SharedMessage], upto: usize) -> Masking {
         for block in &mut blocks {
             let ContentBlock::ToolResult {
                 tool_use_id,
-                content: ToolContent::Text(text),
+                content,
                 ..
             } = block
             else {
                 continue;
             };
-            if text.len() < MASKABLE_BYTES {
-                continue;
-            }
+            // Text that is worth a stub, or images and PDFs, which weigh in every request and
+            // count against the images a request may hold.
+            let bytes = match &*content {
+                ToolContent::Text(text) if text.len() >= MASKABLE_BYTES => text.len(),
+                ToolContent::Blocks(_) if content.has_media() => {
+                    serde_json::to_string(&*content).map_or(0, |json| json.len())
+                }
+                _ => continue,
+            };
             let tool = at
                 .checked_sub(1)
                 .and_then(|prev| call_name(&messages[prev], tool_use_id))
                 .unwrap_or_else(|| "a tool".into());
-            *text = masked_output(&tool, tool_use_id, text.len());
+            *content = ToolContent::Text(masked_output(&tool, tool_use_id, bytes));
             changed = true;
         }
         if !changed {
@@ -427,6 +433,33 @@ mod tests {
             .apply(&ContextEdit::Mask { upto: plan.upto })
             .unwrap();
         assert!(history.mask_plan().is_none());
+    }
+
+    #[test]
+    fn an_old_image_is_masked_like_a_long_output() {
+        let mut history = History::default();
+        history.record(text(Role::User, "look"));
+        history.record(call("img", "Read"));
+        history.record(Message {
+            role: Role::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "img".into(),
+                content: ToolContent::Blocks(vec![tmrw_provider::ResultBlock::Image {
+                    source: tmrw_provider::ImageSource::base64("image/png", b"png"),
+                }]),
+                is_error: false,
+            }],
+        });
+        for at in 0..3 {
+            history.record(call(&format!("c{at}"), "Bash"));
+            history.record(result(&format!("c{at}"), "short"));
+        }
+        assert_eq!(history.image_count(), 1);
+        let plan = history.mask_plan().unwrap();
+        history
+            .apply(&ContextEdit::Mask { upto: plan.upto })
+            .unwrap();
+        assert_eq!(history.image_count(), 0);
     }
 
     #[test]

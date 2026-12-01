@@ -28,6 +28,7 @@ use tmrw_provider::{
 
 use crate::agent::{Closed, MAX_TOKENS, Session};
 use crate::history::{Abandoned, History, MaskPlan};
+use crate::outputs::OutputRoom;
 use crate::{CompactTrigger, ContextEdit, Event};
 
 /// Message of the error of a compaction asked of a conversation with nothing to summarize.
@@ -70,6 +71,10 @@ const SUMMARY_TOKENS: u64 = 8_000;
 const CARRIED_FLOOR_TOKENS: u64 = 500;
 /// The decisions `/context` shows.
 const RECENT_DECISIONS: usize = 3;
+/// The most images a conversation keeps before the old ones are masked: past 20 image and
+/// document blocks in a request, the Anthropic API applies a stricter size limit to every image
+/// (3 000 px a side to be safe on all platforms), and Read does not scale them down.
+const MAX_IMAGES: u64 = 20;
 /// The tools whose results the provider never clears: what they say is state the session keeps
 /// using, not output it has read.
 /// `TaskGet` and `TaskList` are views of the list that the next update makes stale: they may go.
@@ -355,6 +360,11 @@ impl ContextBudget {
     /// Whether an expired cache is the moment to clean the old outputs.
     pub(crate) fn cold_cleanup(&self) -> bool {
         self.policy.cold_cleanup
+    }
+
+    /// The bytes `tokens` tokens make, at the ratio this session measured.
+    pub(crate) fn bytes_of(&self, tokens: u64) -> u64 {
+        self.meter.bytes_of(tokens)
     }
 
     /// Whether the model may be masked at all.
@@ -644,7 +654,23 @@ impl Session {
             false => None,
         };
         let inputs = self.inputs(tokens, cold, plan.as_ref());
-        (self.budget.decide(&inputs), plan)
+        let decision = self.budget.decide(&inputs);
+        // Past this many images a request is refused or its images scaled down: the old ones go,
+        // as a masking does, whatever the cost model says.
+        let too_many = self.history.image_count() > MAX_IMAGES;
+        if too_many
+            && plan.is_some()
+            && self.budget.may_mask()
+            && decision.action == Action::Continue
+        {
+            let forced = Decision {
+                action: Action::Mask,
+                reason: Reason::Images,
+                ..decision
+            };
+            return (forced, plan);
+        }
+        (decision, plan)
     }
 
     fn inputs(&self, tokens: u64, cold: bool, plan: Option<&MaskPlan>) -> CostInputs {
@@ -1108,10 +1134,14 @@ impl Session {
         self.budget.set_autocompact(setting);
     }
 
-    /// The share of the budget of a tool result that the conversation as it is leaves.
-    pub(crate) fn tool_output_scale(&mut self) -> f64 {
+    /// What the conversation as it is leaves to the results of the next tool calls: the share
+    /// of their budget, and the room before the window is full.
+    pub(crate) fn output_room(&mut self) -> OutputRoom {
         let tokens = self.tokens();
-        self.budget.window().tool_output_scale(tokens)
+        let window = self.budget.window();
+        let scale = window.tool_output_scale(tokens);
+        let left = window.hard_at().saturating_sub(tokens);
+        OutputRoom::new(scale, self.budget.bytes_of(left))
     }
 
     pub(crate) fn tokens(&mut self) -> u64 {

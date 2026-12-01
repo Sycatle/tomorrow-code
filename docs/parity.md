@@ -110,8 +110,8 @@ mapping seulement. Les outils rares sont différés derrière la recherche d'out
 |---|---|---|---|---|
 | Profil d'outils aux noms et schémas de Claude Code (`Read`, `Edit`, `Write`, `Bash`, `Agent`, `TodoWrite`…) | CC tools-reference; Fork seam `claude-tools` | Noyau natif aux noms et schémas de Claude Code, ordre figé | 2 | fait |
 | Conversion des appels entrants, relecture de l'historique et permissions sur les noms opencode | Fork seams `claude-tools-inbound`, `claude-tools-history`, `claude-tools-permission` | Remplacé : le journal stocke directement les noms et schémas de Claude Code, il n'y a plus de couche de traduction à garder déterministe | 2 | remplacé |
-| Retrouver l'outil d'un nom mal casé | Fork seam `claude-tools-repair` | Résolution d'outil insensible à la casse dans le noyau ; l'OAuth natif n'impose plus le nom en minuscules | 2 | à faire |
-| `Read` : fichiers, vue partielle limitée à 25 000 tokens, images, PDF par pages, notebooks | CC tools-reference, changelog 2.1.296; Codex tools (`view_image`) | Read aux limites de Claude Code, images et PDF, relecture « inchangé » ou diff ; paramètre `allow_large` pour lire en un appel un fichier texte au-delà des limites habituelles quand le contexte a la place | 2 | à faire |
+| Retrouver l'outil d'un nom mal casé | Fork seam `claude-tools-repair` | Résolution d'outil insensible à la casse dans le noyau ; l'OAuth natif n'impose plus le nom en minuscules. Livré : un nom qui ne diffère que par la casse trouve l'outil, différés compris, s'il est le seul à pouvoir correspondre ; la politique juge l'appel sous le vrai nom | 2 | fait |
+| `Read` : fichiers, vue partielle limitée à 25 000 tokens, images, PDF par pages, notebooks | CC tools-reference, changelog 2.1.296; Codex tools (`view_image`) | Read aux limites de Claude Code, images et PDF, relecture « inchangé » ou diff ; paramètre `allow_large` pour lire en un appel un fichier texte au-delà des limites habituelles quand le contexte a la place. Livré : images PNG, JPEG, GIF et WebP en blocs image (5 Mo au plus), PDF entier en bloc document jusqu'à 10 pages, au-delà `pages` (20 pages au plus par appel, rendues en images par `pdftoppm`), notebooks cellule par cellule avec leurs sorties (texte, erreurs, images) et l'id que prend `NotebookEdit` ; `allow_large` lève le refus à 256 Ko (16 Mo au plus), la limite de 2 000 lignes et le plafond de 25 000 tokens, le résultat étant borné par la moitié de la place restante dans la fenêtre au lieu du budget de Read. Les blocs image et document passent tels quels à Anthropic, en parties de `function_call_output` à OpenAI, en ligne de texte ailleurs. Une image trop lourde est refusée, pas réduite | 2 | fait |
 | `Edit` (str_replace), `Write`, `NotebookEdit` | CC tools-reference | Édition exacte avec garde « lu avant d'éditer », écriture, cellules Jupyter. `NotebookEdit` livré (`replace`, `insert`, `delete`, id `cell-N`, JSON nbformat réécrit avec indentation 1, garde « lu avant d'éditer ») | 2 | fait |
 | `apply_patch` (format V4A) pour les modèles GPT, relecture si le fichier a changé | Codex tools (`apply_patch`); Fork seam `patch-reread` | Parseur V4A maison validé sur les cas de test de codex ; demande de relire quand les lignes attendues ont bougé. Livré : `apply_patch` (entrée `input`, `Add`, `Update` avec `@@`, `Move to`, `Delete`, `End of File`, CRLF) remplace `Edit` et `Write` pour la famille GPT ; le patch est calculé en mémoire puis écrit, un échec ne touche aucun fichier ; la politique le contrôle fichier par fichier comme une édition. Jamais essayé avec un vrai modèle GPT | 2 | fait |
 | `Bash` : un processus par appel, cwd et env suivis, PTY à la demande, timeouts | CC tools-reference; Codex tools (shell, `unified_exec`, `write_stdin`) | Bash natif, sortie tronquée à 30 000 caractères puis fichier et aperçu, ANSI retiré. Livré : le dossier courant suit les `cd` d'une commande réussie à l'autre, par session (sous-agents à part), avec la note « # Environment update - Primary working directory: … (was …) » ; il n'est gardé que s'il est, une fois canonique et sans `..`, dans la racine canonique du projet, vérifié de nouveau avant chaque usage ; une commande qui en sort, par un lien symbolique compris, ou dont le dossier disparaît, ramène la session à la racine avec « Shell cwd was reset to … » ; une commande de fond n'y touche pas et le dit (« Session cwd remains … ») ; la politique résout les chemins relatifs d'un appel depuis ce dossier, comme Claude Code ; `CLAUDE_ENV_FILE`, rendu absolu au démarrage, est sourcé avant chaque commande et aucun appel ne peut l'écrire, même en `bypassPermissions` ; les variables ne persistent pas, comme dans Claude Code. Le PTY à la demande (`unified_exec`, `write_stdin`) est hors périmètre (décision du 2026-12-01 : propre à Codex, comme les autres outils de Codex élagués) | 2 | fait |
@@ -664,7 +664,7 @@ l'élagage de la phase 0.
 À faire par tranche :
 
 - Tranche 1 : 10
-- Tranche 2 : 93
+- Tranche 2 : 92
 - Tranche 3 : 91
 - Tranche 4 : 40
 - Tranche 5 : 23
@@ -673,8 +673,8 @@ l'élagage de la phase 0.
 
 Par statut :
 
-- à faire : 300
-- fait : 57
+- à faire : 299
+- fait : 58
 - remplacé : 19
 - hors périmètre : 62
 

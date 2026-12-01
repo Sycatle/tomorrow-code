@@ -225,7 +225,14 @@ impl Host {
             tools.disable(name);
         }
         let files = FileState::default();
-        tools.register(Guarded::new(Read::new(files.clone()), &self.guard));
+        let mut read = Read::new(files.clone());
+        if !(capabilities.images && capabilities.tool_result_media) {
+            read = read.without_media();
+        }
+        if self.guard.permissions().sandboxed() {
+            read = read.confining_pdf_tools();
+        }
+        tools.register(Guarded::new(read, &self.guard));
         tools.register(Guarded::new(Grep::new(self.cwd.clone()), &self.guard));
         tools.register(Guarded::new(Glob::new(self.cwd.clone()), &self.guard));
         tools.register(self.changing(self.bash.clone()));

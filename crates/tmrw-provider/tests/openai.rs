@@ -13,10 +13,10 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 use tmrw_provider::{
     Account, AccountPlan, AccountRegistry, AuthStore, CacheMode, CacheTtl, Compaction,
-    ContentBlock, Effort, ErrorKind, ExplicitCache, Message, Method, MissCause, OPENAI,
-    OpenAiConfig, OpenAiProvider, Provider, ProviderError, Request, ResultBlock, Role, Secret,
-    SharedMessage, Source, StopReason, StreamEvent, TokenState, ToolContent, ToolSpec, Usage,
-    import_account, login_account_api_key_for, logout_account, route,
+    ContentBlock, Effort, ErrorKind, ExplicitCache, ImageSource, Message, Method, MissCause,
+    OPENAI, OpenAiConfig, OpenAiProvider, Provider, ProviderError, Request, ResultBlock, Role,
+    Secret, SharedMessage, Source, StopReason, StreamEvent, TokenState, ToolContent, ToolSpec,
+    Usage, import_account, login_account_api_key_for, logout_account, route,
 };
 
 type Events = Vec<Result<StreamEvent, ProviderError>>;
@@ -438,6 +438,43 @@ async fn a_deferred_tool_is_sent_once_a_tool_reference_named_it() {
         .collect();
     assert_eq!(names, ["Read", "Later"]);
     assert_eq!(sent["input"][1]["output"], "Later: does things\nLater");
+}
+
+#[tokio::test]
+async fn an_image_a_tool_read_goes_as_a_part_of_the_output() {
+    let server = TestServer::start(vec![Reply::sse(&fixture_text("openai_text.sse"))]).await;
+    let dir = TempDir::new();
+    let provider = chatgpt_provider(&server, &dir).await;
+    let mut asked = gpt();
+    asked.messages.push(
+        Message {
+            role: Role::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "call_1".into(),
+                content: ToolContent::Blocks(vec![
+                    ResultBlock::Text {
+                        text: "Page 1:".into(),
+                    },
+                    ResultBlock::Image {
+                        source: ImageSource::base64("image/png", b"abc"),
+                    },
+                ]),
+                is_error: false,
+            }],
+        }
+        .into(),
+    );
+
+    run(&provider, asked).await;
+
+    let (sent, _) = body(&server);
+    assert_eq!(
+        sent["input"][1]["output"],
+        json!([
+            { "type": "input_text", "text": "Page 1:" },
+            { "type": "input_image", "image_url": "data:image/png;base64,YWJj" },
+        ])
+    );
 }
 
 #[tokio::test]

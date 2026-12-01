@@ -27,6 +27,18 @@ impl Config {
         })
     }
 
+    /// A command that writes in `dir` only, not even in the temporary directories, and reaches
+    /// no host: a program run on a file the model chose, such as a PDF renderer.
+    pub fn confined(dir: PathBuf) -> Result<Self, NotAbsolute> {
+        let mut fs = FilesystemScope::new(dir)?;
+        fs.temporary = false;
+        Ok(Self {
+            fs,
+            seccomp: SeccompOptions::default(),
+            gate: Arc::new(Offline),
+        })
+    }
+
     /// More writable roots: the directories added to the session.
     pub fn write_roots(mut self, paths: &[PathBuf]) -> Result<Self, NotAbsolute> {
         self.fs.write_roots = absolute_all(paths)?;
@@ -81,6 +93,15 @@ impl Config {
     pub fn allow_nested_userns(mut self, allow: bool) -> Self {
         self.seccomp = self.seccomp.allow_nested_userns(allow);
         self
+    }
+}
+
+/// Refuses every connection.
+struct Offline;
+
+impl crate::Gate for Offline {
+    fn check(&self, host: &str, port: u16) -> crate::Verdict {
+        crate::Verdict::Deny(format!("{host}:{port}: this command has no network"))
     }
 }
 

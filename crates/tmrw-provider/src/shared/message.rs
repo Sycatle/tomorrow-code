@@ -68,7 +68,7 @@ struct Index {
     results: bool,
     /// Whether a block is a compaction that wrote its summary.
     summary: bool,
-    /// How many `image` blocks, and the length of their base64 text.
+    /// How many images the message weighs, and the length of their base64 text.
     images: u64,
     image_data: u64,
     /// How many blocks the message has.
@@ -86,15 +86,39 @@ struct Index {
     options_misplaced: bool,
 }
 
+/// A PDF sent whole counts as this many images: Read sends one whole only up to ten pages.
+const DOCUMENT_IMAGES: u64 = 10;
+
+/// The images and documents `block` holds, itself or in its tool result: for each, how many images
+/// it weighs and the length of its base64 text.
+fn media(block: &ContentBlock) -> Vec<(u64, u64)> {
+    match block {
+        ContentBlock::Image { source } => vec![(1, source.data().len() as u64)],
+        ContentBlock::ToolResult {
+            content: ToolContent::Blocks(blocks),
+            ..
+        } => blocks
+            .iter()
+            .filter_map(|block| match block {
+                ResultBlock::Image { source } => Some((1, source.data().len() as u64)),
+                ResultBlock::Document { source } => {
+                    Some((DOCUMENT_IMAGES, source.data().len() as u64))
+                }
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 impl Index {
     fn of(blocks: &[ContentBlock]) -> Self {
         let (images, image_data) = blocks
             .iter()
-            .filter_map(|block| match block {
-                ContentBlock::Image { source } => Some(source.data().len() as u64),
-                _ => None,
-            })
-            .fold((0, 0), |(count, bytes), data| (count + 1, bytes + data));
+            .flat_map(media)
+            .fold((0, 0), |(count, bytes), (weight, data)| {
+                (count + weight, bytes + data)
+            });
         let results = blocks
             .iter()
             .any(|block| matches!(block, ContentBlock::ToolResult { .. }));
@@ -125,7 +149,7 @@ impl Index {
             .flatten()
             .filter_map(|block| match block {
                 ResultBlock::ToolReference { tool_name } => Some(tool_name.as_str().into()),
-                ResultBlock::Text { .. } => None,
+                _ => None,
             })
             .collect();
         Self {
@@ -358,12 +382,13 @@ impl SharedMessage {
         self.0.index.notices
     }
 
-    /// How many `image` blocks the message holds.
+    /// How many images the message weighs: its `image` blocks and those of its tool results, a
+    /// PDF a tool read whole counting for several.
     pub fn image_count(&self) -> u64 {
         self.0.index.images
     }
 
-    /// The length of the base64 text of the images of the message: what its bytes weigh more
+    /// The length of the base64 text of the images and documents of the message: what its bytes weigh more
     /// than their share of the context, which an image counts by its pixels and not by its text.
     pub fn image_data_len(&self) -> u64 {
         self.0.index.image_data
@@ -738,6 +763,35 @@ mod tests {
             }],
         });
         assert_eq!(message.references(), [Box::<str>::from("Grep")]);
+    }
+
+    #[test]
+    fn the_images_and_documents_of_tool_results_are_weighed_as_images() {
+        let message = SharedMessage::new(&Message {
+            role: Role::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "t1".into(),
+                content: ToolContent::Blocks(vec![
+                    ResultBlock::Image {
+                        source: crate::ImageSource::base64("image/png", b"abc"),
+                    },
+                    ResultBlock::Document {
+                        source: crate::DocumentSource::pdf(b"%PDF"),
+                    },
+                ]),
+                is_error: false,
+            }],
+        });
+        assert_eq!(message.image_count(), 1 + DOCUMENT_IMAGES);
+        assert_eq!(message.image_data_len(), 4 + 8);
+        let json: Value = serde_json::from_str(message.content_json()).unwrap();
+        assert_eq!(
+            json[0]["content"][1],
+            json!({
+                "type": "document",
+                "source": { "type": "base64", "media_type": "application/pdf", "data": "JVBERg==" },
+            })
+        );
     }
 
     #[test]

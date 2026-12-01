@@ -149,6 +149,7 @@ impl Provider for AnthropicProvider {
     fn capabilities(&self, model: &str) -> Capabilities {
         Capabilities {
             images: true,
+            tool_result_media: true,
             effort: efforts_of(model).next().is_some(),
             max_context: ClaudeModel::parse(model).map_or(200_000, |model| model.window()),
             threshold_compaction: !self.inner.refused_everywhere(Feature::Compaction),

@@ -190,6 +190,8 @@ impl Provider for GeminiProvider {
             thinking: thinks,
             // Every Gemini model is multimodal; the open Gemma models the API also serves are not.
             images: model.starts_with("gemini") || model.contains("/gemini"),
+            // A `functionResponse` carries JSON: the adapter writes a tool result as text.
+            tool_result_media: false,
             max_context: match model.contains("1.5-pro") {
                 true => 2_097_152,
                 false => 1_048_576,

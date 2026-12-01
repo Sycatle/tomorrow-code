@@ -27,7 +27,8 @@ use crate::shared::{
 use crate::sse::SseParser;
 use crate::{
     AccountSwitch, CacheMode, Capabilities, Compacted, Compaction, ContentBlock, Effort, ErrorKind,
-    Message, Provider, ProviderError, Request, Role, StreamEvent, ToolSpec, Transcript,
+    Message, Provider, ProviderError, Request, ResultBlock, Role, StreamEvent, ToolContent,
+    ToolSpec, Transcript,
 };
 use bytes::Bytes;
 use futures::StreamExt;
@@ -292,6 +293,7 @@ impl Provider for OpenAiProvider {
             effort: reasoning,
             thinking: reasoning,
             images: reads_images(&model),
+            tool_result_media: reads_images(&model),
             max_context: if model.starts_with("gpt-4.1") {
                 1_047_576
             } else if reasoning && !model.starts_with('o') {
@@ -1300,6 +1302,31 @@ fn carried_item(signature: &str, updates: bool) -> Option<Value> {
         .and_then(parse)
 }
 
+/// The `output` of a `function_call_output`: the text, or, when the tool read an image or a PDF,
+/// the list of parts the API takes there.
+fn output(content: &ToolContent) -> Value {
+    let ToolContent::Blocks(blocks) = content else {
+        return content.text().into();
+    };
+    if !content.has_media() {
+        return content.text().into();
+    }
+    blocks
+        .iter()
+        .map(|block| match block {
+            ResultBlock::Image { source } => {
+                json!({ "type": "input_image", "image_url": source.data_url() })
+            }
+            ResultBlock::Document { source } => json!({
+                "type": "input_file",
+                "filename": "document.pdf",
+                "file_data": source.data_url(),
+            }),
+            other => json!({ "type": "input_text", "text": other.text() }),
+        })
+        .collect()
+}
+
 /// A message as Responses input items. Text of one turn is grouped in one message item; tool
 /// calls and results are items of their own. The `configuration_update` items go out only with
 /// `updates`.
@@ -1348,7 +1375,7 @@ fn items(message: &Message, updates: bool) -> Vec<Value> {
                 items.push(json!({
                     "type": "function_call_output",
                     "call_id": tool_use_id,
-                    "output": content.text(),
+                    "output": output(content),
                 }));
             }
             // Tools the API ran itself and its summary belong to Anthropic's conversation.

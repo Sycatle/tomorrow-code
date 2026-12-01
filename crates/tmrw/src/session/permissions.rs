@@ -17,8 +17,8 @@ use tmrw_policy::{
 use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::{Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
 use tmrw_tools::{
-    Answer, ApprovedMode, Bash, CALLER, Caller, Failure, Question, Tool, Topic, WorkingDirs,
-    ask_user,
+    Answer, ApprovedMode, Bash, CALLER, Caller, Failure, OutputLimit, Question, Tool, Topic,
+    WorkingDirs, ask_user,
 };
 
 use super::hooks::{CallHooks, ToolHooks, replaced_output, with_reminders};
@@ -321,6 +321,12 @@ impl Permissions {
     /// or that the sandbox cannot express (a wildcard, a `~` without a home). Skipped rather than
     /// refused, so that one bad rule does not leave Bash unsandboxed when `failIfUnavailable` is
     /// off, but a deny rule that vanishes opens what it was to close, so each is told.
+    /// Whether commands run in the sandbox: then the programs Read runs on a PDF do too, in one
+    /// of their own.
+    pub fn sandboxed(&self) -> bool {
+        matches!(self.sandbox, SandboxState::On(_))
+    }
+
     pub fn sandbox_warnings(&self) -> &[String] {
         &self.ignored_rules
     }
@@ -840,6 +846,10 @@ impl Tool for Guarded {
 
     fn ends_turn(&self) -> bool {
         self.inner.ends_turn()
+    }
+
+    fn output_limit(&self, input: &Value) -> OutputLimit {
+        self.inner.output_limit(input)
     }
 
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
@@ -1571,5 +1581,22 @@ mod tests {
         assert_eq!(p.cycle_mode(), PermissionMode::BypassPermissions);
         assert!(p.check("Edit", &json!({ "file_path": "a" })).is_ok());
         assert_eq!(p.cycle_mode(), PermissionMode::Default);
+    }
+
+    #[test]
+    fn a_guarded_tool_is_bounded_as_the_tool_it_wraps() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::Default);
+        let guard = Guard::new(&p, ToolHooks::default());
+        let guarded = Guarded::new(
+            tmrw_tools::Read::new(tmrw_tools::FileState::default()),
+            &guard,
+        );
+        let large = json!({ "file_path": "/a", "allow_large": true });
+        assert_eq!(guarded.output_limit(&large), OutputLimit::Context);
+        assert_eq!(
+            guarded.output_limit(&json!({ "file_path": "/a", "allow_large": null })),
+            OutputLimit::Unscaled
+        );
     }
 }

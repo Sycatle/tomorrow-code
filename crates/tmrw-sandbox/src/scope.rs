@@ -46,6 +46,8 @@ pub(crate) struct FilesystemScope {
     pub protected: ProtectedPaths,
     /// `false` is `sandbox.filesystem.disabled`: the network stays isolated, the files do not.
     pub isolated: bool,
+    /// Whether `/tmp` and `$TMPDIR` are writable; not for a command confined to `cwd`.
+    pub temporary: bool,
 }
 
 impl FilesystemScope {
@@ -60,6 +62,7 @@ impl FilesystemScope {
             deny_read: Vec::new(),
             allow_read: Vec::new(),
             isolated: true,
+            temporary: true,
         })
     }
 }

@@ -18,7 +18,11 @@ impl OutputArchive for Kept {
 
 async fn on_shelf<T>(text: &str, page: usize, call: impl Future<Output = T>) -> T {
     SHELF
-        .scope(OutputShelf::new(Arc::new(Kept(text.into())), page), call)
+        // The shelf takes the budget of a Read result: a page is 1 KiB less.
+        .scope(
+            OutputShelf::new(Arc::new(Kept(text.into())), page + 1024),
+            call,
+        )
         .await
 }
 
@@ -205,4 +209,18 @@ async fn grep_searches_an_output_by_its_reference() {
     .await
     .unwrap();
     assert_eq!(none, "No matches found");
+}
+
+#[tokio::test]
+async fn a_view_the_session_cuts_is_shown_again_rather_than_said_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.txt");
+    std::fs::write(&path, "line of text\n".repeat(400)).unwrap();
+    let read = Read::new(FileState::default());
+    let input = json!({ "file_path": path });
+    for _ in 0..2 {
+        // A budget of 2 KiB: the view of 5 KB is cut before the model gets it.
+        let out = on_shelf("", 1024, read.call(input.clone())).await.unwrap();
+        assert!(!out.contains("unchanged"), "{out}");
+    }
 }

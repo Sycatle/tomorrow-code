@@ -9,7 +9,7 @@ use serde_json::Value;
 use tmrw_provider::{ToolContent, ToolSpec};
 
 use crate::shadow::{ShadowError, ShadowRepo};
-use crate::{Failure, Tool};
+use crate::{Failure, OutputLimit, Tool};
 
 /// The snapshots of one session, kept in the shadow git of its project under
 /// `refs/tmrw/<session>/<time>`. The commit message names the session and the turn, so that the
@@ -227,6 +227,10 @@ impl<T: Tool> Tool for Checkpointed<T> {
 
     fn concurrent(&self) -> bool {
         self.inner.concurrent()
+    }
+
+    fn output_limit(&self, input: &Value) -> OutputLimit {
+        self.inner.output_limit(input)
     }
 
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
@@ -704,5 +708,20 @@ mod tests {
         assert_eq!(checkpoints.undo().unwrap().unwrap(), ["f.txt"]);
         assert_eq!(project.read("f.txt"), "v0");
         assert_eq!(checkpoints.undo().unwrap(), None);
+    }
+
+    #[test]
+    fn a_checkpointed_tool_is_bounded_as_the_tool_it_wraps() {
+        let project = Project::new();
+        let wrapped = Checkpointed::new(
+            crate::Read::new(crate::FileState::default()),
+            Arc::new(project.checkpoints("s")),
+        );
+        let large = json!({ "file_path": "/a", "allow_large": true });
+        assert_eq!(wrapped.output_limit(&large), OutputLimit::Context);
+        assert_eq!(
+            wrapped.output_limit(&json!({ "file_path": "/a" })),
+            OutputLimit::Unscaled
+        );
     }
 }

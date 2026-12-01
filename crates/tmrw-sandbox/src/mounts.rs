@@ -172,11 +172,12 @@ fn writable_roots(scope: &FilesystemScope) -> Vec<PathBuf> {
             .filter(|path| path.is_absolute()),
     ];
     let mut roots = Vec::<PathBuf>::new();
+    let temporary = temporary.into_iter().flatten().filter(|_| scope.temporary);
     let candidates = [scope.cwd.clone()]
         .into_iter()
         .chain(scope.write_roots.iter().cloned())
         .chain(scope.allow_write.iter().cloned())
-        .chain(temporary.into_iter().flatten());
+        .chain(temporary);
     for path in candidates {
         if let Ok(real) = path.canonicalize()
             && real.is_dir()

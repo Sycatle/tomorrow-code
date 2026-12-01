@@ -311,6 +311,8 @@ impl Provider for CompatProvider {
             // model has `vision`.
             images: endpoint.is_some_and(|endpoint| endpoint.images)
                 || probed.is_some_and(|probed| probed.vision == Some(true)),
+            // A `tool` message of Chat Completions holds text only.
+            tool_result_media: false,
             max_context: probed
                 .and_then(|probed| probed.context)
                 .unwrap_or(match local {

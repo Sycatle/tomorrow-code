@@ -79,7 +79,15 @@ impl ToolOutputBudget {
 
     /// Like [`Self::bound`], with the budget shrunk by `scale`.
     pub fn bound_scaled(&self, tool: &str, text: String, scale: f64) -> Bounded {
-        let limit = self.limit_bytes_scaled(tool, scale);
+        self.bound_within(text, self.limit_bytes_scaled(tool, scale))
+    }
+
+    /// `text` as it is when it is at most `limit` bytes, else the cut that holds it: for a call
+    /// that asked for more than its tool's budget, up to what the context has room for. Never
+    /// under the floor of [`MIN_TOKENS`].
+    pub fn bound_within(&self, text: String, limit: usize) -> Bounded {
+        let floor = usize::try_from(MIN_TOKENS * BYTES_PER_TOKEN).unwrap_or(usize::MAX);
+        let limit = limit.max(floor);
         if text.len() <= limit {
             return Bounded::Whole(text);
         }
@@ -189,6 +197,17 @@ mod tests {
         assert_eq!(budget.limit_bytes("Read"), 40_000);
         assert_eq!(budget.limit_bytes("Bash"), 16_000);
         assert_eq!(budget.limit_bytes("Grep"), 16_000);
+    }
+
+    #[test]
+    fn a_bound_within_the_room_ignores_the_tool_budget_but_keeps_the_floor() {
+        let budget = ToolOutputBudget::default();
+        let text = "x".repeat(200_000);
+        assert!(matches!(
+            budget.bound_within(text.clone(), 300_000),
+            Bounded::Whole(_)
+        ));
+        assert_eq!(cut(budget.bound_within(text, 10)).limit, 8_000);
     }
 
     #[test]

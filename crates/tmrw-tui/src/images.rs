@@ -67,9 +67,9 @@ impl Attachments {
     pub(crate) fn add(&mut self, mime: &'static str, data: Vec<u8>) -> Result<&Image, String> {
         if data.len() > MAX_BYTES {
             return Err(format!(
-                "the image is {:.1} MB, over the {} MB limit",
+                "the image is {:.1} MB, over the {:.2} MB limit",
                 data.len() as f64 / (1024.0 * 1024.0),
-                MAX_BYTES / (1024 * 1024)
+                MAX_BYTES as f64 / (1024.0 * 1024.0)
             ));
         }
         self.last += 1;
@@ -195,10 +195,10 @@ pub(crate) fn read_file(path: &Path) -> Result<Vec<u8>, String> {
         .len();
     if size > MAX_BYTES as u64 {
         return Err(format!(
-            "{}: {:.1} MB, over the {} MB limit",
+            "{}: {:.1} MB, over the {:.2} MB limit",
             path.display(),
             size as f64 / (1024.0 * 1024.0),
-            MAX_BYTES / (1024 * 1024)
+            MAX_BYTES as f64 / (1024.0 * 1024.0)
         ));
     }
     std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
@@ -332,7 +332,7 @@ mod tests {
             .add("image/png", vec![0; MAX_BYTES + 1])
             .unwrap_err();
 
-        assert!(error.contains("over the 5 MB limit"), "{error}");
+        assert!(error.contains("over the 3.75 MB limit"), "{error}");
         assert_eq!(attachments.last, 0);
     }
 

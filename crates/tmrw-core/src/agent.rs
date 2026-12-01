@@ -9,7 +9,9 @@ use tmrw_provider::{
     AccountSwitch, ClearAt, ContentBlock, Effort, ErrorKind, ImageSource, Message, ModelFallback,
     Provider, Role, StopReason, StreamEvent, SystemNotice, ToolContent, ToolSpecs, Usage,
 };
-use tmrw_tools::{APPROVER, Approver, CALLER, Caller, Failure, Finished, SHELF, ToolRegistry};
+use tmrw_tools::{
+    APPROVER, Approver, CALLER, Caller, Failure, Finished, OutputLimit, SHELF, ToolRegistry,
+};
 use tokio::sync::mpsc;
 
 use crate::allowed::AllowedTools;
@@ -18,7 +20,7 @@ use crate::desk::Desk;
 use crate::effort::EffortState;
 use crate::history::History;
 use crate::hooked::{SessionHooks, SessionStart, StopVerdict, reminder_block, text_blocks};
-use crate::outputs::ToolOutputs;
+use crate::outputs::{OutputRoom, ToolOutputs};
 use crate::relay::Relay;
 use crate::reminders::{ReminderFactory, Reminders, Step};
 use crate::stagger::Warmer;
@@ -632,8 +634,8 @@ impl Session {
                     .collect::<Vec<_>>(),
                 false => Vec::new(),
             };
-            let scale = self.tool_output_scale();
-            let mut results = self.run_tools(tool_uses, scale).await?;
+            let room = self.output_room();
+            let mut results = self.run_tools(tool_uses, room).await?;
             let asked_to_end = results.iter().any(|block| {
                 matches!(block, ContentBlock::ToolResult { tool_use_id, is_error: false, .. }
                     if ending.iter().any(|id| **id == **tool_use_id))
@@ -899,14 +901,21 @@ impl Session {
 
     /// Runs the calls of one message and returns their results, in the order of the calls.
     /// Consecutive calls of tools that allow it run at the same time; any other runs alone. The
-    /// budget of each result shrinks by `scale` (see [`ToolOutputs::bound`]).
+    /// budget of each result is the share `room` leaves (see [`ToolOutputs::bound`]).
     async fn run_tools(
         &self,
         calls: Vec<(Arc<str>, String, Value)>,
-        scale: f64,
+        mut room: OutputRoom,
     ) -> Result<Vec<ContentBlock>, Closed> {
         let mut results = Vec::with_capacity(calls.len());
-        let mut calls = calls.into_iter().peekable();
+        // A name off by case becomes the registered one: the budgets and the events know that.
+        let mut calls = calls
+            .into_iter()
+            .map(|(id, name, input)| {
+                let name = self.tools.canonical(&name).unwrap_or(name);
+                (id, name, input)
+            })
+            .peekable();
         while let Some(first) = calls.next() {
             let mut group = vec![first];
             if self.concurrent(&group[0].1) {
@@ -914,6 +923,16 @@ impl Session {
                     group.push(next);
                 }
             }
+            // Calls of one group that ask for the room of the context share it.
+            let limits = group
+                .iter()
+                .map(|(_, name, input)| self.output_limit(name, input))
+                .collect::<Vec<_>>();
+            let large = limits
+                .iter()
+                .filter(|limit| **limit == OutputLimit::Context)
+                .count();
+            let shared = room.shared(large);
             for (id, name, input) in &group {
                 self.emit(Event::ToolCall {
                     session_id: self.id.clone(),
@@ -923,13 +942,13 @@ impl Session {
                 })
                 .await?;
             }
-            let mut outcomes = stream::iter(group)
-                .map(|(id, name, input)| async move {
+            let mut outcomes = stream::iter(group.into_iter().zip(limits))
+                .map(|((id, name, input), limit)| async move {
                     let result = self.run_tool(&id, &name, input).await;
-                    (id, name, result)
+                    (id, name, limit, result)
                 })
                 .buffered(MAX_PARALLEL_TOOLS);
-            while let Some((id, name, result)) = outcomes.next().await {
+            while let Some((id, name, limit, result)) = outcomes.next().await {
                 // One place for every tool, the MCP ones included: escape sequences never reach
                 // the model's context nor the events, and no result goes over its budget.
                 let (content, is_error, denied) = match result {
@@ -939,7 +958,9 @@ impl Session {
                         (ansi::strip_content(failure.into_content()), true, denied)
                     }
                 };
-                let content = self.outputs.bound(&name, content, scale).await;
+                let content = self.outputs.bound(&name, content, shared.of(limit)).await;
+                // What this group takes, the groups after it in the message do not have.
+                room = room.spent(content.text_len() as u64);
                 self.emit(Event::ToolResult {
                     session_id: self.id.clone(),
                     id: id.to_string(),
@@ -960,6 +981,12 @@ impl Session {
 
     fn concurrent(&self, name: &str) -> bool {
         self.tools.get(name).is_some_and(|tool| tool.concurrent())
+    }
+
+    fn output_limit(&self, name: &str, input: &Value) -> OutputLimit {
+        self.tools
+            .get(name)
+            .map_or(OutputLimit::Budget, |tool| tool.output_limit(input))
     }
 
     /// Tells the host about background subagents that ended, and returns the text blocks that tell

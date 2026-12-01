@@ -8,13 +8,9 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use tmrw_context::{BYTES_PER_TOKEN, Bounded, ToolOutputBudget};
 use tmrw_provider::ToolContent;
-use tmrw_tools::{OutputArchive, OutputShelf};
+use tmrw_tools::{OutputArchive, OutputLimit, OutputShelf};
 
 use crate::{Journal, SessionId};
-
-/// What a page of `Read` leaves of the budget of a result to the line that says where the next
-/// page starts.
-const PAGE_MARGIN: usize = 1024;
 
 /// Bounds the results of the tools of one session, and lets its tools read back what was cut.
 pub(crate) struct ToolOutputs {
@@ -39,10 +35,7 @@ impl ToolOutputs {
                 session: session.clone(),
                 journal: journal.clone(),
             });
-            OutputShelf::new(
-                archive,
-                budget.limit_bytes("Read").saturating_sub(PAGE_MARGIN),
-            )
+            OutputShelf::new(archive, budget.limit_bytes("Read"))
         });
         Self {
             session,
@@ -63,16 +56,29 @@ impl ToolOutputs {
     /// records as the message, so a resume replays the same bytes. Blocks (references to tools) are
     /// not text a tool prints and stay as they are.
     ///
-    /// `scale` shrinks the budget once the conversation is past its quality zone, where each
-    /// token that enters is read at every turn that follows. `Read` is the exception: the pages
-    /// of a cut output are read through it, at a size the shelf fixed, and a budget under it
-    /// would cut them again, for ever.
-    pub(crate) async fn bound(&self, tool: &str, content: ToolContent, scale: f64) -> ToolContent {
+    /// `bound` comes from [`OutputRoom::of`]: the budget, shrunk once the conversation is past
+    /// its quality zone, where each token that enters is read at every turn that follows, or
+    /// the room the context has left.
+    ///
+    /// A call that asked for a large result knowingly ([`OutputLimit::Context`]) is bounded by
+    /// the room the context has left instead.
+    pub(crate) async fn bound(
+        &self,
+        tool: &str,
+        content: ToolContent,
+        bound: Bound,
+    ) -> ToolContent {
         let ToolContent::Text(text) = content else {
             return content;
         };
-        let scale = if tool == "Read" { 1.0 } else { scale };
-        match self.budget.bound_scaled(tool, text, scale) {
+        let bounded = match bound {
+            Bound::Scaled(scale) => self.budget.bound_scaled(tool, text, scale),
+            // Never less than a call without `allow_large` would get.
+            Bound::Room(bytes) => self
+                .budget
+                .bound_within(text, bytes.max(self.budget.limit_bytes(tool))),
+        };
+        match bounded {
             Bounded::Whole(text) => ToolContent::Text(text),
             Bounded::Cut(cut) => {
                 let reference = match &self.journal {
@@ -101,6 +107,59 @@ impl ToolOutputs {
             saved_tokens: self.cut_bytes.load(Ordering::Relaxed) / BYTES_PER_TOKEN,
         }
     }
+}
+
+/// What the conversation leaves to the results of the tool calls of one turn.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OutputRoom {
+    /// The share of its budget a result gets.
+    scale: f64,
+    /// The bytes before the window is full, at the ratio of bytes to tokens the session measured.
+    bytes: u64,
+}
+
+impl OutputRoom {
+    pub(crate) fn new(scale: f64, bytes: u64) -> Self {
+        Self { scale, bytes }
+    }
+
+    /// The room shared by `calls` calls that run at once and each ask for the room of the
+    /// context.
+    pub(crate) fn shared(self, calls: usize) -> Self {
+        Self {
+            bytes: self.bytes / calls.max(1) as u64,
+            ..self
+        }
+    }
+
+    /// The room once a result of `bytes` bytes has entered.
+    pub(crate) fn spent(self, bytes: u64) -> Self {
+        Self {
+            bytes: self.bytes.saturating_sub(bytes),
+            ..self
+        }
+    }
+
+    /// The bound of a result whose call asked for `limit`. A large result takes half the room
+    /// at most: the reply and the turns after it need the rest.
+    pub(crate) fn of(self, limit: OutputLimit) -> Bound {
+        match limit {
+            OutputLimit::Budget => Bound::Scaled(self.scale),
+            OutputLimit::Unscaled => Bound::Scaled(1.0),
+            OutputLimit::Context => {
+                Bound::Room(usize::try_from(self.bytes / 2).unwrap_or(usize::MAX))
+            }
+        }
+    }
+}
+
+/// What bounds one tool result.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Bound {
+    /// The budget of the tool, shrunk by this share.
+    Scaled(f64),
+    /// This many bytes, whatever the budget of the tool.
+    Room(usize),
 }
 
 /// The tool results of a session that were cut to their budget.

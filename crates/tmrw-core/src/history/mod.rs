@@ -359,6 +359,17 @@ impl History {
     }
 }
 
+impl History {
+    /// How many images the conversation holds, in prompts and in tool results.
+    pub(crate) fn image_count(&self) -> u64 {
+        self.transcript
+            .messages()
+            .iter()
+            .map(SharedMessage::image_count)
+            .sum()
+    }
+}
+
 /// What an image weighs in a request, in tokens: the API counts it by its pixels, about this much
 /// for a large one, whatever the length of its base64 text.
 pub(crate) const IMAGE_TOKENS: u64 = 1_600;

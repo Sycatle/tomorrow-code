@@ -60,6 +60,9 @@ pub enum Reason {
     Held,
     /// The person asked for it (`/compact`): the calculation is kept, it did not decide.
     Manual,
+    /// The conversation holds more images than a request takes well: the old ones are masked,
+    /// whatever it costs.
+    Images,
 }
 
 impl Reason {
@@ -70,6 +73,7 @@ impl Reason {
             Self::Disabled => "disabled",
             Self::Held => "held",
             Self::Manual => "manual",
+            Self::Images => "images",
         }
     }
 }

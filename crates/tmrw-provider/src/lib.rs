@@ -61,6 +61,7 @@ use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::str::FromStr;
 
 /// The name `route` gives to every model served through a named OpenAI-compatible endpoint.
@@ -133,6 +134,9 @@ pub struct Capabilities {
     /// Streams the model's reasoning as [`StreamEvent::ThinkingDelta`].
     pub thinking: bool,
     pub images: bool,
+    /// Takes images and PDFs in tool results ([`ResultBlock::Image`], [`ResultBlock::Document`]).
+    /// Elsewhere a tool that would return one says it cannot.
+    pub tool_result_media: bool,
     /// Context window, in tokens.
     pub max_context: u64,
     /// Compacts the conversation on its own side (OpenAI): [`Request::compaction`] is honored and
@@ -176,6 +180,7 @@ impl Default for Capabilities {
             effort: false,
             thinking: false,
             images: false,
+            tool_result_media: false,
             max_context: 128_000,
             server_compaction: false,
             threshold_compaction: false,
@@ -465,8 +470,13 @@ pub enum ImageSource {
 }
 
 impl ImageSource {
-    /// The most bytes an image may have, before base64.
-    pub const MAX_BYTES: usize = 5 * 1024 * 1024;
+    /// The most bytes the base64 text of an image may have: 5 MB, the limit of Amazon Bedrock
+    /// and of Google's Vertex AI, the lowest of the platforms that serve Claude (the first-party
+    /// API takes 10 MB), measured on that text.
+    pub const MAX_BASE64_BYTES: usize = 5 * 1024 * 1024;
+    /// The most bytes an image may have before base64: three quarters of
+    /// [`Self::MAX_BASE64_BYTES`].
+    pub const MAX_BYTES: usize = Self::MAX_BASE64_BYTES / 4 * 3;
     /// The formats every adapter that takes images takes.
     pub const MEDIA_TYPES: [&'static str; 4] =
         ["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -496,8 +506,8 @@ impl ImageSource {
         format!("data:{};base64,{}", self.media_type(), self.data())
     }
 
-    /// Whether the image can be sent: a known format, valid base64, at most [`Self::MAX_BYTES`]
-    /// once decoded.
+    /// Whether the image can be sent: a known format, valid base64 of at most
+    /// [`Self::MAX_BASE64_BYTES`].
     ///
     /// # Errors
     /// A message for the user that says what is wrong.
@@ -511,28 +521,58 @@ impl ImageSource {
         }
         let data = self.data();
         let megabytes = |bytes: usize| bytes as f64 / (1024.0 * 1024.0);
-        // Four characters make three bytes: refuse before decoding what is far too big.
-        if data.len() / 4 * 3 > Self::MAX_BYTES + 3 {
+        if data.len() > Self::MAX_BASE64_BYTES {
             return Err(format!(
-                "the image is about {:.1} MB, over the {} MB limit",
-                megabytes(data.len() / 4 * 3),
-                Self::MAX_BYTES / (1024 * 1024)
+                "the image is {:.1} MB once encoded, over the {} MB limit",
+                megabytes(data.len()),
+                Self::MAX_BASE64_BYTES / (1024 * 1024)
             ));
         }
         let decoded = base64::engine::general_purpose::STANDARD
             .decode(data)
             .map_err(|error| format!("the image is not valid base64: {error}"))?;
-        if decoded.len() > Self::MAX_BYTES {
-            return Err(format!(
-                "the image is {:.1} MB, over the {} MB limit",
-                megabytes(decoded.len()),
-                Self::MAX_BYTES / (1024 * 1024)
-            ));
-        }
         if decoded.is_empty() {
             return Err("the image is empty".to_owned());
         }
         Ok(())
+    }
+}
+
+/// Where the bytes of a document are: the `source` of an Anthropic `document` block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum DocumentSource {
+    Base64 { media_type: String, data: String },
+}
+
+impl DocumentSource {
+    /// The most bytes a PDF may have, before base64: what keeps its text under the 32 MB of an
+    /// Anthropic request.
+    pub const MAX_BYTES: usize = 24 * 1024 * 1024;
+
+    pub fn pdf(bytes: &[u8]) -> Self {
+        Self::Base64 {
+            media_type: "application/pdf".to_owned(),
+            data: base64::engine::general_purpose::STANDARD.encode(bytes),
+        }
+    }
+
+    pub fn media_type(&self) -> &str {
+        match self {
+            Self::Base64 { media_type, .. } => media_type,
+        }
+    }
+
+    /// The base64 text of the document.
+    pub fn data(&self) -> &str {
+        match self {
+            Self::Base64 { data, .. } => data,
+        }
+    }
+
+    /// The document as a `data:` URL, which OpenAI takes.
+    pub(crate) fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.media_type(), self.data())
     }
 }
 
@@ -579,23 +619,60 @@ pub enum ResultBlock {
     ToolReference {
         tool_name: String,
     },
+    /// An image a tool read, such as `Read` of a PNG file or of a page of a PDF.
+    Image {
+        source: ImageSource,
+    },
+    /// A PDF a tool read whole: the API reads its text and its pages.
+    Document {
+        source: DocumentSource,
+    },
+}
+
+impl ResultBlock {
+    /// What a client without the block says in its place: the text itself, the name of the
+    /// tool, or a line that names the media.
+    pub fn text(&self) -> Cow<'_, str> {
+        match self {
+            Self::Text { text } => Cow::Borrowed(text),
+            Self::ToolReference { tool_name } => Cow::Borrowed(tool_name),
+            Self::Image { source } => Cow::Owned(format!("[image: {}]", source.media_type())),
+            Self::Document { source } => Cow::Owned(format!("[document: {}]", source.media_type())),
+        }
+    }
 }
 
 impl ToolContent {
-    /// The text of the content: the string itself, or the text blocks and the `tool_reference`
-    /// names, one per line.
+    /// The text of the content: the string itself, or the text of each block
+    /// ([`ResultBlock::text`]), one per line.
     pub fn text(&self) -> String {
         match self {
             Self::Text(text) => text.clone(),
             Self::Blocks(blocks) => blocks
                 .iter()
-                .map(|block| match block {
-                    ResultBlock::Text { text } => text.as_str(),
-                    ResultBlock::ToolReference { tool_name } => tool_name.as_str(),
-                })
+                .map(ResultBlock::text)
                 .collect::<Vec<_>>()
                 .join("\n"),
         }
+    }
+
+    /// The length of [`Self::text`], without building it.
+    pub fn text_len(&self) -> usize {
+        match self {
+            Self::Text(text) => text.len(),
+            Self::Blocks(blocks) => {
+                let separators = blocks.len().saturating_sub(1);
+                blocks.iter().map(|block| block.text().len()).sum::<usize>() + separators
+            }
+        }
+    }
+
+    /// Whether a block carries an image or a document, which a text-only client cannot pass on.
+    pub fn has_media(&self) -> bool {
+        matches!(self, Self::Blocks(blocks) if blocks.iter().any(|block| matches!(
+            block,
+            ResultBlock::Image { .. } | ResultBlock::Document { .. }
+        )))
     }
 }
 

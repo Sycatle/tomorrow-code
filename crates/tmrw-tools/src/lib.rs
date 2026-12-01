@@ -13,6 +13,7 @@ mod edit;
 mod files;
 mod glob;
 mod grep;
+mod media;
 mod notebook;
 mod output_cap;
 mod outputs;
@@ -155,6 +156,20 @@ impl From<String> for Failure {
     }
 }
 
+/// What bounds a tool result before the model gets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputLimit {
+    /// The budget of the tool in the settings: past it the model gets a preview and a reference.
+    /// It shrinks once the conversation is past its quality zone.
+    Budget,
+    /// The budget of the tool, never shrunk: `Read` pages a cut output at a size the budget
+    /// fixed, and a smaller bound would cut those pages again, for ever.
+    Unscaled,
+    /// What the context still has room for: the call asked for a large result knowingly, as
+    /// `Read` with `allow_large` does.
+    Context,
+}
+
 /// `Ok` is the content of a successful `tool_result`, `Err` the content of one with `is_error`.
 pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
@@ -164,6 +179,12 @@ pub trait Tool: Send + Sync {
     /// true for tools that change nothing the others read.
     fn concurrent(&self) -> bool {
         false
+    }
+
+    /// How much of the context the result of the call `input` may take. A wrapper passes the
+    /// question to the tool it wraps.
+    fn output_limit(&self, _input: &Value) -> OutputLimit {
+        OutputLimit::Budget
     }
 
     /// The content of the `tool_result`. Text unless the tool answers with blocks, as
@@ -428,7 +449,44 @@ impl ToolRegistry {
         self.tools.iter().any(|entry| entry.tool.ends_turn())
     }
 
+    /// The tool of that name or, when none has it, the only one whose name differs by case
+    /// alone: a model that writes `bash` or `READ` gets the tool it meant rather than an error.
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        // The usual case builds nothing: the name is the one the tool was registered under.
+        self.exact(name)
+            .or_else(|| self.resolve(name).map(|(_, tool)| tool))
+    }
+
+    /// The name the tool `name` is registered under, when it differs by case only; `None` when
+    /// `name` is that name already, or names no tool. A lookup that finds the name as it is
+    /// builds nothing.
+    pub fn canonical(&self, name: &str) -> Option<String> {
+        if self.exact(name).is_some() {
+            return None;
+        }
+        self.resolve(name).map(|(known, _)| known)
+    }
+
+    /// [`Self::get`], with the name the tool is registered under: what the budgets, the
+    /// permissions and the events know it by.
+    pub fn resolve(&self, name: &str) -> Option<(String, Arc<dyn Tool>)> {
+        if let Some(tool) = self.exact(name) {
+            return Some((name.to_owned(), tool));
+        }
+        let view = self.deferred_view();
+        let mut names = self
+            .tools
+            .iter()
+            .map(|entry| entry.name.clone())
+            .chain(view.set.names(|known| view.allows(known)))
+            .filter(|known| known.eq_ignore_ascii_case(name));
+        match (names.next(), names.next()) {
+            (Some(only), None) => self.exact(&only).map(|tool| (only, tool)),
+            _ => None,
+        }
+    }
+
+    fn exact(&self, name: &str) -> Option<Arc<dyn Tool>> {
         self.tools
             .iter()
             .find(|entry| entry.name == name)
@@ -526,11 +584,34 @@ mod tests {
                 .into_iter()
                 .filter_map(|block| match block {
                     tmrw_provider::ResultBlock::ToolReference { tool_name } => Some(tool_name),
-                    tmrw_provider::ResultBlock::Text { .. } => None,
+                    _ => None,
                 })
                 .collect(),
             ToolContent::Text(_) => Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_name_off_by_case_finds_the_only_tool_it_can_mean() {
+        let mut tools = ToolRegistry::new();
+        tools.register(Named("Read"));
+        tools.register(Named("TodoWrite"));
+        tools.register(Named("todowrite"));
+        tools.register_deferred(Named("mcp__a__One"));
+
+        let name = |found: Option<Arc<dyn Tool>>| found.map(|tool| tool.spec().name);
+        assert_eq!(name(tools.get("read")), Some("Read".into()));
+        assert_eq!(
+            tools.resolve("rEAD").map(|(name, _)| name),
+            Some("Read".into())
+        );
+        assert_eq!(name(tools.get("MCP__A__ONE")), Some("mcp__a__One".into()));
+        assert_eq!(name(tools.get("todowrite")), Some("todowrite".into()));
+        assert!(
+            tools.get("TODOWRITE").is_none(),
+            "two tools differ by case alone"
+        );
+        assert!(tools.get("Grep").is_none());
     }
 
     #[tokio::test]

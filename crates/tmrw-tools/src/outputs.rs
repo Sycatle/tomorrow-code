@@ -36,21 +36,32 @@ pub trait OutputArchive: Send + Sync {
 #[derive(Clone)]
 pub struct OutputShelf {
     archive: Arc<dyn OutputArchive>,
-    /// The most bytes a page of `Read` may weigh, so that reading an output never yields a result
-    /// that is cut again.
-    page_bytes: usize,
+    /// The most bytes a result of `Read` keeps whole in the session.
+    result_bytes: usize,
 }
 
+/// What a page of `Read` leaves of the budget of a result to the line that says where the next
+/// page starts.
+const PAGE_MARGIN: usize = 1024;
+
 impl OutputShelf {
-    pub fn new(archive: Arc<dyn OutputArchive>, page_bytes: usize) -> Self {
+    /// `result_bytes` is the budget of a `Read` result in the session.
+    pub fn new(archive: Arc<dyn OutputArchive>, result_bytes: usize) -> Self {
         Self {
             archive,
-            page_bytes,
+            result_bytes,
         }
     }
 
+    /// The most bytes a page of `Read` may weigh, so that reading an output never yields a
+    /// result that is cut again.
     pub(crate) fn page_bytes(&self) -> usize {
-        self.page_bytes
+        self.result_bytes.saturating_sub(PAGE_MARGIN)
+    }
+
+    /// Whether a `Read` result of `bytes` bytes reaches the model whole.
+    pub(crate) fn keeps_whole(&self, bytes: usize) -> bool {
+        bytes <= self.result_bytes
     }
 
     /// The text of what `stored` points to, or why there is none.

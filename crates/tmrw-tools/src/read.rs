@@ -1,18 +1,23 @@
 use std::borrow::Cow;
+use std::path::Path;
 
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use similar::TextDiff;
-use tmrw_provider::ToolSpec;
+use tmrw_provider::{ToolContent, ToolSpec};
+use tokio::io::AsyncReadExt;
 
 use crate::files::{FileState, require_absolute};
+use crate::media::{self, HEAD_BYTES, Media, Pages, Poppler};
 use crate::outputs::{OutputShelf, SHELF, Stored, stored_ref};
-use crate::{Tool, parse_input};
+use crate::{Failure, OutputLimit, Tool, parse_input};
 
 const DEFAULT_LIMIT: usize = 2000;
 /// Past this size, a Read without offset or limit is refused rather than loaded whole.
 const MAX_WHOLE_BYTES: u64 = 256 * 1024;
+/// The same with `allow_large`: past it no context holds the file.
+const MAX_LARGE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_LINE_CHARS: usize = 2000;
 const MAX_TOKENS: usize = 25_000;
 /// Rough estimate of the characters in one token, for source code and prose.
@@ -20,14 +25,40 @@ const CHARS_PER_TOKEN: usize = 4;
 /// Room left under the cap for the notice that ends a partial view, so that a view with its
 /// notice is within the budget of a tool result (`ToolOutputBudget`).
 const NOTICE_RESERVE: usize = 400;
+/// The bytes of a file looked at for a NUL, which marks a binary file.
+const BINARY_PROBE: usize = 8 * 1024;
 
 pub struct Read {
     files: FileState,
+    /// Whether the model sees images and PDFs in a tool result.
+    media: bool,
+    poppler: Poppler,
 }
 
 impl Read {
     pub fn new(files: FileState) -> Self {
-        Self { files }
+        Self {
+            files,
+            media: true,
+            poppler: Poppler::default(),
+        }
+    }
+
+    /// For a model that cannot see images or PDFs in a tool result
+    /// (`Capabilities::tool_result_media`): Read says so rather than send them.
+    pub fn without_media(self) -> Self {
+        Self {
+            media: false,
+            ..self
+        }
+    }
+
+    /// Runs the PDF tools in a sandbox of their own, as the session runs Bash in one.
+    pub fn confining_pdf_tools(self) -> Self {
+        Self {
+            poppler: Poppler::new(true),
+            ..self
+        }
     }
 }
 
@@ -36,6 +67,20 @@ struct Input {
     file_path: String,
     offset: Option<Value>,
     limit: Option<Value>,
+    pages: Option<String>,
+    allow_large: Option<bool>,
+}
+
+impl Input {
+    /// Whether the call asked to go past the usual limits.
+    fn large(&self) -> bool {
+        large(self.allow_large)
+    }
+}
+
+/// What `allow_large` asks for: going past the limits only when it is `true`.
+fn large(allow_large: Option<bool>) -> bool {
+    allow_large == Some(true)
 }
 
 impl Tool for Read {
@@ -56,7 +101,10 @@ impl Tool for Read {
                 result that was cut names an output:<id>: pass it as file_path to read the full \
                  output, offset and limit counting lines. A summary that continued the \
                  conversation names chapter:<n>, the conversation before it: pass that as \
-                 file_path the same way."
+                 file_path the same way. Images (PNG, JPEG, GIF, WebP) are shown to you as \
+                 images. A PDF of up to 10 pages is read whole; for a longer one pass pages \
+                 (at most 20 per call). A Jupyter notebook (.ipynb) is read cell by cell, with \
+                 its outputs."
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -66,14 +114,24 @@ impl Tool for Read {
                         "description": "The absolute path to the file to read"
                     },
                     "offset": {
+                        "description": "The line number to start reading from. Only provide if the file is too large to read at once",
                         "type": "integer",
                         "minimum": 0,
-                        "description": "The line number to start reading from"
+                        "maximum": 9007199254740991_u64
                     },
                     "limit": {
+                        "description": "The number of lines to read. Only provide if the file is too large to read at once.",
                         "type": "integer",
                         "exclusiveMinimum": 0,
-                        "description": "The number of lines to read"
+                        "maximum": 9007199254740991_u64
+                    },
+                    "pages": {
+                        "type": "string",
+                        "description": "Page range for PDF files (e.g., \"1-5\", \"3\", \"10-20\"). Only applicable to PDF files. Maximum 20 pages per request."
+                    },
+                    "allow_large": {
+                        "type": "boolean",
+                        "description": "Set to true to read a text file, or a line range of one, that is over the usual size limits, up to what still fits in your context. Only use this when you genuinely need all of it or the user asked for the whole file; otherwise read it in parts with offset and limit, or search it."
                     }
                 },
                 "required": ["file_path"],
@@ -83,112 +141,291 @@ impl Tool for Read {
         }
     }
 
+    /// A call with `allow_large` is bounded by the room the context has left; any other by the
+    /// budget of Read, which pages of cut outputs are cut to and which never shrinks.
+    fn output_limit(&self, input: &Value) -> OutputLimit {
+        // Read off the input as it is: this runs for every call, and copies nothing.
+        match large(input.get("allow_large").and_then(Value::as_bool)) {
+            true => OutputLimit::Context,
+            false => OutputLimit::Unscaled,
+        }
+    }
+
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
         Box::pin(async move {
-            let input = parse_input::<Input>("Read", input)?;
-            if let Some(stored) = stored_ref(&input.file_path) {
-                return read_stored(stored?, input.offset.as_ref(), input.limit.as_ref()).await;
-            }
-            let path = require_absolute(&input.file_path)?;
-            let (offset, limit) = line_window(input.offset.as_ref(), input.limit.as_ref())?;
-            let meta = tokio::fs::metadata(path).await.ok();
-            if meta.as_ref().is_some_and(|meta| meta.is_dir()) {
-                return list_directory(path, &input.file_path).await;
-            }
-            let size = meta.map_or(0, |meta| meta.len());
-            if offset.is_none() && limit.is_none() && size > MAX_WHOLE_BYTES {
-                return Err(format!(
+            self.call_content(input)
+                .await
+                .map(|content| content.text())
+                .map_err(|failure| failure.into_content().text())
+        })
+    }
+
+    fn call_content(&self, input: Value) -> BoxFuture<'_, Result<ToolContent, Failure>> {
+        Box::pin(async move { self.read(input).await.map_err(Failure::error) })
+    }
+}
+
+impl Read {
+    async fn read(&self, input: Value) -> Result<ToolContent, String> {
+        let input = parse_input::<Input>("Read", input)?;
+        if let Some(stored) = stored_ref(&input.file_path) {
+            return read_stored(stored?, input.offset.as_ref(), input.limit.as_ref())
+                .await
+                .map(ToolContent::Text);
+        }
+        let path = require_absolute(&input.file_path)?;
+        let (offset, limit) = line_window(input.offset.as_ref(), input.limit.as_ref())?;
+        let meta = tokio::fs::metadata(path).await.ok();
+        if meta.as_ref().is_some_and(|meta| meta.is_dir()) {
+            return list_directory(path, &input.file_path)
+                .await
+                .map(ToolContent::Text);
+        }
+        let size = meta.map_or(0, |meta| meta.len());
+        // A file that can be read whole is read once: its first bytes say what it is, and the
+        // text is already there. A larger one is looked at by its head first.
+        let mut whole = match size <= MAX_WHOLE_BYTES {
+            true => Some(read_bytes(path, &input.file_path).await?),
+            false => None,
+        };
+        let media = match &whole {
+            Some(bytes) => Media::of(path, &bytes[..bytes.len().min(HEAD_BYTES)]),
+            None => Media::of(path, &head(path).await),
+        };
+        if !self.media && matches!(media, Some(Media::Image(_) | Media::Pdf)) {
+            return Err(format!(
+                "{} is an image or a PDF, and this model cannot see them in a tool result. \
+                 Describe what you need from it to the user, or extract its text with Bash \
+                 (pdftotext for a PDF).",
+                input.file_path
+            ));
+        }
+        let pages = input.pages.as_deref().map(Pages::parse).transpose()?;
+        if pages.is_some() && media != Some(Media::Pdf) {
+            return Err(format!(
+                "pages applies to PDF files only, and {} is not one. Use offset and limit.",
+                input.file_path
+            ));
+        }
+        let whole_limit = match input.large() {
+            true => MAX_LARGE_BYTES,
+            false => MAX_WHOLE_BYTES,
+        };
+        if media == Some(Media::Notebook) && size > whole_limit {
+            return Err(format!(
+                "{} is a notebook of {} KB, over the {} KB read at once{}. Read its cells with \
+                 Bash and jq.",
+                input.file_path,
+                size / 1024,
+                whole_limit / 1024,
+                match input.large() {
+                    true => " even with allow_large",
+                    false => ": set allow_large if you need all of it",
+                }
+            ));
+        }
+        if media.is_none() && offset.is_none() && limit.is_none() && size > whole_limit {
+            return Err(match input.large() {
+                true => format!(
+                    "{} is {} MB, over the {} MB that can be read whole even with allow_large. \
+                     Pass offset and limit to read part of it, or search it with Grep.",
+                    input.file_path,
+                    size / (1024 * 1024),
+                    MAX_LARGE_BYTES / (1024 * 1024)
+                ),
+                false => format!(
                     "{} is {} KB, over the {} KB that can be read whole. Pass offset and limit \
-                     to read part of it, or search it with Grep.",
+                     to read part of it, search it with Grep, or set allow_large if you need \
+                     all of it.",
                     input.file_path,
                     size / 1024,
                     MAX_WHOLE_BYTES / 1024
-                ));
+                ),
+            });
+        }
+        match media {
+            Some(Media::Image(media_type)) => {
+                media::image(media_type, path, size, &input.file_path).await
             }
-            let bytes = tokio::fs::read(path)
-                .await
-                .map_err(|err| format!("Cannot read {}: {err}", input.file_path))?;
-            // Valid UTF-8 is the usual case, and checked much faster than the lossy conversion.
-            let text = match std::str::from_utf8(&bytes) {
-                Ok(text) => Cow::Borrowed(text),
-                Err(_) => String::from_utf8_lossy(&bytes),
-            };
-            let start = offset.unwrap_or(1).max(1) - 1;
-            let limit = limit.unwrap_or(DEFAULT_LIMIT);
-            let previous = self.files.replace(path, &text, Some((start, limit))).await;
-            if let Some(previous) = previous {
-                if previous.matches(&text) {
-                    if previous.window == Some((start, limit)) {
-                        return Ok(format!(
-                            "{} is unchanged since you last read it with the same offset and \
-                             limit. Its content is still in this conversation: use that instead \
-                             of reading it again.",
-                            input.file_path
-                        ));
-                    }
-                } else if let Some(diff) = previous
-                    .text()
-                    .and_then(|before| changes(before, &text, &input.file_path))
-                {
-                    return Ok(diff);
-                }
-            }
-
-            // Same count as `text.lines().count()`, without splitting the whole file.
-            let newlines = text.bytes().filter(|&byte| byte == b'\n').count();
-            let total = newlines + usize::from(!text.is_empty() && !text.ends_with('\n'));
-            if total == 0 {
-                return Ok("(the file is empty)".into());
-            }
-            if start >= total {
-                return Err(format!(
-                    "offset {} is past the end of the file, which has {total} lines",
-                    start + 1
-                ));
-            }
-            let mut out = String::new();
-            let mut shown = 0;
-            for (index, line) in text.lines().enumerate().skip(start).take(limit) {
-                // A line of at most MAX_LINE_CHARS bytes has at most that many characters.
-                let line = match line.len() > MAX_LINE_CHARS {
-                    true => match line.char_indices().nth(MAX_LINE_CHARS) {
-                        Some((cut, _)) => &line[..cut],
-                        None => line,
-                    },
-                    false => line,
+            Some(Media::Pdf) => self.poppler.read(path, size, pages, &input.file_path).await,
+            Some(Media::Notebook) => {
+                let bytes = match whole.take() {
+                    Some(bytes) => bytes,
+                    None => read_bytes(path, &input.file_path).await?,
                 };
-                let kept = out.len();
-                if shown > 0 {
-                    out.push('\n');
+                let text = String::from_utf8_lossy(&bytes);
+                let content = media::notebook(&text, &input.file_path, self.media)?;
+                // Images go past the bound of the context: only a notebook of text may be large.
+                let large = input.large() && !content.has_media();
+                if !large && content.text().len() > MAX_TOKENS * CHARS_PER_TOKEN {
+                    return Err(format!(
+                        "{} is over the {MAX_TOKENS} tokens Read shows at once. Set allow_large \
+                         to read all of it if it has no image output, or read its cells with \
+                         Bash and jq.",
+                        input.file_path
+                    ));
                 }
-                push_number(&mut out, index + 1);
-                out.push('\t');
-                out.push_str(line);
-                // Always keep one line, so that a read makes progress.
-                if shown > 0 && out.len() + 1 + NOTICE_RESERVE > MAX_TOKENS * CHARS_PER_TOKEN {
-                    out.truncate(kept);
-                    break;
+                // NotebookEdit checks the file against what was read: the JSON, not the cells.
+                self.files.record(path, &text, None).await;
+                Ok(content)
+            }
+            None => {
+                let bytes = match whole.take() {
+                    Some(bytes) => bytes,
+                    None => read_bytes(path, &input.file_path).await?,
+                };
+                if bytes[..bytes.len().min(BINARY_PROBE)].contains(&0) {
+                    return Err(format!(
+                        "{} is a binary file: Read shows text, images, PDFs and notebooks. \
+                         Inspect it with Bash (file, xxd, strings).",
+                        input.file_path
+                    ));
                 }
-                shown += 1;
+                let window = TextWindow {
+                    offset,
+                    limit,
+                    large: input.large(),
+                };
+                self.read_text(path, &bytes, window, &input.file_path)
+                    .await
+                    .map(ToolContent::Text)
             }
-            let end = start + shown;
-            if end < (start + limit).min(total) {
-                out.push_str(&format!(
-                    "\n\n(Partial view, lines {}-{end} of {total}: the output is limited to \
-                     about {MAX_TOKENS} tokens. Call Read again with offset={} and a smaller \
-                     limit to continue, or use Grep to find what you need.)",
-                    start + 1,
-                    end + 1
-                ));
-            } else if end < total {
-                out.push_str(&format!(
-                    "\n\n(Showing lines {}-{end} of {total}. Use offset and limit to read more.)",
-                    start + 1
-                ));
-            }
-            Ok(out)
-        })
+        }
     }
+
+    async fn read_text(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        window: TextWindow,
+        file_path: &str,
+    ) -> Result<String, String> {
+        // Valid UTF-8 is the usual case, and checked much faster than the lossy conversion.
+        let text = match std::str::from_utf8(bytes) {
+            Ok(text) => Cow::Borrowed(text),
+            Err(_) => String::from_utf8_lossy(bytes),
+        };
+        let start = window.offset.unwrap_or(1).max(1) - 1;
+        let limit = match window.large {
+            true => window.limit.unwrap_or(usize::MAX),
+            false => window.limit.unwrap_or(DEFAULT_LIMIT),
+        };
+        let previous = self.files.replace(path, &text, Some((start, limit))).await;
+        if let Some(previous) = previous {
+            if previous.matches(&text) {
+                if previous.window == Some((start, limit)) {
+                    return Ok(format!(
+                        "{file_path} is unchanged since you last read it with the same offset \
+                         and limit. Its content is still in this conversation: use that instead \
+                         of reading it again."
+                    ));
+                }
+            } else if let Some(diff) = previous
+                .text()
+                .and_then(|before| changes(before, &text, file_path))
+            {
+                return Ok(diff);
+            }
+        }
+
+        // Same count as `text.lines().count()`, without splitting the whole file.
+        let newlines = text.bytes().filter(|&byte| byte == b'\n').count();
+        let total = newlines + usize::from(!text.is_empty() && !text.ends_with('\n'));
+        if total == 0 {
+            return Ok("(the file is empty)".into());
+        }
+        if start >= total {
+            return Err(format!(
+                "offset {} is past the end of the file, which has {total} lines",
+                start + 1
+            ));
+        }
+        let cap = match window.large {
+            true => usize::MAX,
+            false => MAX_TOKENS * CHARS_PER_TOKEN,
+        };
+        let mut out = String::new();
+        let mut shown = 0;
+        for (index, line) in text.lines().enumerate().skip(start).take(limit) {
+            // A line of at most MAX_LINE_CHARS bytes has at most that many characters.
+            let line = match line.len() > MAX_LINE_CHARS {
+                true => match line.char_indices().nth(MAX_LINE_CHARS) {
+                    Some((cut, _)) => &line[..cut],
+                    None => line,
+                },
+                false => line,
+            };
+            let kept = out.len();
+            if shown > 0 {
+                out.push('\n');
+            }
+            push_number(&mut out, index + 1);
+            out.push('\t');
+            out.push_str(line);
+            // Always keep one line, so that a read makes progress.
+            if shown > 0 && out.len() + 1 + NOTICE_RESERVE > cap {
+                out.truncate(kept);
+                break;
+            }
+            shown += 1;
+        }
+        let end = start + shown;
+        if end < start.saturating_add(limit).min(total) {
+            out.push_str(&format!(
+                "\n\n(Partial view, lines {}-{end} of {total}: the output is limited to \
+                 about {MAX_TOKENS} tokens. Call Read again with offset={} and a smaller \
+                 limit to continue, or use Grep to find what you need.)",
+                start + 1,
+                end + 1
+            ));
+        } else if end < total {
+            out.push_str(&format!(
+                "\n\n(Showing lines {}-{end} of {total}. Use offset and limit to read more.)",
+                start + 1
+            ));
+        }
+        // A view the session cuts to its budget did not reach the model whole: the same read
+        // again must show it, not say it is unchanged.
+        let shown_whole = SHELF
+            .try_with(|shelf| shelf.keeps_whole(out.len()))
+            .unwrap_or(true);
+        if !shown_whole {
+            self.files.record(path, &text, None).await;
+        }
+        Ok(out)
+    }
+}
+
+async fn read_bytes(path: &Path, file_path: &str) -> Result<Vec<u8>, String> {
+    tokio::fs::read(path)
+        .await
+        .map_err(|err| format!("Cannot read {file_path}: {err}"))
+}
+
+/// The lines a read of a text file asks for, and whether it may go past the usual limits.
+#[derive(Clone, Copy)]
+struct TextWindow {
+    offset: Option<usize>,
+    limit: Option<usize>,
+    large: bool,
+}
+
+/// The first bytes of the file, which tell an image or a PDF; none when it cannot be opened, and
+/// the read that follows says why.
+async fn head(path: &Path) -> Vec<u8> {
+    let mut head = vec![0; HEAD_BYTES];
+    let Ok(mut file) = tokio::fs::File::open(path).await else {
+        return Vec::new();
+    };
+    let mut filled = 0;
+    while filled < head.len() {
+        match file.read(&mut head[filled..]).await {
+            Ok(0) | Err(_) => break,
+            Ok(read) => filled += read,
+        }
+    }
+    head.truncate(filled);
+    head
 }
 
 /// A page of the full output or chapter `stored` that the journal kept: the lines from `offset`,
