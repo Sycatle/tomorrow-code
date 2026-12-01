@@ -98,6 +98,19 @@ struct WireUsage {
     cache_creation_input_tokens: Option<u64>,
     cache_creation: Option<WireCacheCreation>,
     server_tool_use: Option<WireServerToolUse>,
+    /// One entry per sampling iteration, which the compaction beta adds to `usage`.
+    /// <https://platform.claude.com/docs/en/build-with-claude/compaction-threshold#understanding-usage>
+    iterations: Option<Vec<WireIteration>>,
+}
+
+/// An entry of `usage.iterations`: `compaction` for the sampling that wrote a summary, `message`
+/// for the others. Only what the documentation lists is read.
+#[derive(Deserialize)]
+struct WireIteration {
+    #[serde(default, rename = "type")]
+    kind: String,
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -390,6 +403,16 @@ impl Decoder {
             .server_tool_use
             .and_then(|server| server.web_search_requests)
             .unwrap_or(self.usage.web_search_requests);
+        if let Some(iterations) = usage.iterations {
+            let compactions = iterations.iter().filter(|entry| entry.kind == "compaction");
+            self.usage.compaction_input_tokens = compactions
+                .clone()
+                .map(|entry| entry.input_tokens.unwrap_or(0))
+                .sum();
+            self.usage.compaction_output_tokens = compactions
+                .map(|entry| entry.output_tokens.unwrap_or(0))
+                .sum();
+        }
     }
 }
 
@@ -593,6 +616,38 @@ mod tests {
             21_000
         );
         assert_eq!(decoder.prefix_mismatches(), 0);
+    }
+
+    #[test]
+    fn the_compaction_iteration_is_counted_apart_from_the_top_level_usage() {
+        let mut decoder = Decoder::default();
+        let events = [
+            r#"{"type":"message_start","message":{"usage":{"input_tokens":23000,"output_tokens":1}}}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":23000,"output_tokens":1000,"iterations":[
+                {"type":"compaction","input_tokens":180000,"output_tokens":3500},
+                {"type":"message","input_tokens":23000,"output_tokens":1000},
+                {"type":"an_iteration_not_known_yet"}]}}"#,
+            r#"{"type":"message_stop"}"#,
+        ]
+        .iter()
+        .flat_map(|data| decoder.feed(data).unwrap())
+        .collect::<Vec<_>>();
+        let Some(StreamEvent::MessageDone { usage, .. }) = events.last() else {
+            panic!("no message: {events:?}");
+        };
+
+        assert_eq!((usage.input_tokens, usage.output_tokens), (23_000, 1_000));
+        assert_eq!(usage.compaction_input_tokens, 180_000);
+        assert_eq!(usage.compaction_output_tokens, 3_500);
+        assert_eq!(usage.context_tokens(), 23_000);
+        let plain = Usage {
+            compaction_input_tokens: 0,
+            compaction_output_tokens: 0,
+            ..*usage
+        };
+        let extra =
+            usage.cost_usd("claude-opus-5-5").unwrap() - plain.cost_usd("claude-opus-5-5").unwrap();
+        assert!(extra > 0.0, "the compaction is billed: {extra}");
     }
 
     #[test]

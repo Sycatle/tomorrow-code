@@ -202,6 +202,7 @@ pub fn parse(stream: &str) -> Option<Metrics> {
         web_search_requests: result["usage"]["server_tool_use"]["web_search_requests"]
             .as_u64()
             .unwrap_or(0),
+        ..Usage::default()
     };
     metrics.equivalent_input_tokens = usage.equivalent_input_tokens(model);
     if metrics.cost_usd == 0.0

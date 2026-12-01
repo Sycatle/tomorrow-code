@@ -291,6 +291,8 @@ fn cache_part(usage: &Usage) -> Usage {
     Usage {
         output_tokens: 0,
         web_search_requests: 0,
+        compaction_input_tokens: 0,
+        compaction_output_tokens: 0,
         ..*usage
     }
 }

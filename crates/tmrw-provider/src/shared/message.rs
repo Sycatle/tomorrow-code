@@ -1,10 +1,13 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use bytes::Bytes;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 
-use super::json::canonical;
+use super::json::{canonical, element_ranges};
 use super::wire::{Translation, WireCache, WireFormat};
 use crate::{ContentBlock, Message, ResultBlock, Role, ToolContent};
 
@@ -26,6 +29,29 @@ struct Inner {
     wire: WireCache,
     /// The message as a JSON object, built the first time a body needs to change a block of it.
     json: OnceLock<Value>,
+    /// Where `cache_control` goes in `content` ([`Anchor`]), found the first time a body asks.
+    cache_points: [OnceLock<Option<usize>>; Anchor::COUNT],
+}
+
+/// The block of a message a breakpoint is written in.
+#[derive(Clone, Copy)]
+pub(crate) enum Anchor {
+    /// The last block that can carry a `cache_control`: the end of the message.
+    LastBlock,
+    /// The compaction block: the end of the summary the API continues from.
+    Summary,
+}
+
+impl Anchor {
+    const COUNT: usize = 2;
+
+    /// Whether `probe` is a block this anchor names.
+    fn names(self, probe: &Probe) -> bool {
+        match self {
+            Anchor::LastBlock => probe.carries(),
+            Anchor::Summary => probe.is_summary(),
+        }
+    }
 }
 
 /// What the typed blocks of a message tell, so that nobody searches the text for it.
@@ -39,6 +65,8 @@ struct Index {
     cacheable: bool,
     /// Whether a block is a `tool_result`.
     results: bool,
+    /// Whether a block is a compaction that wrote its summary.
+    summary: bool,
     /// How many `image` blocks, and the length of their base64 text.
     images: u64,
     image_data: u64,
@@ -58,6 +86,9 @@ impl Index {
         let results = blocks
             .iter()
             .any(|block| matches!(block, ContentBlock::ToolResult { .. }));
+        let summary = blocks
+            .iter()
+            .any(|block| matches!(block, ContentBlock::Compaction { content: Some(_) }));
         let cacheable = blocks.iter().any(|block| match block {
             ContentBlock::Text { text } => !text.is_empty(),
             ContentBlock::ToolUse { .. } | ContentBlock::ToolResult { .. } => true,
@@ -90,6 +121,7 @@ impl Index {
             references,
             cacheable,
             results,
+            summary,
             images,
             image_data,
             blocks: u32::try_from(blocks.len()).unwrap_or(u32::MAX),
@@ -101,6 +133,7 @@ impl Index {
         Self {
             cacheable: self.cacheable || next.cacheable,
             results: self.results || next.results,
+            summary: self.summary || next.summary,
             images: self.images + next.images,
             image_data: self.image_data + next.image_data,
             blocks: self.blocks.saturating_add(next.blocks),
@@ -214,6 +247,7 @@ impl SharedMessage {
             index,
             wire: WireCache::default(),
             json: OnceLock::new(),
+            cache_points: Default::default(),
         }))
     }
 
@@ -287,6 +321,43 @@ impl SharedMessage {
         Bytes::from_owner(Content(self.clone()))
     }
 
+    /// The blocks as three chunks of a body, sharing the bytes: `member` (a JSON object member and
+    /// its comma) is written first in the block `anchor` names, and is the middle chunk. A message
+    /// with no such block comes whole in the first chunk, the others empty. Nothing is copied or
+    /// serialized again.
+    pub(crate) fn content_with(&self, anchor: Anchor, member: &'static [u8]) -> [Bytes; 3] {
+        let content = self.content_bytes();
+        match self.cache_point(anchor) {
+            Some(brace) => [
+                content.slice(..=brace),
+                Bytes::from_static(member),
+                content.slice(brace + 1..),
+            ],
+            None => [content, Bytes::new(), Bytes::new()],
+        }
+    }
+
+    /// The offset of the `{` of the block `anchor` names, whatever the spacing or the key order of
+    /// the text, which is kept as it is.
+    fn cache_point(&self, anchor: Anchor) -> Option<usize> {
+        let point = &self.0.cache_points[anchor as usize];
+        *point.get_or_init(|| {
+            let content = &*self.0.content;
+            element_ranges(content)
+                .into_iter()
+                .rev()
+                .find(|range| {
+                    Probe::of(&content[range.clone()]).is_some_and(|probe| anchor.names(&probe))
+                })
+                .map(|range| range.start)
+        })
+    }
+
+    /// Whether a block of the message is a compaction summary the API will read.
+    pub(crate) fn has_summary(&self) -> bool {
+        self.0.index.summary
+    }
+
     /// The message in `format`: the translation kept when it was made in that format, otherwise
     /// a new one, which replaces the kept one.
     pub(crate) fn wire<F: WireFormat>(&self, format: &F) -> Arc<Translation> {
@@ -348,6 +419,39 @@ impl fmt::Debug for SharedMessage {
             .field("role", &self.0.role)
             .field("content", &&*self.0.content)
             .finish()
+    }
+}
+
+/// What decides whether a block can carry a `cache_control`, read from its text.
+#[derive(Deserialize)]
+struct Probe<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
+    #[serde(default, borrow)]
+    text: Option<Cow<'a, str>>,
+    /// Only whether there is a `content`, as it is a string or blocks according to the block:
+    /// `null` for a compaction that wrote no summary.
+    #[serde(default)]
+    content: Option<IgnoredAny>,
+}
+
+impl<'a> Probe<'a> {
+    fn of(block: &'a str) -> Option<Self> {
+        serde_json::from_str(block).ok()
+    }
+
+    /// As [`Index`] counts it: thinking blocks cannot, and neither can empty text.
+    fn carries(&self) -> bool {
+        match &*self.kind {
+            "text" => self.text.as_deref().is_some_and(|text| !text.is_empty()),
+            "tool_use" | "tool_result" => true,
+            _ => false,
+        }
+    }
+
+    /// As [`Index`] counts it: a compaction that wrote its summary.
+    fn is_summary(&self) -> bool {
+        &*self.kind == "compaction" && self.content.is_some()
     }
 }
 
@@ -473,6 +577,89 @@ mod tests {
             std::ptr::eq(json, message.clone().json()),
             "shared by clones"
         );
+    }
+
+    fn written(message: &SharedMessage) -> String {
+        written_at(message, Anchor::LastBlock)
+    }
+
+    fn written_at(message: &SharedMessage, anchor: Anchor) -> String {
+        let chunks = message.content_with(anchor, br#""cache_control":{"type":"ephemeral"},"#);
+        chunks
+            .iter()
+            .map(|chunk| std::str::from_utf8(chunk).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn the_member_goes_in_the_last_block_that_can_carry_it_whatever_the_spacing() {
+        let spaced = parsed(
+            Role::User,
+            r#" [ {"type" : "text", "text":"a } \" {"} ,
+                 {"thinking":"t","type":"thinking","signature":"s"},
+                 {"text":"","type":"text"} ] "#,
+        );
+        let value: Value = serde_json::from_str(&written(&spaced)).unwrap();
+        assert_eq!(value[0]["cache_control"], json!({ "type": "ephemeral" }));
+        assert!(value[1].get("cache_control").is_none());
+        assert!(value[2].get("cache_control").is_none());
+        assert_eq!(value[0]["text"], "a } \" {");
+
+        let canonical = SharedMessage::new(&assistant_call("t1", "Read"));
+        let value: Value = serde_json::from_str(&written(&canonical)).unwrap();
+        assert_eq!(value[0]["cache_control"], json!({ "type": "ephemeral" }));
+        assert_eq!(value[0]["input"], json!({ "a": 2, "b": 1 }));
+    }
+
+    #[test]
+    fn a_message_with_no_block_that_can_carry_it_comes_whole() {
+        let thinking = parsed(
+            Role::Assistant,
+            r#"[{"signature":"s","thinking":"t","type":"thinking"}]"#,
+        );
+        for anchor in [Anchor::LastBlock, Anchor::Summary] {
+            let [whole, member, rest] = thinking.content_with(anchor, b"x");
+            assert_eq!(&whole[..], thinking.content_json().as_bytes());
+            assert!(member.is_empty() && rest.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_summary_is_the_compaction_block_that_wrote_one_and_not_the_last_block() {
+        let summary = SharedMessage::new(&Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::Compaction {
+                    content: Some("the work so far".into()),
+                },
+                ContentBlock::Text {
+                    text: "go on".into(),
+                },
+                ContentBlock::ToolUse {
+                    id: "t1".into(),
+                    name: "Read".into(),
+                    input: json!({}),
+                },
+            ],
+        });
+        assert!(summary.has_summary());
+        let value: Value = serde_json::from_str(&written_at(&summary, Anchor::Summary)).unwrap();
+        assert_eq!(value[0]["cache_control"], json!({ "type": "ephemeral" }));
+        assert!(value[1].get("cache_control").is_none());
+        assert!(value[2].get("cache_control").is_none());
+        let value: Value = serde_json::from_str(&written(&summary)).unwrap();
+        assert!(value[0].get("cache_control").is_none());
+        assert!(value[2].get("cache_control").is_some());
+
+        let empty = parsed(Role::Assistant, r#"[{"content":null,"type":"compaction"}]"#);
+        assert!(!empty.has_summary());
+        let result = parsed(
+            Role::User,
+            r#"[{"content":[{"text":"a","type":"text"}],"tool_use_id":"t","type":"tool_result"}]"#,
+        );
+        assert!(!result.has_summary());
+        let value: Value = serde_json::from_str(&written(&result)).unwrap();
+        assert!(value[0].get("cache_control").is_some(), "{value}");
     }
 
     #[test]

@@ -7,7 +7,7 @@ use crate::claude::ClaudeModel;
 use crate::context_management::{self, AppliedEdit};
 use crate::quota::{self, Exhausted, Quota};
 use crate::secret::Secret;
-use crate::shared::{Assembly, Body, Items, SharedMessage, canonical};
+use crate::shared::{Anchor, Assembly, Body, Items, SharedMessage, canonical};
 use crate::sse::{Decoder, SseParser, WireError};
 use crate::{
     AccountSwitch, Capabilities, Compaction, ErrorKind, Feature, Provider, ProviderError, Request,
@@ -640,7 +640,10 @@ fn bind_thinking(body: &mut Value, model: &str) -> bool {
 ///    ([`Request::frozen_head`]);
 /// 3. the end of the previous turn: the last usable block of the message three from the end, which
 ///    is where the previous request ended. It reads the entry that request wrote even when more
-///    than the lookback of the API was added since;
+///    than the lookback of the API was added since. Right after a compaction at the threshold
+///    (its summary is in a message after that one), the compaction block itself, as the API
+///    drops what comes before it, and advises a breakpoint on it:
+///    <https://platform.claude.com/docs/en/build-with-claude/compaction-threshold#prompt-caching>;
 /// 4. the last usable block of the conversation.
 ///
 /// The last two live 5 min, or 1 h when [`Request::long_turn`] says the entry pays. With OAuth the
@@ -652,16 +655,19 @@ fn bind_thinking(body: &mut Value, model: &str) -> bool {
 /// bytes of the prefix do not change when an edit comes or goes. `refused` are the betas the
 /// account was refused, which the body leaves out.
 ///
-/// The messages go out as the bytes they were serialized to when added. Only the ones that carry a
-/// breakpoint are rebuilt: the first user message when the system prompt moves into it or it
-/// holds the frozen context, and the ones that end the previous turn and the conversation.
+/// The messages go out as the bytes they were serialized to when added. Only the first user
+/// message is rebuilt, when the system prompt moves into it or it holds the frozen context. The
+/// ones that end the previous turn and the conversation are cut where their breakpoint goes and
+/// the member is written between the two parts: their blocks are only scanned, each parsed once
+/// for the life of the message, and nothing of them is copied.
 ///
 /// Residual per-request costs, which do not grow with the history, besides the messages added
 /// since the previous request:
 /// - the first user message (hashed, and rebuilt when it carries the system prompt or the frozen
 ///   context);
 /// - the messages from the end of the previous turn to the end (the three last ones, unless one
-///   holds only thinking);
+///   holds only thinking), as a few chunks each, the point of the breakpoint found once per
+///   message;
 /// - when the conversation opens with an assistant message, the messages before the first user
 ///   one.
 pub(crate) fn prepare(request: &Request, oauth: bool, refused: &[Feature]) -> Prepared {
@@ -688,8 +694,8 @@ pub(crate) fn prepare(request: &Request, oauth: bool, refused: &[Feature]) -> Pr
         true => PREFIX_TTL,
         false => TURN_TTL,
     };
-    let tail = Tail::choose(messages, head_at);
-    tail.rebuild(messages, &mut rebuilt, turn_ttl);
+    let tail = Tail::choose(messages, head_at, turn_ttl);
+    tail.mark(&mut rebuilt);
     let turn = Turn {
         key: turn_key(&request.model, first_user.map(|(_, message)| message)),
         segments: segments(&body, &rebuilt, head_at),
@@ -791,10 +797,10 @@ impl Rebuilt {
             .map(|(_, value)| value)
     }
 
-    /// The message at `index`, which was rebuilt.
-    fn take(&mut self, index: usize) -> Value {
-        let at = self.0.iter().position(|(rebuilt, _)| *rebuilt == index);
-        self.0.swap_remove(at.expect("a message that is rebuilt")).1
+    /// The message at `index`, when it was rebuilt.
+    fn take(&mut self, index: usize) -> Option<Value> {
+        let at = self.0.iter().position(|(rebuilt, _)| *rebuilt == index)?;
+        Some(self.0.swap_remove(at).1)
     }
 }
 
@@ -870,21 +876,24 @@ fn mark_prefix_breakpoints(body: &mut Value, system_moved: bool) {
 }
 
 /// The end of the conversation: the messages from the one that ends the previous turn, which are
-/// rebuilt, and the breakpoints on that one and on the last.
+/// sent apart from the history the previous request kept, and the breakpoints on that one and on
+/// the last, which live `ttl`.
 struct Tail {
     last: Option<usize>,
-    /// The message that ends the previous turn, which the request before this one ended on.
-    previous: Option<usize>,
+    /// The message that ends the previous turn, which the request before this one ended on, or
+    /// the one that holds the summary of a compaction that came since.
+    previous: Option<(usize, Anchor)>,
     /// The index of the first message of the tail: the count of the conversation when none can
     /// carry a breakpoint.
     from: usize,
+    ttl: Duration,
 }
 
 impl Tail {
     /// The last message that can carry a breakpoint, from the end: almost always the last
     /// message. A first message that is rebuilt (`moved_at`: the system prompt moved into it, or
     /// it holds the frozen context) can, whatever it was before.
-    fn choose(messages: &Transcript, moved_at: Option<usize>) -> Self {
+    fn choose(messages: &Transcript, moved_at: Option<usize>, ttl: Duration) -> Self {
         let carries = |index: usize, message: &SharedMessage| {
             message.has_cacheable_block() || Some(index) == moved_at
         };
@@ -903,23 +912,46 @@ impl Tail {
                     })
                     .map(|(index, _)| index)
             });
+        // The API drops what comes before the summary of a compaction, which the turn before it
+        // is: right after one, the point goes to the end of the summary, which the next turns
+        // read, and not to what is not read any more.
+        let summary = previous.zip(last).and_then(|(previous, last)| {
+            messages
+                .range(previous + 1, last)
+                .iter()
+                .rposition(|message| message.has_summary())
+                .map(|at| previous + 1 + at)
+        });
+        let previous = match summary {
+            Some(at) => Some((at, Anchor::Summary)),
+            None => previous.map(|at| (at, Anchor::LastBlock)),
+        };
         Self {
             last,
             previous,
-            from: previous.or(last).unwrap_or(messages.len()),
+            from: previous
+                .map(|(at, _)| at)
+                .or(last)
+                .unwrap_or(messages.len()),
+            ttl,
         }
     }
 
-    /// Rebuilds the messages of the tail as JSON, the ones that end the previous turn and the
-    /// history with their breakpoints, which live `ttl`.
-    fn rebuild(&self, messages: &Transcript, rebuilt: &mut Rebuilt, ttl: Duration) {
-        let count = messages.len();
-        for (index, message) in (self.from..count).zip(messages.range(self.from, count)) {
-            if !rebuilt.contains(index) {
-                rebuilt.insert(index, json!(message.message()));
-            }
+    /// Where a breakpoint is written in the message at `index`, when it carries one.
+    fn anchor(&self, index: usize) -> Option<Anchor> {
+        if self.last == Some(index) {
+            return Some(Anchor::LastBlock);
         }
-        for index in self.previous.into_iter().chain(self.last) {
+        self.previous
+            .filter(|(previous, _)| *previous == index)
+            .map(|(_, anchor)| anchor)
+    }
+
+    /// Writes the breakpoints on the messages of the tail that were rebuilt as JSON (the first
+    /// message, when it is the previous turn or the last one). The others are sent as their bytes
+    /// with the breakpoint written in them ([`Messages::marked`]).
+    fn mark(&self, rebuilt: &mut Rebuilt) {
+        for index in self.previous.map(|(at, _)| at).into_iter().chain(self.last) {
             if let Some(value) = rebuilt.get_mut(index)
                 && let Some(block) = value["content"]
                     .as_array_mut()
@@ -931,7 +963,7 @@ impl Tail {
                 // The block may already be a breakpoint (a lone moved block, the frozen
                 // context): the 1 h point stays.
                 if block.get("cache_control").is_none() {
-                    block["cache_control"] = cache_control(ttl);
+                    block["cache_control"] = cache_control(self.ttl);
                 }
             }
         }
@@ -1006,7 +1038,8 @@ fn longest_ttl(
 }
 
 /// The body with the history as its `messages`: the bytes of the ones the previous request sent,
-/// after the first one when that one is rebuilt, and the rebuilt ones.
+/// after the first one when that one is rebuilt, the rebuilt one, and the tail as the bytes of its
+/// messages, with the breakpoints written in them.
 fn assemble(
     body: Value,
     messages: &Transcript,
@@ -1017,19 +1050,28 @@ fn assemble(
     let (from, count) = (tail.from, messages.len());
     let history = messages.prefix(&Messages, moved_at, from);
     Body::new(body, "messages", |body| {
-        let mut rebuilt_item =
-            |index: usize| Bytes::from(canonical(rebuilt.take(index)).to_string());
+        let mut rebuilt_item = |index: usize| {
+            rebuilt
+                .take(index)
+                .map(|value| Bytes::from(canonical(value).to_string()))
+        };
         if let Some(first) = moved_at {
             for message in messages.range(0, first) {
                 body.item(Messages::item(message));
             }
             if first < from {
-                body.item([rebuilt_item(first)]);
+                body.item([rebuilt_item(first).expect("the moved first message is rebuilt")]);
             }
         }
         body.runs(&history.runs);
-        for index in from..count {
-            body.item([rebuilt_item(index)]);
+        for (index, message) in (from..count).zip(messages.range(from, count)) {
+            if let Some(item) = rebuilt_item(index) {
+                body.item([item]);
+            } else if let Some(anchor) = tail.anchor(index) {
+                body.item(Messages::marked(message, anchor, tail.ttl));
+            } else {
+                body.item(Messages::item(message));
+            }
         }
     })
 }
@@ -1038,15 +1080,33 @@ fn assemble(
 struct Messages;
 
 impl Messages {
+    /// The pieces of the element of `message` with a breakpoint of `ttl` written in the block
+    /// `anchor` names: its bytes, cut where the breakpoint goes. `cache_control` is the first key
+    /// of a block, as the keys are sorted.
+    fn marked(message: &SharedMessage, anchor: Anchor, ttl: Duration) -> [Bytes; 5] {
+        let [before, member, after] = message.content_with(anchor, cache_control_member(ttl));
+        [
+            Bytes::from_static(br#"{"content":"#),
+            before,
+            member,
+            after,
+            Self::role(message),
+        ]
+    }
+
+    fn role(message: &SharedMessage) -> Bytes {
+        Bytes::from_static(match message.role() {
+            Role::User => br#","role":"user"}"#,
+            Role::Assistant => br#","role":"assistant"}"#,
+        })
+    }
+
     /// The pieces of the element of `message`, its blocks as they were serialized.
     fn item(message: &SharedMessage) -> [Bytes; 3] {
         [
             Bytes::from_static(br#"{"content":"#),
             message.content_bytes(),
-            Bytes::from_static(match message.role() {
-                Role::User => br#","role":"user"}"#,
-                Role::Assistant => br#","role":"assistant"}"#,
-            }),
+            Self::role(message),
         ]
     }
 }
@@ -1064,6 +1124,14 @@ impl Assembly for Messages {
 
 fn cache_control(ttl: Duration) -> Value {
     json!({ "type": "ephemeral", "ttl": if ttl >= PREFIX_TTL { "1h" } else { "5m" } })
+}
+
+/// [`cache_control`] as the member written first in a block whose keys are sorted, with its comma.
+fn cache_control_member(ttl: Duration) -> &'static [u8] {
+    match ttl >= PREFIX_TTL {
+        true => br#""cache_control":{"ttl":"1h","type":"ephemeral"},"#,
+        false => br#""cache_control":{"ttl":"5m","type":"ephemeral"},"#,
+    }
 }
 
 /// Thinking blocks cannot carry `cache_control`, and neither can empty text.
@@ -1319,6 +1387,14 @@ pub(crate) fn network_error(error: reqwest::Error) -> ProviderError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_written_cache_control_member_is_the_canonical_cache_control() {
+        for ttl in [Duration::from_secs(300), PREFIX_TTL] {
+            let written = format!(r#""cache_control":{},"#, canonical(cache_control(ttl)));
+            assert_eq!(written.as_bytes(), cache_control_member(ttl));
+        }
+    }
 
     fn binding(model: &str, thinking: Option<Value>) -> (Value, bool) {
         let mut body = json!({ "model": model });
@@ -1621,6 +1697,183 @@ mod tests {
                     );
                 }
             }
+        }
+
+        /// Messages with what makes a cut go wrong: braces and quotes in the text, nested objects, a
+        /// block that cannot carry a breakpoint at the end, a reply of thinking alone.
+        fn varied() -> Vec<SharedMessage> {
+            let input = json!({ "a": { "b": [{ "c": "}" }, "\"{"] }, "z": "\u{e9}\u{1F600}" });
+            vec![
+                message(
+                    Role::User,
+                    vec![
+                        ContentBlock::Text {
+                            text: "fix } {\"x\": [1,2] \\ \" the build".into(),
+                        },
+                        ContentBlock::Text { text: "".into() },
+                    ],
+                ),
+                message(
+                    Role::Assistant,
+                    vec![
+                        ContentBlock::Thinking {
+                            thinking: "hmm {".into(),
+                            signature: "sig".into(),
+                        },
+                        ContentBlock::Text {
+                            text: "on it".into(),
+                        },
+                        ContentBlock::ToolUse {
+                            id: "toolu_a".into(),
+                            name: "Read".into(),
+                            input,
+                        },
+                    ],
+                ),
+                message(
+                    Role::User,
+                    vec![ContentBlock::ToolResult {
+                        tool_use_id: "toolu_a".into(),
+                        content: ToolContent::Text("} {\"k\": [".into()),
+                        is_error: true,
+                    }],
+                ),
+                message(
+                    Role::Assistant,
+                    vec![ContentBlock::Thinking {
+                        thinking: "only".into(),
+                        signature: "sig".into(),
+                    }],
+                ),
+                message(
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "and then?".into(),
+                    }],
+                ),
+                message(
+                    Role::Assistant,
+                    vec![
+                        ContentBlock::Text {
+                            text: "done".into(),
+                        },
+                        ContentBlock::Thinking {
+                            thinking: "late".into(),
+                            signature: "sig".into(),
+                        },
+                    ],
+                ),
+                message(
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "thanks".into(),
+                    }],
+                ),
+            ]
+        }
+
+        #[test]
+        fn the_messages_with_a_breakpoint_go_out_as_their_bytes_cut_where_it_goes() {
+            let all = varied();
+            for oauth in [false, true] {
+                for long_turn in [false, true] {
+                    for count in 1..=all.len() {
+                        let request = Request {
+                            long_turn,
+                            ..request("claude-opus-5-5", all[..count].to_vec())
+                        };
+                        let text = prepare(&request, oauth, &[]).body.text();
+                        let sent: Value = serde_json::from_str(&text).unwrap();
+                        let case = format!("oauth {oauth}, long {long_turn}, {count} messages");
+                        // Rebuilding the messages as JSON, the way the lot did before.
+                        let mut expected = sent.clone();
+                        for (at, original) in all[..count].iter().enumerate() {
+                            let ttl = breakpoints(&sent)
+                                .into_iter()
+                                .find(|(path, _)| path.starts_with(&format!("messages.{at}.")))
+                                .map(|(_, ttl)| ttl);
+                            let mut value = json!(original.message());
+                            if at == 0 && oauth {
+                                // The system prompt moved in front of its blocks.
+                                continue;
+                            }
+                            if let Some(ttl) = ttl {
+                                let block = value["content"]
+                                    .as_array_mut()
+                                    .unwrap()
+                                    .iter_mut()
+                                    .rev()
+                                    .find(|block| is_cacheable(block))
+                                    .unwrap();
+                                block["cache_control"] = json!({ "type": "ephemeral", "ttl": ttl });
+                            }
+                            expected["messages"][at] = value;
+                        }
+                        assert_eq!(sent, expected, "{case}");
+                        assert_eq!(canonical(sent).to_string(), text, "{case}");
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn right_after_a_compaction_the_third_point_is_on_the_end_of_the_summary() {
+            let mut messages = working(1);
+            messages.push(message(
+                Role::Assistant,
+                vec![
+                    ContentBlock::Compaction {
+                        content: Some("the work so far".into()),
+                    },
+                    ContentBlock::Text {
+                        text: "going on".into(),
+                    },
+                ],
+            ));
+            messages.push(message(
+                Role::User,
+                vec![ContentBlock::Text { text: "ok".into() }],
+            ));
+            let request = request("claude-opus-5-5", messages.clone());
+
+            let text = prepare(&request, false, &[]).body.text();
+            let sent: Value = serde_json::from_str(&text).unwrap();
+
+            assert_eq!(
+                breakpoints(&sent),
+                [
+                    ("system.0".to_owned(), "1h".to_owned()),
+                    ("messages.3.content.0".to_owned(), "5m".to_owned()),
+                    ("messages.4.content.0".to_owned(), "5m".to_owned()),
+                ]
+            );
+            assert_eq!(canonical(sent.clone()).to_string(), text);
+            assert_eq!(sent["messages"][3]["content"][0]["type"], "compaction");
+
+            // A turn later the summary is the previous turn's own end: the usual point.
+            messages.push(message(
+                Role::Assistant,
+                vec![ContentBlock::Text { text: "a".into() }],
+            ));
+            messages.push(message(
+                Role::User,
+                vec![ContentBlock::Text { text: "b".into() }],
+            ));
+            let later = body(
+                &Request {
+                    messages: messages.into(),
+                    ..request
+                },
+                false,
+                &[],
+            );
+            assert_eq!(
+                breakpoints(&later)[1..],
+                [
+                    ("messages.4.content.0".to_owned(), "5m".to_owned()),
+                    ("messages.6.content.0".to_owned(), "5m".to_owned()),
+                ]
+            );
         }
 
         #[test]

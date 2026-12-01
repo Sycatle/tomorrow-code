@@ -93,6 +93,7 @@ fn usage(input: u64, output: u64) -> Usage {
         cache_creation_input_tokens: 3,
         cache_creation_1h_input_tokens: 2,
         web_search_requests: 0,
+        ..Usage::default()
     }
 }
 

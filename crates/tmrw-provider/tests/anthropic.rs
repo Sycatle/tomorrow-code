@@ -73,6 +73,7 @@ async fn replays_text_thinking_tool_use_and_usage() {
                     cache_creation_input_tokens: 120,
                     cache_creation_1h_input_tokens: 100,
                     web_search_requests: 0,
+                    ..Usage::default()
                 },
                 stop_reason: StopReason::ToolUse,
             },
@@ -635,12 +636,11 @@ async fn a_message_that_is_not_rebuilt_goes_out_exactly_as_it_was_given() {
     );
 }
 
-/// A message read from a journal row that is not canonical: sent as it is, except when it is in the
-/// tail, the last messages that are rebuilt to carry the breakpoints. Once it leaves the tail it is
-/// sent as it is again, so the bytes before the breakpoint differ once: one cache miss after the
-/// upgrade.
+/// A message read from a journal row that is not canonical: sent as it is, the breakpoint written
+/// in its block when it is in the tail, the last messages that carry the breakpoints. Once it
+/// leaves the tail it is sent as it was stored, with no breakpoint.
 #[tokio::test]
-async fn a_legacy_tail_message_is_rebuilt_then_sent_as_it_was_stored() {
+async fn a_legacy_tail_message_keeps_its_text_around_the_breakpoint_then_goes_as_stored() {
     let (server, _dir, provider) =
         with_fork_login(vec![Reply::sse(TOOLS_SSE), Reply::sse(TOOLS_SSE)]).await;
     let odd = r#"[ {"type" : "text",  "text":"odd" } ]"#;
@@ -664,8 +664,9 @@ async fn a_legacy_tail_message_is_rebuilt_then_sent_as_it_was_stored() {
 
     let bodies = sent_bodies(&provider, &server, vec![first, second]).await;
 
+    let marked = r#"{"content":[ {"cache_control":{"ttl":"5m","type":"ephemeral"},"type" : "text",  "text":"odd" } ],"role":"user"}"#;
     assert!(!bodies[0].contains(&stored), "{}", bodies[0]);
-    assert!(bodies[0].contains(r#""text":"odd","type":"text""#));
+    assert!(bodies[0].contains(marked), "{}", bodies[0]);
     assert!(bodies[1].contains(&stored), "{}", bodies[1]);
 }
 
@@ -1255,9 +1256,14 @@ async fn a_compaction_block_the_api_wrote_goes_back_as_it_came() {
     let body: Value = serde_json::from_str(&server.requests()[1].body).unwrap();
     let sent = &body["messages"].as_array().unwrap()[3];
     assert_eq!(sent["role"], "assistant");
+    // The block goes back as it came, with the breakpoint of the summary the next turns read.
     assert_eq!(
         sent["content"][0],
-        json!({ "type": "compaction", "content": "Summary." })
+        json!({
+            "type": "compaction",
+            "content": "Summary.",
+            "cache_control": { "type": "ephemeral", "ttl": "5m" },
+        })
     );
     assert_eq!(sent["content"][1]["text"], "On it.");
 }

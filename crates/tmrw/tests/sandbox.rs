@@ -53,6 +53,7 @@ impl Provider for OneBash {
                 cache_creation_input_tokens: 0,
                 cache_creation_1h_input_tokens: 0,
                 web_search_requests: 0,
+                ..Usage::default()
             },
             stop_reason,
         })])

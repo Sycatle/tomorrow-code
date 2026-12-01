@@ -25,6 +25,46 @@ fn sort_keys(value: &mut Value) {
     }
 }
 
+/// The byte ranges of the elements of `array`, a JSON array of objects, as they are written in it:
+/// found by walking the text, without parsing a value.
+pub(crate) fn element_ranges(array: &str) -> Vec<std::ops::Range<usize>> {
+    let bytes = array.as_bytes();
+    let mut ranges = Vec::new();
+    let (mut depth, mut start) = (0_usize, None);
+    let (mut in_string, mut escaped) = (false, false);
+    for (at, &byte) in bytes.iter().enumerate() {
+        if in_string {
+            match (escaped, byte) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'{' | b'[' => {
+                depth += 1;
+                if depth == 2 && byte == b'{' {
+                    start = Some(at);
+                }
+            }
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 1
+                    && byte == b'}'
+                    && let Some(from) = start.take()
+                {
+                    ranges.push(from..at + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    ranges
+}
+
 /// `items` serialized with sorted keys, comma-separated.
 pub(crate) fn joined(items: Vec<Value>) -> String {
     items

@@ -23,6 +23,7 @@ mod wire;
 
 pub(crate) use body::Body;
 pub(crate) use json::{canonical, joined};
+pub(crate) use message::Anchor;
 pub use message::{Recorded, SharedMessage};
 #[cfg(any(test, feature = "bench"))]
 pub(crate) use prefix::assembled;

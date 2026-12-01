@@ -617,6 +617,16 @@ pub struct Usage {
     /// Searches the API ran for `web_search` calls, billed 10 USD per 1000.
     #[serde(default)]
     pub web_search_requests: u64,
+    /// What the compaction at a threshold sampled in the request, from the `compaction` entries
+    /// of `usage.iterations`: the top-level `input_tokens` and `output_tokens` leave them out,
+    /// and they are billed. They are not part of the context of the request
+    /// ([`Usage::context_tokens`]). Billed here at the base input and output prices: the entries
+    /// the documentation shows carry no cache split.
+    /// <https://platform.claude.com/docs/en/build-with-claude/compaction-threshold#understanding-usage>
+    #[serde(default)]
+    pub compaction_input_tokens: u64,
+    #[serde(default)]
+    pub compaction_output_tokens: u64,
 }
 
 impl std::ops::Add for Usage {
@@ -632,6 +642,9 @@ impl std::ops::Add for Usage {
             cache_creation_1h_input_tokens: self.cache_creation_1h_input_tokens
                 + other.cache_creation_1h_input_tokens,
             web_search_requests: self.web_search_requests + other.web_search_requests,
+            compaction_input_tokens: self.compaction_input_tokens + other.compaction_input_tokens,
+            compaction_output_tokens: self.compaction_output_tokens
+                + other.compaction_output_tokens,
         }
     }
 }
@@ -658,7 +671,8 @@ impl Usage {
                     + cached * millions(self.cache_read_input_tokens)
                     + short_write * millions(created_5m)
                     + long_write * millions(created_1h))
-                + output * millions(self.output_tokens)
+                + input * millions(self.compaction_input_tokens)
+                + output * (millions(self.output_tokens) + millions(self.compaction_output_tokens))
                 + WEB_SEARCH_USD * self.web_search_requests as f64,
         )
     }
@@ -967,6 +981,7 @@ mod tests {
             cache_creation_input_tokens: 2_000_000,
             cache_creation_1h_input_tokens: 1_000_000,
             web_search_requests: 0,
+            ..Usage::default()
         };
         // Input-priced tokens: 1 + 0.1 (read) + 1.25 (5 min write) + 2 (1 h write) = 4.35.
         let expect = |model: &str, input: f64, output: f64| {
