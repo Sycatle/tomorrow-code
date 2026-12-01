@@ -22,8 +22,8 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tmrw_provider::{
-    AccountSwitch, CacheTurn, Effort, ErrorKind, ImageSource, Message, SharedMessage, StopReason,
-    ToolContent, Usage,
+    AccountSwitch, CacheTurn, Effort, ErrorKind, ImageSource, Message, ModelFallback,
+    SharedMessage, StopReason, ToolContent, Usage,
 };
 pub use tmrw_tools::{Answer, Question};
 
@@ -256,6 +256,12 @@ pub enum Event {
     AccountSwitch {
         session_id: SessionId,
         switch: AccountSwitch,
+    },
+    /// A fallback model (`--fallback-model`) answered the request in place of the session's
+    /// model: the `AssistantMessage` that follows, and its usage, are that model's.
+    ModelFallback {
+        session_id: SessionId,
+        fallback: ModelFallback,
     },
     /// The conversation was replaced by a summary, at the threshold of the window or on
     /// `Command::Compact`. `usage` is that of the summary request; the journal has the edit. The

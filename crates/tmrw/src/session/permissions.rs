@@ -44,6 +44,8 @@ impl Audience {
 struct Live {
     policy: Policy,
     mode: PermissionMode,
+    /// Shift+Tab goes through `bypassPermissions` too (`--allow-dangerously-skip-permissions`).
+    bypass_offered: bool,
 }
 
 /// The rules of `~/.claude/settings.json`, `~/.config/tmrw/tmrw.jsonc`, `.claude/settings.json` and
@@ -141,13 +143,22 @@ impl Permissions {
         // The rules go where the policy reads them: the root of the project.
         let local = LocalSettings::of(policy.project_root());
         Self {
-            live: Arc::new(RwLock::new(Live { policy, mode })),
+            live: Arc::new(RwLock::new(Live {
+                policy,
+                mode,
+                bypass_offered: false,
+            })),
             sandbox: SandboxState::Off,
             ignored_rules: Vec::new(),
             audience,
             cwd: cwd.to_path_buf(),
             local,
         }
+    }
+
+    /// Has Shift+Tab go through `bypassPermissions`, after `plan`, for every clone.
+    pub fn offer_bypass(&self) {
+        self.write().bypass_offered = true;
     }
 
     fn read(&self) -> RwLockReadGuard<'_, Live> {
@@ -174,8 +185,8 @@ impl Permissions {
         self.local.allow(rule)
     }
 
-    /// Moves to the next mode of Shift+Tab: `default`, `acceptEdits`, `plan`, and back. Any other
-    /// mode goes back to `default`.
+    /// Moves to the next mode of Shift+Tab: `default`, `acceptEdits`, `plan`, `bypassPermissions`
+    /// when it is offered, and back. Any other mode goes back to `default`.
     pub fn cycle_mode(&self) -> PermissionMode {
         let mut live = self.write();
         live.mode = match live.mode {
@@ -183,6 +194,7 @@ impl Permissions {
                 PermissionMode::AcceptEdits
             }
             PermissionMode::AcceptEdits => PermissionMode::Plan,
+            PermissionMode::Plan if live.bypass_offered => PermissionMode::BypassPermissions,
             PermissionMode::Plan | PermissionMode::DontAsk | PermissionMode::BypassPermissions => {
                 PermissionMode::Default
             }
@@ -930,5 +942,16 @@ mod tests {
         let bypass = at_terminal(dir.path(), PermissionMode::BypassPermissions);
         assert_eq!(bypass.cycle_mode(), PermissionMode::Default);
         assert!(bypass.check("Bash", &bash("ls")).is_err());
+    }
+
+    #[test]
+    fn an_offered_bypass_comes_after_plan_in_the_cycle() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::Plan);
+        p.clone().offer_bypass();
+
+        assert_eq!(p.cycle_mode(), PermissionMode::BypassPermissions);
+        assert!(p.check("Edit", &json!({ "file_path": "a" })).is_ok());
+        assert_eq!(p.cycle_mode(), PermissionMode::Default);
     }
 }

@@ -849,3 +849,22 @@ CodeMirror et de xterm.js, donc d'un bundler. Le binaire reste unique, le front 
   `pre`, comme la maquette) n'aurait ni sélection multiple, ni historique, ni accessibilité.
 - Terminaux xterm.js sur WebSocket brut vers un PTY du daemon, qui reste propriétaire du processus : fermer l'onglet masque, ne tue pas.
 - Rien de tout cela n'entre dans le JS initial (budget 40 Ko) : Code est une page paresseuse.
+
+### Modèle par défaut et alias de Claude Code (2026-12-01)
+
+- Le modèle par défaut passe de `claude-sonnet-4-5` à `claude-sonnet-5-5`, le modèle de l'alias `sonnet` de Claude
+  Code 2.1.330 (son défaut hors forfaits Max et Team premium, qui ont Opus). `TMRW_MODEL` le remplace toujours.
+- Les alias suivent la résolution de Claude Code 2.1.330 sur l'API Anthropic : `sonnet` `claude-sonnet-5-5`, `opus`
+  `claude-opus-5-5`, `haiku` `claude-haiku-5-5`, `fable` `claude-fable-5-2`, `best` Opus (Fable demande un droit que
+  tmrw ne vérifie pas). `[1m]` est accepté et ignoré : ces modèles ont 1 M de jetons sans en-tête. `opusplan` n'a pas
+  d'équivalent tant que le modèle ne change pas avec le mode.
+- `/model` propose Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5 et Opus 4.8.
+
+### Ordre des identifiants Anthropic : login avant `apiKeyHelper` (2026-12-01)
+
+- Un login d'abonnement trouvé (celui de tmrw, du fork ou de Claude Code) passe avant la clé d'`apiKeyHelper`. Le
+  helper ne sert que sans `--account`, sans compte nommé enregistré et sans aucun login : il ne déclenche pas une
+  facturation à l'API à l'insu d'un utilisateur abonné.
+- `apiKeyHelper` et `forceLoginMethod` ne sont lus que dans le `settings.json` de l'utilisateur : la commande tourne
+  hors sandbox, et tout fichier `.claude` d'un projet peut venir d'un dépôt cloné, d'un dossier vendu, d'un
+  sous-module, ou du modèle lui-même en `bypassPermissions`.

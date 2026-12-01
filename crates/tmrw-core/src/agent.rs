@@ -6,8 +6,8 @@ use futures::{StreamExt, stream};
 use serde_json::Value;
 use tmrw_context::ContextPolicy;
 use tmrw_provider::{
-    AccountSwitch, ContentBlock, Effort, ErrorKind, ImageSource, Message, Provider, Role,
-    StopReason, StreamEvent, SystemNotice, ToolContent, ToolSpec, Usage,
+    AccountSwitch, ContentBlock, Effort, ErrorKind, ImageSource, Message, ModelFallback, Provider,
+    Role, StopReason, StreamEvent, SystemNotice, ToolContent, ToolSpec, Usage,
 };
 use tmrw_tools::{APPROVER, Approver, CALLER, Caller, Failure, Finished, SHELF, ToolRegistry};
 use tokio::sync::mpsc;
@@ -427,6 +427,7 @@ impl Session {
                         .await?
                     }
                     Ok(StreamEvent::AccountSwitch(switch)) => self.switched(switch).await?,
+                    Ok(StreamEvent::ModelFallback(fallback)) => self.fell_back(fallback).await?,
                     Ok(StreamEvent::CacheMiss(miss)) => self.cache.diagnosed(miss),
                     Ok(StreamEvent::Declined { feature }) => self.declined(feature),
                     Ok(StreamEvent::Started { .. }) => {}
@@ -779,6 +780,16 @@ impl Session {
         self.emit(Event::AccountSwitch {
             session_id: self.id.clone(),
             switch,
+        })
+        .await
+    }
+
+    /// Tells the host that a fallback model answers the request, so that the answer and its
+    /// usage go to that model.
+    pub(crate) async fn fell_back(&mut self, fallback: ModelFallback) -> Result<(), Closed> {
+        self.emit(Event::ModelFallback {
+            session_id: self.id.clone(),
+            fallback,
         })
         .await
     }

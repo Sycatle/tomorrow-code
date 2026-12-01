@@ -18,6 +18,7 @@ use crate::files::FileIndex;
 use crate::host::{SessionHost, Switch};
 use crate::images::{self, Attachments};
 use crate::keymap::Keymap;
+use crate::login::Login;
 use crate::mentions;
 use crate::pager::Pager;
 use crate::permission::{Choice, Decision, Dialog, PermissionControl};
@@ -157,6 +158,10 @@ pub struct App {
     keymap: Keymap,
     /// What runs the commands typed after `!`, when the host has one.
     shell: Option<Arc<dyn Shell>>,
+    /// What `/login` and `/logout` act on, when the host has logins.
+    login: Option<Arc<dyn Login>>,
+    /// `/login` showed its URL: the next line that is no command is the code.
+    awaiting_code: bool,
     shell_run: ShellRun,
     /// The status line the user wrote, and what it printed last.
     status_line: StatusLine,
@@ -214,6 +219,8 @@ impl App {
             theme: Theme::default(),
             keymap: Keymap::default(),
             shell: None,
+            login: None,
+            awaiting_code: false,
             shell_run: ShellRun::default(),
             status_line: StatusLine::default(),
             context: Context::default(),
@@ -251,6 +258,22 @@ impl App {
     pub fn with_shell(mut self, shell: Arc<dyn Shell>) -> Self {
         self.shell = Some(shell);
         self
+    }
+
+    /// Gives `/login` and `/logout` the logins of the host.
+    #[must_use]
+    pub fn with_login(mut self, login: Arc<dyn Login>) -> Self {
+        self.login = Some(login);
+        self
+    }
+
+    pub(crate) fn login(&self) -> Option<Arc<dyn Login>> {
+        self.login.clone()
+    }
+
+    /// The next line that is no command is the code of the login `/login` began.
+    pub(crate) fn await_login_code(&mut self) {
+        self.awaiting_code = true;
     }
 
     /// Has `command` draw the left of the status row while no turn runs.
@@ -368,6 +391,13 @@ impl App {
     #[must_use]
     pub fn with_files(mut self, files: FileIndex) -> Self {
         self.files = Some(files);
+        self
+    }
+
+    /// Opens the list of the project's sessions to resume, filtered by `search`, as `tmrw -r`
+    /// does without a known session. Needs the host: call it after [`Self::with_host`].
+    pub fn with_session_picker(mut self, search: &str) -> Self {
+        slash::pick_session(&mut self, search);
         self
     }
 
@@ -1107,6 +1137,16 @@ impl App {
             return None;
         }
         let line = self.composer.text();
+        // The code `/login` waits for goes to the host, not to the conversation; a command
+        // instead gives the login up.
+        if std::mem::take(&mut self.awaiting_code) && !line.trim_start().starts_with('/') {
+            self.composer.take();
+            if let Some(login) = &self.login {
+                login.finish(line.trim().to_owned());
+                self.notice(Level::Info, "Checking the code…");
+            }
+            return None;
+        }
         if let Some(command) = line.strip_prefix('!') {
             self.submit_shell(command.trim());
             return None;

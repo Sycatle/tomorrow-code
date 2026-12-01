@@ -17,11 +17,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tmrw_config::{FirstRun, Lang, Probe, Report, Schema, SettingsStore};
-use tmrw_provider::{Message, Provider};
+use tmrw_provider::{AuthStore, Message, Provider};
 use tmrw_tui::{App, FileIndex, Header, Level, PermissionControl, Update};
 use tokio::sync::{mpsc, watch};
 
 use crate::cli::Cli;
+use crate::login::{LoginSettings, ScreenLogin};
 use crate::session::{
     Audience, Connection, Env, Harness, Interface, Permissions, Preflight, Progress, SessionInfo,
     SessionPlan, Started, Startup,
@@ -52,8 +53,9 @@ impl PermissionControl for Controls {
 /// Runs the terminal client until the user quits and returns the exit code. `preflight` is what
 /// the provider can tell about the model once it has been asked: it is awaited beside the screen.
 pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Preflight) -> i32 {
-    let plan = match SessionPlan::resolve(cli, &env) {
-        Ok(plan) => plan,
+    // `-r` without a session of the journal opens the list to pick one from.
+    let (plan, search) = match SessionPlan::resolve_or_pick(cli, &env) {
+        Ok(planned) => planned,
         Err(message) => {
             eprintln!("Error: {message}");
             return 1;
@@ -74,6 +76,7 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
         .as_ref()
         .map(|dirs| SettingsStore::open(Schema::builtin(), &cwd, dirs.config()));
     let interface = Interface::load(&env.vars, &cwd, own.as_ref());
+    let login_settings = LoginSettings::load(&env.vars);
     let started = Harness::start(
         cli,
         env,
@@ -107,6 +110,17 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
         .with_theme(interface.theme)
         .with_keymap(interface.keymap)
         .with_shell(harness.shell());
+    // What the host learns after the start: the servers, the preflight, the outcome of `/login`.
+    let (updates, news) = mpsc::unbounded_channel();
+    let store = AuthStore::new(AuthStore::default_path());
+    app = app.with_login(Arc::new(ScreenLogin::new(
+        login_settings,
+        store,
+        updates.clone(),
+    )));
+    if let Some(search) = &search {
+        app = app.with_session_picker(search);
+    }
     for warning in interface.warnings {
         app.notice(Level::Warning, warning);
     }
@@ -138,7 +152,6 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
             );
         }
     }
-    let (updates, news) = mpsc::unbounded_channel();
     let reporter = tokio::spawn(report(progress, preflight, updates));
     let result = tmrw_tui::run(app, commands, events, news, cli.prompt.clone()).await;
     reporter.abort();

@@ -1,13 +1,26 @@
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum};
+use clap_complete::Shell;
+use std::io::Write;
 use std::path::PathBuf;
-use tmrw_provider::Effort;
+use tmrw_provider::{ClaudeModel, Effort};
 
-/// The options of `claude -p` that tmrw honors, with Claude Code's names (ADR 0005).
+/// The options of `claude -p` that tmrw honors, with Claude Code's names (ADR 0005), and the
+/// Codex ones that have a meaning here (`exec`, `resume`, `-a`, `--sandbox`).
 #[derive(Debug, Default, Parser)]
-#[command(name = "tmrw", version, about = "Tomorrow Code")]
+#[command(
+    name = "tmrw",
+    version,
+    about = "Tomorrow Code",
+    disable_version_flag = true
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
+
+    /// Output the version number
+    #[arg(short = 'v', long, action = ArgAction::Version)]
+    #[allow(dead_code)]
+    version: Option<bool>,
 
     /// Print the response and exit, as `claude -p`
     #[arg(short, long)]
@@ -22,11 +35,14 @@ pub struct Cli {
     #[arg(long, value_enum, default_value_t)]
     pub input_format: InputFormat,
 
-    /// Resume a conversation by session ID
+    /// Resume a conversation by session ID, or pick it from a list (optionally with a search
+    /// term); `-p` needs the ID
     #[arg(
         short,
         long,
         value_name = "SESSION_ID",
+        num_args = 0..=1,
+        default_missing_value = "",
         conflicts_with = "continue_session"
     )]
     pub resume: Option<String>,
@@ -47,18 +63,66 @@ pub struct Cli {
     #[arg(long = "disallowedTools", alias = "disallowed-tools", num_args = 1.., value_name = "TOOLS")]
     pub disallowed_tools: Vec<String>,
 
+    /// Built-in tools to make available: "" for none, "default" for all, or names such as
+    /// "Bash,Edit,Read"; the others are not shown to the model. MCP tools stay
+    #[arg(long, num_args = 1.., value_name = "TOOLS")]
+    pub tools: Option<Vec<String>>,
+
     #[arg(long, value_enum, default_value_t)]
     pub permission_mode: PermissionMode,
 
-    /// Same as `--permission-mode bypassPermissions`
-    #[arg(long)]
+    /// Same as `--permission-mode bypassPermissions`. Never lifts the sandbox nor the
+    /// `sandbox_escape` permission
+    #[arg(
+        long,
+        visible_aliases = ["dangerously-bypass-approvals-and-sandbox", "yolo"],
+        conflicts_with_all = ["ask_for_approval", "sandbox", "enable_auto_mode"]
+    )]
     pub dangerously_skip_permissions: bool,
+
+    /// Start in the `auto` mode, as Claude Code's flag of that name; `auto` asks as `default`
+    /// does until its classifier exists. Never bypassPermissions
+    #[arg(long, conflicts_with = "permission_mode")]
+    pub enable_auto_mode: bool,
+
+    /// Offer bypassPermissions in the Shift+Tab cycle without starting in it
+    #[arg(long)]
+    pub allow_dangerously_skip_permissions: bool,
+
+    /// Codex's approval policy, as a permission mode: `never` is dontAsk, the others default
+    #[arg(
+        short = 'a',
+        long,
+        value_enum,
+        value_name = "POLICY",
+        conflicts_with = "permission_mode"
+    )]
+    pub ask_for_approval: Option<ApprovalPolicy>,
+
+    /// Codex's sandbox mode, as a permission mode: `read-only` is plan, `workspace-write`
+    /// acceptEdits, `danger-full-access` bypassPermissions unless `-a` gives the approvals;
+    /// tmrw's sandbox stays
+    #[arg(
+        short = 's',
+        long,
+        value_enum,
+        value_name = "MODE",
+        conflicts_with = "permission_mode"
+    )]
+    pub sandbox: Option<SandboxMode>,
 
     /// The model; `gpt-…`, `codex-…` and `o3`-style names go to OpenAI, `gemini-…` to Google,
     /// `endpoint/model` (`ollama/qwen3:8b`, `openrouter/openai/gpt-5`) to the named endpoint of
     /// `tmrw.jsonc`, the others to Anthropic
+    /// Claude Code's aliases name the latest model of a line: `sonnet`, `opus`, `haiku`, `fable`,
+    /// `best`, `default`
     #[arg(long)]
     pub model: Option<String>,
+
+    /// Models to fall back to when the main model is busy or unavailable (comma-separated, in
+    /// order), on the same provider. The main model is tried again on each request
+    #[arg(long, value_name = "MODELS")]
+    pub fallback_model: Option<String>,
 
     /// The provider serving the model, instead of the one its name implies
     #[arg(long, value_enum)]
@@ -130,6 +194,59 @@ pub enum Command {
     Config(ConfigCommand),
     /// Show the machine profile, the values the settings come to on it, and what is wrong
     Doctor,
+    /// Run a prompt and exit, as `codex exec`: the same as `tmrw -p`, whose options go before
+    /// `exec`
+    Exec(ExecArgs),
+    /// Resume a session in the terminal client, as `codex resume`
+    Resume(ResumeArgs),
+    /// Print the completion script of a shell
+    Completion {
+        #[arg(value_enum, default_value_t = Shell::Bash)]
+        shell: Shell,
+    },
+}
+
+#[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct ExecArgs {
+    #[command(subcommand)]
+    pub command: Option<ExecCommand>,
+    /// Your prompt; read from stdin when absent
+    pub prompt: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ExecCommand {
+    /// Resume a session and run a prompt in it, as `codex exec resume`
+    Resume(ResumeArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ResumeArgs {
+    /// The session to resume; without it, the list to pick from (`exec resume` needs it)
+    pub session_id: Option<String>,
+    /// Your prompt; with `--last`, the only argument
+    pub prompt: Option<String>,
+    /// The most recent session of the directory, as `-c`
+    #[arg(long)]
+    pub last: bool,
+}
+
+/// `-a/--ask-for-approval` of Codex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ApprovalPolicy {
+    Untrusted,
+    OnFailure,
+    OnRequest,
+    Never,
+}
+
+/// `-s/--sandbox` of Codex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SandboxMode {
+    ReadOnly,
+    WorkspaceWrite,
+    DangerFullAccess,
 }
 
 #[derive(Debug, Subcommand)]
@@ -191,17 +308,17 @@ impl LocalProvider {
 }
 
 impl Cli {
-    /// The model of the run: `--model`, else `gpt-oss:20b` with `--oss`, else the default. With
-    /// `--local-provider` (or `--oss`, which means Ollama), a name that no endpoint prefixes is
-    /// served by the local server.
+    /// The model of the run: `--model`, else `gpt-oss:20b` with `--oss`, else the default. A
+    /// Claude Code alias stands for its model. With `--local-provider` (or `--oss`, which means
+    /// Ollama), a name that no endpoint prefixes is served by the local server.
     pub fn model_name(&self) -> String {
         let local = self
             .local_provider
             .or(self.oss.then_some(LocalProvider::Ollama));
         let model = match (&self.model, self.oss) {
-            (Some(model), _) => model.clone(),
+            (Some(model), _) => Self::expand(model),
             (None, true) => "gpt-oss:20b".to_owned(),
-            (None, false) => return tmrw_config::default_model(),
+            (None, false) => return Self::expand(&tmrw_config::default_model()),
         };
         match local {
             Some(local) if tmrw_provider::split_endpoint(&model).is_none() => {
@@ -209,6 +326,104 @@ impl Cli {
             }
             _ => model,
         }
+    }
+
+    /// The model `name` stands for: `default` for the default model, a Claude Code alias for its
+    /// model, any other name for itself.
+    fn expand(name: &str) -> String {
+        if name.trim().eq_ignore_ascii_case("default") {
+            return tmrw_config::DEFAULT_MODEL.to_owned();
+        }
+        ClaudeModel::alias(name).map_or_else(|| name.to_owned(), str::to_owned)
+    }
+
+    /// The models of `--fallback-model`, aliases expanded, in order.
+    ///
+    /// # Errors
+    /// A message for the user: a fallback is the main model, as Claude Code refuses it.
+    pub fn fallback_models(&self) -> Result<Vec<String>, String> {
+        let main = self.model_name();
+        let models: Vec<String> = self
+            .fallback_model
+            .iter()
+            .flat_map(|list| list.split(','))
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(Self::expand)
+            .collect();
+        if models.contains(&main) {
+            return Err(
+                "Fallback model cannot be the same as the main model. Please specify a different \
+                 model for --fallback-model."
+                    .into(),
+            );
+        }
+        Ok(models)
+    }
+
+    /// The permission mode of the session: a bypass flag, else `--enable-auto-mode`, else Codex's
+    /// `--sandbox` and `--ask-for-approval`, else `--permission-mode`. In Codex `-s` confines the
+    /// files and `-a` sets the approvals: `danger-full-access` lifts the approvals only without
+    /// `-a`.
+    pub fn mode(&self) -> PermissionMode {
+        if self.dangerously_skip_permissions {
+            return PermissionMode::BypassPermissions;
+        }
+        if self.enable_auto_mode {
+            return PermissionMode::Auto;
+        }
+        match (self.sandbox, self.ask_for_approval) {
+            (Some(SandboxMode::ReadOnly), _) => PermissionMode::Plan,
+            (Some(SandboxMode::WorkspaceWrite), _) => PermissionMode::AcceptEdits,
+            (Some(SandboxMode::DangerFullAccess), None) => PermissionMode::BypassPermissions,
+            (_, Some(ApprovalPolicy::Never)) => PermissionMode::DontAsk,
+            (_, Some(_)) => PermissionMode::Default,
+            (None, None) => self.permission_mode,
+        }
+    }
+
+    /// The run `tmrw exec [resume]` stands for: `-p`, with `-r` or `-c` to resume.
+    pub fn exec(mut self, args: ExecArgs) -> Self {
+        self.print = true;
+        match args.command {
+            Some(ExecCommand::Resume(resume)) => self.resume_with(resume),
+            None => {
+                self.prompt = args.prompt.or(self.prompt);
+                self
+            }
+        }
+    }
+
+    /// The session `tmrw resume` (or `exec resume`) stands for: `-c` with `--last`, else `-r` with
+    /// the session, the list to pick from without one.
+    pub fn resume_with(mut self, args: ResumeArgs) -> Self {
+        let ResumeArgs {
+            session_id,
+            prompt,
+            last,
+        } = args;
+        let prompt = if last {
+            self.continue_session = true;
+            self.resume = None;
+            // `--last` takes no session: its one argument is the prompt.
+            prompt.or(session_id)
+        } else {
+            self.resume = Some(session_id.unwrap_or_default());
+            prompt
+        };
+        self.prompt = prompt.or(self.prompt);
+        self
+    }
+
+    /// Writes the completion script of `shell` for every command and option of tmrw.
+    ///
+    /// # Errors
+    /// The output cannot be written (a closed pipe).
+    pub fn completion(shell: Shell, out: &mut impl Write) -> std::io::Result<()> {
+        // Generated whole first: the generator panics on a write error.
+        let mut script = Vec::new();
+        clap_complete::generate(shell, &mut Self::command(), "tmrw", &mut script);
+        out.write_all(&script)
     }
 }
 
@@ -436,5 +651,208 @@ impl PermissionMode {
             Self::Manual => "manual",
             Self::Plan => "plan",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::error::ErrorKind;
+
+    use super::*;
+
+    fn parse(args: &[&str]) -> Cli {
+        Cli::try_parse_from(std::iter::once("tmrw").chain(args.iter().copied()))
+            .unwrap_or_else(|error| panic!("{args:?}: {error}"))
+    }
+
+    /// What `main` runs for the arguments: a subcommand that stands for a session folded in.
+    fn session(args: &[&str]) -> Cli {
+        let mut cli = parse(args);
+        match cli.command.take() {
+            Some(Command::Exec(exec)) => cli.exec(exec),
+            Some(Command::Resume(resume)) => cli.resume_with(resume),
+            other => panic!("{args:?} is no session: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_version_is_printed_by_v_and_version() {
+        for flag in ["-v", "--version"] {
+            let error = Cli::try_parse_from(["tmrw", flag]).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::DisplayVersion, "{flag}");
+        }
+    }
+
+    #[test]
+    fn resume_takes_a_session_or_nothing_for_the_list() {
+        assert_eq!(parse(&["-r"]).resume.as_deref(), Some(""));
+        assert_eq!(parse(&["--resume", "abc"]).resume.as_deref(), Some("abc"));
+        assert_eq!(parse(&[]).resume, None);
+        assert!(Cli::try_parse_from(["tmrw", "-r", "-c"]).is_err());
+    }
+
+    #[test]
+    fn codex_exec_and_resume_stand_for_print_and_resume() {
+        let exec = session(&["exec", "hello"]);
+        assert!(exec.print);
+        assert_eq!(exec.prompt.as_deref(), Some("hello"));
+        assert_eq!(exec.resume, None);
+
+        let resumed = session(&["--model", "opus", "exec", "resume", "abc", "go on"]);
+        assert!(resumed.print);
+        assert_eq!(resumed.resume.as_deref(), Some("abc"));
+        assert_eq!(resumed.prompt.as_deref(), Some("go on"));
+        assert_eq!(resumed.model.as_deref(), Some("opus"));
+
+        let last = session(&["exec", "resume", "--last", "go on"]);
+        assert!(last.continue_session);
+        assert_eq!((last.resume, last.prompt.as_deref()), (None, Some("go on")));
+
+        let picker = session(&["resume"]);
+        assert!(!picker.print);
+        assert_eq!(picker.resume.as_deref(), Some(""));
+        assert!(session(&["resume", "--last"]).continue_session);
+    }
+
+    #[test]
+    fn tools_tell_none_from_absent() {
+        assert_eq!(parse(&[]).tools, None);
+        assert_eq!(parse(&["--tools", ""]).tools, Some(vec![String::new()]));
+        assert_eq!(
+            parse(&["--tools", "Bash,Read", "Edit"]).tools,
+            Some(vec!["Bash,Read".to_owned(), "Edit".to_owned()])
+        );
+    }
+
+    #[test]
+    fn every_bypass_alias_is_bypass_permissions_and_conflicts_with_the_other_modes() {
+        for flag in [
+            "--dangerously-skip-permissions",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--yolo",
+        ] {
+            assert_eq!(
+                parse(&[flag]).mode(),
+                PermissionMode::BypassPermissions,
+                "{flag}"
+            );
+            for other in [
+                &["-a", "never"][..],
+                &["-s", "read-only"],
+                &["--enable-auto-mode"],
+            ] {
+                let args = ["tmrw", flag].into_iter().chain(other.iter().copied());
+                assert!(Cli::try_parse_from(args).is_err(), "{flag} {other:?}");
+            }
+        }
+        // Claude Code's flag makes `auto` available: it never bypasses.
+        assert_eq!(parse(&["--enable-auto-mode"]).mode(), PermissionMode::Auto);
+        // No source for it in Claude Code, Codex or the fork.
+        assert!(Cli::try_parse_from(["tmrw", "--approve-for-me"]).is_err());
+        let offered = parse(&["--allow-dangerously-skip-permissions"]);
+        assert!(offered.allow_dangerously_skip_permissions);
+        assert_eq!(offered.mode(), PermissionMode::Default);
+    }
+
+    #[test]
+    fn codex_approval_and_sandbox_map_onto_the_permission_modes() {
+        let cases = [
+            (
+                vec!["--permission-mode", "acceptEdits"],
+                PermissionMode::AcceptEdits,
+            ),
+            (vec!["--permission-mode", "auto"], PermissionMode::Auto),
+            (vec!["-a", "never"], PermissionMode::DontAsk),
+            (vec!["-a", "on-request"], PermissionMode::Default),
+            (
+                vec!["--ask-for-approval", "untrusted"],
+                PermissionMode::Default,
+            ),
+            (vec!["-s", "read-only"], PermissionMode::Plan),
+            (
+                vec!["--sandbox", "workspace-write", "-a", "never"],
+                PermissionMode::AcceptEdits,
+            ),
+            (
+                vec!["-s", "danger-full-access"],
+                PermissionMode::BypassPermissions,
+            ),
+            (
+                vec!["-s", "danger-full-access", "-a", "on-request"],
+                PermissionMode::Default,
+            ),
+            (
+                vec!["-s", "danger-full-access", "-a", "never"],
+                PermissionMode::DontAsk,
+            ),
+        ];
+        for (args, mode) in cases {
+            assert_eq!(parse(&args).mode(), mode, "{args:?}");
+        }
+        assert!(
+            Cli::try_parse_from(["tmrw", "--permission-mode", "plan", "-s", "read-only"]).is_err()
+        );
+    }
+
+    #[test]
+    fn a_claude_code_alias_names_its_model_and_default_the_default() {
+        assert_eq!(
+            parse(&["--model", "sonnet"]).model_name(),
+            "claude-sonnet-5-5"
+        );
+        assert_eq!(
+            parse(&["--model", "opus[1m]"]).model_name(),
+            "claude-opus-5-5"
+        );
+        assert_eq!(
+            parse(&["--model", "haiku"]).model_name(),
+            "claude-haiku-5-5"
+        );
+        assert_eq!(
+            parse(&["--model", "default"]).model_name(),
+            tmrw_config::DEFAULT_MODEL
+        );
+        assert_eq!(parse(&["--model", "gpt-5.2"]).model_name(), "gpt-5.2");
+        assert_eq!(
+            parse(&["--model", "sonnet", "--local-provider", "ollama"]).model_name(),
+            "ollama/claude-sonnet-5-5"
+        );
+    }
+
+    #[test]
+    fn the_fallback_models_are_expanded_in_order_and_never_the_main_one() {
+        let cli = parse(&[
+            "--model",
+            "opus",
+            "--fallback-model",
+            "sonnet, claude-haiku-4-5,",
+        ]);
+        assert_eq!(
+            cli.fallback_models().unwrap(),
+            ["claude-sonnet-5-5", "claude-haiku-4-5"]
+        );
+        assert!(parse(&[]).fallback_models().unwrap().is_empty());
+        let same = parse(&["--model", "claude-opus-5-5", "--fallback-model", "opus"]);
+        assert!(
+            same.fallback_models()
+                .unwrap_err()
+                .contains("same as the main model")
+        );
+    }
+
+    #[test]
+    fn the_completion_of_each_shell_covers_the_commands_and_options() {
+        for shell in [Shell::Bash, Shell::Zsh, Shell::Fish] {
+            let mut script = Vec::new();
+            Cli::completion(shell, &mut script).unwrap();
+            let script = String::from_utf8(script).unwrap();
+            for word in ["tmrw", "permission-mode", "completion", "resume"] {
+                assert!(script.contains(word), "{shell}: {word}");
+            }
+        }
+        assert!(matches!(
+            parse(&["completion"]).command,
+            Some(Command::Completion { shell: Shell::Bash })
+        ));
     }
 }

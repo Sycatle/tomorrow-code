@@ -402,23 +402,31 @@ async fn leaving_the_sandbox_is_a_sandbox_escape_even_in_bypass_mode() {
         return;
     };
     let target = project.outside().join("escaped.txt");
-    let outcome = project
-        .bash(
-            json!({
-                "command": format!("echo x > {}", target.display()),
-                "dangerouslyDisableSandbox": true,
-            }),
-            &["--permission-mode", "bypassPermissions"],
-        )
-        .await;
-    assert!(outcome.is_error);
-    assert!(
-        outcome.result.contains("sandbox_escape"),
-        "{}",
-        outcome.result
-    );
-    assert_eq!(outcome.denials, 1);
-    assert!(!target.exists());
+    // The aliases of bypassPermissions, Codex's included, never lift it either (ADR 0010).
+    for bypass in [
+        &["--permission-mode", "bypassPermissions"][..],
+        &["--dangerously-bypass-approvals-and-sandbox"],
+        &["--yolo"],
+        &["--sandbox", "danger-full-access"],
+    ] {
+        let outcome = project
+            .bash(
+                json!({
+                    "command": format!("echo x > {}", target.display()),
+                    "dangerouslyDisableSandbox": true,
+                }),
+                bypass,
+            )
+            .await;
+        assert!(outcome.is_error, "{bypass:?}");
+        assert!(
+            outcome.result.contains("sandbox_escape"),
+            "{bypass:?}: {}",
+            outcome.result
+        );
+        assert_eq!(outcome.denials, 1);
+        assert!(!target.exists());
+    }
 }
 
 #[tokio::test]

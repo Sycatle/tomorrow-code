@@ -15,7 +15,9 @@ mod cache;
 mod claude;
 mod compat;
 mod context_management;
+mod fallback;
 mod gemini;
+mod key_helper;
 mod openai;
 #[cfg(test)]
 mod prepare_cost;
@@ -35,8 +37,9 @@ pub use quota::{Quota, Window};
 
 pub use anthropic::{AnthropicConfig, AnthropicProvider};
 pub use auth::{
-    AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential, claude_credentials_path,
-    codex_auth_path, fork_auth_path, gemini_cli_path, login, login_api_key, login_with,
+    AuthStore, LoginAttempt, OAuthEndpoints, OAuthTokens, StoredCredential,
+    claude_credentials_path, codex_auth_path, fork_auth_path, gemini_cli_path, login,
+    login_api_key, login_with,
 };
 pub use cache::{CacheMiss, CacheTurn, MissCause};
 pub use claude::ClaudeModel;
@@ -45,7 +48,9 @@ pub use context_management::{
     CLEAR_AT_BETA, ClearAt, EFFORT_MESSAGES_BETA, Feature, INLINE_TOOLS_BETA, KEPT_TOOL_USES,
     ServerClearing, SystemNotice, ThinkingKeep, ToolChange, ToolUseClearing,
 };
+pub use fallback::FallbackProvider;
 pub use gemini::{GeminiConfig, GeminiProvider};
+pub use key_helper::{ApiKeyHelper, DEFAULT_HELPER_TTL};
 pub use openai::{CacheTtl, ExplicitCache, OpenAiConfig, OpenAiProvider, effort_update};
 pub use secret::Secret;
 pub use shared::{Recorded, SharedMessage, Transcript};
@@ -980,6 +985,21 @@ pub enum StreamEvent {
     Declined {
         feature: Feature,
     },
+    /// The model of the request was busy or unavailable and a fallback model
+    /// (`--fallback-model`) serves the request: the answer, its usage and its cost are that
+    /// model's. Comes before anything else of the answer.
+    ModelFallback(ModelFallback),
+}
+
+/// A request served by a fallback model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelFallback {
+    /// The model the request named.
+    pub from: String,
+    /// The model that serves it.
+    pub to: String,
+    /// Why the models before it gave way.
+    pub reason: String,
 }
 
 impl StreamEvent {

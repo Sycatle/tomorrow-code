@@ -20,6 +20,14 @@ pub struct SessionPlan {
     edits: Vec<JournaledEdit>,
 }
 
+fn open_journal(path: &std::path::Path) -> Result<Journal, String> {
+    Journal::open(path).map_err(|error| format!("cannot open the journal: {error}"))
+}
+
+fn store_error(error: tmrw_store::Error) -> String {
+    format!("cannot read the journal: {error}")
+}
+
 /// What a plan becomes once the session is opened in the journal.
 pub(super) struct Opened {
     pub id: String,
@@ -30,16 +38,46 @@ pub(super) struct Opened {
 
 impl SessionPlan {
     /// Opens the journal and resolves the session id: `--resume`, `--continue`, `--session-id` or
-    /// a new one. Resuming keeps the session id, as Claude Code. Nothing is written.
+    /// a new one. Resuming keeps the session id, as Claude Code. Nothing is written. This is the
+    /// plan of `-p`, which has no list to pick from: `--resume` needs a session.
     ///
     /// # Errors
-    /// A message for the user: the journal cannot be read, or the session asked for is unknown or
-    /// already in use.
+    /// A message for the user: the journal cannot be read, or the session asked for is missing,
+    /// unknown or already in use.
     pub fn resolve(cli: &Cli, env: &Env) -> Result<Self, String> {
+        if cli.resume.as_deref() == Some("") {
+            return Err(
+                "--resume requires a valid session ID when used with --print. \
+                 Usage: tmrw -p --resume <session-id>"
+                    .into(),
+            );
+        }
+        Self::from_flags(cli, env, open_journal(&env.journal)?)
+    }
+
+    /// The plan of the terminal client: as [`Self::resolve`], except that a `--resume` without a
+    /// session, or with a word that is no session of the journal, starts a new session and gives
+    /// the search to pick a session with (empty for none).
+    ///
+    /// # Errors
+    /// As [`Self::resolve`].
+    pub fn resolve_or_pick(cli: &Cli, env: &Env) -> Result<(Self, Option<String>), String> {
+        let journal = open_journal(&env.journal)?;
+        let search = match &cli.resume {
+            Some(term) if term.is_empty() || !journal.has_session(term).map_err(store_error)? => {
+                Some(term.clone())
+            }
+            _ => None,
+        };
+        let plan = match search {
+            Some(_) => Self::fresh(journal, env, cli.session_id.as_deref())?,
+            None => Self::from_flags(cli, env, journal)?,
+        };
+        Ok((plan, search))
+    }
+
+    fn from_flags(cli: &Cli, env: &Env, journal: Journal) -> Result<Self, String> {
         let cwd = env.cwd.to_string_lossy().into_owned();
-        let journal = Journal::open(&env.journal)
-            .map_err(|error| format!("cannot open the journal: {error}"))?;
-        let store_error = |error: tmrw_store::Error| format!("cannot read the journal: {error}");
         let id = if let Some(id) = &cli.resume {
             if !journal.has_session(id).map_err(store_error)? {
                 return Err(format!("No conversation found with session ID: {id}"));
@@ -51,17 +89,7 @@ impl SessionPlan {
                 .map_err(store_error)?
                 .ok_or("No conversation found to continue")?
         } else {
-            let id = cli.session_id.clone().unwrap_or_else(uuid);
-            if journal.has_session(&id).map_err(store_error)? {
-                return Err(format!("Session ID {id} is already in use."));
-            }
-            return Ok(Self {
-                id,
-                cwd,
-                journal,
-                rows: Vec::new(),
-                edits: Vec::new(),
-            });
+            return Self::fresh(journal, env, cli.session_id.as_deref());
         };
         let rows = journal.messages(&id).map_err(store_error)?;
         let edits = journal.context_edits(&id).map_err(store_error)?;
@@ -71,6 +99,21 @@ impl SessionPlan {
             journal,
             rows,
             edits,
+        })
+    }
+
+    /// A new session, with the id `--session-id` gives it if any.
+    fn fresh(journal: Journal, env: &Env, id: Option<&str>) -> Result<Self, String> {
+        let id = id.map_or_else(uuid, str::to_owned);
+        if journal.has_session(&id).map_err(store_error)? {
+            return Err(format!("Session ID {id} is already in use."));
+        }
+        Ok(Self {
+            id,
+            cwd: env.cwd.to_string_lossy().into_owned(),
+            journal,
+            rows: Vec::new(),
+            edits: Vec::new(),
         })
     }
 

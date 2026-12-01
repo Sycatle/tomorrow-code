@@ -40,6 +40,8 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Undo,
     &Diff,
     &Full,
+    &Login,
+    &Logout,
     &Exit,
 ];
 
@@ -379,26 +381,88 @@ impl SlashCommand for Resume {
             app.request(Switch::Resume(args.to_owned()));
             return;
         }
-        let Some(host) = app.host() else {
+        pick_session(app, "");
+    }
+}
+
+struct Login;
+
+impl SlashCommand for Login {
+    fn name(&self) -> &'static str {
+        "login"
+    }
+
+    fn summary(&self) -> &'static str {
+        "log in with your Claude subscription"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let Some(login) = app.login() else {
+            app.notice(Level::Warning, "/login is not available in this session.");
             return;
         };
-        let here = app.header().session_id.clone();
-        match host.sessions() {
-            Ok(sessions) => {
-                let now = now_ms();
-                let items: Vec<Item> = sessions
-                    .into_iter()
-                    .filter(|session| session.id != here)
-                    .map(|session| session_item(&session, now))
-                    .collect();
-                if items.is_empty() {
-                    app.notice(Level::Info, "No other session of this project to resume.");
-                } else {
-                    app.pick(Picker::new("Resume a session", items));
-                }
+        match login.begin() {
+            Ok(url) => {
+                app.notice(
+                    Level::Info,
+                    format!(
+                        "Open this URL in your browser and authorize access, then paste the code \
+                         here:\n{url}"
+                    ),
+                );
+                app.await_login_code();
             }
-            Err(message) => app.notice(Level::Error, format!("/resume failed: {message}")),
+            Err(message) => app.notice(Level::Error, format!("/login failed: {message}")),
         }
+    }
+}
+
+struct Logout;
+
+impl SlashCommand for Logout {
+    fn name(&self) -> &'static str {
+        "logout"
+    }
+
+    fn summary(&self) -> &'static str {
+        "forget the login of tmrw"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let Some(login) = app.login() else {
+            app.notice(Level::Warning, "/logout is not available in this session.");
+            return;
+        };
+        match login.logout() {
+            Ok(done) => app.notice(Level::Info, done),
+            Err(message) => app.notice(Level::Error, format!("/logout failed: {message}")),
+        }
+    }
+}
+
+/// Opens the list of the project's other sessions, already filtered by `search`.
+pub(crate) fn pick_session(app: &mut App, search: &str) {
+    let Some(host) = app.host() else {
+        return;
+    };
+    let here = app.header().session_id.clone();
+    match host.sessions() {
+        Ok(sessions) => {
+            let now = now_ms();
+            let items: Vec<Item> = sessions
+                .into_iter()
+                .filter(|session| session.id != here)
+                .map(|session| session_item(&session, now))
+                .collect();
+            if items.is_empty() {
+                app.notice(Level::Info, "No other session of this project to resume.");
+            } else {
+                let mut picker = Picker::new("Resume a session", items);
+                search.chars().for_each(|ch| picker.type_char(ch));
+                app.pick(picker);
+            }
+        }
+        Err(message) => app.notice(Level::Error, format!("/resume failed: {message}")),
     }
 }
 
@@ -1256,6 +1320,88 @@ mod tests {
             app.take_switch(),
             Some(Switch::Resume("abc12345678".into()))
         );
+    }
+
+    #[test]
+    fn the_session_picker_opens_filtered_by_the_search() {
+        let app = hosted(
+            &[],
+            &[
+                ("abc12345678", "fix the build"),
+                ("def12345678", "write docs"),
+            ],
+        )
+        .with_session_picker("docs");
+
+        let picker = app.picker().expect("the selector is open");
+        assert_eq!(picker.filter(), "docs");
+        assert_eq!(picker.len(), 1);
+        assert_eq!(
+            picker.chosen(),
+            Some(&Choice::Session("def12345678".into()))
+        );
+    }
+
+    /// Notes the codes it is given and the logouts it is asked for.
+    #[derive(Default)]
+    struct FakeLogin {
+        codes: Mutex<Vec<String>>,
+        logouts: Mutex<usize>,
+    }
+
+    impl crate::Login for FakeLogin {
+        fn begin(&self) -> Result<String, String> {
+            Ok("https://claude.ai/oauth/authorize?x".into())
+        }
+
+        fn finish(&self, code: String) {
+            self.codes.lock().unwrap().push(code);
+        }
+
+        fn logout(&self) -> Result<String, String> {
+            *self.logouts.lock().unwrap() += 1;
+            Ok("Logged out.".into())
+        }
+    }
+
+    #[test]
+    fn login_shows_the_url_and_the_next_line_is_the_code_not_a_prompt() {
+        let login = Arc::new(FakeLogin::default());
+        let mut app = hosted(&[], &[]).with_login(login.clone());
+
+        assert_eq!(submit(&mut app, "/login"), None);
+        assert!(last_notice(&app).contains("https://claude.ai/oauth/authorize?x"));
+        assert_eq!(submit(&mut app, " code#state "), None);
+
+        assert_eq!(*login.codes.lock().unwrap(), ["code#state"]);
+        assert!(!app.is_running());
+        assert!(
+            !app.conversation()
+                .entries()
+                .iter()
+                .any(|entry| format!("{entry:?}").contains("User")),
+            "the code is not said to the model"
+        );
+        // Once the code is given, a line is a prompt again.
+        assert!(submit(&mut app, "hello").is_some());
+    }
+
+    #[test]
+    fn a_command_gives_the_login_up_and_logout_asks_the_host() {
+        let login = Arc::new(FakeLogin::default());
+        let mut app = hosted(&[], &[]).with_login(login.clone());
+
+        submit(&mut app, "/login");
+        submit(&mut app, "/logout");
+
+        assert!(login.codes.lock().unwrap().is_empty());
+        assert_eq!(*login.logouts.lock().unwrap(), 1);
+        assert_eq!(last_notice(&app), "Logged out.");
+        assert!(submit(&mut app, "hello").is_some());
+
+        let mut alone = hosted(&[], &[]);
+        submit(&mut alone, "/login");
+        assert!(last_notice(&alone).contains("not available"));
     }
 
     #[test]

@@ -946,6 +946,7 @@ impl Session {
             }
             match item {
                 Ok(StreamEvent::AccountSwitch(switch)) => self.switched(switch).await?,
+                Ok(StreamEvent::ModelFallback(fallback)) => self.fell_back(fallback).await?,
                 Ok(StreamEvent::CacheMiss(miss)) => self.cache.diagnosed(miss),
                 Ok(StreamEvent::Declined { feature }) => self.declined(feature),
                 Ok(StreamEvent::MessageDone {

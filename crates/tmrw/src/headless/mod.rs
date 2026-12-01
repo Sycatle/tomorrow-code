@@ -15,7 +15,8 @@
 //! - Permissions: `tmrw-policy` evaluates the `permissions` of `~/.claude/settings.json`,
 //!   `.claude/settings.json` and `.claude/settings.local.json`, the `permissions` of
 //!   `.tmrw/tmrw.local.jsonc` (ADR 0019), `--allowedTools`,
-//!   `--disallowedTools` and `--permission-mode` (deny, then ask, then allow). A call that would
+//!   `--disallowedTools` and `--permission-mode` (deny, then ask, then allow). `--tools` and the
+//!   bare names of `--disallowedTools` take tools out of the request instead. A call that would
 //!   ask is refused, as nobody can answer: the refusal is an error `tool_result` listed in
 //!   `permission_denials`, and the run still exits 0. Reads inside the working directory need no
 //!   rule; `acceptEdits` also allows file edits there but never Bash; `bypassPermissions` allows
@@ -56,8 +57,9 @@
 //!   account is in the `system/init` line (`account`) and in the journal; when its subscription
 //!   window is exhausted the request moves to the next account of the failover order, with a
 //!   warning on stderr and a journal row. `apiKeySource` stays `none`.
-//! - `--model` is sent as is: Claude Code aliases such as `sonnet` are not expanded. Its name
-//!   picks the provider (`gpt-`, `codex-`, `chatgpt-` and `o3`-style names go to OpenAI,
+//! - `--model` takes Claude Code's aliases (`sonnet`, `opus`, `haiku`, `fable`, `best`,
+//!   `default`), sent as the model they stand for; `opusplan` is not one. Its name picks the
+//!   provider (`gpt-`, `codex-`, `chatgpt-` and `o3`-style names go to OpenAI,
 //!   `gemini-` to Google, `endpoint/model` to the OpenAI-compatible endpoint of that name, the
 //!   rest to Anthropic) unless `--provider` says otherwise, and its family decides the system
 //!   prompt layer, the tools (`apply_patch` for GPT, `Edit` and `Write` for the others, the six
@@ -297,6 +299,11 @@ async fn run_turn(
             Event::CompactionFailed { message, .. } => writeln!(
                 err,
                 "Warning: the conversation could not be compacted, going on with it as it is: {message}"
+            )?,
+            Event::ModelFallback { fallback, .. } => writeln!(
+                err,
+                "Warning: {} is busy or unavailable: {} answers this request.",
+                fallback.from, fallback.to
             )?,
             Event::AccountSwitch { switch, .. } => writeln!(
                 err,

@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 clap.workspace = true
+clap_complete.workspace = true
 futures.workspace = true
 getrandom.workspace = true
 mimalloc.workspace = true

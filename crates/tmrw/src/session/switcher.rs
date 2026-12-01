@@ -279,10 +279,11 @@ impl fmt::Debug for Switcher {
 fn catalog(provider: &str) -> &'static [&'static str] {
     match provider {
         ANTHROPIC => &[
-            "claude-opus-4-5",
-            "claude-sonnet-4-5",
-            "claude-haiku-4-5",
-            "claude-opus-4-1",
+            "claude-fable-5-2",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-opus-4-8",
         ],
         OPENAI => &[
             "gpt-5.2",
@@ -358,6 +359,8 @@ impl Inner {
                 if name.is_empty() {
                     return Err("Usage: /model <name>".to_owned());
                 }
+                // `/model opus` names the latest Opus, as in Claude Code.
+                let name = tmrw_provider::ClaudeModel::alias(name).unwrap_or(name);
                 self.check(name)?;
                 (name.to_owned(), Some(here))
             }

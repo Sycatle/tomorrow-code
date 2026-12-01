@@ -266,6 +266,13 @@ impl Conversation {
                 let report = first_line(&content.text());
                 self.notice(level, format!("A background agent finished: {report}"));
             }
+            Event::ModelFallback { fallback, .. } => self.notice(
+                Level::Warning,
+                format!(
+                    "{} is busy or unavailable: {} answers this request",
+                    fallback.from, fallback.to
+                ),
+            ),
             Event::AccountSwitch { switch, .. } => self.notice(
                 Level::Warning,
                 format!(

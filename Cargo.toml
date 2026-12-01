@@ -14,6 +14,7 @@ publish = false
 base64 = "0.23.1"
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive"] }
+clap_complete = "4.6.12"
 # The `event-stream` feature reads the keyboard as a `Stream` next to the core's events. The version
 # is the one `ratatui` 0.30 builds its backend on.
 crossterm = { version = "0.29.0", features = ["event-stream", "bracketed-paste"] }

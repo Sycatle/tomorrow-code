@@ -196,6 +196,7 @@ pub fn config(server: &TestServer, dir: &TempDir) -> AnthropicConfig {
         fork_auth_path: dir.join("fork/auth.json"),
         claude_credentials_path: dir.join("claude/.credentials.json"),
         accounts: None,
+        api_key_helper: None,
     }
 }
 

@@ -5,6 +5,7 @@ use crate::auth::{self, AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential
 use crate::cache::{CacheMiss, CacheTracker, MissCause, PREFIX_TTL, Segments, TURN_TTL, Turn};
 use crate::claude::ClaudeModel;
 use crate::context_management::{self, AppliedEdit, SystemPolicy};
+use crate::key_helper::ApiKeyHelper;
 use crate::quota::{self, Exhausted, Quota};
 use crate::secret::Secret;
 use crate::shared::{Anchor, Assembly, Body, Items, SharedMessage, canonical};
@@ -49,7 +50,8 @@ const UNAUTHORIZED_CLIENT_MARKERS: [&str; 4] = [
 /// Where the Claude subscription login is looked up. With `accounts`, the named accounts of the
 /// registry, the selected one first and the failover order after it. Without, in order: tmrw's own
 /// auth file (a login or an opted-in API key), the fork's `auth.json`, then Claude Code's
-/// `.credentials.json`. `ANTHROPIC_API_KEY` is deliberately never read.
+/// `.credentials.json`. An `apiKeyHelper` set without accounts comes before them all.
+/// `ANTHROPIC_API_KEY` is deliberately never read.
 #[derive(Debug, Clone)]
 pub struct AnthropicConfig {
     pub base_url: String,
@@ -58,6 +60,9 @@ pub struct AnthropicConfig {
     pub fork_auth_path: PathBuf,
     pub claude_credentials_path: PathBuf,
     pub accounts: Option<AccountPlan>,
+    /// The `apiKeyHelper` of the settings: without named accounts, its key comes before any
+    /// login.
+    pub api_key_helper: Option<ApiKeyHelper>,
 }
 
 impl Default for AnthropicConfig {
@@ -76,6 +81,7 @@ impl Default for AnthropicConfig {
             fork_auth_path: auth::fork_auth_path(),
             claude_credentials_path: auth::claude_credentials_path(),
             accounts: None,
+            api_key_helper: None,
         }
     }
 }
@@ -101,6 +107,8 @@ struct Inner {
 enum Credential {
     OAuth(Secret),
     ApiKey(Secret),
+    /// The key `apiKeyHelper` printed: sent as an API key, forgotten when the API refuses it.
+    HelperKey(Secret),
 }
 
 impl AnthropicProvider {
@@ -216,7 +224,15 @@ impl Inner {
             return self
                 .send(request, &credential, None)
                 .await
-                .map_err(|failure| refused(failure.error, &credential));
+                .map_err(|failure| {
+                    // A key the API refuses is not used again: the helper runs for the next one.
+                    if let (Some(helper), Credential::HelperKey(_), ErrorKind::Auth) =
+                        (&self.config.api_key_helper, &credential, failure.error.kind)
+                    {
+                        helper.forget();
+                    }
+                    refused(failure.error, &credential)
+                });
         };
         self.open_with_accounts(request, plan, switches).await
     }
@@ -295,12 +311,30 @@ impl Inner {
         }
     }
 
+    /// The login found first, else the key of `apiKeyHelper` (a login comes first,
+    /// docs/decisions.md).
     async fn credential(&self) -> Result<Credential, ProviderError> {
+        if let Some(credential) = self.login().await? {
+            return Ok(credential);
+        }
+        if let Some(helper) = &self.config.api_key_helper {
+            return Ok(Credential::HelperKey(helper.key().await?));
+        }
+        Err(auth::auth_error(
+            "no Claude subscription login found (checked tmrw's auth.json, the fork's auth.json and ~/.claude/.credentials.json): run `tmrw login`",
+        ))
+    }
+
+    /// tmrw's own login, the fork's, then Claude Code's.
+    async fn login(&self) -> Result<Option<Credential>, ProviderError> {
         let config = &self.config;
         match config.tmrw_auth.load()? {
-            Some(StoredCredential::ApiKey(key)) => return Ok(Credential::ApiKey(key)),
+            Some(StoredCredential::ApiKey(key)) => return Ok(Some(Credential::ApiKey(key))),
             Some(StoredCredential::OAuth(tokens)) => {
-                return self.fresh_access(config.tmrw_auth.file(), tokens).await;
+                return self
+                    .fresh_access(config.tmrw_auth.file(), tokens)
+                    .await
+                    .map(Some);
             }
             None => {}
         }
@@ -311,12 +345,10 @@ impl Inner {
             TokenFile::claude_code(&config.claude_credentials_path),
         ] {
             if let Ok(Some(tokens)) = file.read() {
-                return self.fresh_access(&file, tokens).await;
+                return self.fresh_access(&file, tokens).await.map(Some);
             }
         }
-        Err(auth::auth_error(
-            "no Claude subscription login found (checked tmrw's auth.json, the fork's auth.json and ~/.claude/.credentials.json): run `tmrw login`",
-        ))
+        Ok(None)
     }
 
     /// Refreshes only a token that expires within the margin. The refresh token is shared with
@@ -593,7 +625,7 @@ fn headers(credential: &Credential, extra: &[&str]) -> HeaderMap {
     set("content-type", "application/json", false);
     set("anthropic-version", "2023-06-01", false);
     match credential {
-        Credential::ApiKey(key) => {
+        Credential::ApiKey(key) | Credential::HelperKey(key) => {
             set("x-api-key", key.expose(), true);
             set(
                 "user-agent",
@@ -610,7 +642,7 @@ fn headers(credential: &Credential, extra: &[&str]) -> HeaderMap {
     }
     let mut betas = match credential {
         Credential::OAuth(_) => vec![OAUTH_BETAS],
-        Credential::ApiKey(_) => Vec::new(),
+        Credential::ApiKey(_) | Credential::HelperKey(_) => Vec::new(),
     };
     betas.extend_from_slice(extra);
     if !betas.is_empty() {

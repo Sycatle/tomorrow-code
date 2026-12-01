@@ -4,9 +4,10 @@ use common::{FAR, Reply, TempDir, TestServer, collect, config, request, write_cl
 use futures::StreamExt;
 use serde_json::{Value, json};
 use tmrw_provider::{
-    AnthropicProvider, Compaction, ContentBlock, ErrorKind, Feature, Message, Provider, Recorded,
-    Request, ResultBlock, Role, Secret, ServerClearing, SharedMessage, StopReason, StreamEvent,
-    ThinkingKeep, ToolContent, ToolSpec, ToolUseClearing, Usage,
+    AnthropicProvider, ApiKeyHelper, Compaction, ContentBlock, DEFAULT_HELPER_TTL, ErrorKind,
+    Feature, Message, Provider, Recorded, Request, ResultBlock, Role, Secret, ServerClearing,
+    SharedMessage, StopReason, StreamEvent, ThinkingKeep, ToolContent, ToolSpec, ToolUseClearing,
+    Usage,
 };
 
 const TOOLS_SSE: &str = include_str!("fixtures/message_tools.sse");
@@ -248,6 +249,55 @@ async fn opted_in_api_key_is_used_and_a_login_replaces_it() {
     assert_eq!(body["system"][0]["text"], "Be brief.");
     assert_eq!(sent[1].headers["authorization"], "Bearer tmrw-access");
     assert!(!sent[1].headers.contains_key("x-api-key"));
+}
+
+#[tokio::test]
+async fn the_api_key_helper_serves_without_a_login_and_a_refused_key_is_asked_again() {
+    let server = TestServer::start(vec![
+        Reply::api_error(401, "authentication_error", "invalid x-api-key"),
+        Reply::sse(TOOLS_SSE),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let mut config = config(&server, &dir);
+    let runs = dir.join("runs");
+    config.api_key_helper = Some(ApiKeyHelper::new(
+        format!("echo run >> '{}'; echo sk-ant-helper", runs.display()),
+        DEFAULT_HELPER_TTL,
+    ));
+    let provider = AnthropicProvider::with_config(config);
+
+    let refused = collect(&provider).await;
+    collect(&provider).await;
+
+    assert_eq!(refused[0].as_ref().unwrap_err().kind, ErrorKind::Auth);
+    let sent = server.requests();
+    for request in &sent {
+        assert_eq!(request.headers["x-api-key"], "sk-ant-helper");
+        assert!(!request.headers.contains_key("authorization"));
+    }
+    assert_eq!(std::fs::read_to_string(runs).unwrap().lines().count(), 2);
+}
+
+#[tokio::test]
+async fn a_subscription_login_comes_before_the_api_key_helper() {
+    let server = TestServer::start(vec![Reply::sse(TOOLS_SSE)]).await;
+    let dir = TempDir::new();
+    let mut config = config(&server, &dir);
+    write_fork(&config, "fork-access", "fork-refresh", FAR, 0o600);
+    let runs = dir.join("runs");
+    config.api_key_helper = Some(ApiKeyHelper::new(
+        format!("echo run >> '{}'; echo sk-ant-helper", runs.display()),
+        DEFAULT_HELPER_TTL,
+    ));
+    let provider = AnthropicProvider::with_config(config);
+
+    collect(&provider).await;
+
+    let sent = server.requests();
+    assert_eq!(sent[0].headers["authorization"], "Bearer fork-access");
+    assert!(!sent[0].headers.contains_key("x-api-key"));
+    assert!(!runs.exists(), "the helper never ran");
 }
 
 #[tokio::test]

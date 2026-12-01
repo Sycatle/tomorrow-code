@@ -496,54 +496,101 @@ pub async fn login_with(
     store: &AuthStore,
     prompt: impl FnOnce(&str) -> io::Result<String>,
 ) -> Result<(), ProviderError> {
-    let verifier = random_token()?;
-    let state = random_token()?;
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let url = reqwest::Url::parse_with_params(
-        &endpoints.authorize_url,
-        [
-            ("code", "true"),
-            ("client_id", CLIENT_ID),
-            ("response_type", "code"),
-            ("redirect_uri", &endpoints.redirect_uri),
-            ("scope", SCOPES),
-            ("code_challenge", &challenge),
-            ("code_challenge_method", "S256"),
-            ("state", &state),
-        ],
-    )
-    .map_err(|error| auth_error(format!("invalid authorize URL: {error}")))?;
-
-    let pasted = prompt(url.as_str())
+    let attempt = LoginAttempt::with(http.clone(), endpoints.clone())?;
+    let pasted = prompt(attempt.url())
         .map_err(|error| auth_error(format!("cannot read the code: {error}")))?;
-    let (code, pasted_state) = pasted
-        .trim()
-        .split_once('#')
-        .unwrap_or((pasted.trim(), state.as_str()));
-    if pasted_state != state {
-        return Err(auth_error(
-            "the pasted code does not match this login attempt",
-        ));
-    }
-    if code.is_empty() {
-        return Err(auth_error("no code was pasted"));
+    attempt.finish(store, &pasted).await
+}
+
+/// A PKCE login in two steps, for a client that cannot wait for the code in place (the terminal
+/// client's `/login`): the URL to open, then the code the user pasted.
+#[derive(Debug)]
+pub struct LoginAttempt {
+    url: String,
+    verifier: String,
+    state: String,
+    http: reqwest::Client,
+    endpoints: OAuthEndpoints,
+}
+
+impl LoginAttempt {
+    /// A new attempt on Anthropic's endpoints, with its own verifier and state.
+    ///
+    /// # Errors
+    /// No randomness.
+    pub fn begin() -> Result<Self, ProviderError> {
+        Self::with(reqwest::Client::new(), OAuthEndpoints::default())
     }
 
-    let tokens = request_tokens(
-        http,
-        endpoints,
-        json!({
-            "grant_type": "authorization_code",
-            "code": code,
-            "state": state,
-            "client_id": CLIENT_ID,
-            "redirect_uri": endpoints.redirect_uri,
-            "code_verifier": verifier,
-        }),
-        None,
-    )
-    .await?;
-    store.save_oauth(&tokens)
+    /// A new attempt on `endpoints`.
+    ///
+    /// # Errors
+    /// No randomness, or an authorize URL that does not parse.
+    pub fn with(http: reqwest::Client, endpoints: OAuthEndpoints) -> Result<Self, ProviderError> {
+        let verifier = random_token()?;
+        let state = random_token()?;
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        let url = reqwest::Url::parse_with_params(
+            &endpoints.authorize_url,
+            [
+                ("code", "true"),
+                ("client_id", CLIENT_ID),
+                ("response_type", "code"),
+                ("redirect_uri", &endpoints.redirect_uri),
+                ("scope", SCOPES),
+                ("code_challenge", &challenge),
+                ("code_challenge_method", "S256"),
+                ("state", &state),
+            ],
+        )
+        .map_err(|error| auth_error(format!("invalid authorize URL: {error}")))?;
+        Ok(Self {
+            url: url.into(),
+            verifier,
+            state,
+            http,
+            endpoints,
+        })
+    }
+
+    /// The URL the user opens to authorize tmrw.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// Exchanges the code the browser showed (`code#state`) for tokens, saved in `store`.
+    ///
+    /// # Errors
+    /// The code is empty, belongs to another attempt, or is refused.
+    pub async fn finish(self, store: &AuthStore, pasted: &str) -> Result<(), ProviderError> {
+        let (code, pasted_state) = pasted
+            .trim()
+            .split_once('#')
+            .unwrap_or((pasted.trim(), self.state.as_str()));
+        if pasted_state != self.state {
+            return Err(auth_error(
+                "the pasted code does not match this login attempt",
+            ));
+        }
+        if code.is_empty() {
+            return Err(auth_error("no code was pasted"));
+        }
+        let tokens = request_tokens(
+            &self.http,
+            &self.endpoints,
+            json!({
+                "grant_type": "authorization_code",
+                "code": code,
+                "state": self.state,
+                "client_id": CLIENT_ID,
+                "redirect_uri": self.endpoints.redirect_uri,
+                "code_verifier": self.verifier,
+            }),
+            None,
+        )
+        .await?;
+        store.save_oauth(&tokens)
+    }
 }
 
 /// Stores an API key the user chose to bill through, in place of any subscription login in tmrw's

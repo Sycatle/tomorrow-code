@@ -39,7 +39,29 @@ pub struct ClaudeModel {
     version: Option<(u32, u32)>,
 }
 
+/// The aliases of Claude Code 2.1.330 for the latest model of a line, as its first-party API
+/// resolves them. `best` is Opus: Fable needs an entitlement that tmrw does not check.
+const ALIASES: [(&str, &str); 5] = [
+    ("sonnet", "claude-sonnet-5-5"),
+    ("opus", "claude-opus-5-5"),
+    ("haiku", "claude-haiku-5-5"),
+    ("fable", "claude-fable-5-2"),
+    ("best", "claude-opus-5-5"),
+];
+
 impl ClaudeModel {
+    /// The model a Claude Code alias stands for: `sonnet`, `opus`, `haiku`, `fable` or `best`, in
+    /// any case, with or without `[1m]` (every model of the table has a window of 1 M tokens
+    /// without it). `None` for any other name, which is sent as it is.
+    pub fn alias(name: &str) -> Option<&'static str> {
+        let name = name.trim().to_ascii_lowercase();
+        let name = name.strip_suffix("[1m]").unwrap_or(&name);
+        ALIASES
+            .iter()
+            .find(|(alias, _)| *alias == name)
+            .map(|(_, model)| *model)
+    }
+
     /// The model `name` designates, or `None` when it is not a Claude model of a known line.
     pub fn parse(name: &str) -> Option<Self> {
         let name = name.to_ascii_lowercase().replace('.', "-");
@@ -159,6 +181,19 @@ mod tests {
 
     fn model(name: &str) -> ClaudeModel {
         ClaudeModel::parse(name).unwrap_or_else(|| panic!("{name} is a Claude model"))
+    }
+
+    #[test]
+    fn the_aliases_of_claude_code_stand_for_the_latest_model_of_their_line() {
+        assert_eq!(ClaudeModel::alias("sonnet"), Some("claude-sonnet-5-5"));
+        assert_eq!(ClaudeModel::alias("Opus"), Some("claude-opus-5-5"));
+        assert_eq!(ClaudeModel::alias("haiku"), Some("claude-haiku-5-5"));
+        assert_eq!(ClaudeModel::alias("fable"), Some("claude-fable-5-2"));
+        assert_eq!(ClaudeModel::alias("best"), Some("claude-opus-5-5"));
+        assert_eq!(ClaudeModel::alias("sonnet[1m]"), Some("claude-sonnet-5-5"));
+        for name in ["claude-sonnet-4-5", "gpt-5.2", "opusplan", "sonnet-5", ""] {
+            assert_eq!(ClaudeModel::alias(name), None, "{name}");
+        }
     }
 
     #[test]

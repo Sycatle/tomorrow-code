@@ -11,6 +11,7 @@ mod interface;
 mod permissions;
 mod plan;
 mod rules;
+mod selection;
 mod services;
 mod shell;
 mod subagents;
@@ -37,6 +38,7 @@ pub use interface::Interface;
 use permissions::Guarded;
 pub use permissions::{Audience, Permissions};
 pub use plan::SessionPlan;
+use selection::ToolSelection;
 pub use services::{Progress, Services, Startup};
 use shell::UserShell;
 use subagents::Recording;
@@ -161,11 +163,7 @@ impl Harness {
         let provider_name = cli
             .provider
             .map_or_else(|| tmrw_provider::route(&model), |chosen| chosen.name());
-        let mode = if cli.dangerously_skip_permissions {
-            PermissionMode::BypassPermissions
-        } else {
-            cli.permission_mode
-        };
+        let mode = cli.mode();
         let permissions = Permissions::new(
             mode,
             &cli.allowed_tools,
@@ -173,6 +171,9 @@ impl Harness {
             &env.cwd,
             audience,
         );
+        if cli.allow_dangerously_skip_permissions {
+            permissions.offer_bypass();
+        }
         warnings.extend(permissions.sandbox_warnings().iter().cloned());
         let bash = permissions.bash(env.cwd.clone(), warnings)?;
         // Read from the run's variables, not the process's, so that a test has its own skills.
@@ -256,6 +257,7 @@ impl Harness {
                 active: active.clone(),
                 effort: cli.effort,
                 context: context.clone(),
+                selection: ToolSelection::new(cli.tools.as_deref(), &cli.disallowed_tools),
             },
             &permissions,
             bash,

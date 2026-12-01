@@ -18,6 +18,7 @@ use tmrw_tools::{
 };
 
 use super::permissions::{Guarded, Permissions};
+use super::selection::ToolSelection;
 use super::services::Services;
 use super::switcher::{Active, ActiveModel};
 
@@ -31,6 +32,8 @@ pub struct Target {
     pub effort: Option<Effort>,
     /// The project context (`CLAUDE.md`) that subagents open with, as the main conversation does.
     pub context: Option<String>,
+    /// Takes out, for the main conversation and the subagents, the tools the model is not shown.
+    pub selection: ToolSelection,
 }
 
 /// What the session keeps of its work: the journal that records its messages, and the snapshots
@@ -74,6 +77,7 @@ pub fn registry(
         skills: load_skills(extensions),
         deferred: services.deferred(),
         checkpoints: recording.checkpoints,
+        selection: target.selection,
     });
     let runner = Subagents::new(
         host.clone(),
@@ -99,6 +103,7 @@ pub fn registry(
         }
         let capabilities = host.provider.capabilities(&active.model);
         tools.enable_tool_search(capabilities.deferred_tools);
+        host.selection.apply(&mut tools);
         tools.set_background(background.clone());
         tools.adopt_specs(specs.get_or_init(|| tools.shared_specs()).clone());
         tools
@@ -120,6 +125,7 @@ struct Host {
     skills: Vec<SkillDef>,
     deferred: DeferredTools,
     checkpoints: Option<Arc<Checkpoints>>,
+    selection: ToolSelection,
 }
 
 impl Host {
@@ -194,7 +200,9 @@ impl Host {
 
 impl SubagentHost for Host {
     fn tools(&self) -> ToolRegistry {
-        self.registry(&self.active.current())
+        let mut tools = self.registry(&self.active.current());
+        self.selection.apply(&mut tools);
+        tools
     }
 
     fn effort(&self) -> Option<Effort> {

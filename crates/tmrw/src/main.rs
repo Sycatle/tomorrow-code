@@ -8,12 +8,14 @@ use tmrw::accounts;
 use tmrw::cli::{Cli, Command, LoginProvider};
 use tmrw::headless::{self, Env};
 use tmrw::interactive;
+use tmrw::login::LoginSettings;
 use tmrw::session::Preflight;
 use tmrw::{doctor, settings};
 use tmrw_config::{Lang, Probe, Schema, SettingsStore};
 use tmrw_provider::{
-    AccountRegistry, AnthropicConfig, AnthropicProvider, COMPAT, CompatConfig, CompatProvider,
-    GEMINI, GeminiConfig, GeminiProvider, OPENAI, OpenAiConfig, OpenAiProvider, Provider,
+    ANTHROPIC, AccountRegistry, AnthropicConfig, AnthropicProvider, COMPAT, CompatConfig,
+    CompatProvider, FallbackProvider, GEMINI, GeminiConfig, GeminiProvider, OPENAI, OpenAiConfig,
+    OpenAiProvider, Provider,
 };
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
@@ -45,7 +47,7 @@ fn main() -> ExitCode {
 }
 
 async fn run() -> ExitCode {
-    let cli = match Cli::try_parse() {
+    let mut cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
             // Claude Code exits 1 on a usage error where clap exits 2; help and version stay 0.
@@ -55,7 +57,7 @@ async fn run() -> ExitCode {
         }
     };
     init_logging();
-    match cli.command {
+    match cli.command.take() {
         // The ChatGPT and Google sign-in flows are not implemented: such a login is imported from
         // Codex CLI or Gemini CLI, and an API key is stored in an account of its own.
         Some(Command::Login {
@@ -75,6 +77,12 @@ async fn run() -> ExitCode {
             );
             ExitCode::FAILURE
         }
+        // `forceLoginMethod` is about the Claude login.
+        Some(Command::Login {
+            api_key,
+            provider: LoginProvider::Anthropic,
+            ..
+        }) if login_refused(api_key) => ExitCode::FAILURE,
         Some(Command::Login {
             api_key,
             provider,
@@ -145,46 +153,47 @@ async fn run() -> ExitCode {
             );
             ExitCode::from(code as u8)
         }
-        None if cli.print => {
-            let stdin = match cli.prompt {
-                None if !io::stdin().is_terminal() => {
-                    let mut input = String::new();
-                    io::stdin().read_to_string(&mut input).ok().map(|_| input)
-                }
-                _ => None,
-            };
-            let (env, provider, preflight) = match wire(&cli, stdin) {
-                Ok(wired) => wired,
-                Err(message) => {
-                    eprintln!("Error: {message}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            // `-p` has nothing to show before it, so it waits for the answer, as it always did.
-            for warning in preflight.await {
-                eprintln!("Warning: {warning}");
-            }
-            let code =
-                headless::run(&cli, env, provider, &mut io::stdout(), &mut io::stderr()).await;
-            ExitCode::from(code as u8)
-        }
-        None if !io::stdin().is_terminal() || !io::stdout().is_terminal() => {
-            eprintln!(
-                "Error: the interactive mode needs a terminal. Use -p to run a prompt without one."
-            );
-            ExitCode::FAILURE
-        }
-        None => {
-            let (env, provider, preflight) = match wire(&cli, None) {
-                Ok(wired) => wired,
-                Err(message) => {
-                    eprintln!("Error: {message}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            ExitCode::from(interactive::run(&cli, env, provider, preflight).await as u8)
-        }
+        Some(Command::Exec(args)) => session(cli.exec(args)).await,
+        Some(Command::Resume(args)) => session(cli.resume_with(args)).await,
+        Some(Command::Completion { shell }) => match Cli::completion(shell, &mut io::stdout()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
+        None => session(cli).await,
     }
+}
+
+/// A session: `-p`, or the terminal client.
+async fn session(cli: Cli) -> ExitCode {
+    if !cli.print && (!io::stdin().is_terminal() || !io::stdout().is_terminal()) {
+        eprintln!(
+            "Error: the interactive mode needs a terminal. Use -p to run a prompt without one."
+        );
+        return ExitCode::FAILURE;
+    }
+    let stdin = match cli.prompt {
+        None if cli.print && !io::stdin().is_terminal() => {
+            let mut input = String::new();
+            io::stdin().read_to_string(&mut input).ok().map(|_| input)
+        }
+        _ => None,
+    };
+    let (env, provider, preflight) = match wire(&cli, stdin) {
+        Ok(wired) => wired,
+        Err(message) => {
+            eprintln!("Error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if !cli.print {
+        return ExitCode::from(interactive::run(&cli, env, provider, preflight).await as u8);
+    }
+    // `-p` has nothing to show before it, so it waits for the answer, as it always did.
+    for warning in preflight.await {
+        eprintln!("Warning: {warning}");
+    }
+    let code = headless::run(&cli, env, provider, &mut io::stdout(), &mut io::stderr()).await;
+    ExitCode::from(code as u8)
 }
 
 /// The provider the model asks for, the environment of a session in this process, and what the
@@ -197,6 +206,8 @@ fn wire(cli: &Cli, stdin: Option<String>) -> Result<(Env, Arc<dyn Provider>, Pre
         eprintln!("Warning: {warning}");
     }
     let model = cli.model_name();
+    let fallbacks = cli.fallback_models()?;
+    let vars: std::collections::HashMap<String, String> = std::env::vars().collect();
     // The model decides the provider, unless `--provider` says otherwise.
     let provider = cli
         .provider
@@ -218,6 +229,11 @@ fn wire(cli: &Cli, stdin: Option<String>) -> Result<(Env, Arc<dyn Provider>, Pre
                 &cwd,
                 &accounts::Paths::from_env(&dirs),
             )?;
+            // `apiKeyHelper` serves Anthropic only without named accounts; the provider still
+            // prefers a login it finds (docs/decisions.md).
+            let helper = (name == ANTHROPIC && plan.is_none())
+                .then(|| LoginSettings::load(&vars).helper())
+                .flatten();
             let account = plan.as_ref().map(|plan| plan.chain[0].name.clone());
             let provider: Arc<dyn Provider> = match name {
                 OPENAI => Arc::new(OpenAiProvider::with_config(OpenAiConfig {
@@ -230,17 +246,22 @@ fn wire(cli: &Cli, stdin: Option<String>) -> Result<(Env, Arc<dyn Provider>, Pre
                 })),
                 _ => Arc::new(AnthropicProvider::with_config(AnthropicConfig {
                     accounts: plan,
+                    api_key_helper: helper,
                     ..AnthropicConfig::default()
                 })),
             };
             (account, provider)
         }
     };
+    let provider: Arc<dyn Provider> = match fallbacks.is_empty() {
+        true => provider,
+        false => Arc::new(FallbackProvider::new(provider, fallbacks)),
+    };
     let env = Env {
         cwd,
         journal: dirs.journal(),
         stdin,
-        vars: std::env::vars().collect(),
+        vars,
         account,
         local,
     };
@@ -325,6 +346,15 @@ async fn ollama_warnings(provider: Arc<CompatProvider>, model: String) -> Vec<St
         ));
     }
     warnings
+}
+
+/// Whether `forceLoginMethod` forbids this login; says why on stderr.
+fn login_refused(api_key: bool) -> bool {
+    let refusal = LoginSettings::load(&std::env::vars().collect()).refusal(api_key);
+    if let Some(reason) = refusal {
+        eprintln!("Login failed: {reason}.");
+    }
+    refusal.is_some()
 }
 
 async fn login(api_key: bool) -> ExitCode {

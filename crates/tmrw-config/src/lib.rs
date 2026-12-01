@@ -25,7 +25,8 @@ pub use schema::{
 pub use store::{Effective, Origin, SettingsError, SettingsStore};
 pub use tuning::Tuning;
 
-pub const DEFAULT_MODEL: &str = "claude-sonnet-4-5";
+/// The model of Claude Code's `sonnet` alias, its default outside the Max and Team premium plans.
+pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 
 /// `TMRW_MODEL` when set and not empty, else [`DEFAULT_MODEL`]. `--model` overrides both.
 pub fn default_model() -> String {
