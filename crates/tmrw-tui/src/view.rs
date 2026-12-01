@@ -7,13 +7,14 @@ use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use tmrw_core::Topic;
 use tmrw_provider::Usage;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Hint};
 use crate::config_panel::{Emphasis, Screen};
 use crate::conversation::{Entry, Level, ToolCall, ToolState, TurnSummary};
-use crate::permission::Choice;
+use crate::permission::{CallChoice, Choice, EnterChoice, PlanChoice};
 use crate::shell::ShellOutput;
 use crate::theme::Theme;
 use crate::wrap;
@@ -22,17 +23,24 @@ const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 const PROMPT: &str = "› ";
 /// Rows the input grows to before it scrolls.
 const MAX_INPUT_ROWS: usize = 8;
+/// What the dialog says when the model asks to plan, in Claude Code's words.
+const ENTER_PLAN: [&str; 7] = [
+    "The model wants to enter plan mode to explore and design an implementation approach.",
+    "In plan mode, the model will:",
+    " · Explore the codebase thoroughly",
+    " · Identify existing patterns",
+    " · Design an implementation strategy",
+    " · Present a plan for your approval",
+    "No code changes will be made until you approve the plan.",
+];
 
 pub fn render(app: &mut App, frame: &mut Frame) {
     let area = frame.area();
     let width = area.width.saturating_sub(2) as usize;
     let (input_lines, cursor, max_rows) = if app.dialog().is_open() {
-        let (rows, cursor) = dialog_rows(app, width);
-        (
-            rows,
-            cursor,
-            (area.height as usize).saturating_sub(4).max(1),
-        )
+        let max_rows = (area.height as usize).saturating_sub(4).max(1);
+        let (rows, cursor) = dialog_rows(app, width, max_rows);
+        (rows, cursor, max_rows)
     } else {
         let (rows, cursor) = input_rows(app, width);
         (rows, Some(cursor), MAX_INPUT_ROWS)
@@ -468,16 +476,26 @@ fn input_rows(app: &App, width: usize) -> (Vec<Line<'static>>, (usize, usize)) {
     (rows, cursor)
 }
 
-/// The rows of the permission question in front, and where the cursor is when the user types what
-/// to do instead. A box too short for it keeps the end: the choices matter most.
-fn dialog_rows(app: &App, width: usize) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
+/// The rows of the permission question in front, at most `height`, and where the cursor is when
+/// the user types what to do instead. The title and the choices always show: a plan gets the rows
+/// left between them, and scrolls.
+fn dialog_rows(
+    app: &App,
+    width: usize,
+    height: usize,
+) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
     let dialog = app.dialog();
     let theme = app.theme();
     let Some(question) = dialog.question() else {
         return (Vec::new(), None);
     };
     let (place, total) = dialog.position();
-    let mut title = question.tool.clone();
+    let topic = &question.topic;
+    let mut title = match topic {
+        Topic::Call { .. } => question.tool.clone(),
+        Topic::EnterPlan => "Enter plan mode?".to_owned(),
+        Topic::ExitPlan { .. } => "Ready to code?".to_owned(),
+    };
     if let Some(agent) = &question.agent {
         title.push_str(&format!(" · asked by the {agent} agent"));
     }
@@ -485,51 +503,147 @@ fn dialog_rows(app: &App, width: usize) -> (Vec<Line<'static>>, Option<(usize, u
         title.push_str(&format!(" · {place} of {total}"));
     }
     let bold = Style::new().add_modifier(Modifier::BOLD);
-    let mut rows = vec![Line::from(Span::styled(
-        wrap::truncate(&clean(&title), width.max(1)),
+    let full = width.max(1);
+    let inner = width.saturating_sub(2).max(1);
+    let line = |text: &str| wrap::truncate(&format!("  {text}"), full);
+    let title = Line::from(Span::styled(
+        wrap::truncate(&clean(&title), full),
         bold.fg(theme.warn),
-    ))];
-    rows.extend(
-        wrap::words(&clean(&question.summary), width.saturating_sub(2).max(1))
-            .into_iter()
-            .take(3)
-            .map(|text| Line::from(format!("  {text}"))),
-    );
-    rows.push(dim(
-        wrap::truncate(&format!("  {}", clean(&question.reason)), width.max(1)),
-        theme,
     ));
+    // What follows the body: the choices, then what to type or the keys.
+    let mut tail = Vec::new();
     for (at, choice) in dialog.choices().into_iter().enumerate() {
         let label = match choice {
-            Choice::Yes => "Yes".to_owned(),
-            Choice::Always => format!(
+            Choice::Call(CallChoice::Yes) => "Yes".to_owned(),
+            Choice::Call(CallChoice::Always) => format!(
                 "Yes, and don't ask again for {}",
-                clean(question.rule.as_deref().unwrap_or_default())
+                match topic {
+                    Topic::Call { rule, .. } => clean(rule.as_deref().unwrap_or_default()),
+                    _ => String::new(),
+                }
             ),
-            Choice::No => "No, and tell tmrw what to do differently".to_owned(),
+            Choice::Call(CallChoice::No) => "No, and tell tmrw what to do differently".to_owned(),
+            Choice::EnterPlan(EnterChoice::Enter) => "Yes, enter plan mode".to_owned(),
+            Choice::EnterPlan(EnterChoice::Decline) => "No, start implementing now".to_owned(),
+            Choice::ExitPlan(PlanChoice::AcceptEdits) => "Yes, auto-accept edits".to_owned(),
+            Choice::ExitPlan(PlanChoice::Manual) => "Yes, manually approve edits".to_owned(),
+            Choice::ExitPlan(PlanChoice::KeepPlanning) => "No, keep planning".to_owned(),
         };
-        let selected = at == dialog.selected();
-        let (mark, style) = if selected {
-            ("❯", Style::new().fg(theme.accent))
-        } else {
-            (" ", Style::new())
+        let (mark, style) = match at == dialog.selected() {
+            true => ("❯", Style::new().fg(theme.accent)),
+            false => (" ", Style::new()),
         };
-        rows.push(Line::from(Span::styled(
-            wrap::truncate(&format!("{mark} {}. {label}", at + 1), width.max(1)),
+        tail.push(Line::from(Span::styled(
+            wrap::truncate(&format!("{mark} {}. {label}", at + 1), full),
             style,
         )));
     }
     let mut cursor = None;
     if let Some(instruction) = dialog.instruction() {
-        let lead = "  Tell tmrw what to do instead: ";
-        let tail = wrap::truncate(instruction, width.saturating_sub(lead.width() + 1).max(1));
-        cursor = Some((rows.len(), lead.width() + tail.width()));
-        rows.push(Line::from(format!("{lead}{tail}")));
-        rows.push(dim("  Enter sends · Esc refuses without a word", theme));
+        let lead = match topic {
+            Topic::ExitPlan { .. } => "  Tell tmrw what to change: ",
+            _ => "  Tell tmrw what to do instead: ",
+        };
+        let typed = wrap::truncate(instruction, width.saturating_sub(lead.width() + 1).max(1));
+        cursor = Some((tail.len(), lead.width() + typed.width()));
+        tail.push(Line::from(format!("{lead}{typed}")));
+        tail.push(dim("  Enter sends · Esc refuses without a word", theme));
+    } else if matches!(topic, Topic::ExitPlan { .. }) {
+        tail.push(dim(
+            "  ↑/↓ or a number choose · Enter confirms · PgUp/PgDn scroll the plan · Esc keeps \
+             planning",
+            theme,
+        ));
     } else {
-        rows.push(dim("  ↑/↓ choose · Enter confirms · Esc says no", theme));
+        tail.push(dim("  ↑/↓ choose · Enter confirms · Esc says no", theme));
     }
-    (rows, cursor)
+    let mut body = Vec::new();
+    match topic {
+        Topic::Call {
+            summary, reason, ..
+        } => {
+            body.extend(
+                wrap::words(&clean(summary), inner)
+                    .into_iter()
+                    .take(3)
+                    .map(|text| Line::from(format!("  {text}"))),
+            );
+            body.push(dim(line(&clean(reason)), theme));
+        }
+        Topic::EnterPlan => body.extend(ENTER_PLAN.iter().map(|text| dim(line(text), theme))),
+        Topic::ExitPlan { plan, file } => {
+            let lead = dim(
+                line(
+                    "The model has written up a plan and is ready to execute. Would you like to \
+                     proceed?",
+                ),
+                theme,
+            );
+            // The rows the plan has: what the title, the two lines around it and the tail leave.
+            let room = height.saturating_sub(tail.len() + 4).max(1);
+            body.push(Line::from(line("Here is the plan:")));
+            body.extend(plan_rows(
+                plan.as_deref(),
+                file.as_deref(),
+                inner,
+                room,
+                dialog.scroll(),
+            ));
+            body.push(lead);
+        }
+    }
+    let mut rows = vec![title];
+    rows.extend(body);
+    let offset = rows.len();
+    rows.extend(tail);
+    (rows, cursor.map(|(row, col)| (row + offset, col)))
+}
+
+/// At most `room` rows of the plan, wrapped to `width`, from row `scroll`. When the plan has
+/// more, the last row says how many and where the plan file is.
+fn plan_rows(
+    plan: Option<&str>,
+    file: Option<&str>,
+    width: usize,
+    room: usize,
+    scroll: usize,
+) -> Vec<Line<'static>> {
+    let Some(plan) = plan else {
+        return vec![Line::from(
+            "  No plan found. Please write your plan to the plan file first.",
+        )];
+    };
+    let wrapped = plan
+        .lines()
+        .map(clean)
+        .flat_map(|line| match line.is_empty() {
+            true => vec![String::new()],
+            false => wrap::words(&line, width),
+        })
+        .collect::<Vec<_>>();
+    let mut shown = match wrapped.len() > room {
+        // Keep a row to say what is not shown.
+        true => {
+            let window = room.saturating_sub(1).max(1);
+            let start = scroll.min(wrapped.len().saturating_sub(window));
+            let rest = wrapped.len() - start - window.min(wrapped.len() - start);
+            let mut shown = wrapped[start..start + window.min(wrapped.len() - start)].to_vec();
+            if rest > 0 || start > 0 {
+                let place = file.map_or_else(|| "the plan file".to_owned(), clean);
+                shown.push(match rest {
+                    0 => format!("… {start} lines above · {place}"),
+                    rest => format!("… {rest} more lines in {place}"),
+                });
+            }
+            shown
+        }
+        false => wrapped,
+    };
+    shown.truncate(room.max(1));
+    shown
+        .into_iter()
+        .map(|text| Line::from(format!("  {text}")))
+        .collect()
 }
 
 fn draw_input(
@@ -1018,10 +1132,12 @@ mod tests {
             id: id.into(),
             question: Question {
                 tool: "Bash".into(),
-                summary: "cargo test --lib".into(),
-                reason: "Bash commands need approval".into(),
-                rule: Some("Bash(cargo test:*)".into()),
                 agent: agent.map(str::to_owned),
+                topic: tmrw_core::Topic::Call {
+                    summary: "cargo test --lib".into(),
+                    reason: "Bash commands need approval".into(),
+                    rule: Some("Bash(cargo test:*)".into()),
+                },
             },
         }
     }
@@ -1050,7 +1166,114 @@ mod tests {
         let mut app = app().with_control(Arc::new(Modes));
         app.send("go".into());
         app.on_event(&request("perm-1", None));
+        app.settle_dialog();
         app
+    }
+
+    fn plan_request(topic: Topic) -> Event {
+        Event::PermissionRequest {
+            session_id: session(),
+            id: "perm-1".into(),
+            question: Question {
+                tool: "ExitPlanMode".into(),
+                agent: None,
+                topic,
+            },
+        }
+    }
+
+    fn plan_of(lines: usize) -> Topic {
+        let steps = (1..=lines)
+            .map(|n| format!("{n}. step {n}"))
+            .collect::<Vec<_>>();
+        Topic::ExitPlan {
+            plan: Some(format!("# Plan\n\n{}", steps.join("\n"))),
+            file: Some("/home/me/.config/tmrw/plans/fix-calm-river.md".into()),
+        }
+    }
+
+    #[test]
+    fn a_plan_is_shown_with_claude_codes_three_choices() {
+        let mut app = app().with_control(Arc::new(Modes));
+        app.send("go".into());
+        app.on_event(&plan_request(plan_of(30)));
+        app.settle_dialog();
+
+        let screen = screen(&mut app, 100, 40);
+
+        assert!(screen.contains("Ready to code?"), "{screen}");
+        assert!(screen.contains("  Here is the plan:"), "{screen}");
+        assert!(screen.contains("  # Plan"), "{screen}");
+        assert!(screen.contains("  25. step 25"), "{screen}");
+        assert!(!screen.contains("26. step 26"), "{screen}");
+        assert!(
+            screen.contains("… 5 more lines in /home/me/.config/tmrw/plans/fix-calm-river.md"),
+            "{screen}"
+        );
+        assert!(screen.contains("❯ 1. Yes, auto-accept edits"), "{screen}");
+        assert!(
+            screen.contains("  2. Yes, manually approve edits"),
+            "{screen}"
+        );
+        assert!(screen.contains("  3. No, keep planning"), "{screen}");
+
+        app.apply(Action::PageDown);
+        let screen = self::screen(&mut app, 100, 40);
+        assert!(screen.contains("  30. step 30"), "{screen}");
+        assert!(!screen.contains("  # Plan"), "{screen}");
+
+        app.apply(Action::Down);
+        app.apply(Action::Down);
+        app.apply(Action::Submit);
+        let screen = self::screen(&mut app, 100, 40);
+        assert!(screen.contains("Tell tmrw what to change:"), "{screen}");
+    }
+
+    #[test]
+    fn a_short_terminal_keeps_the_title_and_the_choices_of_a_plan() {
+        let mut app = app().with_control(Arc::new(Modes));
+        app.send("go".into());
+        app.on_event(&plan_request(plan_of(30)));
+
+        let screen = screen(&mut app, 100, 14);
+
+        assert!(screen.contains("Ready to code?"), "{screen}");
+        assert!(screen.contains("3. No, keep planning"), "{screen}");
+        assert!(screen.contains("more lines in"), "{screen}");
+    }
+
+    #[test]
+    fn a_plan_never_written_says_so() {
+        let mut app = app().with_control(Arc::new(Modes));
+        app.send("go".into());
+        app.on_event(&plan_request(Topic::ExitPlan {
+            plan: None,
+            file: None,
+        }));
+
+        let screen = screen(&mut app, 100, 20);
+
+        assert!(
+            screen.contains("No plan found. Please write your plan to the plan file first."),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn entering_plan_mode_is_asked_in_claude_codes_words() {
+        let mut app = app().with_control(Arc::new(Modes));
+        app.send("go".into());
+        app.on_event(&plan_request(Topic::EnterPlan));
+
+        let screen = screen(&mut app, 100, 20);
+
+        assert!(screen.contains("Enter plan mode?"), "{screen}");
+        assert!(screen.contains("No code changes will be made"), "{screen}");
+        assert!(screen.contains("❯ 1. Yes, enter plan mode"), "{screen}");
+        assert!(
+            screen.contains("  2. No, start implementing now"),
+            "{screen}"
+        );
     }
 
     #[test]

@@ -18,20 +18,68 @@ tokio::task_local! {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Question {
     pub tool: String,
-    /// The input of the call in a line: the command, the path, the URL.
-    pub summary: String,
-    /// Why the policy does not allow the call by itself.
-    pub reason: String,
-    /// The allow rule that would let the same calls run without asking again.
-    pub rule: Option<String>,
     /// The subagent that makes the call; `None` for the main conversation.
     pub agent: Option<String>,
+    /// What the question is about, which decides what it shows and the answers it takes.
+    pub topic: Topic,
+}
+
+impl Question {
+    /// Whether `answer` answers this question: a refusal or a plain yes answer any question, a
+    /// mode to work in only a plan to approve. A host replaces any other answer with a refusal,
+    /// so that no client changes what the question does not offer.
+    pub fn accepts(&self, answer: &Answer) -> bool {
+        match answer {
+            Answer::Allow | Answer::Deny { .. } => true,
+            Answer::AllowIn { .. } => matches!(self.topic, Topic::ExitPlan { .. }),
+        }
+    }
+}
+
+/// What a question is about: a call to let run, or a step of plan mode, which has Claude Code's
+/// own choices. Each kind of question is a variant with what it shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Topic {
+    /// Run the call or not.
+    Call {
+        /// The input of the call in a line: the command, the path, the URL.
+        summary: String,
+        /// Why the policy does not allow the call by itself.
+        reason: String,
+        /// The allow rule that would let the same calls run without asking again.
+        rule: Option<String>,
+    },
+    /// `EnterPlanMode`: plan before coding, or start now.
+    EnterPlan,
+    /// `ExitPlanMode`: the plan the model wrote, to approve with edits accepted or approved one by
+    /// one, or to keep planning with what to change.
+    ExitPlan {
+        /// The plan; `None` when none was written.
+        plan: Option<String>,
+        /// Where the plan is kept.
+        file: Option<String>,
+    },
+}
+
+/// The mode an approved plan goes on in: Claude Code's two choices, and nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ApprovedMode {
+    /// The edits are accepted (`acceptEdits`).
+    AcceptEdits,
+    /// Each edit is approved (`default`).
+    Default,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Answer {
     Allow,
+    /// Approve the plan, and work in `mode` from then on. Only [`Topic::ExitPlan`] takes it.
+    AllowIn {
+        mode: ApprovedMode,
+    },
     /// `instruction` is what the person says to do instead; the model reads it.
     Deny {
         instruction: Option<String>,
@@ -75,5 +123,52 @@ impl Approver for OnBehalfOf {
     fn ask(&self, mut question: Question) -> BoxFuture<'static, Answer> {
         question.agent.get_or_insert_with(|| self.agent.clone());
         self.parent.ask(question)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn question(topic: Topic) -> Question {
+        Question {
+            tool: "t".into(),
+            agent: None,
+            topic,
+        }
+    }
+
+    #[test]
+    fn only_a_plan_takes_a_mode_to_work_in() {
+        let mode = Answer::AllowIn {
+            mode: ApprovedMode::AcceptEdits,
+        };
+        let call = question(Topic::Call {
+            summary: "ls".into(),
+            reason: "r".into(),
+            rule: None,
+        });
+        let plan = question(Topic::ExitPlan {
+            plan: None,
+            file: None,
+        });
+        for asked in [&call, &question(Topic::EnterPlan), &plan] {
+            assert!(asked.accepts(&Answer::Allow));
+            assert!(asked.accepts(&Answer::Deny { instruction: None }));
+        }
+        assert!(!call.accepts(&mode));
+        assert!(!question(Topic::EnterPlan).accepts(&mode));
+        assert!(plan.accepts(&mode));
+    }
+
+    #[test]
+    fn a_mode_is_one_of_claude_codes_two_names_and_nothing_else() {
+        let wire = |mode| serde_json::to_value(Answer::AllowIn { mode }).unwrap();
+        assert_eq!(wire(ApprovedMode::AcceptEdits)["mode"], "acceptEdits");
+        assert_eq!(wire(ApprovedMode::Default)["mode"], "default");
+        for other in ["plan", "bypassPermissions", "dontAsk", "auto", "manual"] {
+            let answer = serde_json::json!({ "type": "allow_in", "mode": other });
+            assert!(serde_json::from_value::<Answer>(answer).is_err(), "{other}");
+        }
     }
 }

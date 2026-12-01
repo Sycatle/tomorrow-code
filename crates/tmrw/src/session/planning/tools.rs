@@ -7,7 +7,7 @@ use std::sync::Arc;
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
 use tmrw_provider::{ToolContent, ToolSpec};
-use tmrw_tools::{Answer, CALLER, Failure, Question, Tool, ask_user};
+use tmrw_tools::{Answer, CALLER, Failure, Question, Tool, Topic, ask_user};
 
 use super::{Plans, read_plan};
 use crate::cli::PermissionMode;
@@ -108,12 +108,8 @@ impl Tool for EnterPlanMode {
             if permissions.mode() != PermissionMode::Plan {
                 let question = Question {
                     tool: ENTER.into(),
-                    summary: "Enter plan mode?".into(),
-                    reason: "In plan mode, you are still asked about every action that you would \
-                             otherwise be asked about."
-                        .into(),
-                    rule: None,
                     agent: None,
+                    topic: Topic::EnterPlan,
                 };
                 match ask_user(question).await {
                     Some(Answer::Allow) => permissions.enter_plan(),
@@ -205,16 +201,25 @@ impl Tool for ExitPlanMode {
             };
             let question = Question {
                 tool: EXIT.into(),
-                summary: "Exit plan mode?".into(),
-                reason: plan.clone().unwrap_or_default(),
-                rule: None,
                 agent: None,
+                topic: Topic::ExitPlan {
+                    plan: plan.clone(),
+                    file: file.as_ref().map(|file| file.display().to_string()),
+                },
             };
-            match ask_user(question).await {
-                Some(Answer::Allow) => {
-                    permissions.leave_plan(None);
-                }
+            // The person picks the mode the work goes on in; without one, the mode plan mode
+            // was entered from.
+            let approved_in = match ask_user(question).await {
+                Some(Answer::Allow) => None,
+                Some(Answer::AllowIn { mode }) => Some(mode),
                 answer => return Err(rejected(answer)),
+            };
+            // Shift+Tab may have left plan mode while the plan was shown: nothing is approved.
+            if permissions.leave_plan(approved_in).is_none() {
+                return Err(Failure::error(format!(
+                    "You are not in plan mode. To enter plan mode, call the {ENTER} tool first. \
+                     If your plan was already approved, continue with implementation."
+                )));
             }
             Ok(approved(file.as_deref(), plan.as_deref()).into())
         })
@@ -238,7 +243,7 @@ fn approved(file: Option<&std::path::Path>, plan: Option<&str>) -> String {
 mod tests {
     use std::sync::Mutex;
 
-    use tmrw_tools::{APPROVER, Approver, Caller};
+    use tmrw_tools::{APPROVER, ApprovedMode, Approver, Caller};
 
     use super::*;
     use crate::session::Audience;
@@ -312,10 +317,9 @@ mod tests {
         assert_eq!(plans.permissions().mode(), PermissionMode::AcceptEdits);
         let asked = no.asked.lock().unwrap().remove(0);
         assert_eq!(
-            (asked.tool.as_str(), asked.summary.as_str()),
-            (ENTER, "Enter plan mode?")
+            (asked.tool.as_str(), asked.topic),
+            (ENTER, Topic::EnterPlan)
         );
-        assert_eq!(asked.rule, None);
 
         let silent = person(deny(None));
         let refused = call(&tool, &silent, 0).await.unwrap_err();
@@ -372,11 +376,12 @@ mod tests {
             "keeps planning"
         );
         let asked = keep.asked.lock().unwrap().remove(0);
-        assert_eq!(
-            (asked.tool.as_str(), asked.summary.as_str()),
-            (EXIT, "Exit plan mode?")
-        );
-        assert_eq!(asked.reason, "# Plan\n\n1. Fix it\n");
+        assert_eq!(asked.tool, EXIT);
+        let shown = Topic::ExitPlan {
+            plan: Some("# Plan\n\n1. Fix it\n".to_owned()),
+            file: Some(file.display().to_string()),
+        };
+        assert_eq!(asked.topic, shown);
 
         let approved = call(&tool, &yes, 0).await.unwrap().text();
         assert_eq!(
@@ -396,6 +401,66 @@ mod tests {
             sub.content()
                 .text()
                 .starts_with("Only the main conversation")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_person_picks_the_mode_an_approved_plan_goes_on_in() {
+        for (picked, mode) in [
+            (ApprovedMode::AcceptEdits, PermissionMode::AcceptEdits),
+            (ApprovedMode::Default, PermissionMode::Default),
+        ] {
+            let (_dir, plans) = plans(PermissionMode::DontAsk);
+            plans.permissions().enter_plan();
+            let tool = ExitPlanMode::new(plans.clone());
+
+            call(&tool, &person(Answer::AllowIn { mode: picked }), 0)
+                .await
+                .unwrap();
+
+            assert_eq!(plans.permissions().mode(), mode, "{picked:?}");
+        }
+    }
+
+    /// Leaves plan mode with Shift+Tab while the plan is shown, then approves it.
+    struct ShiftTab(Permissions);
+
+    impl Approver for ShiftTab {
+        fn ask(&self, _question: Question) -> BoxFuture<'static, Answer> {
+            self.0.cycle_mode();
+            Box::pin(async {
+                Answer::AllowIn {
+                    mode: ApprovedMode::AcceptEdits,
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_plan_approved_after_plan_mode_ended_is_not_approved() {
+        let (_dir, plans) = plans(PermissionMode::Plan);
+        let tool = ExitPlanMode::new(plans.clone());
+        let caller = Caller {
+            session: "s".into(),
+            ..Caller::default()
+        };
+        let approver = Arc::new(ShiftTab(plans.permissions().clone())) as Arc<dyn Approver>;
+
+        let call = CALLER.scope(caller, tool.call_content(json!({})));
+        let refused = APPROVER.scope(approver, call).await.unwrap_err();
+
+        assert!(
+            refused
+                .content()
+                .text()
+                .starts_with("You are not in plan mode."),
+            "{}",
+            refused.content().text()
+        );
+        assert_eq!(
+            plans.permissions().mode(),
+            PermissionMode::Default,
+            "Shift+Tab's mode"
         );
     }
 

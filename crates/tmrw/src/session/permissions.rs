@@ -16,7 +16,10 @@ use tmrw_policy::{
 };
 use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::{Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
-use tmrw_tools::{Answer, Bash, CALLER, Caller, Failure, Question, Tool, WorkingDirs, ask_user};
+use tmrw_tools::{
+    Answer, ApprovedMode, Bash, CALLER, Caller, Failure, Question, Tool, Topic, WorkingDirs,
+    ask_user,
+};
 
 use super::hooks::{CallHooks, ToolHooks, replaced_output, with_reminders};
 use super::prompt_tool::PromptTool;
@@ -280,15 +283,21 @@ impl Permissions {
         self.write().switch(PermissionMode::Plan);
     }
 
-    /// Leaves plan mode for `mode`, or, without one, for the mode it was entered from, and
-    /// returns the mode the session is in. A session that is not in plan mode stays as it is.
-    pub fn leave_plan(&self, mode: Option<PermissionMode>) -> PermissionMode {
+    /// Leaves plan mode for the mode an approved plan goes on in, or, without one, for the mode
+    /// plan mode was entered from, and returns the mode the session is in. `None` when the
+    /// session is no longer in plan mode (Shift+Tab while the plan was shown): nothing changes.
+    pub fn leave_plan(&self, approved: Option<ApprovedMode>) -> Option<PermissionMode> {
         let mut live = self.write();
-        if live.mode == PermissionMode::Plan {
-            let next = mode.unwrap_or(live.before_plan);
-            live.switch(next);
+        if live.mode != PermissionMode::Plan {
+            return None;
         }
-        live.mode
+        let next = match approved {
+            Some(ApprovedMode::AcceptEdits) => PermissionMode::AcceptEdits,
+            Some(ApprovedMode::Default) => PermissionMode::Default,
+            None => live.before_plan,
+        };
+        live.switch(next);
+        Some(next)
     }
 
     /// Lets the calls of `session` read and write `file`, its plan file, with no question.
@@ -544,16 +553,20 @@ impl Permissions {
         }
         let question = Question {
             tool: tool.to_owned(),
-            summary: summarize(tool, &input),
-            reason: ask.reason().to_owned(),
-            // An allow rule would not stop the question for a protected path, nor in plan mode:
-            // none is offered.
-            rule,
             agent: None,
+            topic: Topic::Call {
+                summary: summarize(tool, &input),
+                reason: ask.reason().to_owned(),
+                // An allow rule would not stop the question for a protected path, nor in plan
+                // mode: none is offered.
+                rule,
+            },
         };
         match ask_user(question).await {
             None => Err(self.unanswered(ask)),
             Some(Answer::Allow) => Ok(input),
+            // A call takes no mode to work in: the desk refuses such an answer already.
+            Some(Answer::AllowIn { .. }) => Err(declined(tool, None)),
             Some(Answer::Deny { instruction }) => Err(declined(tool, instruction.as_deref())),
         }
     }
@@ -1259,8 +1272,11 @@ mod tests {
         );
         let asked = yes.asked.lock().unwrap().remove(0);
         assert_eq!(asked.tool, "Bash");
-        assert_eq!(asked.summary, "git log --oneline");
-        assert_eq!(asked.rule.as_deref(), Some("Bash(git log:*)"));
+        let Topic::Call { summary, rule, .. } = &asked.topic else {
+            panic!("{asked:?}");
+        };
+        assert_eq!(summary, "git log --oneline");
+        assert_eq!(rule.as_deref(), Some("Bash(git log:*)"));
         assert_eq!(asked.agent, None);
 
         let no = Person::new(Answer::Deny {
@@ -1317,6 +1333,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_call_takes_no_mode_to_work_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::Default);
+        let edits = Person::new(Answer::AllowIn {
+            mode: ApprovedMode::AcceptEdits,
+        });
+
+        let refusal = admit_with(&edits, &p, "Edit", json!({ "file_path": "a.rs" }))
+            .await
+            .unwrap_err();
+
+        assert!(refusal.starts_with(DENIED_PREFIX), "{refusal}");
+        assert_eq!(p.mode(), PermissionMode::Default);
+    }
+
+    #[test]
+    fn plan_mode_is_left_only_from_plan_mode() {
+        let p = permissions(PermissionMode::AcceptEdits, &[], &[]);
+        assert_eq!(p.leave_plan(Some(ApprovedMode::Default)), None);
+        assert_eq!(p.mode(), PermissionMode::AcceptEdits);
+
+        p.enter_plan();
+        assert_eq!(
+            p.leave_plan(Some(ApprovedMode::Default)),
+            Some(PermissionMode::Default)
+        );
+        p.enter_plan();
+        assert_eq!(
+            p.leave_plan(None),
+            Some(PermissionMode::Default),
+            "entered from it"
+        );
+    }
+
+    #[tokio::test]
     async fn a_protected_path_is_put_to_the_person_with_no_rule_to_remember_and_refused_headless() {
         let dir = tempfile::tempdir().unwrap();
         let p = at_terminal(dir.path(), PermissionMode::AcceptEdits);
@@ -1332,7 +1383,10 @@ mod tests {
                 .is_ok()
         );
         let asked = person.asked.lock().unwrap().remove(0);
-        assert_eq!(asked.rule, None, "an allow rule cannot stop this question");
+        assert!(
+            matches!(asked.topic, Topic::Call { rule: None, .. }),
+            "an allow rule cannot stop this question"
+        );
 
         let headless = Permissions::with_flags(
             Policy::new(Mode::AcceptEdits, dir.path(), None),

@@ -8,8 +8,9 @@
 
 use std::collections::VecDeque;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
-use tmrw_core::Question;
+use tmrw_core::{Question, Topic};
 
 /// What the host does with the permissions of the session, outside the core's events.
 pub trait PermissionControl: Send + Sync {
@@ -33,8 +34,20 @@ pub trait PermissionControl: Send + Sync {
     fn may_attach(&self, path: &Path) -> bool;
 }
 
+/// How long a question that comes up ignores the keys: a key meant for the input that the
+/// question took the place of answers nothing.
+pub const SETTLE: Duration = Duration::from_millis(500);
+
+/// What the user can choose: the choices of each kind of question are its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
+    Call(CallChoice),
+    EnterPlan(EnterChoice),
+    ExitPlan(PlanChoice),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallChoice {
     /// Run this call.
     Yes,
     /// Run this call and the ones the rule of the question covers.
@@ -43,14 +56,74 @@ pub enum Choice {
     No,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnterChoice {
+    /// Plan before coding.
+    Enter,
+    /// Start implementing now.
+    Decline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanChoice {
+    /// Approve the plan, and accept the edits from then on (`acceptEdits`).
+    AcceptEdits,
+    /// Approve the plan, and approve each edit (`default`).
+    Manual,
+    /// Keep planning, and tell the model what to change.
+    KeepPlanning,
+}
+
+impl Choice {
+    /// The choices of `topic`, in the order shown. `remembers`: the host can save a rule.
+    fn of(topic: &Topic, remembers: bool) -> Vec<Self> {
+        match topic {
+            Topic::Call { rule, .. } => {
+                let mut choices = vec![Self::Call(CallChoice::Yes)];
+                if remembers && rule.is_some() {
+                    choices.push(Self::Call(CallChoice::Always));
+                }
+                choices.push(Self::Call(CallChoice::No));
+                choices
+            }
+            Topic::EnterPlan => vec![
+                Self::EnterPlan(EnterChoice::Enter),
+                Self::EnterPlan(EnterChoice::Decline),
+            ],
+            Topic::ExitPlan { .. } => vec![
+                Self::ExitPlan(PlanChoice::AcceptEdits),
+                Self::ExitPlan(PlanChoice::Manual),
+                Self::ExitPlan(PlanChoice::KeepPlanning),
+            ],
+        }
+    }
+
+    /// The no of `topic`, which Escape picks without a word.
+    fn refusal(topic: &Topic) -> Self {
+        match topic {
+            Topic::Call { .. } => Self::Call(CallChoice::No),
+            Topic::EnterPlan => Self::EnterPlan(EnterChoice::Decline),
+            Topic::ExitPlan { .. } => Self::ExitPlan(PlanChoice::KeepPlanning),
+        }
+    }
+
+    /// The choice opens what the user types for the model.
+    fn says(self) -> bool {
+        matches!(
+            self,
+            Self::Call(CallChoice::No) | Self::ExitPlan(PlanChoice::KeepPlanning)
+        )
+    }
+}
+
 /// What the user decided for one question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decision {
     pub id: String,
     pub choice: Choice,
-    /// The rule of the question, for [`Choice::Always`].
+    /// The rule of the question, for [`CallChoice::Always`].
     pub rule: Option<String>,
-    /// What to do instead, for [`Choice::No`].
+    /// What the user typed for the model, for a choice that says something.
     pub instruction: Option<String>,
 }
 
@@ -68,6 +141,10 @@ pub struct Dialog {
     selected: usize,
     /// What the user types after choosing to say what to do instead.
     instruction: Option<String>,
+    /// When the question in front came up.
+    shown: Option<Instant>,
+    /// How far the plan in front is scrolled, in rows.
+    scroll: usize,
 }
 
 impl Dialog {
@@ -79,11 +156,27 @@ impl Dialog {
     }
 
     pub fn push(&mut self, id: String, question: Question) {
+        if self.queue.is_empty() {
+            self.shown = Some(Instant::now());
+        }
         self.queue.push_back(Pending { id, question });
     }
 
     pub fn is_open(&self) -> bool {
         !self.queue.is_empty()
+    }
+
+    /// Whether the question in front has been up for [`SETTLE`] by `now`: until then the keys go
+    /// nowhere.
+    pub fn settled(&self, now: Instant) -> bool {
+        self.shown
+            .is_none_or(|shown| now.saturating_duration_since(shown) >= SETTLE)
+    }
+
+    /// Takes the keys at once, as if the question had been up for long.
+    #[cfg(test)]
+    pub(crate) fn settle(&mut self) {
+        self.shown = None;
     }
 
     /// The question in front.
@@ -98,13 +191,9 @@ impl Dialog {
 
     /// What the user can choose for the question in front, in the order shown.
     pub fn choices(&self) -> Vec<Choice> {
-        let offers_rule = self.remembers && self.question().is_some_and(|q| q.rule.is_some());
-        let mut choices = vec![Choice::Yes];
-        if offers_rule {
-            choices.push(Choice::Always);
-        }
-        choices.push(Choice::No);
-        choices
+        self.question()
+            .map(|question| Choice::of(&question.topic, self.remembers))
+            .unwrap_or_default()
     }
 
     pub fn selected(&self) -> usize {
@@ -116,6 +205,19 @@ impl Dialog {
         self.instruction.as_deref()
     }
 
+    /// How far the plan in front is scrolled; the view bounds it.
+    pub fn scroll(&self) -> usize {
+        self.scroll
+    }
+
+    pub fn scroll_up(&mut self, rows: usize) {
+        self.scroll = self.scroll.saturating_sub(rows);
+    }
+
+    pub fn scroll_down(&mut self, rows: usize) {
+        self.scroll = self.scroll.saturating_add(rows);
+    }
+
     pub fn up(&mut self) {
         if self.instruction.is_none() {
             self.selected = self.selected.saturating_sub(1);
@@ -124,37 +226,41 @@ impl Dialog {
 
     pub fn down(&mut self) {
         if self.instruction.is_none() {
-            self.selected = (self.selected + 1).min(self.choices().len() - 1);
+            self.selected = (self.selected + 1).min(self.choices().len().saturating_sub(1));
         }
     }
 
-    /// Chooses the `number`th choice shown (from 1) and confirms it. A number that names none
-    /// does nothing.
+    /// The `number`th choice shown (from 1). A call or plan mode's start takes it at once; a plan
+    /// only moves the selection to it, and Enter confirms, so that a stray key approves no plan.
+    /// A number that names none does nothing.
     pub fn pick(&mut self, number: usize) -> Option<Decision> {
         if self.instruction.is_some() || number == 0 || number > self.choices().len() {
             return None;
         }
         self.selected = number - 1;
-        self.confirm()
-    }
-
-    /// Takes the selected choice. Choosing to say what to do instead opens the instruction; the
-    /// next confirmation sends it.
-    pub fn confirm(&mut self) -> Option<Decision> {
-        let choice = *self.choices().get(self.selected)?;
-        match (choice, self.instruction.take()) {
-            (Choice::No, None) => {
-                self.instruction = Some(String::new());
-                None
-            }
-            (Choice::No, Some(text)) => self.resolve(Choice::No, Some(text)),
-            (choice, _) => self.resolve(choice, None),
+        match self.question().map(|question| &question.topic) {
+            Some(Topic::ExitPlan { .. }) => None,
+            _ => self.confirm(),
         }
     }
 
-    /// Escape: no, without an instruction.
+    /// Takes the selected choice. A choice that says something opens what to say; the next
+    /// confirmation sends it.
+    pub fn confirm(&mut self) -> Option<Decision> {
+        let choice = *self.choices().get(self.selected)?;
+        match (choice.says(), self.instruction.take()) {
+            (true, None) => {
+                self.instruction = Some(String::new());
+                None
+            }
+            (_, instruction) => self.resolve(choice, instruction),
+        }
+    }
+
+    /// Escape: no, without a word.
     pub fn refuse(&mut self) -> Option<Decision> {
-        self.resolve(Choice::No, None)
+        let choice = Choice::refusal(&self.question()?.topic);
+        self.resolve(choice, None)
     }
 
     pub fn insert(&mut self, text: &str) {
@@ -174,16 +280,24 @@ impl Dialog {
         self.queue.clear();
         self.selected = 0;
         self.instruction = None;
+        self.scroll = 0;
+        self.shown = None;
     }
 
     fn resolve(&mut self, choice: Choice, instruction: Option<String>) -> Option<Decision> {
         let Pending { id, question } = self.queue.pop_front()?;
         self.selected = 0;
         self.instruction = None;
+        self.scroll = 0;
+        self.shown = (!self.queue.is_empty()).then(Instant::now);
+        let rule = match question.topic {
+            Topic::Call { rule, .. } => rule,
+            _ => None,
+        };
         Some(Decision {
             id,
             choice,
-            rule: question.rule,
+            rule,
             instruction: instruction.filter(|text| !text.trim().is_empty()),
         })
     }
@@ -196,10 +310,12 @@ mod tests {
     fn question(tool: &str, rule: Option<&str>) -> Question {
         Question {
             tool: tool.into(),
-            summary: "ls".into(),
-            reason: "needs approval".into(),
-            rule: rule.map(str::to_owned),
             agent: None,
+            topic: tmrw_core::Topic::Call {
+                summary: "ls".into(),
+                reason: "needs approval".into(),
+                rule: rule.map(str::to_owned),
+            },
         }
     }
 
@@ -218,7 +334,7 @@ mod tests {
         let decision = dialog.confirm().unwrap();
 
         assert_eq!(decision.id, "a");
-        assert_eq!(decision.choice, Choice::Yes);
+        assert_eq!(decision.choice, Choice::Call(CallChoice::Yes));
         assert_eq!(dialog.position(), (1, 1));
         assert_eq!(dialog.question().unwrap().tool, "Edit");
         assert_eq!(dialog.selected(), 0, "the next question starts on yes");
@@ -228,12 +344,22 @@ mod tests {
     fn the_rule_is_offered_only_with_a_rule_and_a_host_that_saves_it() {
         assert_eq!(
             dialog(true).choices(),
-            [Choice::Yes, Choice::Always, Choice::No]
+            [
+                Choice::Call(CallChoice::Yes),
+                Choice::Call(CallChoice::Always),
+                Choice::Call(CallChoice::No)
+            ]
         );
-        assert_eq!(dialog(false).choices(), [Choice::Yes, Choice::No]);
+        assert_eq!(
+            dialog(false).choices(),
+            [Choice::Call(CallChoice::Yes), Choice::Call(CallChoice::No)]
+        );
         let mut no_rule = Dialog::new(true);
         no_rule.push("a".into(), question("Bash", None));
-        assert_eq!(no_rule.choices(), [Choice::Yes, Choice::No]);
+        assert_eq!(
+            no_rule.choices(),
+            [Choice::Call(CallChoice::Yes), Choice::Call(CallChoice::No)]
+        );
     }
 
     #[test]
@@ -243,7 +369,7 @@ mod tests {
 
         let decision = dialog.confirm().unwrap();
 
-        assert_eq!(decision.choice, Choice::Always);
+        assert_eq!(decision.choice, Choice::Call(CallChoice::Always));
         assert_eq!(decision.rule.as_deref(), Some("Bash(ls:*)"));
     }
 
@@ -268,7 +394,7 @@ mod tests {
         dialog.insert("w");
         let decision = dialog.confirm().unwrap();
 
-        assert_eq!(decision.choice, Choice::No);
+        assert_eq!(decision.choice, Choice::Call(CallChoice::No));
         assert_eq!(decision.instruction.as_deref(), Some("use git shw"));
         assert!(!dialog.is_open());
     }
@@ -281,7 +407,7 @@ mod tests {
 
         let decision = dialog.confirm().unwrap();
 
-        assert_eq!(decision.choice, Choice::No);
+        assert_eq!(decision.choice, Choice::Call(CallChoice::No));
         assert_eq!(decision.instruction, None);
     }
 
@@ -293,7 +419,7 @@ mod tests {
 
         let decision = dialog.refuse().unwrap();
 
-        assert_eq!(decision.choice, Choice::No);
+        assert_eq!(decision.choice, Choice::Call(CallChoice::No));
         assert_eq!(decision.instruction, None);
         assert_eq!(dialog.refuse(), None, "nothing is left to refuse");
     }
@@ -305,7 +431,10 @@ mod tests {
         assert_eq!(dialog.pick(3), None, "two choices are shown");
         assert!(dialog.is_open());
 
-        assert_eq!(dialog.pick(1).unwrap().choice, Choice::Yes);
+        assert_eq!(
+            dialog.pick(1).unwrap().choice,
+            Choice::Call(CallChoice::Yes)
+        );
     }
 
     #[test]
@@ -315,6 +444,107 @@ mod tests {
         assert_eq!(dialog.instruction(), None);
         dialog.up();
         assert_eq!(dialog.selected(), 0);
+    }
+
+    fn plan_question(topic: Topic) -> Question {
+        Question {
+            tool: "ExitPlanMode".into(),
+            agent: None,
+            topic,
+        }
+    }
+
+    fn plan_dialog() -> Dialog {
+        let mut dialog = Dialog::new(true);
+        let plan = Topic::ExitPlan {
+            plan: Some("# Plan".into()),
+            file: None,
+        };
+        for _ in 0..3 {
+            dialog.push("p".into(), plan_question(plan.clone()));
+        }
+        dialog
+    }
+
+    #[test]
+    fn a_plan_is_approved_with_edits_accepted_or_one_by_one_or_kept_with_what_to_change() {
+        let mut dialog = plan_dialog();
+        assert_eq!(
+            dialog.choices(),
+            [
+                Choice::ExitPlan(PlanChoice::AcceptEdits),
+                Choice::ExitPlan(PlanChoice::Manual),
+                Choice::ExitPlan(PlanChoice::KeepPlanning)
+            ]
+        );
+
+        let first = dialog.confirm().unwrap();
+        assert_eq!(first.choice, Choice::ExitPlan(PlanChoice::AcceptEdits));
+        dialog.down();
+        assert_eq!(
+            dialog.confirm().unwrap().choice,
+            Choice::ExitPlan(PlanChoice::Manual)
+        );
+        dialog.down();
+        dialog.down();
+        assert_eq!(dialog.confirm(), None, "keeping on opens what to change");
+        dialog.insert("add tests");
+        let kept = dialog.confirm().unwrap();
+        assert_eq!(kept.choice, Choice::ExitPlan(PlanChoice::KeepPlanning));
+        assert_eq!(kept.instruction.as_deref(), Some("add tests"));
+    }
+
+    #[test]
+    fn a_number_only_moves_to_a_choice_of_a_plan_and_enter_confirms() {
+        let mut dialog = plan_dialog();
+
+        assert_eq!(dialog.pick(2), None, "a stray digit approves nothing");
+        assert_eq!(dialog.selected(), 1);
+        assert_eq!(
+            dialog.confirm().unwrap().choice,
+            Choice::ExitPlan(PlanChoice::Manual)
+        );
+    }
+
+    #[test]
+    fn escape_keeps_planning_without_a_word() {
+        let mut dialog = plan_dialog();
+        let refused = dialog.refuse().unwrap();
+        assert_eq!(refused.choice, Choice::ExitPlan(PlanChoice::KeepPlanning));
+        assert_eq!(refused.instruction, None);
+    }
+
+    #[test]
+    fn declining_plan_mode_starts_now_with_nothing_to_say() {
+        let mut dialog = Dialog::new(true);
+        dialog.push("e".into(), plan_question(Topic::EnterPlan));
+        assert_eq!(
+            dialog.choices(),
+            [
+                Choice::EnterPlan(EnterChoice::Enter),
+                Choice::EnterPlan(EnterChoice::Decline)
+            ]
+        );
+
+        let decision = dialog.pick(2).unwrap();
+
+        assert_eq!(decision.choice, Choice::EnterPlan(EnterChoice::Decline));
+        assert_eq!(decision.instruction, None);
+    }
+
+    #[test]
+    fn a_question_that_comes_up_takes_no_key_for_half_a_second() {
+        let mut dialog = plan_dialog();
+        let now = Instant::now();
+        assert!(!dialog.settled(now));
+        assert!(dialog.settled(now + SETTLE));
+
+        dialog.settle();
+        dialog.confirm();
+        assert!(
+            !dialog.settled(Instant::now()),
+            "the next question settles anew"
+        );
     }
 
     #[test]

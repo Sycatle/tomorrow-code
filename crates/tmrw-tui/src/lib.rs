@@ -40,7 +40,9 @@ pub use files::FileIndex;
 pub use host::{Opened, SessionEntry, SessionHost, Switch};
 pub use keymap::Keymap;
 pub use login::Login;
-pub use permission::{Choice, Decision, Dialog, PermissionControl};
+pub use permission::{
+    CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
+};
 pub use run::run;
 pub use shell::{Shell, ShellOutput};
 pub use statusline::StatusCommand;

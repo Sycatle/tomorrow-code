@@ -14,6 +14,12 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::{Event, SessionId};
 
+/// A question that waits for its answer.
+struct Waiter {
+    question: Question,
+    reply: oneshot::Sender<Answer>,
+}
+
 #[derive(Clone)]
 pub(crate) struct Desk {
     shared: Arc<Shared>,
@@ -22,7 +28,8 @@ pub(crate) struct Desk {
 struct Shared {
     session: SessionId,
     events: mpsc::Sender<Event>,
-    pending: Mutex<HashMap<String, oneshot::Sender<Answer>>>,
+    /// The questions waiting, with what each can take for an answer.
+    pending: Mutex<HashMap<String, Waiter>>,
     next: AtomicU64,
 }
 
@@ -38,18 +45,24 @@ impl Desk {
         }
     }
 
-    /// Gives `answer` to the call that waits for `id`. Nothing happens when none does.
+    /// Gives `answer` to the call that waits for `id`. Nothing happens when none does. An
+    /// answer the question does not take (a mode to work in, for a call) is a refusal: no client
+    /// changes what the question does not offer.
     pub(crate) fn answer(&self, id: &str, answer: Answer) {
         let waiting = self.shared.pending().remove(id);
-        if let Some(waiting) = waiting {
+        if let Some(Waiter { question, reply }) = waiting {
+            let answer = match question.accepts(&answer) {
+                true => answer,
+                false => refused(),
+            };
             // The call was cancelled meanwhile: nobody needs the answer.
-            let _ = waiting.send(answer);
+            let _ = reply.send(answer);
         }
     }
 }
 
 impl Shared {
-    fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<String, oneshot::Sender<Answer>>> {
+    fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<String, Waiter>> {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -76,7 +89,11 @@ impl Approver for Desk {
         Box::pin(async move {
             let id = format!("perm-{}", shared.next.fetch_add(1, Ordering::Relaxed));
             let (answer, reply) = oneshot::channel();
-            shared.pending().insert(id.clone(), answer);
+            let waiter = Waiter {
+                question: question.clone(),
+                reply: answer,
+            };
+            shared.pending().insert(id.clone(), waiter);
             let _waiting = Waiting {
                 shared: shared.clone(),
                 id: id.clone(),
@@ -91,5 +108,48 @@ impl Approver for Desk {
             }
             reply.await.unwrap_or_else(|_| refused())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tmrw_tools::{ApprovedMode, Topic};
+
+    use super::*;
+
+    async fn answered(topic: Topic, answer: Answer) -> Answer {
+        let (events, mut sent) = mpsc::channel(4);
+        let desk = Desk::new(SessionId("s".into()), events);
+        let question = Question {
+            tool: "t".into(),
+            agent: None,
+            topic,
+        };
+        let asked = tokio::spawn(desk.ask(question));
+        let Some(Event::PermissionRequest { id, .. }) = sent.recv().await else {
+            panic!("a question is sent");
+        };
+        desk.answer(&id, answer);
+        asked.await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_answer_the_question_does_not_take_is_a_refusal() {
+        let mode = Answer::AllowIn {
+            mode: ApprovedMode::AcceptEdits,
+        };
+        let call = Topic::Call {
+            summary: "ls".into(),
+            reason: "r".into(),
+            rule: None,
+        };
+        assert_eq!(answered(call.clone(), mode.clone()).await, refused());
+        assert_eq!(answered(Topic::EnterPlan, mode.clone()).await, refused());
+        assert_eq!(answered(call, Answer::Allow).await, Answer::Allow);
+        let plan = Topic::ExitPlan {
+            plan: None,
+            file: None,
+        };
+        assert_eq!(answered(plan, mode.clone()).await, mode);
     }
 }

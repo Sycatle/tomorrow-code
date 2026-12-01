@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tmrw_config::{Lang, Report, SettingsStore};
-use tmrw_core::{Answer, Command, Event};
+use tmrw_core::{Answer, ApprovedMode, Command, Event, Topic};
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
 use crate::cache::LineCache;
@@ -21,7 +21,9 @@ use crate::keymap::Keymap;
 use crate::login::Login;
 use crate::mentions;
 use crate::pager::Pager;
-use crate::permission::{Choice, Decision, Dialog, PermissionControl};
+use crate::permission::{
+    CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
+};
 use crate::picker::{Choice as Picked, Picker};
 use crate::shell::{self, Shell, ShellOutput, ShellRun};
 use crate::slash::{self, Dispatch};
@@ -31,6 +33,9 @@ use crate::theme::Theme;
 use crate::viewport::Viewport;
 use crate::welcome_panel::{Choice as WelcomeChoice, WelcomePanel};
 use crate::workspace::{Job, JobOutcome, Workspace};
+
+/// The rows PgUp and PgDn move a plan to approve by.
+const PLAN_PAGE: usize = 10;
 
 /// What the user asks for. One per key; see [`crate::controller`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -608,6 +613,12 @@ impl App {
     }
 
     /// The permission questions waiting for the user.
+    /// Lets the question in front take keys at once, as if it had been up for long.
+    #[cfg(test)]
+    pub(crate) fn settle_dialog(&mut self) {
+        self.dialog.settle();
+    }
+
     pub fn dialog(&self) -> &Dialog {
         &self.dialog
     }
@@ -824,6 +835,20 @@ impl App {
     /// Does what the user asked. Returns the command for the core, if the action needs one.
     pub fn apply(&mut self, action: Action) -> Option<Command> {
         let hint = self.hint.take();
+        // A plan to approve scrolls with the page keys, the conversation does not.
+        if self.reads_plan() {
+            match action {
+                Action::PageUp => {
+                    self.dialog.scroll_up(PLAN_PAGE);
+                    return None;
+                }
+                Action::PageDown => {
+                    self.dialog.scroll_down(PLAN_PAGE);
+                    return None;
+                }
+                _ => {}
+            }
+        }
         // A question of the core comes before everything else the user could be doing.
         if self.dialog.is_open()
             && !matches!(
@@ -1007,6 +1032,10 @@ impl App {
     /// What the user does while a permission question is open: the keys go to the dialog, not to
     /// the input.
     fn answer(&mut self, action: Action) -> Option<Command> {
+        // A key meant for the input the question just took the place of answers nothing.
+        if !self.dialog.settled(Instant::now()) {
+            return None;
+        }
         let decision = match action {
             Action::Insert(ch) => match ch.to_digit(10).and_then(|n| usize::try_from(n).ok()) {
                 Some(number) if self.dialog.instruction().is_none() => self.dialog.pick(number),
@@ -1047,14 +1076,31 @@ impl App {
             instruction,
         } = decision;
         let answer = match choice {
-            Choice::Yes => Answer::Allow,
-            Choice::Always => {
+            Choice::Call(CallChoice::Yes) | Choice::EnterPlan(EnterChoice::Enter) => Answer::Allow,
+            Choice::Call(CallChoice::Always) => {
                 self.remember(rule);
                 Answer::Allow
             }
-            Choice::No => Answer::Deny { instruction },
+            Choice::Call(CallChoice::No) | Choice::ExitPlan(PlanChoice::KeepPlanning) => {
+                Answer::Deny { instruction }
+            }
+            Choice::EnterPlan(EnterChoice::Decline) => Answer::Deny { instruction: None },
+            Choice::ExitPlan(PlanChoice::AcceptEdits) => Answer::AllowIn {
+                mode: ApprovedMode::AcceptEdits,
+            },
+            Choice::ExitPlan(PlanChoice::Manual) => Answer::AllowIn {
+                mode: ApprovedMode::Default,
+            },
         };
         Some(Command::Permission { id, answer })
+    }
+
+    /// A plan to approve is in front.
+    fn reads_plan(&self) -> bool {
+        matches!(
+            self.dialog.question().map(|question| &question.topic),
+            Some(Topic::ExitPlan { .. })
+        )
     }
 
     fn remember(&mut self, rule: Option<String>) {
@@ -1218,7 +1264,7 @@ impl App {
 mod tests {
     use std::sync::Mutex;
 
-    use tmrw_core::{Question, SessionId};
+    use tmrw_core::{Question, SessionId, Topic};
     use tmrw_provider::StopReason;
 
     use super::*;
@@ -1404,10 +1450,12 @@ mod tests {
             id: id.into(),
             question: Question {
                 tool: "Bash".into(),
-                summary: "cargo test".into(),
-                reason: "needs approval".into(),
-                rule: rule.map(str::to_owned),
                 agent: None,
+                topic: tmrw_core::Topic::Call {
+                    summary: "cargo test".into(),
+                    reason: "needs approval".into(),
+                    rule: rule.map(str::to_owned),
+                },
             },
         }
     }
@@ -1417,7 +1465,19 @@ mod tests {
         type_text(&mut app, "go");
         app.apply(Action::Submit);
         app.on_event(&request("perm-1", Some("Bash(cargo test:*)")));
+        app.settle_dialog();
         app
+    }
+
+    #[test]
+    fn a_key_that_comes_right_after_the_question_answers_nothing() {
+        let mut app = app().with_control(Arc::new(Fake::default()));
+        type_text(&mut app, "go");
+        app.apply(Action::Submit);
+        app.on_event(&request("perm-1", Some("Bash(cargo test:*)")));
+
+        assert_eq!(app.apply(Action::Submit), None);
+        assert!(app.dialog().is_open());
     }
 
     #[test]
@@ -1457,7 +1517,10 @@ mod tests {
         app.apply(Action::Insert('1'));
 
         assert_eq!(app.dialog().position(), (1, 1));
-        assert_eq!(app.dialog().question().unwrap().rule, None);
+        assert!(matches!(
+            app.dialog().question().unwrap().topic,
+            Topic::Call { rule: None, .. }
+        ));
     }
 
     #[test]
@@ -1492,6 +1555,58 @@ mod tests {
                 }
             })
         );
+    }
+
+    fn plan_asked(app: &mut App) {
+        type_text(app, "go");
+        app.apply(Action::Submit);
+        app.on_event(&Event::PermissionRequest {
+            session_id: SessionId("s".into()),
+            id: "perm-1".into(),
+            question: Question {
+                tool: "ExitPlanMode".into(),
+                agent: None,
+                topic: Topic::ExitPlan {
+                    plan: Some((1..=60).map(|n| format!("{n}\n")).collect()),
+                    file: None,
+                },
+            },
+        });
+        app.settle_dialog();
+    }
+
+    #[test]
+    fn an_approved_plan_names_the_mode_the_work_goes_on_in() {
+        for (key, mode) in [
+            ('1', ApprovedMode::AcceptEdits),
+            ('2', ApprovedMode::Default),
+        ] {
+            let mut app = app().with_control(Arc::new(Fake::default()));
+            plan_asked(&mut app);
+
+            assert_eq!(app.apply(Action::Insert(key)), None, "a digit only selects");
+            let command = app.apply(Action::Submit);
+
+            assert_eq!(
+                command,
+                Some(Command::Permission {
+                    id: "perm-1".into(),
+                    answer: Answer::AllowIn { mode },
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn the_page_keys_scroll_a_plan_and_not_the_conversation() {
+        let mut app = app().with_control(Arc::new(Fake::default()));
+        plan_asked(&mut app);
+
+        app.apply(Action::PageDown);
+        app.apply(Action::PageDown);
+        app.apply(Action::PageUp);
+
+        assert_eq!(app.dialog().scroll(), PLAN_PAGE);
     }
 
     #[test]
@@ -1549,7 +1664,10 @@ mod tests {
         app.apply(Action::Submit);
         app.on_event(&request("perm-1", Some("Bash(cargo test:*)")));
 
-        assert_eq!(app.dialog().choices(), [Choice::Yes, Choice::No]);
+        assert_eq!(
+            app.dialog().choices(),
+            [Choice::Call(CallChoice::Yes), Choice::Call(CallChoice::No)]
+        );
     }
 
     #[test]

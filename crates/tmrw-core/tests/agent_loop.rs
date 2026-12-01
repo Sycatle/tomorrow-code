@@ -816,13 +816,15 @@ impl Tool for Ask {
         Box::pin(async {
             let question = Question {
                 tool: "Ask".into(),
-                summary: "rm -rf build".into(),
-                reason: "needs approval".into(),
-                rule: Some("Ask".into()),
                 agent: None,
+                topic: tmrw_core::Topic::Call {
+                    summary: "rm -rf build".into(),
+                    reason: "needs approval".into(),
+                    rule: Some("Ask".into()),
+                },
             };
             match ask_user(question).await {
-                Some(Answer::Allow) => Ok("allowed".into()),
+                Some(Answer::Allow | Answer::AllowIn { .. }) => Ok("allowed".into()),
                 Some(Answer::Deny { instruction }) => Err(format!("denied: {instruction:?}")),
                 None => Err("nobody to ask".into()),
             }
@@ -894,7 +896,9 @@ async fn a_tool_that_asks_waits_for_the_answer_and_runs_on_allow() {
     core.prompt("go").await;
     let (id, question) = core.request().await;
     assert_eq!(id, "perm-1");
-    assert_eq!(question.summary, "rm -rf build");
+    assert!(
+        matches!(&question.topic, tmrw_core::Topic::Call { summary, .. } if summary == "rm -rf build")
+    );
     assert_eq!(question.agent, None);
     core.reply(&id, Answer::Allow).await;
 
@@ -970,10 +974,12 @@ async fn an_interrupt_ends_a_turn_that_waits_for_an_answer_and_a_late_answer_is_
 async fn a_tool_without_anyone_to_ask_is_told_so() {
     let question = Question {
         tool: "Ask".into(),
-        summary: String::new(),
-        reason: String::new(),
-        rule: None,
         agent: None,
+        topic: tmrw_core::Topic::Call {
+            summary: String::new(),
+            reason: String::new(),
+            rule: None,
+        },
     };
 
     assert_eq!(ask_user(question).await, None);

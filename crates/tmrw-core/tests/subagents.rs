@@ -220,13 +220,15 @@ impl Tool for AskingBash {
         Box::pin(async {
             let question = Question {
                 tool: "Bash".into(),
-                summary: "ls".into(),
-                reason: "needs approval".into(),
-                rule: None,
                 agent: None,
+                topic: tmrw_core::Topic::Call {
+                    summary: "ls".into(),
+                    reason: "needs approval".into(),
+                    rule: None,
+                },
             };
             match ask_user(question).await {
-                Some(Answer::Allow) => Ok("allowed".into()),
+                Some(Answer::Allow | Answer::AllowIn { .. }) => Ok("allowed".into()),
                 Some(Answer::Deny { .. }) => Err("refused".into()),
                 None => Err("nobody to ask".into()),
             }

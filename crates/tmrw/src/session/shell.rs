@@ -89,10 +89,12 @@ mod tests {
             Box::pin(async move {
                 let question = Question {
                     tool: "Bash".into(),
-                    summary: String::new(),
-                    reason: "needs approval".into(),
-                    rule: None,
                     agent: None,
+                    topic: tmrw_tools::Topic::Call {
+                        summary: String::new(),
+                        reason: "needs approval".into(),
+                        rule: None,
+                    },
                 };
                 let command = input["command"].as_str().unwrap_or_default().to_owned();
                 match ask_user(question).await {
