@@ -303,6 +303,19 @@ mod tests {
     }
 
     #[test]
+    fn a_reminder_after_the_prompt_is_no_prompt_and_keeps_the_chapter_open() {
+        let mut history = worked();
+        history.open_chapter("the summary", &[]);
+        history.record(text(Role::User, "next"));
+        history.record(text(
+            Role::User,
+            "<system-reminder>\nPlan mode is active.\n</system-reminder>",
+        ));
+
+        assert!(history.abandon_chapter().is_some(), "/full still goes back");
+    }
+
+    #[test]
     fn a_compaction_closes_the_chapter() {
         let mut history = worked();
         history.open_chapter("the summary", &[]);

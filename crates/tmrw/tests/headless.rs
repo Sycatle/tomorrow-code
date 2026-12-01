@@ -640,6 +640,113 @@ async fn a_tool_that_needs_approval_is_refused_in_default_mode_with_exit_zero() 
     );
 }
 
+/// The text of the system messages of `request`, in order.
+fn system_texts(request: &Request) -> Vec<String> {
+    request
+        .messages
+        .messages()
+        .into_iter()
+        .filter(|message| message.role() == Role::System)
+        .flat_map(|message| message.message().content)
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn plan_mode_tells_the_model_its_rules_after_the_prompt_and_refuses_file_changes() {
+    let sandbox = Sandbox::new();
+    let target = sandbox.work().join("a.txt");
+    let provider = Scripted::declaring(
+        vec![
+            tool_reply(
+                "toolu_1",
+                "Write",
+                json!({ "file_path": target, "content": "x" }),
+            ),
+            tool_reply("toolu_2", "ExitPlanMode", json!({})),
+            text_reply("Here is the plan."),
+        ],
+        Capabilities {
+            cache: CacheMode::Breakpoints,
+            deferred_tools: true,
+            system_messages: true,
+            ..Capabilities::default()
+        },
+    );
+
+    let outcome = sandbox
+        .run(
+            &[
+                "plan the fix",
+                "--permission-mode",
+                "plan",
+                "--output-format",
+                "json",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert!(!target.exists());
+    let requests = provider.requests();
+    // Claude Code disables both tools in `-p`: nobody is there to approve.
+    let names = requests[0]
+        .tools
+        .iter()
+        .map(|spec| spec.name.as_str())
+        .collect::<Vec<_>>();
+    assert!(!names.contains(&"EnterPlanMode") && !names.contains(&"ExitPlanMode"));
+    let last = requests[0].messages.last().unwrap().role();
+    assert_eq!(last, Role::System, "after the prompt");
+    let told = system_texts(&requests[0]);
+    assert_eq!(told.len(), 1);
+    assert!(told[0].starts_with("Plan mode is active."), "{}", told[0]);
+    let plans = sandbox.dir.path().join("home/.config/tmrw/plans");
+    assert!(
+        told[0].contains(&format!(
+            "No plan file exists yet. You should create your plan at {}/plan-the-fix-",
+            plans.display()
+        )),
+        "{}",
+        told[0]
+    );
+    // The rules are told once: nothing follows the refusal.
+    assert_eq!(system_texts(&requests[1]), told);
+    let results = requests[1].messages.last().unwrap().message().content;
+    match &results[0] {
+        ContentBlock::ToolResult {
+            content, is_error, ..
+        } => {
+            assert!(is_error);
+            assert_eq!(
+                content.text(),
+                format!("Cannot write to {} while in plan mode.", target.display())
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    let exit = requests[2].messages.last().unwrap().message().content;
+    match &exit[0] {
+        ContentBlock::ToolResult {
+            content, is_error, ..
+        } => {
+            assert!(is_error);
+            assert_eq!(
+                content.text(),
+                "Error: No such tool available: ExitPlanMode. ExitPlanMode is disabled for this \
+                 session, in subagents as well as here."
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    let result: Value = serde_json::from_str(outcome.out.trim()).unwrap();
+    assert_eq!(result["permission_denials"][0]["tool_name"], "Write");
+}
+
 #[tokio::test]
 async fn allowed_tools_let_a_matching_command_run() {
     let sandbox = Sandbox::new();

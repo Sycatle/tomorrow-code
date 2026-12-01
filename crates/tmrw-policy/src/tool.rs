@@ -28,7 +28,8 @@ pub(crate) enum ToolKind {
     /// `Task`, and `Agent` as Claude Code calls it since 2.1.63.
     Agent,
     Skill,
-    /// A tool that only manages the session (`TodoWrite`, the task list, `TaskStop`).
+    /// A tool that only manages the session (`TodoWrite`, the task list, `TaskStop`), or asks
+    /// the person by itself (`EnterPlanMode`, `ExitPlanMode`).
     Passive,
     Mcp,
     Other,
@@ -49,9 +50,8 @@ impl ToolKind {
             "WebFetch" => Self::Web,
             "Agent" | "Task" => Self::Agent,
             "Skill" => Self::Skill,
-            "TodoWrite" | "TaskCreate" | "TaskGet" | "TaskList" | "TaskUpdate" | "TaskStop" => {
-                Self::Passive
-            }
+            "TodoWrite" | "TaskCreate" | "TaskGet" | "TaskList" | "TaskUpdate" | "TaskStop"
+            | "EnterPlanMode" | "ExitPlanMode" => Self::Passive,
             _ if name.starts_with("mcp__") => Self::Mcp,
             _ => Self::Other,
         }

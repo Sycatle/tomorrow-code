@@ -39,6 +39,9 @@ pub struct Target {
     /// The tool the main conversation gives its answer through (`--json-schema`); subagents
     /// answer in text.
     pub output: Option<Arc<dyn Tool>>,
+    /// Tools this client does not offer, which a call names as disabled rather than unknown
+    /// (`claude -p` has no plan tools), in the main conversation and the subagents alike.
+    pub disabled: Vec<&'static str>,
     /// The task list the model keeps: Claude Code's `TaskCreate` tools, or `TodoWrite` when
     /// `CLAUDE_CODE_ENABLE_TASKS` turns them off.
     pub tasks: TaskTools,
@@ -112,6 +115,7 @@ pub fn registry(
         deferred: services.deferred(),
         checkpoints: recording.checkpoints,
         selection: target.selection,
+        disabled: target.disabled,
         tasks: target.tasks,
         boards: target.boards.clone(),
     });
@@ -186,6 +190,7 @@ struct Host {
     deferred: DeferredTools,
     checkpoints: Option<Arc<Checkpoints>>,
     selection: ToolSelection,
+    disabled: Vec<&'static str>,
     tasks: TaskTools,
     /// A subagent is put on the board of the conversation that launches it.
     boards: TaskBoards,
@@ -209,6 +214,9 @@ impl Host {
         let profile = &active.profile;
         let capabilities = self.provider.capabilities(&active.model);
         let mut tools = ToolRegistry::new();
+        for name in &self.disabled {
+            tools.disable(name);
+        }
         let files = FileState::default();
         tools.register(Guarded::new(Read::new(files.clone()), &self.guard));
         tools.register(Guarded::new(Grep::new(self.cwd.clone()), &self.guard));

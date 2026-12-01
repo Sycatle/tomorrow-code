@@ -786,6 +786,16 @@ impl App {
             Event::PermissionRequest { id, question, .. } => {
                 self.dialog.push(id.clone(), question.clone())
             }
+            // A tool may have changed the mode: `EnterPlanMode`, an approved plan.
+            Event::ToolResult { .. } => {
+                if let Some(control) = &self.control {
+                    let mode = control.mode();
+                    if mode != self.header.permission_mode {
+                        self.header.permission_mode = mode;
+                        self.status_line.invalidate();
+                    }
+                }
+            }
             Event::Context { report, .. } => {
                 let page = ContextPage {
                     report,
@@ -1379,6 +1389,10 @@ mod tests {
             "acceptEdits".into()
         }
 
+        fn mode(&self) -> String {
+            "plan".into()
+        }
+
         fn may_attach(&self, _path: &Path) -> bool {
             true
         }
@@ -1556,6 +1570,28 @@ mod tests {
         let mut app = app.with_control(Arc::new(Fake::default()));
         app.apply(Action::CycleMode);
         assert_eq!(app.header().permission_mode, "acceptEdits");
+    }
+
+    #[test]
+    fn a_tool_result_shows_the_mode_a_tool_switched_to() {
+        let mut app = app();
+        let result = Event::ToolResult {
+            session_id: SessionId("s".into()),
+            id: "t".into(),
+            content: "Entered plan mode.".into(),
+            is_error: false,
+            denied: false,
+        };
+        app.on_event(&result);
+        assert_eq!(
+            app.header().permission_mode,
+            "default",
+            "no host, no change"
+        );
+
+        let mut app = app.with_control(Arc::new(Fake::default()));
+        app.on_event(&result);
+        assert_eq!(app.header().permission_mode, "plan");
     }
 
     #[test]

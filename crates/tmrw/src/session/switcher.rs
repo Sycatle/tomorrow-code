@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
 use tmrw_context::{Environment, Family, Instructions, Profile};
-use tmrw_core::{AgentConfig, ContextPolicy, Core, SessionId, ToolFactory, ToolOutputBudget};
+use tmrw_core::{
+    AgentConfig, ContextPolicy, Core, ReminderFactory, SessionId, ToolFactory, ToolOutputBudget,
+};
 use tmrw_provider::{
     ANTHROPIC, COMPAT, ContentBlock, Effort, GEMINI, OPENAI, Provider, route, split_endpoint,
 };
@@ -189,6 +191,8 @@ pub(super) struct Template {
     pub tool_output: ToolOutputBudget,
     /// When the session rewrites its own context, and what that costs.
     pub context_policy: ContextPolicy,
+    /// What each conversation is told as its turns go on: the reminders of plan mode.
+    pub reminders: ReminderFactory,
 }
 
 impl Template {
@@ -206,7 +210,8 @@ impl Template {
             max_turns: self.max_turns,
         })
         .with_tool_output(self.tool_output.clone())
-        .with_context(self.context_policy.clone());
+        .with_context(self.context_policy.clone())
+        .with_reminders(self.reminders.clone());
         match opening {
             Opening::Environment => core.with_environment(self.environment.render()),
             Opening::SystemSuffix => core,

@@ -221,6 +221,8 @@ pub struct ToolRegistry {
     /// `shared_specs()`, built once; a change to the tools, or a deferred tool that joins, makes
     /// the next call build it again.
     shared_specs: Mutex<Option<SharedSpecs>>,
+    /// Tools this client does not offer: a call to one is told so, not that it is unknown.
+    disabled: Vec<String>,
 }
 
 impl ToolRegistry {
@@ -237,6 +239,23 @@ impl ToolRegistry {
         registry.register(Glob::new(cwd.clone()));
         registry.register(Bash::new(cwd));
         registry
+    }
+
+    /// Names a tool this client does not offer (`claude -p` has no plan tools): a call to it
+    /// fails with Claude Code's message for a disabled tool.
+    pub fn disable(&mut self, name: &str) {
+        self.disabled.push(name.to_owned());
+    }
+
+    /// The error of a call to `name`, which the registry does not hold: disabled, or unknown.
+    pub fn missing(&self, name: &str) -> String {
+        match self.disabled.iter().any(|disabled| disabled == name) {
+            true => format!(
+                "Error: No such tool available: {name}. {name} is disabled for this session, in \
+                 subagents as well as here."
+            ),
+            false => format!("Unknown tool: {name}"),
+        }
     }
 
     pub fn register(&mut self, tool: impl Tool + 'static) {

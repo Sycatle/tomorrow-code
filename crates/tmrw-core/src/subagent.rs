@@ -150,6 +150,7 @@ impl SubagentRunner for Subagents {
             .or(tmrw_context::Profile::of(&model).effort());
         let caller = (id.as_str().into(), model.as_str().into());
         let mut session = Session {
+            reminders: None,
             id: SessionId(id.clone()),
             events,
             approver,

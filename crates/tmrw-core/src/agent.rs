@@ -6,8 +6,8 @@ use futures::{StreamExt, stream};
 use serde_json::Value;
 use tmrw_context::ContextPolicy;
 use tmrw_provider::{
-    AccountSwitch, ContentBlock, Effort, ErrorKind, ImageSource, Message, ModelFallback, Provider,
-    Role, StopReason, StreamEvent, SystemNotice, ToolContent, ToolSpecs, Usage,
+    AccountSwitch, ClearAt, ContentBlock, Effort, ErrorKind, ImageSource, Message, ModelFallback,
+    Provider, Role, StopReason, StreamEvent, SystemNotice, ToolContent, ToolSpecs, Usage,
 };
 use tmrw_tools::{APPROVER, Approver, CALLER, Caller, Failure, Finished, SHELF, ToolRegistry};
 use tokio::sync::mpsc;
@@ -19,6 +19,7 @@ use crate::effort::EffortState;
 use crate::history::History;
 use crate::outputs::ToolOutputs;
 use crate::relay::Relay;
+use crate::reminders::{ReminderFactory, Reminders, Step};
 use crate::stagger::Warmer;
 use crate::telemetry::CacheLedger;
 use crate::{
@@ -75,6 +76,7 @@ pub struct Core {
     tool_output: Arc<ToolOutputBudget>,
     context: Arc<ContextPolicy>,
     environment: Option<Arc<str>>,
+    reminders: Option<ReminderFactory>,
 }
 
 impl Core {
@@ -85,7 +87,15 @@ impl Core {
             tool_output: Arc::default(),
             context: Arc::default(),
             environment: None,
+            reminders: None,
         }
+    }
+
+    /// What the host tells the model of each session this opens as its turns go on (plan mode),
+    /// in system messages at the end of the context. Subagents get none.
+    pub fn with_reminders(mut self, reminders: ReminderFactory) -> Self {
+        self.reminders = Some(reminders);
+        self
     }
 
     /// The environment block ([`tmrw_context::Environment`]) a new conversation opens with,
@@ -135,6 +145,10 @@ impl Core {
         let frozen_bytes = history.frozen_bytes();
         let caller = (id.0.as_str().into(), config.model.as_str().into());
         let session = Session {
+            reminders: self
+                .reminders
+                .as_ref()
+                .map(|make| make(&id, &history.recalled())),
             outputs: ToolOutputs::new(id.clone(), self.tool_output.clone(), config.journal.clone()),
             id,
             events: event_tx,
@@ -219,6 +233,8 @@ pub(crate) struct Session {
     pub(crate) relay: Relay,
     /// The subagent whose first call writes the prefix its siblings wait for.
     pub(crate) warmer: Option<Warmer>,
+    /// What the host tells the model as the turns go on; `None` for a subagent.
+    pub(crate) reminders: Option<Box<dyn Reminders>>,
     /// The prompt of the person the session works for; a subagent's is its parent's.
     pub(crate) prompt_id: Option<Arc<str>>,
     /// The session id and the model as each tool call is told them, shared.
@@ -570,6 +586,9 @@ impl Session {
                 content: results,
             })
             .await;
+            if self.reminders.is_some() && self.provider.capabilities(&self.model).system_messages {
+                self.remind(Step::Results).await;
+            }
             if asked_to_end
                 && !failed
                 && let Some(end) = self.end_turn(stop_reason, usage).await?
@@ -657,6 +676,10 @@ impl Session {
             self.budget
                 .frozen(self.context.as_ref().map_or(0, |text| text.len() as u64));
         }
+        let reminder = self
+            .reminders
+            .as_mut()
+            .and_then(|reminders| reminders.after(Step::Prompt(&text)));
         let content = images
             .into_iter()
             .map(|source| ContentBlock::Image { source })
@@ -667,6 +690,21 @@ impl Session {
             content,
         })
         .await;
+        if let Some(text) = reminder {
+            self.notice(SystemNotice::text(text, ClearAt::Never)).await;
+        }
+    }
+
+    /// Tells the model what the host has to say after `step`, if anything, after the message
+    /// the step recorded.
+    async fn remind(&mut self, step: Step<'_>) {
+        let reminder = self
+            .reminders
+            .as_mut()
+            .and_then(|reminders| reminders.after(step));
+        if let Some(text) = reminder {
+            self.notice(SystemNotice::text(text, ClearAt::Never)).await;
+        }
     }
 
     /// Adds `message` to the history, writes its bytes to the journal as they are and waits until
@@ -830,7 +868,7 @@ impl Session {
         input: Value,
     ) -> Result<ToolContent, Failure> {
         let Some(tool) = self.tools.get(name) else {
-            return Err(Failure::error(format!("Unknown tool: {name}")));
+            return Err(Failure::error(self.tools.missing(name)));
         };
         let caller = Caller {
             session: self.caller.0.clone(),

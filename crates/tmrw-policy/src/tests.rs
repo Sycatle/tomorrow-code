@@ -450,6 +450,142 @@ fn accept_edits_allows_edits_in_the_working_directories_and_not_bash() {
 }
 
 #[test]
+fn plan_mode_asks_before_every_file_change_whatever_an_allow_rule_says() {
+    let plan = make(
+        Mode::Plan,
+        Rules {
+            allow: &[
+                "Edit",
+                "Write(src/**)",
+                "Edit(src/**)",
+                "Bash(npm test)",
+                "Bash(echo:*)",
+            ],
+            ..Rules::default()
+        },
+    );
+    for tool in ["Edit", "Write", "NotebookEdit"] {
+        let input = json!({ "file_path": "src/a.rs", "notebook_path": "src/a.rs" });
+        match plan.check(tool, &input) {
+            Decision::Ask(ask) => {
+                assert_eq!(ask.kind(), AskKind::Plan, "{tool}");
+                assert_eq!(
+                    ask.reason(),
+                    "Cannot write to /work/app/src/a.rs while in plan mode"
+                );
+            }
+            other => panic!("{tool}: {other:?}"),
+        }
+    }
+    // A redirect is a change tmrw sees: held too, whatever `Edit(src/**)` allows.
+    match bash(&plan, "echo x > src/a.rs") {
+        Decision::Ask(ask) => assert_eq!(ask.kind(), AskKind::Plan),
+        other => panic!("{other:?}"),
+    }
+    assert!(is_allow(&read(&plan, "src/a.rs")));
+    assert!(
+        is_allow(&bash(&plan, "npm test")),
+        "a rule still opens Bash"
+    );
+    let denying = make(
+        Mode::Plan,
+        Rules {
+            deny: &["Edit"],
+            ..Rules::default()
+        },
+    );
+    assert!(is_deny(&edit(&denying, "a")), "a deny rule comes first");
+    assert!(is_deny(
+        &make(Mode::DontAsk, Rules::default()).check("Write", &json!({ "file_path": "a" }))
+    ));
+}
+
+/// `tool` on `path` as a call of `session`.
+fn planned(policy: &Policy, session: &str, tool: &str, path: &str) -> Decision {
+    policy.check_for(session, tool, &json!({ "file_path": path }), Path::new(CWD))
+}
+
+#[test]
+fn a_session_reads_and_writes_its_own_plan_file_with_no_question_in_every_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let plans = dir.path().canonicalize().unwrap().join("plans");
+    std::fs::create_dir(&plans).unwrap();
+    let plan_file = plans.join("fix-the-bug-calm-river.md");
+    let plan = plan_file.to_str().unwrap();
+    for mode in [Mode::Plan, Mode::Default, Mode::AcceptEdits] {
+        let mut policy = make(mode, Rules::default());
+        policy.workspace.protect(&plans);
+        assert!(is_ask(&planned(&policy, "a", "Edit", plan)), "{mode:?}");
+        policy.open_plan_file("a", &plan_file);
+        for tool in ["Edit", "Write", "Read"] {
+            assert!(
+                is_allow(&planned(&policy, "a", tool, plan)),
+                "{tool} {mode:?}"
+            );
+        }
+        let other = plans.join("other.md");
+        assert!(
+            is_ask(&planned(&policy, "a", "Edit", other.to_str().unwrap())),
+            "only the file itself: {mode:?}"
+        );
+        assert!(
+            is_ask(&planned(&policy, "b", "Edit", plan)),
+            "another session's plan: {mode:?}"
+        );
+        assert!(
+            is_ask(&edit(&policy, plan)),
+            "a call of no session: {mode:?}"
+        );
+    }
+}
+
+#[test]
+fn the_plan_file_is_reached_by_its_exact_path_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let plans = root.join("plans");
+    std::fs::create_dir(&plans).unwrap();
+    let plan_file = plans.join("p.md");
+    std::fs::write(&plan_file, "# Plan").unwrap();
+    let link = root.join("link");
+    std::os::unix::fs::symlink(&plans, &link).unwrap();
+    std::fs::create_dir(root.join("sub")).unwrap();
+    let mut policy = make(Mode::Plan, Rules::default());
+    policy.open_plan_file("a", &plan_file);
+
+    for path in [
+        link.join("p.md"),
+        link.join("..").join("plans").join("p.md"),
+        root.join("sub").join("..").join("plans").join("p.md"),
+        plans.join(".").join("p.md"),
+    ] {
+        let decision = planned(&policy, "a", "Write", path.to_str().unwrap());
+        assert!(is_ask(&decision), "{}: {decision:?}", path.display());
+    }
+
+    // A symbolic link in place of the plan file leads elsewhere.
+    let target = root.join("elsewhere.md");
+    std::fs::remove_file(&plan_file).unwrap();
+    std::os::unix::fs::symlink(&target, &plan_file).unwrap();
+    let decision = planned(&policy, "a", "Write", plan_file.to_str().unwrap());
+    assert!(is_ask(&decision), "{decision:?}");
+
+    let mut denying = make(
+        Mode::Plan,
+        Rules {
+            deny: &["Edit"],
+            ..Rules::default()
+        },
+    );
+    denying.open_plan_file("a", &plans.join("q.md"));
+    let q = plans.join("q.md");
+    assert!(
+        is_deny(&planned(&denying, "a", "Edit", q.to_str().unwrap())),
+        "a deny rule still applies"
+    );
+}
+
+#[test]
 fn plan_is_like_default_and_dont_ask_denies_what_would_ask() {
     let plan = make(Mode::Plan, Rules::default());
     assert!(is_allow(&read(&plan, "a")));

@@ -26,6 +26,7 @@ mod web;
 mod wildcard;
 mod workspace;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -58,6 +59,9 @@ pub struct Policy {
     /// Files no call may change, whatever the mode or the rules: the environment file the
     /// shell sources before each command (`CLAUDE_ENV_FILE`).
     sealed: Vec<PathBuf>,
+    /// The plan file of each session, by session id: that session reads and writes it with no
+    /// question, in every mode.
+    plan_files: HashMap<String, PathBuf>,
 }
 
 impl Policy {
@@ -69,6 +73,7 @@ impl Policy {
             sandbox: SandboxPolicy::default(),
             broken: None,
             sealed: Vec::new(),
+            plan_files: HashMap::new(),
         }
     }
 
@@ -82,6 +87,33 @@ impl Policy {
                 self.sealed.push(sealed);
             }
         }
+    }
+
+    /// Lets the calls of `session` read and write `file`, its plan file, with no question in any
+    /// mode, as Claude Code lets the model keep its plan there in plan mode. A deny or ask rule
+    /// still applies. `file` must be absolute and free of symbolic links: a call reaches it only
+    /// by that exact path (see [`Self::check_for`]).
+    pub fn open_plan_file(&mut self, session: &str, file: &Path) {
+        self.plan_files
+            .insert(session.to_owned(), file.to_path_buf());
+    }
+
+    /// Whether `unit` of a call whose input is `input` is the plan file `plan`: the tool names it
+    /// by its exact path, with no `.`, `..` or relative part, and no symbolic link leads
+    /// elsewhere.
+    fn is_plan_file(unit: &units::Unit, input: &Value, plan: Option<&Path>) -> bool {
+        let Some(plan) = plan else {
+            return false;
+        };
+        let raw = ["file_path", "notebook_path"]
+            .into_iter()
+            .find_map(|field| input.get(field).and_then(Value::as_str));
+        // A link in its place, dangling or not, leads elsewhere.
+        matches!(&unit.subject, Subject::Path { requested, resolved, .. }
+            if requested == plan
+                && resolved == requested
+                && raw == plan.to_str()
+                && !requested.is_symlink())
     }
 
     /// Changes what a call may do when no rule decides, from the next check on.
@@ -242,19 +274,41 @@ impl Policy {
     }
 
     pub fn check(&self, tool: &str, input: &Value) -> Decision {
-        self.check_in(tool, input, &self.workspace)
+        self.check_in(tool, input, &self.workspace, None)
     }
 
     /// [`Self::check`] for a session whose shell a `cd` moved to `current`: the relative paths
     /// of the call, a redirect target among them, are resolved there.
     pub fn check_at(&self, tool: &str, input: &Value, current: &Path) -> Decision {
-        if current == self.workspace.cwd() {
-            return self.check(tool, input);
-        }
-        self.check_in(tool, input, &self.workspace.at(current))
+        self.check_planned(tool, input, current, None)
     }
 
-    fn check_in(&self, tool: &str, input: &Value, workspace: &Workspace) -> Decision {
+    /// [`Self::check_at`] for a call of `session`, which may read and write its own plan file.
+    pub fn check_for(&self, session: &str, tool: &str, input: &Value, current: &Path) -> Decision {
+        let plan = self.plan_files.get(session).map(PathBuf::as_path);
+        self.check_planned(tool, input, current, plan)
+    }
+
+    fn check_planned(
+        &self,
+        tool: &str,
+        input: &Value,
+        current: &Path,
+        plan: Option<&Path>,
+    ) -> Decision {
+        match current == self.workspace.cwd() {
+            true => self.check_in(tool, input, &self.workspace, plan),
+            false => self.check_in(tool, input, &self.workspace.at(current), plan),
+        }
+    }
+
+    fn check_in(
+        &self,
+        tool: &str,
+        input: &Value,
+        workspace: &Workspace,
+        plan: Option<&Path>,
+    ) -> Decision {
         if let Some(broken) = &self.broken {
             return Decision::Deny(format!("{tool} is blocked: {broken}"));
         }
@@ -308,12 +362,23 @@ impl Policy {
         let auto_allowed = bash
             && !self.mode.blocks_auto_allow()
             && self.sandbox.auto_allows_bash(input, call.parsed.as_ref());
-        for unit in &call.units {
+        // The plan file is the session's own: no mode asks about it, protected or not.
+        let units = call
+            .units
+            .iter()
+            .filter(|unit| !Self::is_plan_file(unit, input, plan))
+            .collect::<Vec<_>>();
+        for unit in &units {
             if let Some(reason) = self.mode.protected_edit(workspace, tool, unit) {
                 return self.mode.resolve_ask(reason, AskKind::Protected);
             }
         }
-        for unit in &call.units {
+        for unit in &units {
+            if let Some(reason) = self.mode.plan_blocks(unit) {
+                return self.mode.resolve_ask(reason, AskKind::Plan);
+            }
+        }
+        for unit in units {
             if self.rules.allowed_by_rule(unit, input, workspace)
                 || (auto_allowed && self.sandbox.vouches_for(unit))
             {

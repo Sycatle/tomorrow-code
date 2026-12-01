@@ -11,6 +11,7 @@ mod hooks;
 mod interface;
 mod permissions;
 mod plan;
+mod planning;
 mod prompt_tool;
 mod rules;
 mod selection;
@@ -27,7 +28,9 @@ use std::time::Duration;
 
 use tmrw_config::AutocompactSetting;
 use tmrw_context::{Autocompact, Environment, Instructions, PriceOverride, RelayPolicy};
-use tmrw_core::{Command, ContextPolicy, Event, SessionId, ToolOutputBudget};
+use tmrw_core::{
+    Command, ContextPolicy, Event, Recalled, ReminderFactory, SessionId, ToolOutputBudget,
+};
 use tmrw_mcp::Settings;
 use tmrw_provider::{Effort, Provider};
 use tmrw_store::Writer;
@@ -305,6 +308,33 @@ impl Harness {
             bash.clone(),
             &Guard::new(&permissions, ToolHooks::default()),
         ));
+        // Plan mode: its files beside the user's settings, as Claude Code's are in `~/.claude`.
+        let plans_dir = tmrw_dir.as_ref().map(|dir| dir.join("plans"));
+        let plans = Arc::new(planning::Plans::new(plans_dir, permissions.clone()));
+        // `claude -p` disables the plan tools: nobody is there to approve.
+        let disabled = match audience {
+            Audience::Terminal => {
+                services.deferred().add([
+                    Arc::new(Guarded::new(
+                        planning::EnterPlanMode::new(plans.clone()),
+                        &guard,
+                    )) as Arc<dyn Tool>,
+                    Arc::new(Guarded::new(
+                        planning::ExitPlanMode::new(plans.clone()),
+                        &guard,
+                    )),
+                ]);
+                Vec::new()
+            }
+            Audience::Headless => vec![planning::ENTER, planning::EXIT],
+        };
+        let reminders: ReminderFactory = Arc::new(move |id: &SessionId, past: &[Recalled]| {
+            Box::new(planning::PlanReminders::new(
+                plans.clone(),
+                id.0.clone(),
+                past,
+            )) as Box<dyn tmrw_core::Reminders>
+        });
         let tools = subagents::registry(
             &env.cwd,
             &extensions,
@@ -321,6 +351,7 @@ impl Harness {
                 context: context.clone(),
                 selection: ToolSelection::new(cli.tools.as_deref(), &cli.disallowed_tools),
                 output,
+                disabled,
                 tasks,
                 boards: boards.clone(),
             },
@@ -357,6 +388,7 @@ impl Harness {
                 max_turns: cli.max_turns,
                 tool_output,
                 context_policy,
+                reminders,
             },
             journal: env.journal.clone(),
             cwd: cwd.clone(),

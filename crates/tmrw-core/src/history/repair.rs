@@ -24,6 +24,14 @@ use tmrw_provider::{ContentBlock, Message, Recorded, Role, SharedMessage, ToolCo
 
 use super::History;
 
+/// Whether `content` is only system reminders, which hooks and notices write.
+fn reminders_only(content: &[ContentBlock]) -> bool {
+    !content.is_empty()
+        && content.iter().all(|block| {
+            matches!(block, ContentBlock::Text { text } if text.starts_with("<system-reminder>"))
+        })
+}
+
 /// The text Claude Code puts in the error `tool_result` of a tool call that never finished.
 pub const INTERRUPTED: &str = "[Request interrupted by user for tool use]";
 
@@ -39,7 +47,11 @@ impl History {
         else {
             return;
         };
-        if recorded.role() == Role::User && !recorded.shared().has_tool_results() {
+        // What notices tell the model comes as system reminders: no prompt of the person.
+        if recorded.role() == Role::User
+            && !recorded.shared().has_tool_results()
+            && !reminders_only(&recorded.message().content)
+        {
             self.note_prompt();
         }
         let pending = self.pending();

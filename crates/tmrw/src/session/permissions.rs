@@ -3,6 +3,7 @@
 //! `--permission-prompt-tool` names an MCP tool that answers).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Instant;
 
@@ -52,6 +53,24 @@ struct Live {
     mode: PermissionMode,
     /// Shift+Tab goes through `bypassPermissions` too (`--allow-dangerously-skip-permissions`).
     bypass_offered: bool,
+    /// The mode plan mode was entered from, which an approved plan goes back to.
+    before_plan: PermissionMode,
+    /// Whether the mode is `plan`, read without the lock.
+    planning: Arc<AtomicBool>,
+}
+
+impl Live {
+    /// Changes the mode of every check from now on, and remembers the mode plan mode is entered
+    /// from.
+    fn switch(&mut self, mode: PermissionMode) {
+        if mode == PermissionMode::Plan && self.mode != PermissionMode::Plan {
+            self.before_plan = self.mode;
+        }
+        self.mode = mode;
+        self.planning
+            .store(mode == PermissionMode::Plan, Ordering::Relaxed);
+        self.policy.set_mode(policy_mode(mode));
+    }
 }
 
 /// The rules of `~/.claude/settings.json`, `~/.config/tmrw/tmrw.jsonc`, `.claude/settings.json` and
@@ -71,6 +90,8 @@ pub struct Permissions {
     local: LocalSettings,
     /// Where the shell of each session is, which Bash keeps and the checks resolve paths from.
     dirs: Arc<WorkingDirs>,
+    /// The mode is `plan`: what [`Live`] keeps, for a reader that takes no lock.
+    planning: Arc<AtomicBool>,
 }
 
 /// What the `sandbox` settings came to on this machine.
@@ -152,11 +173,14 @@ impl Permissions {
         policy.add_rules(Behavior::Deny, disallowed);
         // The rules go where the policy reads them: the root of the project.
         let local = LocalSettings::of(policy.project_root());
+        let planning = Arc::new(AtomicBool::new(mode == PermissionMode::Plan));
         Self {
             live: Arc::new(RwLock::new(Live {
                 policy,
                 mode,
                 bypass_offered: false,
+                before_plan: PermissionMode::Default,
+                planning: planning.clone(),
             })),
             sandbox: SandboxState::Off,
             ignored_rules: Vec::new(),
@@ -165,6 +189,7 @@ impl Permissions {
             cwd: cwd.to_path_buf(),
             local,
             dirs: Arc::new(WorkingDirs::new(cwd.to_path_buf())),
+            planning,
         }
     }
 
@@ -226,7 +251,7 @@ impl Permissions {
     /// when it is offered, and back. Any other mode goes back to `default`.
     pub fn cycle_mode(&self) -> PermissionMode {
         let mut live = self.write();
-        live.mode = match live.mode {
+        let next = match live.mode {
             PermissionMode::Default | PermissionMode::Manual | PermissionMode::Auto => {
                 PermissionMode::AcceptEdits
             }
@@ -236,9 +261,39 @@ impl Permissions {
                 PermissionMode::Default
             }
         };
-        let mode = live.mode;
-        live.policy.set_mode(policy_mode(mode));
-        mode
+        live.switch(next);
+        next
+    }
+
+    /// The mode the checks use now.
+    pub fn mode(&self) -> PermissionMode {
+        self.read().mode
+    }
+
+    /// Whether the mode is `plan`: no lock is taken, for a check on every prompt.
+    pub fn planning(&self) -> bool {
+        self.planning.load(Ordering::Relaxed)
+    }
+
+    /// Enters plan mode (`EnterPlanMode`), unless the session is in it already.
+    pub fn enter_plan(&self) {
+        self.write().switch(PermissionMode::Plan);
+    }
+
+    /// Leaves plan mode for `mode`, or, without one, for the mode it was entered from, and
+    /// returns the mode the session is in. A session that is not in plan mode stays as it is.
+    pub fn leave_plan(&self, mode: Option<PermissionMode>) -> PermissionMode {
+        let mut live = self.write();
+        if live.mode == PermissionMode::Plan {
+            let next = mode.unwrap_or(live.before_plan);
+            live.switch(next);
+        }
+        live.mode
+    }
+
+    /// Lets the calls of `session` read and write `file`, its plan file, with no question.
+    pub fn open_plan_file(&self, session: &str, file: &Path) {
+        self.write().policy.open_plan_file(session, file);
     }
 
     /// Builds the sandbox the settings ask for, if this machine can run it.
@@ -368,6 +423,10 @@ impl Permissions {
                 "{DENIED_PREFIX} {ask}, and {cannot_ask}. No flag grants \
                  sandbox_escape: run the command without dangerouslyDisableSandbox."
             )
+        } else if ask.kind() == AskKind::Plan {
+            // Claude Code's words, as they are: no rule, flag nor prompt tool lets a file change
+            // before the plan is approved. The hosts know the refusal by its `denied` mark.
+            format!("{ask}.")
         } else if ask.kind() == AskKind::Protected {
             format!(
                 "{DENIED_PREFIX} {ask}, and {cannot_ask}. No allow rule covers a protected \
@@ -402,7 +461,10 @@ impl Permissions {
             .unwrap_or_default();
         let current = self.dirs.current(&session);
         // The decision is taken before the wait: the lock is never held across it.
-        let decision = self.read().policy.check_at(tool, &input, &current);
+        let decision = self
+            .read()
+            .policy
+            .check_for(&session, tool, &input, &current);
         match (decision, verdict) {
             (Decision::Deny(reason), _) => return Err(format!("{DENIED_PREFIX} {reason}.")),
             (Decision::Ask(ask), ToolVerdict::Allow) if ask.kind() == AskKind::Mode => {}
@@ -440,7 +502,7 @@ impl Permissions {
             return Err(self.unanswered(ask));
         }
         // The rule the person would be offered, which the hooks are told of too.
-        let rule = (ask.kind() != AskKind::Protected)
+        let rule = (!matches!(ask.kind(), AskKind::Protected | AskKind::Plan))
             .then(|| rule_for(tool, &input, &self.cwd))
             .flatten();
         if hooks.listens(HookEvent::PermissionRequest) {
@@ -471,9 +533,9 @@ impl Permissions {
             }
         }
         if !self.audience.can_ask() {
-            // No answer of the prompt tool settles a protected path.
+            // No answer of the prompt tool settles a protected path, nor a change in plan mode.
             return match self.prompter.get() {
-                Some(prompter) if ask.kind() != AskKind::Protected => {
+                Some(prompter) if !matches!(ask.kind(), AskKind::Protected | AskKind::Plan) => {
                     let updated = prompter.ask(tool, input.clone()).await?;
                     self.recheck(tool, &input, updated)
                 }
@@ -484,7 +546,8 @@ impl Permissions {
             tool: tool.to_owned(),
             summary: summarize(tool, &input),
             reason: ask.reason().to_owned(),
-            // An allow rule would not stop the question for a protected path: none is offered.
+            // An allow rule would not stop the question for a protected path, nor in plan mode:
+            // none is offered.
             rule,
             agent: None,
         };
@@ -506,10 +569,20 @@ impl Permissions {
         asked: &Ask,
         current: &Path,
     ) -> Result<Value, String> {
-        match self.read().policy.check_at(tool, &updated, current) {
+        let session = CALLER
+            .try_with(|caller| caller.session.clone())
+            .unwrap_or_default();
+        let decision = self
+            .read()
+            .policy
+            .check_for(&session, tool, &updated, current);
+        match decision {
             Decision::Deny(reason) => Err(format!("{DENIED_PREFIX} {reason}.")),
+            // In plan mode a hook's input is held like any other change: the hook answered for
+            // the call, not for another write.
             Decision::Ask(ask)
                 if ask.kind() == AskKind::SandboxEscape
+                    || ask.kind() == AskKind::Plan
                     || (ask.kind() == AskKind::Protected && asked.kind() != AskKind::Protected) =>
             {
                 Err(format!(
@@ -590,6 +663,29 @@ fn declined(tool: &str, instruction: Option<&str>) -> String {
             "{DENIED_PREFIX} the user declined this {tool} call. Do not repeat it as it is: \
              try another approach or ask the user what to do."
         ),
+    }
+}
+
+#[cfg(test)]
+impl Permissions {
+    /// Permissions without the settings files of the machine running the tests, for the tests
+    /// of other modules.
+    pub(crate) fn bare(dir: &Path, mode: PermissionMode, audience: Audience) -> Self {
+        let policy = Policy::new(policy_mode(mode), dir, None);
+        Self::with_flags(policy, mode, &[], &[], audience, dir)
+    }
+
+    /// What the policy decides for a call of `session`, before any question.
+    pub(crate) fn check_as(&self, session: &str, tool: &str, input: &Value) -> Result<(), String> {
+        match self
+            .read()
+            .policy
+            .check_for(session, tool, input, &self.cwd)
+        {
+            Decision::Allow => Ok(()),
+            Decision::Deny(reason) => Err(format!("{DENIED_PREFIX} {reason}.")),
+            Decision::Ask(ask) => Err(self.unanswered(&ask)),
+        }
     }
 }
 
@@ -1175,6 +1271,51 @@ mod tests {
         assert!(refusal.contains("use git show"), "{refusal}");
     }
 
+    /// A `--permission-prompt-tool` that allows everything and counts the questions.
+    struct AllowAll(Mutex<usize>);
+
+    impl Tool for AllowAll {
+        fn spec(&self) -> ToolSpec {
+            ToolSpec {
+                name: "mcp__perm__approve".into(),
+                description: String::new(),
+                input_schema: json!({ "type": "object" }),
+                defer_loading: false,
+            }
+        }
+
+        fn call(&self, _input: Value) -> BoxFuture<'_, Result<String, String>> {
+            *self.0.lock().unwrap() += 1;
+            Box::pin(async { Ok(json!({ "behavior": "allow" }).to_string()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn no_prompt_tool_lets_a_file_change_in_plan_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Permissions::bare(dir.path(), PermissionMode::Plan, Audience::Headless);
+        let tool = Arc::new(AllowAll(Mutex::new(0)));
+        p.delegate(PromptTool::new(tool.clone()));
+
+        let refusal = admit(&p, "Edit", json!({ "file_path": "a.rs" }))
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            refusal,
+            format!(
+                "Cannot write to {} while in plan mode.",
+                dir.path().join("a.rs").display()
+            )
+        );
+        assert_eq!(*tool.0.lock().unwrap(), 0, "the prompt tool is not asked");
+        assert!(
+            admit(&p, "Bash", bash("ls")).await.is_ok(),
+            "it answers the rest"
+        );
+        assert_eq!(*tool.0.lock().unwrap(), 1);
+    }
+
     #[tokio::test]
     async fn a_protected_path_is_put_to_the_person_with_no_rule_to_remember_and_refused_headless() {
         let dir = tempfile::tempdir().unwrap();
@@ -1321,6 +1462,30 @@ mod tests {
             .recheck_hook("Bash", escape, &asked, dir.path())
             .unwrap_err();
         assert!(refusal.contains("sandbox_escape"), "{refusal}");
+    }
+
+    #[test]
+    fn in_plan_mode_an_input_a_permission_request_hook_rewrites_is_held_like_any_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::Plan);
+        let asked = match p.read().policy.check("Bash", &bash("ls")) {
+            Decision::Ask(ask) => ask,
+            other => panic!("Bash asks in plan mode: {other:?}"),
+        };
+
+        let write = json!({ "file_path": "a.rs", "content": "x" });
+        let refusal = p
+            .recheck_hook("Write", write, &asked, dir.path())
+            .unwrap_err();
+        assert!(refusal.contains("while in plan mode"), "{refusal}");
+        let redirect = p
+            .recheck_hook("Bash", bash("echo x > a.rs"), &asked, dir.path())
+            .unwrap_err();
+        assert!(redirect.contains("while in plan mode"), "{redirect}");
+        assert_eq!(
+            p.recheck_hook("Bash", bash("ls -la"), &asked, dir.path()),
+            Ok(bash("ls -la"))
+        );
     }
 
     #[test]

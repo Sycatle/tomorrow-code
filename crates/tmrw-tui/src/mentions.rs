@@ -339,6 +339,9 @@ mod tests {
             fn cycle_mode(&self) -> String {
                 String::new()
             }
+            fn mode(&self) -> String {
+                String::new()
+            }
             fn may_attach(&self, path: &Path) -> bool {
                 !path.ends_with("private.txt")
             }

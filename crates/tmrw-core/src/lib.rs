@@ -14,6 +14,7 @@ mod effort;
 mod history;
 mod outputs;
 mod relay;
+mod reminders;
 mod stagger;
 mod subagent;
 mod telemetry;
@@ -32,6 +33,7 @@ pub use chapter::chapter_text;
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
 pub use outputs::BoundedOutputs;
+pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
 pub use subagent::{Child, SubagentHost, Subagents};
 pub use telemetry::{CacheSummary, ContextParts, ContextReport, RelaysLost};
 pub use tmrw_context::{

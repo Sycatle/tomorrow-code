@@ -21,7 +21,7 @@ use tmrw_provider::{
     CacheTurn, ContentBlock, Effort, Message, Recorded, Role, SharedMessage, Transcript,
 };
 
-use crate::{ContextEdit, JournaledEdit, SessionId};
+use crate::{ContextEdit, JournaledEdit, Recalled, SessionId};
 pub(crate) use chapters::Abandoned;
 pub use chapters::StaleAbandon;
 use facts::PinnedFacts;
@@ -283,6 +283,37 @@ impl History {
             }
             _ => None,
         }
+    }
+
+    /// What the conversation holds of its prompts and of what the model was told apart from
+    /// them, in order: what reminders take up again when it is resumed. The project context and
+    /// the environment are no prompt.
+    pub(crate) fn recalled(&self) -> Vec<Recalled> {
+        const OPEN: &str = "<system-reminder>\n";
+        const CLOSE: &str = "\n</system-reminder>";
+        let mut recalled = Vec::new();
+        for message in self.transcript.messages() {
+            let role = message.role();
+            let results = message.has_tool_results();
+            for block in message.message().content {
+                let ContentBlock::Text { text } = block else {
+                    continue;
+                };
+                if role == Role::System {
+                    recalled.push(Recalled::Notice(text));
+                } else if let Some(inner) = text.strip_prefix(OPEN) {
+                    let inner = inner.strip_suffix(CLOSE).unwrap_or(inner);
+                    recalled.push(Recalled::Notice(inner.to_owned()));
+                } else if role == Role::User
+                    && !results
+                    && !tmrw_context::Instructions::is_context(&text)
+                    && !tmrw_context::Environment::is_environment(&text)
+                {
+                    recalled.push(Recalled::Prompt);
+                }
+            }
+        }
+        recalled
     }
 
     /// The messages of a request that asks `message` after the conversation, as a session that

@@ -1037,6 +1037,10 @@ mod tests {
             "plan".into()
         }
 
+        fn mode(&self) -> String {
+            "plan".into()
+        }
+
         fn may_attach(&self, _path: &std::path::Path) -> bool {
             true
         }

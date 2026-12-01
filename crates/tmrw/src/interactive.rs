@@ -45,6 +45,10 @@ impl PermissionControl for Controls {
         self.0.cycle_mode().name().to_owned()
     }
 
+    fn mode(&self) -> String {
+        self.0.mode().name().to_owned()
+    }
+
     fn may_attach(&self, path: &std::path::Path) -> bool {
         self.0.may_attach(path)
     }

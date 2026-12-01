@@ -1,0 +1,41 @@
+//! What the host tells the model of a conversation as its turns go on, apart from the prompts:
+//! the reminders of plan mode. They go as system messages at the end of the context (ADR 0015),
+//! so that the prefix the cache holds never changes.
+
+use std::sync::Arc;
+
+use crate::SessionId;
+
+/// The user message a session has just recorded, after which the host may have something to say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step<'a> {
+    /// A prompt of the person, with its text.
+    Prompt(&'a str),
+    /// The results of the calls of the model's last message, within a turn.
+    Results,
+}
+
+/// The reminders of one conversation. The session asks after each step and tells the model what
+/// it gets, in one system message; a model that takes no system message in the conversation
+/// reads it in a user message after a prompt, and is not asked after the results of its calls,
+/// so that no reminder is ever stuck to a `tool_result`.
+pub trait Reminders: Send + Sync {
+    /// What to tell the model after `step`, if anything. Called once per step, in order: an
+    /// implementation counts the prompts and keeps what it said.
+    fn after(&mut self, step: Step<'_>) -> Option<String>;
+}
+
+/// What a conversation that opens holds of its past, in order, for its reminders to take up
+/// where they were (`--continue`, `--resume`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recalled {
+    /// A prompt of the person.
+    Prompt,
+    /// What the model was told apart from the prompts: the text of a system message, or of a
+    /// `<system-reminder>` without its tags.
+    Notice(String),
+}
+
+/// Gives each main conversation its own reminders, from what its past holds; subagents get
+/// none.
+pub type ReminderFactory = Arc<dyn Fn(&SessionId, &[Recalled]) -> Box<dyn Reminders> + Send + Sync>;

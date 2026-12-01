@@ -31,6 +31,9 @@ pub enum AskKind {
     /// The call changes a protected path (settings, hooks, `.env`...): no rule allows it, only a
     /// person's answer for this call, or the `bypassPermissions` mode.
     Protected,
+    /// Plan mode keeps a file tool from changing a file until the plan is approved: no rule
+    /// allows it, only a person's answer for this call.
+    Plan,
     /// A `PreToolUse` hook asked for the person's confirmation (`permissionDecision: "ask"`).
     Hook,
 }

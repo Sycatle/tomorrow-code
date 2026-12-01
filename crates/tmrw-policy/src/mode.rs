@@ -68,6 +68,27 @@ impl Mode {
         }
     }
 
+    /// `Some(reason)` when plan mode keeps the call from changing a file: Claude Code asks,
+    /// whatever an allow rule says, until the plan is approved. Every change tmrw sees is held,
+    /// a Bash redirect included; a Bash command that changes files by itself (`touch`, `sed -i`)
+    /// asks as in `default`, unless a rule allows it, as in Claude Code.
+    pub(crate) fn plan_blocks(self, unit: &Unit) -> Option<String> {
+        if self != Self::Plan {
+            return None;
+        }
+        match &unit.subject {
+            Subject::Path {
+                access: Access::Edit,
+                requested,
+                ..
+            } => Some(format!(
+                "Cannot write to {} while in plan mode",
+                requested.display()
+            )),
+            _ => None,
+        }
+    }
+
     /// `Some(reason)` when the mode does not allow this part of the call by itself.
     pub(crate) fn needs_approval(
         self,
