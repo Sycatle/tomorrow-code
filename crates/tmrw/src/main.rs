@@ -64,7 +64,7 @@ async fn run() -> ExitCode {
             account,
         }) if !api_key || account.is_none() => {
             let (service, cli, source) = match provider {
-                LoginProvider::Gemini => ("Google", "Gemini CLI", "gemini-cli"),
+                LoginProvider::Gemini => ("Google", "Gemini CLI (experimental)", "gemini-cli"),
                 _ => ("ChatGPT", "Codex CLI", "codex"),
             };
             eprintln!(

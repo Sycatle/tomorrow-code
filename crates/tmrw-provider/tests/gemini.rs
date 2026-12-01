@@ -10,6 +10,7 @@ mod common;
 use common::{FAR, Reply, TempDir, TestServer, fixture_text, now_ms, request, write_json};
 use futures::StreamExt;
 use serde_json::{Value, json};
+use std::time::Duration;
 use tmrw_provider::{
     Account, AccountPlan, AccountRegistry, AuthStore, CacheMode, ContentBlock, Effort, ErrorKind,
     GEMINI, GeminiConfig, GeminiProvider, Message, Method, Provider, ProviderError, Request,
@@ -30,6 +31,8 @@ fn config(server: &TestServer, dir: &TempDir) -> GeminiConfig {
         gemini_cli_path: dir.join("gemini/oauth_creds.json"),
         accounts: None,
         project: None,
+        onboard_poll: Duration::from_millis(10),
+        onboard_timeout: Duration::from_millis(500),
     }
 }
 
@@ -531,6 +534,48 @@ async fn safety_blocks_and_token_limits_end_the_turn_as_the_api_says() {
 }
 
 #[tokio::test]
+async fn every_finish_reason_the_api_documents_has_a_meaning_and_an_unknown_one_is_an_error() {
+    let refusals = [
+        "PUP_LIMITED_DISABLED",
+        "ESCALATION",
+        "IMAGE_PROHIBITED_CONTENT",
+        "IMAGE_RECITATION",
+    ];
+    let failures = [
+        "MISSING_THOUGHT_SIGNATURE",
+        "MALFORMED_RESPONSE",
+        "UNEXPECTED_TOOL_CALL",
+        "SOMETHING_NEW",
+    ];
+    let server = TestServer::start(
+        refusals
+            .iter()
+            .chain(&failures)
+            .chain(&["CONTINUATION", "OTHER"])
+            .map(|reason| sse(&[part_event(json!([{ "text": "x" }]), Some(reason), None)]))
+            .collect(),
+    )
+    .await;
+    let dir = TempDir::new();
+    let provider = keyed(&server, &dir);
+
+    for reason in refusals {
+        let events = run(&provider, gemini()).await;
+        assert_eq!(*done(&events).2, StopReason::Refusal, "{reason}");
+    }
+    for reason in failures {
+        let events = run(&provider, gemini()).await;
+        let failure = error(&events);
+        assert_eq!(failure.kind, ErrorKind::Server, "{reason}");
+        assert!(failure.message.contains(reason), "{}", failure.message);
+    }
+    let events = run(&provider, gemini()).await;
+    assert_eq!(*done(&events).2, StopReason::MaxTokens);
+    let events = run(&provider, gemini()).await;
+    assert_eq!(*done(&events).2, StopReason::EndTurn);
+}
+
+#[tokio::test]
 async fn http_errors_are_typed_and_a_quota_per_day_is_told_from_one_per_minute() {
     let server = TestServer::start(vec![
         google_error(
@@ -759,6 +804,7 @@ async fn an_expired_google_login_is_refreshed_into_the_file_it_came_from() {
             &json!({ "access_token": "ya29.new", "expires_in": 3599, "token_type": "Bearer" })
                 .to_string(),
         ),
+        Reply::json(200, r#"{"currentTier":{"id":"standard-tier"}}"#),
         sse(&[part_event(json!([{ "text": "ok" }]), Some("STOP"), None)]),
     ])
     .await;
@@ -782,8 +828,15 @@ async fn an_expired_google_login_is_refreshed_into_the_file_it_came_from() {
         assert!(requests[0].body.contains(expected), "{}", requests[0].body);
     }
     assert_eq!(requests[1].headers["authorization"], "Bearer ya29.new");
-    // The configured project is used: no loadCodeAssist.
-    assert_eq!(requests.len(), 2);
+    // The configured project goes in loadCodeAssist, and is the one used: the login is onboarded
+    // and the endpoint named none.
+    assert_eq!(requests[1].path, "/v1internal:loadCodeAssist");
+    let load: Value = serde_json::from_str(&requests[1].body).unwrap();
+    assert_eq!(load["cloudaicompanionProject"], "proj-env");
+    assert_eq!(load["metadata"]["duetProject"], "proj-env");
+    assert_eq!(requests.len(), 3);
+    let body: Value = serde_json::from_str(&requests[2].body).unwrap();
+    assert_eq!(body["project"], "proj-env");
     let stored: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(stored["access_token"], "ya29.new");
     assert_eq!(stored["refresh_token"], "1//refresh-old");
@@ -815,7 +868,10 @@ async fn a_refresh_google_refuses_is_an_auth_error_that_names_no_secret() {
 #[tokio::test]
 async fn a_google_quota_that_resets_in_hours_is_an_exhausted_quota() {
     let server = TestServer::start(vec![
-        Reply::json(200, r#"{"cloudaicompanionProject":"proj-123"}"#),
+        Reply::json(
+            200,
+            r#"{"currentTier":{"id":"free-tier"},"cloudaicompanionProject":"proj-123"}"#,
+        ),
         google_error(
             429,
             "RESOURCE_EXHAUSTED",
@@ -853,6 +909,206 @@ async fn a_google_login_with_no_project_says_what_to_do() {
     assert!(failure.message.contains("GOOGLE_CLOUD_PROJECT"));
 }
 
+fn operation(done: bool, project: Option<&str>) -> Reply {
+    let mut body = json!({ "name": "operations/op-1", "done": done });
+    if let Some(project) = project {
+        body["response"] = json!({ "cloudaicompanionProject": { "id": project } });
+    }
+    Reply::json(200, &body.to_string())
+}
+
+fn not_onboarded(tiers: Value) -> Reply {
+    Reply::json(200, &json!({ "allowedTiers": tiers }).to_string())
+}
+
+/// A Google login against a fake endpoint that answers with `replies`, then one stream.
+async fn onboarding(
+    project: Option<&str>,
+    mut replies: Vec<Reply>,
+) -> (TestServer, GeminiProvider, TempDir) {
+    replies.push(sse(&[part_event(
+        json!([{ "text": "ok" }]),
+        Some("STOP"),
+        None,
+    )]));
+    let server = TestServer::start(replies).await;
+    let dir = TempDir::new();
+    let mut config = config(&server, &dir);
+    config.project = project.map(Into::into);
+    write_cli_login(&config, "ya29.live", FAR);
+    // The directory goes with the login: it lives as long as the caller keeps it.
+    (server, GeminiProvider::with_config(config), dir)
+}
+
+#[tokio::test]
+async fn a_login_that_is_not_onboarded_joins_the_default_tier_and_waits_for_the_operation() {
+    // The free tier runs on a project Google manages: the one in the request would be refused.
+    let (server, provider, _dir) = onboarding(
+        Some("my-proj"),
+        vec![
+            not_onboarded(json!([
+                { "id": "standard-tier" },
+                { "id": "free-tier", "isDefault": true },
+            ])),
+            operation(false, None),
+            operation(false, None),
+            operation(true, Some("managed-1")),
+        ],
+    )
+    .await;
+
+    done(&run(&provider, gemini()).await);
+
+    let requests = server.requests();
+    let paths: Vec<_> = requests
+        .iter()
+        .map(|request| request.path.as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "/v1internal:loadCodeAssist",
+            "/v1internal:onboardUser",
+            "/v1internal/operations/op-1",
+            "/v1internal/operations/op-1",
+            "/v1internal:streamGenerateContent?alt=sse",
+        ]
+    );
+    let onboard: Value = serde_json::from_str(&requests[1].body).unwrap();
+    assert_eq!(onboard["tierId"], "free-tier");
+    assert!(onboard.get("cloudaicompanionProject").is_none());
+    assert!(onboard["metadata"].get("duetProject").is_none());
+    assert_eq!(onboard["metadata"]["pluginType"], "GEMINI");
+    let body: Value = serde_json::from_str(&requests[4].body).unwrap();
+    assert_eq!(body["project"], "managed-1");
+}
+
+#[tokio::test]
+async fn a_paid_tier_is_onboarded_with_the_configured_project_and_falls_back_to_it() {
+    let (server, provider, _dir) = onboarding(
+        Some("my-proj"),
+        vec![
+            not_onboarded(json!([{ "id": "standard-tier", "isDefault": true }])),
+            operation(true, None),
+        ],
+    )
+    .await;
+
+    done(&run(&provider, gemini()).await);
+
+    let requests = server.requests();
+    let onboard: Value = serde_json::from_str(&requests[1].body).unwrap();
+    assert_eq!(onboard["tierId"], "standard-tier");
+    assert_eq!(onboard["cloudaicompanionProject"], "my-proj");
+    assert_eq!(onboard["metadata"]["duetProject"], "my-proj");
+    let body: Value = serde_json::from_str(&requests[2].body).unwrap();
+    assert_eq!(body["project"], "my-proj");
+}
+
+#[tokio::test]
+async fn with_no_default_tier_the_legacy_tier_is_asked_and_an_ineligible_login_says_why() {
+    let (server, provider, _dir) = onboarding(
+        None,
+        vec![
+            Reply::json(
+                200,
+                r#"{"allowedTiers":[{"id":"standard-tier"}],"ineligibleTiers":[{"reasonMessage":"not available in your country"}]}"#,
+            ),
+            operation(true, None),
+        ],
+    )
+    .await;
+
+    let events = run(&provider, gemini()).await;
+
+    let failure = error(&events);
+    assert_eq!(failure.kind, ErrorKind::Auth);
+    assert!(failure.message.contains("not available in your country"));
+    let onboard: Value = serde_json::from_str(&server.requests()[1].body).unwrap();
+    assert_eq!(onboard["tierId"], "legacy-tier");
+}
+
+#[tokio::test]
+async fn an_onboarding_that_never_ends_is_given_up_on() {
+    let mut replies = vec![
+        not_onboarded(json!([{ "id": "free-tier", "isDefault": true }])),
+        operation(false, None),
+    ];
+    replies.extend((0..200).map(|_| operation(false, None)));
+    let (server, provider, _dir) = onboarding(None, replies).await;
+
+    let events = run(&provider, gemini()).await;
+
+    let failure = error(&events);
+    assert_eq!(failure.kind, ErrorKind::Network);
+    assert!(failure.message.contains("did not finish"));
+    // Polled a few times, but not for ever.
+    let polls = server.requests().len() - 2;
+    assert!((1..200).contains(&polls), "{polls} polls");
+}
+
+#[tokio::test]
+async fn a_project_number_is_refused_before_anything_is_sent() {
+    let (server, provider, _dir) = onboarding(Some("123456789012"), vec![]).await;
+
+    let events = run(&provider, gemini()).await;
+
+    let failure = error(&events);
+    assert_eq!(failure.kind, ErrorKind::Auth);
+    assert!(failure.message.contains("numeric Project Number"));
+    assert!(failure.message.contains("123456789012"));
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn google_quota_reasons_tell_a_spent_quota_from_a_rate_limit() {
+    let info = |reason: &str| {
+        json!({
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": reason,
+            "domain": "cloudcode-pa.googleapis.com",
+        })
+    };
+    let retry = |delay: &str| json!({ "@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": delay });
+    let cases = [
+        (
+            json!([quota_failure("GenerateRequestsDailyPerProject", "50")]),
+            ErrorKind::QuotaExhausted,
+        ),
+        (json!([info("QUOTA_EXHAUSTED")]), ErrorKind::QuotaExhausted),
+        (
+            json!([info("RATE_LIMIT_EXCEEDED"), retry("5s")]),
+            ErrorKind::RateLimited,
+        ),
+        (json!([info("RATE_LIMIT_EXCEEDED")]), ErrorKind::RateLimited),
+        (
+            json!([info("RATE_LIMIT_EXCEEDED"), retry("2h")]),
+            ErrorKind::QuotaExhausted,
+        ),
+    ];
+    let server = TestServer::start(
+        cases
+            .iter()
+            .map(|(details, _)| {
+                google_error(
+                    429,
+                    "RESOURCE_EXHAUSTED",
+                    "Resource exhausted.",
+                    details.clone(),
+                )
+            })
+            .collect(),
+    )
+    .await;
+    let dir = TempDir::new();
+    let provider = keyed(&server, &dir);
+
+    for (details, kind) in cases {
+        let events = run(&provider, gemini()).await;
+        assert_eq!(error(&events).kind, kind, "{details}");
+    }
+}
+
 #[tokio::test]
 async fn without_any_login_the_error_says_where_it_looked() {
     let server = TestServer::start(vec![]).await;
@@ -877,6 +1133,9 @@ fn capabilities_are_declared_by_model() {
     assert!(!flash.deferred_tools && !flash.server_tools && flash.images);
     assert!(!provider.capabilities("gemma-3-27b-it").images);
     assert_eq!(flash.max_context, 1_048_576);
+    let four = provider.capabilities("gemini-4-carbon");
+    assert_eq!(four.cache, CacheMode::Automatic);
+    assert!(four.effort && four.thinking);
     let old = provider.capabilities("gemini-2.0-flash");
     assert_eq!(old.cache, CacheMode::None);
     assert!(!old.effort && !old.thinking);

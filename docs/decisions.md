@@ -620,6 +620,20 @@ l'ADR 0010.
   l'API Code Assist sont vérifiés dans le code source de Gemini CLI. Même position que pour
   l'OAuth Claude vis-à-vis des conditions du fournisseur.
 
+## Gemini et catalogue compatible (2026-11-29, #76)
+
+- **`finishReason` inconnu :** erreur de type serveur qui nomme la valeur, pas de repli. Une valeur
+  qu'on ne connaît pas ne se distingue pas d'un échec ; ce qui a déjà été streamé reste affiché.
+  `CONTINUATION` (limite de jetons atteinte, réponse inachevée) vaut `MaxTokens`.
+- **DeepSeek, tarif pointe :** le code n'a pas de prix dépendant de l'heure. On encode le tarif de
+  pointe (le double du creux), pour que l'estimation ne tombe pas sous la facture.
+- **Prix à échéance :** on encode le prix en vigueur le jour de la vérification, l'échéance est
+  dans le commentaire. Gemini 4 Carbon et Argon doublent le 2026-12-01, Gemini 3.6 et 3.8 Flash le
+  2027-01-01 : le tableau est à refaire à ces dates.
+- **`onboardUser` :** suit `setup.ts` de Gemini CLI (palier par défaut de `allowedTiers`, palier
+  gratuit sans projet, sondage de l'opération). Le sondage est borné à 2 minutes, là où Gemini CLI
+  attend sans limite.
+
 ## Cadrage de la suite (2026-11-29, second tour)
 
 - **Suivi :** GitHub Project « Tomorrow Code » (n° 10). Le champ `Ordre` donne la séquence, le champ

@@ -4,7 +4,12 @@
 //! An API key talks to `generativelanguage.googleapis.com`. A Google login, the one the Gemini
 //! CLI keeps in `~/.gemini/oauth_creds.json`, talks to the Code Assist endpoint that the CLI
 //! itself uses: same body, wrapped with the model and a project, and every answer wrapped in
-//! `response`. Neither `GEMINI_API_KEY` nor `GOOGLE_API_KEY` is read: API billing is an explicit
+//! `response`. That login is **experimental** (decision of 2026-11-29): it borrows the Gemini
+//! CLI's OAuth client and an endpoint Google documents for that CLI only. The Gemini CLI keeps
+//! the login in `oauth_creds.json` only when it stores credentials in a file: with
+//! `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=true`, or once it moved them to the system keychain
+//! (`packages/core/src/code_assist/oauth-credential-storage.ts`), the file is gone or stale and
+//! tmrw cannot read the login. Neither `GEMINI_API_KEY` nor `GOOGLE_API_KEY` is read: API billing is an explicit
 //! choice, made with `tmrw login --provider gemini --api-key --account NAME`.
 
 mod sse;
@@ -40,7 +45,8 @@ pub(crate) fn api_key_body(request: &crate::Request) -> Body {
 
 /// Gemini CLI's public installed-app OAuth client: the Google login it stores belongs to it, so
 /// only it can renew that login. An installed app's secret is not confidential (Google's own
-/// words). Taken from memory of the Gemini CLI source and not checked against the real endpoint:
+/// words). Both values are those of `packages/core/src/code_assist/oauth2.ts:76-85` in
+/// google-gemini/gemini-cli (checked 2026-11-29), not yet tried against the real token endpoint:
 /// a wrong value makes the refresh fail with `invalid_client`, and the error says to sign in
 /// again with the Gemini CLI.
 const CLIENT_ID: &str = "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com";
@@ -64,8 +70,16 @@ pub struct GeminiConfig {
     pub tmrw_auth: AuthStore,
     pub gemini_cli_path: PathBuf,
     pub accounts: Option<AccountPlan>,
-    /// The Google Cloud project of a Code Assist request. Unset, it is asked of the endpoint.
+    /// The Google Cloud project of a Code Assist request: `GOOGLE_CLOUD_PROJECT`. Unset, the
+    /// endpoint assigns one (see `Inner::project`). A purely numeric value is refused: it is a
+    /// project number, not a project id.
     pub project: Option<String>,
+    /// How long to wait between two polls of the `onboardUser` operation. The Gemini CLI
+    /// waits 5 s.
+    pub onboard_poll: Duration,
+    /// How long the `onboardUser` operation may run before the request gives up. The Gemini
+    /// CLI never gives up; a request here must not hang on it.
+    pub onboard_timeout: Duration,
 }
 
 impl Default for GeminiConfig {
@@ -84,6 +98,8 @@ impl Default for GeminiConfig {
             gemini_cli_path: auth::gemini_cli_path(),
             accounts: None,
             project: env("GOOGLE_CLOUD_PROJECT").or_else(|| env("GOOGLE_CLOUD_PROJECT_ID")),
+            onboard_poll: Duration::from_secs(5),
+            onboard_timeout: Duration::from_secs(120),
         }
     }
 }
@@ -290,7 +306,7 @@ impl Inner {
                 let file = account.token_file();
                 let tokens = file.read()?.ok_or_else(|| {
                     auth::auth_error(format!(
-                        "no Google login in {}: sign in again with the Gemini CLI, or import another store",
+                        "no Google login in {}: sign in again with the Gemini CLI (it only writes that file when it does not use the system keychain nor GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=true), or import another store",
                         account.path.display()
                     ))
                 })?;
@@ -314,7 +330,7 @@ impl Inner {
             return self.fresh_access(&file, tokens).await;
         }
         Err(auth::auth_error(
-            "no Gemini login found (checked tmrw's auth.json and ~/.gemini/oauth_creds.json): add an API key with `tmrw login --provider gemini --api-key --account NAME`, or sign in with the Gemini CLI, then run `tmrw auth import --source gemini-cli`",
+            "no Gemini login found (checked tmrw's auth.json and ~/.gemini/oauth_creds.json): add an API key with `tmrw login --provider gemini --api-key --account NAME`, or sign in with the Gemini CLI, then run `tmrw auth import --source gemini-cli` (experimental; the Gemini CLI does not write ~/.gemini/oauth_creds.json when GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=true or when it uses the system keychain)",
         ))
     }
 
@@ -475,11 +491,20 @@ impl Inner {
         })
     }
 
-    /// The project Code Assist bills the request to: configured, else the one the endpoint
-    /// assigned to this login (`loadCodeAssist`), kept for the next requests.
+    /// The project Code Assist bills the request to, and the setup of the login that goes with
+    /// it, as the Gemini CLI does it (`packages/core/src/code_assist/setup.ts`, `_doSetupUser`):
+    /// `loadCodeAssist` says whether the login is onboarded; if not, `onboardUser` enrols it in
+    /// the default tier of `allowedTiers`, and its long-running operation is polled until done.
+    /// The project is kept for the next requests of the same login.
     async fn project(&self, token: &Secret, file: &PathBuf) -> Result<String, ProviderError> {
-        if let Some(project) = &self.config.project {
-            return Ok(project.clone());
+        let configured = self.config.project.as_deref();
+        if let Some(project) = configured
+            && !project.is_empty()
+            && project.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(auth::auth_error(format!(
+                "Invalid Google Cloud Project ID: \"{project}\". GOOGLE_CLOUD_PROJECT (or GOOGLE_CLOUD_PROJECT_ID) must be your string-based Project ID (e.g. \"my-project-123\"), not your numeric Project Number"
+            )));
         }
         if let Some(project) = self
             .projects
@@ -489,52 +514,162 @@ impl Inner {
         {
             return Ok(project.clone());
         }
-        let response = self
-            .http
-            .post(format!(
-                "{}/v1internal:loadCodeAssist",
-                self.config.code_assist_url
-            ))
-            .headers(headers(&Credential::CodeAssist {
-                token: token.clone(),
-                file: file.clone(),
-            }))
-            .body(
-                json!({ "metadata": {
-                    "ideType": "IDE_UNSPECIFIED",
-                    "platform": "PLATFORM_UNSPECIFIED",
-                    "pluginType": "GEMINI",
-                } })
-                .to_string(),
+        let credential = Credential::CodeAssist {
+            token: token.clone(),
+            file: file.clone(),
+        };
+        let metadata = json!({
+            "ideType": "IDE_UNSPECIFIED",
+            "platform": "PLATFORM_UNSPECIFIED",
+            "pluginType": "GEMINI",
+        });
+        let loaded = self
+            .code_assist(
+                &credential,
+                "loadCodeAssist",
+                with_project(json!({ "metadata": metadata }), configured),
             )
-            .send()
-            .await
-            .map_err(network_error)?;
-        let status = response.status();
-        let body: Value = serde_json::from_str(&response.text().await.map_err(network_error)?)
-            .map_err(|_| auth::auth_error("loadCodeAssist returned an unreadable response"))?;
-        if !status.is_success() {
-            return Err(map_api_error(
-                Some(status.as_u16()),
-                &api_error(&body["error"]),
-            ));
-        }
-        // The field is a string, or an object holding the project `id`.
-        let project = body["cloudaicompanionProject"]
-            .as_str()
-            .or_else(|| body["cloudaicompanionProject"]["id"].as_str())
-            .filter(|project| !project.is_empty())
-            .ok_or_else(|| {
-                auth::auth_error(
-                    "this Google login has no Code Assist project: run `gemini` once to finish its setup, or set GOOGLE_CLOUD_PROJECT",
-                )
-            })?
-            .to_owned();
+            .await?;
+        let project = match loaded["currentTier"].is_object() {
+            true => project_id(&loaded["cloudaicompanionProject"])
+                .or(configured)
+                .map(str::to_owned),
+            false => {
+                let onboard = onboard_request(&loaded, &metadata, configured);
+                let operation = self
+                    .code_assist(&credential, "onboardUser", onboard)
+                    .await?;
+                let finished = self.await_operation(&credential, operation).await?;
+                project_id(&finished["response"]["cloudaicompanionProject"])
+                    .or(configured)
+                    .map(str::to_owned)
+            }
+        };
+        let project = project.ok_or_else(|| no_project(&loaded))?;
         self.projects
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(file.clone(), project.clone());
         Ok(project)
+    }
+
+    /// One Code Assist method: a POST of `body` to `{code_assist_url}/v1internal:{method}`.
+    async fn code_assist(
+        &self,
+        credential: &Credential,
+        method: &str,
+        body: Value,
+    ) -> Result<Value, ProviderError> {
+        let request = self
+            .http
+            .post(format!(
+                "{}/v1internal:{method}",
+                self.config.code_assist_url
+            ))
+            .headers(headers(credential))
+            .body(body.to_string());
+        decode_code_assist(request).await
+    }
+
+    /// Polls a long-running operation (`GET /v1internal/{name}`) until it is done, as the Gemini
+    /// CLI does every 5 s, but for a bounded time.
+    async fn await_operation(
+        &self,
+        credential: &Credential,
+        mut operation: Value,
+    ) -> Result<Value, ProviderError> {
+        let config = &self.config;
+        let deadline = tokio::time::Instant::now() + config.onboard_timeout;
+        while operation["done"] != true {
+            // No name to poll: nothing more will come of this operation.
+            let Some(name) = operation["name"].as_str() else {
+                break;
+            };
+            if tokio::time::Instant::now() + config.onboard_poll > deadline {
+                return Err(ProviderError {
+                    kind: ErrorKind::Network,
+                    message: format!(
+                        "the Code Assist onboarding did not finish within {} s: try again in a minute, or run `gemini` once to finish its setup",
+                        config.onboard_timeout.as_secs()
+                    ),
+                });
+            }
+            tokio::time::sleep(config.onboard_poll).await;
+            let request = self
+                .http
+                .get(format!("{}/v1internal/{name}", config.code_assist_url))
+                .headers(headers(credential));
+            operation = decode_code_assist(request).await?;
+        }
+        Ok(operation)
+    }
+}
+
+async fn decode_code_assist(request: reqwest::RequestBuilder) -> Result<Value, ProviderError> {
+    let response = request.send().await.map_err(network_error)?;
+    let status = response.status();
+    let body: Value = serde_json::from_str(&response.text().await.map_err(network_error)?)
+        .map_err(|_| auth::auth_error("Code Assist returned an unreadable response"))?;
+    if !status.is_success() {
+        return Err(map_api_error(
+            Some(status.as_u16()),
+            &api_error(&body["error"]),
+        ));
+    }
+    Ok(body)
+}
+
+/// The project of a response: a string, or an object holding the project `id`.
+fn project_id(field: &Value) -> Option<&str> {
+    field
+        .as_str()
+        .or_else(|| field["id"].as_str())
+        .filter(|project| !project.is_empty())
+}
+
+/// The `onboardUser` request of a login that is not onboarded yet: the tier that `allowedTiers`
+/// marks as default, else the legacy tier. The free tier runs on a project Google manages, and a
+/// project in its request is refused (`Precondition Failed`).
+fn onboard_request(loaded: &Value, metadata: &Value, configured: Option<&str>) -> Value {
+    let tier = loaded["allowedTiers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|tier| tier["isDefault"] == true)
+        .and_then(|tier| tier["id"].as_str())
+        .unwrap_or("legacy-tier");
+    match tier {
+        "free-tier" => json!({ "tierId": tier, "metadata": metadata }),
+        _ => with_project(json!({ "tierId": tier, "metadata": metadata }), configured),
+    }
+}
+
+/// Names the configured project in a request body, where the Gemini CLI puts it.
+fn with_project(mut body: Value, configured: Option<&str>) -> Value {
+    if let Some(project) = configured {
+        body["cloudaicompanionProject"] = project.into();
+        body["metadata"]["duetProject"] = project.into();
+    }
+    body
+}
+
+/// The login has no project: the endpoint says why it is not eligible, else a project must be
+/// configured.
+fn no_project(loaded: &Value) -> ProviderError {
+    let reasons: Vec<&str> = loaded["ineligibleTiers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tier| tier["reasonMessage"].as_str())
+        .collect();
+    match reasons.is_empty() {
+        true => auth::auth_error(
+            "this Google login has no Code Assist project: set GOOGLE_CLOUD_PROJECT (or GOOGLE_CLOUD_PROJECT_ID) to your string Project ID, or run `gemini` once to finish its setup",
+        ),
+        false => auth::auth_error(format!(
+            "this Google login is not eligible for Code Assist: {}",
+            reasons.join(", ")
+        )),
     }
 }
 
@@ -578,22 +713,36 @@ pub(crate) struct ApiError {
     message: String,
     /// The `reason` of an `ErrorInfo` detail: `API_KEY_INVALID`.
     reason: String,
-    /// A quota violation that does not clear within the minute: per day, or a limit of zero.
+    /// A quota that does not clear within the minute: per day (`PerDay`, `Daily`), a limit of
+    /// zero, `QUOTA_EXHAUSTED`, or a reset that the message or a long `retryDelay` puts far off.
     spent: Option<String>,
     /// Seconds until the quota opens again, from the message or from `RetryInfo`.
     reset_after: Option<u64>,
 }
 
+/// A `RATE_LIMIT_EXCEEDED` that asks for more than this is a spent quota in all but name
+/// (`googleQuotaErrors.ts` of the Gemini CLI: `MAX_RETRYABLE_DELAY_SECONDS`).
+const MAX_RETRYABLE_DELAY: u64 = 300;
+
+/// Classifies a Google error the way the Gemini CLI does (`utils/googleQuotaErrors.ts`): a quota id
+/// that holds `PerDay` or `Daily` is the quota of the day; an `ErrorInfo` reason of
+/// `QUOTA_EXHAUSTED` is a quota spent; `RATE_LIMIT_EXCEEDED` is a rate limit that clears by
+/// itself, unless it asks to wait longer than [`MAX_RETRYABLE_DELAY`].
 pub(crate) fn api_error(error: &Value) -> ApiError {
     let message = error["message"].as_str().unwrap_or_default().to_owned();
     let details: Vec<&Value> = error["details"].as_array().into_iter().flatten().collect();
+    let reason = details
+        .iter()
+        .find_map(|detail| detail["reason"].as_str())
+        .unwrap_or_default()
+        .to_owned();
     let violation = details
         .iter()
         .flat_map(|detail| detail["violations"].as_array().into_iter().flatten())
         .find(|violation| {
             violation["quotaId"]
                 .as_str()
-                .is_some_and(|id| id.contains("PerDay"))
+                .is_some_and(|id| id.contains("PerDay") || id.contains("Daily"))
                 || violation["quotaValue"].as_str() == Some("0")
         });
     let message_reset = message
@@ -603,20 +752,28 @@ pub(crate) fn api_error(error: &Value) -> ApiError {
         .iter()
         .find_map(|detail| detail["retryDelay"].as_str())
         .and_then(parse_duration);
+    let reset_after = message_reset.or(retry_delay);
+    let rate_limited = reason == "RATE_LIMIT_EXCEEDED";
+    let spent = violation
+        .map(|violation| match violation["quotaId"].as_str() {
+            Some(id) if id.contains("PerDay") || id.contains("Daily") => "daily".to_owned(),
+            _ => "quota".to_owned(),
+        })
+        .or_else(|| (reason == "QUOTA_EXHAUSTED").then(|| "quota".to_owned()))
+        .or_else(|| {
+            // A reset the message announces is a spent quota; so is a rate limit that asks to
+            // wait longer than the margin. A plain `retryDelay` is a per-minute limit.
+            let long = match rate_limited {
+                true => reset_after.is_some_and(|seconds| seconds > MAX_RETRYABLE_DELAY),
+                false => message_reset.is_some(),
+            };
+            long.then(|| "quota".to_owned())
+        });
     ApiError {
         status: error["status"].as_str().unwrap_or_default().to_owned(),
-        reason: details
-            .iter()
-            .find_map(|detail| detail["reason"].as_str())
-            .unwrap_or_default()
-            .to_owned(),
-        spent: violation
-            .map(|violation| match violation["quotaId"].as_str() {
-                Some(id) if id.contains("PerDay") => "daily".to_owned(),
-                _ => "quota".to_owned(),
-            })
-            .or_else(|| message_reset.map(|_| "quota".to_owned())),
-        reset_after: message_reset.or(retry_delay),
+        reason,
+        spent,
+        reset_after,
         message,
     }
 }

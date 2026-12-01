@@ -77,11 +77,9 @@ fn presets() -> Vec<Endpoint> {
         },
         Endpoint {
             cache: true,
-            ..hosted(
-                "deepseek",
-                "https://api.deepseek.com/v1",
-                "DEEPSEEK_API_KEY",
-            )
+            // The base URL the pricing page documents (OpenAI format, seen 2026-11-29); the
+            // request goes to `https://api.deepseek.com/chat/completions`, as in the API guide.
+            ..hosted("deepseek", "https://api.deepseek.com", "DEEPSEEK_API_KEY")
         },
         Endpoint {
             name: "ollama".into(),

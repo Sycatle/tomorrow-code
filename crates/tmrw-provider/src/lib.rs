@@ -810,9 +810,13 @@ fn gpt_prices(model: &str) -> Option<(f64, f64, f64)> {
     })
 }
 
-/// Gemini list prices up to 200k tokens of prompt; a longer prompt of 2.5 Pro and 3 Pro costs
-/// more, which the usage sum cannot tell. Thinking tokens are billed as output. Cached input is
-/// 10 % of the price (25 % for 2.0).
+/// Gemini list prices up to 200k tokens of prompt; a longer prompt of 2.5 Pro, 3 Pro and 3.1 Pro
+/// costs more, which the usage sum cannot tell. Thinking tokens are billed as output. Cached
+/// input is 10 % of the price (5 % for Gemini 4). Text, image and video prices: audio costs more.
+///
+/// Source: <https://ai.google.dev/gemini-api/docs/pricing>, seen 2026-11-29. Time-bounded prices
+/// carry the one in force that day. Gemini 2.0 Flash and Flash-Lite are not priced: they were shut
+/// down on 2026-06-01 (<https://ai.google.dev/gemini-api/docs/deprecations>).
 fn gemini_prices(model: &str) -> Option<(f64, f64, f64)> {
     let model = model.to_ascii_lowercase();
     let model = model.strip_prefix("models/").unwrap_or(&model);
@@ -822,38 +826,65 @@ fn gemini_prices(model: &str) -> Option<(f64, f64, f64)> {
         .find_map(|marker| model.find(marker).map(|at| &model[..at]))
         .unwrap_or(model);
     Some(match family {
+        // From 2026-12-01 the API routes `gemini-2.5-pro` to `gemini-3.8-flash` and
+        // `gemini-2.5-flash` to `gemini-3.5-flash-lite`, and bills them at the rates of those
+        // models (deprecations page): these two prices end on 2026-11-30.
         "gemini-2.5-pro" => (1.25, 10.0, 0.1),
         "gemini-2.5-flash" => (0.30, 2.50, 0.1),
         "gemini-2.5-flash-lite" => (0.10, 0.40, 0.1),
-        "gemini-2.0-flash" => (0.10, 0.40, 0.25),
-        "gemini-2.0-flash-lite" => (0.075, 0.30, 1.0),
+        // `gemini-3-pro-preview` was shut down on 2026-03-09 in favour of 3.1 Pro.
         "gemini-3-pro" => (2.0, 12.0, 0.1),
         "gemini-3-flash" => (0.50, 3.0, 0.1),
+        "gemini-3.1-pro" => (2.0, 12.0, 0.1),
+        "gemini-3.1-flash-lite" => (0.25, 1.5, 0.1),
+        "gemini-3.5-flash-lite" => (0.30, 2.5, 0.1),
+        // 0.75 / 3.75 (cache 0.075) through 2026-12-31; 1.50 / 7.50 (cache 0.15) from 2027-01-01.
+        "gemini-3.6-flash" | "gemini-3.8-flash" => (0.75, 3.75, 0.1),
+        // Carbon and Argon: 2 / 10 (cache 0.10) through 2026-11-30; 4 / 20 (cache 0.20) from
+        // 2026-12-01. Neon and Hydrogen have one price.
+        "gemini-4-carbon" | "gemini-4-argon" => (2.0, 10.0, 0.05),
+        "gemini-4-neon" => (3.0, 15.0, 0.05),
+        "gemini-4-hydrogen" => (1.5, 7.5, 0.05),
         _ => return None,
     })
 }
 
 /// Mistral list prices of the pinned model names. A `-latest` alias moves from one model to
-/// another, so it is not priced.
+/// another, so it is not priced. Cached input is priced only where the page lists it (Large 4).
+///
+/// Source: <https://docs.mistral.ai/inference/pricing>, seen 2026-11-29; the ids are the ones the
+/// page of each model lists (`docs.mistral.ai/models/<model>`): its versioned name and its dated
+/// alias. Every id this table priced before is deprecated (Large 2411, Pixtral Large, Medium
+/// 2505, Small 2506, the Devstral 2507 pair, NeMo). Mistral Medium 3.5 has no price on that page,
+/// so it is left out.
 fn mistral_prices(model: &str) -> Option<(f64, f64, f64)> {
-    let (input, output) = match model.to_ascii_lowercase().as_str() {
-        "mistral-large-2411" | "pixtral-large-2411" => (2.0, 6.0),
-        "mistral-medium-2505" | "devstral-medium-2507" => (0.4, 2.0),
-        "mistral-small-2506" | "devstral-small-2507" => (0.1, 0.3),
-        "codestral-2508" => (0.3, 0.9),
-        "open-mistral-nemo" | "open-mistral-nemo-2407" => (0.15, 0.15),
+    Some(match model.to_ascii_lowercase().as_str() {
+        "mistral-large-4-0" => (0.7, 2.1, 0.1),
+        "mistral-small-4-0-26-03" | "mistral-small-2603" => (0.15, 0.6, 1.0),
+        "ministral-3-14b-25-12" | "ministral-14b-2512" => (0.2, 0.2, 1.0),
+        "ministral-3-8b-25-12" | "ministral-8b-2512" => (0.15, 0.15, 1.0),
+        "ministral-3-3b-25-12" | "ministral-3b-2512" => (0.1, 0.1, 1.0),
+        "codestral-2508" | "codestral-25-08" => (0.3, 0.9, 1.0),
         _ => return None,
-    };
-    Some((input, output, 1.0))
+    })
 }
 
-/// DeepSeek's two API names share one price list; a cache hit costs a tenth of a miss.
+/// DeepSeek list prices: `deepseek-flash` and `deepseek-v4-pro`, plus the legacy Flash names the
+/// page says are still accepted and billed at the Flash price. `deepseek-chat` and
+/// `deepseek-reasoner` are no longer listed, so they are not priced.
+///
+/// The page gives a peak price and a half-price off-peak one (peak: 01:00-04:00 and
+/// 06:00-10:00 UTC on weekdays, Chinese public holidays excluded). The **peak** price is encoded:
+/// the cost is a list-price estimate and must not fall under what is billed. A cache hit costs
+/// 2 % of a miss for Flash, 1/30 for Pro.
+///
+/// Source: <https://api-docs.deepseek.com/quick_start/pricing>, seen 2026-11-29.
 fn deepseek_prices(model: &str) -> Option<(f64, f64, f64)> {
-    matches!(
-        model.to_ascii_lowercase().as_str(),
-        "deepseek-chat" | "deepseek-reasoner"
-    )
-    .then_some((0.28, 0.42, 0.1))
+    Some(match model.to_ascii_lowercase().as_str() {
+        "deepseek-flash" | "deepseek-v4-flash" | "deepseek-v4-flash-vision-exp" => (0.3, 1.2, 0.02),
+        "deepseek-v4-pro" => (1.32, 3.96, 1.0 / 30.0),
+        _ => return None,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1095,15 +1126,43 @@ mod tests {
         expect("gemini-2.5-pro", 1.25, 10.0, 0.1);
         expect("gemini-2.5-flash", 0.30, 2.50, 0.1);
         expect("gemini-2.5-flash-lite-preview-09-2025", 0.10, 0.40, 0.1);
-        expect("gemini-2.0-flash-001", 0.10, 0.40, 0.25);
         expect("models/gemini-3-pro-preview", 2.0, 12.0, 0.1);
-        expect("mistral-large-2411", 2.0, 6.0, 1.0);
-        expect("deepseek-chat", 0.28, 0.42, 0.1);
+        expect("gemini-3.1-pro-preview", 2.0, 12.0, 0.1);
+        expect("gemini-3.1-flash-lite", 0.25, 1.5, 0.1);
+        expect("gemini-3.5-flash-lite", 0.30, 2.5, 0.1);
+        expect("gemini-3.6-flash", 0.75, 3.75, 0.1);
+        expect("gemini-3.8-flash", 0.75, 3.75, 0.1);
+        expect("gemini-4-carbon", 2.0, 10.0, 0.05);
+        expect("gemini-4-argon", 2.0, 10.0, 0.05);
+        expect("gemini-4-neon", 3.0, 15.0, 0.05);
+        expect("gemini-4-hydrogen", 1.5, 7.5, 0.05);
+        expect("mistral-large-4-0", 0.7, 2.1, 0.1);
+        expect("mistral/mistral-small-2603", 0.15, 0.6, 1.0);
+        expect("ministral-3-14b-25-12", 0.2, 0.2, 1.0);
+        expect("ministral-8b-2512", 0.15, 0.15, 1.0);
+        expect("ministral-3b-2512", 0.1, 0.1, 1.0);
+        expect("codestral-2508", 0.3, 0.9, 1.0);
+        expect("deepseek-flash", 0.3, 1.2, 0.02);
+        expect("deepseek-v4-flash", 0.3, 1.2, 0.02);
+        expect("deepseek-v4-pro", 1.32, 3.96, 1.0 / 30.0);
         // An endpoint prefix is not part of the model: OpenRouter passes the list price through.
         expect("openrouter/google/gemini-2.5-flash", 0.30, 2.50, 0.1);
-        expect("deepseek/deepseek-reasoner", 0.28, 0.42, 0.1);
+        expect("deepseek/deepseek-v4-pro", 1.32, 3.96, 1.0 / 30.0);
         // Aliases that move, unknown models and hosted endpoints with unknown models: no cost.
         assert_eq!(usage.cost_usd("mistral-large-latest"), None);
+        // Retired or unlisted ids: the shut-down Gemini 2.0, the deprecated Mistral 2024-2025
+        // ids, and the DeepSeek names that left the price list.
+        for retired in [
+            "gemini-2.0-flash",
+            "gemini-2.0-flash-lite",
+            "mistral-large-2411",
+            "mistral-medium-2505",
+            "open-mistral-nemo",
+            "deepseek-chat",
+            "deepseek-reasoner",
+        ] {
+            assert_eq!(usage.cost_usd(retired), None, "{retired}");
+        }
         assert_eq!(usage.cost_usd("gemini-9-ultra"), None);
         assert_eq!(usage.cost_usd("openrouter/acme/mystery-1"), None);
     }

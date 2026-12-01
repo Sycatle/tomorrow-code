@@ -48,16 +48,16 @@ pub(crate) fn body(request: &Request) -> Value {
     body
 }
 
-/// Gemini 2.5 and 3 think, and show a summary of it when asked to.
+/// Gemini 2.5, 3 and 4 think, and show a summary of it when asked to.
 pub(crate) fn thinks(model: &str) -> bool {
     let model = model.to_ascii_lowercase();
-    ["gemini-2.5", "gemini-3"]
+    ["gemini-2.5", "gemini-3", "gemini-4"]
         .iter()
         .any(|family| model.contains(family))
 }
 
-/// Gemini 2.5 takes a budget of thinking tokens, Gemini 3 a level; both cap at what the model
-/// has.
+/// Gemini 2.5 takes a budget of thinking tokens; Gemini 3 and 4 take a level, and Gemini 4
+/// refuses a `thinkingBudget` (HTTP 400), so it never gets one. Both cap at what the model has.
 fn thinking_config(model: &str, effort: Option<Effort>) -> Option<Value> {
     if !thinks(model) {
         return None;
@@ -66,10 +66,14 @@ fn thinking_config(model: &str, effort: Option<Effort>) -> Option<Value> {
     let Some(effort) = effort else {
         return Some(config);
     };
-    if model.contains("gemini-3") {
-        let level = match (effort, model.contains("flash")) {
+    if model.contains("gemini-3") || model.contains("gemini-4") {
+        // `medium` is accepted by every level-based model but the retired `gemini-3-pro`
+        // (https://ai.google.dev/gemini-api/docs/thinking, seen 2026-11-29). `xhigh` exists on
+        // Gemini 4 Neon and Hydrogen only, and is documented for the Interactions API, so the
+        // top effort stays `high` here.
+        let level = match (effort, model.contains("gemini-3-pro")) {
             (Effort::Low, _) => "low",
-            (Effort::Medium, true) => "medium",
+            (Effort::Medium, false) => "medium",
             _ => "high",
         };
         config["thinkingLevel"] = level.into();
@@ -561,9 +565,33 @@ mod tests {
             config("gemini-3-pro-preview", Some(Effort::Medium)).unwrap()["thinkingLevel"],
             "high"
         );
+        for model in ["gemini-3-flash-preview", "gemini-3.1-pro-preview"] {
+            assert_eq!(
+                config(model, Some(Effort::Medium)).unwrap()["thinkingLevel"],
+                "medium",
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn gemini_4_thinks_with_a_level_and_never_a_budget() {
+        assert!(thinks("gemini-4-carbon"));
+        for model in ["gemini-4-carbon", "gemini-4-argon", "gemini-4-neon"] {
+            for (effort, level) in [
+                (Effort::Low, "low"),
+                (Effort::Medium, "medium"),
+                (Effort::High, "high"),
+                (Effort::Max, "high"),
+            ] {
+                let config = thinking_config(model, Some(effort)).unwrap();
+                assert_eq!(config["thinkingLevel"], level, "{model}");
+                assert!(config.get("thinkingBudget").is_none(), "{model}");
+            }
+        }
         assert_eq!(
-            config("gemini-3-flash-preview", Some(Effort::Medium)).unwrap()["thinkingLevel"],
-            "medium"
+            thinking_config("gemini-4-neon", None),
+            Some(json!({ "includeThoughts": true }))
         );
     }
 }

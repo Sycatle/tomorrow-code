@@ -47,7 +47,8 @@ pub enum Source {
     ClaudeCode,
     /// Codex CLI's `~/.codex/auth.json` (or `$CODEX_HOME`): a ChatGPT subscription login.
     Codex,
-    /// Gemini CLI's `~/.gemini/oauth_creds.json`: a Google login.
+    /// Gemini CLI's `~/.gemini/oauth_creds.json`: a Google login. Experimental: the file does
+    /// not exist when Gemini CLI keeps its login in the keychain or encrypted storage.
     GeminiCli,
 }
 

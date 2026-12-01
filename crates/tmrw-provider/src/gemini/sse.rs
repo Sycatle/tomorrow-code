@@ -71,17 +71,38 @@ impl Decode for Decoder {
             .any(|block| matches!(block, ContentBlock::ToolUse { .. }));
         let stop_reason = match reason.as_str() {
             _ if self.blocked => StopReason::Refusal,
-            "MAX_TOKENS" => StopReason::MaxTokens,
-            "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII"
-            | "IMAGE_SAFETY" | "LANGUAGE" => StopReason::Refusal,
+            // `CONTINUATION`: the per-request token limit stopped a response that is not done.
+            "MAX_TOKENS" | "CONTINUATION" => StopReason::MaxTokens,
+            "SAFETY"
+            | "RECITATION"
+            | "BLOCKLIST"
+            | "PROHIBITED_CONTENT"
+            | "SPII"
+            | "IMAGE_SAFETY"
+            | "IMAGE_PROHIBITED_CONTENT"
+            | "IMAGE_RECITATION"
+            | "LANGUAGE"
+            | "ESCALATION"
+            | "PUP_LIMITED_DISABLED" => StopReason::Refusal,
             "MALFORMED_FUNCTION_CALL" | "UNEXPECTED_TOOL_CALL" | "TOO_MANY_TOOL_CALLS" => {
-                return Err(ProviderError {
-                    kind: ErrorKind::Server,
-                    message: format!("the model produced an unusable tool call ({reason})"),
-                });
+                return Err(unusable(format!(
+                    "the model produced an unusable tool call ({reason})"
+                )));
             }
-            _ if has_call => StopReason::ToolUse,
-            _ => StopReason::EndTurn,
+            // Failures of the exchange, reported as server errors. A missing signature points at
+            // a history that carries parts no Gemini 3 turn signed; a retry may pass otherwise.
+            "MISSING_THOUGHT_SIGNATURE" | "MALFORMED_RESPONSE" | "IMAGE_OTHER" | "NO_IMAGE" => {
+                return Err(unusable(format!("the model stopped with {reason}")));
+            }
+            "STOP" | "OTHER" | "FINISH_REASON_UNSPECIFIED" if has_call => StopReason::ToolUse,
+            "STOP" | "OTHER" | "FINISH_REASON_UNSPECIFIED" => StopReason::EndTurn,
+            // No guess: a value this client does not know cannot be told from a failure, so the
+            // turn ends with an error that names it. Anything that streamed was already shown.
+            _ => {
+                return Err(unusable(format!(
+                    "the stream ended with an unknown finishReason ({reason})"
+                )));
+            }
         };
         Ok(vec![StreamEvent::MessageDone {
             message: Message {
@@ -156,6 +177,13 @@ impl Decoder {
             (Some(ContentBlock::Text { text: kept }), None) => kept.push_str(text),
             _ => self.blocks.push(ContentBlock::Text { text: text.into() }),
         }
+    }
+}
+
+fn unusable(message: String) -> ProviderError {
+    ProviderError {
+        kind: ErrorKind::Server,
+        message,
     }
 }
 

@@ -232,6 +232,8 @@ pub enum ImportSource {
     /// Codex CLI's `auth.json` (`~/.codex` or `$CODEX_HOME`): a ChatGPT subscription login
     Codex,
     /// Gemini CLI's `oauth_creds.json` (`~/.gemini` or `$GEMINI_CLI_HOME`): a Google login
+    /// (experimental; not written when Gemini CLI keeps its login in the keychain or in encrypted
+    /// storage, `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=true`)
     GeminiCli,
 }
 
