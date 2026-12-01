@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
 
-use crate::outputs::{OutputShelf, output_ref};
+use crate::outputs::{OutputShelf, Stored, stored_ref};
 use crate::walk::{display, resolve, walker};
 use crate::{Tool, parse_input};
 
@@ -71,7 +71,8 @@ impl Tool for Grep {
                 parameters. Output modes: \"content\" shows matching lines, \
                 \"files_with_matches\" shows file paths (default), \"count\" shows match counts. \
                 Use multiline: true for patterns that span lines. Pass path \"output:<id>\" to \
-                search the full output of a tool result that was cut."
+                search the full output of a tool result that was cut, or \"chapter:<n>\" to \
+                search the conversation before a summary that continued it."
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -137,12 +138,14 @@ impl Tool for Grep {
         Box::pin(async move {
             let input = parse_input::<Input>("Grep", input)?;
             let cwd = self.cwd.clone();
-            if let Some(id) = input.path.as_deref().and_then(output_ref) {
-                let id = id?;
-                let text = OutputShelf::text(id).await?;
-                return tokio::task::spawn_blocking(move || search_output(&cwd, &input, id, &text))
-                    .await
-                    .map_err(|err| format!("Grep failed: {err}"))?;
+            if let Some(stored) = input.path.as_deref().and_then(stored_ref) {
+                let stored = stored?;
+                let text = OutputShelf::text(stored).await?;
+                return tokio::task::spawn_blocking(move || {
+                    search_stored(&cwd, &input, stored, &text)
+                })
+                .await
+                .map_err(|err| format!("Grep failed: {err}"))?;
             }
             tokio::task::spawn_blocking(move || search(&cwd, input))
                 .await
@@ -193,17 +196,17 @@ impl Query {
     }
 }
 
-/// Searches the full output `id`, which `text` holds, as a file named `output:<id>`.
-fn search_output(cwd: &Path, input: &Input, id: u64, text: &str) -> Result<String, String> {
+/// Searches the full output or chapter `stored`, which `text` holds, as a file of that name.
+fn search_stored(cwd: &Path, input: &Input, stored: Stored, text: &str) -> Result<String, String> {
     let mut query = Query::new(input)?;
     let mut sink = query.sink();
     query
         .searcher
         .search_slice(&query.matcher, text.as_bytes(), &mut sink)
-        .map_err(|err| format!("Cannot search output:{id}: {err}"))?;
+        .map_err(|err| format!("Cannot search {stored}: {err}"))?;
     let mut files = BTreeMap::new();
     if sink.matches > 0 {
-        files.insert(PathBuf::from(format!("output:{id}")), sink);
+        files.insert(PathBuf::from(stored.to_string()), sink);
     }
     render(cwd, input, query.mode, &files)
 }

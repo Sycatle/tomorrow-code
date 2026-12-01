@@ -61,6 +61,13 @@ impl EffortState {
         self.requested = self.in_force;
     }
 
+    /// The conversation went back to a history whose system messages `noticed` that effort last,
+    /// over the effort of the requests: the model works at that one, and a change asked for
+    /// meanwhile is due again.
+    pub(crate) fn restored(&mut self, noticed: Option<Effort>) {
+        self.in_force = noticed.or(self.requested);
+    }
+
     /// The provider drops the system messages it cannot send: the requests carry the effort in
     /// force themselves.
     pub(crate) fn declined(&mut self) {
@@ -96,6 +103,21 @@ mod tests {
         state.told();
         state.summarized();
         assert_eq!(state.request(), Some(Effort::High));
+    }
+
+    #[test]
+    fn a_history_put_back_has_the_model_work_at_what_it_noticed_last() {
+        // Low at first, told High, then a chapter: the requests carry High from there.
+        let mut state = EffortState::new(Some(Effort::Low), None);
+        state.ask(Effort::High);
+        state.told();
+        state.summarized();
+        // `/full`: the history the requests now carry High over says nothing of the effort.
+        state.restored(None);
+        assert_eq!(state.due(), None, "High is in force");
+        // One whose system messages had set Medium: High is due again.
+        state.restored(Some(Effort::Medium));
+        assert_eq!(state.due(), Some(Effort::High));
     }
 
     #[test]

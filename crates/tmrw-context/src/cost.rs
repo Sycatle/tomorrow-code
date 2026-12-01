@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Prices;
+use crate::{Prices, RelayInputs};
 
 /// `π`: the odds, before any gap is observed, that the wait before the next turn falls between
 /// the short lifetime of the cache and the long one.
@@ -24,6 +24,13 @@ pub enum Action {
     Mask,
     /// Replace the conversation by a summary.
     Compact,
+    /// While the person is away: write the relay summary on the warm prefix.
+    Prepare,
+    /// Back after the expiry: open a new chapter from the summary that was prepared.
+    Relay,
+    /// While the person is away: read the warm prefix once more (a ping), so that the entry
+    /// lives another lifetime.
+    Keep,
 }
 
 impl Action {
@@ -32,6 +39,9 @@ impl Action {
             Self::Continue => "continue",
             Self::Mask => "mask",
             Self::Compact => "compact",
+            Self::Prepare => "prepare",
+            Self::Relay => "relay",
+            Self::Keep => "keep",
         }
     }
 }
@@ -146,6 +156,10 @@ pub struct Decision {
     pub inputs: CostInputs,
     /// The options compared, "do nothing" first.
     pub options: Vec<Candidate>,
+    /// The odds of a relay decision (`cost` is then the expected cost, in absolute terms, and
+    /// `net` what it saves against doing nothing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<RelayInputs>,
 }
 
 impl Decision {
@@ -153,6 +167,29 @@ impl Decision {
     pub fn option(&self, action: Action) -> Option<&Candidate> {
         self.options.iter().find(|option| option.action == action)
     }
+}
+
+/// What a summary costs in answers that are worse for having lost the detail, as a share of
+/// writing the cleaned prefix.
+const LOSS: f64 = 0.05;
+
+/// Where a wait is when the entry of the cache is about to expire (D1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waiting {
+    /// No summary is ready, and one may be prepared.
+    Preparable,
+    /// No summary is ready, and none may be: the relay is off, or its preparations of this wait
+    /// are spent.
+    Unprepared,
+    /// The summary is ready: the expirations that follow do not prepare another.
+    Ready,
+}
+
+/// The three ways to go on after an expiry, on the turns left.
+struct ExpiryCosts {
+    continued: f64,
+    cold_compact: f64,
+    relayed: f64,
 }
 
 /// The prices and the settings the options are weighed with.
@@ -206,6 +243,7 @@ impl CostModel {
             reason,
             inputs: *inputs,
             options,
+            relay: None,
         }
     }
 
@@ -217,6 +255,7 @@ impl CostModel {
             reason,
             inputs: *inputs,
             options: self.options(inputs),
+            relay: None,
         }
     }
 
@@ -236,6 +275,161 @@ impl CostModel {
         };
         let (read, write) = (self.prices.read(), self.prices.write());
         LONG_TTL_ODDS * (write - read) * prompt as f64 > (long - write) * written as f64
+    }
+
+    /// D1, when the entry of the cache is about to expire: prepare the relay summary, keep the
+    /// entry warm with a ping, or let it expire. The costs are expected ones, over the turns
+    /// left. Letting it expire costs `p·min(C_continue, C_cold)`, or `p·C_relay` once a summary
+    /// is ready; preparing costs `r·P + o·S + p·C_relay` (the read refreshes the entry, and the
+    /// summary is ready if the person returns late); a ping costs `r·P` and spares `h·(W − r)·P`,
+    /// the rewrite a return within the lifetime it adds would pay.
+    pub fn while_away(&self, i: &CostInputs, relay: &RelayInputs, waiting: Waiting) -> Decision {
+        let costs = self.expiry_costs(i, relay);
+        let unprepared = relay.p_return * costs.continued.min(costs.cold_compact);
+        match waiting {
+            Waiting::Preparable => {
+                let prepare = self.prices.read() * i.prompt as f64
+                    + self.prices.output() * i.summary as f64
+                    + relay.p_return * costs.relayed;
+                let prepared = Candidate {
+                    action: Action::Prepare,
+                    cost: prepare,
+                    gain: 0.0,
+                    net: unprepared - prepare,
+                };
+                self.weigh_wait(i, relay, unprepared, Some(prepared))
+            }
+            Waiting::Unprepared => self.weigh_wait(i, relay, unprepared, None),
+            Waiting::Ready => self.weigh_wait(i, relay, relay.p_return * costs.relayed, None),
+        }
+    }
+
+    /// The decision of D1 between leaving the entry to expire at the expected cost `leave`,
+    /// `prepared` when a summary may still be written, and a ping when one is left.
+    fn weigh_wait(
+        &self,
+        i: &CostInputs,
+        relay: &RelayInputs,
+        leave: f64,
+        prepared: Option<Candidate>,
+    ) -> Decision {
+        let ping = self.prices.read() * i.prompt as f64;
+        let mut options = vec![Candidate {
+            action: Action::Continue,
+            cost: leave,
+            gain: 0.0,
+            net: 0.0,
+        }];
+        options.extend(prepared);
+        if let Some(p_slot) = relay.p_slot {
+            let spared =
+                p_slot * (self.prices.write() - self.prices.read()).max(0.0) * i.prompt as f64;
+            options.push(Candidate {
+                action: Action::Keep,
+                cost: ping + leave - spared,
+                gain: spared,
+                net: spared - ping,
+            });
+        }
+        let (action, reason) = if !self.relays() {
+            (Action::Continue, self.unrelayed())
+        } else {
+            let margin = self.params.margin;
+            let best = options[1..]
+                .iter()
+                .filter(|option| match option.action {
+                    // The ping pays when what it spares outweighs it, with the margin.
+                    Action::Keep => margin * ping < option.gain,
+                    _ => margin * option.cost < leave,
+                })
+                .min_by(|a, b| a.cost.total_cmp(&b.cost));
+            match best {
+                Some(best) => (best.action, Reason::Cost),
+                None => (Action::Continue, Reason::Held),
+            }
+        };
+        Decision {
+            action,
+            reason,
+            inputs: *i,
+            options,
+            relay: Some(*relay),
+        }
+    }
+
+    /// D2, the person is back after the expiry with a relay summary ready: continue as the
+    /// session is, open a chapter from the summary, or compact cold. The costs are those of the
+    /// `turns` left, from the cleaned prefix `P_n = P − X`; a small session gives `Continue`
+    /// because the summary saves too little to pay for the margin.
+    pub fn after_expiry(&self, i: &CostInputs, relay: &RelayInputs) -> Decision {
+        let costs = self.expiry_costs(i, relay);
+        let option = |action, cost, base: f64| Candidate {
+            action,
+            cost,
+            gain: 0.0,
+            net: base - cost,
+        };
+        let options = vec![
+            option(Action::Continue, costs.continued, costs.continued),
+            option(Action::Compact, costs.cold_compact, costs.continued),
+            option(Action::Relay, costs.relayed, costs.continued),
+        ];
+        let (action, reason) = if !self.relays() {
+            (Action::Continue, self.unrelayed())
+        } else {
+            let best = [Action::Relay, Action::Compact]
+                .into_iter()
+                .filter_map(|action| options.iter().find(|option| option.action == action))
+                .filter(|option| self.params.margin * option.cost < costs.continued)
+                .min_by(|a, b| a.cost.total_cmp(&b.cost));
+            match best {
+                Some(best) => (best.action, Reason::Cost),
+                None => (Action::Continue, Reason::Held),
+            }
+        };
+        Decision {
+            action,
+            reason,
+            inputs: *i,
+            options,
+            relay: Some(*relay),
+        }
+    }
+
+    /// Whether the relay is an option at all: the interventions are on, and the model has a
+    /// cache with a known time to live.
+    fn relays(&self) -> bool {
+        self.params.autocompact && self.prices.caches() && self.prices.ttl().is_some()
+    }
+
+    /// Why there is no relay, when there is none.
+    fn unrelayed(&self) -> Reason {
+        match self.params.autocompact {
+            true => Reason::Held,
+            false => Reason::Disabled,
+        }
+    }
+
+    /// The expected costs of the options of a return after the expiry, on the turns left.
+    fn expiry_costs(&self, i: &CostInputs, relay: &RelayInputs) -> ExpiryCosts {
+        let (read, write, output) = (
+            self.prices.read(),
+            self.prices.write(),
+            self.prices.output(),
+        );
+        let turns = i.turns.max(1) as f64;
+        let cleaned = i.prompt.saturating_sub(i.freed) as f64;
+        let kept = i.kept as f64;
+        let loss = LOSS * write * cleaned;
+        ExpiryCosts {
+            continued: write * cleaned + turns * read * cleaned,
+            cold_compact: cleaned
+                + output * i.summary as f64
+                + write * kept
+                + turns * read * kept
+                + loss,
+            relayed: write * kept + turns * read * kept + loss + relay.p_full * write * cleaned,
+        }
     }
 
     fn options(&self, i: &CostInputs) -> Vec<Candidate> {
@@ -690,5 +884,193 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A session of 150k that its person left for the night, a summary of 8k to 8k.
+    fn away(prompt: u64) -> CostInputs {
+        CostInputs {
+            prompt,
+            freed: 0,
+            summary: 8_000,
+            kept: 8_000,
+            turns: 8,
+            cold: true,
+            ..inputs()
+        }
+    }
+
+    fn odds(p_return: f64) -> RelayInputs {
+        RelayInputs {
+            p_return,
+            p_full: 0.1,
+            p_slot: None,
+        }
+    }
+
+    fn cost_of(decision: &Decision, action: Action) -> f64 {
+        decision.option(action).unwrap().cost
+    }
+
+    #[test]
+    fn a_return_after_the_expiry_of_150k_costs_a_sixth_with_a_relay() {
+        let model = sonnet();
+        let decision = model.after_expiry(&away(150_000), &odds(0.3));
+        // W·P + 8·r·P = 187,5k + 60k; the relay: 10k + 3,2k + 9,4k of loss + 18,75k of recourse.
+        assert!((cost_of(&decision, Action::Continue) - 247_500.0).abs() < 1.0);
+        assert!((cost_of(&decision, Action::Relay) - 41_325.0).abs() < 1.0);
+        assert_eq!(
+            (decision.action, decision.reason),
+            (Action::Relay, Reason::Cost)
+        );
+        assert_eq!(decision.relay, Some(odds(0.3)));
+        // Compacting cold at the return costs more than the relay: it pays the summary then.
+        assert!(cost_of(&decision, Action::Compact) > 5.0 * cost_of(&decision, Action::Relay));
+    }
+
+    #[test]
+    fn a_small_session_goes_on_as_it_is_after_the_expiry() {
+        let model = sonnet();
+        let small = CostInputs {
+            summary: 2_000,
+            ..away(10_000)
+        };
+        let decision = model.after_expiry(&small, &odds(0.3));
+        // 15,1k against 16,5k: under the margin of a quarter.
+        assert!(cost_of(&decision, Action::Relay) < cost_of(&decision, Action::Continue));
+        assert_eq!(
+            (decision.action, decision.reason),
+            (Action::Continue, Reason::Held)
+        );
+    }
+
+    #[test]
+    fn a_session_the_person_often_undoes_the_relay_of_goes_on_as_it_is() {
+        let model = sonnet();
+        let always = RelayInputs {
+            p_return: 0.5,
+            p_full: 1.0,
+            p_slot: None,
+        };
+        // The recourse pays the whole prefix again, on top of the relay.
+        let decision = model.after_expiry(&away(40_000), &always);
+        assert_eq!(decision.action, Action::Continue);
+    }
+
+    #[test]
+    fn the_summary_is_prepared_when_the_return_is_likely_late_and_the_prefix_big() {
+        let model = sonnet();
+        let likely = model.while_away(&away(150_000), &odds(0.6), Waiting::Preparable);
+        // Leaving costs 0,6 · min(247,5k, 212,6k); preparing 7,5k + 40k + 0,6 · 41,3k.
+        assert!((cost_of(&likely, Action::Continue) - 127_545.0).abs() < 1.0);
+        assert!((cost_of(&likely, Action::Prepare) - 72_295.0).abs() < 1.0);
+        assert_eq!(
+            (likely.action, likely.reason),
+            (Action::Prepare, Reason::Cost)
+        );
+        // A person who is back within the minute: the 47,5k for the summary are lost.
+        let unlikely = model.while_away(&away(150_000), &odds(0.05), Waiting::Preparable);
+        assert_eq!(
+            (unlikely.action, unlikely.reason),
+            (Action::Continue, Reason::Held)
+        );
+        // And a small prefix does not pay the summary whoever returns.
+        let small = model.while_away(&away(10_000), &odds(0.9), Waiting::Preparable);
+        assert_eq!(small.action, Action::Continue);
+    }
+
+    #[test]
+    fn without_a_cache_with_a_known_ttl_or_with_the_interventions_off_nothing_is_prepared() {
+        let likely = odds(0.9);
+        let gemini = CostModel::new(Prices::of("gemini-3.1-pro"), CostParams::default());
+        let decision = gemini.while_away(&away(150_000), &likely, Waiting::Preparable);
+        assert_eq!(
+            (decision.action, decision.reason),
+            (Action::Continue, Reason::Held)
+        );
+        assert_eq!(
+            gemini.after_expiry(&away(150_000), &likely).action,
+            Action::Continue
+        );
+
+        let off = sonnet().with_autocompact(false);
+        let decision = off.while_away(&away(150_000), &likely, Waiting::Preparable);
+        assert_eq!(
+            (decision.action, decision.reason),
+            (Action::Continue, Reason::Disabled)
+        );
+        assert_eq!(
+            off.after_expiry(&away(150_000), &likely).action,
+            Action::Continue
+        );
+    }
+
+    #[test]
+    fn the_odds_of_a_relay_decision_are_journaled_with_it() {
+        let model = sonnet();
+        let decision = model.after_expiry(&away(150_000), &odds(0.3));
+        let json = serde_json::to_string(&decision).unwrap();
+        assert!(json.contains("p_return"));
+        assert_eq!(serde_json::from_str::<Decision>(&json).unwrap(), decision);
+        // A decision of before the relays has no odds, and none are written for it.
+        let plain = serde_json::to_string(&model.decide(&inputs())).unwrap();
+        assert!(!plain.contains("relay"));
+        assert!(
+            serde_json::from_str::<Decision>(&plain)
+                .unwrap()
+                .relay
+                .is_none()
+        );
+    }
+
+    fn slot(p_return: f64, p_slot: f64) -> RelayInputs {
+        RelayInputs {
+            p_slot: Some(p_slot),
+            ..odds(p_return)
+        }
+    }
+
+    #[test]
+    fn a_ping_is_sent_when_a_return_within_the_lifetime_it_adds_is_likely_enough() {
+        let model = sonnet();
+        // r·P = 7,5k against h·(W − r)·P: 18k at 10 %, past the margin; 7,2k at 4 %, short of it.
+        let likely = model.while_away(&away(150_000), &slot(0.05, 0.1), Waiting::Preparable);
+        let keep = likely.option(Action::Keep).unwrap();
+        assert!((keep.gain - 18_000.0).abs() < 1.0, "{keep:?}");
+        assert!((keep.net - 10_500.0).abs() < 1.0, "{keep:?}");
+        assert_eq!((likely.action, likely.reason), (Action::Keep, Reason::Cost));
+        let unlikely = model.while_away(&away(150_000), &slot(0.05, 0.04), Waiting::Preparable);
+        assert_eq!(unlikely.action, Action::Continue);
+        // No ping left: the option is not weighed.
+        let spent = model.while_away(&away(150_000), &odds(0.05), Waiting::Preparable);
+        assert!(spent.option(Action::Keep).is_none());
+    }
+
+    #[test]
+    fn a_late_return_that_is_likely_prefers_the_summary_to_the_ping() {
+        let model = sonnet();
+        let decision = model.while_away(&away(150_000), &slot(0.6, 0.1), Waiting::Preparable);
+        assert!(decision.option(Action::Keep).unwrap().net > 0.0);
+        assert_eq!(decision.action, Action::Prepare);
+    }
+
+    #[test]
+    fn once_the_summary_is_ready_the_expiry_only_weighs_the_ping() {
+        let model = sonnet();
+        let ready = model.while_away(&away(150_000), &slot(0.6, 0.1), Waiting::Ready);
+        assert!(ready.option(Action::Prepare).is_none());
+        assert_eq!(ready.action, Action::Keep);
+        let ready = model.while_away(&away(150_000), &slot(0.6, 0.01), Waiting::Ready);
+        assert_eq!(
+            (ready.action, ready.reason),
+            (Action::Continue, Reason::Held)
+        );
+        // Without a cache that expires, no ping either.
+        let gemini = CostModel::new(Prices::of("gemini-3.1-pro"), CostParams::default());
+        assert_eq!(
+            gemini
+                .while_away(&away(150_000), &slot(0.6, 0.9), Waiting::Ready)
+                .action,
+            Action::Continue
+        );
     }
 }

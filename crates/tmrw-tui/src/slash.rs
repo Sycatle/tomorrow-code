@@ -39,6 +39,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Pin,
     &Undo,
     &Diff,
+    &Full,
     &Exit,
 ];
 
@@ -544,6 +545,30 @@ impl SlashCommand for Context {
     }
 }
 
+/// `/full` goes back from the summary of the last chapter to the whole history, and redoes the
+/// turn with it. The same as Ctrl+F.
+struct Full;
+
+impl SlashCommand for Full {
+    fn name(&self) -> &'static str {
+        "full"
+    }
+
+    fn summary(&self) -> &'static str {
+        "go back from the summary to the full history and redo the turn"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        if !args.is_empty() {
+            app.notice(Level::Error, "Usage: /full");
+            return;
+        }
+        if let Some(command) = app.full_history() {
+            app.ask(command);
+        }
+    }
+}
+
 /// `/autocompact` says whether the cost model rewrites the context by itself, and from which size
 /// it shrinks it. The ceiling of the window compacts whatever it says.
 struct Autocompact;
@@ -905,6 +930,19 @@ mod tests {
     }
 
     #[test]
+    fn full_asks_the_core_for_the_whole_history_and_waits_for_the_turn() {
+        let fake = Arc::new(Fake::default());
+        let mut app = app(&fake);
+
+        assert_eq!(submit(&mut app, "/full"), Some(Command::Full));
+        assert!(app.is_running(), "the turn is redone, Esc must reach it");
+
+        let mut other = self::app(&fake);
+        assert_eq!(other.apply(Action::FullHistory), Some(Command::Full));
+        assert!(other.is_running());
+    }
+
+    #[test]
     fn context_asks_the_core_and_shows_its_report_in_the_pager() {
         use tmrw_core::{
             BoundedOutputs, CacheSummary, ContextParts, ContextReport, Event, SessionId,
@@ -952,6 +990,7 @@ mod tests {
                     }),
                     saved_usd: Some(0.0213),
                     reprocessed: 0,
+                    relays_lost: Default::default(),
                 },
                 bounded: BoundedOutputs {
                     count: 2,

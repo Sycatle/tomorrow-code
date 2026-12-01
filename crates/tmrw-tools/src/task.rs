@@ -500,6 +500,15 @@ impl Background {
             .unwrap_or_default()
     }
 
+    /// Whether nothing of `session` runs in the background: a session that is waiting for its
+    /// person is idle, one whose subagents or commands still work is not.
+    pub fn is_idle(&self, session: &str) -> bool {
+        self.lock()
+            .sessions
+            .get(session)
+            .is_none_or(|inbox| inbox.pending == 0)
+    }
+
     /// Waits until a subagent of `session` ends and returns the ones that did, or returns at once
     /// with none when nothing runs in the background for this session.
     pub async fn wait(&self, session: &str) -> Vec<Finished> {

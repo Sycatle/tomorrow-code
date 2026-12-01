@@ -48,13 +48,35 @@ pub enum ContextEdit {
     /// A fact the person pinned (`/pin`): it changes no message, and the next compaction carries
     /// it into the summary it leaves.
     Pin { text: String },
+    /// A new chapter of the conversation (ADR 0018), opened from a relay summary prepared while
+    /// the person was away: the conversation is replaced by the project context, the summary
+    /// (`blocks` when the provider wrote it as opaque items, `summary` otherwise) and the facts,
+    /// and the prompt of the person goes on from there. The chapter that ends stays whole in the
+    /// journal, where `chapter:<n>` reads it. `decision` is the number of the decision that
+    /// opened it.
+    Chapter {
+        summary: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        blocks: Vec<ContentBlock>,
+        tokens_before: u64,
+        tokens_after: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decision: Option<u64>,
+    },
+    /// The person asked for the full history instead of the chapter (`/full`): the projection
+    /// goes back to what it was before chapter number `chapter` opened. The messages of the
+    /// chapter stay in the journal.
+    ChapterAbandon { chapter: u32 },
 }
 
 impl ContextEdit {
     /// This compaction, with the size of the conversation it left.
     #[must_use]
     pub(crate) fn leaving(mut self, tokens: u64) -> Self {
-        if let Self::Compact { tokens_after, .. } | Self::Opaque { tokens_after, .. } = &mut self {
+        if let Self::Compact { tokens_after, .. }
+        | Self::Opaque { tokens_after, .. }
+        | Self::Chapter { tokens_after, .. } = &mut self
+        {
             *tokens_after = tokens;
         }
         self

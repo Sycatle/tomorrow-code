@@ -93,6 +93,14 @@ pub enum Entry {
         text: String,
     },
     TurnEnd(TurnSummary),
+    /// The conversation goes on from a summary prepared while the person was away (ADR 0018):
+    /// chapter `chapter` begins. `opaque`: the provider wrote it, and nobody can read it.
+    Chapter {
+        chapter: u32,
+        tokens_before: u64,
+        tokens_after: u64,
+        opaque: bool,
+    },
     /// A `!` command the user ran; `output` is `None` while it runs.
     Command {
         command: String,
@@ -272,6 +280,24 @@ impl Conversation {
             } => self.notice(
                 Level::Info,
                 format!("Conversation compacted: {tokens_before} tokens down to {tokens_after}"),
+            ),
+            Event::Chapter {
+                chapter,
+                tokens_before,
+                tokens_after,
+                opaque,
+                ..
+            } => self.push(Entry::Chapter {
+                chapter: *chapter,
+                tokens_before: *tokens_before,
+                tokens_after: *tokens_after,
+                opaque: *opaque,
+            }),
+            Event::ChapterAbandoned { chapter, .. } => self.notice(
+                Level::Info,
+                format!(
+                    "Back to the full history: chapter {chapter} is undone, the turn is redone."
+                ),
             ),
             Event::CompactionFailed { message, .. } => self.notice(
                 Level::Warning,
@@ -531,6 +557,42 @@ mod tests {
             &ToolState::Done("3 lines".into())
         );
         assert_eq!(entries[2], Entry::Assistant("Done".into()));
+    }
+
+    #[test]
+    fn a_chapter_is_a_separator_and_its_undoing_a_notice() {
+        let mut conversation = Conversation::new("m");
+        conversation.apply(
+            &Event::Chapter {
+                session_id: session(),
+                chapter: 2,
+                tokens_before: 150_000,
+                tokens_after: 9_000,
+                opaque: false,
+            },
+            None,
+        );
+        conversation.apply(
+            &Event::ChapterAbandoned {
+                session_id: session(),
+                chapter: 2,
+            },
+            None,
+        );
+        let entries = conversation.entries();
+        assert_eq!(
+            entries[0],
+            Entry::Chapter {
+                chapter: 2,
+                tokens_before: 150_000,
+                tokens_after: 9_000,
+                opaque: false,
+            }
+        );
+        assert!(matches!(
+            &entries[1],
+            Entry::Notice { level: Level::Info, text } if text.contains("full history")
+        ));
     }
 
     #[test]

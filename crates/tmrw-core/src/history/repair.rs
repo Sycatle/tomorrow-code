@@ -39,6 +39,9 @@ impl History {
         else {
             return;
         };
+        if recorded.role() == Role::User && !recorded.shared().has_tool_results() {
+            self.note_prompt();
+        }
         let pending = self.pending();
         match recorded.role() {
             Role::Assistant => {

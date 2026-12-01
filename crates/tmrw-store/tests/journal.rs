@@ -731,6 +731,7 @@ fn decision(action: Action, prompt: u64) -> Decision {
                 net: 26.0,
             },
         ],
+        relay: None,
     }
 }
 

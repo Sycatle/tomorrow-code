@@ -9,6 +9,7 @@
 //! context edits of the journal (masked outputs, compactions, see [`ContextEdit`]) replayed over
 //! the messages, in the order they were made.
 
+mod chapters;
 mod facts;
 mod projection;
 mod repair;
@@ -21,6 +22,8 @@ use tmrw_provider::{
 };
 
 use crate::{ContextEdit, JournaledEdit, SessionId};
+pub(crate) use chapters::Abandoned;
+pub use chapters::StaleAbandon;
 use facts::PinnedFacts;
 pub(crate) use projection::MaskPlan;
 pub use repair::INTERRUPTED;
@@ -40,15 +43,24 @@ enum Row {
     Edit,
 }
 
-/// A journal row that cannot be read, which stops the session from resuming: dropping it would
-/// resume a conversation the user never had.
+/// Why a journal row stops the resume.
+#[derive(Debug)]
+enum Cause {
+    /// It does not read.
+    Unreadable(serde_json::Error),
+    /// It reads, and does not apply to the conversation the rows before it make.
+    Stale(StaleAbandon),
+}
+
+/// A journal row that cannot be read or applied, which stops the session from resuming: dropping
+/// it would resume a conversation the user never had.
 #[derive(Debug)]
 pub struct HistoryError {
     session: String,
     row: Row,
     /// Position in the rows of its kind in the journal of the session, counted from 1.
     rank: usize,
-    source: serde_json::Error,
+    cause: Cause,
 }
 
 impl fmt::Display for HistoryError {
@@ -57,17 +69,26 @@ impl fmt::Display for HistoryError {
             Row::Message => "message",
             Row::Edit => "context edit",
         };
-        write!(
-            f,
-            "session {}: {row} {} of the journal cannot be read: {}",
-            self.session, self.rank, self.source
-        )
+        let (session, rank) = (&self.session, self.rank);
+        match &self.cause {
+            Cause::Unreadable(error) => write!(
+                f,
+                "session {session}: {row} {rank} of the journal cannot be read: {error}"
+            ),
+            Cause::Stale(stale) => write!(
+                f,
+                "session {session}: {row} {rank} of the journal does not apply: {stale}"
+            ),
+        }
     }
 }
 
 impl std::error::Error for HistoryError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.source)
+        match &self.cause {
+            Cause::Unreadable(error) => Some(error),
+            Cause::Stale(stale) => Some(stale),
+        }
     }
 }
 
@@ -127,6 +148,10 @@ pub(crate) struct History {
     /// The effort the last system message of the view put in force, if one did: what a session
     /// that resumes starts from. A summary of the API ignores the messages before it, and resets it.
     noticed: Option<Effort>,
+    /// The chapters opened so far (ADR 0018): the conversation is in chapter `opened + 1`.
+    opened: u32,
+    /// The chapter the conversation is in, while `/full` can still undo it.
+    open: Option<chapters::OpenChapter>,
 }
 
 impl History {
@@ -136,40 +161,45 @@ impl History {
     ///
     /// # Errors
     /// The first message that is not an array of known content blocks, or the first edit that
-    /// does not read.
+    /// does not read or does not apply.
     pub(crate) fn open(
         session: &SessionId,
         journaled: Vec<JournaledMessage>,
         edits: Vec<JournaledEdit>,
     ) -> Result<Self, HistoryError> {
-        let error = |row, rank, source| HistoryError {
+        let error = |row, rank, cause| HistoryError {
             session: session.0.clone(),
             row,
             rank,
-            source,
+            cause,
         };
         let mut edits = edits
             .into_iter()
             .enumerate()
             .map(|(at, edit)| {
                 serde_json::from_str::<ContextEdit>(&edit.json)
-                    .map(|parsed| (edit.after_messages, parsed))
-                    .map_err(|source| error(Row::Edit, at + 1, source))
+                    .map(|parsed| (at + 1, edit.after_messages, parsed))
+                    .map_err(|source| error(Row::Edit, at + 1, Cause::Unreadable(source)))
             })
             .collect::<Result<std::collections::VecDeque<_>, _>>()?;
         let mut history = Self::default();
+        let apply = |history: &mut Self, (rank, _, edit): (usize, usize, ContextEdit)| {
+            history
+                .apply(&edit)
+                .map_err(|stale| error(Row::Edit, rank, Cause::Stale(stale)))
+        };
         for (at, row) in journaled.into_iter().enumerate() {
-            while edits.front().is_some_and(|(after, _)| *after <= at) {
-                if let Some((_, edit)) = edits.pop_front() {
-                    history.apply(&edit);
+            while edits.front().is_some_and(|(_, after, _)| *after <= at) {
+                if let Some(edit) = edits.pop_front() {
+                    apply(&mut history, edit)?;
                 }
             }
             let recorded = Recorded::parse(row.role, row.json)
-                .map_err(|source| error(Row::Message, at + 1, source))?;
+                .map_err(|source| error(Row::Message, at + 1, Cause::Unreadable(source)))?;
             history.fold(recorded);
         }
-        for (_, edit) in edits {
-            history.apply(&edit);
+        for edit in edits {
+            apply(&mut history, edit)?;
         }
         Ok(history)
     }
@@ -250,6 +280,8 @@ impl History {
             bytes: self.bytes,
             facts: PinnedFacts::default(),
             noticed: self.noticed,
+            opened: self.opened,
+            open: None,
         };
         asked.fold(Recorded::new(message));
         asked.request()
@@ -480,7 +512,7 @@ mod tests {
             }
 
             fn edit(&mut self, edit: &ContextEdit) {
-                self.history.apply(edit);
+                self.history.apply(edit).unwrap();
                 self.edits.push(JournaledEdit {
                     after_messages: self.messages.len(),
                     json: serde_json::to_string(edit).unwrap(),

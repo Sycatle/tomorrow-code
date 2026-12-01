@@ -143,6 +143,15 @@ impl fmt::Display for ContextPage<'_> {
                 .collect();
             writeln!(f, "  Misses: {}", misses.join(", "))?;
         }
+        if cache.relays_lost.count > 0 {
+            writeln!(
+                f,
+                "  Relays prepared for nothing: {} ({} tokens), the person came back before the \
+                 entry expired",
+                cache.relays_lost.count,
+                grouped(cache.relays_lost.tokens)
+            )?;
+        }
         if !decisions.is_empty() {
             writeln!(f)?;
             writeln!(f, "Last decisions on the context")?;
@@ -164,7 +173,21 @@ fn decision_line(decision: &Decision) -> String {
         grouped(inputs.prompt),
         if inputs.cold { ", cache expired" } else { "" }
     );
-    if let Some(turns) = decision
+    if let Some(relay) = decision.relay {
+        line.push_str(&format!(
+            ", {:.0} % odds of a return after the expiry",
+            relay.p_return * 100.0
+        ));
+        if let Some(chosen) = decision
+            .option(decision.action)
+            .filter(|_| decision.action != Action::Continue)
+        {
+            line.push_str(&format!(
+                ", saves {} tokens",
+                grouped(chosen.net.max(0.0) as u64)
+            ));
+        }
+    } else if let Some(turns) = decision
         .option(decision.action)
         .filter(|_| decision.action != Action::Continue)
         .and_then(Candidate::pays_back_after)
@@ -176,7 +199,7 @@ fn decision_line(decision: &Decision) -> String {
 
 #[cfg(test)]
 mod tests {
-    use tmrw_core::{BoundedOutputs, CacheSummary, ContextParts, CostInputs, Reason};
+    use tmrw_core::{BoundedOutputs, CacheSummary, ContextParts, CostInputs, Reason, RelaysLost};
     use tmrw_provider::{CacheTurn, MissCause};
 
     use super::*;
@@ -209,6 +232,7 @@ mod tests {
                 }),
                 saved_usd: Some(0.2431),
                 reprocessed: 0,
+                relays_lost: RelaysLost::default(),
             },
             bounded: BoundedOutputs {
                 count: 3,
@@ -244,6 +268,7 @@ mod tests {
                         net: 17.5,
                     },
                 ],
+                relay: None,
             }],
         }
     }

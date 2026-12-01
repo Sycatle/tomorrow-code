@@ -17,7 +17,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use tmrw_context::{
     Action, Autocompact, BYTES_PER_TOKEN, ContextMeter, ContextPolicy, ContextWindow, CostInputs,
-    CostModel, Decision, Reason, RewritePolicy, Summary, summary_request,
+    CostModel, Decision, Reason, RelayInputs, RewritePolicy, Summary, Waiting, summary_request,
 };
 use tmrw_provider::{
     Capabilities, Compaction, ContentBlock, ErrorKind, Feature, KEPT_TOOL_USES, Message,
@@ -26,11 +26,26 @@ use tmrw_provider::{
 };
 
 use crate::agent::{Closed, MAX_TOKENS, Session};
-use crate::history::{History, MaskPlan};
+use crate::history::{Abandoned, History, MaskPlan};
 use crate::{CompactTrigger, ContextEdit, Event};
 
 /// Message of the error of a compaction asked of a conversation with nothing to summarize.
 pub const NOT_ENOUGH_MESSAGES: &str = "Not enough messages to compact";
+
+/// A summary of the conversation that leaves it as it is, for a chapter to open from.
+pub(crate) enum Summarized {
+    /// Written by the model.
+    Text(Summary),
+    /// The items the provider wrote, which nobody can read.
+    Opaque(Vec<ContentBlock>),
+}
+
+impl Summarized {
+    /// Whether nobody can read it.
+    pub(crate) fn is_opaque(&self) -> bool {
+        matches!(self, Self::Opaque(_))
+    }
+}
 
 /// What the compaction on the provider's side came to.
 enum Served {
@@ -94,6 +109,11 @@ pub(crate) struct ContextBudget {
     clearing: Option<ServerClearing>,
     /// The bytes of the conversation when the last call counted it.
     observed_bytes: u64,
+    /// The person asked for the whole conversation back (`/full`): the next look may clean it,
+    /// as a cold cache allows, but not compact it, short of the ceiling.
+    whole: bool,
+    /// The least `max_tokens` the provider accepts, for a call that only reads the cache.
+    min_output: u32,
     /// The last decisions, for `/context`.
     recent: VecDeque<Decision>,
 }
@@ -120,6 +140,8 @@ impl ContextBudget {
             server_clearing: false,
             clearing: None,
             observed_bytes: 0,
+            whole: false,
+            min_output: 1,
             recent: VecDeque::new(),
         }
     }
@@ -130,6 +152,7 @@ impl ContextBudget {
         self.server_compaction = capabilities.server_compaction;
         self.threshold_compaction = capabilities.threshold_compaction;
         self.server_clearing = capabilities.server_clearing;
+        self.min_output = capabilities.min_output_tokens.max(1);
         self
     }
 
@@ -326,6 +349,7 @@ impl ContextBudget {
     pub(crate) fn looked(&mut self, history_bytes: u64, cold: bool) {
         self.looked_at = history_bytes;
         self.cold_seen = cold;
+        self.whole = false;
     }
 
     /// The sizes a decision is made from, in tokens. `plan` is what masking would do, if it may;
@@ -344,12 +368,17 @@ impl ContextBudget {
             .meter
             .tokens_of(carried_bytes)
             .max(CARRIED_FLOOR_TOKENS);
+        // Kept whole, the conversation has no compaction to weigh.
+        let kept = match self.whole && tokens < self.ceiling() {
+            true => tokens,
+            false => (summary + carried).min(tokens),
+        };
         CostInputs {
             prompt: tokens,
             tail: plan.map_or(0, |plan| self.meter.tokens_of(plan.tail)),
             freed: plan.map_or(0, |plan| self.meter.tokens_of(plan.freed)),
             summary,
-            kept: (summary + carried).min(tokens),
+            kept,
             turns: self
                 .policy
                 .horizon_turns
@@ -404,6 +433,42 @@ impl ContextBudget {
         self.observed_bytes = 0;
         self.looked_at = history_bytes;
         self.compacted_at = Some(history_bytes);
+    }
+
+    /// The conversation was put back as it was before a summary replaced it, and is
+    /// `history_bytes` bytes now: what was counted of it no longer holds. The cache is cold for
+    /// it, so the next look cleans it as D2 would have (ADR 0018), but the person asked for the
+    /// whole of it: that look does not compact it.
+    fn restored(&mut self, history_bytes: u64) {
+        self.meter.forget();
+        self.observed_bytes = 0;
+        self.looked_at = history_bytes;
+        self.cold_seen = false;
+        self.compacted_at = None;
+        self.whole = true;
+    }
+
+    /// Whether the session does something of the waits for its person (ADR 0018): someone waits
+    /// for the answers, the cost model acts, and the model has a cache that expires. What it
+    /// may do, a summary or pings, is the business of the relay.
+    pub(crate) fn waits(&self) -> bool {
+        self.policy.interactive && self.policy.autocompact.enabled() && self.cache_expires()
+    }
+
+    /// Whether the model reads its cache cheaper than it writes it, for a known time: what the
+    /// time spent waiting can be weighed against.
+    pub(crate) fn cache_expires(&self) -> bool {
+        self.cost.prices().caches() && self.ttl().is_some()
+    }
+
+    /// D1: what to do with the entry about to expire, as far as the wait is.
+    fn decide_wait(&self, inputs: &CostInputs, relay: &RelayInputs, waiting: Waiting) -> Decision {
+        self.cost.while_away(inputs, relay, waiting)
+    }
+
+    /// D2: what to do with the relay summary of a person who came back after the expiry.
+    fn decide_return(&self, inputs: &CostInputs, relay: &RelayInputs) -> Decision {
+        self.cost.after_expiry(inputs, relay)
     }
 
     /// A compaction of the automatic kind failed with the conversation at `history_bytes`: it is
@@ -530,7 +595,9 @@ impl Session {
     async fn mask(&mut self, plan: MaskPlan, decision: Decision) -> Result<(), Closed> {
         let id = self.log_decision(&decision).await?;
         let edit = ContextEdit::Mask { upto: plan.upto };
-        self.history.apply(&edit);
+        self.history
+            .apply(&edit)
+            .expect("a masking applies to any conversation");
         self.cache.edited(id);
         self.budget.masked(plan.freed, self.history.bytes());
         self.journal_edit(&edit).await;
@@ -644,7 +711,9 @@ impl Session {
         usage: Usage,
         id: Option<u64>,
     ) -> Result<Event, Closed> {
-        self.history.apply(&edit);
+        self.history
+            .apply(&edit)
+            .expect("a compaction applies to any conversation");
         // The summary replaces the system messages that changed the effort: the requests carry
         // the one in force.
         self.effort.summarized();
@@ -758,6 +827,112 @@ impl Session {
         }
     }
 
+    /// Reads the conversation followed by `asked` into the cache, with the least answer the
+    /// provider accepts: a ping of the wait (ADR 0018). Nothing of it joins the conversation,
+    /// and it is no turn of it: the journal does not keep it. Whether the call went through.
+    pub(crate) async fn ping_cache(&mut self, asked: Message) -> Result<bool, Closed> {
+        let mut request = self.request(self.history.request_after(asked), Compaction::Off);
+        request.max_tokens = self.budget.min_output;
+        request.prewarm = true;
+        Ok(match self.collect(request).await? {
+            Ok((_, usage, _)) => {
+                self.cache.pinged(&usage);
+                true
+            }
+            Err(_) => false,
+        })
+    }
+
+    /// D1 or D2 of the relay (ADR 0018), weighed by `weigh` on the sizes of the conversation as
+    /// it is, `cold` or not, and journaled. The decision and the number the journal gave it.
+    pub(crate) async fn weigh_relay(
+        &mut self,
+        cold: bool,
+        relay: &RelayInputs,
+        waiting: Option<Waiting>,
+    ) -> Result<(Decision, Option<u64>), Closed> {
+        let tokens = self.tokens();
+        let plan = match self.budget.may_mask() {
+            true => self.history.mask_plan(),
+            false => None,
+        };
+        let inputs = self.inputs(tokens, cold, plan.as_ref());
+        let decision = match waiting {
+            Some(waiting) => self.budget.decide_wait(&inputs, relay, waiting),
+            None => self.budget.decide_return(&inputs, relay),
+        };
+        let id = self.log_decision(&decision).await?;
+        Ok((decision, id))
+    }
+
+    /// Writes the summary of the conversation as it is, on the warm prefix, without touching
+    /// it: with the compaction of the provider where it has one, by the model otherwise. The
+    /// summary and what its call used; `None` when neither could.
+    pub(crate) async fn summarize_warm(&mut self) -> Result<Option<(Summarized, Usage)>, Closed> {
+        if self.budget.server_compaction() {
+            match self.compact_on_server(CompactTrigger::Manual).await? {
+                Served::Kept { blocks, usage } => {
+                    return Ok(Some((Summarized::Opaque(blocks), usage)));
+                }
+                Served::Failed(_) => return Ok(None),
+                Served::Declined => self.budget.server_compaction_declined(),
+            }
+        }
+        Ok(match self.request_summary(None, 0).await? {
+            Ok((summary, usage)) => Some((Summarized::Text(summary), usage)),
+            Err(_) => None,
+        })
+    }
+
+    /// Replaces the conversation by `summarized`, on decision `decision`: the next chapter
+    /// begins (ADR 0018). Its number and the tokens of the conversation it leaves.
+    pub(crate) async fn begin_chapter(
+        &mut self,
+        summarized: Summarized,
+        tokens_before: u64,
+        decision: Option<u64>,
+    ) -> (u32, u64) {
+        let (summary, blocks) = match summarized {
+            Summarized::Text(summary) => (summary.into_text(), Vec::new()),
+            Summarized::Opaque(blocks) => (String::new(), blocks),
+        };
+        let edit = ContextEdit::Chapter {
+            summary,
+            blocks,
+            tokens_before,
+            tokens_after: 0,
+            decision,
+        };
+        self.history
+            .apply(&edit)
+            .expect("a chapter opens on any conversation");
+        // The summary replaces the system messages that changed the effort: the requests carry
+        // the one in force.
+        self.effort.summarized();
+        self.cache.edited(decision);
+        self.budget.compacted(self.history.bytes());
+        let tokens_after = self.tokens();
+        self.journal_edit(&edit.leaving(tokens_after)).await;
+        (self.history.chapter(), tokens_after)
+    }
+
+    /// Puts the whole conversation back in place of the chapter that is open, while it can be
+    /// abandoned: what the chapter ran, to be asked again. `None` when there is none.
+    pub(crate) async fn end_chapter(&mut self) -> Option<Abandoned> {
+        let abandoned = self.history.abandon_chapter()?;
+        let edit = ContextEdit::ChapterAbandon {
+            chapter: abandoned.chapter,
+        };
+        // The chapter `abandon_chapter` names is the open one.
+        self.history.apply(&edit).ok()?;
+        self.journal_edit(&edit).await;
+        // The entry that is left is the prefix of the chapter, not of this conversation.
+        self.cache.cooled();
+        self.budget.restored(self.history.bytes());
+        self.effort.restored(self.history.noticed());
+        Some(abandoned)
+    }
+
     /// Streams `request` to its end, telling the host of the account moves on the way.
     async fn collect(
         &mut self,
@@ -766,6 +941,9 @@ impl Session {
         let mut stream = self.provider.stream(request);
         let mut reply = None;
         while let Some(item) = stream.next().await {
+            if item.as_ref().is_ok_and(StreamEvent::answers) {
+                self.began();
+            }
             match item {
                 Ok(StreamEvent::AccountSwitch(switch)) => self.switched(switch).await?,
                 Ok(StreamEvent::CacheMiss(miss)) => self.cache.diagnosed(miss),
@@ -833,7 +1011,9 @@ impl Session {
     /// `/pin`: the fact goes to the journal and to the facts a compaction carries over.
     pub(crate) async fn pin(&mut self, text: String) {
         let edit = ContextEdit::Pin { text };
-        self.history.apply(&edit);
+        self.history
+            .apply(&edit)
+            .expect("a pin applies to any conversation");
         self.journal_edit(&edit).await;
     }
 
@@ -982,6 +1162,34 @@ mod tests {
         assert!(
             !served.server_compaction(),
             "no call of its own to compact with"
+        );
+    }
+
+    #[test]
+    fn the_whole_history_put_back_is_cleaned_cold_but_not_compacted_at_its_first_look() {
+        let mut budget = budget();
+        budget.restored(20_000);
+        assert!(
+            budget.wants_look(5_000, 20_000, true),
+            "the cold cache is looked at"
+        );
+        let whole = budget.inputs(5_000, true, None, 0, None);
+        assert_eq!(whole.kept, whole.prompt, "no compaction to weigh");
+        assert_ne!(budget.decide(&whole).action, Action::Compact);
+
+        budget.looked(20_000, true);
+        let later = budget.inputs(5_000, true, None, 0, None);
+        assert!(
+            later.kept < later.prompt,
+            "the looks after it weigh it again"
+        );
+        let ceiling = {
+            budget.restored(20_000);
+            budget.inputs(7_000, true, None, 0, None)
+        };
+        assert!(
+            ceiling.kept < ceiling.prompt,
+            "the ceiling compacts whatever"
         );
     }
 

@@ -33,8 +33,18 @@ async fn replays_text_thinking_tool_use_and_usage() {
         .map(Result::unwrap)
         .collect();
 
+    // The answer begins with what the request read from the cache and wrote to it.
+    assert!(
+        matches!(
+            &events[0],
+            StreamEvent::Started { usage }
+                if usage.input_tokens == 25 && usage.cache_read_input_tokens == 4_000
+        ),
+        "{:?}",
+        events[0]
+    );
     assert_eq!(
-        events,
+        events[1..],
         vec![
             StreamEvent::ThinkingDelta {
                 text: "The user wants ".into()
@@ -336,14 +346,18 @@ async fn error_event_in_stream_maps_to_overloaded() {
 
     let events = collect(&provider).await;
 
-    assert_eq!(events.len(), 2);
-    assert_eq!(
+    assert_eq!(events.len(), 3);
+    assert!(matches!(
         events[0].as_ref().unwrap(),
+        StreamEvent::Started { .. }
+    ));
+    assert_eq!(
+        events[1].as_ref().unwrap(),
         &StreamEvent::TextDelta {
             text: "Partial".into()
         }
     );
-    assert_eq!(events[1].as_ref().unwrap_err().kind, ErrorKind::Overloaded);
+    assert_eq!(events[2].as_ref().unwrap_err().kind, ErrorKind::Overloaded);
 }
 
 #[tokio::test]

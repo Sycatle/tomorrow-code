@@ -6,16 +6,18 @@
 //! answer to `Command::Context`: the parts of the request, the window, and the ledger.
 
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tmrw_context::{Autocompact, BYTES_PER_TOKEN, Decision};
 use tmrw_provider::{
     CacheMiss, CacheMode, CacheTurn, Capabilities, ContentBlock, MissCause, Usage,
 };
+use tokio::time::Instant;
 
 use crate::Event;
 use crate::agent::{Closed, Session};
+use crate::clock::CacheClock;
 use crate::context::json_len;
 use crate::history::IMAGE_BYTES;
 use crate::outputs::BoundedOutputs;
@@ -63,6 +65,17 @@ pub struct CacheSummary {
     /// 4 096 or 2 048 tokens) is the `BelowMinimum` miss, not this.
     #[serde(default)]
     pub reprocessed: u64,
+    /// The relays prepared for nothing: the person came back before the entry expired.
+    #[serde(default)]
+    pub relays_lost: RelaysLost,
+}
+
+/// The relay summaries that were thrown away, and what they cost to write, in tokens read and
+/// written.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelaysLost {
+    pub count: u64,
+    pub tokens: u64,
 }
 
 impl CacheSummary {
@@ -105,14 +118,13 @@ pub(crate) struct CacheLedger {
     /// The session rewrote its conversation since the last call, by the decision of that number
     /// when the journal kept it.
     edited: Option<Option<u64>>,
-    /// When the last counted call ended: the cache entry it left lives from then.
-    last_at: Option<Instant>,
-    /// When the entry the calls of this run left goes cold, by the lifetimes of the provider
-    /// (`CacheTurn::lives_secs_on`); `None` before a call wrote or read one.
-    expires: Option<Instant>,
-    /// The conversation had a past before this run, whose cache entry is long gone if this run has
-    /// made no call.
-    past: bool,
+    /// When the entry goes cold, by the lifetimes of the provider (`CacheTurn::lives_secs_on`),
+    /// and how long the person is away.
+    clock: CacheClock,
+    /// When the provider began to answer the call that is running: its entry dates from then.
+    served_at: Option<Instant>,
+    /// Relays prepared and thrown away because the person came back before the expiry.
+    relays_lost: RelaysLost,
     turns: u64,
     misses: BTreeMap<MissCause, u64>,
     total: Usage,
@@ -134,9 +146,9 @@ impl CacheLedger {
             diagnosed: None,
             switched: false,
             edited: None,
-            last_at: None,
-            expires: None,
-            past: false,
+            clock: CacheClock::new(false),
+            served_at: None,
+            relays_lost: RelaysLost::default(),
             turns: 0,
             misses: BTreeMap::new(),
             total: Usage::default(),
@@ -156,7 +168,7 @@ impl CacheLedger {
         has_history: bool,
     ) -> Self {
         let mut ledger = Self::new(model, capabilities);
-        ledger.past = has_history || !turns.is_empty();
+        ledger.clock = CacheClock::new(has_history || !turns.is_empty());
         for turn in turns {
             // The journal does not hold what the short calls cost: it is worked out again.
             ledger.record(turn.short_by(ledger.last.as_ref(), ledger.step));
@@ -202,10 +214,54 @@ impl CacheLedger {
     /// Whether the cache entry of the conversation is gone, for a cache that lives `ttl`: the
     /// last call is older than that, or this run has made none and the conversation has a past.
     pub(crate) fn cold(&self, ttl: Duration) -> bool {
-        match self.last_at {
-            Some(at) => at.elapsed() >= ttl,
-            None => self.past,
+        self.clock.cold(ttl)
+    }
+
+    pub(crate) fn clock(&self) -> &CacheClock {
+        &self.clock
+    }
+
+    /// A turn ended: the wait for the next prompt starts.
+    pub(crate) fn turn_ended(&mut self) {
+        self.clock.turn_ended();
+    }
+
+    /// A prompt ended the wait: its gap joins what the clock knows of the person.
+    pub(crate) fn prompted(&mut self) {
+        self.clock.prompted();
+    }
+
+    /// The conversation was rewritten from its start: the entry no longer holds its prefix.
+    pub(crate) fn cooled(&mut self) {
+        self.clock.cooled();
+    }
+
+    /// The provider began to answer the call that is running, at `now`: it has read the request,
+    /// and the entry it wrote lives from then.
+    pub(crate) fn began(&mut self, now: Instant) {
+        self.served_at.get_or_insert(now);
+    }
+
+    /// Closes a ping that ran with `usage`: the entry it read lives on, and what it read counts
+    /// in the totals of the session, but it is not a turn of the conversation, which the
+    /// journal would replay at a resume.
+    pub(crate) fn pinged(&mut self, usage: &Usage) {
+        let now = self.served_at.take().unwrap_or_else(Instant::now);
+        if usage.context_tokens() == 0 {
+            return;
         }
+        let lives = CacheTurn::new(usage, None)
+            .lives_secs_on(&self.model)
+            .map(Duration::from_secs);
+        self.clock.touched(now, lives);
+        self.total = self.total + cache_part(usage);
+    }
+
+    /// A relay was prepared at the cost of `tokens` and the person came back before the entry
+    /// expired: the summary is thrown away.
+    pub(crate) fn relay_lost(&mut self, tokens: u64) {
+        self.relays_lost.count += 1;
+        self.relays_lost.tokens += tokens;
     }
 
     /// Closes the call that ran with `usage`. `None` when the provider counted nothing.
@@ -213,13 +269,12 @@ impl CacheLedger {
         let diagnosed = self.diagnosed.take();
         let switched = std::mem::take(&mut self.switched);
         let edited = self.edited.take();
+        let now = self.served_at.take().unwrap_or_else(Instant::now);
         if usage.context_tokens() == 0 {
             return None;
         }
-        let now = Instant::now();
-        let expired = self.expires.is_some_and(|at| now >= at);
-        let idle_secs = self.last_at.map(|at| now.duration_since(at).as_secs());
-        self.last_at = Some(now);
+        let expired = self.clock.expired_at(now);
+        let idle_secs = self.clock.idle_secs_at(now);
         // A provider that says nothing still tells a call that read nothing, and a request
         // under the floor of its cache could not have been cached at all.
         let silent = self.cached && usage.cache_read_input_tokens == 0;
@@ -259,10 +314,8 @@ impl CacheLedger {
             }
         });
         let turn = CacheTurn::new(usage, miss).short_by(self.last.as_ref(), self.step);
-        if let Some(secs) = turn.lives_secs_on(&self.model) {
-            let until = now + Duration::from_secs(secs);
-            self.expires = Some(self.expires.map_or(until, |at| at.max(until)));
-        }
+        let lives = turn.lives_secs_on(&self.model).map(Duration::from_secs);
+        self.clock.touched(now, lives);
         self.record(turn);
         self.total = self.total + cache_part(usage);
         Some(turn)
@@ -278,6 +331,7 @@ impl CacheLedger {
             last: self.last,
             saved_usd: self.total.cache_saving_usd(&self.model),
             reprocessed: self.reprocessed,
+            relays_lost: self.relays_lost,
         }
     }
 
@@ -397,6 +451,32 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn the_entry_dates_from_the_start_of_the_answer_and_a_ping_is_no_turn() {
+        let mut ledger = ledger(CacheMode::Breakpoints);
+        let start = Instant::now();
+        ledger.began(start);
+        tokio::time::advance(Duration::from_secs(40)).await;
+        ledger.finish(&usage(10, 0, 900)).unwrap();
+        assert_eq!(
+            ledger.clock().expires(),
+            Some(start + Duration::from_secs(300)),
+            "five minutes from the read of the request, not from the end of the answer"
+        );
+
+        tokio::time::advance(Duration::from_secs(200)).await;
+        let pinged = Instant::now();
+        ledger.began(pinged);
+        ledger.pinged(&usage(10, 900, 0));
+        assert_eq!(
+            ledger.clock().expires(),
+            Some(pinged + Duration::from_secs(300))
+        );
+        let summary = ledger.summary();
+        assert_eq!(summary.turns, 1, "the ping is not a turn");
+        assert_eq!(summary.read, 900, "what it read is counted");
+    }
+
     #[test]
     fn a_silent_provider_still_tells_the_calls_that_read_nothing() {
         let mut ledger = ledger(CacheMode::Keyed);
@@ -424,17 +504,21 @@ mod tests {
             };
             let mut ledger = CacheLedger::new(model, &capabilities);
             ledger.finish(&usage(10, 0, 900));
-            assert!(ledger.expires.is_some(), "{model}: the write sets a term");
+            assert!(
+                ledger.clock().expires().is_some(),
+                "{model}: the write sets a term"
+            );
             ledger.finish(&usage(10, 900, 0));
 
             // The entry is still alive: the miss stays what the ledger cannot explain.
-            ledger.last_at = ago(alive);
-            ledger.expires = Instant::now().checked_add(Duration::from_secs(60));
+            ledger.clock.aged(
+                ago(alive),
+                Instant::now().checked_add(Duration::from_secs(60)),
+            );
             let early = ledger.finish(&usage(10, 0, 900)).unwrap();
             assert_eq!(early.miss, Some(MissCause::Unknown), "{model}");
 
-            ledger.last_at = ago(over);
-            ledger.expires = ago(1);
+            ledger.clock.aged(ago(over), ago(1));
             let late = ledger.finish(&usage(10, 0, 900)).unwrap();
             assert_eq!(late.miss, Some(MissCause::TtlExpired), "{model}");
             assert_eq!(late.idle_secs, Some(over), "{model}");
@@ -455,11 +539,11 @@ mod tests {
             cache_creation_1h_input_tokens: 900,
             ..usage(10, 0, 900)
         });
-        let long = ledger.expires.unwrap();
+        let long = ledger.clock().expires().unwrap();
         // A read grants at least the short lifetime, never less than what the entry had.
         ledger.finish(&usage(10, 900, 0));
 
-        assert_eq!(ledger.expires, Some(long));
+        assert_eq!(ledger.clock().expires(), Some(long));
         assert!(long > Instant::now() + Duration::from_secs(12 * 3600 - 60));
     }
 

@@ -1,6 +1,8 @@
 //! What a person sets of how a session keeps its context (`context.*`, `/autocompact`), and what
 //! the window and the cost model are made of it (ADR 0018).
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{ContextWindow, CostModel, CostParams, PriceOverride, Prices};
@@ -21,6 +23,30 @@ pub enum Autocompact {
 impl Autocompact {
     pub fn enabled(self) -> bool {
         self != Self::Off
+    }
+}
+
+/// What a session does while its person is away (ADR 0018): the relay summary it prepares and
+/// the pings that keep its cache warm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelayPolicy {
+    pub enabled: bool,
+    /// How long before the expiry of the cache the session decides what to do with the wait.
+    pub margin: Duration,
+    /// Summaries prepared at most during one absence.
+    pub max_prepare: u32,
+    /// Pings in a row at most during one absence (`context.keepalive`); none when it is off.
+    pub max_pings: u32,
+}
+
+impl Default for RelayPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            margin: Duration::from_secs(90),
+            max_prepare: 2,
+            max_pings: 3,
+        }
     }
 }
 
@@ -45,6 +71,10 @@ pub struct ContextPolicy {
     /// Whether a person waits for the answer.
     pub interactive: bool,
     pub prices: PriceOverride,
+    pub relay: RelayPolicy,
+    /// How long at most the subagents of a fan-out wait for the request that warms the prefix
+    /// they share (`context.fork.stagger_ms`).
+    pub stagger: Duration,
 }
 
 impl Default for ContextPolicy {
@@ -60,6 +90,8 @@ impl Default for ContextPolicy {
             cold_cleanup: true,
             interactive: true,
             prices: PriceOverride::default(),
+            relay: RelayPolicy::default(),
+            stagger: Duration::from_millis(2_000),
         }
     }
 }

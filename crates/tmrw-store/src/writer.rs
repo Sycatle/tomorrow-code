@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
 use rusqlite::{Connection, params};
-use tmrw_core::{ContextEdit, Decision, SessionId};
+use tmrw_core::{ContextEdit, Decision, SessionId, chapter_text};
 use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage};
 use tokio::sync::{mpsc, oneshot};
 
@@ -293,6 +293,36 @@ impl tmrw_core::Journal for Writer {
                 let read = Journal::open(&path)
                     .and_then(|journal| journal.output(&session, id))
                     .map_err(|err| err.to_string());
+                let _ = reply.send(read);
+            });
+        Box::pin(async move {
+            spawned.map_err(|err| err.to_string())?;
+            read.await
+                .map_err(|_| "the journal did not answer".to_owned())?
+        })
+    }
+
+    /// Read like an output, on a connection of its own: the chapter that a summary names ended
+    /// before it, so every row it holds is committed.
+    fn read_chapter(
+        &self,
+        session: &SessionId,
+        n: u32,
+    ) -> BoxFuture<'static, Result<Option<String>, String>> {
+        let (reply, read) = oneshot::channel();
+        let (path, session) = (self.path.clone(), session.0.clone());
+        let spawned = std::thread::Builder::new()
+            .name("tmrw-journal-read".into())
+            .spawn(move || {
+                let read = Journal::open(&path)
+                    .map_err(|err| err.to_string())
+                    .and_then(|journal| {
+                        let messages = journal.messages(&session).map_err(|err| err.to_string())?;
+                        let edits = journal
+                            .context_edits(&session)
+                            .map_err(|err| err.to_string())?;
+                        chapter_text(&messages, &edits, n)
+                    });
                 let _ = reply.send(read);
             });
         Box::pin(async move {

@@ -17,6 +17,8 @@ use crate::desk::Desk;
 use crate::effort::EffortState;
 use crate::history::History;
 use crate::outputs::ToolOutputs;
+use crate::relay::Relay;
+use crate::stagger::Warmer;
 use crate::telemetry::CacheLedger;
 use crate::{
     Autocompact, Command, CompactTrigger, ContextChange, Event, Journal, ResumedHistory, SessionId,
@@ -140,6 +142,8 @@ impl Core {
             )
             .with_provider(&capabilities),
             reads_images: capabilities.images,
+            relay: Relay::new(&self.context.relay),
+            warmer: None,
         };
         tokio::spawn(run_session(session, command_rx, desk));
         (command_tx, event_rx)
@@ -182,6 +186,10 @@ pub(crate) struct Session {
     pub(crate) cache: CacheLedger,
     /// The model of the session reads images: a prompt that carries some is refused otherwise.
     pub(crate) reads_images: bool,
+    /// What the session does while its person is away, and when they come back.
+    pub(crate) relay: Relay,
+    /// The subagent whose first call writes the prefix its siblings wait for.
+    pub(crate) warmer: Option<Warmer>,
 }
 
 /// The event receiver was dropped: nobody listens, so the session stops.
@@ -195,6 +203,7 @@ enum Queued {
     Autocompact(Autocompact),
     Pin(String),
     Effort(Effort),
+    Full,
 }
 
 impl Queued {
@@ -208,6 +217,7 @@ impl Queued {
             Command::Autocompact { setting } => Some(Queued::Autocompact(setting)),
             Command::Pin { text } => Some(Queued::Pin(text)),
             Command::Effort { effort } => Some(Queued::Effort(effort)),
+            Command::Full => Some(Queued::Full),
             Command::Interrupt | Command::Permission { .. } => None,
         }
     }
@@ -229,6 +239,12 @@ async fn until_interrupted<T>(
             outcome = &mut work => break Some(outcome),
             command = commands.recv(), if *commands_open => match command {
                 Some(Command::Interrupt) => break None,
+                // The turn that runs is the one of the chapter: it stops, and the full history
+                // answers in its place, before whatever else is queued.
+                Some(Command::Full) => {
+                    queued.push_front(Queued::Full);
+                    break None;
+                }
                 Some(Command::Permission { id, answer }) => desk.answer(&id, answer),
                 Some(command) => queued.extend(Queued::of(command)),
                 None => *commands_open = false,
@@ -244,7 +260,7 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
         let next = match queued.pop_front() {
             Some(next) => next,
             None if !commands_open => return,
-            None => match commands.recv().await {
+            None => match session.idle(&mut commands).await {
                 Some(Command::Interrupt) => continue,
                 Some(Command::Permission { id, answer }) => {
                     desk.answer(&id, answer);
@@ -260,10 +276,16 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
 
         // Dropping a turn cancels what it runs: the model call, the tools, the subagents in the
         // foreground and the commands they started.
+        // A turn ends the way it ends (answered, failed, interrupted): the wait starts after it.
+        let mut turn = false;
         let outcome = match next {
             Queued::Prompt(text, images) => match session.check_images(&images) {
                 Err(message) => Some(Ok(session.error(ErrorKind::InvalidRequest, message))),
                 Ok(()) => {
+                    if session.on_prompt().await.is_err() {
+                        return;
+                    }
+                    turn = true;
                     session.record_prompt(text, images).await;
                     until_interrupted(
                         session.run_turn(),
@@ -276,6 +298,7 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
                 }
             },
             Queued::Compact(instructions) => {
+                session.relay_invalidated();
                 until_interrupted(
                     session.compact(CompactTrigger::Manual, instructions, None),
                     &mut commands,
@@ -297,18 +320,38 @@ async fn run_session(mut session: Session, mut commands: mpsc::Receiver<Command>
                 }))
             }
             Queued::Pin(text) => {
+                session.relay_invalidated();
                 session.pin(text.clone()).await;
                 Some(Ok(Event::ContextChanged {
                     session_id: session.id.clone(),
                     change: ContextChange::Pinned { text },
                 }))
             }
+            // The effort travels after the prefix: the summary of the wait still holds.
             Queued::Effort(effort) => {
                 session.set_effort(effort).await;
                 continue;
             }
+            Queued::Full => match session.go_full().await {
+                Err(Closed) => return,
+                Ok(Some(error)) => Some(Ok(error)),
+                Ok(None) => {
+                    turn = true;
+                    until_interrupted(
+                        session.run_turn(),
+                        &mut commands,
+                        &mut queued,
+                        &mut commands_open,
+                        &desk,
+                    )
+                    .await
+                }
+            },
         };
 
+        if turn {
+            session.turn_ended();
+        }
         let sent = match outcome {
             Some(Ok(event)) => session.emit(event).await.is_ok(),
             Some(Err(Closed)) => false,
@@ -360,6 +403,9 @@ impl Session {
                 .stream(self.request(self.history.request(), self.budget.compaction()));
             let mut done = None;
             while let Some(item) = stream.next().await {
+                if item.as_ref().is_ok_and(StreamEvent::answers) {
+                    self.began();
+                }
                 match item {
                     Ok(StreamEvent::TextDelta { text }) => {
                         self.emit(Event::TextDelta {
@@ -378,6 +424,7 @@ impl Session {
                     Ok(StreamEvent::AccountSwitch(switch)) => self.switched(switch).await?,
                     Ok(StreamEvent::CacheMiss(miss)) => self.cache.diagnosed(miss),
                     Ok(StreamEvent::Declined { feature }) => self.declined(feature),
+                    Ok(StreamEvent::Started { .. }) => {}
                     Ok(StreamEvent::MessageDone {
                         message,
                         usage,
@@ -715,6 +762,16 @@ impl Session {
         match self.outputs.shelf() {
             Some(shelf) => SHELF.scope(shelf.clone(), call).await,
             None => call.await,
+        }
+    }
+
+    /// The provider began to answer a call: it has read the request. The cache entry dates from
+    /// now, and the siblings that wait for the prefix this subagent writes may go.
+    pub(crate) fn began(&mut self) {
+        let now = tokio::time::Instant::now();
+        self.cache.began(now);
+        if let Some(warmer) = self.warmer.take() {
+            warmer.warmed(now + self.budget.ttl().unwrap_or_default());
         }
     }
 

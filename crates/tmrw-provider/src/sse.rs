@@ -263,6 +263,7 @@ impl Decoder {
             Wire::MessageStart { message } => {
                 self.prefix_mismatches = prefix_mismatches(&message.input_transformations);
                 self.merge_usage(message.usage);
+                out.push(StreamEvent::Started { usage: self.usage });
             }
             Wire::ContentBlockStart {
                 index,

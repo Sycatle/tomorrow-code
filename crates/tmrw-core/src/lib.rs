@@ -4,12 +4,16 @@
 
 mod agent;
 mod ansi;
+mod chapter;
+mod clock;
 mod context;
 mod desk;
 mod edit;
 mod effort;
 mod history;
 mod outputs;
+mod relay;
+mod stagger;
 mod subagent;
 mod telemetry;
 
@@ -23,13 +27,15 @@ use tmrw_provider::{
 pub use tmrw_tools::{Answer, Question};
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
+pub use chapter::chapter_text;
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
-pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory};
+pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
 pub use outputs::BoundedOutputs;
 pub use subagent::{Child, SubagentHost, Subagents};
-pub use telemetry::{CacheSummary, ContextParts, ContextReport};
+pub use telemetry::{CacheSummary, ContextParts, ContextReport, RelaysLost};
 pub use tmrw_context::{
-    Action, Autocompact, Candidate, ContextPolicy, CostInputs, Decision, Reason, ToolOutputBudget,
+    Action, Autocompact, Candidate, ContextPolicy, CostInputs, Decision, Reason, RelayPolicy,
+    ToolOutputBudget,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -78,6 +84,11 @@ pub enum Command {
     /// Asks how the context of the session divides and what the prompt cache did: answered with
     /// [`Event::Context`]. Queued like a prompt, and cheap: it changes nothing.
     Context,
+    /// `/full`, `ctrl+f`: goes back from the chapter a relay summary opened to the full history
+    /// (ADR 0018), and asks the prompt that opened it again over it. Interrupts the turn in
+    /// progress, if there is one, and answers with [`Event::ChapterAbandoned`] and the turn that
+    /// follows; with no chapter to go back from, with an [`Event::Error`].
+    Full,
     /// The answer to an [`Event::PermissionRequest`]. One that names no pending request (already
     /// answered, or the turn was interrupted) is ignored.
     Permission {
@@ -116,6 +127,15 @@ pub trait Journal: Send + Sync {
         &self,
         _session: &SessionId,
         _id: u64,
+    ) -> BoxFuture<'static, Result<Option<String>, String>> {
+        Box::pin(async { Ok(None) })
+    }
+    /// The text of chapter `n` of the conversation of `session` (ADR 0018), as the journal holds
+    /// it whole; `None` when the session has no such chapter.
+    fn read_chapter(
+        &self,
+        _session: &SessionId,
+        _n: u32,
     ) -> BoxFuture<'static, Result<Option<String>, String>> {
         Box::pin(async { Ok(None) })
     }
@@ -245,6 +265,22 @@ pub enum Event {
         tokens_before: u64,
         tokens_after: u64,
         usage: Usage,
+    },
+    /// The person came back after the cache expired, and the conversation went on from the summary
+    /// the session had prepared while they were away: chapter `chapter` of it begins. `opaque`
+    /// says that the provider wrote the summary as items nobody can read, which the journal keeps.
+    Chapter {
+        session_id: SessionId,
+        chapter: u32,
+        tokens_before: u64,
+        tokens_after: u64,
+        opaque: bool,
+    },
+    /// `Command::Full` put the full history back in place of chapter `chapter`. Its messages
+    /// stay in the journal, where they belong to the chapter before it again.
+    ChapterAbandoned {
+        session_id: SessionId,
+        chapter: u32,
     },
     /// The summary the threshold asked for could not be had. The conversation still fits the
     /// window, so the turn goes on with it as it is, and tries again once it has grown by a batch;

@@ -19,7 +19,8 @@ Règles :
 - [x] Train web #105, W0-W13 : rebasé sur main et fusionné par avance rapide (`f57285d`), PR empilées fermées.
 - [ ] #147 : points d'arrêt écrits dans les octets sérialisés (suites du lot 5), en attente de `perf.sh`.
 - [ ] `context-system-notices` : suites du lot 5 (notices système).
-- [ ] `context-relay-chapters` : lot 7 de l'ADR 0018 (relais anticipé, chapitres, maintien au chaud, forks).
+- [ ] `context-relay-chapters` (#150) : lot 7 de l'ADR 0018 (relais anticipé, chapitres, maintien au chaud,
+  échelonnement) ; l'héritage du préfixe par les forks passe en tranche 4 (`/fork`, `/subtask`).
 - [ ] #78 : corrections Gemini et catalogue, rebasées sur #143.
 - [ ] Docs : backlog réécrit, `parity.md` à jour des fusions #109 à #146, totaux corrigés.
 - [ ] Élagage de la matrice : proposition prête, à trancher.

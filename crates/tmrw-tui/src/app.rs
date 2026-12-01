@@ -52,6 +52,8 @@ pub enum Action {
     Interrupt,
     /// Shift+Tab: the next permission mode.
     CycleMode,
+    /// Ctrl+F: back from the summary of the last chapter to the full history.
+    FullHistory,
     /// Tab: takes the suggestion under the cursor.
     Complete,
     /// Ctrl+C: quits when pressed twice in a row.
@@ -659,6 +661,22 @@ impl App {
         self.send_with(text, Vec::new())
     }
 
+    /// Goes back from the summary to the whole history and redoes the turn: the core cuts the one
+    /// that runs, if any. The screen waits for a turn, as it does after a prompt.
+    pub(crate) fn full_history(&mut self) -> Option<Command> {
+        if self.stopped {
+            return None;
+        }
+        if !self.is_running() {
+            self.turn_started = Some(Instant::now());
+            if let Some(workspace) = &self.workspace {
+                workspace.begin_turn();
+            }
+        }
+        self.viewport.follow();
+        Some(Command::Full)
+    }
+
     /// Like [`App::send`], with the images that go with the prompt.
     fn send_with(&mut self, text: String, images: Vec<ImageSource>) -> Option<Command> {
         if self.stopped || self.is_running() || text.trim().is_empty() {
@@ -827,6 +845,7 @@ impl App {
                     self.status_line.invalidate();
                 }
             }
+            Action::FullHistory => return self.full_history(),
             Action::Quit if hint == Some(Hint::QuitArmed) => self.quit = true,
             Action::Quit => self.hint = Some(Hint::QuitArmed),
             Action::EndOfInput if self.composer.is_empty() => self.quit = true,

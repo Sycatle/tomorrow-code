@@ -310,6 +310,22 @@ fn entry_lines(entry: &Entry, width: usize, theme: Theme) -> Vec<Line<'static>> 
             lines.extend(block(text, width, "  ", notice_style(*level, theme)));
         }
         Entry::TurnEnd(summary) => lines.push(dim(turn_summary(summary), theme)),
+        Entry::Chapter {
+            chapter,
+            tokens_before,
+            tokens_after,
+            opaque,
+        } => {
+            let mut text = format!(
+                "  ── Continued from the summary, chapter {chapter}: {tokens_before} tokens down \
+                 to {tokens_after}"
+            );
+            if *opaque {
+                text.push_str(" · summary not displayable");
+            }
+            text.push_str(" · ctrl+f for the full history");
+            lines.push(dim(text, theme));
+        }
         Entry::Command { command, output } => {
             lines.extend(command_lines(command, output.as_ref(), width, theme));
         }

@@ -7,7 +7,7 @@ use similar::TextDiff;
 use tmrw_provider::ToolSpec;
 
 use crate::files::{FileState, require_absolute};
-use crate::outputs::{OutputShelf, SHELF, output_ref};
+use crate::outputs::{OutputShelf, SHELF, Stored, stored_ref};
 use crate::{Tool, parse_input};
 
 const DEFAULT_LIMIT: usize = 2000;
@@ -54,7 +54,9 @@ impl Tool for Read {
                 25000 tokens: past that, a partial view is returned. Reading a file again \
                 returns a notice when it is unchanged, or the diff when it changed. A tool \
                 result that was cut names an output:<id>: pass it as file_path to read the full \
-                output, offset and limit counting lines."
+                 output, offset and limit counting lines. A summary that continued the \
+                 conversation names chapter:<n>, the conversation before it: pass that as \
+                 file_path the same way."
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -84,8 +86,8 @@ impl Tool for Read {
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
         Box::pin(async move {
             let input = parse_input::<Input>("Read", input)?;
-            if let Some(id) = output_ref(&input.file_path) {
-                return read_output(id?, input.offset.as_ref(), input.limit.as_ref()).await;
+            if let Some(stored) = stored_ref(&input.file_path) {
+                return read_stored(stored?, input.offset.as_ref(), input.limit.as_ref()).await;
             }
             let path = require_absolute(&input.file_path)?;
             let (offset, limit) = line_window(input.offset.as_ref(), input.limit.as_ref())?;
@@ -189,16 +191,16 @@ impl Tool for Read {
     }
 }
 
-/// A page of the full output `id` that the journal kept: the lines from `offset`, as they were
-/// written, at most `limit` of them and a page of bytes. The pages of one output put end to end
-/// are the output, each followed by the line that says where the next one starts.
-async fn read_output(
-    id: u64,
+/// A page of the full output or chapter `stored` that the journal kept: the lines from `offset`,
+/// as they were written, at most `limit` of them and a page of bytes. The pages of one text put
+/// end to end are the text, each followed by the line that says where the next one starts.
+async fn read_stored(
+    stored: Stored,
     offset: Option<&Value>,
     limit: Option<&Value>,
 ) -> Result<String, String> {
     let (offset, limit) = line_window(offset, limit)?;
-    let text = OutputShelf::text(id).await?;
+    let text = OutputShelf::text(stored).await?;
     // What the session budgets for a page, and never more than a view of a file weighs.
     let page = SHELF
         .try_with(OutputShelf::page_bytes)
@@ -210,7 +212,7 @@ async fn read_output(
     let total = newlines + usize::from(!text.ends_with('\n'));
     if start >= total {
         return Err(format!(
-            "offset {} is past the end of output:{id}, which has {total} lines",
+            "offset {} is past the end of {stored}, which has {total} lines",
             start + 1
         ));
     }
@@ -249,14 +251,14 @@ async fn read_output(
     let mut out = text[begin..end].to_owned();
     if let Some(cut) = cut_line {
         out.push_str(&format!(
-            "\n[Line {} of output:{id} is longer than a page: its first {cut} bytes are shown. \
+            "\n[Line {} of {stored} is longer than a page: its first {cut} bytes are shown. \
              Search it with Grep, or continue with offset={}.]",
             start + 1,
             start + 2
         ));
     } else if end < text.len() {
         out.push_str(&format!(
-            "\n[Lines {}-{} of {total} of output:{id}. Call Read again with offset={} to \
+            "\n[Lines {}-{} of {total} of {stored}. Call Read again with offset={} to \
              continue.]",
             start + 1,
             start + shown,

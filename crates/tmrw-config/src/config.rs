@@ -155,6 +155,24 @@ pub struct PriceSettings {
     pub ttl_secs: Option<u64>,
 }
 
+/// `context.relay`: the relay summary prepared while the person is away.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RelaySettings {
+    pub enabled: Option<bool>,
+    /// How long before the expiry of the cache the summary is prepared, in seconds.
+    pub margin_secs: Option<u64>,
+    /// How many summaries are prepared at most during one absence.
+    pub max_prepare: Option<u64>,
+}
+
+/// `context.keepalive`: the pings that keep the entry of the cache warm while the person is away.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeepaliveSettings {
+    pub enabled: Option<bool>,
+    /// How many pings in a row at most during one absence.
+    pub max_pings: Option<u64>,
+}
+
 /// The `context` settings besides `tool_output` (ADR 0018). A field left out keeps its default.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ContextSettings {
@@ -173,6 +191,11 @@ pub struct ContextSettings {
     pub horizon_turns: Option<u64>,
     pub cold_cleanup: Option<bool>,
     pub prices: PriceSettings,
+    pub relay: RelaySettings,
+    pub keepalive: KeepaliveSettings,
+    /// `context.fork.stagger_ms`: how long at most the subagents of a fan-out wait for the
+    /// request that warms their shared prefix, in milliseconds.
+    pub stagger_ms: Option<u64>,
 }
 
 impl ContextSettings {
@@ -237,6 +260,30 @@ impl ContextSettings {
             }
             Some(_) => return Err(fields.invalid("prices", "an object")),
         };
+        let relay = match fields.object("relay", "context.relay")? {
+            None => RelaySettings::default(),
+            Some(relay) => RelaySettings {
+                enabled: relay.flag("enabled")?,
+                margin_secs: relay.count(
+                    "margin_seconds",
+                    1,
+                    u64::MAX,
+                    "a whole number above 0",
+                )?,
+                max_prepare: relay.count("max_prepare", 0, 16, "a whole number up to 16")?,
+            },
+        };
+        let keepalive = match fields.object("keepalive", "context.keepalive")? {
+            None => KeepaliveSettings::default(),
+            Some(keepalive) => KeepaliveSettings {
+                enabled: keepalive.flag("enabled")?,
+                max_pings: keepalive.count("max_pings", 0, 16, "a whole number up to 16")?,
+            },
+        };
+        let stagger_ms = match fields.object("fork", "context.fork")? {
+            None => None,
+            Some(fork) => fork.count("stagger_ms", 0, 60_000, "a whole number up to 60000")?,
+        };
         Ok(Self {
             autocompact,
             quality_tokens: fields.count(
@@ -252,6 +299,9 @@ impl ContextSettings {
             horizon_turns,
             cold_cleanup,
             prices,
+            relay,
+            keepalive,
+            stagger_ms,
         })
     }
 }
@@ -268,6 +318,27 @@ impl Fields<'_> {
     /// The value of `name`; a `null` says nothing, as a missing key does.
     fn get(&self, name: &str) -> Option<&Value> {
         self.map.get(name).filter(|value| !value.is_null())
+    }
+
+    /// The object `name`, whose own fields are named from `path` in the errors.
+    fn object(&self, name: &str, path: &'static str) -> Result<Option<Fields<'_>>, ConfigError> {
+        match self.get(name) {
+            None => Ok(None),
+            Some(Value::Object(map)) => Ok(Some(Fields {
+                file: self.file,
+                path,
+                map,
+            })),
+            Some(_) => Err(self.invalid(name, "an object")),
+        }
+    }
+
+    fn flag(&self, name: &str) -> Result<Option<bool>, ConfigError> {
+        match self.get(name) {
+            None => Ok(None),
+            Some(Value::Bool(on)) => Ok(Some(*on)),
+            Some(_) => Err(self.invalid(name, "true or false")),
+        }
     }
 
     fn invalid(&self, name: &str, expected: &'static str) -> ConfigError {
@@ -556,6 +627,16 @@ impl Config {
                 output: merged.prices.output.or(found.prices.output),
                 ttl_secs: merged.prices.ttl_secs.or(found.prices.ttl_secs),
             };
+            merged.relay = RelaySettings {
+                enabled: merged.relay.enabled.or(found.relay.enabled),
+                margin_secs: merged.relay.margin_secs.or(found.relay.margin_secs),
+                max_prepare: merged.relay.max_prepare.or(found.relay.max_prepare),
+            };
+            merged.keepalive = KeepaliveSettings {
+                enabled: merged.keepalive.enabled.or(found.keepalive.enabled),
+                max_pings: merged.keepalive.max_pings.or(found.keepalive.max_pings),
+            };
+            merged.stagger_ms = merged.stagger_ms.or(found.stagger_ms);
         }
         Ok(merged)
     }
@@ -887,6 +968,77 @@ mod tests {
         );
         write(project.path(), r#"{ "context": { "autocompact": true } }"#);
         assert_eq!(context().unwrap().autocompact, Some(AutocompactSetting::On));
+    }
+
+    #[test]
+    fn the_relay_settings_are_read_field_by_field() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let relay = || {
+            Config::load(project.path(), user.path())
+                .context()
+                .map(|settings| settings.relay)
+                .map_err(ToString::to_string)
+        };
+        assert_eq!(relay().unwrap(), RelaySettings::default());
+        write(
+            user.path(),
+            r#"{ "context": { "relay": { "enabled": false, "margin_seconds": 60 } } }"#,
+        );
+        write(
+            project.path(),
+            r#"{ "context": { "relay": { "enabled": true, "max_prepare": 1 } } }"#,
+        );
+        assert_eq!(
+            relay().unwrap(),
+            RelaySettings {
+                enabled: Some(true),
+                margin_secs: Some(60),
+                max_prepare: Some(1),
+            }
+        );
+        write(
+            project.path(),
+            r#"{ "context": { "relay": { "margin_seconds": 0 } } }"#,
+        );
+        assert!(
+            relay()
+                .unwrap_err()
+                .contains("context.relay.margin_seconds")
+        );
+    }
+
+    #[test]
+    fn the_keepalive_and_the_stagger_of_a_fan_out_are_read() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let context = || {
+            Config::load(project.path(), user.path())
+                .context()
+                .map_err(ToString::to_string)
+        };
+        write(
+            user.path(),
+            r#"{ "context": { "keepalive": { "max_pings": 1 }, "fork": { "stagger_ms": 500 } } }"#,
+        );
+        write(
+            project.path(),
+            r#"{ "context": { "keepalive": { "enabled": false } } }"#,
+        );
+        let settings = context().unwrap();
+        assert_eq!(
+            settings.keepalive,
+            KeepaliveSettings {
+                enabled: Some(false),
+                max_pings: Some(1),
+            }
+        );
+        assert_eq!(settings.stagger_ms, Some(500));
+        write(
+            project.path(),
+            r#"{ "context": { "fork": { "stagger_ms": "soon" } } }"#,
+        );
+        assert!(context().unwrap_err().contains("context.fork.stagger_ms"));
     }
 
     #[test]

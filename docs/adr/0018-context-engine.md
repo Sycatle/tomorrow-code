@@ -460,10 +460,14 @@ déterministe, depuis les événements du journal.
   le contexte projet (points d'arrêt 1 et 2). Un fork part **avant** toute intervention qui réécrit le
   préfixe du parent, et le coût d'une intervention compte les forks attendus comme des lectures en
   plus.
-- **Échelonnement :** si l'entrée du point de fork n'est plus chaude (`τ ≤ marge`), le fan-out commence par
-  une requête de réchauffage (un token de sortie ; `prewarm` chez OpenAI), puis lance les frères une fois
-  l'entrée écrite, sinon chacun paie `W·P`. Si elle est chaude, les frères partent ensemble. Le délai
-  maximal est un réglage (`fork.stagger_ms`).
+- **Échelonnement :** si l'entrée du point de fork n'est plus chaude (`τ ≤ marge`), le premier frère part
+  seul et son propre premier appel écrit l'entrée ; les autres attendent le premier événement de sa réponse
+  (`message_start` chez Anthropic, qui porte l'usage : l'entrée est écrite à ce moment), sinon chacun paie
+  `W·P`. Si elle est chaude, les frères partent ensemble. Le délai maximal est un réglage
+  (`fork.stagger_ms`). Amendement du lot 7 : la version d'origine prévoyait une requête de réchauffage
+  dédiée (un token de sortie, `prewarm` chez OpenAI). Elle est écartée : elle écrit l'entrée une fois, comme
+  le premier appel, mais coûte en plus `r·P`, une sortie et un aller-retour à chaque lancement, y compris
+  pour un sous-agent lancé seul, qui n'a pas de frère à servir.
 - **0015 :** le contexte projet reste un message figé par session sous un point d'arrêt 1 h ; une
   compaction ou un chapitre le garde en tête, intact. Les rappels restent en messages système de fin de
   contexte ; changer l'effort par message (routeur, 0014) garde le préfixe et n'est donc jamais une cause
@@ -643,3 +647,9 @@ Chaque lot est une PR, vert sur `cargo fmt`, `clippy -D warnings`, `cargo test` 
      (aucun relais) sur une petite session ; un retour avant expiration jette le résumé et n'ajoute que
      `r·P + o·S` ; fan-out de 8 frères sur préfixe froid : une seule écriture du préfixe ; au banc, les
      relais perdus sont comptés, et le coût par tâche inactive baisse sans perte de réussite.
+   - Écarts du lot 7, livré sans les forks : l'héritage du préfixe par un sous-agent forké passe en tranche 4,
+     avec `/fork` et `/subtask` (aucun sous-agent forké n'existe encore) ; l'échelonnement porte sur les
+     sous-agents neufs d'un même lancement, qui partagent les points d'arrêt 1 et 2. La loi des écarts n'est
+     pas rejouée à la reprise : `-c` repart de l'a priori (les pings et les préparations ne sont pas au
+     journal, et les écarts entre tours ne s'y lisent pas sans ambiguïté). La condition du ping porte la
+     marge `σ` comme les autres options : `h·(W − r)·P > σ·r·P`.

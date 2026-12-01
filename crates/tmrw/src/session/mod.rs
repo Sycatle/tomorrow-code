@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tmrw_config::AutocompactSetting;
-use tmrw_context::{Autocompact, Instructions, PriceOverride};
+use tmrw_context::{Autocompact, Instructions, PriceOverride, RelayPolicy};
 use tmrw_core::{Command, ContextPolicy, Event, SessionId, ToolOutputBudget};
 use tmrw_mcp::Settings;
 use tmrw_provider::{Effort, Provider};
@@ -428,6 +428,31 @@ fn context_policy(
                 output: settings.prices.output,
                 ttl: settings.prices.ttl_secs.map(Duration::from_secs),
             },
+            relay: RelayPolicy {
+                enabled: settings.relay.enabled.unwrap_or(defaults.relay.enabled),
+                margin: settings
+                    .relay
+                    .margin_secs
+                    .map_or(defaults.relay.margin, Duration::from_secs),
+                max_prepare: settings
+                    .relay
+                    .max_prepare
+                    .map_or(defaults.relay.max_prepare, |count| {
+                        u32::try_from(count).unwrap_or(u32::MAX)
+                    }),
+                max_pings: match settings.keepalive.enabled {
+                    Some(false) => 0,
+                    _ => settings
+                        .keepalive
+                        .max_pings
+                        .map_or(defaults.relay.max_pings, |count| {
+                            u32::try_from(count).unwrap_or(u32::MAX)
+                        }),
+                },
+            },
+            stagger: settings
+                .stagger_ms
+                .map_or(defaults.stagger, Duration::from_millis),
         },
         Err(error) => {
             warnings.push(format!("{error}: the default context settings apply"));

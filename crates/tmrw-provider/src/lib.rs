@@ -156,6 +156,9 @@ pub struct Capabilities {
     /// the 2.5 ones). Distinct from `min_cached_turn`, which is about what a call adds to a
     /// conversation that is already cached. 0 where the adapter diagnoses it itself or has none.
     pub min_cacheable: u64,
+    /// The least `max_tokens` a request may ask for: what a call that only reads the cache (a
+    /// ping, ADR 0018) asks. The Responses API of OpenAI refuses fewer than 16.
+    pub min_output_tokens: u32,
 }
 
 impl Default for Capabilities {
@@ -175,6 +178,7 @@ impl Default for Capabilities {
             system_messages: false,
             min_cached_turn: 0,
             min_cacheable: 0,
+            min_output_tokens: 1,
         }
     }
 }
@@ -958,6 +962,12 @@ pub enum StreamEvent {
         usage: Usage,
         stop_reason: StopReason,
     },
+    /// The provider read the request and begins to answer (`message_start`): what it read from
+    /// the cache and wrote to it is in `usage`, and the entries it wrote are in the cache from
+    /// now. An adapter that cannot tell never sends it, and its first event says as much.
+    Started {
+        usage: Usage,
+    },
     /// The request moved to the next account of the provider before it was served (ADR 0016).
     /// Comes before anything else of the stream, the error included when every account is out.
     AccountSwitch(AccountSwitch),
@@ -970,6 +980,20 @@ pub enum StreamEvent {
     Declined {
         feature: Feature,
     },
+}
+
+impl StreamEvent {
+    /// Whether the event is part of the answer: by then the provider has read the request, and
+    /// the cache holds what it wrote of it.
+    pub fn answers(&self) -> bool {
+        matches!(
+            self,
+            Self::Started { .. }
+                | Self::TextDelta { .. }
+                | Self::ThinkingDelta { .. }
+                | Self::MessageDone { .. }
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]

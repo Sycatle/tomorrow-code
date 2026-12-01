@@ -304,6 +304,8 @@ impl Provider for OpenAiProvider {
             system_messages: false,
             min_cached_turn: 0,
             min_cacheable: 0,
+            // `max_output_tokens` under 16 is a 400.
+            min_output_tokens: 16,
         }
     }
 

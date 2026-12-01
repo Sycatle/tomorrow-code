@@ -263,6 +263,8 @@ async fn run_turn(
             // The decisions are in the journal; a run has no one to tell, and no command that
             // changes the settings.
             Event::ContextDecision { .. } | Event::ContextChanged { .. } => {}
+            // A run is not interactive: it relays nothing, and has no `/full`.
+            Event::Chapter { .. } | Event::ChapterAbandoned { .. } => {}
             // What the model said before the result is not the answer.
             Event::BackgroundResult { .. } => text.clear(),
             Event::AssistantMessage {

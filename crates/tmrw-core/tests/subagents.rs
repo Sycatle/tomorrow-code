@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,8 +12,8 @@ use tmrw_core::{
     Subagents, ToolOutputBudget,
 };
 use tmrw_provider::{
-    ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role, SharedMessage,
-    StopReason, StreamEvent, ToolSpec, Usage,
+    CacheMode, Capabilities, ContentBlock, ErrorKind, Message, Provider, ProviderError, Request,
+    Role, SharedMessage, StopReason, StreamEvent, ToolSpec, Usage,
 };
 use tmrw_tools::{
     Answer, Background, CALLER, Caller, Question, SubagentRun, Task, Tool, ToolRegistry, ask_user,
@@ -21,6 +22,9 @@ use tmrw_tools::{
 use tokio::sync::mpsc;
 
 type Script = Vec<Result<StreamEvent, ProviderError>>;
+
+/// A model nobody knows the cache of.
+const PARENT_MODEL: &str = "parent-model";
 type Route = Box<dyn Fn(&Request) -> Option<Script> + Send + Sync>;
 
 /// Answers each request from what it holds: the parent and its subagents share one provider, and
@@ -28,14 +32,38 @@ type Route = Box<dyn Fn(&Request) -> Option<Script> + Send + Sync>;
 struct Router {
     route: Route,
     requests: Mutex<Vec<Request>>,
+    /// With a prompt cache: the prefixes of the subagents in it, each one only once the reply
+    /// that wrote it is over, as a cache that is written while the request is read.
+    cache: Option<Arc<Mutex<HashSet<String>>>>,
+    /// The prefixes of the subagents written, one entry per write.
+    writes: Mutex<Vec<String>>,
 }
+
+/// How long a reply of a subagent takes, in a router with a cache.
+const REPLY: Duration = Duration::from_millis(200);
 
 impl Router {
     fn new(route: impl Fn(&Request) -> Option<Script> + Send + Sync + 'static) -> Arc<Self> {
         Arc::new(Self {
             route: Box::new(route),
             requests: Mutex::default(),
+            cache: None,
+            writes: Mutex::default(),
         })
+    }
+
+    /// A router whose subagents share a prompt cache.
+    fn cached(route: impl Fn(&Request) -> Option<Script> + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self {
+            route: Box::new(route),
+            requests: Mutex::default(),
+            cache: Some(Arc::default()),
+            writes: Mutex::default(),
+        })
+    }
+
+    fn writes(&self) -> Vec<String> {
+        self.writes.lock().unwrap().clone()
     }
 
     fn requests(&self) -> Vec<Request> {
@@ -51,13 +79,67 @@ impl Router {
     }
 }
 
+/// The prefix a subagent shares with its siblings: the system prompt, the tools and the
+/// project context that opens the conversation.
+fn shared_prefix(request: &Request) -> String {
+    let head = request
+        .messages
+        .first()
+        .and_then(|first| match first.message().content.first() {
+            Some(ContentBlock::Text { text }) if text.starts_with("<project>") => {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_default();
+    format!(
+        "{}|{}|{head}",
+        request.system,
+        tool_names(request).join(",")
+    )
+}
+
 impl Provider for Router {
     fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
         let script = (self.route)(&request);
+        let cache = self
+            .cache
+            .clone()
+            .filter(|_| !request.system.starts_with("parent"));
+        let prefix = shared_prefix(&request);
         self.requests.lock().unwrap().push(request);
-        match script {
-            Some(script) => stream::iter(script).boxed(),
-            None => stream::pending().boxed(),
+        let Some(mut script) = script else {
+            return stream::pending().boxed();
+        };
+        let Some(cache) = cache else {
+            return stream::iter(script).boxed();
+        };
+        if !cache.lock().unwrap().contains(&prefix) {
+            self.writes.lock().unwrap().push(prefix.clone());
+        }
+        // The entry is written once the request is read, when the answer begins; the answer
+        // itself takes its time.
+        stream::once(async move {
+            cache.lock().unwrap().insert(prefix);
+            Ok(StreamEvent::Started {
+                usage: Usage::default(),
+            })
+        })
+        .chain(
+            stream::once(tokio::time::sleep(REPLY))
+                .filter_map(|()| async { None })
+                .chain(stream::iter(std::mem::take(&mut script))),
+        )
+        .boxed()
+    }
+
+    fn capabilities(&self, _model: &str) -> Capabilities {
+        Capabilities {
+            cache: match self.cache {
+                Some(_) => CacheMode::Breakpoints,
+                None => CacheMode::None,
+            },
+            ..Capabilities::default()
         }
     }
 }
@@ -211,12 +293,37 @@ impl Core {
         dir: &std::path::Path,
         context: Option<&str>,
     ) -> Self {
-        Self::build(provider, dir, context, false)
+        Self::build(
+            provider,
+            dir,
+            context,
+            false,
+            PARENT_MODEL,
+            Background::new(),
+        )
     }
 
     /// The `Bash` of the subagents asks the user before it answers.
     fn start_asking(provider: Arc<Router>, dir: &std::path::Path) -> Self {
-        Self::build(provider, dir, None, true)
+        Self::build(provider, dir, None, true, PARENT_MODEL, Background::new())
+    }
+
+    /// A Claude model, whose cache keeps an entry for a known time, and room for `subagents` at
+    /// once.
+    fn start_on_claude(
+        provider: Arc<Router>,
+        dir: &std::path::Path,
+        context: &str,
+        subagents: usize,
+    ) -> Self {
+        Self::build(
+            provider,
+            dir,
+            Some(context),
+            false,
+            "claude-sonnet-5-5",
+            Background::with_limit(subagents),
+        )
     }
 
     fn build(
@@ -224,6 +331,8 @@ impl Core {
         dir: &std::path::Path,
         context: Option<&str>,
         asking: bool,
+        model: &str,
+        background: Arc<Background>,
     ) -> Self {
         let host = Arc::new(TestHost {
             cwd: dir.to_path_buf(),
@@ -233,7 +342,6 @@ impl Core {
             context: context.map(str::to_owned),
             asking,
         });
-        let background = Background::new();
         let runner = Subagents::new(
             host.clone(),
             background.clone(),
@@ -256,7 +364,7 @@ impl Core {
                 tools.set_background(background.clone());
                 tools
             }),
-            model: "parent-model".into(),
+            model: model.into(),
             system: "parent system".into(),
             context: None,
             allowed_tools: None,
@@ -711,5 +819,59 @@ async fn an_unknown_agent_type_lists_the_available_ones() {
     assert_eq!(
         error,
         "Agent type 'nope' not found. Available agents: general-purpose, Explore, Plan"
+    );
+}
+
+/// Eight subagents launched together on a prefix that is not in the cache: the first call writes
+/// it, the others wait for it to end and read it, instead of eight writes.
+#[tokio::test(start_paused = true)]
+async fn a_fan_out_on_a_cold_prefix_writes_it_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = Router::cached(|request| {
+        if &*request.system != "parent system" {
+            return Some(text("found it"));
+        }
+        if request.messages.len() > 1 {
+            return Some(text("All done."));
+        }
+        let calls = (1..=8)
+            .map(|n| {
+                tool_use(
+                    &format!("t{n}"),
+                    "Task",
+                    task_input("Explore", &format!("job {n}")),
+                )
+            })
+            .collect();
+        Some(reply(calls, StopReason::ToolUse))
+    });
+    let mut core = Core::start_on_claude(router.clone(), dir.path(), "<project>rules</project>", 8);
+
+    let started = tokio::time::Instant::now();
+    core.prompt("go").await;
+    let events = core.turn().await;
+    assert!(
+        matches!(events.last(), Some(Event::TurnEnd { .. })),
+        "{events:?}"
+    );
+    // The siblings go once the first answer begins, not once it ends.
+    assert!(
+        started.elapsed() < 2 * REPLY,
+        "{:?} for the fan-out",
+        started.elapsed()
+    );
+    let reports = results(&events);
+    assert_eq!(reports.len(), 8);
+    assert!(
+        reports
+            .iter()
+            .all(|(text, is_error)| !is_error && text.contains("found it"))
+    );
+
+    assert_eq!(router.writes().len(), 1, "{:?}", router.writes());
+    assert_eq!(
+        router.of("child system").len(),
+        8,
+        "the first call writes the prefix, no request is added"
     );
 }

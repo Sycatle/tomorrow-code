@@ -213,6 +213,7 @@ impl Provider for GeminiProvider {
                 (_, _, true) => 2_048,
                 _ => 0,
             },
+            min_output_tokens: 1,
         }
     }
 }

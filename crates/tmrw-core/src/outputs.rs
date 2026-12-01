@@ -123,4 +123,8 @@ impl OutputArchive for SessionArchive {
     fn read(&self, id: u64) -> BoxFuture<'static, Result<Option<String>, String>> {
         self.journal.read_output(&self.session, id)
     }
+
+    fn chapter(&self, n: u32) -> BoxFuture<'static, Result<Option<String>, String>> {
+        self.journal.read_chapter(&self.session, n)
+    }
 }

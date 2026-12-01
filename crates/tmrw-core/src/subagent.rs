@@ -7,7 +7,7 @@
 use std::sync::{Arc, OnceLock, Weak};
 
 use tmrw_context::ContextPolicy;
-use tmrw_provider::{ANTHROPIC, Effort, ErrorKind, Provider, route};
+use tmrw_provider::{ANTHROPIC, CacheMode, Effort, ErrorKind, Provider, route};
 use tmrw_tools::{
     Background, MAX_DEPTH, OnBehalfOf, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry,
     current_approver,
@@ -19,6 +19,8 @@ use crate::context::ContextBudget;
 use crate::effort::EffortState;
 use crate::history::History;
 use crate::outputs::ToolOutputs;
+use crate::relay::Relay;
+use crate::stagger::{PrefixKey, Stagger};
 use crate::telemetry::CacheLedger;
 use crate::{Event, Journal, SessionId, ToolOutputBudget};
 
@@ -60,6 +62,8 @@ pub struct Subagents {
     journal: Option<Arc<dyn Journal>>,
     tool_output: Arc<ToolOutputBudget>,
     context: ContextPolicy,
+    /// The prefixes the subagents open with: siblings wait for one of them to write it.
+    stagger: Arc<Stagger>,
     /// Held weakly: the main registry owns `Task`, which owns this runner.
     task: OnceLock<Weak<dyn Tool>>,
 }
@@ -80,6 +84,7 @@ impl Subagents {
             background,
             journal,
             tool_output: Arc::new(tool_output),
+            stagger: Stagger::new(context.stagger, context.relay.margin),
             context: ContextPolicy {
                 interactive: false,
                 ..context
@@ -157,14 +162,30 @@ impl SubagentRunner for Subagents {
             max_turns: None,
             calls: 0,
             reads_images: capabilities.images,
+            relay: Relay::new(&self.context.relay),
+            warmer: None,
         };
         let parent = SessionId(run.parent.session);
         let prompt = run.prompt;
+        // A prefix that a cache keeps for a known time is written once for the siblings.
+        let caches = capabilities.cache != CacheMode::None && session.budget.cache_expires();
+        let stagger = caches.then(|| {
+            let key = PrefixKey::of(
+                &session.model,
+                &session.system,
+                &session.specs,
+                session.context.as_deref(),
+            );
+            (self.stagger.clone(), key)
+        });
         let report = Box::pin(async move {
             // Nobody follows the events of a subagent: the parent only gets the report.
             tokio::spawn(async move { while sink.recv().await.is_some() {} });
             if let Some(journal) = &session.journal {
                 journal.open_child(&session.id, &parent).await;
+            }
+            if let Some((stagger, key)) = stagger {
+                session.warmer = stagger.enter(key).await;
             }
             session.record_prompt(prompt, Vec::new()).await;
             let outcome = session.run_turn().await;

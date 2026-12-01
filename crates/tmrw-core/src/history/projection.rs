@@ -9,6 +9,7 @@
 use tmrw_context::{Instructions, continuation, masked_output};
 use tmrw_provider::{ContentBlock, Message, Recorded, Role, SharedMessage, ToolContent};
 
+use super::chapters::StaleAbandon;
 use super::{History, size};
 use crate::ContextEdit;
 
@@ -33,7 +34,10 @@ pub(crate) struct MaskPlan {
 
 impl History {
     /// Makes `edit` to the conversation.
-    pub(crate) fn apply(&mut self, edit: &ContextEdit) {
+    ///
+    /// # Errors
+    /// A `ChapterAbandon` of a chapter that cannot be abandoned: the conversation is unchanged.
+    pub(crate) fn apply(&mut self, edit: &ContextEdit) -> Result<(), StaleAbandon> {
         match edit {
             ContextEdit::Mask { upto } => {
                 let masking = self.masking(*upto);
@@ -42,7 +46,12 @@ impl History {
             ContextEdit::Compact { summary, kept, .. } => self.compact(summary, *kept),
             ContextEdit::Opaque { blocks, kept, .. } => self.compact_opaque(blocks, *kept),
             ContextEdit::Pin { text } => self.facts.pin(text),
+            ContextEdit::Chapter {
+                summary, blocks, ..
+            } => self.open_chapter(summary, blocks),
+            ContextEdit::ChapterAbandon { chapter } => return self.restore_chapter(*chapter),
         }
+        Ok(())
     }
 
     /// The masking of the outputs before the last [`KEPT_RESULTS`] results, when there is
@@ -121,6 +130,7 @@ impl History {
         self.facts.absorb(&messages[..split]);
         let mut next = History {
             facts: std::mem::take(&mut self.facts),
+            opened: self.opened,
             ..History::default()
         };
         if let Some(head) = messages.first().and_then(context_block) {
@@ -156,6 +166,7 @@ impl History {
         self.facts.absorb(&messages[..split]);
         let mut next = History {
             facts: std::mem::take(&mut self.facts),
+            opened: self.opened,
             ..History::default()
         };
         if let Some(head) = messages.first().and_then(context_block) {
@@ -381,7 +392,9 @@ mod tests {
         let mut history = session(6, 4_000);
         let before = history.bytes();
         let plan = history.mask_plan().expect("something to mask");
-        history.apply(&ContextEdit::Mask { upto: plan.upto });
+        history
+            .apply(&ContextEdit::Mask { upto: plan.upto })
+            .unwrap();
 
         let outputs = outputs(&history);
         assert!(outputs[..3].iter().all(|text| text.contains("masked")));
@@ -400,7 +413,9 @@ mod tests {
     fn masking_is_idempotent() {
         let mut history = session(6, 4_000);
         let plan = history.mask_plan().unwrap();
-        history.apply(&ContextEdit::Mask { upto: plan.upto });
+        history
+            .apply(&ContextEdit::Mask { upto: plan.upto })
+            .unwrap();
         assert!(history.mask_plan().is_none());
     }
 
@@ -418,7 +433,9 @@ mod tests {
         });
         history.record(text(Role::Assistant, "ok"));
         let plan = history.mask_plan().unwrap();
-        history.apply(&ContextEdit::Mask { upto: plan.upto });
+        history
+            .apply(&ContextEdit::Mask { upto: plan.upto })
+            .unwrap();
         assert!(
             history
                 .request()
@@ -429,13 +446,15 @@ mod tests {
     }
 
     fn compacted(history: &mut History, kept: usize) {
-        history.apply(&ContextEdit::Compact {
-            summary: "the summary".into(),
-            kept,
-            trigger: CompactTrigger::Manual,
-            tokens_before: 0,
-            tokens_after: 0,
-        });
+        history
+            .apply(&ContextEdit::Compact {
+                summary: "the summary".into(),
+                kept,
+                trigger: CompactTrigger::Manual,
+                tokens_before: 0,
+                tokens_after: 0,
+            })
+            .unwrap();
     }
 
     #[test]
@@ -513,13 +532,15 @@ mod tests {
     }
 
     fn compacted_by_the_provider(history: &mut History, blocks: Vec<ContentBlock>, kept: usize) {
-        history.apply(&ContextEdit::Opaque {
-            blocks,
-            kept,
-            trigger: CompactTrigger::Auto,
-            tokens_before: 0,
-            tokens_after: 0,
-        });
+        history
+            .apply(&ContextEdit::Opaque {
+                blocks,
+                kept,
+                trigger: CompactTrigger::Auto,
+                tokens_before: 0,
+                tokens_after: 0,
+            })
+            .unwrap();
     }
 
     #[test]
@@ -608,9 +629,11 @@ mod tests {
         history.record(call_with("a", "Edit", json!({"file_path": "/src/lib.rs"})));
         history.record(result("a", "edited"));
         history.record(text(Role::Assistant, "done"));
-        history.apply(&ContextEdit::Pin {
-            text: "keep the journal append-only".into(),
-        });
+        history
+            .apply(&ContextEdit::Pin {
+                text: "keep the journal append-only".into(),
+            })
+            .unwrap();
         compacted(&mut history, 0);
 
         let sent = history.request().messages();
