@@ -17,7 +17,8 @@ use std::time::Duration;
 use futures::StreamExt;
 use tmrw_context::{
     Action, Autocompact, BYTES_PER_TOKEN, ContextMeter, ContextPolicy, ContextWindow, CostInputs,
-    CostModel, Decision, Reason, RelayInputs, RewritePolicy, Summary, Waiting, summary_request,
+    CostModel, Decision, Reason, RelayInputs, RewritePolicy, Summary, TailInputs, Waiting,
+    summary_request,
 };
 use tmrw_provider::{
     Capabilities, Compaction, ContentBlock, ErrorKind, Feature, KEPT_TOOL_USES, Message,
@@ -73,6 +74,23 @@ const RECENT_DECISIONS: usize = 3;
 /// using, not output it has read.
 const KEPT_TOOLS: [&str; 2] = ["TodoWrite", "AskUserQuestion"];
 
+/// What the lifetime of the end of the conversation depends on besides its sizes.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Moment {
+    /// A subagent or a command of the session runs in the background, which the session waits on.
+    pub(crate) background: bool,
+    /// The short entries of the cache have expired since the last call.
+    pub(crate) cold: bool,
+}
+
+/// The end of the conversation as a request cached it: the bytes of the conversation it was
+/// sent over, and whether the entry lives long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CachedTail {
+    pub(crate) bytes: u64,
+    pub(crate) long: bool,
+}
+
 /// What a session knows of the size of its conversation against the window of its model, and how
 /// it weighs rewriting it.
 pub(crate) struct ContextBudget {
@@ -109,6 +127,12 @@ pub(crate) struct ContextBudget {
     clearing: Option<ServerClearing>,
     /// The bytes of the conversation when the last call counted it.
     observed_bytes: u64,
+    /// The end of the conversation as the last request cached it.
+    tail: Option<CachedTail>,
+    /// The bytes of the conversation the last long-lived entry of its end holds.
+    long_bytes: u64,
+    /// The bytes of the frozen context the conversation opens with, if any.
+    frozen_bytes: u64,
     /// The person asked for the whole conversation back (`/full`): the next look may clean it,
     /// as a cold cache allows, but not compact it, short of the ceiling.
     whole: bool,
@@ -140,6 +164,9 @@ impl ContextBudget {
             server_clearing: false,
             clearing: None,
             observed_bytes: 0,
+            tail: None,
+            long_bytes: 0,
+            frozen_bytes: 0,
             whole: false,
             min_output: 1,
             recent: VecDeque::new(),
@@ -224,14 +251,49 @@ impl ContextBudget {
         self.clearing.is_some()
     }
 
-    /// Whether the end of the conversation goes in the long-lived cache entry: the entry holds
-    /// the conversation as it is and this call writes what it gained since the last one.
-    pub(crate) fn long_turn(&self, history_bytes: u64) -> bool {
-        self.cost.long_ttl(
-            self.meter.tokens_of(history_bytes),
-            self.meter
-                .tokens_of(history_bytes.saturating_sub(self.observed_bytes)),
-        )
+    /// Whether the end of the conversation goes in the long-lived cache entry, for a request over
+    /// `history_bytes` bytes at `moment`: the entry holds the conversation, the call writes what
+    /// it gained since the last one, and going long writes again the short entries since the
+    /// last long one, unless they expired (ADR 0018).
+    pub(crate) fn long_turn(&self, history_bytes: u64, moment: Moment) -> bool {
+        let unread = match self.tail {
+            Some(CachedTail { bytes, long: false }) if !moment.cold => {
+                bytes.saturating_sub(self.long_bytes)
+            }
+            _ => 0,
+        };
+        let horizon = self.policy.horizon_turns.unwrap_or(DEFAULT_HORIZON);
+        self.cost.long_ttl(&TailInputs {
+            prompt: self.meter.tokens_of(history_bytes),
+            frozen: self.meter.tokens_of(self.frozen_bytes),
+            written: self.meter.tokens_of(
+                history_bytes.saturating_sub(self.observed_bytes.max(self.frozen_bytes)),
+            ),
+            unread: self.meter.tokens_of(unread),
+            waits: self.cost.expected_waits(moment.background, horizon),
+        })
+    }
+
+    /// The first `bytes` bytes of the conversation are its frozen context, which a long-lived
+    /// entry holds whatever its end does: none until a request ends on a long entry.
+    #[must_use]
+    pub(crate) fn with_frozen(mut self, bytes: u64) -> Self {
+        self.frozen(bytes);
+        self
+    }
+
+    /// The conversation opened with a frozen context of `bytes` bytes.
+    pub(crate) fn frozen(&mut self, bytes: u64) {
+        self.frozen_bytes = bytes;
+        self.long_bytes = self.long_bytes.max(bytes);
+    }
+
+    /// The conversation was rewritten and keeps a frozen context of `frozen_bytes` bytes: no
+    /// entry of the cache holds the rest any more.
+    fn forget_tail(&mut self, frozen_bytes: u64) {
+        self.tail = None;
+        self.frozen_bytes = frozen_bytes;
+        self.long_bytes = frozen_bytes;
     }
 
     /// Where the session compacts by itself whatever it costs: at the hard ceiling, or half way
@@ -244,12 +306,16 @@ impl ContextBudget {
         }
     }
 
-    /// A call counted the conversation: `usage` is what it consumed, and the conversation is
-    /// `history_bytes` bytes now that its answer is in. A provider that reports no input tokens
-    /// has not counted anything: the estimate from the bytes stays. Either way the call warmed
-    /// the cache.
-    pub(crate) fn observe(&mut self, usage: &Usage, history_bytes: u64) {
+    /// A call of the conversation was answered: `usage` is what it consumed, the conversation
+    /// is `history_bytes` bytes now that its answer is in, and `sent` is the end its request
+    /// cached. A provider that reports no input tokens has not counted anything: the estimate
+    /// from the bytes stays. Either way the call warmed the cache.
+    pub(crate) fn observe(&mut self, usage: &Usage, history_bytes: u64, sent: CachedTail) {
         self.cold_seen = false;
+        self.tail = Some(sent);
+        if sent.long {
+            self.long_bytes = sent.bytes;
+        }
         if usage.context_tokens() == 0 {
             return;
         }
@@ -428,8 +494,9 @@ impl ContextBudget {
 
     /// The conversation was replaced by a summary and is `history_bytes` bytes now; what was
     /// counted of it no longer holds.
-    fn compacted(&mut self, history_bytes: u64) {
+    fn compacted(&mut self, history_bytes: u64, frozen_bytes: u64) {
         self.meter.forget();
+        self.forget_tail(frozen_bytes);
         self.observed_bytes = 0;
         self.looked_at = history_bytes;
         self.compacted_at = Some(history_bytes);
@@ -439,8 +506,9 @@ impl ContextBudget {
     /// `history_bytes` bytes now: what was counted of it no longer holds. The cache is cold for
     /// it, so the next look cleans it as D2 would have (ADR 0018), but the person asked for the
     /// whole of it: that look does not compact it.
-    fn restored(&mut self, history_bytes: u64) {
+    fn restored(&mut self, history_bytes: u64, frozen_bytes: u64) {
         self.meter.forget();
+        self.forget_tail(frozen_bytes);
         self.observed_bytes = 0;
         self.looked_at = history_bytes;
         self.cold_seen = false;
@@ -718,7 +786,8 @@ impl Session {
         // the one in force.
         self.effort.summarized();
         self.cache.edited(id);
-        self.budget.compacted(self.history.bytes());
+        self.budget
+            .compacted(self.history.bytes(), self.history.frozen_bytes());
         let tokens_after = self.tokens();
         self.journal_edit(&edit.leaving(tokens_after)).await;
         Ok(Event::Compacted {
@@ -795,6 +864,19 @@ impl Session {
         })
     }
 
+    /// What the lifetime of the end of the next request depends on: a subagent or a command of
+    /// the session running in the background, which the session waits on, and whether the short
+    /// entries of the cache have expired.
+    fn moment(&self) -> Moment {
+        Moment {
+            background: self
+                .tools
+                .background()
+                .is_some_and(|background| !background.is_idle(&self.id.0)),
+            cold: self.budget.ttl().is_some_and(|ttl| self.cache.cold(ttl)),
+        }
+    }
+
     /// The request of a call of the session over `messages`.
     pub(crate) fn request(&self, messages: Transcript, compaction: Compaction) -> Request {
         Request {
@@ -810,7 +892,7 @@ impl Session {
             compaction,
             prewarm: false,
             clearing: self.budget.clearing(),
-            long_turn: self.budget.long_turn(self.history.bytes()),
+            long_turn: self.budget.long_turn(self.history.bytes(), self.moment()),
         }
     }
 
@@ -910,7 +992,8 @@ impl Session {
         // the one in force.
         self.effort.summarized();
         self.cache.edited(decision);
-        self.budget.compacted(self.history.bytes());
+        self.budget
+            .compacted(self.history.bytes(), self.history.frozen_bytes());
         let tokens_after = self.tokens();
         self.journal_edit(&edit.leaving(tokens_after)).await;
         (self.history.chapter(), tokens_after)
@@ -928,7 +1011,8 @@ impl Session {
         self.journal_edit(&edit).await;
         // The entry that is left is the prefix of the chapter, not of this conversation.
         self.cache.cooled();
-        self.budget.restored(self.history.bytes());
+        self.budget
+            .restored(self.history.bytes(), self.history.frozen_bytes());
         self.effort.restored(self.history.noticed());
         Some(abandoned)
     }
@@ -1138,18 +1222,125 @@ mod tests {
         assert!(!budget.clears_on_server());
     }
 
+    /// [`claude`], weighing a single wait to come: `π · (W − r) = 0,36` per token.
+    fn one_wait() -> ContextBudget {
+        ContextBudget::new(
+            "claude-opus-5-5",
+            1_000_000,
+            ContextPolicy {
+                horizon_turns: Some(1),
+                ..ContextPolicy::default()
+            },
+        )
+    }
+
+    fn short(bytes: u64) -> CachedTail {
+        CachedTail { bytes, long: false }
+    }
+
+    fn long(bytes: u64) -> CachedTail {
+        CachedTail { bytes, long: true }
+    }
+
     #[test]
     fn the_long_lifetime_follows_how_little_a_call_adds_to_what_the_entry_holds() {
-        let mut budget = claude();
-        budget.observe(&usage(100_000), 400_000);
+        let mut budget = one_wait();
+        budget.observe(&usage(100_000), 400_000, long(396_000));
 
-        assert!(budget.long_turn(404_000), "1k tokens added to 101k");
-        assert!(!budget.long_turn(1_000_000), "150k added to 250k");
-
-        budget.compacted(40_000);
         assert!(
-            !budget.long_turn(44_000),
+            budget.long_turn(404_000, Moment::default()),
+            "1k tokens added to 101k"
+        );
+        assert!(
+            !budget.long_turn(1_000_000, Moment::default()),
+            "150k added to 250k"
+        );
+
+        budget.compacted(40_000, 0);
+        assert!(
+            !budget.long_turn(44_000, Moment::default()),
             "a conversation just rewritten is written whole"
+        );
+    }
+
+    #[test]
+    fn going_long_writes_the_short_entries_again_which_the_waits_to_come_must_pay() {
+        let mut budget = one_wait();
+        budget.observe(&usage(250_000), 1_000_000, short(996_000));
+        assert!(
+            !budget.long_turn(1_004_000, Moment::default()),
+            "1k added, but the 249k of the short entry would be written again for one wait"
+        );
+
+        let mut fresh = one_wait();
+        fresh.observe(&usage(250_000), 1_000_000, long(996_000));
+        assert!(
+            fresh.long_turn(1_004_000, Moment::default()),
+            "the same 1k after nothing short"
+        );
+
+        let mut eight = claude();
+        eight.observe(&usage(250_000), 1_000_000, short(996_000));
+        assert!(
+            eight.long_turn(1_004_000, Moment::default()),
+            "eight turns to come pay the switch back"
+        );
+    }
+
+    #[test]
+    fn short_entries_that_expired_during_a_wait_cost_nothing_to_leave_and_the_end_goes_long() {
+        let mut budget = one_wait();
+        budget.observe(&usage(250_000), 1_000_000, short(996_000));
+        assert!(!budget.long_turn(1_004_000, Moment::default()));
+        assert!(
+            budget.long_turn(
+                1_004_000,
+                Moment {
+                    cold: true,
+                    ..Moment::default()
+                }
+            ),
+            "back after the short lifetime: nothing short is left to write again"
+        );
+    }
+
+    #[test]
+    fn the_frozen_context_already_lives_long_and_is_never_written_again() {
+        let mut budget = one_wait().with_frozen(390_000);
+        budget.observe(&usage(100_000), 400_000, short(396_000));
+        // 3,5k tokens after the frozen context: 0,36 · 3,5k = 1,26k against 0,75 · 1k written
+        // and 1,95 · 1,5k of short entries.
+        assert!(!budget.long_turn(404_000, Moment::default()));
+        budget.compacted(392_000, 390_000);
+        budget.observe(&usage(98_000), 392_000, long(391_000));
+        assert!(
+            budget.long_turn(393_000, Moment::default()),
+            "the compaction kept the frozen context: only the new end counts"
+        );
+    }
+
+    #[test]
+    fn a_session_nobody_waits_on_takes_the_long_lifetime_only_while_work_runs_in_the_background() {
+        let policy = ContextPolicy {
+            interactive: false,
+            ..ContextPolicy::default()
+        };
+        let mut budget = ContextBudget::new("claude-opus-5-5", 1_000_000, policy);
+        budget.observe(&usage(100_000), 400_000, long(396_000));
+
+        assert!(
+            !budget.long_turn(404_000, Moment::default()),
+            "no turn comes back after a wait"
+        );
+        assert!(
+            budget.long_turn(
+                404_000,
+                Moment {
+                    background: true,
+                    ..Moment::default()
+                }
+            ),
+            "a subagent or a command still runs: the session waits on it"
         );
     }
 
@@ -1169,7 +1360,7 @@ mod tests {
     #[test]
     fn the_whole_history_put_back_is_cleaned_cold_but_not_compacted_at_its_first_look() {
         let mut budget = budget();
-        budget.restored(20_000);
+        budget.restored(20_000, 0);
         assert!(
             budget.wants_look(5_000, 20_000, true),
             "the cold cache is looked at"
@@ -1185,7 +1376,7 @@ mod tests {
             "the looks after it weigh it again"
         );
         let ceiling = {
-            budget.restored(20_000);
+            budget.restored(20_000, 0);
             budget.inputs(7_000, true, None, 0, None)
         };
         assert!(
@@ -1197,12 +1388,12 @@ mod tests {
     #[test]
     fn a_call_that_counted_nothing_leaves_the_estimate_on_the_bytes() {
         let mut budget = budget();
-        budget.observe(&usage(0), 40_000);
+        budget.observe(&usage(0), 40_000, short(40_000));
         assert_eq!(budget.tokens(40_000, "", &[]), 10_000);
 
-        budget.observe(&usage(9_000), 40_000);
+        budget.observe(&usage(9_000), 40_000, short(40_000));
         assert_eq!(budget.tokens(40_000, "", &[]), 9_010);
-        budget.observe(&usage(0), 44_000);
+        budget.observe(&usage(0), 44_000, short(44_000));
         assert_eq!(
             budget.tokens(44_000, "", &[]),
             10_010,
@@ -1239,7 +1430,7 @@ mod tests {
         assert!(!budget.wants_look(6_600, 26_000 + batch - 1, false));
         assert!(budget.wants_look(6_900, 26_000 + batch, false));
 
-        budget.compacted(5_000);
+        budget.compacted(5_000, 0);
         assert!(!budget.wants_look(6_500, 5_100, false));
     }
 
@@ -1290,7 +1481,7 @@ mod tests {
         assert!(budget.wants_look(100, 20_100, true), "the cache went cold");
         budget.looked(20_100, true);
         assert!(!budget.wants_look(100, 20_200, true), "once");
-        budget.observe(&usage(0), 20_200);
+        budget.observe(&usage(0), 20_200, short(20_200));
         assert!(
             budget.wants_look(100, 20_200, true),
             "cold again after a call"

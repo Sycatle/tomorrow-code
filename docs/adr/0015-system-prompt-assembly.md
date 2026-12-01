@@ -64,7 +64,10 @@ Anthropic, OpenAI, Claude Code, dépôt openai/codex, relevé du fork) :
   - une modification en cours de session est annoncée par un message système avec un diff court, sans
     réécrire le préfixe.
 - **Environnement :** un message en tête de conversation (cwd, shell, OS, date, branche), figé par
-  session. Il vient après le contexte projet, parce qu'il diffère d'un worktree à l'autre.
+  session. Il vient après le contexte projet, parce qu'il diffère d'un worktree à l'autre : un bloc à
+  part, après le point d'arrêt 1 h du contexte projet, jamais dans le prompt système. Une session sans
+  fichier d'instructions n'a pas de contexte figé. Une session journalisée avant ce bloc garde le cwd
+  à la fin de son prompt système, pour ne pas changer son préfixe.
 - **Messages système d'un tour :**
   - les rappels (mode plan, unattended, statut, wrap-up, notifications) et les consignes de type de
     pas passent en messages `role: system`, avec `clear_at` quand ils ne valent que pour un tour ;

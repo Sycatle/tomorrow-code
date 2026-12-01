@@ -13,7 +13,7 @@ use tmrw_tools::{APPROVER, Approver, CALLER, Caller, Failure, Finished, SHELF, T
 use tokio::sync::mpsc;
 
 use crate::allowed::AllowedTools;
-use crate::context::ContextBudget;
+use crate::context::{CachedTail, ContextBudget};
 use crate::desk::Desk;
 use crate::effort::EffortState;
 use crate::history::History;
@@ -68,6 +68,7 @@ pub struct Core {
     allowed: AllowedTools,
     tool_output: Arc<ToolOutputBudget>,
     context: Arc<ContextPolicy>,
+    environment: Option<Arc<str>>,
 }
 
 impl Core {
@@ -77,7 +78,16 @@ impl Core {
             config: Arc::new(config),
             tool_output: Arc::default(),
             context: Arc::default(),
+            environment: None,
         }
+    }
+
+    /// The environment block ([`tmrw_context::Environment`]) a new conversation opens with,
+    /// after the project context and out of its frozen entry: it differs from one worktree to
+    /// the next (ADR 0015). A resumed conversation keeps what its journal holds.
+    pub fn with_environment(mut self, environment: &str) -> Self {
+        self.environment = Some(environment.into());
+        self
     }
 
     /// How the sessions this opens keep their context: when the cost model rewrites it, where the
@@ -116,6 +126,7 @@ impl Core {
         let specs_version = tools.deferred_version();
         let desk = Desk::new(id.clone(), event_tx.clone());
         let effort = EffortState::new(config.effort, history.noticed());
+        let frozen_bytes = history.frozen_bytes();
         let session = Session {
             outputs: ToolOutputs::new(id.clone(), self.tool_output.clone(), config.journal.clone()),
             id,
@@ -137,6 +148,7 @@ impl Core {
             model: config.model.clone(),
             system: config.system.clone(),
             context: config.context.clone(),
+            environment: self.environment.clone(),
             effort,
             journal: config.journal.clone(),
             max_turns: config.max_turns,
@@ -146,7 +158,8 @@ impl Core {
                 capabilities.max_context,
                 (*self.context).clone(),
             )
-            .with_provider(&capabilities),
+            .with_provider(&capabilities)
+            .with_frozen(frozen_bytes),
             reads_images: capabilities.images,
             relay: Relay::new(&self.context.relay),
             warmer: None,
@@ -174,8 +187,10 @@ pub(crate) struct Session {
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) model: String,
     pub(crate) system: Arc<str>,
-    /// What a conversation that is still empty opens with.
+    /// What a conversation that is still empty opens with: the project context, frozen in the
+    /// cache, then the environment.
     pub(crate) context: Option<String>,
+    pub(crate) environment: Option<Arc<str>>,
     /// The conversation opens with its context message.
     pub(crate) frozen_head: bool,
     pub(crate) effort: EffortState,
@@ -403,9 +418,12 @@ impl Session {
             self.calls += 1;
             self.refresh_specs();
             let started = Instant::now();
-            let mut stream = self
-                .provider
-                .stream(self.request(self.history.request(), self.budget.compaction()));
+            let request = self.request(self.history.request(), self.budget.compaction());
+            let sent = CachedTail {
+                bytes: self.history.bytes(),
+                long: request.long_turn,
+            };
+            let mut stream = self.provider.stream(request);
             let mut done = None;
             while let Some(item) = stream.next().await {
                 if item.as_ref().is_ok_and(StreamEvent::answers) {
@@ -474,7 +492,7 @@ impl Session {
             if summarized {
                 self.effort.summarized();
             }
-            self.budget.observe(&call_usage, self.history.bytes());
+            self.budget.observe(&call_usage, self.history.bytes(), sent);
             self.cache_call(&call_usage).await?;
             self.emit(Event::AssistantMessage {
                 session_id: self.id.clone(),
@@ -563,15 +581,26 @@ impl Session {
         // A resumed conversation comes back with the effort its journal ended on, and the
         // session starts from the one it is asked for.
         self.sync_effort().await;
-        if self.history.is_empty()
-            && let Some(context) = self.context.clone()
-        {
+        let opening = match self.history.is_empty() {
+            true => self
+                .context
+                .iter()
+                .cloned()
+                .chain(self.environment.iter().map(|text| text.to_string()))
+                .map(|text| ContentBlock::Text { text })
+                .collect::<Vec<_>>(),
+            false => Vec::new(),
+        };
+        if !opening.is_empty() {
             self.record(Message {
                 role: Role::User,
-                content: vec![ContentBlock::Text { text: context }],
+                content: opening,
             })
             .await;
-            self.frozen_head = true;
+            // The project context is the frozen head; the environment follows it, unfrozen.
+            self.frozen_head = self.context.is_some();
+            self.budget
+                .frozen(self.context.as_ref().map_or(0, |text| text.len() as u64));
         }
         let content = images
             .into_iter()

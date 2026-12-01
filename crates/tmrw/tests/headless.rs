@@ -419,7 +419,11 @@ async fn text_prints_the_answer_and_exits_zero() {
     assert_eq!(outcome.err, "");
     let request = &provider.requests()[0];
     assert_eq!(request.model, tmrw_config::default_model());
-    assert!(request.system.contains("Working directory:"));
+    // The working directory opens the conversation, out of the system prompt that sessions in
+    // other worktrees share in the cache.
+    assert!(!request.system.contains("Working directory:"));
+    let opening = request.messages.first().unwrap().content_json();
+    assert!(opening.contains("Working directory: "), "{opening}");
 }
 
 #[tokio::test]
@@ -838,9 +842,10 @@ async fn resume_keeps_the_session_and_sends_the_journaled_history() {
     assert_eq!(result["session_id"], session.as_str());
     assert_eq!(result["num_turns"], 1);
     let sent = messages_of(&second.requests()[0]);
+    // The prompts, after the context block that opens the conversation.
     let texts = sent
         .iter()
-        .map(|message| match &message.content[0] {
+        .map(|message| match message.content.last().unwrap() {
             ContentBlock::Text { text } => text.as_str(),
             other => panic!("{other:?}"),
         })
@@ -957,6 +962,59 @@ fn calls(ids: &[&str]) -> Message {
             })
             .collect(),
     }
+}
+
+/// A session journaled before the environment block goes on with the working directory at the
+/// end of its system prompt, where its cached prefix has it, and gains no environment block.
+#[tokio::test]
+async fn a_session_journaled_before_the_environment_block_keeps_its_prefix() {
+    let sandbox = Sandbox::new();
+    let id = "55555555-5555-4555-8555-555555555555";
+    journal_killed_session(
+        &sandbox,
+        id,
+        &[
+            say(Role::User, "first question"),
+            say(Role::Assistant, "first answer"),
+        ],
+    );
+
+    let provider = Scripted::new(vec![text_reply("Back.")]);
+    let outcome = sandbox
+        .run(
+            &["go on", "--continue", "--output-format", "json"],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let request = &provider.requests()[0];
+    assert!(
+        request.system.ends_with(&format!(
+            "\n\nWorking directory: {}",
+            sandbox.work().display()
+        )),
+        "{}",
+        request.system
+    );
+    let opening = request.messages.first().unwrap().content_json();
+    assert!(!opening.contains("# environment"), "{opening}");
+    assert!(opening.contains("first question"), "{opening}");
+
+    // A new session opens with the block and leaves the system alone.
+    let fresh = Scripted::new(vec![text_reply("Hi.")]);
+    let outcome = sandbox.run(&["hello"], &fresh).await;
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let request = &fresh.requests()[0];
+    assert!(!request.system.contains("Working directory"));
+    assert!(
+        request
+            .messages
+            .first()
+            .unwrap()
+            .content_json()
+            .contains("# environment")
+    );
 }
 
 /// A journal message that cannot be read stops the resume: no silent loss of part of the history.
@@ -1122,8 +1180,8 @@ async fn the_prompt_can_come_from_stdin() {
 
     assert_eq!(outcome.code, 0);
     assert!(matches!(
-        &messages_of(&provider.requests()[0])[0].content[0],
-        ContentBlock::Text { text } if text == "from stdin\n"
+        messages_of(&provider.requests()[0])[0].content.last(),
+        Some(ContentBlock::Text { text }) if text == "from stdin\n"
     ));
 }
 
@@ -1727,9 +1785,13 @@ async fn a_markdown_agent_runs_with_its_tools_and_model_under_the_policy_of_the_
     let children = journal.children(session).unwrap();
     assert_eq!(children.len(), 1);
     let messages = journal.messages(&children[0]).unwrap();
-    assert_eq!(messages.len(), 4, "prompt, Bash call, refusal, report");
     assert_eq!(
-        parsed(&messages[3]).content,
+        messages.len(),
+        5,
+        "context, prompt, Bash call, refusal, report"
+    );
+    assert_eq!(
+        parsed(&messages[4]).content,
         [ContentBlock::Text {
             text: "Review: looks fine".into()
         }]

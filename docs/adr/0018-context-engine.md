@@ -350,6 +350,17 @@ pas, et quand le TTL est inconnu, comme sur Gemini) :
   `ΔP` les tokens que ce tour écrit. Comme `ΔP ≪ P`, une attente plausible suffit à justifier 1 h ; un
   enchaînement rapide de tours reste en 5 min. Le préfixe partagé et le contexte projet sont toujours
   en TTL long : l'écriture est amortie sur toute la flotte.
+  - **Passage du court au long** (banc du 2026-12-01, Sonnet 5.5) : un point d'arrêt 1 h ne lit pas une
+    entrée 5 min (27 passages sur 27 en miss), un point 5 min lit une entrée 1 h (6 sur 6). Passer en
+    long réécrit donc une fois, au prix long, les `U` tokens écrits en court depuis la dernière entrée
+    longue, alors que le gain revient à chaque attente. La règle devient
+    `π · n · (W_court − r) · (P − F) > (W_long − W_court) · ΔP + (W_long − r) · U`, où `n` est le nombre
+    de tours restants (`horizon_turns`, 8 par défaut) et `F` le contexte figé, déjà en 1 h, qui ne
+    compte ni dans le gain ni dans `U`.
+  - **Sans personne qui attend** (`tmrw -p`, sous-agent) : aucun tour ne revient après l'attente d'une
+    personne. Une attente reste probable tant qu'un sous-agent ou une commande de la session tourne en
+    arrière-plan : on compte alors `π` une fois (`n = 1`). Sinon `π` est nul et la fin reste en 5 min.
+    Le préfixe et le contexte figé gardent 1 h.
 - **Maintien.** Un ping est un appel de lecture à `max_tokens` minimal sur le préfixe, qui rafraîchit
   l'entrée. Il se fait si `p(retour dans le créneau) · (W − r)·P > r·P`, c'est-à-dire, pour
   `r = 0,05`, une probabilité de retour de 4 % : le seuil tombe à 2 % sur Fable (`r = 0,025`) et monte à

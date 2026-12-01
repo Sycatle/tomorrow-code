@@ -263,13 +263,26 @@ impl History {
     /// Whether the first message opens with a project context message: the conversation started
     /// with one, and a resume goes on with it. Reads the first message once, at the start.
     pub(crate) fn opens_with_context(&self) -> bool {
-        self.transcript.first().is_some_and(|first| {
-            first.role() == Role::User
-                && matches!(
-                    first.message().content.first(),
-                    Some(ContentBlock::Text { text }) if tmrw_context::Instructions::is_context(text)
-                )
-        })
+        self.frozen_context().is_some()
+    }
+
+    /// The bytes of the project context the first message opens with, which a long-lived entry
+    /// of the cache holds: 0 without one.
+    pub(crate) fn frozen_bytes(&self) -> u64 {
+        self.frozen_context().map_or(0, |text| text.len() as u64)
+    }
+
+    fn frozen_context(&self) -> Option<String> {
+        let first = self.transcript.first()?;
+        if first.role() != Role::User {
+            return None;
+        }
+        match first.message().content.into_iter().next() {
+            Some(ContentBlock::Text { text }) if tmrw_context::Instructions::is_context(&text) => {
+                Some(text)
+            }
+            _ => None,
+        }
     }
 
     /// The messages of a request that asks `message` after the conversation, as a session that

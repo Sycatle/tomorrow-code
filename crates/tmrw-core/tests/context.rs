@@ -489,6 +489,17 @@ fn core_with(
     provider: Arc<Simulated>,
     journal: Arc<RecordingJournal>,
 ) -> Core {
+    opened_with(model, policy, provider, journal, None)
+}
+
+/// [`core_with`], the conversations opening with `context`.
+fn opened_with(
+    model: &str,
+    policy: ContextPolicy,
+    provider: Arc<Simulated>,
+    journal: Arc<RecordingJournal>,
+    context: Option<String>,
+) -> Core {
     Core::new(AgentConfig {
         provider,
         tools: Arc::new(|| {
@@ -498,7 +509,7 @@ fn core_with(
         }),
         model: model.into(),
         system: "test system".into(),
-        context: None,
+        context,
         allowed_tools: None,
         effort: None,
         journal: Some(journal),
@@ -1775,13 +1786,38 @@ async fn a_provider_that_declines_the_clearing_and_the_compaction_is_not_asked_a
 }
 
 #[tokio::test]
-async fn the_end_of_the_conversation_takes_the_long_lifetime_once_the_prefix_dwarfs_what_a_call_adds()
- {
+async fn an_interactive_session_keeps_its_end_for_the_hour_that_the_waits_to_come_pay_for() {
+    let provider = Simulated::reasoning(WINDOW * 10);
+    let journal = Arc::new(RecordingJournal::default());
+    let core = opened_with(
+        "claude-opus-5-5",
+        ContextPolicy::default(),
+        provider.clone(),
+        journal.clone(),
+        Some("the project context ".repeat(2_000)),
+    );
+    let mut live = Harness::open(&core, ResumedHistory::default());
+
+    for turn in 1..=12 {
+        live.turn(&format!("prompt {turn}")).await;
+    }
+
+    // Eight turns to come, each with odds of 0,3 that the person comes back after the short
+    // lifetime: what follows the frozen context is kept for the hour from the first call on,
+    // and never written again for a switch back.
+    assert!(calls_of(&provider).iter().all(|request| request.long_turn));
+}
+
+#[tokio::test]
+async fn a_session_with_one_wait_to_come_writes_the_first_end_short_and_stays_so() {
     let provider = Simulated::reasoning(WINDOW * 10);
     let journal = Arc::new(RecordingJournal::default());
     let core = core_with(
         "claude-opus-5-5",
-        ContextPolicy::default(),
+        ContextPolicy {
+            horizon_turns: Some(1),
+            ..ContextPolicy::default()
+        },
         provider.clone(),
         journal.clone(),
     );
@@ -1791,12 +1827,32 @@ async fn the_end_of_the_conversation_takes_the_long_lifetime_once_the_prefix_dwa
         live.turn(&format!("prompt {turn}")).await;
     }
 
-    let calls = calls_of(&provider);
-    assert!(!calls[0].long_turn, "the first call writes all it holds");
-    assert!(
-        calls.iter().any(|request| request.long_turn),
-        "a prefix far larger than what a call adds is kept for the hour"
+    // One wait at 0,3 does not pay the first end at the long price, and going long later would
+    // write every short entry again: the calls follow each other within the short lifetime.
+    assert!(calls_of(&provider).iter().all(|request| !request.long_turn));
+}
+
+#[tokio::test]
+async fn a_run_nobody_waits_on_never_writes_its_end_for_the_hour() {
+    let provider = Simulated::reasoning(WINDOW * 10);
+    let journal = Arc::new(RecordingJournal::default());
+    let core = opened_with(
+        "claude-opus-5-5",
+        ContextPolicy {
+            interactive: false,
+            ..ContextPolicy::default()
+        },
+        provider.clone(),
+        journal.clone(),
+        Some("the project context ".repeat(2_000)),
     );
+    let mut live = Harness::open(&core, ResumedHistory::default());
+
+    for turn in 1..=12 {
+        live.turn(&format!("prompt {turn}")).await;
+    }
+
+    assert!(calls_of(&provider).iter().all(|request| !request.long_turn));
 }
 
 #[tokio::test]

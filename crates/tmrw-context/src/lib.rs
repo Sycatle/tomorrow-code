@@ -13,6 +13,7 @@
 
 mod compaction;
 mod cost;
+mod environment;
 mod instructions;
 mod policy;
 mod prices;
@@ -21,6 +22,7 @@ mod rewrite;
 mod tool_output;
 mod window;
 
+pub use environment::Environment;
 pub use instructions::{Instructions, MAX_IMPORT_DEPTH};
 use tmrw_provider::{ANTHROPIC, Effort, GEMINI, OPENAI, is_local_endpoint, route, split_endpoint};
 
@@ -30,7 +32,9 @@ const CLAUDE_FETCH_MODEL: &str = "claude-haiku-4-5";
 const GEMINI_FETCH_MODEL: &str = "gemini-2.5-flash";
 
 pub use compaction::{Summary, continuation, masked_output, summary_request};
-pub use cost::{Action, Candidate, CostInputs, CostModel, CostParams, Decision, Reason, Waiting};
+pub use cost::{
+    Action, Candidate, CostInputs, CostModel, CostParams, Decision, Reason, TailInputs, Waiting,
+};
 pub use policy::{Autocompact, ContextPolicy, RelayPolicy};
 pub use prices::{PRICES_DATE, PriceOverride, Prices};
 pub use relay::{GapLaw, Phase, Ping, Preparation, Recourse, RelayInputs, RelayPlanner, Return};

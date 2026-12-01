@@ -272,9 +272,9 @@ async fn an_interrupt_ends_the_turn_and_the_journal_keeps_the_prompt_without_a_p
     drop(connection);
     harness.shutdown().await;
     let rows = sandbox.rows(&session_id);
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].0, Role::User);
-    assert!(rows[0].1.contains("say something long"));
+    assert_eq!(rows.len(), 2, "the context and the prompt: {rows:?}");
+    assert_eq!(rows[1].0, Role::User);
+    assert!(rows[1].1.contains("say something long"));
 
     // The next start picks the interrupted session up where it stopped.
     let provider = Scripted::new(vec![answer("Fine.")]);
@@ -664,18 +664,19 @@ async fn both_clients_open_the_conversation_with_the_instructions_and_leave_the_
         say(&mut connection, "hi").await;
         let with = provider.requests().remove(0);
 
-        // The system block and the tools do not depend on the project, but for its directory.
-        assert_eq!(
-            with.system
-                .replace(&sandbox.work().display().to_string(), "<cwd>"),
-            without
-                .system
-                .replace(&bare.work().display().to_string(), "<cwd>"),
-            "{audience:?}"
-        );
+        // The system block and the tools do not depend on the project, nor on its directory: the
+        // sessions of every worktree share them in the cache.
+        assert_eq!(with.system, without.system, "{audience:?}");
         assert_eq!(with.tools, without.tools);
         assert!(!with.system.contains("Be terse."));
+        // The working directory opens the conversation, with or without instructions; only the
+        // instructions are frozen.
         assert!(with.frozen_head && !without.frozen_head);
+        let bare_context = without.messages.iter().next().unwrap().content_json();
+        assert!(
+            bare_context.contains(&format!("Working directory: {}", bare.work().display())),
+            "{bare_context}"
+        );
 
         // One user message: the context block, then the prompt.
         assert_eq!(with.messages.len(), 1);
@@ -684,12 +685,21 @@ async fn both_clients_open_the_conversation_with_the_instructions_and_leave_the_
         assert_eq!(first.role, Role::User);
         let [
             ContentBlock::Text { text: context },
+            ContentBlock::Text { text: environment },
             ContentBlock::Text { text: prompt },
         ] = &first.content[..]
         else {
-            panic!("{audience:?}: expected the context and the prompt: {first:?}");
+            panic!("{audience:?}: expected the context, the environment and the prompt: {first:?}");
         };
         assert_eq!(prompt, "hi");
+        assert!(
+            environment.contains(&format!("Working directory: {}", sandbox.work().display())),
+            "{environment}"
+        );
+        assert!(
+            !context.contains("Working directory"),
+            "the frozen block is the project's"
+        );
         assert!(context.starts_with("<system-reminder>\n"));
         assert!(context.ends_with("</system-reminder>\n"));
         let user = context.find("Be terse.").expect("the user's file");

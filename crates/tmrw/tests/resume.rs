@@ -307,7 +307,7 @@ fn a_run_killed_during_a_tool_call_resumes_with_an_interrupted_result() {
         env.journal()
             .latest_session(&env.work().to_string_lossy())
             .unwrap()
-            .is_some_and(|session| env.journal().messages(&session).unwrap().len() == 2)
+            .is_some_and(|session| env.journal().messages(&session).unwrap().len() == 3)
     });
     std::thread::sleep(Duration::from_millis(500));
     kill(child);
@@ -349,7 +349,7 @@ fn a_run_killed_during_a_tool_call_resumes_with_an_interrupted_result() {
 
     // The journal kept what happened, once: no repair rewrote it, no message is doubled.
     let journal = env.journal();
-    assert_eq!(journal.messages(&session).unwrap().len(), 6);
+    assert_eq!(journal.messages(&session).unwrap().len(), 7);
     assert_eq!(
         count(&journal, &session, |block| matches!(
             block,
@@ -374,7 +374,11 @@ fn a_run_killed_during_a_tool_call_resumes_with_an_interrupted_result() {
             other => panic!("{other:?}"),
         })
         .collect::<Vec<_>>();
-    assert_eq!(prompts, ["start the wait", "carry on", "and again"]);
+    assert!(
+        prompts[0].starts_with("<system-reminder>"),
+        "the context opens it"
+    );
+    assert_eq!(prompts[1..], ["start the wait", "carry on", "and again"]);
 }
 
 #[test]
@@ -395,8 +399,8 @@ fn a_run_killed_while_the_answer_streams_keeps_its_prompt_and_resumes_cleanly() 
     let session = env.session();
     assert_eq!(
         env.journal().messages(&session).unwrap().len(),
-        1,
-        "the partial answer is not journaled"
+        2,
+        "the context and the prompt; the partial answer is not journaled"
     );
 
     let resumed = env.run(&["are you there", "--continue"]);
@@ -413,5 +417,9 @@ fn a_run_killed_while_the_answer_streams_keeps_its_prompt_and_resumes_cleanly() 
         .iter()
         .map(|block| block["text"].as_str().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(texts, ["first question", "are you there"]);
+    assert!(
+        texts[0].starts_with("<system-reminder>"),
+        "the context opens it"
+    );
+    assert_eq!(texts[1..], ["first question", "are you there"]);
 }

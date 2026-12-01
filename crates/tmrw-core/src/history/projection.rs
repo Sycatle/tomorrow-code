@@ -6,7 +6,7 @@
 //! A rewrite costs the length of the conversation and breaks the cache from the first message it
 //! changes: a session makes one when it frees enough to be worth it, not at each message.
 
-use tmrw_context::{Instructions, continuation, masked_output};
+use tmrw_context::{Environment, Instructions, continuation, masked_output};
 use tmrw_provider::{ContentBlock, Message, Recorded, Role, SharedMessage, ToolContent};
 
 use super::chapters::StaleAbandon;
@@ -80,14 +80,15 @@ impl History {
     /// The bytes of what a compaction keeps whatever the summary says: the project context and
     /// the facts, as they are now.
     pub(crate) fn carried_bytes(&self) -> u64 {
-        let head = self
-            .transcript
-            .first()
-            .and_then(context_block)
-            .map_or(0, |block| match block {
-                ContentBlock::Text { text } => text.len() as u64,
-                _ => 0,
-            });
+        let head = self.transcript.first().map_or(0, |first| {
+            opening_blocks(first)
+                .iter()
+                .map(|block| match block {
+                    ContentBlock::Text { text } => text.len() as u64,
+                    _ => 0,
+                })
+                .sum()
+        });
         head + self.facts.render().map_or(0, |block| block.len() as u64)
     }
 
@@ -133,10 +134,11 @@ impl History {
             opened: self.opened,
             ..History::default()
         };
-        if let Some(head) = messages.first().and_then(context_block) {
+        let head = messages.first().map(opening_blocks).unwrap_or_default();
+        if !head.is_empty() {
             next.record(Message {
                 role: Role::User,
-                content: vec![head],
+                content: head,
             });
         }
         let mut resumed = vec![ContentBlock::Text {
@@ -169,10 +171,11 @@ impl History {
             opened: self.opened,
             ..History::default()
         };
-        if let Some(head) = messages.first().and_then(context_block) {
+        let head = messages.first().map(opening_blocks).unwrap_or_default();
+        if !head.is_empty() {
             next.record(Message {
                 role: Role::User,
-                content: vec![head],
+                content: head,
             });
         }
         let mut resumed = items.to_vec();
@@ -307,14 +310,21 @@ fn call_name(message: &SharedMessage, id: &str) -> Option<String> {
     })
 }
 
-/// The block of project context that opens the first user message, if there is one.
-fn context_block(first: &SharedMessage) -> Option<ContentBlock> {
-    (first.role() == Role::User)
-        .then(|| first.message().content.into_iter().next())
-        .flatten()
-        .filter(
-            |block| matches!(block, ContentBlock::Text { text } if Instructions::is_context(text)),
-        )
+/// The blocks that open the first user message: the project context and the environment, those
+/// of them it has.
+fn opening_blocks(first: &SharedMessage) -> Vec<ContentBlock> {
+    if first.role() != Role::User {
+        return Vec::new();
+    }
+    first
+        .message()
+        .content
+        .into_iter()
+        .take_while(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if Instructions::is_context(text) || Environment::is_environment(text))
+        })
+        .collect()
 }
 
 #[cfg(test)]

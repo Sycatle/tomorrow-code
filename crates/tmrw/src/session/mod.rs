@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tmrw_config::AutocompactSetting;
-use tmrw_context::{Autocompact, Instructions, PriceOverride, RelayPolicy};
+use tmrw_context::{Autocompact, Environment, Instructions, PriceOverride, RelayPolicy};
 use tmrw_core::{Command, ContextPolicy, Event, SessionId, ToolOutputBudget};
 use tmrw_mcp::Settings;
 use tmrw_provider::{Effort, Provider};
@@ -155,6 +155,7 @@ impl Harness {
         warnings: &mut Vec<String>,
     ) -> Result<Started, String> {
         let cwd = env.cwd.to_string_lossy().into_owned();
+        let opening = plan.opening();
         let opened = plan.open(&env)?;
         let session_id = opened.id;
         let writer = opened.writer;
@@ -287,6 +288,7 @@ impl Harness {
                     effort: cli.effort,
                 },
                 context,
+                environment: Environment::new(&env.cwd),
                 journal: Arc::new(writer.clone()),
                 max_turns: cli.max_turns,
                 tool_output,
@@ -304,7 +306,7 @@ impl Harness {
             model: model.clone(),
         });
         let (commands, events) = switcher
-            .core(&model)
+            .core(&model, opening)
             .open(SessionId(session_id.clone()), opened.history);
         let info = SessionInfo {
             id: session_id,

@@ -48,6 +48,12 @@ pub trait SubagentHost: Send + Sync {
         None
     }
 
+    /// The environment block every subagent opens with after the context
+    /// ([`crate::Core::with_environment`]); none by default.
+    fn environment(&self) -> Option<String> {
+        None
+    }
+
     /// Names the session of a subagent and gives its system prompt.
     fn open(&self, run: &SubagentRun) -> Result<Child, String>;
 }
@@ -164,6 +170,7 @@ impl SubagentRunner for Subagents {
             model,
             system: child.system.into(),
             context: self.host.context(),
+            environment: self.host.environment().map(Into::into),
             frozen_head: false,
             journal: self.journal.clone(),
             max_turns: None,

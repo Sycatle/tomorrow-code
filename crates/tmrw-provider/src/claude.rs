@@ -64,6 +64,8 @@ impl ClaudeModel {
 
     /// The model `name` designates, or `None` when it is not a Claude model of a known line.
     pub fn parse(name: &str) -> Option<Self> {
+        // Vertex names a snapshot after `@`: `claude-opus-4-5@20251101`.
+        let name = name.split('@').next().unwrap_or(name);
         let name = name.to_ascii_lowercase().replace('.', "-");
         let named = &name[name.find("claude-")? + "claude-".len()..];
         let parts: Vec<&str> = named.split('-').collect();
@@ -161,6 +163,33 @@ impl ClaudeModel {
     /// have such a tier.
     pub fn price_tier(&self) -> Option<u64> {
         (self.line == Line::Haiku && self.at_least(5, 5)).then_some(HAIKU_PRICE_TIER)
+    }
+
+    /// The list prices of the model, in USD per million input and output tokens, from the price
+    /// page of Anthropic (read on 2026-12-01); `None` for a name without a version. Haiku 5.5
+    /// costs more past [`ClaudeModel::price_tier`] ([`ClaudeModel::list_prices_for`]).
+    pub fn list_prices(&self) -> Option<(f64, f64)> {
+        let version = self.version?;
+        Some(match self.line {
+            Line::Fable | Line::Mythos if version >= (5, 2) => (8.0, 40.0),
+            Line::Fable | Line::Mythos => (10.0, 50.0),
+            Line::Opus if version >= (5, 5) => (4.0, 20.0),
+            Line::Opus if version >= (4, 5) => (5.0, 25.0),
+            Line::Opus => (15.0, 75.0),
+            Line::Sonnet if version >= (5, 0) => (2.0, 10.0),
+            Line::Sonnet => (3.0, 15.0),
+            Line::Haiku if version >= (5, 5) => (0.1, 0.5),
+            Line::Haiku => (1.0, 5.0),
+        })
+    }
+
+    /// [`ClaudeModel::list_prices`] for a call whose input holds `context_tokens` tokens: past
+    /// [`ClaudeModel::price_tier`], Haiku 5.5 costs 0.50/2.50 USD per million.
+    pub fn list_prices_for(&self, context_tokens: u64) -> Option<(f64, f64)> {
+        match self.price_tier() {
+            Some(tier) if context_tokens > tier => Some((0.5, 2.5)),
+            _ => self.list_prices(),
+        }
     }
 
     /// What reading a cached token costs, in units of the base input price: a fortieth for

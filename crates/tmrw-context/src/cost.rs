@@ -74,6 +74,21 @@ impl Reason {
     }
 }
 
+/// What the lifetime of the end of the conversation is decided from, in tokens but `waits`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TailInputs {
+    /// `P`: the conversation the entry holds.
+    pub prompt: u64,
+    /// `F`: its frozen context, which a long entry holds already.
+    pub frozen: u64,
+    /// `ΔP`: what the call writes new.
+    pub written: u64,
+    /// `U`: what the calls since the last long entry wrote for the short lifetime.
+    pub unread: u64,
+    /// The waits to come that may outlast the short lifetime ([`CostModel::expected_waits`]).
+    pub waits: f64,
+}
+
 /// The sizes a decision is made from, in tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CostInputs {
@@ -266,15 +281,32 @@ impl CostModel {
         ((write - read).max(0.0) * tail as f64 / (read * turns.max(1) as f64)).ceil() as u64
     }
 
+    /// The waits, from now to the end of the session, that may fall between the short lifetime
+    /// of the cache and the long one: `π` for each of the `horizon` turns a person may come back
+    /// to; without one (`tmrw -p`, a subagent), `π` once while a subagent or a command runs in
+    /// the background, which the session waits on, and none otherwise.
+    pub fn expected_waits(&self, background: bool, horizon: u64) -> f64 {
+        match (self.params.interactive, background) {
+            (true, _) => LONG_TTL_ODDS * horizon as f64,
+            (false, true) => LONG_TTL_ODDS,
+            (false, false) => 0.0,
+        }
+    }
+
     /// Whether the entry that holds the end of the conversation takes the long lifetime:
-    /// `π · (W_short − r) · P > (W_long − W_short) · ΔP`, with `prompt` the tokens `P` the entry
-    /// holds and `written` the `ΔP` this call writes new. Where the cache has one lifetime, never.
-    pub fn long_ttl(&self, prompt: u64, written: u64) -> bool {
+    /// `waits · (W_short − r) · (P − F) > (W_long − W_short) · ΔP + (W_long − r) · U`. The gain is
+    /// a rewrite of what follows the frozen context (which lives long already) spared at each
+    /// wait; the cost, what this call writes at the long price, and the short entries since the
+    /// last long one, which a long breakpoint does not read (measured on Sonnet 5.5, 2026-12-01)
+    /// and which going long writes again, once. Where the cache has one lifetime, never.
+    pub fn long_ttl(&self, tail: &TailInputs) -> bool {
         let Some(long) = self.prices.write_long() else {
             return false;
         };
         let (read, write) = (self.prices.read(), self.prices.write());
-        LONG_TTL_ODDS * (write - read) * prompt as f64 > (long - write) * written as f64
+        let after_frozen = tail.prompt.saturating_sub(tail.frozen) as f64;
+        tail.waits * (write - read) * after_frozen
+            > (long - write) * tail.written as f64 + (long - read) * tail.unread as f64
     }
 
     /// D1, when the entry of the cache is about to expire: prepare the relay summary, keep the
@@ -617,10 +649,20 @@ mod tests {
         assert_eq!(model.decide(&at(least * 5 / 4 + 1)).action, Action::Mask);
     }
 
+    fn tail(prompt: u64, written: u64, unread: u64, waits: f64) -> TailInputs {
+        TailInputs {
+            prompt,
+            frozen: 0,
+            written,
+            unread,
+            waits,
+        }
+    }
+
     #[test]
     fn the_long_lifetime_goes_to_a_prefix_far_larger_than_what_the_call_writes() {
         let model = sonnet();
-        // 0,3 · (1,25 − 0,05) = 0,36 per prefix token against 0,75 per token written.
+        // One wait at 0,3: 0,3 · (1,25 − 0,05) = 0,36 per prefix token against 0,75 per token written.
         for (prompt, written, long) in [
             (100_000, 1_000, true),
             (100_000, 47_000, true),
@@ -629,15 +671,50 @@ mod tests {
             (0, 0, false),
             (1_000, 0, true),
         ] {
-            assert_eq!(model.long_ttl(prompt, written), long, "{prompt}/{written}");
+            assert_eq!(
+                model.long_ttl(&tail(prompt, written, 0, 0.3)),
+                long,
+                "{prompt}/{written}"
+            );
         }
+    }
+
+    #[test]
+    fn going_long_after_short_entries_writes_them_again_once_for_all_the_waits_to_come() {
+        let model = sonnet();
+        // One wait: 0,36 · 100k = 36k against 0,75 · 1k + 1,95 · U.
+        assert!(model.long_ttl(&tail(100_000, 1_000, 18_000, 0.3)));
+        assert!(!model.long_ttl(&tail(100_000, 1_000, 18_200, 0.3)));
+        // Eight turns to come at 0,3: the switch pays even after 100k written short.
+        let waits = model.expected_waits(false, 8);
+        assert!(model.long_ttl(&tail(150_000, 1_000, 100_000, waits)));
+    }
+
+    #[test]
+    fn the_frozen_context_is_no_gain_of_the_long_lifetime_it_already_has() {
+        let model = sonnet();
+        let frozen = TailInputs {
+            frozen: 99_000,
+            ..tail(100_000, 1_000, 0, 0.3)
+        };
+        assert!(model.long_ttl(&tail(100_000, 1_000, 0, 0.3)));
+        assert!(!model.long_ttl(&frozen));
+    }
+
+    #[test]
+    fn without_a_person_only_work_in_the_background_makes_a_wait() {
+        let model = sonnet().with_interactive(false);
+        assert_eq!(model.expected_waits(false, 8), 0.0);
+        assert!(!model.long_ttl(&tail(1_000_000, 0, 0, model.expected_waits(false, 8))));
+        assert!(model.expected_waits(true, 8) > 0.0);
+        assert!(model.long_ttl(&tail(100_000, 1_000, 0, model.expected_waits(true, 8))));
     }
 
     #[test]
     fn a_cache_with_a_single_lifetime_never_takes_the_long_one() {
         for name in ["gpt-6.1", "gemini-3.1-pro", "ollama/qwen3:8b"] {
             let model = CostModel::new(Prices::of(name), CostParams::default());
-            assert!(!model.long_ttl(1_000_000, 0), "{name}");
+            assert!(!model.long_ttl(&tail(1_000_000, 0, 0, 2.4)), "{name}");
         }
     }
 

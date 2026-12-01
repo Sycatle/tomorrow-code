@@ -710,8 +710,18 @@ impl Usage {
     }
 
     /// List-price cost in USD, searches included, or `None` for a model whose prices are unknown.
+    /// A price tier on the size of a call (Haiku 5.5 past 100 000 tokens) is not applied: a sum
+    /// of calls cannot tell it; [`Usage::call_cost_usd`] does for the usage of one call.
     pub fn cost_usd(&self, model: &str) -> Option<f64> {
-        let (input, output, cached) = list_prices(model)?;
+        self.priced(model, list_prices(model)?)
+    }
+
+    /// [`Usage::cost_usd`] for the usage of a single call, at the tier its input reaches.
+    pub fn call_cost_usd(&self, model: &str) -> Option<f64> {
+        self.priced(model, call_prices(model, self.context_tokens())?)
+    }
+
+    fn priced(&self, model: &str, (input, output, cached): (f64, f64, f64)) -> Option<f64> {
         let (short_write, long_write) = cache_write_prices(model);
         let created_1h = self
             .cache_creation_1h_input_tokens
@@ -777,6 +787,11 @@ fn cache_write_prices(model: &str) -> (f64, f64) {
 /// USD per million input and output tokens, and the share of the input price a cached input token
 /// costs, from the public price lists.
 fn list_prices(model: &str) -> Option<(f64, f64, f64)> {
+    call_prices(model, 0)
+}
+
+/// [`list_prices`] for a call whose input holds `context_tokens` tokens.
+fn call_prices(model: &str, context_tokens: u64) -> Option<(f64, f64, f64)> {
     // A model served through a named endpoint is priced by the model itself: a local endpoint
     // costs nothing, a hosted one passes the list price of the model it serves through.
     let model = match split_endpoint(model) {
@@ -784,15 +799,23 @@ fn list_prices(model: &str) -> Option<(f64, f64, f64)> {
         Some((_, name)) => name.rsplit('/').next().unwrap_or(name),
         None => model,
     };
-    claude_prices(model)
+    claude_prices(model, context_tokens)
         .or_else(|| gpt_prices(model))
         .or_else(|| gemini_prices(model))
         .or_else(|| mistral_prices(model))
         .or_else(|| deepseek_prices(model))
 }
 
-/// Opus before 4.5 (`claude-opus-4-20250514`, `-4-1`, Claude 3) kept the old 15/75 prices.
-fn claude_prices(model: &str) -> Option<(f64, f64, f64)> {
+/// A name with a version is priced by its generation ([`ClaudeModel::list_prices_for`]), its
+/// cached reads too. The others (Claude 3 names, `claude-3-5-sonnet-…`, `claude-mythos-preview`)
+/// by their line: Opus before 4.5 (`claude-3-opus`) kept the old 15/75 prices, and a Fable or
+/// Mythos without a version is priced as the dearest of its generations.
+fn claude_prices(model: &str, context_tokens: u64) -> Option<(f64, f64, f64)> {
+    if let Some(claude) = ClaudeModel::parse(model)
+        && let Some((input, output)) = claude.list_prices_for(context_tokens)
+    {
+        return Some((input, output, claude.cache_read_ratio()));
+    }
     let model = model.to_ascii_lowercase();
     let has = |parts: &[&str]| parts.iter().any(|part| model.contains(part));
     let (input, output) = if has(&["opus-4-1", "opus-4-0", "opus-4-2", "3-opus"]) {
@@ -807,6 +830,8 @@ fn claude_prices(model: &str) -> Option<(f64, f64, f64)> {
         (0.25, 1.25)
     } else if has(&["haiku"]) {
         (1.0, 5.0)
+    } else if has(&["fable", "mythos"]) {
+        (10.0, 50.0)
     } else {
         return None;
     };
@@ -1116,6 +1141,81 @@ mod tests {
         expect("claude-opus-4-1-20250805", 15.0, 75.0);
         expect("claude-opus-4-20250514", 15.0, 75.0);
         assert_eq!(usage.cost_usd("some-local-model"), None);
+    }
+
+    #[test]
+    fn a_claude_generation_has_its_own_prices_and_reads_its_cache_at_its_own_share() {
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 1_000_000,
+            cache_read_input_tokens: 1_000_000,
+            cache_creation_input_tokens: 2_000_000,
+            cache_creation_1h_input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        // Input-priced tokens: 1 + read + 1.25 (5 min write) + 2 (1 h write).
+        for (model, input, output, read) in [
+            ("claude-sonnet-5-5", 2.0, 10.0, 0.05),
+            ("claude-sonnet-5", 2.0, 10.0, 0.1),
+            ("claude-sonnet-4-6", 3.0, 15.0, 0.1),
+            ("claude-opus-5-5", 4.0, 20.0, 0.05),
+            ("claude-opus-5", 5.0, 25.0, 0.1),
+            ("claude-fable-5-2", 8.0, 40.0, 0.025),
+            ("claude-mythos-5-1", 10.0, 50.0, 0.025),
+            ("claude-haiku-5-5", 0.1, 0.5, 0.1),
+        ] {
+            let cost = usage.cost_usd(model).unwrap();
+            let expected = input * (1.0 + read + 1.25 + 2.0) + output;
+            assert!(
+                (cost - expected).abs() < 1e-9,
+                "{model}: {cost} != {expected}"
+            );
+        }
+        // A Vertex snapshot is priced as its generation, a name without a version as its line.
+        for (model, input, output, read) in [
+            ("claude-opus-4-5@20251101", 5.0, 25.0, 0.1),
+            ("claude-opus-5-5@20261101", 4.0, 20.0, 0.05),
+            ("claude-mythos-preview", 10.0, 50.0, 0.1),
+            ("claude-fable", 10.0, 50.0, 0.1),
+        ] {
+            let cost = usage.cost_usd(model).unwrap();
+            let expected = input * (1.0 + read + 1.25 + 2.0) + output;
+            assert!(
+                (cost - expected).abs() < 1e-9,
+                "{model}: {cost} != {expected}"
+            );
+        }
+        // Sonnet 5.5 at $2 in, $10 out, $0.10 read, $2.50 and $4 written: what Claude Code
+        // reported for a run of the bench.
+        let run = Usage {
+            input_tokens: 12,
+            output_tokens: 1_559,
+            cache_read_input_tokens: 161_067,
+            cache_creation_input_tokens: 19_999,
+            cache_creation_1h_input_tokens: 19_999,
+            ..Usage::default()
+        };
+        let cost = run.cost_usd("claude-sonnet-5-5").unwrap();
+        assert!((cost - 0.111_716_7).abs() < 1e-9, "{cost}");
+    }
+
+    #[test]
+    fn a_haiku_call_past_its_tier_costs_the_higher_rate_which_a_sum_does_not_guess() {
+        let call = |input_tokens| Usage {
+            input_tokens,
+            output_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        let small = call(100_000);
+        let large = call(200_000);
+        assert!((small.call_cost_usd("claude-haiku-5-5").unwrap() - (0.01 + 0.5)).abs() < 1e-9);
+        assert!((large.call_cost_usd("claude-haiku-5-5").unwrap() - (0.1 + 2.5)).abs() < 1e-9);
+        assert!((large.cost_usd("claude-haiku-5-5").unwrap() - (0.02 + 0.5)).abs() < 1e-9);
+        assert_eq!(
+            large.call_cost_usd("claude-sonnet-5-5"),
+            large.cost_usd("claude-sonnet-5-5"),
+            "no tier"
+        );
     }
 
     #[test]

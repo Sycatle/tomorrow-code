@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
-use tmrw_context::{Family, Instructions, Profile};
+use tmrw_context::{Environment, Family, Instructions, Profile};
 use tmrw_core::{AgentConfig, ContextPolicy, Core, SessionId, ToolFactory, ToolOutputBudget};
 use tmrw_provider::{
     ANTHROPIC, COMPAT, ContentBlock, Effort, GEMINI, OPENAI, Provider, route, split_endpoint,
@@ -96,9 +96,21 @@ impl ActiveModel {
     }
 }
 
+/// Where the working directory of a session is written (ADR 0015).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Opening {
+    /// In the environment block that opens the conversation: a new session, or one that opened
+    /// with it.
+    Environment,
+    /// At the end of the system prompt, as before the environment block: a session whose journal
+    /// opens without one keeps the prefix it was cached with, byte for byte.
+    SystemSuffix,
+}
+
 /// The system prompt of a session, but for the layer of the model's family: `--system-prompt`
 /// replaces the base and the layer, `--append-system-prompt` and the note on MCP servers follow.
-/// The project instructions are not here: they open the conversation (ADR 0015).
+/// The project instructions and the working directory are not here: they open the conversation,
+/// so that sessions in other worktrees share the prompt in the cache (ADR 0015).
 #[derive(Debug)]
 pub(super) struct SystemPrompt {
     replacement: Option<String>,
@@ -108,7 +120,7 @@ pub(super) struct SystemPrompt {
 
 impl SystemPrompt {
     /// `appended` goes after the prompt, in order: it only changes with the MCP servers, never
-    /// within a session.
+    /// within a session. `cwd` only goes in for [`Opening::SystemSuffix`].
     pub fn new(replacement: Option<String>, cwd: &str, appended: Vec<String>) -> Self {
         Self {
             replacement,
@@ -118,18 +130,21 @@ impl SystemPrompt {
     }
 
     /// `layer` is the family's addition to the default prompt.
-    pub fn render(&self, layer: &str) -> String {
+    pub fn render(&self, layer: &str, opening: Opening) -> String {
         let mut system = self.replacement.clone().unwrap_or_else(|| {
             let layer = if layer.is_empty() {
                 String::new()
             } else {
                 format!("\n\n{layer}")
             };
-            format!(
-                "{}{layer}\n\nWorking directory: {}",
-                super::DEFAULT_SYSTEM,
-                self.cwd
-            )
+            match opening {
+                Opening::Environment => format!("{}{layer}", super::DEFAULT_SYSTEM),
+                Opening::SystemSuffix => format!(
+                    "{}{layer}\n\nWorking directory: {}",
+                    super::DEFAULT_SYSTEM,
+                    self.cwd
+                ),
+            }
         });
         for part in &self.appended {
             system.push_str("\n\n");
@@ -150,8 +165,9 @@ pub(super) struct Framing {
 }
 
 impl Framing {
-    fn system(&self, model: &str) -> String {
-        self.system.render(self.profiles.of(model).system_layer())
+    fn system(&self, model: &str, opening: Opening) -> String {
+        self.system
+            .render(self.profiles.of(model).system_layer(), opening)
     }
 
     fn effort(&self, model: &str) -> Option<Effort> {
@@ -165,6 +181,8 @@ pub(super) struct Template {
     pub tools: ToolFactory,
     pub framing: Framing,
     pub context: Option<String>,
+    /// What a new conversation opens with after the context.
+    pub environment: Environment,
     pub journal: Arc<dyn tmrw_core::Journal>,
     pub max_turns: Option<u32>,
     /// How much of a tool result the model is shown before it gets a preview and a reference.
@@ -174,12 +192,13 @@ pub(super) struct Template {
 }
 
 impl Template {
-    pub fn core(&self, model: &str) -> Core {
-        Core::new(AgentConfig {
+    /// The core of a session on `model` whose working directory goes where `opening` says.
+    pub fn core(&self, model: &str, opening: Opening) -> Core {
+        let core = Core::new(AgentConfig {
             provider: self.provider.clone(),
             tools: self.tools.clone(),
             model: model.to_owned(),
-            system: self.framing.system(model).into(),
+            system: self.framing.system(model, opening).into(),
             context: self.context.clone(),
             allowed_tools: None,
             effort: self.framing.effort(model),
@@ -187,7 +206,11 @@ impl Template {
             max_turns: self.max_turns,
         })
         .with_tool_output(self.tool_output.clone())
-        .with_context(self.context_policy.clone())
+        .with_context(self.context_policy.clone());
+        match opening {
+            Opening::Environment => core.with_environment(self.environment.render()),
+            Opening::SystemSuffix => core,
+        }
     }
 }
 
@@ -256,8 +279,8 @@ impl Switcher {
     }
 
     /// The core of the session the client starts on.
-    pub(super) fn core(&self, model: &str) -> Core {
-        self.inner.template.core(model)
+    pub(super) fn core(&self, model: &str, opening: Opening) -> Core {
+        self.inner.template.core(model, opening)
     }
 
     /// The effort a session on `model` starts with.
@@ -312,6 +335,7 @@ struct Prepared {
     model: String,
     history: tmrw_core::ResumedHistory,
     past: Vec<tmrw_provider::Message>,
+    opening: Opening,
 }
 
 impl Inner {
@@ -372,12 +396,14 @@ impl Inner {
         } else {
             plan.past()
         };
+        let opening = plan.opening();
         let (id, history) = plan.begin(self.account.as_deref())?;
         Ok(Prepared {
             id,
             model,
             history,
             past,
+            opening,
         })
     }
 }
@@ -424,6 +450,7 @@ impl SessionHost for Switcher {
                 model,
                 history,
                 past,
+                opening,
             } = prepared;
             // What the session builds when it opens (its tools) reads the model: tell it first.
             inner.active.use_model(&model);
@@ -432,7 +459,7 @@ impl SessionHost for Switcher {
             }
             let (commands, events) = inner
                 .template
-                .core(&model)
+                .core(&model, opening)
                 .open(SessionId(id.clone()), history);
             *inner.current() = Current {
                 id: id.clone(),
@@ -470,11 +497,14 @@ fn title(opening: &[String]) -> String {
         .filter_map(|json| serde_json::from_str::<Vec<ContentBlock>>(json).ok())
         .flatten()
         .find_map(|block| match block {
-            ContentBlock::Text { text } if !Instructions::is_context(&text) => text
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty() && !line.starts_with("[tmrw]"))
-                .map(str::to_owned),
+            ContentBlock::Text { text }
+                if !Instructions::is_context(&text) && !Environment::is_environment(&text) =>
+            {
+                text.lines()
+                    .map(str::trim)
+                    .find(|line| !line.is_empty() && !line.starts_with("[tmrw]"))
+                    .map(str::to_owned)
+            }
             _ => None,
         })
         .map_or_else(
@@ -530,13 +560,13 @@ mod tests {
         let layer = Profile::of("gpt-5.2").system_layer();
         assert!(!layer.is_empty());
 
-        let before = default.system("claude-sonnet-4-5");
-        let after = default.system("gpt-5.2");
+        let before = default.system("claude-sonnet-4-5", Opening::Environment);
+        let after = default.system("gpt-5.2", Opening::Environment);
 
         assert!(!before.contains(layer), "{before}");
         assert!(after.contains(layer), "{after}");
         for system in [&before, &after] {
-            assert!(system.contains("Working directory: /work"), "{system}");
+            assert!(!system.contains("Working directory"), "{system}");
             assert!(system.ends_with("\n\nMCP note"), "{system}");
         }
         assert_eq!(default.effort("claude-sonnet-4-5"), None);
@@ -549,12 +579,36 @@ mod tests {
     }
 
     #[test]
+    fn a_session_journaled_before_the_environment_block_keeps_the_directory_in_its_system() {
+        let prompt = SystemPrompt::new(None, "/work", vec!["MCP note".to_owned()]);
+        let layer = ProfileRule::new(None, false)
+            .of("claude-sonnet-4-5")
+            .system_layer();
+
+        // The bytes the system prompt had before the environment block.
+        assert_eq!(
+            prompt.render(layer, Opening::SystemSuffix),
+            format!(
+                "{}\n\nWorking directory: /work\n\nMCP note",
+                super::super::DEFAULT_SYSTEM
+            )
+        );
+        assert!(
+            !prompt
+                .render(layer, Opening::Environment)
+                .contains("Working directory")
+        );
+    }
+
+    #[test]
     fn a_system_prompt_of_the_user_replaces_the_base_and_the_layer_for_every_model() {
         let prompt = SystemPrompt::new(Some("Be brief.".into()), "/work", vec!["extra".into()]);
 
         for model in ["claude-sonnet-4-5", "gpt-5.2"] {
             let layer = ProfileRule::new(None, false).of(model).system_layer();
-            assert_eq!(prompt.render(layer), "Be brief.\n\nextra");
+            for opening in [Opening::Environment, Opening::SystemSuffix] {
+                assert_eq!(prompt.render(layer, opening), "Be brief.\n\nextra");
+            }
         }
     }
 

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use serde_json::json;
-use tmrw_context::{EditFormat, ToolSet};
+use tmrw_context::{EditFormat, Environment, ToolSet};
 use tmrw_core::{
     Child, ContextPolicy, Journal, SubagentHost, Subagents, ToolFactory, ToolOutputBudget,
 };
@@ -217,14 +217,15 @@ impl SubagentHost for Host {
         self.context.clone()
     }
 
+    fn environment(&self) -> Option<String> {
+        Some(Environment::new(&self.cwd).render().to_owned())
+    }
+
     fn open(&self, run: &SubagentRun) -> Result<Child, String> {
         Ok(Child {
             id: super::uuid(),
-            system: format!(
-                "{}\n\nWorking directory: {}",
-                run.agent.prompt,
-                self.cwd.to_string_lossy()
-            ),
+            // The working directory is in the environment block the child opens with.
+            system: run.agent.prompt.clone(),
         })
     }
 }

@@ -132,12 +132,14 @@ pub struct Outcome {
     pub duration_ms: u128,
     pub duration_api_ms: u128,
     pub usage: Usage,
+    /// List-price cost of the calls, summed call by call; 0 for a model whose prices are unknown.
+    pub cost_usd: f64,
     pub permission_denials: Vec<Value>,
 }
 
 pub fn result(outcome: &Outcome) -> Value {
     // Unknown models report 0, as before a price list existed.
-    let cost = outcome.usage.cost_usd(&outcome.model).unwrap_or(0.0);
+    let cost = outcome.cost_usd;
     let mut value = json!({
         "type": "result",
         "subtype": outcome.subtype,

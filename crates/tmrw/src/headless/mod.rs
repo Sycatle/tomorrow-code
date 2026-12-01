@@ -283,6 +283,7 @@ async fn run_turn(
                 stats.calls += 1;
                 stats.api_ms += u128::from(api_ms);
                 stats.usage = stats.usage + usage;
+                stats.cost_usd += usage.call_cost_usd(&model).unwrap_or(0.0);
                 stats.stop_reason = Some(stop_reason);
                 if format == OutputFormat::StreamJson {
                     let message_id = format!("msg_{}", &uuid().replace('-', "")[..24]);
@@ -295,7 +296,10 @@ async fn run_turn(
                 }
             }
             // The summary request is billed like any call.
-            Event::Compacted { usage, .. } => stats.usage = stats.usage + usage,
+            Event::Compacted { usage, .. } => {
+                stats.usage = stats.usage + usage;
+                stats.cost_usd += usage.call_cost_usd(&model).unwrap_or(0.0);
+            }
             Event::CompactionFailed { message, .. } => writeln!(
                 err,
                 "Warning: the conversation could not be compacted, going on with it as it is: {message}"
@@ -390,6 +394,7 @@ async fn run_turn(
         duration_ms: started.elapsed().as_millis(),
         duration_api_ms: stats.api_ms,
         usage: stats.usage,
+        cost_usd: stats.cost_usd,
         permission_denials: denials,
     };
     // `stream-json` gives the result of every turn; the other formats, the one that ends the run.
@@ -526,6 +531,8 @@ struct Stats {
     calls: u32,
     api_ms: u128,
     usage: Usage,
+    /// List-price cost, call by call: a price tier is judged on each call.
+    cost_usd: f64,
     stop_reason: Option<StopReason>,
     /// The final text of a run that searched the web, where the streamed text would also hold
     /// what the model said before and between the searches.

@@ -1,11 +1,12 @@
 //! Which session a run starts or resumes. Reading is all [`SessionPlan::resolve`] does: a client
 //! can show the past of the session before anything else of the session is wired.
 
-use tmrw_context::Instructions;
+use tmrw_context::{Environment, Instructions};
 use tmrw_core::{JournaledEdit, JournaledMessage, ResumedHistory, SessionId};
 use tmrw_provider::{ContentBlock, Message};
 use tmrw_store::{Journal, Writer};
 
+use super::switcher::Opening;
 use super::{Env, uuid};
 use crate::cli::Cli;
 
@@ -167,7 +168,8 @@ impl SessionPlan {
                 let content = serde_json::from_str::<Vec<ContentBlock>>(&row.json).ok()?;
                 let context = matches!(
                     content.first(),
-                    Some(ContentBlock::Text { text }) if Instructions::is_context(text)
+                    Some(ContentBlock::Text { text })
+                        if Instructions::is_context(text) || Environment::is_environment(text)
                 );
                 if context {
                     return None;
@@ -178,6 +180,25 @@ impl SessionPlan {
                 })
             })
             .collect()
+    }
+
+    /// Where the session writes its working directory: in the environment block when it is new
+    /// or its journal opens with one, at the end of the system prompt when it was journaled
+    /// before the block existed, so that its prefix stays what the cache holds.
+    pub(super) fn opening(&self) -> Opening {
+        let Some(first) = self.rows.first() else {
+            return Opening::Environment;
+        };
+        let has_environment = serde_json::from_str::<Vec<ContentBlock>>(&first.json)
+            .is_ok_and(|content| {
+                content.iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if Environment::is_environment(text))
+                })
+            });
+        match has_environment {
+            true => Opening::Environment,
+            false => Opening::SystemSuffix,
+        }
     }
 
     /// Records the session in the journal under `account` and starts the writer the session uses.
