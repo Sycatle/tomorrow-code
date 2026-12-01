@@ -35,6 +35,33 @@ pub fn subagent_limit(cwd: &Path, vars: &HashMap<String, String>) -> usize {
     startup_tuning(cwd, Dirs::from_vars(vars).ok().as_ref()).subagents()
 }
 
+/// `bashOutputMaxChars` of Claude Code's settings, the first that sets it: the project's local
+/// file, the project's, the user's; else `BASH_MAX_OUTPUT_LENGTH`, the value of `env_length`.
+/// `0` keeps the default; the value is held between [`tmrw_tools::MIN_OUTPUT_CHARS`] and
+/// [`tmrw_tools::MAX_OUTPUT_CHARS`], as Claude Code does.
+pub fn bash_output_chars(
+    cwd: &Path,
+    config_dir: Option<&Path>,
+    env_length: Option<&str>,
+) -> Option<usize> {
+    let files = [
+        Some(cwd.join(".claude").join("settings.local.json")),
+        Some(cwd.join(".claude").join("settings.json")),
+        config_dir.map(|dir| dir.join("settings.json")),
+    ];
+    let set = files
+        .into_iter()
+        .flatten()
+        .find_map(|file| {
+            let text = std::fs::read_to_string(file).ok()?;
+            let settings: serde_json::Value = serde_json::from_str(&text).ok()?;
+            settings.get("bashOutputMaxChars")?.as_u64()
+        })
+        .or_else(|| env_length?.trim().parse().ok())?;
+    let chars = usize::try_from(set).unwrap_or(usize::MAX);
+    (chars > 0).then(|| chars.clamp(tmrw_tools::MIN_OUTPUT_CHARS, tmrw_tools::MAX_OUTPUT_CHARS))
+}
+
 /// Runs `command` on the files of `store`; returns the exit code.
 pub fn run(
     command: ConfigCommand,

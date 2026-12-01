@@ -1415,3 +1415,45 @@ fn search_blocks_the_denied_hosts_in_the_form_the_api_takes() {
         ["ads.test", "bad.test", "evil.test"]
     );
 }
+
+#[test]
+fn a_relative_path_is_judged_where_the_shell_is_now() {
+    let policy = make(
+        Mode::BypassPermissions,
+        Rules {
+            deny: &[&format!("Edit(/{CWD}/secrets/**)")],
+            ..Rules::default()
+        },
+    );
+    let secrets = Path::new(CWD).join("secrets");
+    let write = json!({ "command": "echo x > key.pem" });
+    assert!(is_allow(&policy.check("Bash", &write)), "from the root");
+    assert!(
+        matches!(policy.check_at("Bash", &write, &secrets), Decision::Deny(_)),
+        "after a cd into secrets"
+    );
+    let edit = json!({ "file_path": "key.pem", "old_string": "a", "new_string": "b" });
+    assert!(matches!(
+        policy.check_at("Edit", &edit, &secrets),
+        Decision::Deny(_)
+    ));
+}
+
+#[test]
+fn the_environment_file_is_sealed_even_in_bypass() {
+    let mut policy = make(Mode::BypassPermissions, Rules::default());
+    let env = Path::new(CWD).join("env.sh");
+    policy.seal(&env);
+    let denied = |decision: Decision| matches!(decision, Decision::Deny(_));
+    assert!(denied(policy.check(
+        "Write",
+        &json!({ "file_path": env, "content": "export X=1" })
+    )));
+    assert!(denied(bash(&policy, "echo 'export X=1' >> env.sh")));
+    assert!(denied(policy.check_at(
+        "Bash",
+        &json!({ "command": "echo x > ../env.sh" }),
+        &Path::new(CWD).join("sub")
+    )));
+    assert!(is_allow(&bash(&policy, "cat env.sh")));
+}

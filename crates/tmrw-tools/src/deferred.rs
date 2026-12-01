@@ -19,13 +19,30 @@ use crate::Tool;
 #[derive(Clone, Default)]
 pub struct DeferredTools(Arc<Shared>);
 
-#[derive(Default)]
 struct Shared {
     tools: RwLock<Vec<(String, Arc<dyn Tool>)>>,
     version: AtomicU64,
     /// The sources that have not answered yet, and may still add tools.
     expected: AtomicUsize,
+    /// What the description of a tool keeps when the request lists it up front, without the
+    /// search to load it.
+    upfront_chars: usize,
 }
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            tools: RwLock::default(),
+            version: AtomicU64::default(),
+            expected: AtomicUsize::default(),
+            upfront_chars: UPFRONT_DESCRIPTION_CHARS,
+        }
+    }
+}
+
+/// Claude Code cuts the description of an MCP tool listed up front here
+/// (`CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`); one the search loads keeps more.
+pub const UPFRONT_DESCRIPTION_CHARS: usize = 4_096;
 
 impl DeferredTools {
     /// Adds `tools`; one whose name is already in the set is left out.
@@ -41,6 +58,15 @@ impl DeferredTools {
         if set.len() != before {
             self.0.version.fetch_add(1, Ordering::SeqCst);
         }
+    }
+
+    /// An empty set whose tools, listed up front, keep `chars` characters of their descriptions
+    /// in place of [`UPFRONT_DESCRIPTION_CHARS`].
+    pub fn with_upfront_limit(chars: usize) -> Self {
+        Self(Arc::new(Shared {
+            upfront_chars: chars,
+            ..Shared::default()
+        }))
     }
 
     /// `sources` more sources, MCP servers still connecting, will add tools or give up.
@@ -107,6 +133,23 @@ impl DeferredTools {
             .map(|(_, tool)| ToolSpec {
                 defer_loading: true,
                 ..tool.spec()
+            })
+            .collect()
+    }
+
+    /// The specs of the tools `keep` lets through, by name, for a request that lists them up
+    /// front: without `defer_loading`, their descriptions cut at the upfront limit.
+    pub(crate) fn upfront_specs(&self, keep: impl Fn(&str) -> bool) -> Vec<ToolSpec> {
+        let chars = self.0.upfront_chars;
+        self.specs(keep)
+            .into_iter()
+            .map(|spec| ToolSpec {
+                defer_loading: false,
+                description: match spec.description.char_indices().nth(chars) {
+                    Some((cut, _)) => spec.description[..cut].to_owned(),
+                    None => spec.description,
+                },
+                ..spec
             })
             .collect()
     }

@@ -83,10 +83,15 @@ impl Services {
         startup: Startup,
         subagents: usize,
     ) -> Result<(Self, Vec<String>), String> {
+        let upfront = settings
+            .env
+            .get("CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH")
+            .and_then(|chars| chars.trim().parse::<usize>().ok());
         let mcp = Manager::launch(settings)?;
         let warnings = mcp.warnings().to_vec();
         let roster = mcp.roster();
-        let deferred = DeferredTools::default();
+        let deferred =
+            upfront.map_or_else(DeferredTools::default, DeferredTools::with_upfront_limit);
         deferred.expect(roster.pending());
         let (sender, progress) = watch::channel(Progress::of(&roster));
         let mut pump = Pump {

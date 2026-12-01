@@ -29,6 +29,9 @@ impl DirectorySet {
 #[derive(Debug, Clone)]
 pub(crate) struct Workspace {
     cwd: PathBuf,
+    /// Where the session's shell is now, when a `cd` moved it from `cwd`: the relative paths of
+    /// a call are resolved there, as Claude Code does.
+    current: Option<PathBuf>,
     root: PathBuf,
     home: Option<PathBuf>,
     /// The working directory and the additional directories.
@@ -64,6 +67,7 @@ impl Workspace {
             .collect();
         let mut workspace = Self {
             cwd: cwd.to_path_buf(),
+            current: None,
             root,
             home: home.map(Path::to_path_buf),
             working: DirectorySet::default(),
@@ -87,9 +91,17 @@ impl Workspace {
         self.home.as_deref()
     }
 
-    /// Makes a tool input absolute without touching the disk.
+    /// Makes a tool input absolute without touching the disk, from where the shell is.
     pub(crate) fn absolute(&self, raw: &str) -> PathBuf {
-        path::absolute(raw, &self.cwd, self.home())
+        path::absolute(raw, self.current.as_ref().unwrap_or(&self.cwd), self.home())
+    }
+
+    /// This workspace with the session's shell in `current`.
+    pub(crate) fn at(&self, current: &Path) -> Self {
+        Self {
+            current: Some(current.to_path_buf()),
+            ..self.clone()
+        }
     }
 
     /// What a path rule anchored at `anchor` is read against.

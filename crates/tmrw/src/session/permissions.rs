@@ -11,7 +11,7 @@ use tmrw_policy::{
 };
 use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::{Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
-use tmrw_tools::{Answer, Bash, Failure, Question, Tool, ask_user};
+use tmrw_tools::{Answer, Bash, CALLER, Failure, Question, Tool, WorkingDirs, ask_user};
 
 use super::rules::{LocalSettings, rule_for, summarize};
 use crate::cli::PermissionMode;
@@ -61,6 +61,8 @@ pub struct Permissions {
     audience: Audience,
     cwd: PathBuf,
     local: LocalSettings,
+    /// Where the shell of each session is, which Bash keeps and the checks resolve paths from.
+    dirs: Arc<WorkingDirs>,
 }
 
 /// What the `sandbox` settings came to on this machine.
@@ -153,7 +155,14 @@ impl Permissions {
             audience,
             cwd: cwd.to_path_buf(),
             local,
+            dirs: Arc::new(WorkingDirs::new(cwd.to_path_buf())),
         }
+    }
+
+    /// No call may change `file`, whatever the mode or the rules: the environment file Bash
+    /// sources before each command (`CLAUDE_ENV_FILE`).
+    pub fn seal(&self, file: &Path) {
+        self.write().policy.seal(file);
     }
 
     /// Has Shift+Tab go through `bypassPermissions`, after `plan`, for every clone.
@@ -265,8 +274,10 @@ impl Permissions {
     /// runs unsandboxed and a warning goes to `warnings`, unless `failIfUnavailable` says to stop.
     pub fn bash(&self, cwd: PathBuf, warnings: &mut Vec<String>) -> Result<Bash, String> {
         match &self.sandbox {
-            SandboxState::Off => Ok(Bash::new(cwd)),
-            SandboxState::On(sandbox) => Ok(Bash::sandboxed(cwd, sandbox.clone())),
+            SandboxState::Off => Ok(Bash::new(cwd).with_dirs(self.dirs.clone())),
+            SandboxState::On(sandbox) => {
+                Ok(Bash::sandboxed(cwd, sandbox.clone()).with_dirs(self.dirs.clone()))
+            }
             SandboxState::Unavailable(reason)
                 if self.read().policy.sandbox().fail_if_unavailable() =>
             {
@@ -278,7 +289,7 @@ impl Permissions {
                 warnings.push(format!(
                     "the sandbox is unavailable ({reason}); Bash commands run without it"
                 ));
-                Ok(Bash::new(cwd))
+                Ok(Bash::new(cwd).with_dirs(self.dirs.clone()))
             }
         }
     }
@@ -335,8 +346,13 @@ impl Permissions {
     /// that an excluded command leaves the sandbox and a request the settings do not allow is
     /// ignored.
     async fn admit(&self, tool: &str, mut input: Value) -> Result<Value, String> {
+        // The relative paths of the call are where the session's shell is now.
+        let session = CALLER
+            .try_with(|caller| caller.session.clone())
+            .unwrap_or_default();
+        let current = self.dirs.current(&session);
         // The decision is taken before the wait: the lock is never held across it.
-        let decision = self.read().policy.check(tool, &input);
+        let decision = self.read().policy.check_at(tool, &input, &current);
         match decision {
             Decision::Allow => {}
             Decision::Deny(reason) => return Err(format!("{DENIED_PREFIX} {reason}.")),

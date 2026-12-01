@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
 use tokio::process::Command;
 
+use crate::output_cap::OutputCap;
 use crate::task::{Background, CALLER, Finished};
 use crate::{Tool, parse_input};
 
@@ -116,6 +117,7 @@ impl Shells {
         let running = self.running.clone();
         let task = id.clone();
         let path = output.clone();
+        let cap = OutputCap::default();
         let announce = self.background.clone().map(|background| {
             let session = CALLER
                 .try_with(|caller| caller.session.clone())
@@ -125,27 +127,29 @@ impl Shells {
         });
         tokio::spawn(async move {
             let status = tokio::select! {
-                status = child.wait() => Some(status),
+                status = child.wait() => Ok(status),
                 () = tokio::time::sleep(limit) => {
                     kill_group(pid);
                     let _ = child.wait().await;
-                    None
+                    Err(format!(
+                        "[Command stopped after reaching its background time limit of {} s]",
+                        limit.as_secs()
+                    ))
+                }
+                () = cap.exceeded(&path) => {
+                    kill_group(pid);
+                    let _ = child.wait().await;
+                    Err(cap.cut(&path).await)
                 }
             };
             let (end, success) = match status {
-                None => (
-                    format!(
-                        "[Command stopped after reaching its background time limit of {} s]",
-                        limit.as_secs()
-                    ),
-                    false,
-                ),
-                Some(_) if stopped.load(Ordering::Relaxed) => ("[Command stopped]".into(), false),
-                Some(Ok(status)) => match status.code() {
+                Err(end) => (end, false),
+                Ok(_) if stopped.load(Ordering::Relaxed) => ("[Command stopped]".into(), false),
+                Ok(Ok(status)) => match status.code() {
                     Some(code) => (format!("[Command exited with code {code}]"), code == 0),
                     None => ("[Command terminated by a signal]".into(), false),
                 },
-                Some(Err(err)) => (format!("[Command could not be waited for: {err}]"), false),
+                Ok(Err(err)) => (format!("[Command could not be waited for: {err}]"), false),
             };
             let note = after().map(|note| format!("\n{note}")).unwrap_or_default();
             append(&path, &format!("{note}\n{end}\n"));

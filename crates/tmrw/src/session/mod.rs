@@ -214,6 +214,17 @@ impl Harness {
         };
         warnings.extend(instructions.warnings().iter().cloned());
         let subagents = crate::settings::subagent_limit(&env.cwd, &env.vars);
+        // Made absolute once, so that no `cd` changes which file it is, and sealed: no call may
+        // write what the shell runs before each command.
+        let env_file = env
+            .vars
+            .get("CLAUDE_ENV_FILE")
+            .filter(|file| !file.is_empty())
+            .map(|file| env.cwd.join(file));
+        if let Some(file) = &env_file {
+            permissions.seal(file);
+        }
+        let bash_length = env.vars.get("BASH_MAX_OUTPUT_LENGTH").cloned();
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         settings.config = cli.mcp_config.clone();
         settings.strict = cli.strict_mcp_config;
@@ -236,7 +247,20 @@ impl Harness {
                     session_id.clone(),
                 ))
             });
-        let tool_output = tool_output_budget(&env.cwd, tmrw_dir.as_deref(), warnings);
+        let bash_chars = crate::settings::bash_output_chars(
+            &env.cwd,
+            config_dir.as_deref(),
+            bash_length.as_deref(),
+        );
+        let bash = match bash_chars {
+            Some(chars) => bash.with_max_output_chars(chars),
+            None => bash,
+        };
+        let bash = match env_file {
+            Some(file) => bash.with_env_file(file),
+            None => bash,
+        };
+        let tool_output = tool_output_budget(&env.cwd, tmrw_dir.as_deref(), bash_chars, warnings);
         let context_policy = context_policy(
             &env.cwd,
             tmrw_dir.as_deref(),
@@ -370,28 +394,39 @@ impl Harness {
 }
 
 /// The budget of the tool results from `context.tool_output` in `tmrw.jsonc`. A file that cannot
-/// give it is a warning, and the defaults apply.
+/// give it is a warning, and the defaults apply. `bash_chars`, Claude Code's
+/// `bashOutputMaxChars`, is the budget of Bash unless `tmrw.jsonc` names one.
 fn tool_output_budget(
     cwd: &std::path::Path,
     user_dir: Option<&std::path::Path>,
+    bash_chars: Option<usize>,
     warnings: &mut Vec<String>,
 ) -> ToolOutputBudget {
-    let Some(user_dir) = user_dir else {
-        return ToolOutputBudget::default();
+    let config = user_dir.map(|dir| tmrw_config::Config::load(cwd, dir));
+    let settings = match config.as_ref().map(tmrw_config::Config::tool_output) {
+        Some(Ok(settings)) => Some(settings),
+        Some(Err(error)) => {
+            warnings.push(format!(
+                "{error}: the default budget of tool results applies"
+            ));
+            None
+        }
+        None => None,
     };
-    match tmrw_config::Config::load(cwd, user_dir).tool_output() {
-        Ok(settings) => ToolOutputBudget::new(
+    let (tokens, preview, mut per_tool) = match settings {
+        Some(settings) => (
             settings.budget_tokens,
             settings.preview_chars,
             settings.per_tool,
         ),
-        Err(error) => {
-            warnings.push(format!(
-                "{error}: the default budget of tool results applies"
-            ));
-            ToolOutputBudget::default()
-        }
+        None => (None, None, Default::default()),
+    };
+    if let Some(chars) = bash_chars {
+        per_tool
+            .entry("Bash".to_owned())
+            .or_insert((chars as u64).div_ceil(tmrw_context::BYTES_PER_TOKEN));
     }
+    ToolOutputBudget::new(tokens, preview, per_tool)
 }
 
 /// The settings of the context engine from `context.*` in `tmrw.jsonc`: when the cost model

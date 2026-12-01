@@ -12,8 +12,9 @@ use crate::manager::Limits;
 use crate::output;
 use crate::server::Server;
 
-/// Claude Code cuts tool descriptions here.
-const MAX_DESCRIPTION_CHARS: usize = 2_048;
+/// Claude Code cuts the description of a tool the search loads here; a request that lists the
+/// tool up front cuts it shorter (`tmrw_tools::UPFRONT_DESCRIPTION_CHARS`).
+const MAX_DESCRIPTION_CHARS: usize = 16_384;
 
 /// A tool of an MCP server, named `mcp__<server>__<tool>`.
 #[derive(Clone)]

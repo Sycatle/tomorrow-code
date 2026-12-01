@@ -14,6 +14,7 @@ mod files;
 mod glob;
 mod grep;
 mod notebook;
+mod output_cap;
 mod outputs;
 mod read;
 mod shadow;
@@ -25,6 +26,7 @@ mod tool_search;
 mod walk;
 mod webfetch;
 mod websearch;
+mod workdir;
 mod write;
 
 use std::path::PathBuf;
@@ -37,9 +39,9 @@ use tmrw_provider::{ToolContent, ToolSpec};
 
 pub use apply_patch::ApplyPatch;
 pub use approval::{APPROVER, Answer, Approver, OnBehalfOf, Question, ask_user, current_approver};
-pub use bash::Bash;
+pub use bash::{Bash, MAX_OUTPUT_CHARS, MIN_OUTPUT_CHARS};
 pub use checkpoints::{Checkpointed, Checkpoints};
-pub use deferred::DeferredTools;
+pub use deferred::{DeferredTools, UPFRONT_DESCRIPTION_CHARS};
 pub use edit::Edit;
 pub use files::FileState;
 pub use glob::Glob;
@@ -58,12 +60,48 @@ pub use todo::{Todo, TodoList, TodoStatus, TodoWrite};
 pub use tool_search::ToolSearch;
 pub use webfetch::WebFetch;
 pub use websearch::WebSearch;
+pub use workdir::WorkingDirs;
 pub use write::Write;
 
 /// Where this process puts the files it hands to the model to `Read`: the full output of a long
-/// command and the output of the background ones. Private to the user (mode 0700 once created).
+/// command and the output of the background ones. Created on the first call, private to the
+/// user: mode 0700, owned by this user. A directory of that name that another user made, or that
+/// others may enter, is never adopted: the next free name is taken instead.
 pub fn scratch_dir() -> PathBuf {
-    std::env::temp_dir().join(format!("tmrw-{}", std::process::id()))
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let base = std::env::temp_dir();
+        let name = format!("tmrw-{}", std::process::id());
+        (0..)
+            .map(|attempt| match attempt {
+                0 => base.join(&name),
+                _ => base.join(format!("{name}-{attempt}")),
+            })
+            .find(|dir| private_dir(dir).is_ok())
+            .expect("a free name is found")
+    })
+    .clone()
+}
+
+/// Makes `dir` private to this user, or checks that it is: a real directory, owned by the user
+/// of this process, that nobody else may enter.
+fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => return Ok(()),
+        Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => return Err(err),
+        Err(_) => {}
+    }
+    let meta = std::fs::symlink_metadata(dir)?;
+    // `/proc/self` belongs to the user the process runs as.
+    let me = std::fs::metadata("/proc/self")?.uid();
+    let private = meta.is_dir() && meta.uid() == me && meta.permissions().mode() & 0o077 == 0;
+    match private {
+        true => Ok(()),
+        false => Err(std::io::Error::other(
+            "not a private directory of this user",
+        )),
+    }
 }
 
 /// Why a call failed: the content of the `tool_result` with `is_error`, and whether a permission
@@ -299,18 +337,15 @@ impl ToolRegistry {
             .tools
             .iter()
             .any(|entry| entry.name == tool_search::NAME);
+        let view = self.deferred_view();
+        let deferred = match searchable {
+            true => view.specs(),
+            false => view.upfront_specs(),
+        };
         self.tools
             .iter()
             .map(|entry| entry.tool.spec())
-            .chain(
-                self.deferred_view()
-                    .specs()
-                    .into_iter()
-                    .map(|spec| ToolSpec {
-                        defer_loading: searchable,
-                        ..spec
-                    }),
-            )
+            .chain(deferred)
             .collect()
     }
 
@@ -382,6 +417,10 @@ impl DeferredView {
 
     fn specs(&self) -> Vec<ToolSpec> {
         self.set.specs(|name| self.allows(name))
+    }
+
+    fn upfront_specs(&self) -> Vec<ToolSpec> {
+        self.set.upfront_specs(|name| self.allows(name))
     }
 
     /// Whether there is a reason to search: a tool this view offers is there, or, with no filter,

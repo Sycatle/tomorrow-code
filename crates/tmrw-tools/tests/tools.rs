@@ -388,3 +388,98 @@ async fn bash_leaves_no_orphan_after_a_timeout_or_a_cancellation() {
         assert!(!marker.exists(), "{name}: a child outlived the command");
     }
 }
+
+/// A project with a `sub` directory, and a Bash that runs in it.
+fn project() -> (tempfile::TempDir, tmrw_tools::Bash) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    let bash = tmrw_tools::Bash::new(dir.path().to_path_buf());
+    (dir, bash)
+}
+
+async fn bash(tool: &tmrw_tools::Bash, command: &str) -> Result<String, String> {
+    use tmrw_tools::Tool;
+    tool.call(json!({ "command": command })).await
+}
+
+#[tokio::test]
+async fn bash_keeps_the_directory_a_command_moved_to_and_says_so() {
+    let (dir, tool) = project();
+    let root = dir.path().canonicalize().unwrap();
+    let out = bash(&tool, "cd sub").await.unwrap();
+    assert!(
+        out.contains(&format!(
+            "# Environment update - Primary working directory: {} (was {})",
+            root.join("sub").display(),
+            dir.path().display()
+        )),
+        "{out}"
+    );
+    let out = bash(&tool, "pwd -P").await.unwrap();
+    assert_eq!(out.trim(), root.join("sub").to_str().unwrap());
+
+    // A failed command does not move the session, as in Claude Code.
+    let err = bash(&tool, "cd .. && false").await.unwrap_err();
+    assert!(err.starts_with("Exit code 1"), "{err}");
+    assert_eq!(
+        bash(&tool, "pwd -P").await.unwrap().trim(),
+        root.join("sub").to_str().unwrap()
+    );
+}
+
+#[tokio::test]
+async fn bash_goes_back_to_the_project_after_a_cd_out_of_it_or_into_a_removed_directory() {
+    let (dir, tool) = project();
+    let out = bash(&tool, "cd /").await.unwrap();
+    assert!(out.contains("Shell cwd was reset to"), "{out}");
+    let root = dir.path().canonicalize().unwrap();
+    assert_eq!(
+        bash(&tool, "pwd -P").await.unwrap().trim(),
+        root.to_str().unwrap()
+    );
+
+    let home = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(home.path(), dir.path().join("home")).unwrap();
+    let out = bash(&tool, "cd home").await.unwrap();
+    assert!(
+        out.contains("Shell cwd was reset to"),
+        "a link out of the project: {out}"
+    );
+
+    bash(&tool, "cd sub").await.unwrap();
+    std::fs::remove_dir(dir.path().join("sub")).unwrap();
+    let out = bash(&tool, "pwd -P").await.unwrap();
+    assert!(out.starts_with(root.to_str().unwrap()), "{out}");
+    assert!(out.contains("Shell cwd was reset to"), "{out}");
+}
+
+#[tokio::test]
+async fn bash_sources_the_env_file_before_each_command() {
+    let (dir, tool) = project();
+    let file = dir.path().join("env.sh");
+    std::fs::write(&file, "export GREETING=hello\n").unwrap();
+    let tool = tool.with_env_file(file);
+    assert_eq!(bash(&tool, "echo $GREETING").await.unwrap(), "hello\n");
+}
+
+#[tokio::test]
+async fn bash_takes_a_larger_output_limit() {
+    let (_dir, tool) = project();
+    let tool = tool.with_max_output_chars(50_000);
+    let out = bash(&tool, "head -c 40000 /dev/zero | tr '\\0' 'a'")
+        .await
+        .unwrap();
+    assert_eq!(out.len(), 40_000);
+    use tmrw_tools::Tool;
+    assert!(tool.spec().description.contains("beyond 50000 characters"));
+}
+
+#[tokio::test]
+async fn bash_stops_a_command_whose_output_file_passes_the_cap() {
+    let (_dir, tool) = project();
+    let tool = tool.with_max_file_bytes(64 * 1024);
+    let err = bash(&tool, "yes abcdefgh | head -c 5000000; sleep 30")
+        .await
+        .unwrap_err();
+    assert!(err.contains("reached the limit"), "{err}");
+}

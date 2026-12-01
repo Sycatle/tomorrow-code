@@ -12,33 +12,81 @@ use tmrw_sandbox::Sandbox;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::process::Command;
 
+use crate::output_cap::OutputCap;
 use crate::shell::{DEFAULT_LIMIT, MAX_LIMIT, Shells, kill_group};
 use crate::task::CALLER;
+use crate::workdir::{CwdMarker, WorkingDirs};
 use crate::{Tool, parse_input};
 
 const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 const MAX_TIMEOUT_MS: u64 = 600_000;
-const MAX_OUTPUT_CHARS: usize = 30_000;
+/// The characters of an output shown whole, by default: Claude Code's limit.
+const DEFAULT_OUTPUT_CHARS: usize = 30_000;
+/// The most `bashOutputMaxChars` may raise it to.
+pub const MAX_OUTPUT_CHARS: usize = 128_000;
+/// The least it may lower it to.
+pub const MIN_OUTPUT_CHARS: usize = 4_000;
 const PREVIEW_CHARS: usize = 3_000;
 /// Up to this size the output is read whole, to count its characters; past it, only the ends.
 const WHOLE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct Bash {
-    cwd: PathBuf,
+    /// Where each session's commands run: `cd` in one command holds for the next ones.
+    dirs: Arc<WorkingDirs>,
     sandbox: Option<Arc<Sandbox>>,
     shells: Option<Arc<Shells>>,
     /// The number of the next output file.
     next: Arc<AtomicUsize>,
+    /// A script sourced before each command (`CLAUDE_ENV_FILE`): what a hook exported for the
+    /// session.
+    env_file: Option<PathBuf>,
+    /// The characters of an output shown whole; past them, a preview and the file.
+    max_output_chars: usize,
+    /// What an output file may weigh before the command is stopped.
+    cap: OutputCap,
 }
 
 impl Bash {
     pub fn new(cwd: PathBuf) -> Self {
         Self {
-            cwd,
+            dirs: Arc::new(WorkingDirs::new(cwd)),
             sandbox: None,
             shells: None,
             next: Arc::new(AtomicUsize::new(1)),
+            env_file: None,
+            max_output_chars: DEFAULT_OUTPUT_CHARS,
+            cap: OutputCap::default(),
+        }
+    }
+
+    /// Keeps the working directory of each session in `dirs`, which the permissions read too.
+    pub fn with_dirs(self, dirs: Arc<WorkingDirs>) -> Self {
+        Self { dirs, ..self }
+    }
+
+    /// Sources `path` before each command, as Claude Code does with `CLAUDE_ENV_FILE`.
+    pub fn with_env_file(self, path: PathBuf) -> Self {
+        Self {
+            env_file: Some(path),
+            ..self
+        }
+    }
+
+    /// Shows outputs of up to `chars` characters whole (`bashOutputMaxChars`), at most
+    /// [`MAX_OUTPUT_CHARS`].
+    pub fn with_max_output_chars(self, chars: usize) -> Self {
+        Self {
+            max_output_chars: chars.clamp(MIN_OUTPUT_CHARS, MAX_OUTPUT_CHARS),
+            ..self
+        }
+    }
+
+    /// Stops a command once its output file weighs `bytes`, in place of 1 GB.
+    pub fn with_max_file_bytes(self, bytes: u64) -> Self {
+        Self {
+            cap: OutputCap::new(bytes),
+            ..self
         }
     }
 
@@ -59,6 +107,72 @@ impl Bash {
             ..Self::new(cwd)
         }
     }
+
+    /// The script `bash -c` runs: stderr merged into stdout inside the shell, which keeps both
+    /// streams in emission order; the session's environment file; the session's directory, which
+    /// the sandbox does not start in; and, at exit, where the shell ended.
+    fn script(&self, command: &str, cwd: &Path, marker: Option<&CwdMarker>) -> String {
+        let mut script = String::from("exec 2>&1\n");
+        if let Some(marker) = marker {
+            script.push_str(&marker.trap());
+        }
+        if let Some(env_file) = &self.env_file {
+            script.push_str(&format!(
+                "[ -f {0} ] && . {0} >/dev/null\n",
+                quote(env_file)
+            ));
+        }
+        script.push_str(&format!("cd -- {} || exit 1\n", quote(cwd)));
+        script.push_str(command);
+        script
+    }
+
+    /// A new file under the session's scratch directory, private to the user.
+    async fn output_file(&self) -> std::io::Result<(PathBuf, std::fs::File)> {
+        let session = CALLER
+            .try_with(|caller| caller.session.clone())
+            .unwrap_or_default();
+        let session = session
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .collect::<String>();
+        let dir = crate::scratch_dir().join(if session.is_empty() {
+            "main".into()
+        } else {
+            session
+        });
+        let next = self.next.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true);
+            // The output may contain secrets that the command printed.
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder.create(&dir)?;
+            loop {
+                let path = dir.join(format!(
+                    "bash-output-{}.txt",
+                    next.fetch_add(1, Ordering::Relaxed)
+                ));
+                let mut options = std::fs::OpenOptions::new();
+                options.write(true).create_new(true);
+                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+                match options.open(&path) {
+                    Ok(file) => return Ok((path, file)),
+                    // Another registry of the same session wrote this one.
+                    Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(err) => return Err(err),
+                }
+            }
+        })
+        .await
+        .map_err(std::io::Error::other)?
+    }
+
+    /// The command's output, read back from its file. Within the limit, the text, and the file is removed; over it, the head and the tail
+    /// around a note that gives the path.
+    async fn report(&self, path: &Path) -> std::io::Result<String> {
+        report(path, self.max_output_chars).await
+    }
 }
 
 #[derive(Deserialize)]
@@ -76,11 +190,13 @@ impl Tool for Bash {
         let mut spec = ToolSpec {
             defer_loading: false,
             name: "Bash".into(),
-            description: "Executes a bash command in the session's working directory and \
-                returns its combined stdout and stderr. Commands time out after 120000 ms by \
-                default (600000 ms at most). Output beyond 30000 characters is written to a file: you \
-                get a preview and the path, and can Read or Grep that file."
-                .into(),
+            description: format!(
+                "Executes a bash command in the session's working directory and returns its \
+                 combined stdout and stderr. Commands time out after 120000 ms by default \
+                 (600000 ms at most). Output beyond {} characters is written to a file: you get \
+                 a preview and the path, and can Read or Grep that file.",
+                self.max_output_chars
+            ),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -128,8 +244,14 @@ impl Tool for Bash {
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
         Box::pin(async move {
             let input = parse_input::<Input>("Bash", input)?;
-            // Merging stderr into stdout inside the shell keeps both streams in emission order.
-            let script = format!("exec 2>&1; {}", input.command);
+            let session = CALLER
+                .try_with(|caller| caller.session.clone())
+                .unwrap_or_default();
+            let (cwd, moved) = self.dirs.current_or_reset(&session);
+            // The shell says where it ended, for the next command to start there. A command in
+            // the background does not move the session.
+            let marker = (!input.run_in_background).then(CwdMarker::new);
+            let script = self.script(&input.command, &cwd, marker.as_ref());
             let sandbox = self
                 .sandbox
                 .as_ref()
@@ -148,7 +270,7 @@ impl Tool for Bash {
                     (command, None)
                 }
             };
-            command.current_dir(&self.cwd);
+            command.current_dir(&cwd);
             if input.run_in_background {
                 let shells = self
                     .shells
@@ -166,13 +288,17 @@ impl Tool for Bash {
                     let blocked = finish(run);
                     (!blocked.is_empty()).then(|| tmrw_sandbox::blocked_note(&blocked))
                 })?;
-                return Ok(format!(
+                let mut text = format!(
                     "Command running in background with ID: {}. Output is being written to: {}\n\
                      Read that file to follow it: a last line `[Command exited with code N]` \
                      tells that it is over. Stop it with TaskStop.",
                     started.id,
                     started.output.display()
-                ));
+                );
+                if changes_dir(&input.command) {
+                    text.push_str(&format!("\nSession cwd remains {}", cwd.display()));
+                }
+                return Ok(text);
             }
             let timeout = input
                 .timeout
@@ -206,25 +332,56 @@ impl Tool for Bash {
             };
             // Kills what the command started if the call is cancelled or times out.
             let mut group = Group(child.id().unwrap_or_default());
-            let status = tokio::time::timeout(Duration::from_millis(timeout), child.wait()).await;
+            let ended = tokio::time::timeout(Duration::from_millis(timeout), async {
+                tokio::select! {
+                    status = child.wait() => Some(status),
+                    () = self.cap.exceeded(&path) => None,
+                }
+            })
+            .await;
             let blocked = finish(run);
-            let Ok(status) = status else {
-                drop(group);
-                let _ = child.wait().await;
-                let _ = tokio::fs::remove_file(&path).await;
-                return Err(format!(
-                    "Command timed out after {timeout} ms and was killed"
-                ));
+            let status = match ended {
+                Ok(Some(status)) => status,
+                Ok(None) => {
+                    drop(group);
+                    let _ = child.wait().await;
+                    let mut note = self.cap.cut(&path).await;
+                    if !blocked.is_empty() {
+                        note = format!("{}\n{note}", tmrw_sandbox::blocked_note(&blocked));
+                    }
+                    let text = self
+                        .report(&path)
+                        .await
+                        .map_err(|err| format!("Cannot read the output of the command: {err}"))?;
+                    return Err(format!("{text}\n{note}"));
+                }
+                Err(_) => {
+                    drop(group);
+                    let _ = child.wait().await;
+                    let _ = tokio::fs::remove_file(&path).await;
+                    return Err(format!(
+                        "Command timed out after {timeout} ms and was killed"
+                    ));
+                }
             };
             // Over: what it left running in the background (`cmd &`) is the user's to keep.
             group.0 = 0;
             let status = status.map_err(|err| format!("Failed to run command: {err}"))?;
+            let ended = match &marker {
+                Some(marker) => marker.take(&path).await,
+                None => None,
+            };
 
-            let mut text = report(&path)
+            let mut text = self
+                .report(&path)
                 .await
                 .map_err(|err| format!("Cannot read the output of the command: {err}"))?;
             if !blocked.is_empty() {
                 text = format!("{text}\n{}", tmrw_sandbox::blocked_note(&blocked));
+            }
+            let settled = ended.and_then(|ended| self.dirs.settle(&session, &cwd, &ended));
+            for note in [moved, settled].into_iter().flatten() {
+                text = format!("{text}\n{note}");
             }
             match status.code() {
                 // curl and friends exit 0 on the proxy's 403, but the command did not get what it
@@ -253,57 +410,12 @@ impl Drop for Group {
     }
 }
 
-impl Bash {
-    /// A new file under the session's scratch directory, private to the user.
-    async fn output_file(&self) -> std::io::Result<(PathBuf, std::fs::File)> {
-        let session = CALLER
-            .try_with(|caller| caller.session.clone())
-            .unwrap_or_default();
-        let session = session
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-            .collect::<String>();
-        let dir = crate::scratch_dir().join(if session.is_empty() {
-            "main".into()
-        } else {
-            session
-        });
-        let next = self.next.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut builder = std::fs::DirBuilder::new();
-            builder.recursive(true);
-            // The output may contain secrets that the command printed.
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-            builder.create(&dir)?;
-            loop {
-                let path = dir.join(format!(
-                    "bash-output-{}.txt",
-                    next.fetch_add(1, Ordering::Relaxed)
-                ));
-                let mut options = std::fs::OpenOptions::new();
-                options.write(true).create_new(true);
-                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-                match options.open(&path) {
-                    Ok(file) => return Ok((path, file)),
-                    // Another registry of the same session wrote this one.
-                    Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
-                    Err(err) => return Err(err),
-                }
-            }
-        })
-        .await
-        .map_err(std::io::Error::other)?
-    }
-}
-
-/// The command's output, read back from its file. Within the limit, the text, and the file is
-/// removed; over it, the head and the tail around a note that gives the path.
-async fn report(path: &Path) -> std::io::Result<String> {
+async fn report(path: &Path, max_chars: usize) -> std::io::Result<String> {
     let len = tokio::fs::metadata(path).await?.len();
-    let (head, tail, size) = if len <= WHOLE_BYTES {
+    let (head, tail, size) = if len <= WHOLE_BYTES.max(max_chars as u64 * 4) {
         let text = clean(&tokio::fs::read(path).await?);
         let total = text.chars().count();
-        if total <= MAX_OUTPUT_CHARS {
+        if total <= max_chars {
             let _ = tokio::fs::remove_file(path).await;
             return Ok(text);
         }
@@ -327,7 +439,7 @@ async fn report(path: &Path) -> std::io::Result<String> {
         (head, tail, format!("{len} bytes"))
     };
     Ok(format!(
-        "{head}\n\n[Output is {size}, over the {MAX_OUTPUT_CHARS} limit: only the first and last \
+        "{head}\n\n[Output is {size}, over the {max_chars} limit: only the first and last \
          {PREVIEW_CHARS} characters are shown. The full output is saved in {}. Read it with Read \
          (offset and limit) or search it with Grep instead of running the command again.]\n\n{tail}",
         path.display()
@@ -336,4 +448,37 @@ async fn report(path: &Path) -> std::io::Result<String> {
 
 fn clean(raw: &[u8]) -> String {
     String::from_utf8_lossy(&strip_ansi_escapes::strip(raw)).into_owned()
+}
+
+/// `path` quoted for the shell.
+fn quote(path: &Path) -> String {
+    quote_text(&path.to_string_lossy())
+}
+
+fn quote_text(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// Whether `command` holds a `cd`, which a command in the background does not carry over.
+fn changes_dir(command: &str) -> bool {
+    command
+        .split(|ch: char| ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')'))
+        .any(|word| word == "cd")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_quoted_for_the_shell() {
+        assert_eq!(quote(Path::new("/a b/it's")), "'/a b/it'\\''s'");
+    }
+
+    #[test]
+    fn a_background_command_with_a_cd_is_told_apart() {
+        assert!(changes_dir("cd sub && make"));
+        assert!(changes_dir("(cd sub; make)"));
+        assert!(!changes_dir("make cdrom"));
+    }
 }

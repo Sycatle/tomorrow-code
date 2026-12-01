@@ -40,7 +40,7 @@ pub use sandbox::FilesystemRules;
 use matching::RuleSet;
 use rule::Rule;
 use settings::{Settings, SettingsFiles};
-use units::Cutter;
+use units::{Access, Cutter, Subject};
 use workspace::Workspace;
 
 /// Start of the `tool_result` of a call the policy refused: the hosts recognize a refusal by it.
@@ -54,6 +54,9 @@ pub struct Policy {
     sandbox: SandboxPolicy,
     /// A settings file that cannot be read or parsed: nothing runs rather than run unguarded.
     broken: Option<String>,
+    /// Files no call may change, whatever the mode or the rules: the environment file the
+    /// shell sources before each command (`CLAUDE_ENV_FILE`).
+    sealed: Vec<PathBuf>,
 }
 
 impl Policy {
@@ -64,6 +67,19 @@ impl Policy {
             rules: RuleSet::default(),
             sandbox: SandboxPolicy::default(),
             broken: None,
+            sealed: Vec::new(),
+        }
+    }
+
+    /// No call may change `file` from now on, not even in `bypassPermissions`: a refusal, not a
+    /// question. `file` is made absolute against the working directory.
+    pub fn seal(&mut self, file: &Path) {
+        let file = self.workspace.absolute(&file.to_string_lossy());
+        let resolved = path::resolve(&file);
+        for sealed in [file, resolved] {
+            if !self.sealed.contains(&sealed) {
+                self.sealed.push(sealed);
+            }
         }
     }
 
@@ -207,14 +223,40 @@ impl Policy {
     }
 
     pub fn check(&self, tool: &str, input: &Value) -> Decision {
+        self.check_in(tool, input, &self.workspace)
+    }
+
+    /// [`Self::check`] for a session whose shell a `cd` moved to `current`: the relative paths
+    /// of the call, a redirect target among them, are resolved there.
+    pub fn check_at(&self, tool: &str, input: &Value, current: &Path) -> Decision {
+        if current == self.workspace.cwd() {
+            return self.check(tool, input);
+        }
+        self.check_in(tool, input, &self.workspace.at(current))
+    }
+
+    fn check_in(&self, tool: &str, input: &Value, workspace: &Workspace) -> Decision {
         if let Some(broken) = &self.broken {
             return Decision::Deny(format!("{tool} is blocked: {broken}"));
         }
-        let call = Cutter::new(&self.workspace).cut(tool, input);
+        let call = Cutter::new(workspace).cut(tool, input);
+        for unit in &call.units {
+            if let Subject::Path {
+                access: Access::Edit,
+                requested,
+                resolved,
+            } = &unit.subject
+                && (self.sealed.contains(requested) || self.sealed.contains(resolved))
+            {
+                return Decision::Deny(format!(
+                    "{tool} may not change {}: the shell sources it before each command",
+                    requested.display()
+                ));
+            }
+        }
         for behavior in [Behavior::Deny, Behavior::Ask] {
             for unit in &call.units {
-                let Some((rule, found)) = self.rules.hit(behavior, unit, input, &self.workspace)
-                else {
+                let Some((rule, found)) = self.rules.hit(behavior, unit, input, workspace) else {
                     continue;
                 };
                 let reason = format!(
@@ -248,17 +290,17 @@ impl Policy {
             && !self.mode.blocks_auto_allow()
             && self.sandbox.auto_allows_bash(input, call.parsed.as_ref());
         for unit in &call.units {
-            if let Some(reason) = self.mode.protected_edit(&self.workspace, tool, unit) {
+            if let Some(reason) = self.mode.protected_edit(workspace, tool, unit) {
                 return self.mode.resolve_ask(reason, AskKind::Protected);
             }
         }
         for unit in &call.units {
-            if self.rules.allowed_by_rule(unit, input, &self.workspace)
+            if self.rules.allowed_by_rule(unit, input, workspace)
                 || (auto_allowed && self.sandbox.vouches_for(unit))
             {
                 continue;
             }
-            if let Some(reason) = self.mode.needs_approval(&self.workspace, tool, unit) {
+            if let Some(reason) = self.mode.needs_approval(workspace, tool, unit) {
                 return self.mode.resolve_ask(reason, AskKind::Mode);
             }
         }
