@@ -14,7 +14,7 @@ Règles :
 - **Ouverture de tranche :** un lot de questions de cadrage (ce que ni la spec ni `decisions.md` ne
   tranchent) et une passe d'élagage. **Fermeture :** critères d'acceptation vérifiés dans le vrai binaire.
 
-## Phase 0 : stabiliser (faite le 2026-12-01, sauf l'élagage)
+## Phase 0 : stabiliser (faite le 2026-12-01, sauf la CI)
 
 - [x] Train web #105, W0-W13 : rebasé sur main et fusionné par avance rapide (`f57285d`), PR empilées fermées.
 - [x] #147 points d'arrêt écrits dans les octets, #149 messages système et effort par message (lot 5).
@@ -26,7 +26,10 @@ Règles :
 - [x] #157 garde de perf déterministe (provider scripté sans parcours de l'historique, `malloc_trim` avant
   les fenêtres, pic du tour seul à 5 %, pic concurrent contre une cible absolue) ; base refaite au repos.
 - [x] Docs : backlog réécrit, `parity.md` à jour des fusions, totaux corrigés (#148).
-- [ ] Élagage de la matrice : proposition prête (`~/.cache/tmrw-work/pruning-proposal.md`), à trancher.
+- [x] Élagage de la matrice (2026-12-01) : 62 lignes au statut `hors périmètre` (doublons, Codex et opencode,
+  entreprise, IDE et tiers), à faire 361 → 303 (tranche 1 : 16 → 10, 2 : 113 → 96, 3 : 109 → 91, 4 : 41 → 40,
+  5 : 24 → 23, 6 : 26 → 21, 7 : 32 → 22). Reste à trancher à l'ouverture de la tranche 6 : cloud et extras de
+  l'autonomie.
 - [ ] CI GitHub : tous les runs finissent en `startup_failure` depuis #145 (quota Actions du dépôt privé ?).
 
 ## Phase 1 : banc contre `claude -p` (#87), porte avant T4

@@ -6,13 +6,17 @@ syacode (Fork). Elle découle de la règle de parité de `docs/specs/1-tomorrow-
 
 **Règle.** Chaque ligne a un équivalent `tmrw` et une tranche (1 à 7, voir la spec), ou un
 remplacement explicitement meilleur et justifié dans la ligne. Une fonctionnalité présente chez
-plusieurs sources tient en une seule ligne. La bascule n'a lieu qu'à 100 % : toutes les lignes à `fait`
-ou `remplacé`.
+plusieurs sources tient en une seule ligne. La bascule n'a lieu qu'à 100 % : toutes les lignes à `fait`,
+`remplacé` ou `hors périmètre`.
 
 **Statuts.** `à faire` : pas encore livré. `fait` : livré, avec une preuve d'usage. `remplacé` : aucun
 équivalent à l'identique, le remplacement retenu est dit dans la colonne « Équivalent tmrw » et il est
 meilleur. Un `remplacé` ne laisse rien à construire hors d'une autre ligne `à faire` qui porte
-son remplacement : sinon la ligne reste `à faire` jusqu'à la livraison du remplacement.
+son remplacement : sinon la ligne reste `à faire` jusqu'à la livraison du remplacement. `hors périmètre` :
+la ligne ne sera pas construite. Elle exige une raison écrite dans la colonne « Équivalent tmrw » (ou
+« Doublon de : <fonction> » avec la ligne cible, qui porte alors le travail) et une décision de
+l'utilisateur, datée (2026-12-01 pour l'élagage de la phase 0). Sans les deux, la ligne reste `à faire`. Une
+ligne `hors périmètre` ne compte ni dans les totaux par source ni dans le reste à faire.
 
 **Sources et versions** (inventaire du 2026-11-27) :
 - CC : Claude Code 2.1.332, docs `code.claude.com/docs/en` (pages citées par leur slug). Le `CHANGELOG.md` de
@@ -55,40 +59,40 @@ cloud, sans télémétrie sortante.
 | `--effort <niveau>` | CC cli-reference, model-config | Niveau forcé jusqu'à nouvel ordre (voir Pilotage et modèles). Livré : `--effort low, medium, high, xhigh, max`, ramené au maximum du modèle ; `/effort` le change en cours de session | 2 | fait |
 | `--max-turns`, `--max-budget-usd` (mode impression) | CC cli-reference, headless | Plafonds de tours et de dollars, arrêt propre et code de sortie dédié. Livré : `--max-turns`, arrêt propre en `error_max_turns` et code de sortie 1. Reste : `--max-budget-usd` et un code de sortie dédié | 1 | à faire |
 | `--system-prompt`, `--system-prompt-file`, `--append-system-prompt`, `--append-system-prompt-file`, `--append-subagent-system-prompt-file` | CC cli-reference | Remplacent ou complètent le noyau ; la version de prompt est inscrite au journal. Livré : `--system-prompt` et `--append-system-prompt`. Reste : les variantes `-file` et la version du prompt au journal | 2 | à faire |
-| `--append-subagent-system-prompt(-file)`, `--forward-subagent-text` | CC cli-reference | Consigne ajoutée aux sous-agents ; texte des sous-agents relayé dans le flux | 2 | à faire |
+| `--append-subagent-system-prompt(-file)`, `--forward-subagent-text` | CC cli-reference | Doublon de : `--system-prompt`, `--append-system-prompt` et leurs variantes `-file`, dont `--append-subagent-system-prompt-file` (décision du 2026-12-01). | 2 | hors périmètre |
 | `--exclude-dynamic-system-prompt-sections`, `--system-prompt-snapshot` | CC cli-reference | Remplacé : l'environnement, la mémoire et le contexte projet arrivent déjà en messages figés par session et la version du prompt est au journal (ADR 0007, 0015), donc aucun drapeau n'est nécessaire | 2 | remplacé |
 | `--add-dir`, `/add-dir`, `permissions.additionalDirectories` | CC cli-reference, commands, permissions; Codex cli (`--add-dir`) | Dossiers supplémentaires lisibles et inscriptibles, hooks `DirectoryAdded` | 2 | à faire |
 | `-C/--cd <dir>`, `/cd`, `/pwd` | Codex cli (`--cd`, `/cd`, `/pwd`); CC commands (`/cd`) | Changement de dossier de travail de la session en gardant la conversation | 2 | à faire |
 | `--mcp-config`, `--strict-mcp-config` | CC cli-reference, mcp | Serveurs MCP passés en JSON, exclusion des autres sources | 2 | fait |
 | `--settings`, `--setting-sources` | CC cli-reference, settings | Surcharge de réglages en ligne ou par fichier, choix des niveaux lus | 2 | à faire |
 | `-c clé=valeur` (surcharge de config), `--strict-config`, `--ignore-user-config`, `--ignore-rules` | Codex cli, exec | Surcharges `tmrw.jsonc` en ligne ; rejet des clés inconnues ; ignorer config utilisateur ou règles | 2 | à faire |
-| `--profile <nom>` : profils de config | Codex cli (config `profiles`) | Profils nommés dans `tmrw.jsonc`, sélectionnés par `--profile` | 2 | à faire |
-| `--skip-git-repo-check` | Codex exec | Exécution hors dépôt git sans erreur | 1 | à faire |
+| `--profile <nom>` : profils de config | Codex cli (config `profiles`) | Hors périmètre (décision du 2026-12-01) : profils propres à Codex ; `-c` et `--settings` couvrent la surcharge de config. | 2 | hors périmètre |
+| `--skip-git-repo-check` | Codex exec | Hors périmètre (décision du 2026-12-01) : garde propre à Codex ; `tmrw` n'exige pas de dépôt git. | 1 | hors périmètre |
 | `-i/--image <fichier>` : images jointes au prompt | Codex cli, exec | Images jointes en entrée (CLI, TUI, stream-json). Livré : images en entrée par l'écran (Ctrl+V, ou chemin d'image collé dans la saisie) et par `stream-json` (blocs `image`, 5 Mo au plus, refusées pour un modèle sans vision), journalisées une fois et rejouées à l'octet près. Reste : le drapeau `-i/--image` | 2 | à faire |
 | `--oss`, `--local-provider <ollama, lmstudio>` | Codex cli | Provider local OpenAI-compatible (Ollama, LM Studio) sélectionné en un drapeau. Livré : `--oss` envoie `gpt-oss:20b` à Ollama (ou à `--model`), `--local-provider ollama|lmstudio` préfixe un nom sans endpoint ; testé contre un faux serveur, jamais essayé contre un vrai Ollama ou LM Studio | 2 | fait |
-| `--search` : recherche web en direct | Codex cli | Outil WebSearch activé pour la session | 2 | à faire |
+| `--search` : recherche web en direct | Codex cli | Doublon de : `WebSearch`, `web_search` du provider (décision du 2026-12-01). | 2 | hors périmètre |
 | `--verbose`, `--debug [catégories]`, `--debug-file`, `/debug` | CC cli-reference, commands | Journal de debug filtrable par catégorie, vers un fichier | 2 | à faire |
-| `--betas` | CC cli-reference | En-têtes bêta Anthropic passés aux requêtes (clé API) | 1 | à faire |
+| `--betas` | CC cli-reference | Hors périmètre (décision du 2026-12-01) : drapeau de clé API propre à Anthropic ; `tmrw` choisit lui-même ses bêtas. | 1 | hors périmètre |
 | `--bare`, `--safe-mode`, `--restricted`, `--disable-slash-commands` | CC cli-reference | Démarrage sans découverte (hooks, skills, plugins, MCP, mémoire, CLAUDE.md), ou avec toutes les personnalisations coupées | 3 | à faire |
 | `--agent <nom>`, `--agents <json>` | CC cli-reference, sub-agents | Agent principal imposé ; sous-agents définis en JSON pour la session | 3 | à faire |
 | `--plugin-dir`, `--plugin-url` | CC cli-reference, plugins | Plugins chargés depuis un dossier, un `.zip` ou une URL pour la session | 3 | à faire |
 | `-w/--worktree [nom]`, `--tmux`, `/worktree`, `--worktree` de Codex | CC cli-reference, worktrees; Codex cli (`--worktree`, `/worktree`) | Session lancée dans un worktree isolé, avec session tmux en option | 3 | à faire |
-| `--init`, `--init-only`, `--maintenance` (hooks Setup) | CC cli-reference, hooks | Hooks `Setup` lancés avant la session, ou seuls puis sortie | 3 | à faire |
-| `--prompt-suggestions` | CC cli-reference; Fork seam `prompt-suggestion` | Message `prompt_suggestion` émis après un tour, avec la suggestion du petit modèle | 3 | à faire |
-| `--ax-screen-reader` | CC cli-reference, accessibility | Rendu texte plat sans bordures ni animations | 3 | à faire |
+| `--init`, `--init-only`, `--maintenance` (hooks Setup) | CC cli-reference, hooks | Hors périmètre (décision du 2026-12-01) : hooks `Setup` d'installation et de maintenance, sans usage seul ; `SessionStart` suffit. | 3 | hors périmètre |
+| `--prompt-suggestions` | CC cli-reference; Fork seam `prompt-suggestion` | Doublon de : Suggestion du prochain prompt (décision du 2026-12-01). | 3 | hors périmètre |
+| `--ax-screen-reader` | CC cli-reference, accessibility | Doublon de : Accessibilité : lecteur d'écran, contraste, sans animation (décision du 2026-12-01). | 3 | hors périmètre |
 | `--no-alt-screen` | Codex cli | Rendu en ligne qui garde le défilement du terminal | 3 | à faire |
 | `--bg/--background`, `--exec`, `claude agents, attach, logs, stop, respawn, rm`, `codex agents` | CC cli-reference, agent-view; Codex cli (agents) | Sessions détachées dans le daemon : `tmrw bg`, `agents`, `attach`, `logs`, `stop`, `respawn`, `rm` | 4 | à faire |
 | `claude daemon run/status/logs/stop`, `codex app-server`, `--no-daemon`, `/daemon` | CC cli-reference, agent-view; Codex cli (app-server, daemon, `--no-daemon`) | `tmrw daemon install/status/logs/stop` ; `--no-daemon` lance sans lui | 4 | à faire |
 | État des sessions détachées publié par le daemon : travaille, attend, fini, avec battement de vie | CC agent-view, changelog 2.1.295, 2.1.326 | Le daemon tient l'état de chaque session détachée, y compris rouverte par `attach` ou `--resume`, et un battement ; le TUI en tire l'OSC 7501. Priorité basse | 4 | à faire |
-| `--advisor <modèle>`, `/advisor` | CC cli-reference, advisor | Option de banc, pas le défaut : brief borné vers un modèle fort (voir Router) | 4 | à faire |
-| `--remote-control/--rc`, `--remote-control-session-name-prefix`, `claude remote-control`, `/remote-control`, `/rc`, `codex remote-control` | CC cli-reference, remote-control; Codex cli (remote-control, `/rc`) | Piloter une session depuis un autre appareil : client web par tunnel SSH ou Tailscale | 7 | à faire |
-| `--teleport`, `--cloud`, `--remote`, `/teleport`, `/tp`, `/remote-env`, `/web-setup` | CC cli-reference, claude-code-on-the-web, cloud-environments | `tmrw teleport <hôte>` : session, journal, branche, worktree vers le daemon distant et retour | 6 | à faire |
+| `--advisor <modèle>`, `/advisor` | CC cli-reference, advisor | Doublon de : Outil advisor : second modèle consulté aux moments clés (décision du 2026-12-01). | 4 | hors périmètre |
+| `--remote-control/--rc`, `--remote-control-session-name-prefix`, `claude remote-control`, `/remote-control`, `/rc`, `codex remote-control` | CC cli-reference, remote-control; Codex cli (remote-control, `/rc`) | Doublon de : Remote Control, `/remote-control`, `/rc` et `--remote`, `--remote-control` (sessions cloud) (décision du 2026-12-01). | 7 | hors périmètre |
+| `--teleport`, `--cloud`, `--remote`, `/teleport`, `/tp`, `/remote-env`, `/web-setup` | CC cli-reference, claude-code-on-the-web, cloud-environments | Doublon de : Téléportation de session entre machines (`--teleport`, `/teleport`, `/tp`) ; `--remote`, `/web-setup` et attacher un client à un daemon (décision du 2026-12-01). | 6 | hors périmètre |
 | `--environment`, `--ref`, `--metadata`, `--correlation-id`, `claude self-hosted-runner` | CC cli-reference, self-hosted-environments | Remplacé : le daemon distant installable par `tmrw remote add` tient lieu d'environnement auto-hébergé, sans service ni orchestrateur à enregistrer | 6 | remplacé |
-| `--chrome`, `--no-chrome`, `/chrome`, `/claude-in-chrome` | CC cli-reference, chrome | Branche un MCP navigateur (chrome-devtools, playwright) sous la politique `tmrw` | 7 | à faire |
+| `--chrome`, `--no-chrome`, `/chrome`, `/claude-in-chrome` | CC cli-reference, chrome | Doublon de : Navigateur et computer use par MCP (chrome-devtools, playwright, wayland ; Obscura) (décision du 2026-12-01). | 7 | hors périmètre |
 | `--ide`, `/ide` | CC cli-reference, vs-code, jetbrains; Codex slash (`/ide`) | Connexion à l'extension IDE ouverte (serveur MCP IDE) | 7 | à faire |
-| `--desktop`, `/desktop`, `/app`, `codex app` | CC cli-reference, desktop, desktop-linux; Codex cli (app, `/app`) | Ouvre la coque desktop (web local) sur le dossier courant, hors macOS et Windows | 7 | à faire |
+| `--desktop`, `/desktop`, `/app`, `codex app` | CC cli-reference, desktop, desktop-linux; Codex cli (app, `/app`) | Doublon de : Shell de bureau (Linux) (décision du 2026-12-01). | 7 | hors périmètre |
 | `--from-pr <n ou URL>` | CC cli-reference, sessions | Sélecteur de sessions liées à une PR GitHub ou GitLab | 7 | à faire |
-| `--channels`, `--dangerously-load-development-channels` | CC cli-reference, channels | Canaux entrants : notifications d'un serveur MCP écoutées par la session (voir Distant) | 6 | à faire |
+| `--channels`, `--dangerously-load-development-channels` | CC cli-reference, channels | Doublon de : Channels : push d'événements dans une session en cours (`--channels`) (décision du 2026-12-01). | 6 | hors périmètre |
 | `--autocompact <auto ou tokens>` | CC cli-reference, model-config | Fenêtre de compaction automatique fixée pour la session. Livré : `/autocompact on, off ou un seuil en tokens` pour la session, et le réglage `context.autocompact`. Reste : le drapeau | 2 | à faire |
 | `-v/--version`, `completion <shell>` | CC cli-reference; Codex cli (completion) | `tmrw --version`, complétions bash, zsh, fish générées. Livré : `-v` et `--version` ; `tmrw completion` pour bash, zsh ou fish (et elvish, powershell), bash par défaut, généré par `clap_complete` depuis les commandes et options | 1 | fait |
 | `claude update`, `claude install [version]`, `codex update`, `/restart`, `/update`, `/release-notes` | CC cli-reference, commands; Codex cli (update); Fork seam `no-upstream-autoupdate`, cmd upgrade | `tmrw update` manuel et signé (minisign) ; aucune mise à jour automatique ; redémarrage du daemon entre deux tours | 7 | à faire |
@@ -136,11 +140,11 @@ mapping seulement. Les outils rares sont différés derrière la recherche d'out
 | `SendMessage`, `ListAgents`, messagerie entre sessions | CC tools-reference, cross-session-messaging, changelog 2.1.222, commands (`/list-agents`, `/peers`); Codex tools (`send_input`, message board); Fork seam `messaging` | Outils différés `list_agents` et `send_message` entre sessions vivantes du daemon ; en mode auto, le classifieur évalue chaque `SendMessage` avant l'envoi | 4 | à faire |
 | `PushNotification`, `SendUserFile`, notification de fin | CC tools-reference; Codex config (`notify`); Fork seam `tui-widgets` | Notification système et fichier envoyé à l'utilisateur par l'inbox et les canaux | 4 | à faire |
 | `ReportFindings` | CC tools-reference, code-review | Constats de revue structurés (fichier, résumé, scénario d'échec) consommés par `/code-review` | 5 | à faire |
-| `EndConversation` | CC tools-reference | Outil de fin de conversation sur abus répété ou demande explicite | 2 | à faire |
+| `EndConversation` | CC tools-reference | Hors périmètre (décision du 2026-12-01) : outil de modération propre à Claude Code, sans usage dans un harness local. | 2 | hors périmètre |
 | `Artifact` : publier un fichier HTML ou Markdown | CC tools-reference, artifacts, commands (`/artifacts`, `/artifact-*`) | Fichier servi par le client web local (127.0.0.1) et partagé par tunnel, sans compte ni hébergement claude.ai | 7 | à faire |
-| `view_image`, génération d'image | Codex tools (`view_image`, `image_generation`) | Image lue par Read ; génération par un MCP | 2 | à faire |
-| `request_permissions` : demande de droits en cours de tour | Codex tools (`request_permissions`, `request_rule`) | Demande de permission élargie remontée par la politique | 2 | à faire |
-| `get_context_remaining`, `new_context_window`, `sleep`, `current_time` | Codex tools | Place restante au bandeau et dans `/context`, nouvelle fenêtre par compaction, attente, heure en message système | 2 | à faire |
+| `view_image`, génération d'image | Codex tools (`view_image`, `image_generation`) | Hors périmètre (décision du 2026-12-01) : outils propres à Codex ; `Read` lit déjà les images et la génération passe par un MCP. | 2 | hors périmètre |
+| `request_permissions` : demande de droits en cours de tour | Codex tools (`request_permissions`, `request_rule`) | Hors périmètre (décision du 2026-12-01) : outil propre à Codex ; la politique remonte déjà les demandes de permission. | 2 | hors périmètre |
+| `get_context_remaining`, `new_context_window`, `sleep`, `current_time` | Codex tools | Hors périmètre (décision du 2026-12-01) : outils propres à Codex ; la place restante est au bandeau et dans `/context`. | 2 | hors périmètre |
 | Outil `workflow` : lance un run multi-étapes en arrière-plan, budget hérité | CC tools-reference, workflows (`Workflow`, `/workflows`, `/deep-research`); Fork seam `workflow-tool`, cmd workflow | `tmrw workflow` en travail du daemon, budget hérité, notification de fin | 5 | à faire |
 
 ## Sessions et historique
@@ -161,7 +165,7 @@ mapping seulement. Les outils rares sont différés derrière la recherche d'out
 | `/recap` et récapitulatif automatique au retour | CC commands, interactive-mode; Codex slash (`/recap`) | Résumé en une ligne du petit modèle, à la demande et après absence | 3 | à faire |
 | `/btw`, `/side` : question à côté sans polluer la conversation | CC commands, interactive-mode; Codex slash (`/side`, `/btw`) | Question éphémère hors historique projeté | 3 | à faire |
 | `/archive`, `/delete`, `codex archive/unarchive/delete`, `claude rm` | Codex cli (archive, unarchive, delete), slash; CC cli-reference (`rm`); Fork cmd session | Archivage et suppression de session par ID ou nom | 3 | à faire |
-| `/rollout`, chemin du fichier de session | Codex slash (`/rollout`); Fork cmd db | Chemin du journal et de la base affichés ; `tmrw db path` | 3 | à faire |
+| `/rollout`, chemin du fichier de session | Codex slash (`/rollout`); Fork cmd db | Doublon de : `db` : chemin, shell SQL, nettoyage et migrations (décision du 2026-12-01). | 3 | hors périmètre |
 | `codex queue` : message mis en file pour une session existante | Codex cli (queue); CC interactive-mode (messages en file) | `tmrw queue <session> "…"` livré au prochain point sûr | 4 | à faire |
 | Messages envoyés pendant un tour : mise en file, envoi au tour suivant ou en direction | CC interactive-mode, changelog 2.1.275; Codex features (`steer`) | Prompts qui orientent au prochain tour de fournisseur ; option « en file » en fin de tour ; option à côté de l'orientation par défaut : touche d'envoi immédiat (Ctrl+Entrée) qui interrompt le tour en cours et envoie toute la file d'un coup, messages en gris jusqu'à réception par le modèle | 3 | à faire |
 | `codex apply` : appliquer le dernier diff de l'agent à la copie locale | Codex cli (apply) | `tmrw apply` rejoue le dernier diff d'une session (cloud ou distante) en local | 6 | à faire |
@@ -171,7 +175,7 @@ mapping seulement. Les outils rares sont différés derrière la recherche d'out
 | `db` : chemin, shell SQL, nettoyage et migrations | Fork cmd db; Codex cli (migrate-rollouts, migrate-nfs-db) | `tmrw db path/prune/check` ; pas de migration de format à reprendre (journal neuf) | 4 | à faire |
 | Rétention et purge du journal détaillé | CC settings (`cleanupPeriodDays`), data-usage | Journal détaillé 90 jours, métriques agrégées indéfiniment | 4 | à faire |
 | Liste de sessions en JSON, état lisible par script | CC agent-view (`claude agents --json`) | `tmrw agents --json` et lecture d'état depuis un script | 4 | à faire |
-| Retour au dossier d'un worktree déplacé | CC vs-code (reopen), worktrees | La session retrouve son worktree par le journal | 5 | à faire |
+| Retour au dossier d'un worktree déplacé | CC vs-code (reopen), worktrees | Hors périmètre (décision du 2026-12-01) : cas marginal du rouvrir de l'extension VS Code ; `-r` reprend une session depuis le journal. | 5 | hors périmètre |
 
 ## Contexte et cache
 
@@ -213,20 +217,20 @@ Router natif (ADR 0014), providers (ADR 0004), effort, quota et fast mode.
 | Fonctionnalité | Source | Équivalent tmrw | Tranche | Statut |
 |---|---|---|---|---|
 | `/model`, sélecteur, alias (`sonnet`, `opus`, `haiku`), `availableModels`, `modelOverrides`, `/models` | CC commands, model-config; Codex slash (`/model`), config (`model`, `model_catalog_json`); Fork cmd models | Sélecteur de modèle par session ou par défaut, catalogue par provider, `tmrw models`. Livré : `/model` ouvre la liste des modèles du provider, `/model <nom>` va droit à l'un d'eux, la conversation continue sur le nouveau modèle dès le tour suivant, relue du journal. Les alias de Claude Code (`sonnet`, `opus`, `haiku`, `fable`, `best`, `default`) valent aussi dans `/model` (voir `--model`). Reste : `availableModels`, `modelOverrides`, le choix du modèle par défaut dans les réglages, `tmrw models` | 3 | à faire |
-| Presets réutilisables de prompts et de commandes (`/presets`) | Codex slash (`/presets`) | Prompts enregistrés et rejouables, alias des commandes personnalisées (voir Skills) | 3 | à faire |
+| Presets réutilisables de prompts et de commandes (`/presets`) | Codex slash (`/presets`) | Doublon de : Commandes personnalisées `.claude/commands/*.md`, commandes de plugins (décision du 2026-12-01). | 3 | hors périmètre |
 | Provider Anthropic natif : OAuth d'abonnement (`tmrw login`), clé API, `claude setup-token` | CC cli-reference (`auth login`, `setup-token`), authentication; Fork cmd providers (login) | Login OAuth propre à `tmrw`, tokens 0600, clés lues dans l'`auth.json` du fork. Livré (ADR 0016) : comptes nommés par provider (`tmrw login --provider anthropic --account <nom>`, `--api-key` pour un compte à la clé), registre `accounts.json` 0600 sans aucun token, import des magasins existants (tmrw, fork, tout `CLAUDE_CONFIG_DIR`) dont le refresh réécrit toujours le magasin d'origine sous verrou. Le login OAuth réel n'est testé que contre un faux serveur. Hors périmètre : `claude setup-token` | 1 | fait |
 | Provider OpenAI-compatible (OpenAI, modèles locaux), `model_providers`, Responses API | Codex config (`model_provider`, `model_providers`, `openai_base_url`); Fork cmd providers | Client OpenAI-compatible, `prompt_cache_options`, effort par `configuration_update`. Livré : adaptateur Chat Completions en flux, endpoints nommés de `tmrw.jsonc` (`endpoints`: `base_url`, `api_key_env`, `models`, `local`, `ollama`, `cache`, `short_tool_ids`, projet par-dessus utilisateur champ par champ), préréglages OpenRouter, Mistral, DeepSeek, Ollama et LM Studio, clé lue dans la variable nommée par `api_key_env` seulement, coût des modèles Mistral et DeepSeek connus, inconnu sans coût. Adaptateur Gemini natif (API `streamGenerateContent`, signatures de pensée rejouées, jetons en cache, quota épuisé distingué du 429 transitoire pour la bascule de comptes, clé stockée par `tmrw login --provider gemini --api-key --account <nom>`, login Google importé de Gemini CLI par `tmrw auth import --source gemini-cli` (expérimental : Gemini CLI ne l'écrit pas dans `oauth_creds.json` avec le trousseau système ni avec `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=true`), point d'accès Code Assist avec `onboardUser`). Tout testé contre des faux serveurs, jamais essayé contre l'API réelle ; les enregistrements réels viennent du fork pour Gemini, DeepSeek, OpenRouter et Groq, le reste est écrit à la main. Reste : login Google natif, palier Gemini au-delà de 200k jetons | 2 | fait |
 | Rejeu d'items `function_call` sans arguments vers l'API Responses | Fork seam `responses-arguments` | `"{}"` injecté pour les items rejoués sans arguments | 2 | à faire |
 | Login ChatGPT, `codex login/logout`, stockage des identifiants (keyring) | Codex cli (login, logout), config (`cli_auth_credentials_store`) | Login OpenAI par clé ou OAuth quand le provider l'autorise ; stockage 0600. Livré : clé OpenAI stockée par `tmrw login --provider openai --api-key --account <nom>`, login de Codex CLI importé par `tmrw auth import --source codex`, fichiers 0600. Reste : le login OAuth natif | 2 | à faire |
 | `/login`, `/logout`, `claude auth status`, `apiKeyHelper`, `forceLoginMethod` | CC commands, cli-reference, authentication | `tmrw login/logout/auth status`, aide de clé externe, méthode de login imposée. Livré : `tmrw login`, `tmrw auth list`, `status`, `logout`, `import`, `default`, `failover` (sortie sans secret, type d'abonnement et âge du quota). `/login` du TUI affiche l'URL et prend le code collé dans la saisie (jamais envoyé au modèle), écrit le login de tmrw, relu dès la requête suivante sans compte nommé ; `/logout` efface le login de tmrw (les comptes nommés : `tmrw auth logout --account`). `apiKeyHelper` : lu du seul `settings.json` de l'utilisateur, jamais d'un fichier du projet (un dépôt, un dossier vendu ou un sous-module peut porter n'importe quel `.claude`) ; sa clé ne sert Anthropic que sans compte nommé ni login trouvé (le login d'abonnement passe avant, `docs/decisions.md`), gardée `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` (5 min par défaut), redemandée après un refus de l'API, une seule exécution à la fois, tuée après 600 s comme Claude Code, stderr tronqué dans `tmrw.log` et jamais dans l'erreur ni le journal. `forceLoginMethod`, lu du même fichier : `claudeai` refuse `tmrw login --api-key` et ignore `apiKeyHelper`, `console` refuse le login d'abonnement (`tmrw login`, `/login`) | 1 | fait |
-| Bedrock, Vertex (Agent Platform), Foundry, Claude Platform on AWS, `/setup-bedrock`, `/setup-vertex` | CC amazon-bedrock, google-vertex-ai, microsoft-foundry, commands | Variantes de transport du client Anthropic, assistants de configuration | 7 | à faire |
+| Bedrock, Vertex (Agent Platform), Foundry, Claude Platform on AWS, `/setup-bedrock`, `/setup-vertex` | CC amazon-bedrock, google-vertex-ai, microsoft-foundry, commands | Hors périmètre (décision du 2026-12-01) : variantes cloud d'entreprise, sans objet pour un seul utilisateur sur Linux ; `ANTHROPIC_BASE_URL` reste couvert par la ligne Passerelles LLM. | 7 | hors périmètre |
 | Passerelles LLM (`ANTHROPIC_BASE_URL`, proxy d'entreprise, `llm-gateway`) | CC llm-gateway, network-config; Codex cli (responses-api-proxy) | URL de base et en-têtes personnalisés, proxy et CA lus dans l'environnement | 2 | à faire |
 | `/effort`, `effortLevel`, `maxEffortLevel`, `ultrathink` (un tour), `ultracode` | CC commands, model-config, settings-reference, changelog 2.1.251, 2.1.257; Codex config (`model_reasoning_effort`, `plan_mode_reasoning_effort`) | Effort forcé jusqu'à nouvel ordre ; mot-clé pour un tour ; niveau au bandeau ; effort par défaut mémorisé par modèle (chacun garde le sien au changement) ; `s` dans `/effort` pour la session seule. Livré : `/effort` (liste des niveaux du modèle, ou `/effort <niveau>`), niveau au bandeau et dans `/status`, `--effort` ; chez OpenAI à partir de gpt-6 le changement passe par un item `configuration_update` qui garde le cache. Reste : `ultrathink`, `effortLevel` et `maxEffortLevel`, l'effort mémorisé par modèle, `s` dans `/effort` | 2 | à faire |
 | Effort par type de pas (plan, première tentative, boucle d'outils, débogage, preuve et revue) avec hystérésis | Fork seam `route-effort`; Codex features (`reasoning_effort_override`) | Table d'effort par type de pas, message système, journal par pas | 2 | à faire |
 | Thinking, résumés de réflexion, `alwaysThinkingEnabled`, `showThinkingSummaries`, `hide_agent_reasoning`, `model_reasoning_summary` | CC settings-reference, model-config; Codex config | Réflexion activable, résumés affichés ou masqués, tokens de réflexion journalisés | 2 | à faire |
-| `model_verbosity`, `personality` | Codex config (`model_verbosity`, `personality`) | Verbosité et ton réglables par profil et par output style | 2 | à faire |
+| `model_verbosity`, `personality` | Codex config (`model_verbosity`, `personality`) | Hors périmètre (décision du 2026-12-01) : réglages propres à Codex ; les output styles règlent le ton. | 2 | hors périmètre |
 | `/fast`, `fastMode`, `service_tier`, mode ultra-rapide | CC commands, fast-mode; Codex config (`service_tier`), features (`fast_mode`, `ultrafast_mode`) | Fast mode décidé au début de la session (cache séparé) | 2 | à faire |
-| `--fallback-model`, `fallbackModel`, `switchModelsOnFlag`, `deniedModels` | CC cli-reference, settings-reference | Modèles de repli et modèles interdits par la politique | 2 | à faire |
+| `--fallback-model`, `fallbackModel`, `switchModelsOnFlag`, `deniedModels` | CC cli-reference, settings-reference | Doublon de : `--model`, `-m`, `--fallback-model` (décision du 2026-12-01). | 2 | hors périmètre |
 | Router : choix de la paire (modèle, effort) par coût espéré, journalisé avec son calcul | Fork seams `route-turn`, `route-global`, `route-provider`, `route-language`, `route-session-model` | Router natif (ADR 0014) : fournisseur puis paire (modèle, effort) par coût espéré, avec santé du fournisseur, marge de fenêtre, cache chaud et pression de quota ; reste sur le fournisseur courant sauf gain net ; décision journalisée avec son calcul ; P(réussite) apprises du banc puis du journal. Remplace llm-router et le provider virtuel `router/*`, sans modèle fictif à résoudre par session | 4 | à faire |
 | Router relatif au provider : bascule seulement sur panne, quota ou gain net, handoff compacté | Fork seams `handoff`, `route-fallback` | Provider changé sur panne ou quota épuisé, handoff compacté par le modèle de destination, cooldown du modèle en échec | 4 | à faire |
 | Modèle de sous-agent routé, `explore` sur le petit modèle, effort le plus bas | Fork seams `subagent-model-routing`, `route-subagent` | Effort de rôle sans héritage du parent, petit modèle pour l'exploration | 4 | à faire |
@@ -240,7 +244,7 @@ Router natif (ADR 0014), providers (ADR 0004), effort, quota et fast mode.
 | Modèles locaux : Ollama, LM Studio, `oss_provider` | Codex cli (`--oss`), config (`oss_provider`); CC model-config | Providers locaux OpenAI-compatibles, repli BM25 pour la recherche d'outils. Livré : Ollama et LM Studio par l'adaptateur OpenAI-compatible, profil de petit modèle local (couche courte, six outils : Read, Grep, Glob, Bash, Edit, Write, sans sous-agent ni MCP), réparation du JSON d'arguments cassé, fenêtre de contexte lue dans `/api/show` d'Ollama avec avertissement quand `num_ctx` n'est pas fixé (Ollama sert alors 4096 jetons par défaut), coût nul, aucun cache supposé. Jamais essayé contre un vrai Ollama ou LM Studio. Reste : contexte de LM Studio, appels d'outils en texte (`<tool_call>`), balises `<think>` en ligne, repli BM25 | 2 | à faire |
 | Préchargement d'outils différés et tri du masquage par Jev | Fork seams `tools-preload`, `prune-keep`; Fork decisions (Jev) | Service Jev partagé (ou petit modèle) : préchargement d'outils et tri du masquage aux frontières | 4 | à faire |
 | Jev : signaux du Router, classifieur du mode auto, garde contre l'injection | Fork decisions (Jev); Fork seams `route-turn`, `guard-plugin` | Service natif partagé : client unique, timeout, mode shadow, journal | 4 | à faire |
-| `tool_suggest`, recommandation de plugins | Codex config (`tool_suggest`), features (`recommended_plugins`) | Suggestion d'outil différé au modèle par la recherche d'outils | 2 | à faire |
+| `tool_suggest`, recommandation de plugins | Codex config (`tool_suggest`), features (`recommended_plugins`) | Hors périmètre (décision du 2026-12-01) : recommandation de plugins propre à Codex ; `ToolSearch` couvre les outils différés. | 2 | hors périmètre |
 
 ## Permissions et sandbox
 
@@ -253,8 +257,8 @@ Politique souveraine (ADR 0010), sémantique de Claude Code étendue, sandbox po
 | Règles d'exécution `execpolicy` (`.rules`), `codex execpolicy check`, `request_rule` | Codex cli (execpolicy), docs/execpolicy | Règles de préfixes de commandes lues en plus des règles de Claude Code, commande `tmrw policy check` | 2 | à faire |
 | Modes `default`, `acceptEdits`, `plan`, `dontAsk`, `bypassPermissions` ; `Shift+Tab` pour les parcourir ; mode retenu par session | CC permission-modes, commands (`/plan`, `/permissions`), changelog 2.1.257; Codex slash (`/permissions`, `/plan`); Fork seam `permission-mode` | Mêmes modes, cycle au clavier, mode du fork converti en règle marqueur ; `defaultMode: "bypassPermissions"` ignoré dans les réglages de projet et locaux, accepté seulement en réglages utilisateur ou managés ou par `--permission-mode`. Livré : `default`, `acceptEdits`, `plan`, `dontAsk` et `bypassPermissions` ; `Shift+Tab` fait tourner `default`, `acceptEdits` et `plan` à l'écran ; la règle « ne plus demander » du dialogue va dans `.tmrw/tmrw.local.jsonc`. Reste : `defaultMode` des réglages, le mode `auto` (accepté, vaut `default`), le mode du fork, le mode retenu par session | 2 | à faire |
 | Mode `auto` : classifieur qui décide, `autoMode.environment`, `/auto-mode-setup`, `claude auto-mode defaults/reset`, revue des refus | CC permission-modes, auto-mode-config, approvals-classifiers; Codex slash (`/auto-review`), config (`auto_review`, `approvals_reviewer`); Fork seam `auto-mode` | Classifieur sur Jev ou le petit modèle, règles éditables, refus consultables ; `--auto` et `--yolo` n'approuvent jamais `sandbox_escape` | 4 | à faire |
-| Approbation par politique d'organisation (Claude Approvals, règles GitHub, PR) | CC approvals, approvals-policy, approvals-github-rules, approvals-pull-requests, commands (`/claude-approvals`) | Politique souveraine locale en fichier, règles sur les PR via l'adaptateur GitHub | 7 | à faire |
-| Politiques d'approbation Codex : `untrusted`, `on-request`, `granular`, `never` ; `--ask-for-approval` | Codex cli (`-a`), config (`approval_policy`) | Correspondances vers les modes de la politique, `granular` en règles par catégorie | 2 | à faire |
+| Approbation par politique d'organisation (Claude Approvals, règles GitHub, PR) | CC approvals, approvals-policy, approvals-github-rules, approvals-pull-requests, commands (`/claude-approvals`) | Hors périmètre (décision du 2026-12-01) : politique d'approbation d'une organisation, sans objet pour un seul utilisateur sur Linux. | 7 | hors périmètre |
+| Politiques d'approbation Codex : `untrusted`, `on-request`, `granular`, `never` ; `--ask-for-approval` | Codex cli (`-a`), config (`approval_policy`) | Hors périmètre (décision du 2026-12-01) : politiques propres à Codex ; `-a/--ask-for-approval` est déjà mappé sur la politique (ligne `--permission-mode`). | 2 | hors périmètre |
 | `default_permissions`, profils de permissions nommés, `projects` (niveau de confiance par dossier) | Codex config (`default_permissions`, `permissions`, `projects`) | Profils de permissions dans `tmrw.jsonc`, confiance par projet avant de charger hooks et MCP | 2 | à faire |
 | Dialogue de confiance du dossier à la première ouverture | CC security, settings; Codex config (`projects`, hook trust) | Écran de confiance avant d'exécuter hooks, MCP ou commandes du dépôt | 3 | à faire |
 | `PermissionRequest`, `permission.ask`, décision par hook | CC hooks; Codex hooks; Fork seam `permission-ask-hook` | Les demandes passent par les hooks avant l'humain ; un `deny` de la politique l'emporte toujours | 3 | à faire |
@@ -272,11 +276,11 @@ Politique souveraine (ADR 0010), sémantique de Claude Code étendue, sandbox po
 | Garde contre l'injection de prompt dans les sorties `WebFetch` et MCP | CC security, sub-agents (subagent output scanning); Fork seam `guard-plugin` | Détection par Jev, avertissement fixe, session marquée 10 minutes, mode auto sans approbation sur ce seul signal | 4 | à faire |
 | Entrées tierces comme données : sorties d'outils, MCP, fichiers, canaux, ACP | CC security; Fork decisions | Bornées en taille, jamais interprétées comme config ou instructions | 2 | à faire |
 | `/fewer-permission-prompts` : allowlist tirée des transcripts | CC commands | Skill natif qui propose des règles `allow` depuis le journal | 4 | à faire |
-| Paramètres managés : `managed-settings.json`, `allowManagedPermissionRulesOnly`, `disableBypassPermissionsMode`, `denyInsteadOfPrompting` | CC managed-settings, permissions, settings-reference; Codex config (`requirements`) | Niveau managé lu sous `/etc/tmrw/` et prioritaire sur les trois autres | 3 | à faire |
+| Paramètres managés : `managed-settings.json`, `allowManagedPermissionRulesOnly`, `disableBypassPermissionsMode`, `denyInsteadOfPrompting` | CC managed-settings, permissions, settings-reference; Codex config (`requirements`) | Hors périmètre (décision du 2026-12-01) : niveau géré par une organisation, sans objet pour un seul utilisateur sur Linux ; les niveaux utilisateur, projet et local restent. | 3 | hors périmètre |
 | Paramètres managés par le serveur de l'éditeur, `server-managed-settings`, `claude-security` | CC server-managed-settings, claude-security | Remplacé : le niveau managé par fichier couvre la politique d'organisation sans serveur d'éditeur ni télémétrie | 3 | remplacé |
 | Revue de sécurité du diff : `/security-review`, plugin security-guidance | CC commands, security-guidance | Commande et skill de revue de sécurité du diff, via le reviewer | 5 | à faire |
 | Confirmation avant action destructive : `push --force`, `DROP`, `rm` hors worktree | Fork backlog #12 | Actions destructives classées irréversibles : approbation obligatoire, jamais en `bypassPermissions` | 4 | à faire |
-| Sessions restreintes pour banc d'évaluation (`--restricted`) | CC cli-reference | Démarrage qui n'exécute rien et ne lit pas la machine | 3 | à faire |
+| Sessions restreintes pour banc d'évaluation (`--restricted`) | CC cli-reference | Doublon de : `--bare`, `--safe-mode`, `--restricted`, `--disable-slash-commands` (décision du 2026-12-01). | 3 | hors périmètre |
 
 ## Sous-agents et orchestration
 
@@ -301,8 +305,8 @@ Politique souveraine (ADR 0010), sémantique de Claude Code étendue, sandbox po
 | Pool de worktrees chauds, notification de conflit de fichiers entre agents | Fork decisions (Accélérateurs); CC worktrees (`worktree.*`, hooks `WorktreeCreate`, `WorktreeRemove`) | Pool chaud, conflit notifié aux deux agents, hooks de worktree pour les VCS non git | 5 | à faire |
 | Workflows dynamiques : un script orchestre de nombreux sous-agents (`/workflows`, `/deep-research`) | CC workflows, commands, changelog 2.1.229; Fork seam `workflow-tool`, cmd workflow | Workflow en travail du daemon, vue d'avancement avec pause, reprise et sauvegarde ; mêmes agents frères échelonnés pour réutiliser le préfixe en cache | 5 | à faire |
 | Agent teams : coéquipiers qui se parlent, tâches partagées, affichage tmux ou iTerm2 | CC agent-teams, cli-reference (`--teammate-mode`), hooks (`TeammateIdle`); Codex features (`multi_agent_v2`, `enable_fanout`, `multi_agent_mode`) | Équipes sous tmux avec liste de tâches partagée et messages directs, mode en processus | 7 | à faire |
-| Modes de collaboration (plan, défaut) et `collaboration-mode-templates` | Codex features (`collaboration_modes`), slash (`/plan`) | Modes de session par message système (plan, build) | 2 | à faire |
-| Outils multi-agents : `spawn_agent`, `send_input`, `wait`, `resume_agent`, `close_agent` | Codex tools (multi_agents) | `Task`, `SendMessage`, attente d'une tâche, reprise et fermeture d'un sous-agent | 2 | à faire |
+| Modes de collaboration (plan, défaut) et `collaboration-mode-templates` | Codex features (`collaboration_modes`), slash (`/plan`) | Hors périmètre (décision du 2026-12-01) : modes propres à Codex ; plan et défaut sont des modes de permission (ligne `--permission-mode`). | 2 | hors périmètre |
+| Outils multi-agents : `spawn_agent`, `send_input`, `wait`, `resume_agent`, `close_agent` | Codex tools (multi_agents) | Hors périmètre (décision du 2026-12-01) : outils propres à Codex ; `Agent` et `SendMessage` couvrent les sous-agents. | 2 | hors périmètre |
 | Plafond de contexte et fenêtre de compaction des sous-agents (`autoCompactWindow`, `omitClaudeMd`) | CC sub-agents; Codex features (`subagent_default_context_limits`) | Fenêtre et contexte projet réglables par agent | 2 | à faire |
 | Sous-agent reviewer froid avant de déclarer fini | Fork backlog #10 | Reviewer configuré par `tomorrow.*`, appelé avant « Livré » (voir Autonomie) | 5 | à faire |
 | Mémoire persistante par agent (`memory: user, project, local`) | CC sub-agents (persistent memory) | Mémoire d'agent dans les trois portées, lue au démarrage du sous-agent | 3 | à faire |
@@ -318,17 +322,17 @@ Le daemon local ou distant lance les routines sans TUI ouvert (spec, tranche 6).
 | `/loop [intervalle] [prompt]` à intervalle fixe, auto-rythmé, ou prompt de maintenance (`loop.md`) | CC commands, scheduled-tasks | `/loop` dans le daemon, rythme choisi par le modèle, `loop.md` lu | 6 | à faire |
 | `CronCreate`, `CronList`, `CronDelete` : tâches planifiées dans la session | CC tools-reference, scheduled-tasks | Outils cron de session, exécutés par le daemon, annulables | 6 | à faire |
 | `ScheduleWakeup`, réveil unique en message `<scheduled-wakeup>`, un seul en attente par session | CC tools-reference; Fork seam `wakeups`, backlog #7 | Réveils durables du daemon, cadence alignée sur le TTL du cache | 6 | à faire |
-| Rappel unique (« rappelle-moi dans 30 minutes ») | CC scheduled-tasks | Réveil à date fixe livré à la session | 6 | à faire |
+| Rappel unique (« rappelle-moi dans 30 minutes ») | CC scheduled-tasks | Doublon de : `ScheduleWakeup`, réveil unique (décision du 2026-12-01). | 6 | hors périmètre |
 | `/schedule`, `/routines`, `RemoteTrigger` : routines dans le cloud (planning, API, GitHub) | CC routines, commands, tools-reference | Remplacé par des routines du daemon distant : cron, déclencheur HTTP local et événements GitHub, sans service hébergé et avec le même plafond de budget | 6 | remplacé |
 | Planification en langage naturel, vue des runs passés et à venir | Fork backlog #18; CC routines | Parseur de planning par le petit modèle, vue des runs au cockpit et au web | 6 | à faire |
-| `opencode schedule add/list/rm/run/tick/install/uninstall`, routines cron du fork | Fork cmd schedule | `tmrw schedule …` sur le daemon ; plus de `tick` externe ni de crontab à installer | 6 | à faire |
+| `opencode schedule add/list/rm/run/tick/install/uninstall`, routines cron du fork | Fork cmd schedule | Doublon de : Planificateur local : `opencode schedule …` (décision du 2026-12-01). | 6 | hors périmètre |
 | Tâches planifiées de l'app desktop | CC desktop-scheduled-tasks | Même moteur de routines, vue dans la coque desktop | 7 | à faire |
 | Déclencheurs événementiels : CI, issue étiquetée `agent`, webhook HTTP, surveillance de fichiers | Fork backlog #16; CC routines (GitHub, API) | Déclencheurs du daemon sur webhooks, adaptateur GitHub et surveillance de fichiers | 6 | à faire |
 | `/goal [condition]` : travailler jusqu'à ce que la condition soit vraie | CC commands, goal; Codex slash (`/goal`), config (`goals`) | Condition évaluée à chaque fin de tour, preuve exigée avant d'arrêter | 5 | à faire |
 | Mode `opencode auto` : boucle jusqu'à une condition, budget, seuil de quota, itérations max | Fork cmd auto (`--until`, `--budget`, `--quota-threshold`, `--max-iterations`) | Travail autonome avec preuves, budget et seuil de quota | 5 | à faire |
 | Surveillance de PR : correctifs sur CI rouge, traitement des commentaires, rebase | CC commands (`/ship`, `/steward`, `/autofix-pr`), pr-steward; Fork backlog #15 | Surveillant de PR dans le daemon, sans cloud ; arrêt par `/ship stop` | 6 | à faire |
 | Reprise de session « pendant ton absence », digest | Fork backlog (Plus tard) | Digest du cockpit : à décider, en cours, livré, coût | 4 | à faire |
-| Tâches de fond lancées par un hook ou un MCP (canaux) | CC channels, channels-reference | Canaux entrants qui réveillent une session (voir Distant) | 6 | à faire |
+| Tâches de fond lancées par un hook ou un MCP (canaux) | CC channels, channels-reference | Doublon de : Channels : push d'événements dans une session en cours (`--channels`) (décision du 2026-12-01). | 6 | hors périmètre |
 
 ## Autonomie, travaux et décisions
 
@@ -367,10 +371,10 @@ Ces lignes couvrent donc ce que la spec ajoute aux trois sources.
 | `/memory` : éditer les fichiers de mémoire, activer la mémoire auto | CC commands (`/memory`); Codex slash (`/memories`), config (`memories`) | Éditeur de mémoire et bascule de la mémoire auto | 3 | à faire |
 | Mémoire auto : index `MEMORY.md` figé par session, fichiers par sujet, écriture sans demande | CC memory (auto memory); Fork seams `memory-index`, `memory-permission`; Codex features (`memories`) | Index lu en début de session (préfixe stable), dossier de mémoire du projet inscriptible sans demande | 2 | à faire |
 | Instructions personnelles du projet non versionnées (`CLAUDE.local.md`) | CC memory | Fichier local ignoré par git, chargé en dernier | 3 | à faire |
-| `instructions`, `developer_instructions`, `model_instructions_file` | Codex config | Instructions de session et de modèle dans `tmrw.jsonc` | 3 | à faire |
+| `instructions`, `developer_instructions`, `model_instructions_file` | Codex config | Hors périmètre (décision du 2026-12-01) : clés propres à Codex ; `CLAUDE.md` et `AGENTS.md` portent les instructions. | 3 | hors périmètre |
 | Output styles : `/output-style`, styles personnalisés, `outputStyle` | CC output-styles, commands | Styles en frontmatter Markdown, sélection par session ou par défaut | 3 | à faire |
 | Changement d'un fichier d'instructions annoncé en cours de session (diff court) | Fork decisions (System prompts) | Message système, préfixe inchangé | 2 | à faire |
-| Cache des résumés de fichiers entre sessions, invalidé par hash | Fork backlog #9 | Résumés de fichiers par hash dans le journal, rechargés à la demande | 2 | à faire |
+| Cache des résumés de fichiers entre sessions, invalidé par hash | Fork backlog #9 | Doublon de : Résumé des grosses sorties par petit modèle, original consultable (décision du 2026-12-01). | 2 | hors périmètre |
 | Migration des instructions d'autres outils (`.cursorrules`, `GEMINI.md`) | CC memory (migrate), commands (`/import`) | Importées par l'écran du premier lancement | 3 | à faire |
 
 ## Extensions : hooks
@@ -384,7 +388,7 @@ Protocole exact de Claude Code (entrée JSON sur stdin, sortie et codes de sorti
 | `onFailure: "block"` : un hook qui ne démarre pas, dépasse son délai ou sort avec un code inattendu bloque l'action | CC hooks, changelog 2.1.295, 2.1.317, 2.1.328 | Option par hook de type `command`, `http`, `mcp_tool` et pour les callbacks du SDK ; sans elle, l'échec laisse passer l'action | 3 | à faire |
 | Sortie de hook bornée : au-delà d'environ 50 000 caractères le texte est raccourci, aucun gel sur une sortie infinie | CC hooks, changelog 2.1.314, 2.1.332 | Sortie d'un hook coupée avant d'entrer dans le contexte, lecture bornée qui ne gèle ni la session ni le tour ; la sortie de chaque hook `PreCompact` est coupée à 10 000 caractères | 3 | à faire |
 | Événements d'outils : `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `PermissionRequest`, `PermissionDenied` | CC hooks; Codex hooks (PreToolUse, PostToolUse, PermissionRequest); Fork seams `tool-failure-hook`, `permission-ask-hook` | Événements émis par le core, un échec d'outil peut ajouter du contexte à l'erreur | 3 | à faire |
-| Événements de session : `SessionStart`, `Setup`, `SessionEnd`, `InstructionsLoaded`, `ConfigChange`, `CwdChanged`, `DirectoryAdded`, `FileChanged` | CC hooks; Codex hooks (SessionStart) | Émis aux mêmes points ; le contexte d'un `SessionStart` entre dans le premier message d'une session racine | 3 | à faire |
+| Événements de session : `SessionStart`, `SessionEnd`, `InstructionsLoaded`, `ConfigChange`, `CwdChanged`, `DirectoryAdded`, `FileChanged` | CC hooks; Codex hooks (SessionStart) | Émis aux mêmes points ; le contexte d'un `SessionStart` entre dans le premier message d'une session racine | 3 | à faire |
 | Événements de prompt : `UserPromptSubmit`, `UserPromptExpansion`, `PreSkillShellCommand`, `MessageDisplay` | CC hooks; Codex hooks (UserPromptSubmit); Fork seam `prompt-block-hook` | Un `UserPromptSubmit` bloquant publie l'erreur avec sa raison et arrête avant persistance | 3 | à faire |
 | Événements d'agents : `SubagentStart`, `SubagentStop`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `Stop`, `StopFailure` | CC hooks; Codex hooks (SubagentStart, SubagentStop, Stop, Interrupt) | Émis par le core, `Stop` peut relancer le modèle | 3 | à faire |
 | Événements de contexte et de modèle : `PreCompact`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `PreModelRequest`, `PostModelRequest` | CC hooks; Codex hooks | Émis aux frontières de compaction et de changement de modèle du Router | 3 | à faire |
@@ -405,14 +409,14 @@ Protocole exact de Claude Code (entrée JSON sur stdin, sortie et codes de sorti
 | Emplacements : utilisateur, projet, sous-dossiers de monorepo, dossiers externes, plugins | CC skills; Fork seam `cc-plugins-skills`; Fork cmd debug skill | Découverte des mêmes emplacements ; skills de plugins nommés `<plugin>:<skill>`. Livré : dossiers `skills` de `.tmrw`, `.agents` et `.claude`, côté projet et côté utilisateur ; à nom égal le projet l'emporte, puis `.tmrw` avant `.agents` avant `.claude`. Reste : les sous-dossiers de monorepo, les dossiers externes, les skills de plugins | 3 | à faire |
 | Arguments (`$ARGUMENTS`, `$name`), injection de contexte dynamique (`!` + commande), skill en sous-agent | CC skills | Substitutions et blocs de commande exécutés sous la politique, `context: fork` | 3 | à faire |
 | `/skills`, filtre, tri par coût en tokens, visibilité (`skillOverrides`), `/reload-skills`, `/skill-doctor` | CC commands, skills; Codex slash (`/skills`), features (`skill_search`) | Liste, tri par coût, surcharge de visibilité, rechargement à chaud, usage par skill | 3 | à faire |
-| Plusieurs skills dans un seul message (`/a /b texte`, jusqu'à six) | CC commands | Enchaînement jusqu'à six skills avec le reste du texte en argument | 3 | à faire |
+| Plusieurs skills dans un seul message (`/a /b texte`, jusqu'à six) | CC commands | Hors périmètre (décision du 2026-12-01) : confort marginal, un skill par message suffit. | 3 | hors périmètre |
 | Commandes personnalisées `.claude/commands/*.md`, commandes de plugins | CC skills (custom commands), commands; Fork opencode.json (command) | Même dossier et même frontmatter ; commandes de la config opencode lues | 3 | à faire |
 | Prompts MCP exposés comme commandes (`/mcp__srv__prompt`) | CC commands, mcp | Prompts des serveurs MCP listés dans `/` | 3 | à faire |
 | Skills livrés : `/simplify`, `/loop`, `/debug`, `/doctor`, `/code-review`, `/security-review`, `/batch`, `/verify`, `/run`, `/run-skill-generator`, `/update-config`, `/fewer-permission-prompts`, `/claude-api`, `/dataviz` | CC commands, skills (bundled) | Skills et commandes natives livrés : revue, simplification, vérification de l'app, mise à jour de config ; `/claude-api` et `/dataviz` repris comme skills tiers | 3 | à faire |
 | `/code-review [niveau] [--fix] [--comment]`, `/review`, `codex review`, `/review` de Codex | CC commands, code-review-local; Codex cli (review), slash (`/review`) | Revue du diff, d'une PR ou d'une branche ; `--fix` applique, `--comment` poste ; `tmrw review` non interactif | 5 | à faire |
 | `/ultrareview`, `/code-review ultra`, `claude ultrareview` (revue profonde en cloud) | CC commands, ultrareview, code-review | Revue multi-agents sur le daemon distant, sans sandbox cloud hébergée | 6 | à faire |
 | Évaluation de skills (skill-creator, evals) | CC skills (evaluate), plugin-evals | `tmrw skill eval` branché sur le banc | 7 | à faire |
-| Palette de commandes `/` avec skills et commandes, correspondance floue | CC commands; Codex slash | `/` liste commandes et skills ; Ctrl-K ouvre la palette. Livré : `/` liste les commandes de l'écran avec correspondance floue, Tab ou Entrée choisit. Reste : les skills, Ctrl-K | 3 | à faire |
+| Palette de commandes `/` avec skills et commandes, correspondance floue | CC commands; Codex slash | Doublon de : Palette Ctrl-K, `/` pour commandes et skills, i18n EN et FR (décision du 2026-12-01). | 3 | hors périmètre |
 | `/pr-comments`, `/ultraplan` (retirés de Claude Code), `/ship:review` (alias de `/code-review`) | CC commands | Remplacé : commandes retirées ou alias ; la lecture des commentaires de PR passe par `gh` et le mode plan couvre la planification | 3 | remplacé |
 | `/workflow-authoring` : référence pour écrire des scripts de workflow | CC commands, workflows | Skill livré qui documente l'API de l'outil `workflow` | 5 | à faire |
 
@@ -443,7 +447,8 @@ Client MCP avec rmcp (ADR 0005). Les outils MCP sont différés (`defer_loading`
 | Fonctionnalité | Source | Équivalent tmrw | Tranche | Statut |
 |---|---|---|---|---|
 | Client MCP : transports stdio, HTTP, SSE ; `.mcp.json`, portées locale, projet, utilisateur | CC mcp; Codex config (`mcp_servers`); Fork cmd mcp | Client rmcp, mêmes fichiers et portées (`.mcp.json`, `~/.claude.json`, `--mcp-config`) ; `opencode.json` n'est pas lu ; les serveurs d'un `.mcp.json` de projet sont utilisés sans étape d'approbation ; sous-agents : héritent des outils MCP sauf si leur `tools` les exclut | 2 | fait |
-| `mcp add/add-json/list/get/remove/reset-project-choices/add-from-claude-desktop` | CC mcp, cli-reference; Codex cli (mcp add, list, get, remove); Fork cmd mcp (add, list) | `tmrw mcp …` avec les mêmes sous-commandes. Livré : `add`, `add-json`, `list`, `get`, `remove` ; reste `reset-project-choices` et `add-from-claude-desktop` | 2 | à faire |
+| `mcp add/add-json/list/get/remove/reset-project-choices` | CC mcp, cli-reference; Codex cli (mcp add, list, get, remove); Fork cmd mcp (add, list) | `tmrw mcp …` avec les mêmes sous-commandes. Livré : `add`, `add-json`, `list`, `get`, `remove` ; reste `reset-project-choices` | 2 | à faire |
+| `mcp add-from-claude-desktop` | CC mcp, cli-reference | Hors périmètre (décision du 2026-12-01) : importe la configuration de Claude Desktop, propre à macOS et à Windows (voir Plateformes). | 2 | hors périmètre |
 | OAuth MCP : `mcp login/logout`, `/mcp`, rappel local, magasin d'identifiants | CC mcp, cli-reference; Codex cli (mcp login, logout), config (`mcp_oauth_*`); Fork cmd mcp (auth, logout) | Flux OAuth des serveurs HTTP et SSE, jetons 0600 | 2 | à faire |
 | `/mcp` : liste, `reconnect`, `enable`, `disable` | CC commands, mcp, changelog 2.1.284; Codex slash (`/mcp`) | Panneau MCP et sous-commandes sans ouvrir le panneau ; `/mcp reconnect all` relance d'un coup tous les serveurs en échec ou à authentifier | 3 | à faire |
 | Reconnexion automatique (3 essais), serveur coupé exprès reste coupé | CC mcp; Fork seam `mcp-reconnect` | Reconnexion à 2 s, 10 s et 30 s | 2 | fait |
@@ -453,7 +458,7 @@ Client MCP avec rmcp (ADR 0005). Les outils MCP sont différés (`defer_loading`
 | Skills servis par les serveurs MCP (`serveur:skill`, bêta) | CC mcp, skills, changelog 2.1.332 | Skills des serveurs MCP listés dans `/` sous `serveur:skill`, les autres gardent leur nom | 3 | à faire |
 | Tâches MCP : un appel d'outil que le serveur exécute comme tâche passe en arrière-plan | CC mcp, changelog 2.1.319 | Passage immédiat en fond, résultat annoncé au modèle à la fin ; `CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND` pour attendre dans l'appel, `CLAUDE_CODE_DISABLE_MCP_TASKS=1` pour couper | 2 | à faire |
 | Dossiers supplémentaires envoyés aux serveurs MCP : `roots/list`, `notifications/roots/list_changed` | CC mcp, changelog 2.1.203 | Les dossiers de travail de la session sont exposés comme racines, notification quand l'ensemble change | 2 | à faire |
-| MCP géré : `managed-mcp.json`, listes d'autorisation et de refus | CC managed-mcp, mcp; Codex config (`mcp_enterprise_managed_auth`) | Niveau managé des serveurs MCP lu sous `/etc/tmrw/` | 3 | à faire |
+| MCP géré : `managed-mcp.json`, listes d'autorisation et de refus | CC managed-mcp, mcp; Codex config (`mcp_enterprise_managed_auth`) | Hors périmètre (décision du 2026-12-01) : niveau MCP géré par une organisation, sans objet pour un seul utilisateur sur Linux. | 3 | hors périmètre |
 | `claude mcp serve` : exposer l'outil comme serveur MCP | CC mcp, cli-reference | `tmrw mcp serve` expose les outils du noyau à un autre client | 6 | à faire |
 | Démarrage paresseux des serveurs stdio, délai de grâce, partage de connexion | Codex features (`mcp_lazy_stdio_startup`, `mcp_connection_sharing`), config (`mcp_optional_startup_grace_ms`) | Serveurs lancés à la première utilisation, `WaitForMcpServers` en `-p`. Livré : l'écran est prêt avant les serveurs MCP, qui se connectent en arrière-plan (un échec arrive en avis) et dont les outils rejoignent l'ensemble différé sans changer le préfixe ; `-p` attend les serveurs. Reste : le lancement à la première utilisation, `WaitForMcpServers` | 2 | à faire |
 | Variables d'environnement dans les configs, `headersHelper`, `MCP_TIMEOUT` | CC mcp, env-vars | Expansion `${VAR}` et en-têtes dynamiques par aide externe | 2 | fait |
@@ -468,20 +473,20 @@ Client MCP avec rmcp (ADR 0005). Les outils MCP sont différés (`defer_loading`
 | Fonctionnalité | Source | Équivalent tmrw | Tranche | Statut |
 |---|---|---|---|---|
 | Schéma de messages `stream-json` de Claude Code (system init, assistant, user, result, usage) | CC headless, agent-sdk/overview | Sortie identique octet pour octet sur les champs documentés ; fixtures de versions réelles | 1 | fait |
-| `codex exec` : mode non interactif, événements JSON lignes, `exec resume` | Codex cli (exec), docs/exec | `tmrw exec` en alias de `tmrw -p` avec sortie d'événements de Codex en option | 1 | à faire |
+| `codex exec` : mode non interactif, événements JSON lignes, `exec resume` | Codex cli (exec), docs/exec | Doublon de : Mode impression `-p`, `--json` (événements JSON lignes) et schéma de messages `stream-json` (décision du 2026-12-01). | 1 | hors périmètre |
 | Codes de sortie, erreurs typées (`error_max_turns`, budget, permission refusée) | CC headless | Codes de sortie distincts et sous-type d'erreur dans le résultat | 1 | à faire |
 | Battement de vie en `-p` : progression toutes les 30 s pendant les hooks et outils longs, ligne stderr sur ce qu'attend le processus | CC headless, changelog 2.1.214, 2.1.295, 2.1.323 | Événement de progression toutes les 30 s tant qu'un hook ou un outil tourne sans sortie, pour qu'un hôte ne tienne pas le tour pour bloqué ; sur stderr quand c'est un terminal, une ligne dit ce que `tmrw -p` attend quand il reste ouvert après son dernier tour | 2 | à faire |
 | Réessai sans surveillance : `CLAUDE_CODE_RETRY_WATCHDOG` pour les erreurs 429 et 529 | CC headless, env-vars, changelog 2.1.239, 2.1.295, 2.1.301, 2.1.305 | Attente bornée des 429 et 529 (`…_MAX_WAIT_MS`, `…_MAX_USAGE_LIMIT_WAIT_MS`, recontrôle d'une limite d'usage levée `…_USAGE_LIMIT_RECHECK_MS`), échec immédiat sur limite de dépense ou crédits épuisés ; alias `TMRW_*` | 2 | à faire |
 | Erreurs de chargement dans l'init `stream-json` : `mcp_server_errors`, `plugin_errors` | CC headless, changelog 2.1.219, 2.1.283, 2.1.323 | L'événement `system/init` liste les entrées `--mcp-config` écartées à la validation et les plugins non chargés avec leur `path` ; un terminal affiche un avertissement au démarrage. Voisin du ticket #45 (`mcp_servers` de l'init) | 2 | à faire |
 | Appel d'outil différé par un hook, repris par `-p --resume` ou `--continue` | CC headless, hooks, changelog 2.1.319, 2.1.328 | L'appel différé reprend à la reprise de session ; `CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME` permet à l'hôte de l'empêcher ; sans son serveur MCP, la reprise sort en 1 et garde l'appel | 2 | à faire |
-| Entrée par pipe (`cat log`, puis `tmrw -p`), prompt de stdin, `--input-format stream-json` multi-tours | CC headless; Codex exec | Stdin lu comme prompt ou comme flux de messages. Livré : le prompt vient de stdin quand aucun argument n'est donné, et `--input-format stream-json` enchaîne un tour par message dans une même conversation. Reste : l'attente d'une réponse avant d'écrire le message suivant (les messages sont tous lus avant le premier tour) | 1 | fait |
+| Entrée par pipe (`cat log`, puis `tmrw -p`), prompt de stdin, `--input-format stream-json` multi-tours | CC headless; Codex exec | Doublon de : Mode impression `-p` (entrée par stdin) et `--input-format stream-json` (décision du 2026-12-01). | 1 | hors périmètre |
 | Agent SDK (TypeScript, Python) : `query`, hooks, outils personnalisés, sous-agents, sessions | CC agent-sdk/overview, agent-sdk/quickstart; Codex sdk (typescript, python) | SDK sur le protocole du core : Rust, TypeScript, Python | 7 | à faire |
 | Protocole du core : `Command` et `Event` en JSON-RPC, transport pluggable | Codex cli (app-server), features (`tui_app_server`); Fork cmd serve | Protocole typé du core, parlé par le TUI, le daemon, ACP et les clients | 2 | à faire |
 | API HTTP et serveur (`opencode serve`, `opencode web`, `attach`, `generate`) et SDK du fork | Fork cmd serve, cmd web, cmd attach, cmd generate | API HTTP sur 127.0.0.1 avec jeton, SDK, schéma OpenAPI généré ; un script du fork retrouve les mêmes capacités | 7 | à faire |
-| Serveur d'application pour IDE (`codex app-server`) et client distant (`--remote`) | Codex cli (app-server, `--remote`, `--remote-auth-token-env`), features (`app_server_websocket_compression`) | API du daemon ouverte aux extensions IDE, par socket ou tunnel | 7 | à faire |
-| Permissions déléguées à l'hôte SDK (`--permission-prompts host`) | CC cli-reference, headless | Demandes de permission renvoyées dans le flux au client | 1 | à faire |
-| Variables d'environnement documentées (`ANTHROPIC_*`, `CLAUDE_CODE_*`) | CC env-vars | Variables `TMRW_*` plus alias `CLAUDE_CODE_*` pour celles qui existent chez `tmrw` | 2 | à faire |
-| Fichier de configuration global `~/.claude.json` et réglages d'onglets | CC settings (global config) | Réglages globaux lus ; écriture dans `tmrw.jsonc` | 2 | à faire |
+| Serveur d'application pour IDE (`codex app-server`) et client distant (`--remote`) | Codex cli (app-server, `--remote`, `--remote-auth-token-env`), features (`app_server_websocket_compression`) | Doublon de : API HTTP et serveur (`opencode serve`) et extension VS Code (décision du 2026-12-01). | 7 | hors périmètre |
+| Permissions déléguées à l'hôte SDK (`--permission-prompts host`) | CC cli-reference, headless | Doublon de : `--permission-prompt-tool`, `--permission-prompts` (décision du 2026-12-01). | 1 | hors périmètre |
+| Variables d'environnement documentées (`ANTHROPIC_*`, `CLAUDE_CODE_*`) | CC env-vars | Doublon de : Variables d'environnement : `CLAUDE_CODE_*`, `ANTHROPIC_*`, `CODEX_*`, `OPENCODE_*` (décision du 2026-12-01). | 2 | hors périmètre |
+| Fichier de configuration global `~/.claude.json` et réglages d'onglets | CC settings (global config) | Doublon de : Dossier de config global `~/.claude`, `~/.codex`, `~/.config/opencode` et fichiers de configuration (`tmrw.jsonc`) (décision du 2026-12-01). | 2 | hors périmètre |
 
 ## TUI
 
@@ -496,7 +501,7 @@ ratatui et crossterm, plein écran alterné, vue virtualisée, mémoire indépen
 | Palette Ctrl-K, `/` pour commandes et skills, i18n EN et FR | Fork decisions (Clavier); CC commands | Palette de commandes ; tous les libellés en EN et FR. Livré : `/` liste les commandes de l'écran avec correspondance floue. Reste : les skills, Ctrl-K, les libellés EN et FR (seuls `/config`, l'accueil et `tmrw doctor` le sont) | 3 | à faire |
 | `/help`, `/status`, `/config`, `/settings`, `/debug-config`, `/experimental`, `/warnings` | CC commands (`/help`, `/status`, `/config`), changelog 2.1.181; Codex slash (`/status`, `/config`, `/debug-config`, `/experimental`, `/warnings`) | Aide, statut de session, panneau de réglages, couches de config, bascules expérimentales, avertissements retenus ; `/config clé=valeur` règle n'importe quel réglage depuis le prompt (interactif, `-p`, contrôle distant). Livré : `/help`, `/status` (modèle, effort, session, permissions, dossier), `/config` (liste, édition, choix de la portée, commentaires gardés) et `tmrw config list, get, set`. Reste : `/config clé=valeur`, `/settings`, `/debug-config`, `/experimental`, `/warnings` | 3 | à faire |
 | Thèmes : `/theme`, `auto`, daltonisme, thèmes ANSI, thèmes personnalisés, thème de coloration | CC commands, terminal-config; Codex slash (`/theme`) | Palette ANSI du terminal, un seul accent, mode contraste élevé, thèmes personnalisés. Livré : réglage `theme` (`dark`, `light`, `dark-daltonized`, `light-daltonized`, alias `-ansi`), repris de `~/.claude.json` sans valeur. Reste : `/theme`, `auto`, les thèmes personnalisés, le contraste élevé | 3 | à faire |
-| Couleur de la barre de saisie (`/color`) | CC commands | Couleur de session persistée | 3 | à faire |
+| Couleur de la barre de saisie (`/color`) | CC commands | Hors périmètre (décision du 2026-12-01) : cosmétique sans usage. | 3 | hors périmètre |
 | Rendu plein écran sans scintillement, défilement souris, `/scroll-speed`, `/tui` | CC fullscreen, commands; Codex slash (`/tui`) | Alt-screen par défaut, classique en option, vitesse de défilement. Livré : écran alterné par défaut, défilement à la souris et au clavier, seules les lignes visibles sont dessinées. Reste : le rendu classique en option, `/scroll-speed` | 3 | à faire |
 | Ligne de statut : `statusLine` (commande, `interval`), JSON sur stdin, `/statusline`, éléments du bandeau | CC statusline, commands; Codex slash (`/statusline`, `/title`); Fork seam `statusline-config` | Ligne intégrée (modèle choisi, effort, quota, prochain wakeup) ; commande personnalisée lue au format de Claude Code. Livré : `statusLine` de type `command` lu comme Claude Code (JSON de la session sur stdin, première ligne affichée, relancée après un tour, un mode ou un modèle, délai borné) ; ligne intégrée (modèle, effort, mode, session, part de la fenêtre, coût). Reste : quota, prochain réveil, `interval`, `/statusline` | 3 | à faire |
 | Widgets : Usage, Subagents, budget, notification de fin de job de fond | Fork seam `tui-widgets` | Panneaux d'usage et de sous-agents du cockpit, notification de fin | 3 | à faire |
@@ -509,15 +514,16 @@ ratatui et crossterm, plein écran alterné, vue virtualisée, mémoire indépen
 | Demandes de permission empilées et mode lisible : « 2 sur 5 », badge ⏸ en mode manuel | CC permission-modes, interactive-mode, changelog 2.1.203, 2.1.286 | Compteur « n sur N » dans le dialogue quand plusieurs demandes s'empilent ; badge gris ⏸ au bandeau en mode manuel pour que le mode actif soit toujours visible. Livré : « n of N » dans le titre du dialogue quand plusieurs demandes s'empilent, mode de permission toujours au bandeau. Reste : le badge ⏸ | 3 | à faire |
 | `/tasks` : modèle et effort de chaque sous-agent, ligne « Plus tôt dans cette session » | CC commands, changelog 2.1.243, 2.1.319 | Vue des tâches avec le modèle et l'effort de chaque sous-agent ; ligne qui liste les sous-agents terminés pour les rouvrir et leur écrire, même après un redémarrage | 3 | à faire |
 | Questions à choix dans la conversation (`AskUserQuestion`) | CC tools-reference; Fork decisions (outil question) | Rendu des questions et des réponses libres | 3 | à faire |
-| `/exit`, `/quit`, `/copy`, `/raw`, `/clear` | CC commands; Codex slash | Sortie propre, copie, mode brut pour la sélection terminal. Livré : `/exit` et `/clear`. Reste : `/quit`, `/copy`, `/raw` | 3 | à faire |
+| `/exit`, `/quit`, `/copy`, `/raw`, `/clear` | CC commands; Codex slash | Doublon de : `/clear`, `/reset`, `/new` et `/export`, `/copy [N]`, `/raw` (décision du 2026-12-01). | 3 | hors périmètre |
 | Terminal : `/terminal-setup`, Shift+Entrée, tmux, SSH, bell, titre de l'onglet, notifications de terminal | CC terminal-config, commands (`/terminal-setup`) | Détection du terminal, Shift+Entrée, OSC 8 pour les liens, bell réglable | 3 | à faire |
-| Protocole d'état de programme (OSC 7501) : le terminal sait si l'agent travaille, attend ou a fini | CC terminal-config, changelog 2.1.295, 2.1.326 | Séquence OSC 7501 émise avec trois états ; commandes de fond, moniteurs et tâches MCP comptent comme « travaille » ; « attend » aussi pendant la confiance du dossier ; état correct pour une session rouverte. Priorité basse | 3 | à faire |
+| Protocole d'état de programme (OSC 7501) : le terminal sait si l'agent travaille, attend ou a fini | CC terminal-config, changelog 2.1.295, 2.1.326 | Hors périmètre (décision du 2026-12-01) : protocole de terminal à priorité basse, sans usage pour le terminal de l'utilisateur. | 3 | hors périmètre |
 | Accessibilité : lecteur d'écran, contraste, sans animation | CC accessibility; Codex config (`tui`) | Rendu plat, contraste élevé, animations coupables | 3 | à faire |
 | Spinner d'activité et astuces : verbes et astuces personnalisables, désactivables | CC settings (`spinnerTipsEnabled`, `spinnerTipsOverride`, `spinnerVerbs`); Codex tui (`tooltips.rs`, `turn_tip.rs`) | Spinner pendant le tour et astuces tournantes qui font découvrir les fonctions de `tmrw`, réglables dans `tmrw.jsonc` | 3 | à faire |
 | Contrôle de la mémoire : historique de milliers de tours sans croissance du processus | Fork decisions (TUI); spec (tranche 3) | Seul le visible est rendu ; l'historique vit dans le journal | 3 | à faire |
 | Dépôt de plus de 100 000 fichiers sans parcours complet au lancement | spec (tranche 3); Fork seam `lsp-default` | Liste de fichiers incrémentale, saisie utilisable immédiatement. Livré : un fil de fond parcourt l'arbre en respectant `.gitignore` et livre ses trouvailles par lots, la saisie `@` cherche dès le premier lot ; filtrer 100 000 fichiers tient dans le budget d'une frappe (test) | 3 | fait |
-| Palette « Fork features » : liste et valeurs des variables `OPENCODE_FORK_*` | Fork seam `fork-config`; Fork seam `tui-widgets` | Palette de réglages `tmrw.jsonc`, bascules visibles avec leur valeur | 3 | à faire |
-| `/feedback`, `/bug`, `/insights`, `/heapdump`, `/release-notes`, `/mobile`, `/stats` | CC commands; Codex slash (`/feedback`) | `/insights` sur le journal local ; `/release-notes` du changelog ; `/heapdump` et `/mobile` remplacés : diagnostic de mémoire par `tmrw doctor` et accès mobile par le client web | 3 | à faire |
+| Palette « Fork features » : liste et valeurs des variables `OPENCODE_FORK_*` | Fork seam `fork-config`; Fork seam `tui-widgets` | Hors périmètre (décision du 2026-12-01) : palette propre au fork ; les variables `OPENCODE_FORK_*` n'existent pas dans `tmrw`. | 3 | hors périmètre |
+| `/insights`, `/release-notes`, `/stats` | CC commands | `/insights` sur le journal local ; `/release-notes` du changelog | 3 | à faire |
+| `/feedback`, `/bug`, `/mobile`, `/heapdump` | CC commands; Codex slash (`/feedback`) | Hors périmètre (décision du 2026-12-01) : retour à l'éditeur, application mobile et heap Node, sans équivalent local (voir Services hébergés sans équivalent local). | 3 | hors périmètre |
 | Attache distante : widgets d'usage qui signalent des données absentes | Fork seam `remote-attach` | Le client affiche la provenance (local ou daemon distant) de chaque donnée | 6 | à faire |
 | `/auto-review` (accepter un essai après un refus du classificateur), `/rollout` (chemin du journal de session) | Codex slash | Reprise d'un essai refusé en un geste ; chemin du journal affiché | 3 | à faire |
 | `/daybreak`, `/elevate-sandbox`, `/test-approval`, `/memory-drop`, `/memory-update` | Codex slash | Remplacé : `/daybreak` (programme d'accès hébergé) et `/elevate-sandbox` (sandbox élevé hors Linux) sans objet ici ; `/test-approval` (diagnostic interne) et `/memory-*` (« DO NOT USE ») ne sont pas des fonctionnalités | 3 | remplacé |
@@ -527,14 +533,14 @@ ratatui et crossterm, plein écran alterné, vue virtualisée, mémoire indépen
 | Fonctionnalité | Source | Équivalent tmrw | Tranche | Statut |
 |---|---|---|---|---|
 | Extension VS Code et dérivés (Cursor, Windsurf) : diff dans l'éditeur, sélection partagée, `@`-mentions, `/ide` | CC vs-code, commands (`/ide`); Codex cli (app-server), slash (`/ide`) | Extension fine qui parle à l'API du daemon, `/ide` branche la session | 7 | à faire |
-| Plugin JetBrains | CC jetbrains | Plugin JetBrains sur la même API du daemon | 7 | à faire |
+| Plugin JetBrains | CC jetbrains | Hors périmètre (décision du 2026-12-01) : une seule intégration d'éditeur est retenue, l'extension VS Code. | 7 | hors périmètre |
 | GitHub Actions : `/install-github-app`, `@claude` sur issues et PR, action officielle | CC github-actions, commands; Fork cmd github | `tmrw github install` génère le workflow ; action qui lance `tmrw -p` | 7 | à faire |
 | `opencode github run`, `opencode pr <n>` : exécution sur événement GitHub, checkout d'une PR | Fork cmd github, cmd pr | `tmrw github run` et `tmrw pr <n>` | 7 | à faire |
-| GitHub Enterprise Server | CC github-enterprise-server | Hôte GitHub configurable pour l'action et les commandes `gh` | 7 | à faire |
-| GitLab CI/CD | CC gitlab-ci-cd | Modèle de job GitLab qui lance `tmrw -p` | 7 | à faire |
+| GitHub Enterprise Server | CC github-enterprise-server | Hors périmètre (décision du 2026-12-01) : hébergement d'entreprise, sans objet pour un seul utilisateur sur GitHub. | 7 | hors périmètre |
+| GitLab CI/CD | CC gitlab-ci-cd | Hors périmètre (décision du 2026-12-01) : `tmrw -p` s'appelle depuis n'importe quelle CI, sans modèle de job dédié. | 7 | hors périmètre |
 | Slack : `/install-slack-app`, `@claude` dans un fil | CC slack, commands; Fork packages/slack | Remplacé : le canal Slack est un adaptateur JSON-lines du daemon (tranche 6) ; pas d'application Slack hébergée | 7 | remplacé |
 | Dictée vocale (`/voice`, push-to-talk) | CC voice-dictation, commands; Codex slash (`/voice`), features (`in_app_dictation`) | Dictée locale par un processus externe qui injecte du texte dans la saisie | 7 | à faire |
-| Conteneurs de développement | CC devcontainer | Image de référence et configuration `devcontainer.json` documentée | 7 | à faire |
+| Conteneurs de développement | CC devcontainer | Hors périmètre (décision du 2026-12-01) : intégration d'équipe, sans objet pour un seul utilisateur sur Linux. | 7 | hors périmètre |
 
 ## Distant et multi-appareils
 
@@ -568,7 +574,7 @@ ratatui et crossterm, plein écran alterné, vue virtualisée, mémoire indépen
 | OpenTelemetry : métriques, événements, traces, `OTEL_*` | CC monitoring-usage, env-vars; Codex config (`otel`, `analytics`, `feedback`) | Export OTel vers un collecteur choisi par l'utilisateur, désactivé par défaut ; aucune télémétrie sortante | 7 | à faire |
 | Télémétrie envoyée au fournisseur, `DISABLE_TELEMETRY`, Statsig | CC data-usage, env-vars; Codex config (`analytics`) | Remplacé : aucune télémétrie sortante par construction | 7 | remplacé |
 | Banc `tmrw bench` : tâches reproductibles, tokens et coût par tâche, comparaison à Claude Code et Codex | ADR 0013; spec (tranche 1) | Banc intégré, résultats versionnés. Livré : `tmrw bench` rejoue le corpus du banc avec tmrw et `claude -p` dans des worktrees jetables et rapporte coût, taux de cache et perf ; une garde de perf bloque la fusion contre une base commitée. Reste : la comparaison à Codex | 1 | à faire |
-| `/doctor`, `claude doctor`, `/debug`, journaux de débogage (`--debug`, `--debug-file`) | CC commands, cli-reference; Codex cli (`debug`), slash (`/debug-config`); Fork cmd debug | `tmrw doctor` et journaux de débogage filtrés par catégorie. Livré : `tmrw doctor` ; journal de debug dans un fichier d'état, filtré par cible avec `TMRW_LOG`. Reste : `--debug`, `--debug-file`, `/debug`, le filtre par catégorie | 2 | à faire |
+| `/doctor`, `claude doctor`, `/debug`, journaux de débogage (`--debug`, `--debug-file`) | CC commands, cli-reference; Codex cli (`debug`), slash (`/debug-config`); Fork cmd debug | Doublon de : `claude doctor`, `/doctor` et `--verbose`, `--debug`, `/debug` (décision du 2026-12-01). | 2 | hors périmètre |
 
 ## Config, auth et installation
 
@@ -576,15 +582,15 @@ ratatui et crossterm, plein écran alterné, vue virtualisée, mémoire indépen
 |---|---|---|---|---|
 | Installation : script, binaire unique, `claude install`, `claude update`, `claude uninstall`, canal stable ou latest | CC setup, cli-reference, commands (`/upgrade`); Codex cli (`update`, `uninstall`); Fork cmd upgrade, cmd uninstall | `tmrw update` et `tmrw uninstall`, canaux stable et latest | 1 | à faire |
 | Mise à jour automatique désactivée par défaut, aucun appel au réseau du fork | Fork seam `no-upstream-autoupdate`; CC setup | Aucune vérification de mise à jour sans demande | 1 | à faire |
-| Complétions de shell | Codex cli (`completion`) | `tmrw completion bash, zsh, fish`. Livré : `tmrw completion bash, zsh, fish` (voir `-v/--version`, `completion <shell>`) | 1 | fait |
-| Authentification : clé API, jeton `setup-token`, OAuth abonnement, `claude auth login/logout/status`, `/login`, `/logout` | CC authentication, cli-reference, commands; Codex cli (`login`, `logout`), slash (`/logout`); Fork cmd account (login, logout, switch, orgs, open) | `tmrw auth login/logout/status`, clés et jetons 0600, plusieurs comptes. Livré pour Anthropic : plusieurs comptes nommés, choix par `--account`, `tmrw.jsonc` (projet puis utilisateur) ou défaut, bascule sur quota épuisé, compte dans l'init stream-json et le journal. Gemini et OpenAI : clé par `--api-key --account`, login Google importé de Gemini CLI (risque : usage du jeton OAuth de Gemini CLI hors de Gemini CLI, aux conditions de Google), id et secret OAuth du client public de Gemini CLI écrits de mémoire, non vérifiés ; jamais essayé contre l'API réelle. Reste : `setup-token`, `orgs`, `switch`, sign-in Google et ChatGPT natifs | 1 | à faire |
+| Complétions de shell | Codex cli (`completion`) | Doublon de : `-v/--version`, `completion <shell>` (décision du 2026-12-01). | 1 | hors périmètre |
+| Authentification : clé API, jeton `setup-token`, OAuth abonnement, `claude auth login/logout/status`, `/login`, `/logout` | CC authentication, cli-reference, commands; Codex cli (`login`, `logout`), slash (`/logout`); Fork cmd account (login, logout, switch, orgs, open) | Doublon de : Provider Anthropic natif, Login ChatGPT et `/login`, `/logout` (décision du 2026-12-01). | 1 | hors périmètre |
 | Fichiers de configuration : `tmrw.jsonc`, niveaux managé, utilisateur, projet, local ; lecture de `settings.json`, `opencode.json`, `config.toml` | CC settings, settings-reference, server-managed-settings; Codex config (`config.toml`); Fork seam `fork-config` | `tmrw.jsonc` natif, importeurs des trois formats, `/config` pour éditer. Livré : `tmrw.jsonc` utilisateur et projet (`.tmrw/tmrw.jsonc`, `.tmrw/tmrw.local.jsonc` pour le personnel, celui de la racine est lu avec un avertissement), schéma typé de réglages aux valeurs `auto` d'après la machine, `tmrw config` et `/config` qui gardent les commentaires ; permissions, ligne de statut, thème et raccourcis lus des fichiers de Claude Code. Reste : le niveau managé, les importeurs de `opencode.json` et `config.toml` | 2 | à faire |
-| Réglages gérés par l'organisation : `managed-settings.json`, MDM, `requirements` | CC server-managed-settings, settings; Codex config (`requirements`) | Niveau managé sous `/etc/tmrw/`, prioritaire et non surchargeable | 3 | à faire |
-| Surcharge de config en ligne de commande (`-c clé=valeur`), `--settings` | Codex cli (`-c`); CC cli-reference (`--settings`, `--setting-sources`) | `-c clé=valeur` et `--settings <fichier ou json>` | 1 | à faire |
+| Réglages gérés par l'organisation : `managed-settings.json`, MDM, `requirements` | CC server-managed-settings, settings; Codex config (`requirements`) | Hors périmètre (décision du 2026-12-01) : MDM et `requirements` relèvent d'une organisation, même raison que la ligne Paramètres managés (`managed-settings.json`). | 3 | hors périmètre |
+| Surcharge de config en ligne de commande (`-c clé=valeur`), `--settings` | Codex cli (`-c`); CC cli-reference (`--settings`, `--setting-sources`) | Doublon de : `-c clé=valeur`, `--strict-config` et `--settings`, `--setting-sources` (décision du 2026-12-01). | 1 | hors périmètre |
 | Variables d'environnement : `CLAUDE_CODE_*`, `ANTHROPIC_*`, `CODEX_*`, `OPENCODE_*` | CC env-vars; Codex config; Fork seam `fork-config` | Variables `TMRW_*` et alias de compatibilité pour celles de Claude Code | 2 | à faire |
 | Dossier de config global `~/.claude`, `~/.codex`, `~/.config/opencode` lus en lecture seule | CC claude-directory, settings; Codex config (`CODEX_HOME`); Fork seam `fork-config` | Répertoires lus en repli, écriture dans `~/.config/tmrw` | 2 | à faire |
 | Proxy d'entreprise, certificats, réseau | CC network-config, corporate-proxy | Variables `HTTPS_PROXY` et `NODE_EXTRA_CA_CERTS` honorées ; certificats d'entreprise | 2 | à faire |
-| Sécurité, confiance du dossier (`trust`), avertissement de dossier | CC security, settings; Codex config (`projects`, trust_level) | Dialogue de confiance au premier lancement d'un dossier | 3 | à faire |
+| Sécurité, confiance du dossier (`trust`), avertissement de dossier | CC security, settings; Codex config (`projects`, trust_level) | Doublon de : Dialogue de confiance du dossier à la première ouverture (décision du 2026-12-01). | 3 | hors périmètre |
 
 ## Commandes de base du fork
 
@@ -593,7 +599,7 @@ Commandes conservées de `packages/opencode/src/cli/cmd/`, reprises sous `tmrw`.
 | Fonctionnalité | Source | Équivalent tmrw | Tranche | Statut |
 |---|---|---|---|---|
 | `run` avec ses drapeaux : `--continue`, `--session`, `--fork`, `--model`, `--agent`, `--format`, `--file`, `--title`, `--dir`, `--variant`, `--thinking`, `--yolo`, `--interactive`, `--auto` | Fork cmd run | `tmrw -p` accepte les équivalents ; les alias du fork sont conservés | 1 | à faire |
-| `run --replay`, `--replay-limit`, `--demo` | Fork cmd run | Rejeu d'une session depuis le journal ; `--demo` est abandonné avec les données de démonstration | 3 | à faire |
+| `run --replay`, `--replay-limit`, `--demo` | Fork cmd run | Hors périmètre (décision du 2026-12-01) : rejeu propre à `opencode run`. | 3 | hors périmètre |
 | `run --share`, `export`, `import`, partage de session | Fork cmd run, cmd export, cmd import; CC commands (`/export`) | Export et import de sessions en fichier ; le lien de partage hébergé est remplacé par l'export | 4 | remplacé |
 | `models`, `agent` (liste et création), `session list/delete`, `db` | Fork cmd models, cmd agent, cmd session, cmd db | `tmrw models`, `tmrw agent`, `tmrw session`, `tmrw db` sur le journal | 2 | à faire |
 | `debug` : `agent`, `config`, `file`, `lsp`, `ripgrep`, `scrap`, `skill`, `snapshot`, `startup` | Fork cmd debug | `tmrw debug …` pour les mêmes sujets | 2 | à faire |
@@ -602,6 +608,9 @@ Commandes conservées de `packages/opencode/src/cli/cmd/`, reprises sous `tmrw`.
 ## Hors périmètre
 
 Exclu de la matrice et des totaux (décision du 2026-11-27).
+
+Les lignes de cette section n'ont plus de ligne dans les tables. Les lignes écartées plus tard (décision du
+2026-12-01) restent dans leur table, avec le statut `hors périmètre`, leur raison et leur date.
 
 ### Services hébergés sans équivalent local
 
@@ -644,22 +653,29 @@ Fonctionnalités propres à macOS et à Windows (cible : Linux).
 
 ## Totaux
 
-Calculés sur les lignes des tables ; une ligne à plusieurs sources compte pour chacune. Hors périmètre exclu.
+Calculés sur les lignes des tables ; une ligne à plusieurs sources compte pour chacune. Hors périmètre exclu
+(les lignes de la section dédiée et les lignes au statut `hors périmètre`). Recalculés le 2026-12-01, après
+l'élagage de la phase 0.
 
-- CC : 316
-- Codex : 181
-- Fork : 178
+- CC : 277
+- Codex : 151
+- Fork : 170
 
-- Tranche 1 : 30
-- Tranche 2 : 151
-- Tranche 3 : 124
-- Tranche 4 : 43
-- Tranche 5 : 24
-- Tranche 6 : 30
-- Tranche 7 : 34
+À faire par tranche :
 
-- à faire : 370
-- fait : 47
+- Tranche 1 : 10
+- Tranche 2 : 96
+- Tranche 3 : 91
+- Tranche 4 : 40
+- Tranche 5 : 23
+- Tranche 6 : 21
+- Tranche 7 : 22
+
+Par statut :
+
+- à faire : 303
+- fait : 54
 - remplacé : 19
+- hors périmètre : 62
 
-Total : 436 lignes. Seams du fork : les 88 de `docs/fork/seams.md` sont référencés.
+Total : 438 lignes dont 376 comptées. Seams du fork : les 88 de `docs/fork/seams.md` sont référencés.
