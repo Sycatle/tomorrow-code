@@ -32,27 +32,28 @@ Règles :
   l'autonomie.
 - [ ] CI GitHub : tous les runs finissent en `startup_failure` depuis #145 (quota Actions du dépôt privé ?).
 
-## Phase 1 : banc contre `claude -p` (#87), porte avant T4
+## Phase 1 : banc contre `claude -p` (#87), porte avant T4 (franchie le 2026-12-01)
 
-- Cible : réussite au moins égale à `claude -p`, coût médian par tâche réussie au moins 20 % plus bas.
-  Modèle : `claude-sonnet-5-5` pour les deux harness.
-- Côté `claude -p` (2.1.330) : 16/21 réussies, 2,70 $, 91 % de lecture du cache.
-- Côté `tmrw` : cycle 1 lancé le 2026-12-01 sur main `7162406`.
-- Tâches Rust du corpus (9) : à valider (`bench/validate.sh --all`).
-- Échec : jusqu'à 3 cycles de correctifs moteur (prompt, contexte, outils), puis recadrage chiffré.
+- `claude -p` 2.1.330 : 16/21, 0,124 $ médian par réussite. `tmrw` après #162 : 18/21, 0,068 $ (−45 %).
+- Reste : valider les 9 tâches Rust du corpus (`bench/validate.sh --all`), refaire le banc à chaque tranche.
 
-## Phase 2 : parité T1-2 et reste de T3
+## Phase 2 : parité T1-2 et reste de T3 (en cours)
 
-- Lignes T1-T3 restantes de la matrice élaguée, en tickets M au plus :
-  - drapeaux CLI et stream-json ;
-  - outils ;
-  - hooks au protocole exact ;
-  - skills, agents, commandes et plugins ;
-  - settings sur 3 niveaux et `@imports` ;
-  - import au premier lancement ;
-  - ligne d'intention, bascule direct/autonome, palette Ctrl-K ;
-  - i18n complète ;
-  - 100 000 fichiers.
+- Fait :
+  - garde de perf déterministe (#157), base suivie (#172, #174) ;
+  - T1 : drapeaux de session et auth (#159), mode impression `-p` (#160) ;
+  - outils : Bash (#166), Grep (#168), tâches (#169), specs sérialisées une fois (#174) ;
+  - hooks : moteur et événements d'outils (#165) ;
+  - mode plan : règles, rappels, outils (#176).
+- En revue ou en file `perf.sh` : Read (#164), AskUserQuestion (#171), plan TUI (#178), hooks (#167, #170, #173,
+  #177, #179).
+- À faire, dans l'ordre :
+  - outils : Monitor et worktrees, ressources MCP, LSP, diff Bash et cgroup, index Glob, REPL ;
+  - skills, agents, commandes et plugins ; settings sur 3 niveaux et `@imports` ;
+  - import au premier lancement ; ligne d'intention, bascule direct/autonome, palette Ctrl-K ;
+  - i18n complète ; 100 000 fichiers.
+- Issues ouvertes : #161 et #175 (tests sensibles à la charge), stub « unchanged » de `Read` (texte prêt,
+  à ouvrir).
 - Refontes restantes, quand un lot les touche : provider #99, store #97, core #98, tools #93, CLI #95.
 - Sortie : critères des tranches 1 à 3 de la spec tenus.
 
