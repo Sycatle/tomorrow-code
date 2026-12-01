@@ -1,84 +1,83 @@
 # Backlog
 
-Cap (2026-11-29) : utiliser `tmrw` au quotidien (TUI minimale), puis finir la parité des tranches 1-2.
-Refonte ADR 0017 au fil de l'eau : une crate est refondue quand une fonctionnalité la touche.
-Fusion automatique quand fmt, clippy, tests, `bench/perf.sh` et la relecture ADR 0017 sont verts.
+Feuille de route cadrée le 2026-12-01, jusqu'à la bascule. « Fini » = matrice de parité à 100 % (fait,
+remplacé ou hors périmètre validé), critères d'acceptation des 7 tranches tenus, bascule proposée.
 
-## En cours
+Règles :
+- **Ordre :** stabiliser → banc → parité T1-2 et reste de T3 → T4 → T5 → T6 → T7 et bascule.
+- **Fusion :** automatique quand fmt, clippy, tests, `bench/perf.sh` et la relecture ADR 0017 sont verts.
+  `perf.sh` en série, un seul à la fois.
+- **Lots indépendants :** en parallèle, dans des worktrees.
+- **Refonte ADR 0017 :** au fil de l'eau, une crate est refondue quand une fonctionnalité la touche.
+- **Matrice :** élaguée. Les lignes candidates au statut « hors périmètre » sont proposées avec leur
+  raison et tranchées par lots, au départ puis à l'ouverture de chaque tranche.
+- **Ouverture de tranche :** un lot de questions de cadrage (ce que ni la spec ni `decisions.md` ne
+  tranchent) et une passe d'élagage. **Fermeture :** critères d'acceptation vérifiés dans le vrai binaire.
 
-- Train de fusion, rebasé sur `main` puis vérifié :
-  [#100](https://github.com/Sycatle/tomorrow-code/pull/100) refonte config,
-  [#101](https://github.com/Sycatle/tomorrow-code/pull/101) context,
-  [#102](https://github.com/Sycatle/tomorrow-code/pull/102) sandbox,
-  [#103](https://github.com/Sycatle/tomorrow-code/pull/103) policy,
-  [#104](https://github.com/Sycatle/tomorrow-code/pull/104) mcp. #102 et #103 se recouvrent sur
-  `crates/tmrw/src/headless/permissions.rs` : rebase du second.
+## Phase 0 : stabiliser (en cours)
 
-## À faire
+- [x] Train web #105, W0-W13 : rebasé sur main et fusionné par avance rapide (`f57285d`), PR empilées fermées.
+- [ ] #147 : points d'arrêt écrits dans les octets sérialisés (suites du lot 5), en attente de `perf.sh`.
+- [ ] `context-system-notices` : suites du lot 5 (notices système).
+- [ ] `context-relay-chapters` : lot 7 de l'ADR 0018 (relais anticipé, chapitres, maintien au chaud, forks).
+- [ ] #78 : corrections Gemini et catalogue, rebasées sur #143.
+- [ ] Docs : backlog réécrit, `parity.md` à jour des fusions #109 à #146, totaux corrigés.
+- [ ] Élagage de la matrice : proposition prête, à trancher.
 
-### TUI quotidienne (tranche 3, plein écran alterné, ratatui + crossterm)
+## Phase 1 : banc contre `claude -p` (#87), porte avant T4
 
-1. Je peux coder avec `tmrw` : `tmrw` sans argument ouvre la TUI (câblage extrait de
-   `headless/mod.rs`), conversation rendue depuis `Event`, saisie multiligne, Échap interrompt,
-   `-c`/`--resume`, CLAUDE.md chargé dans le prompt (aussi en `-p`). Permissions comme `-p` (refus
-   affiché) ; usage avec `acceptEdits` et Bash accepté dans la sandbox.
-   Branche `tui-direct` (CLAUDE.md en message figé après le système, ADR 0015). Reste : écran ouvert
-   sans attendre (MCP connecté en arrière-plan, outils différés à leur arrivée ; requête du protocole
-   clavier sans attente de 2 s).
-2. Permissions interactives : événement de demande et commande de réponse dans le core, dialogue
-   « n sur N », `Shift+Tab` pour le mode. Choix comme Claude Code (oui ; oui et ne plus demander → règle
-   dans `.claude/settings.local.json` ; non avec consigne). Les demandes des sous-agents remontent au
-   dialogue avec le nom de l'agent.
-3. Contexte long : compaction automatique au seuil, `/compact`, `/context`, CLAUDE.md réinjecté.
-   Moteur en cours sur `context-compaction` (#59), fusionné comme socle (journal des éditions, reprise
-   exacte, `Command::Compact`, résumé sur le cache chaud).
-   Puis moteur de contexte piloté par le coût (ADR 0007 réécrit d'après la recherche état de l'art) :
-   chaque masquage ou compaction décidé par un modèle de coût (réécriture du cache contre lectures
-   économisées sur les tours restants, TTL, qualité), seuils en garde-fous ; sorties d'outils bornées
-   dès l'entrée (aperçu + renvoi au journal) ; nettoyage à froid quand le cache a expiré ; TTL adaptatif
-   5 min / 1 h et maintien au chaud rentable ; fonctions serveur des providers (édition de contexte,
-   compaction native) avec repli maison ; faits épinglés qui survivent à la compaction ; `/context`
-   avec taux de cache et coût évité, taux de cache par tour au banc.
-   Passage de relais : résumé préparé pendant l'inactivité, cache encore chaud, juste avant le TTL ; au
-   retour après expiration, si le modèle de coût le dit, le prompt part dans un nouveau chapitre de la
-   même session (ancien historique relisible) ; `/full` renvoie le prompt avec l'historique complet.
-   ADR en rédaction sur `adr-context-v2` (à valider avant tout code). Risque à traiter : le masquage
-   et le résumeur côté client cassent le contrôle de préfixe de la réflexion préservée (Opus 5.5,
-   Sonnet 5.5, Haiku 5.5, Fable/Mythos).
-4. Undo et diff : dépôt git fantôme (`tmrw-tools`), instantané par tour, `/undo`, `/diff`.
-5. Réglages (juste après le lot 2) : schéma typé unique dans `tmrw-config` (type, défaut, bornes, portées,
-   libellés FR/EN), source de `/config` dans la TUI, de `tmrw config get/set` et plus tard de l'app
-   (maquette `web/mockups/reglages.html`). Fichier `tmrw.jsonc` gardé (la maquette se corrige) ;
-   portées utilisateur → projet → objectif (`objectives.<id>`). Seuls les réglages implémentés
-   apparaissent, le schéma grandit avec les fonctionnalités.
-   Profil machine : valeurs « auto » recalculées à chaque démarrage, écran d'accueil au premier
-   lancement (détecté + config proposée), une valeur posée à la main l'emporte, `tmrw doctor` le
-   réaffiche. Règle : parallélisme et réserve (cœurs, RAM), modèle local Ollama (RAM, VRAM),
-   stockage et journal (disque libre, alerte), sandbox et outils (bwrap, git, rg, gh, Docker, hôte
-   distant).
-6. Commandes et navigation : slash commands de base, `/resume` avec sélecteur, `/model`, `@` fichier,
-   liste de fichiers incrémentale (100 000 fichiers, saisie < 50 ms).
-7. Confort : i18n EN/FR, thèmes, keybindings, statusline, mode vim, `!`, images, mode en ligne.
+- Cible : réussite au moins égale à `claude -p`, coût médian par tâche réussie au moins 20 % plus bas.
+  Modèle : `claude-sonnet-5-5` pour les deux harness.
+- Côté `claude -p` : lancé le 2026-12-01 sur les 21 tâches validées (résultats en cache par version).
+- Côté `tmrw` : après la phase 0.
+- Tâches Rust du corpus (9) : à valider (`bench/validate.sh --all`).
+- Échec : jusqu'à 3 cycles de correctifs moteur (prompt, contexte, outils), puis recadrage chiffré.
 
-### Suites de refonte et décisions
+## Phase 2 : parité T1-2 et reste de T3
 
-- MCP : noms qui se normalisent pareil → garder le premier, avertir pour les autres (#94).
-- Sandbox : règle à chemin relatif ignorée → avertissement nommant la règle (#91).
-- Core : `allowed_tools` filtre le registre d'outils à la construction de la session et du sous-agent (#98).
-- Refontes restantes, quand une fonctionnalité les touche : provider #99, store #97, core #98,
-  tools #93, CLI #95.
+- Suites de refonte :
+  - MCP : noms qui se normalisent pareil → garder le premier, avertir pour les autres (#94) ;
+  - Sandbox : règle à chemin relatif ignorée → avertissement nommant la règle (#91) ;
+  - Core : `allowed_tools` filtre le registre à la construction de la session et du sous-agent (#98).
+- Lignes T1-T3 restantes de la matrice élaguée, en tickets M au plus :
+  - drapeaux CLI et stream-json ;
+  - outils ;
+  - hooks au protocole exact ;
+  - skills, agents, commandes et plugins ;
+  - settings sur 3 niveaux et `@imports` ;
+  - import au premier lancement ;
+  - ligne d'intention, bascule direct/autonome, palette Ctrl-K ;
+  - i18n complète ;
+  - 100 000 fichiers.
+- Refontes restantes, quand un lot les touche : provider #99, store #97, core #98, tools #93, CLI #95.
+- Sortie : critères des tranches 1 à 3 de la spec tenus.
 
-### Ensuite
+## Phase 3 : tranche 4
 
-- Banc contre `claude -p` (#87), puis parité des tranches 1-2 (`docs/parity.md`).
-- Client web, d'après `docs/specs/2-web.md` (§ 13) : en parallèle du core, front sur contrat `ts-rs` et faux
-  serveur ; `tmrw-web` (axum) branché avec le daemon (tranche 4).
-  - W0 contrat et outillage (fait : `tmrw-web-types`, `web/app`, faux serveur, e2e Obscura), W1 squelette (+ PWA, budgets, banc front : fait), W2 Vue (fait : fidèle aux maquettes, splash et squelette, file virtualisée), W3 Sessions et Session (fait), W4 Objectifs et Objectif (fait, avec l'état « sans source de tickets »), W6 Tickets, Capacité et Journal, W7 PR, Livraison et Extensions, W8 Réglages et Système, W9 Nouvelle session, W10 Code, W11 Bienvenue et Nouveau projet, W12 saisie `@` et `/`, pièces jointes et dictée (faits), W13 aperçu de fichier et état vide de Système (faits). Toutes les maquettes sont portées ; reste le branchement au daemon.
+Daemon (systemd utilisateur, socket Unix), `tmrw-web` (axum) branché à la place du faux serveur, inbox avec
+recommandation, objectifs, epics et tickets, budgets (80 % et 100 %), plan B OAuth, adaptateur GitHub, Router
+(coût espéré, frontières, escalade, quotas 5 h et 7 j), banc à 50 sessions.
+
+## Phase 4 : tranche 5
+
+Cadrage, plan et registre de critères pour une grosse intention, une session par critère, preuves et reviewer,
+pool de worktrees chauds, conflits notifiés, méthode de plugin.
+
+## Phase 5 : tranche 6
+
+Exécutants ACP, `tmrw` en ACP, canaux, `remote add`, `teleport`, routines.
+
+## Phase 6 : tranche 7 et bascule
+
+Web léger et coque desktop, API HTTP et SDK, intégrations retenues après élagage. Matrice à 100 % → bascule
+proposée dans l'inbox.
 
 ## Fait
 
-- Audit ADR 0017 par crate : issues #89 à #99.
-- [#88](https://github.com/Sycatle/tomorrow-code/pull/88) isolation des sessions, journal en service,
-  runtime multi-thread, puis [#96](https://github.com/Sycatle/tomorrow-code/pull/96) historique
-  pré-sérialisé partagé et lot de coût fixe. Nouvelle base de perf : le coût fixe d'une session vierge
-  (journal, isolation, workers) est accepté.
+- 2026-11-30 :
+  - TUI quotidienne (#109, #111, #113, #123, #126, #127, #133, #135, #139, #140, #145) ;
+  - ADR 0018 lots 1 à 6 (#112, #130, #134, #141 à #144, #146) ;
+  - ADR 0019 (#116, #119, #121) ;
+  - refontes ADR 0017 de config, context, sandbox, policy et mcp (#100 à #104) ;
+  - relectures de sécurité et de revue (#136, #137).
+- Audit ADR 0017 par crate : issues #89 à #99. Isolation des sessions et historique partagé (#88, #96).
