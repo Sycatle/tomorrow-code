@@ -351,13 +351,16 @@ impl Policy {
                 };
             }
         }
-        let bash = tool == "Bash";
-        if bash && self.sandbox.escape_requested(input) {
+        // A monitor's script is a command too: leaving the sandbox is asked the same way. Only
+        // Bash is allowed by the sandbox alone, as in Claude Code.
+        if tool::ToolKind::of(tool) == tool::ToolKind::Bash && self.sandbox.escape_requested(input)
+        {
             return self.mode.resolve_ask(
-                "Bash needs the sandbox_escape permission to run outside the sandbox".into(),
+                format!("{tool} needs the sandbox_escape permission to run outside the sandbox"),
                 AskKind::SandboxEscape,
             );
         }
+        let bash = tool == "Bash";
         // Plan mode keeps asking, and so does a call that runs outside the sandbox.
         let auto_allowed = bash
             && !self.mode.blocks_auto_allow()

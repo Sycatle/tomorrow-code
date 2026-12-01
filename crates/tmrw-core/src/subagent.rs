@@ -214,6 +214,7 @@ impl SubagentRunner for Subagents {
             relay: Relay::new(&self.context.relay),
             warmer: None,
             caller,
+            reported: 0,
         };
         let parent = SessionId(run.parent.session.to_string());
         let prompt = run.prompt;

@@ -78,6 +78,9 @@ pub(super) fn summarize(tool: &str, input: &Value) -> String {
 pub(super) fn rule_for(tool: &str, input: &Value, cwd: &Path) -> Option<String> {
     match tool {
         "Bash" => bash_rule(input.get("command")?.as_str()?),
+        // The same command prefix, for monitors only.
+        "Monitor" => bash_rule(input.get("command")?.as_str()?)
+            .map(|rule| rule.replacen("Bash(", "Monitor(", 1)),
         "WebFetch" => Some(format!(
             "WebFetch(domain:{})",
             host(input.get("url")?.as_str()?)?

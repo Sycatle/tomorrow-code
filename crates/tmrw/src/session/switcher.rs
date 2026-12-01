@@ -17,7 +17,7 @@ use tmrw_provider::{
     ANTHROPIC, COMPAT, ContentBlock, Effort, GEMINI, OPENAI, Provider, route, split_endpoint,
 };
 use tmrw_store::{Journal, SessionSummary};
-use tmrw_tools::{Checkpoints, TaskBoards};
+use tmrw_tools::{Checkpoints, Shells, TaskBoards};
 use tmrw_tui::{Header, Opened, SessionEntry, SessionHost, Switch};
 
 use super::plan::SessionPlan;
@@ -244,6 +244,8 @@ struct Inner {
     checkpoints: Option<Arc<Checkpoints>>,
     /// The task boards of the conversations: a resumed one gets its board back.
     boards: TaskBoards,
+    /// The background commands and monitors: a session left behind is told of nothing more.
+    shells: Arc<Shells>,
     current: Mutex<Current>,
 }
 
@@ -265,6 +267,7 @@ pub(super) struct Setup {
     pub active: ActiveModel,
     pub checkpoints: Option<Arc<Checkpoints>>,
     pub boards: TaskBoards,
+    pub shells: Arc<Shells>,
     pub session: String,
     pub model: String,
 }
@@ -283,6 +286,7 @@ impl Switcher {
                 active: setup.active,
                 checkpoints: setup.checkpoints,
                 boards: setup.boards,
+                shells: setup.shells,
                 current: Mutex::new(Current {
                     id: setup.session,
                     model: setup.model,
@@ -505,10 +509,18 @@ impl SessionHost for Switcher {
                 None => core,
             };
             let (commands, events) = core.open(SessionId(id.clone()), history);
-            *inner.current() = Current {
-                id: id.clone(),
-                model: model.clone(),
-            };
+            let left = std::mem::replace(
+                &mut *inner.current(),
+                Current {
+                    id: id.clone(),
+                    model: model.clone(),
+                },
+            );
+            // `/clear` and `/resume` leave a conversation that nobody reads any more: its
+            // monitors stop rather than hold events for it.
+            if left.id != id {
+                inner.shells.stop_monitors(&left.id);
+            }
             Ok(Opened {
                 header: Header {
                     effort: inner.template.framing.effort(&model),

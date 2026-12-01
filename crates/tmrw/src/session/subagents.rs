@@ -15,7 +15,7 @@ use tmrw_core::{
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
     ApplyPatch, AskUserQuestion, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools, Edit,
-    ExtensionRoots, FileState, Glob, Grep, NotebookEdit, Read, Shells, Skill, SkillDef,
+    ExtensionRoots, FileState, Glob, Grep, Monitor, NotebookEdit, Read, Shells, Skill, SkillDef,
     SubagentRun, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoList,
     TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, load_agents, load_skills,
 };
@@ -128,6 +128,11 @@ pub fn registry(
         tasks: target.tasks,
         boards: target.boards.clone(),
     });
+    // Deferred as in Claude Code: a monitor runs its script as Bash runs a command, in the same
+    // sandbox and shells, and changes files as Bash may.
+    services.deferred().add([Arc::new(
+        host.changing(Monitor::new(host.bash.clone(), shells.clone())),
+    ) as Arc<dyn Tool>]);
     // The subagents of `agent` hooks fire no hook themselves: one could start another without
     // end. They get the permissions, and no `Task`.
     // Nor do they read the project's instructions, and 50 calls bound each, as in Claude Code.

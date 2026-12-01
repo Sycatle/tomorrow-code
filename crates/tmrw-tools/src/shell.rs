@@ -18,7 +18,7 @@ use tmrw_provider::ToolSpec;
 use tokio::process::Command;
 
 use crate::output_cap::OutputCap;
-use crate::task::{Background, CALLER, Finished};
+use crate::task::{Background, CALLER, Finished, Hold};
 use crate::{Tool, parse_input};
 
 /// What the model asked for in `timeout` is capped here; without one, a command gets the default.
@@ -41,12 +41,79 @@ struct Running {
     command: String,
     /// Set by `TaskStop`, so that the output file says who ended the command.
     stopped: Arc<AtomicBool>,
+    /// The session that started it.
+    session: String,
+    streams: Streams,
 }
 
 /// A command that was started: where its output goes.
 pub struct Started {
     pub id: String,
     pub output: PathBuf,
+}
+
+/// Where the output of a spawned command goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Streams {
+    /// Both streams to the output file: a background command.
+    File,
+    /// Both streams to the caller, which reads them from [`Spawned::child`] and writes the output
+    /// file itself: a monitor.
+    Piped,
+}
+
+/// A command [`Shells::spawn`] started, listed among the running tasks until dropped.
+pub(crate) struct Spawned {
+    pub(crate) id: String,
+    pub(crate) output: PathBuf,
+    pub(crate) child: tokio::process::Child,
+    /// The process group of the command, which [`kill_group`] ends.
+    pub(crate) pid: u32,
+    /// Set by `TaskStop`.
+    pub(crate) stopped: Arc<AtomicBool>,
+    /// The session the command reports to, when the shells announce their commands.
+    pub(crate) announce: Option<Announce>,
+    pub(crate) listed: Listed,
+}
+
+/// The session a background task reports to, which waits on the task until this is dropped.
+pub(crate) struct Announce {
+    background: Arc<Background>,
+    session: String,
+    hold: Hold,
+}
+
+impl Announce {
+    /// Tells the session of an event while the task runs on.
+    pub(crate) fn post(&self, report: Finished) {
+        self.background.post(&self.session, report);
+    }
+
+    /// The task ended with `report`.
+    pub(crate) fn finish(self, report: Finished) {
+        self.post(report);
+    }
+}
+
+impl Drop for Announce {
+    fn drop(&mut self) {
+        self.background.release(&self.session, self.hold);
+    }
+}
+
+/// Removes its task from the running ones when dropped.
+pub(crate) struct Listed {
+    running: Arc<Mutex<HashMap<String, Running>>>,
+    id: String,
+}
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        self.running
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&self.id);
+    }
 }
 
 impl Shells {
@@ -70,62 +137,111 @@ impl Shells {
         })
     }
 
-    /// Runs `command` detached, with both output streams in a file. `after` runs once the command
-    /// is over and may return a note for the end of that file (what the sandbox refused).
-    pub fn start(
+    /// Starts `command` detached, in a process group of its own, with a new output file, which
+    /// receives both its streams unless they are [`Streams::Piped`]. It is listed among the
+    /// running tasks, which `TaskStop` ends, until the [`Spawned`] is dropped.
+    pub(crate) fn spawn(
         &self,
         mut command: Command,
         label: &str,
-        limit: Duration,
-        after: impl FnOnce() -> Option<String> + Send + 'static,
-    ) -> Result<Started, String> {
+        streams: Streams,
+    ) -> Result<Spawned, String> {
         let id = format!("b{}", self.next.fetch_add(1, Ordering::Relaxed));
         let output = self.dir.join(format!("{id}.output"));
-        let spawned = create_output(&self.dir, &output)
+        let child = create_output(&self.dir, &output)
             .map_err(|err| format!("Cannot create the output file {}: {err}", output.display()))
             .and_then(|file| {
-                let again = file.try_clone().map_err(|err| {
-                    format!("Cannot open the output file {}: {err}", output.display())
-                })?;
+                let (out, err) = match streams {
+                    Streams::File => {
+                        let again = file.try_clone().map_err(|err| {
+                            format!("Cannot open the output file {}: {err}", output.display())
+                        })?;
+                        (Stdio::from(file), Stdio::from(again))
+                    }
+                    Streams::Piped => (Stdio::piped(), Stdio::piped()),
+                };
                 command
                     .stdin(Stdio::null())
-                    .stdout(file)
-                    .stderr(again)
+                    .stdout(out)
+                    .stderr(err)
                     .kill_on_drop(true)
                     .process_group(0)
                     .spawn()
                     .map_err(|err| format!("Failed to start bash: {err}"))
-            });
-        let mut child = match spawned {
-            Ok(child) => child,
-            Err(error) => {
-                after();
-                return Err(error);
-            }
-        };
+            })?;
         let pid = child.id().unwrap_or_default();
         let stopped = Arc::new(AtomicBool::new(false));
+        let session = CALLER
+            .try_with(|caller| caller.session.to_string())
+            .unwrap_or_default();
         self.lock().insert(
             id.clone(),
             Running {
                 pid,
                 command: label.to_string(),
                 stopped: stopped.clone(),
+                session: session.clone(),
+                streams,
             },
         );
-
-        let running = self.running.clone();
-        let task = id.clone();
-        let path = output.clone();
-        let cap = OutputCap::default();
+        let hold = match streams {
+            Streams::File => Hold::Task,
+            Streams::Piped => Hold::Monitor,
+        };
         let announce = self.background.clone().map(|background| {
-            let session = CALLER
-                .try_with(|caller| caller.session.clone())
-                .unwrap_or_default();
-            background.launch(&session);
-            (background, session, label.to_string())
+            background.hold(&session, hold);
+            Announce {
+                background,
+                session,
+                hold,
+            }
         });
+        Ok(Spawned {
+            listed: Listed {
+                running: self.running.clone(),
+                id: id.clone(),
+            },
+            id,
+            output,
+            child,
+            pid,
+            stopped,
+            announce,
+        })
+    }
+
+    /// Runs `command` detached, with both output streams in a file. `after` runs once the command
+    /// is over and may return a note for the end of that file (what the sandbox refused).
+    pub fn start(
+        &self,
+        command: Command,
+        label: &str,
+        limit: Duration,
+        after: impl FnOnce() -> Option<String> + Send + 'static,
+    ) -> Result<Started, String> {
+        let spawned = match self.spawn(command, label, Streams::File) {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                after();
+                return Err(error);
+            }
+        };
+        let started = Started {
+            id: spawned.id.clone(),
+            output: spawned.output.clone(),
+        };
+        let cap = OutputCap::default();
+        let label = label.to_string();
         tokio::spawn(async move {
+            let Spawned {
+                id,
+                output: path,
+                mut child,
+                pid,
+                stopped,
+                announce,
+                listed,
+            } = spawned;
             let status = tokio::select! {
                 status = child.wait() => Ok(status),
                 () = tokio::time::sleep(limit) => {
@@ -153,23 +269,13 @@ impl Shells {
             };
             let note = after().map(|note| format!("\n{note}")).unwrap_or_default();
             append(&path, &format!("{note}\n{end}\n"));
-            running
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .remove(&task);
-            if let Some((background, session, description)) = announce {
-                background.finish(
-                    &session,
-                    Finished {
-                        id: task,
-                        description,
-                        outcome: if success { Ok(end) } else { Err(end) },
-                        output: Some(path),
-                    },
-                );
+            drop(listed);
+            if let Some(announce) = announce {
+                let outcome = if success { Ok(end) } else { Err(end) };
+                announce.finish(Finished::command(id, label, outcome, &path));
             }
         });
-        Ok(Started { id, output })
+        Ok(started)
     }
 
     /// Kills the command and its children; the error lists what runs.
@@ -192,6 +298,17 @@ impl Shells {
             "Successfully stopped task: {id} ({})",
             task.command
         ))
+    }
+
+    /// Stops the monitors `session` started: a session that the person left (`/clear`) is told
+    /// of nothing more. Its background commands run on, their output in their files.
+    pub fn stop_monitors(&self, session: &str) {
+        for task in self.lock().values() {
+            if task.session == session && task.streams == Streams::Piped {
+                task.stopped.store(true, Ordering::Relaxed);
+                kill_group(task.pid);
+            }
+        }
     }
 
     /// Kills every command that still runs: the end of a `-p` session.
@@ -270,8 +387,8 @@ impl Tool for TaskStop {
             defer_loading: false,
             name: "TaskStop".into(),
             description: "Stops a running background task by its ID: a Bash command started \
-                with run_in_background. The command and the processes it started are killed. \
-                Its output file keeps what it wrote."
+                with run_in_background, or a Monitor. The command and the processes it started \
+                are killed. Its output file keeps what it wrote."
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -366,7 +483,7 @@ mod tests {
             })
             .await
             .unwrap();
-        let finished = background.wait("s").await;
+        let finished = background.wait("s", true).await;
 
         assert_eq!(finished.len(), 1);
         assert_eq!(
@@ -387,7 +504,7 @@ mod tests {
             "{notification}"
         );
         assert!(
-            background.wait("s").await.is_empty(),
+            background.wait("s", true).await.is_empty(),
             "nothing left to wait for"
         );
     }

@@ -20,6 +20,7 @@ pub(crate) enum EditTool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToolKind {
+    /// `Bash`, and `Monitor`, whose script is a command checked as Bash's are.
     Bash,
     Read(ReadTool),
     Edit(EditTool),
@@ -38,7 +39,7 @@ pub(crate) enum ToolKind {
 impl ToolKind {
     pub(crate) fn of(name: &str) -> Self {
         match name {
-            "Bash" => Self::Bash,
+            "Bash" | "Monitor" => Self::Bash,
             "Read" => Self::Read(ReadTool::Read),
             "Grep" => Self::Read(ReadTool::Grep),
             "Glob" => Self::Read(ReadTool::Glob),

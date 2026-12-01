@@ -1596,3 +1596,29 @@ fn the_environment_file_is_sealed_even_in_bypass() {
     )));
     assert!(is_allow(&bash(&policy, "cat env.sh")));
 }
+
+#[test]
+fn a_monitor_script_is_judged_as_a_bash_command() {
+    let monitor = |policy: &Policy, command: &str| {
+        policy.check(
+            "Monitor",
+            &json!({ "command": command, "description": "d" }),
+        )
+    };
+    let policy = make(
+        Mode::Default,
+        Rules {
+            allow: &["Bash(tail:*)", "Monitor(gh pr checks:*)"],
+            deny: &["Bash(rm:*)"],
+            ..Rules::default()
+        },
+    );
+    assert!(is_allow(&monitor(&policy, "tail -f log")));
+    assert!(is_allow(&monitor(&policy, "gh pr checks 12")));
+    assert!(is_deny(&monitor(&policy, "tail -f log; rm -rf /")));
+    assert!(is_ask(&monitor(&policy, "curl example.com")));
+    // A Monitor rule allows monitors only.
+    assert!(is_ask(&bash(&policy, "gh pr checks 12")));
+    // Redirects are paths the script writes.
+    assert!(is_ask(&monitor(&policy, "tail -f log > /etc/passwd")));
+}

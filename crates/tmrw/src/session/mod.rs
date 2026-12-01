@@ -324,6 +324,9 @@ impl Harness {
         // `claude -p` disables the plan tools: nobody is there to approve.
         let disabled = match audience {
             Audience::Terminal => {
+                // A person may prompt: a turn ends while monitors run, and what they report
+                // later starts a turn of its own.
+                services.background().wake_between_turns();
                 services.deferred().add([
                     Arc::new(Guarded::new(
                         planning::EnterPlanMode::new(plans.clone()),
@@ -412,6 +415,7 @@ impl Harness {
             active,
             checkpoints: checkpoints.clone(),
             boards,
+            shells: services.shells(),
             session: session_id.clone(),
             model: model.clone(),
         });

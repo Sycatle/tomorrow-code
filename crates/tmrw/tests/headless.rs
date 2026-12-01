@@ -553,6 +553,7 @@ async fn stream_json_with_a_tool_matches_the_recorded_sequence_and_shapes() {
             "TaskStop",
             "Task",
             "ToolSearch",
+            "Monitor",
             "TaskCreate",
             "TaskGet",
             "TaskList",
@@ -2076,7 +2077,8 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
     assert_eq!(requests.len(), 3);
 
     // The request lists the 11 tools that are not deferred, ToolSearch the last of them, then the
-    // deferred ones by name, all marked `defer_loading`: the four task tools and the 50 MCP tools.
+    // deferred ones by name, all marked `defer_loading`: Monitor, the four task tools and the 50
+    // MCP tools.
     let tools = &requests[0].tools;
     let (open, deferred) = tools.split_at(11);
     assert_eq!(
@@ -2084,7 +2086,7 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
         Some("ToolSearch")
     );
     assert!(open.iter().all(|tool| !tool.defer_loading));
-    assert_eq!(deferred.len(), 54);
+    assert_eq!(deferred.len(), 55);
     assert!(
         deferred.iter().all(|tool| tool.defer_loading),
         "{:?}",
@@ -2095,11 +2097,11 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
         .map(|tool| tool.name.as_str())
         .collect::<Vec<_>>();
     assert_eq!(
-        names[..4],
-        ["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]
+        names[..5],
+        ["Monitor", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]
     );
     assert!(
-        names[4..]
+        names[5..]
             .iter()
             .all(|name| name.starts_with("mcp__fake__"))
     );
@@ -2250,7 +2252,7 @@ async fn an_mcp_tool_goes_through_the_policy_like_any_other() {
 }
 
 #[tokio::test]
-async fn without_mcp_servers_only_the_task_tools_are_deferred() {
+async fn without_mcp_servers_only_the_built_in_deferred_tools_are_deferred() {
     let server = support::HttpServer::start(0).await;
     let sandbox = Sandbox::new();
     declare_http_server(&sandbox, &server.url);
@@ -2265,7 +2267,7 @@ async fn without_mcp_servers_only_the_task_tools_are_deferred() {
         .collect::<Vec<_>>();
     assert_eq!(
         deferred,
-        ["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]
+        ["Monitor", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]
     );
     assert!(tool_names(&strict.requests()[0]).contains(&"ToolSearch"));
     assert!(!strict.requests()[0].system.contains("MCP"));

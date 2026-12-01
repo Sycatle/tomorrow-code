@@ -108,11 +108,17 @@ impl Bash {
         }
     }
 
-    /// The script `bash -c` runs: stderr merged into stdout inside the shell, which keeps both
-    /// streams in emission order; the session's environment file; the session's directory, which
-    /// the sandbox does not start in; and, at exit, where the shell ended.
-    fn script(&self, command: &str, cwd: &Path, marker: Option<&CwdMarker>) -> String {
-        let mut script = String::from("exec 2>&1\n");
+    /// The script `bash -c` runs: stderr merged into stdout inside the shell when `merged`,
+    /// which keeps both streams in emission order; the session's environment file; the session's
+    /// directory, which the sandbox does not start in; and, at exit, where the shell ended.
+    fn script(
+        &self,
+        command: &str,
+        cwd: &Path,
+        marker: Option<&CwdMarker>,
+        merged: bool,
+    ) -> String {
+        let mut script = String::from(if merged { "exec 2>&1\n" } else { "" });
         if let Some(marker) = marker {
             script.push_str(&marker.trap());
         }
@@ -172,6 +178,67 @@ impl Bash {
     /// around a note that gives the path.
     async fn report(&self, path: &Path) -> std::io::Result<String> {
         report(path, self.max_output_chars).await
+    }
+
+    /// The process that runs `script` in `cwd`: in the sandbox, when there is one and the call
+    /// is `sandboxed`, with the run to finish once it is over and the sandbox to keep alive
+    /// until then.
+    async fn prepare(
+        &self,
+        script: &str,
+        cwd: &Path,
+        sandboxed: bool,
+    ) -> Result<(Command, Option<tmrw_sandbox::Run>, Option<Arc<Sandbox>>), String> {
+        let sandbox = self.sandbox.as_ref().filter(|_| sandboxed);
+        let (mut command, run) = match sandbox {
+            Some(sandbox) => {
+                let (command, run) = sandbox
+                    .wrap(script)
+                    .await
+                    .map_err(|err| format!("Failed to start the sandbox: {err}"))?;
+                (command, Some(run))
+            }
+            None => {
+                let mut command = Command::new("bash");
+                command.arg("-c").arg(script);
+                (command, None)
+            }
+        };
+        command.current_dir(cwd);
+        Ok((command, run, sandbox.cloned()))
+    }
+
+    /// The process of a monitor of the calling session: `command` in the session's directory,
+    /// which it does not move, always in the sandbox when there is one, with its stderr apart
+    /// from its stdout. The returned guard finishes the sandbox run once dropped
+    /// after the process, and returns what the proxy refused.
+    pub(crate) async fn watcher(&self, command: &str) -> Result<(Command, SandboxRun), String> {
+        let session = CALLER
+            .try_with(|caller| caller.session.clone())
+            .unwrap_or_default();
+        let (cwd, _) = self.dirs.current_or_reset(&session);
+        let script = self.script(command, &cwd, None, false);
+        let (command, run, sandbox) = self.prepare(&script, &cwd, true).await?;
+        Ok((
+            command,
+            SandboxRun {
+                run,
+                _sandbox: sandbox,
+            },
+        ))
+    }
+}
+
+/// The sandbox of a command that runs on after its call: kept alive until [`Self::finish`].
+pub(crate) struct SandboxRun {
+    run: Option<tmrw_sandbox::Run>,
+    _sandbox: Option<Arc<Sandbox>>,
+}
+
+impl SandboxRun {
+    /// The connections the proxy refused while the command ran.
+    pub(crate) fn finish(self) -> Vec<tmrw_sandbox::Blocked> {
+        finish(self.run)
     }
 }
 
@@ -251,26 +318,9 @@ impl Tool for Bash {
             // The shell says where it ended, for the next command to start there. A command in
             // the background does not move the session.
             let marker = (!input.run_in_background).then(CwdMarker::new);
-            let script = self.script(&input.command, &cwd, marker.as_ref());
-            let sandbox = self
-                .sandbox
-                .as_ref()
-                .filter(|_| input.dangerously_disable_sandbox != Some(true));
-            let (mut command, run) = match sandbox {
-                Some(sandbox) => {
-                    let (command, run) = sandbox
-                        .wrap(&script)
-                        .await
-                        .map_err(|err| format!("Failed to start the sandbox: {err}"))?;
-                    (command, Some(run))
-                }
-                None => {
-                    let mut command = Command::new("bash");
-                    command.arg("-c").arg(&script);
-                    (command, None)
-                }
-            };
-            command.current_dir(&cwd);
+            let script = self.script(&input.command, &cwd, marker.as_ref(), true);
+            let sandboxed = input.dangerously_disable_sandbox != Some(true);
+            let (command, run, sandbox) = self.prepare(&script, &cwd, sandboxed).await?;
             if input.run_in_background {
                 let shells = self
                     .shells
@@ -282,7 +332,6 @@ impl Tool for Bash {
                     .min(MAX_LIMIT);
                 // The proxy and the runtime directory live as long as the sandbox: a background
                 // command keeps it alive until it ends.
-                let sandbox = sandbox.cloned();
                 let started = shells.start(command, &input.command, limit, move || {
                     let _sandbox = sandbox;
                     let blocked = finish(run);
@@ -313,6 +362,7 @@ impl Tool for Bash {
                     return Err(format!("Cannot create the output file: {err}"));
                 }
             };
+            let mut command = command;
             let spawned = file.try_clone().and_then(|again| {
                 command
                     .stdin(Stdio::null())

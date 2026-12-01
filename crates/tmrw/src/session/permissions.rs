@@ -458,8 +458,8 @@ impl Permissions {
     /// that would ask, what `PermissionRequest` hooks or the person answer: the input the tool
     /// runs with. A hook's `allow` skips what the mode alone would ask, not an ask or deny rule
     /// nor a protected path; its `ask` puts a call the policy allows to the person. Relative
-    /// paths are where the session's shell is now. Bash gets `dangerouslyDisableSandbox` set
-    /// from the policy, so that an excluded command leaves the sandbox and a request the
+    /// paths are where the session's shell is now. Bash gets
+    /// `dangerouslyDisableSandbox` set from the policy, so that an excluded command leaves the sandbox and a request the
     /// settings do not allow is ignored.
     async fn admit(
         &self,

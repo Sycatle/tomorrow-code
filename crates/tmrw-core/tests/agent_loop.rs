@@ -1839,3 +1839,67 @@ async fn an_async_rewake_hook_that_exits_2_wakes_the_idle_session() {
         }]
     );
 }
+
+#[tokio::test]
+async fn a_turn_ends_while_a_monitor_runs_and_its_event_starts_a_turn_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let background = tmrw_tools::Background::new();
+    background.wake_between_turns();
+    let shells = tmrw_tools::Shells::announced(dir.path().join("tasks"), background.clone());
+    let cwd = dir.path().to_path_buf();
+    let tools: tmrw_core::ToolFactory = {
+        let (background, shells) = (background.clone(), shells.clone());
+        Arc::new(move || {
+            let mut tools = ToolRegistry::core(&cwd);
+            tools.register(tmrw_tools::Monitor::new(
+                tmrw_tools::Bash::new(cwd.clone()),
+                shells.clone(),
+            ));
+            tools.set_background(background.clone());
+            tools
+        })
+    };
+    let watch = json!({
+        "command": "sleep 1; echo hit; exec sleep 30",
+        "description": "probe",
+        "timeout_ms": 60000
+    });
+    let provider = ScriptedProvider::new(vec![
+        tool_reply("toolu_1", "Monitor", watch, usage(10, 2)),
+        text_reply("Watching.", 10, 2),
+        text_reply("It hit.", 10, 2),
+    ]);
+    let mut core = Harness::open(AgentConfig {
+        tools,
+        ..config(provider.clone(), dir.path())
+    });
+
+    core.prompt("watch it").await;
+    let first = core.turn().await;
+    assert!(
+        matches!(first.last(), Some(Event::TurnEnd { .. })),
+        "{first:?}"
+    );
+    assert_eq!(
+        provider.requests().len(),
+        2,
+        "the turn ended before the event"
+    );
+
+    let woken = core.turn().await;
+    assert!(
+        woken
+            .iter()
+            .any(|event| matches!(event, Event::BackgroundResult { content, .. } if content.text() == "hit")),
+        "{woken:?}"
+    );
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 3);
+    let last = sent(&requests[2]).pop().unwrap();
+    assert_eq!(last.role, Role::User);
+    let ContentBlock::Text { text } = &last.content[0] else {
+        panic!("{last:?}");
+    };
+    assert!(text.contains("<event>hit</event>"), "{text}");
+    shells.kill_all();
+}

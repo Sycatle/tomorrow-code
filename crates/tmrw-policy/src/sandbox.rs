@@ -493,4 +493,29 @@ mod tests {
         assert_eq!(locked.bash_run(&escape), Confinement::Sandboxed);
         assert_eq!(locked.check("Bash", &escape), Decision::Allow);
     }
+
+    #[test]
+    fn a_monitor_leaving_the_sandbox_is_always_asked_and_never_auto_allowed() {
+        let escape = serde_json::json!({
+            "command": "ls", "description": "d", "dangerouslyDisableSandbox": true
+        });
+        let settings =
+            serde_json::json!({ "sandbox": { "enabled": true, "autoAllowBashIfSandboxed": true }});
+        for mode in [Mode::Default, Mode::AcceptEdits, Mode::BypassPermissions] {
+            let decision = policy(mode, settings.clone()).check("Monitor", &escape);
+            assert!(
+                matches!(
+                    &decision,
+                    Decision::Ask(ask) if ask.kind() == AskKind::SandboxEscape
+                        && ask.reason().contains("Monitor needs the sandbox_escape")
+                ),
+                "{mode:?}: {decision:?}"
+            );
+        }
+        // The sandbox alone allows a Bash command, not a monitor.
+        let plain = serde_json::json!({ "command": "ls", "description": "d" });
+        let auto = policy(Mode::Default, settings);
+        assert_eq!(auto.check("Bash", &plain), Decision::Allow);
+        assert!(matches!(auto.check("Monitor", &plain), Decision::Ask(_)));
+    }
 }

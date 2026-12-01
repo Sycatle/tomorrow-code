@@ -210,6 +210,7 @@ impl Core {
             relay: Relay::new(&self.context.relay),
             warmer: None,
             caller,
+            reported: 0,
         };
         tokio::spawn(run_session(session, command_rx, desk, self.start));
         (command_tx, event_rx)
@@ -263,7 +264,13 @@ pub(crate) struct Session {
     pub(crate) caller: (Arc<str>, Arc<str>),
     /// The hooks of its prompts and turns.
     pub(crate) hooks: SessionHooks,
+    /// The turns that reports of monitors started since the last prompt.
+    pub(crate) reported: u32,
 }
+
+/// The turns that reports of monitors may start with no prompt in between; past them the
+/// reports wait for the next prompt.
+pub(crate) const REPORTED_TURNS: u32 = 50;
 
 /// The event receiver was dropped: nobody listens, so the session stops.
 pub(crate) struct Closed;
@@ -279,6 +286,8 @@ enum Queued {
     Full,
     /// An `asyncRewake` hook woke the idle session: a turn on what it said.
     Woken,
+    /// A monitor reported to the idle session: a turn on what it said.
+    Reported,
 }
 
 impl Queued {
@@ -330,11 +339,43 @@ async fn until_interrupted<T>(
 
 /// The next command, or the wake of an `asyncRewake` hook, whichever comes first: the wake cuts
 /// the work of the wait short as a prompt does.
-async fn idle_or_woken(session: &mut Session, commands: &mut mpsc::Receiver<Command>) -> Waited {
-    let woken = session.hooks.woken();
+/// Also ends on a report of a monitor, for a session that takes them between turns: `Ok` tells a
+/// wake of hooks from one of the background.
+async fn idle_or_woken(
+    session: &mut Session,
+    commands: &mut mpsc::Receiver<Command>,
+) -> Result<Waited, Reported> {
+    let hooks = session.hooks.woken();
+    // Past the cap, what the monitors say waits for the next prompt.
+    let background = session
+        .tools
+        .background()
+        .filter(|_| session.depth == 0 && session.reported < REPORTED_TURNS)
+        .cloned();
+    let id = session.id.0.clone();
+    let reported = std::sync::atomic::AtomicBool::new(false);
+    let woken = async {
+        let reports = async {
+            match &background {
+                Some(background) => background.posted(&id).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = hooks => {}
+            () = reports => reported.store(true, std::sync::atomic::Ordering::Relaxed),
+        }
+    };
     tokio::pin!(woken);
-    session.idle(commands, woken).await
+    let waited = session.idle(commands, woken).await;
+    match (&waited, reported.load(std::sync::atomic::Ordering::Relaxed)) {
+        (Waited::Woken, true) => Err(Reported),
+        _ => Ok(waited),
+    }
 }
+
+/// A monitor reported to a session between its turns.
+struct Reported;
 
 async fn run_session(
     mut session: Session,
@@ -361,9 +402,10 @@ async fn run_session(
             Some(next) => next,
             None if !commands_open => return,
             None => match idle_or_woken(&mut session, &mut commands).await {
-                Waited::Woken => Queued::Woken,
-                Waited::Command(None) => return,
-                Waited::Command(Some(command)) => match command {
+                Err(Reported) => Queued::Reported,
+                Ok(Waited::Woken) => Queued::Woken,
+                Ok(Waited::Command(None)) => return,
+                Ok(Waited::Command(Some(command))) => match command {
                     Command::Interrupt => continue,
                     Command::Permission { id, answer } => {
                         desk.answer(&id, answer);
@@ -406,6 +448,7 @@ async fn run_session(
                                 return;
                             }
                             turn = true;
+                            session.reported = 0;
                             session.record_prompt(text, images).await;
                             until_interrupted(
                                 session.run_turn(),
@@ -436,6 +479,26 @@ async fn run_session(
                 }
                 turn = true;
                 session.woken().await;
+                until_interrupted(
+                    session.run_turn(),
+                    &mut commands,
+                    &mut queued,
+                    &mut commands_open,
+                    &desk,
+                )
+                .await
+            }
+            Queued::Reported => {
+                if session.on_prompt().await.is_err() {
+                    return;
+                }
+                match session.reports().await {
+                    Err(Closed) => return,
+                    Ok(false) => continue,
+                    Ok(true) => {}
+                }
+                session.reported += 1;
+                turn = true;
                 until_interrupted(
                     session.run_turn(),
                     &mut commands,
@@ -747,7 +810,11 @@ impl Session {
         tools_since_stop: &mut bool,
     ) -> Result<Option<Event>, Closed> {
         let finished = match self.tools.background() {
-            Some(background) => background.wait(&self.id.0).await,
+            // A main session that takes reports between turns does not wait for its monitors.
+            Some(background) => {
+                let monitors = self.depth > 0 || !background.wakes_between_turns();
+                background.wait(&self.id.0, monitors).await
+            }
             None => Vec::new(),
         };
         if finished.is_empty() {
@@ -816,6 +883,25 @@ impl Session {
 
     /// An `asyncRewake` hook woke the session: what the background hooks said opens the turn,
     /// as system reminders.
+    /// Records what the background reported since the last turn, as the message a turn of its
+    /// own answers. `Ok(false)` when there is nothing.
+    pub(crate) async fn reports(&mut self) -> Result<bool, Closed> {
+        let reports = match self.tools.background() {
+            Some(background) => background.drain(&self.id.0),
+            None => Vec::new(),
+        };
+        if reports.is_empty() {
+            return Ok(false);
+        }
+        let content = self.notify(reports).await?;
+        self.record(Message {
+            role: Role::User,
+            content,
+        })
+        .await;
+        Ok(true)
+    }
+
     pub(crate) async fn woken(&mut self) {
         let content = self
             .hooks
@@ -1070,7 +1156,7 @@ impl Session {
             })
             .await?;
             blocks.push(ContentBlock::Text {
-                text: item.notification(),
+                text: item.notification().to_owned(),
             });
         }
         Ok(blocks)

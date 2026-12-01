@@ -114,8 +114,13 @@ impl Rule {
     pub(crate) fn names(&self, tool: &str) -> bool {
         let rule = self.tool.as_str();
         let (rule_kind, kind) = (ToolKind::of(rule), ToolKind::of(tool));
-        // `Agent` is the new name of `Task`: a rule written with either names both.
-        if rule == tool || (rule_kind == ToolKind::Agent && kind == ToolKind::Agent) {
+        // `Agent` is the new name of `Task`: a rule written with either names both. A `Bash`
+        // rule also judges the script of a `Monitor`, as in Claude Code; a `Monitor` rule names
+        // only monitors.
+        if rule == tool
+            || (rule_kind == ToolKind::Agent && kind == ToolKind::Agent)
+            || (rule == "Bash" && tool == "Monitor")
+        {
             return true;
         }
         if kind == ToolKind::Mcp {
@@ -258,6 +263,8 @@ mod tests {
         assert!(rule(Behavior::Allow, "Edit").names("Write"));
         assert!(!rule(Behavior::Allow, "Write").names("Edit"));
         assert!(!rule(Behavior::Allow, "Read").names("Edit"));
+        assert!(rule(Behavior::Deny, "Bash").names("Monitor"));
+        assert!(!rule(Behavior::Allow, "Monitor").names("Bash"));
     }
 
     #[test]
