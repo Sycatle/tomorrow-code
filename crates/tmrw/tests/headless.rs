@@ -548,11 +548,15 @@ async fn stream_json_with_a_tool_matches_the_recorded_sequence_and_shapes() {
             "Bash",
             "Edit",
             "Write",
-            "TodoWrite",
             "WebFetch",
             "NotebookEdit",
             "TaskStop",
-            "Task"
+            "Task",
+            "ToolSearch",
+            "TaskCreate",
+            "TaskGet",
+            "TaskList",
+            "TaskUpdate"
         ])
     );
     assert_eq!(lines[0]["permissionMode"], "default");
@@ -1964,22 +1968,33 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
     let requests = provider.requests();
     assert_eq!(requests.len(), 3);
 
-    // The request lists the 12 tools that are not deferred, ToolSearch the last of them, then the
-    // 50 MCP tools, all marked `defer_loading`.
+    // The request lists the 11 tools that are not deferred, ToolSearch the last of them, then the
+    // deferred ones by name, all marked `defer_loading`: the four task tools and the 50 MCP tools.
     let tools = &requests[0].tools;
-    let (open, deferred) = tools.split_at(12);
+    let (open, deferred) = tools.split_at(11);
     assert_eq!(
         open.last().map(|tool| tool.name.as_str()),
         Some("ToolSearch")
     );
     assert!(open.iter().all(|tool| !tool.defer_loading));
-    assert_eq!(deferred.len(), 50);
+    assert_eq!(deferred.len(), 54);
     assert!(
-        deferred
-            .iter()
-            .all(|tool| tool.defer_loading && tool.name.starts_with("mcp__fake__")),
+        deferred.iter().all(|tool| tool.defer_loading),
         "{:?}",
         tool_names(&requests[0])
+    );
+    let names = deferred
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names[..4],
+        ["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]
+    );
+    assert!(
+        names[4..]
+            .iter()
+            .all(|name| name.starts_with("mcp__fake__"))
     );
 
     // Loading a tool changes neither the tools, nor the system prompt, nor the earlier messages:
@@ -2128,14 +2143,24 @@ async fn an_mcp_tool_goes_through_the_policy_like_any_other() {
 }
 
 #[tokio::test]
-async fn without_mcp_servers_the_request_has_no_tool_search() {
+async fn without_mcp_servers_only_the_task_tools_are_deferred() {
     let server = support::HttpServer::start(0).await;
     let sandbox = Sandbox::new();
     declare_http_server(&sandbox, &server.url);
 
     let strict = Scripted::new(vec![text_reply("ok")]);
     sandbox.run(&["go", "--strict-mcp-config"], &strict).await;
-    assert!(!tool_names(&strict.requests()[0]).contains(&"ToolSearch"));
+    let deferred = strict.requests()[0]
+        .tools
+        .iter()
+        .filter(|tool| tool.defer_loading)
+        .map(|tool| tool.name.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        deferred,
+        ["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]
+    );
+    assert!(tool_names(&strict.requests()[0]).contains(&"ToolSearch"));
     assert!(!strict.requests()[0].system.contains("MCP"));
 
     let configured = Scripted::new(vec![text_reply("ok")]);
@@ -2163,7 +2188,11 @@ async fn a_server_that_fails_is_reported_and_the_run_goes_on() {
         "{}",
         outcome.err
     );
-    assert!(!tool_names(&provider.requests()[0]).contains(&"ToolSearch"));
+    assert!(
+        !tool_names(&provider.requests()[0])
+            .iter()
+            .any(|name| name.starts_with("mcp__"))
+    );
 }
 
 #[tokio::test]
@@ -2259,7 +2288,8 @@ async fn web_search_is_a_server_tool_only_when_the_policy_lets_it_run() {
             assert_eq!(search.wire()["type"], "web_search_20250305");
             assert_eq!(search.wire()["name"], "web_search");
             // Before the tools that carry the cache breakpoint, so that nothing moves.
-            assert_eq!(names.last(), Some(&"Task"));
+            let at = |name: &str| names.iter().position(|known| *known == name);
+            assert!(at("WebSearch") < at("Task") && at("Task") < at("ToolSearch"));
         }
     }
 }

@@ -14,7 +14,7 @@ use tmrw_provider::{
     ANTHROPIC, COMPAT, ContentBlock, Effort, GEMINI, OPENAI, Provider, route, split_endpoint,
 };
 use tmrw_store::{Journal, SessionSummary};
-use tmrw_tools::Checkpoints;
+use tmrw_tools::{Checkpoints, TaskBoards};
 use tmrw_tui::{Header, Opened, SessionEntry, SessionHost, Switch};
 
 use super::plan::SessionPlan;
@@ -233,6 +233,8 @@ struct Inner {
     active: ActiveModel,
     /// The snapshots of the files, which belong to the session on the screen.
     checkpoints: Option<Arc<Checkpoints>>,
+    /// The task boards of the conversations: a resumed one gets its board back.
+    boards: TaskBoards,
     current: Mutex<Current>,
 }
 
@@ -253,6 +255,7 @@ pub(super) struct Setup {
     pub chosen: bool,
     pub active: ActiveModel,
     pub checkpoints: Option<Arc<Checkpoints>>,
+    pub boards: TaskBoards,
     pub session: String,
     pub model: String,
 }
@@ -270,6 +273,7 @@ impl Switcher {
                 chosen: setup.chosen,
                 active: setup.active,
                 checkpoints: setup.checkpoints,
+                boards: setup.boards,
                 current: Mutex::new(Current {
                     id: setup.session,
                     model: setup.model,
@@ -397,7 +401,7 @@ impl Inner {
             plan.past()
         };
         let opening = plan.opening();
-        let (id, history) = plan.begin(self.account.as_deref())?;
+        let (id, history) = plan.begin(self.account.as_deref(), &self.boards)?;
         Ok(Prepared {
             id,
             model,

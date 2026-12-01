@@ -72,7 +72,8 @@ const CARRIED_FLOOR_TOKENS: u64 = 500;
 const RECENT_DECISIONS: usize = 3;
 /// The tools whose results the provider never clears: what they say is state the session keeps
 /// using, not output it has read.
-const KEPT_TOOLS: [&str; 2] = ["TodoWrite", "AskUserQuestion"];
+/// `TaskGet` and `TaskList` are views of the list that the next update makes stale: they may go.
+const KEPT_TOOLS: [&str; 4] = ["TodoWrite", "TaskCreate", "TaskUpdate", "AskUserQuestion"];
 
 /// What the lifetime of the end of the conversation depends on besides its sizes.
 #[derive(Debug, Clone, Copy, Default)]

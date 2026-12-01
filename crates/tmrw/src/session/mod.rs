@@ -30,7 +30,7 @@ use tmrw_core::{Command, ContextPolicy, Event, SessionId, ToolOutputBudget};
 use tmrw_mcp::Settings;
 use tmrw_provider::{Effort, Provider};
 use tmrw_store::Writer;
-use tmrw_tools::{Checkpoints, ExtensionRoots, ShadowRepo, StructuredOutput, Tool};
+use tmrw_tools::{Checkpoints, ExtensionRoots, ShadowRepo, StructuredOutput, TaskBoards, Tool};
 use tmrw_tui::{SessionHost, Shell, Workspace};
 use tokio::sync::{mpsc, watch};
 
@@ -163,7 +163,8 @@ impl Harness {
             Some(schema) => Some(structured_output(schema, &env.cwd)?),
             None => None,
         };
-        let opened = plan.open(&env)?;
+        let boards = TaskBoards::default();
+        let opened = plan.open(&env, &boards)?;
         let session_id = opened.id;
         let writer = opened.writer;
 
@@ -232,6 +233,7 @@ impl Harness {
             permissions.seal(file);
         }
         let bash_length = env.vars.get("BASH_MAX_OUTPUT_LENGTH").cloned();
+        let tasks = subagents::TaskTools::from_vars(&env.vars);
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         settings.config = cli.mcp_config.clone();
         settings.strict = cli.strict_mcp_config;
@@ -299,6 +301,8 @@ impl Harness {
                 context: context.clone(),
                 selection: ToolSelection::new(cli.tools.as_deref(), &cli.disallowed_tools),
                 output,
+                tasks,
+                boards: boards.clone(),
             },
             &permissions,
             bash,
@@ -342,6 +346,7 @@ impl Harness {
             chosen: cli.provider.is_some(),
             active,
             checkpoints: checkpoints.clone(),
+            boards,
             session: session_id.clone(),
             model: model.clone(),
         });

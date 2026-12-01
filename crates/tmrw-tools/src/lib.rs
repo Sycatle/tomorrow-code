@@ -22,6 +22,7 @@ mod shell;
 mod skill;
 mod structured_output;
 mod task;
+mod tasks;
 mod todo;
 mod tool_search;
 mod walk;
@@ -58,6 +59,7 @@ pub use task::{
     AgentDef, Background, CALLER, Caller, Finished, MAX_CONCURRENT, MAX_DEPTH, Slot, Started,
     SubagentRun, SubagentRunner, Task, builtin_agents, load_agents, parse_agent,
 };
+pub use tasks::{TaskBoards, TaskCreate, TaskGet, TaskList, TaskUpdate};
 pub use todo::{Todo, TodoList, TodoStatus, TodoWrite};
 pub use tool_search::ToolSearch;
 pub use webfetch::WebFetch;

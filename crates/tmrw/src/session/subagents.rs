@@ -13,9 +13,10 @@ use tmrw_core::{
 };
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
-    ApplyPatch, Bash, Checkpointed, Checkpoints, DeferredTools, Edit, ExtensionRoots, FileState,
-    Glob, Grep, NotebookEdit, Read, Shells, Skill, SkillDef, SubagentRun, Task, TaskStop, TodoList,
-    TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, load_agents, load_skills,
+    ApplyPatch, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools, Edit, ExtensionRoots,
+    FileState, Glob, Grep, NotebookEdit, Read, Shells, Skill, SkillDef, SubagentRun, Task,
+    TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite, Tool,
+    ToolRegistry, WebFetch, WebSearch, load_agents, load_skills,
 };
 
 use super::permissions::{Guarded, Permissions};
@@ -38,6 +39,35 @@ pub struct Target {
     /// The tool the main conversation gives its answer through (`--json-schema`); subagents
     /// answer in text.
     pub output: Option<Arc<dyn Tool>>,
+    /// The task list the model keeps: Claude Code's `TaskCreate` tools, or `TodoWrite` when
+    /// `CLAUDE_CODE_ENABLE_TASKS` turns them off.
+    pub tasks: TaskTools,
+    /// The boards of the task tools, one per conversation, which a resumed session refills.
+    pub boards: TaskBoards,
+}
+
+/// Which tools hold the session's task list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskTools {
+    /// `TaskCreate`, `TaskGet`, `TaskList` and `TaskUpdate`, deferred behind `ToolSearch` as
+    /// Claude Code 2.1.330 sends them.
+    Board,
+    /// `TodoWrite`, which rewrites the whole list at each call.
+    TodoWrite,
+}
+
+impl TaskTools {
+    /// Claude Code's default, unless `CLAUDE_CODE_ENABLE_TASKS` is false.
+    pub fn from_vars(vars: &std::collections::HashMap<String, String>) -> Self {
+        match vars
+            .get("CLAUDE_CODE_ENABLE_TASKS")
+            .map(|value| value.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("0" | "false" | "no" | "off") => Self::TodoWrite,
+            _ => Self::Board,
+        }
+    }
 }
 
 /// What the session keeps of its work: the journal that records its messages, and the snapshots
@@ -82,7 +112,20 @@ pub fn registry(
         deferred: services.deferred(),
         checkpoints: recording.checkpoints,
         selection: target.selection,
+        tasks: target.tasks,
+        boards: target.boards.clone(),
     });
+    if target.tasks == TaskTools::Board {
+        // Deferred, after the cache breakpoint, as in Claude Code; the tools find the board of
+        // each call's conversation, so the main conversation and the subagents share them.
+        let boards = target.boards;
+        services.deferred().add([
+            Arc::new(Guarded::new(TaskCreate::new(boards.clone()), permissions)) as Arc<dyn Tool>,
+            Arc::new(Guarded::new(TaskGet::new(boards.clone()), permissions)),
+            Arc::new(Guarded::new(TaskList::new(boards.clone()), permissions)),
+            Arc::new(Guarded::new(TaskUpdate::new(boards), permissions)),
+        ]);
+    }
     let runner = Subagents::new(
         host.clone(),
         background.clone(),
@@ -142,6 +185,9 @@ struct Host {
     deferred: DeferredTools,
     checkpoints: Option<Arc<Checkpoints>>,
     selection: ToolSelection,
+    tasks: TaskTools,
+    /// A subagent is put on the board of the conversation that launches it.
+    boards: TaskBoards,
 }
 
 impl Host {
@@ -182,10 +228,13 @@ impl Host {
         if profile.tools() == ToolSet::Core {
             return tools;
         }
-        tools.register(Guarded::new(
-            TodoWrite::new(TodoList::default()),
-            &self.permissions,
-        ));
+        // The task tools are deferred (see `registry`); `TodoWrite` stays in the core.
+        if self.tasks == TaskTools::TodoWrite {
+            tools.register(Guarded::new(
+                TodoWrite::new(TodoList::default()),
+                &self.permissions,
+            ));
+        }
         // The page reader calls the raw provider: its tokens stay out of the run's turn statistics.
         tools.register(Guarded::new(
             WebFetch::new(
@@ -238,8 +287,13 @@ impl SubagentHost for Host {
     }
 
     fn open(&self, run: &SubagentRun) -> Result<Child, String> {
+        let id = super::uuid();
+        // Opened within the call of its parent: it shares the parent's task board.
+        if let Ok(parent) = CALLER.try_with(|caller| caller.session.clone()) {
+            self.boards.adopt(&id, &parent);
+        }
         Ok(Child {
-            id: super::uuid(),
+            id,
             // The working directory is in the environment block the child opens with.
             system: run.agent.prompt.clone(),
         })

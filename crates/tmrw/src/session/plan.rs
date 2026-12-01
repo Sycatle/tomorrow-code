@@ -6,6 +6,8 @@ use tmrw_core::{JournaledEdit, JournaledMessage, ResumedHistory, SessionId};
 use tmrw_provider::{ContentBlock, Message};
 use tmrw_store::{Journal, Writer};
 
+use tmrw_tools::TaskBoards;
+
 use super::switcher::Opening;
 use super::{Env, uuid};
 use crate::cli::Cli;
@@ -202,8 +204,8 @@ impl SessionPlan {
     }
 
     /// Records the session in the journal under `account` and starts the writer the session uses.
-    pub(super) fn open(self, env: &Env) -> Result<Opened, String> {
-        let (id, history) = self.begin(env.account.as_deref())?;
+    pub(super) fn open(self, env: &Env, boards: &TaskBoards) -> Result<Opened, String> {
+        let (id, history) = self.begin(env.account.as_deref(), boards)?;
         let writer = Writer::start(&env.journal)
             .map_err(|error| format!("cannot open the journal: {error}"))?;
         Ok(Opened {
@@ -214,8 +216,13 @@ impl SessionPlan {
     }
 
     /// Records the session in the journal under `account`, for a client whose writer already
-    /// runs. Returns the id and the history the session starts from.
-    pub(super) fn begin(self, account: Option<&str>) -> Result<(String, ResumedHistory), String> {
+    /// runs. Returns the id and the history the session starts from. The task board of a resumed
+    /// session is rebuilt in `boards` from every call its journal holds, compacted away or not.
+    pub(super) fn begin(
+        self,
+        account: Option<&str>,
+        boards: &TaskBoards,
+    ) -> Result<(String, ResumedHistory), String> {
         let Self {
             id,
             cwd,
@@ -223,6 +230,13 @@ impl SessionPlan {
             rows,
             edits,
         } = self;
+        let calls = task_calls(&rows);
+        boards.replay(
+            &id,
+            calls
+                .iter()
+                .map(|(tool, input, result)| (tool.as_str(), input, result.as_str())),
+        );
         // Before anything is written: a journal that cannot be read leaves no trace.
         let history = ResumedHistory::replay(&SessionId(id.clone()), rows, edits)
             .map_err(|error| format!("cannot read the journal: {error}"))?;
@@ -235,4 +249,36 @@ impl SessionPlan {
             .map_err(|error| format!("cannot write the journal: {error}"))?;
         Ok((id, history))
     }
+}
+
+/// The calls of the task tools in `rows`, with the text of the result each one got, in order.
+/// A call that failed, or that has no result, is left out.
+fn task_calls(rows: &[JournaledMessage]) -> Vec<(String, serde_json::Value, String)> {
+    let mut asked = std::collections::HashMap::new();
+    let mut calls = Vec::new();
+    for row in rows {
+        let Ok(blocks) = serde_json::from_str::<Vec<ContentBlock>>(&row.json) else {
+            continue;
+        };
+        for block in blocks {
+            match block {
+                ContentBlock::ToolUse { id, name, input }
+                    if matches!(name.as_str(), "TaskCreate" | "TaskUpdate") =>
+                {
+                    asked.insert(id, (name, input));
+                }
+                ContentBlock::ToolResult {
+                    tool_use_id,
+                    content,
+                    is_error: false,
+                } => {
+                    if let Some((name, input)) = asked.remove(&tool_use_id) {
+                        calls.push((name, input, content.text()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    calls
 }

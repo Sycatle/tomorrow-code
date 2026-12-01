@@ -41,6 +41,8 @@ impl Touch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Todo {
+    /// The id `TaskCreate` gave it; `TodoWrite` gives none.
+    id: Option<String>,
     status: String,
     content: String,
 }
@@ -115,6 +117,11 @@ impl PinnedFacts {
                 }
             }
             "TodoWrite" => self.todo(input),
+            "TaskCreate" => self.task_created(input, &result.text()),
+            // A refused update is a result too: it changes nothing.
+            "TaskUpdate" if tmrw_tools::TaskUpdate::applied(&result.text()) => {
+                self.task_updated(input)
+            }
             tool if QUESTION_TOOLS.contains(&tool) => self.decide(&result.text()),
             _ => {}
         }
@@ -153,10 +160,58 @@ impl PinnedFacts {
             {
                 Some(decision) => self.decide(decision),
                 None => self.todos.push(Todo {
+                    id: None,
                     status: status.to_owned(),
                     content: clip(content),
                 }),
             }
+        }
+    }
+
+    /// A task `TaskCreate` added, under the id its result gave (`Task #3 created …`). One that
+    /// records a decision is kept as a decision.
+    fn task_created(&mut self, input: &Value, result: &str) {
+        let Some(subject) = input.get("subject").and_then(Value::as_str) else {
+            return;
+        };
+        if let Some(decision) = DECISION_PREFIXES
+            .iter()
+            .find_map(|prefix| subject.strip_prefix(prefix))
+        {
+            self.decide(decision);
+            return;
+        }
+        let id = tmrw_tools::TaskCreate::created_id(result).map(|id| id.to_string());
+        self.todos.push(Todo {
+            id,
+            status: "pending".to_owned(),
+            content: clip(subject),
+        });
+    }
+
+    /// What `TaskUpdate` changed of a task the facts know: its status or subject, or its end.
+    fn task_updated(&mut self, input: &Value) {
+        let Some(id) = input.get("taskId").and_then(Value::as_str) else {
+            return;
+        };
+        let id = id.trim_start_matches('#');
+        let Some(at) = self
+            .todos
+            .iter()
+            .position(|todo| todo.id.as_deref() == Some(id))
+        else {
+            return;
+        };
+        match input.get("status").and_then(Value::as_str) {
+            Some("deleted") => {
+                self.todos.remove(at);
+                return;
+            }
+            Some(status) => self.todos[at].status = status.to_owned(),
+            None => {}
+        }
+        if let Some(subject) = input.get("subject").and_then(Value::as_str) {
+            self.todos[at].content = clip(subject);
         }
     }
 
@@ -205,11 +260,21 @@ impl PinnedFacts {
                 .map(|decision| format!("- {decision}"))
                 .collect(),
         );
+        // The tasks still to do first; then the completed ones, the most recent first, so that
+        // the budget drops the oldest of them.
+        let open = self.todos.iter().filter(|todo| todo.status != "completed");
+        let done = self
+            .todos
+            .iter()
+            .rev()
+            .filter(|todo| todo.status == "completed");
         section(
             "Task list",
-            self.todos
-                .iter()
-                .map(|todo| format!("- [{}] {}", todo.status, todo.content))
+            open.chain(done)
+                .map(|todo| match &todo.id {
+                    Some(id) => format!("- [{}] #{id} {}", todo.status, todo.content),
+                    None => format!("- [{}] {}", todo.status, todo.content),
+                })
                 .collect(),
         );
         section(
@@ -339,5 +404,72 @@ mod tests {
         assert_eq!(block.matches("use the journal").count(), 1);
         assert!(block.len() <= (MAX_TOKENS * BYTES_PER_TOKEN) as usize);
         assert!(block.contains("use the journal"));
+    }
+
+    #[test]
+    fn the_task_tools_keep_the_list_by_id() {
+        let mut facts = PinnedFacts::default();
+        facts.absorb(&[
+            call(
+                "c1",
+                "TaskCreate",
+                json!({"subject": "Write the parser", "description": "x"}),
+            ),
+            result(
+                "c1",
+                "Task #1 created successfully: Write the parser",
+                false,
+            ),
+            call(
+                "c2",
+                "TaskCreate",
+                json!({"subject": "Test it", "description": "y"}),
+            ),
+            result("c2", "Task #2 created successfully: Test it", false),
+            call(
+                "c3",
+                "TaskCreate",
+                json!({"subject": "Decision: no regex", "description": "z"}),
+            ),
+            result(
+                "c3",
+                "Task #3 created successfully: Decision: no regex",
+                false,
+            ),
+            call(
+                "c4",
+                "TaskUpdate",
+                json!({"taskId": "1", "status": "completed"}),
+            ),
+            result("c4", "Updated task #1 status", false),
+            call(
+                "c5",
+                "TaskUpdate",
+                json!({"taskId": "2", "status": "deleted"}),
+            ),
+            result("c5", "Updated task #2 deleted", false),
+            call(
+                "c6",
+                "TaskUpdate",
+                json!({"taskId": "1", "status": "pending", "addBlocks": ["9"]}),
+            ),
+            result("c6", "Task #9 not found", false),
+        ]);
+        facts.absorb(&[
+            call(
+                "c7",
+                "TaskCreate",
+                json!({"subject": "Ship it", "description": "-"}),
+            ),
+            result("c7", "Task #4 created successfully: Ship it", false),
+        ]);
+        let text = facts.render().unwrap();
+        assert!(
+            text.find("#4 Ship it") < text.find("#1 Write the parser"),
+            "open tasks come first: {text}"
+        );
+        assert!(text.contains("- no regex"), "{text}");
+        assert!(text.contains("- [completed] #1 Write the parser"), "{text}");
+        assert!(!text.contains("Test it"), "{text}");
     }
 }
