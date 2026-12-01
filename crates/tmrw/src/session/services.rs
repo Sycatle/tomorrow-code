@@ -28,11 +28,16 @@ pub struct Progress {
     pub connecting: Vec<String>,
     /// The servers that are not connected and will not be, with why.
     pub failed: Vec<(String, String)>,
+    /// The tools left out because another one has their name.
+    pub clashes: Vec<String>,
 }
 
 impl Progress {
     fn of(roster: &Roster) -> Self {
-        let mut progress = Self::default();
+        let mut progress = Self {
+            clashes: roster.clashes(),
+            ..Self::default()
+        };
         for server in roster.servers() {
             let name = server.name;
             match server.status {
@@ -44,11 +49,12 @@ impl Progress {
         progress
     }
 
-    /// One line per server that failed, as a warning.
+    /// One line per server that failed and per tool left out, as a warning.
     pub fn problems(&self) -> Vec<String> {
         self.failed
             .iter()
             .map(|(name, why)| format!("MCP server {name} failed to connect: {why}"))
+            .chain(self.clashes.iter().cloned())
             .collect()
     }
 }
@@ -181,5 +187,26 @@ impl Pump {
         while changes.changed().await.is_ok() {
             self.drain();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_problems_are_the_failed_servers_then_the_tools_left_out() {
+        let progress = Progress {
+            failed: vec![("docs".into(), "timeout".into())],
+            clashes: vec!["MCP tool `a_b` is left out".into()],
+            ..Progress::default()
+        };
+        assert_eq!(
+            progress.problems(),
+            [
+                "MCP server docs failed to connect: timeout",
+                "MCP tool `a_b` is left out"
+            ]
+        );
     }
 }

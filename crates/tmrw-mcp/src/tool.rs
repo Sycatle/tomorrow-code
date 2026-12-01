@@ -48,10 +48,15 @@ impl McpTool {
     pub(crate) fn name(&self) -> &str {
         &self.spec.name
     }
+
+    /// Where the tool comes from, for a message: `` `a.b` of server `x` ``.
+    pub(crate) fn origin(&self) -> String {
+        format!("`{}` of server `{}`", self.original, self.server.name())
+    }
 }
 
 /// Claude Code keeps letters, digits, `_` and `-` in the names, and turns the rest into `_`.
-fn normalize(name: &str) -> String {
+pub(crate) fn normalize(name: &str) -> String {
     name.chars()
         .map(|ch| {
             if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {

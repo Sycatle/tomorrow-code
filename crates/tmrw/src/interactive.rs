@@ -221,6 +221,11 @@ async fn report(
                     let _ = updates.send(Update::Notice(Level::Warning, text));
                 }
             }
+            for clash in &now.clashes {
+                if told.insert(clash.clone()) {
+                    let _ = updates.send(Update::Notice(Level::Warning, clash.clone()));
+                }
+            }
             if progress.changed().await.is_err() {
                 return;
             }
@@ -263,15 +268,15 @@ mod tests {
     async fn a_failed_server_is_told_once_and_the_preflight_is_awaited() {
         let (sender, progress) = watch::channel(Progress {
             connecting: vec!["docs".into()],
-            failed: Vec::new(),
+            ..Progress::default()
         });
         let (updates, mut news) = mpsc::unbounded_channel();
         let preflight: Preflight = Box::pin(async { vec!["no num_ctx".to_owned()] });
         let reporter = tokio::spawn(report(progress, preflight, updates));
 
         let failed = Progress {
-            connecting: Vec::new(),
             failed: vec![("docs".into(), "timeout".into())],
+            ..Progress::default()
         };
         sender.send(failed.clone()).unwrap();
         // Same failure again, with the list changed in another way: it is not told twice.

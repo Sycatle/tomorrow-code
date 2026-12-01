@@ -10,7 +10,7 @@ use crate::config::{self, Declared, Paths, Scope};
 use crate::connect::{Connected, connect};
 use crate::output;
 use crate::server::{Changes, Server, Supervisor};
-use crate::tool::McpTool;
+use crate::tool::{McpTool, normalize};
 use crate::transport::ServerTransport;
 
 pub use crate::server::Status;
@@ -88,7 +88,7 @@ pub struct Roster {
     /// one resumption to the next.
     announced: Arc<[String]>,
     /// The tools that have arrived, in the order they did.
-    arrived: Arc<Mutex<Vec<McpTool>>>,
+    arrived: Arc<Mutex<Arrivals>>,
     /// The servers that have not answered yet.
     pending: Arc<watch::Sender<usize>>,
     changes: Changes,
@@ -119,24 +119,42 @@ impl Manager {
 
         let mut servers = BTreeMap::new();
         let mut attempts = Vec::new();
+        // The prefix `mcp__<server>__` that each server keeps, and the server that holds it. Only
+        // a server that can connect holds one: a bad entry evicts nobody and keeps its own error.
+        let mut prefixes = HashMap::<String, String>::new();
         for Declared {
             name,
             scope,
             transport,
         } in config.servers
         {
+            let failed = |why: String| {
+                Arc::new(Server::failed_at_start(
+                    name.clone(),
+                    scope,
+                    changes.clone(),
+                    why,
+                ))
+            };
+            let prefix = normalize(&name);
             let server = match transport {
+                Err(error) => failed(error),
+                Ok(_) if prefix.contains("__") || prefix.ends_with('_') => failed(format!(
+                    "its name becomes `{prefix}` in the names of its tools, where `__` ends the \
+                     name of the server: a name with `__` inside or `_` at its end could be \
+                     read as another server and tool"
+                )),
+                Ok(_) if prefixes.contains_key(&prefix) => failed(format!(
+                    "its name becomes `{prefix}` in the names of its tools, like the server \
+                     `{}`, which is kept",
+                    prefixes[&prefix]
+                )),
                 Ok(transport) => {
+                    prefixes.insert(prefix, name.clone());
                     let server = Arc::new(Server::connecting(name.clone(), scope, changes.clone()));
                     attempts.push((server.clone(), transport));
                     server
                 }
-                Err(error) => Arc::new(Server::failed_at_start(
-                    name.clone(),
-                    scope,
-                    changes.clone(),
-                    error,
-                )),
             };
             servers.insert(name, server);
         }
@@ -236,14 +254,19 @@ impl Manager {
 impl Roster {
     /// The tools that have arrived, by name.
     pub fn tools(&self) -> Vec<McpTool> {
-        let mut tools = self.arrived().clone();
+        let mut tools = self.arrived().tools.clone();
         tools.sort_by(|a, b| a.name().cmp(b.name()));
         tools
     }
 
     /// The tools that arrived after the first `seen` ones: what a watcher has not taken yet.
     pub fn tools_after(&self, seen: usize) -> Vec<McpTool> {
-        self.arrived().iter().skip(seen).cloned().collect()
+        self.arrived().tools.iter().skip(seen).cloned().collect()
+    }
+
+    /// The tools left out because another one has the same name: one line for each, naming both.
+    pub fn clashes(&self) -> Vec<String> {
+        self.arrived().clashes.clone()
     }
 
     /// Every declared server with its scope and state, by name.
@@ -299,8 +322,40 @@ impl Roster {
         self.changes.notify();
     }
 
-    fn arrived(&self) -> MutexGuard<'_, Vec<McpTool>> {
+    fn arrived(&self) -> MutexGuard<'_, Arrivals> {
         self.arrived.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The tools that have arrived. A name goes to one tool only: the model could not tell two apart,
+/// and the API refuses the same name twice. Names that differ only by characters that
+/// `mcp__<server>__<tool>` replaces (`a.b` and `a_b`) are the same name. Two servers never share
+/// a name (see `Manager::launch`), so only the tools of one server can clash, and they arrive in
+/// the order the server lists them.
+#[derive(Default)]
+struct Arrivals {
+    tools: Vec<McpTool>,
+    /// The tools left out, with the one that kept their name.
+    clashes: Vec<String>,
+}
+
+impl Arrivals {
+    /// Keeps the first tool of each name and notes the others.
+    fn admit(&mut self, tools: impl IntoIterator<Item = McpTool>) {
+        for tool in tools {
+            match self.tools.iter().find(|kept| kept.name() == tool.name()) {
+                Some(kept) => {
+                    let clash = format!(
+                        "MCP tool {} is left out: it is named {}, like {}, which is kept",
+                        tool.origin(),
+                        tool.name(),
+                        kept.origin()
+                    );
+                    self.clashes.push(clash);
+                }
+                None => self.tools.push(tool),
+            }
+        }
     }
 }
 
@@ -336,7 +391,7 @@ impl Attempt {
                 // The tools are in before the server counts as answered: whoever sees the server
                 // answered finds them.
                 let arrived = tools.iter().map(|tool| McpTool::new(&server, limits, tool));
-                roster.arrived().extend(arrived);
+                roster.arrived().admit(arrived);
                 roster.answered();
                 Supervisor::new(server, transport, limits.startup_timeout, delays)
                     .run(client)
@@ -347,5 +402,46 @@ impl Attempt {
                 roster.answered();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::Changes;
+
+    fn tool(server: &Arc<Server>, name: &str) -> McpTool {
+        let tool = rmcp::model::Tool::new(name.to_owned(), "", Arc::new(Default::default()));
+        let limits = Limits::from_env(&HashMap::new());
+        McpTool::new(server, limits, &tool)
+    }
+
+    #[test]
+    fn the_first_tool_of_a_name_is_kept_and_the_others_are_named_in_a_clash() {
+        let server = |name: &str| {
+            Arc::new(Server::connecting(
+                name.into(),
+                Scope::Project,
+                Changes::new(),
+            ))
+        };
+        let (docs, wiki) = (server("docs"), server("wiki"));
+        let mut arrivals = Arrivals::default();
+
+        arrivals.admit([tool(&docs, "a.b"), tool(&docs, "a_b"), tool(&docs, "other")]);
+        arrivals.admit([tool(&wiki, "a.b")]);
+
+        let names = arrivals.tools.iter().map(McpTool::name).collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            ["mcp__docs__a_b", "mcp__docs__other", "mcp__wiki__a_b"]
+        );
+        assert_eq!(
+            arrivals.clashes,
+            [
+                "MCP tool `a_b` of server `docs` is left out: it is named mcp__docs__a_b, like \
+              `a.b` of server `docs`, which is kept"
+            ]
+        );
     }
 }

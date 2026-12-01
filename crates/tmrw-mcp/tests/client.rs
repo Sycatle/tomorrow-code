@@ -519,3 +519,74 @@ async fn a_server_cut_on_purpose_stays_cut() {
     assert!(refused.contains("disabled"), "{refused}");
     manager.shutdown().await;
 }
+
+#[tokio::test]
+async fn servers_whose_names_normalize_alike_keep_the_first_and_the_other_says_why() {
+    let project = Project::new();
+    project.mcp_json(json!({
+        "a.b": stdio(json!({})),
+        "a_b": stdio(json!({})),
+    }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+
+    assert_eq!(manager.status("a.b"), Some(Status::Connected));
+    let Some(Status::Failed(why)) = manager.status("a_b") else {
+        panic!("the second server should be left out");
+    };
+    assert!(why.contains("`a_b`") && why.contains("`a.b`"), "{why}");
+    assert!(
+        manager
+            .tools()
+            .iter()
+            .all(|tool| tool.spec().name.starts_with("mcp__a_b__"))
+    );
+    assert_eq!(manager.tools().len(), 5);
+    assert_eq!(manager.roster().pending(), 0);
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_server_that_cannot_start_does_not_take_the_prefix_of_a_valid_one() {
+    let project = Project::new();
+    project.mcp_json(json!({
+        "a.b": { "command": "${NOT_SET}" },
+        "a_b": stdio(json!({})),
+    }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+
+    assert_eq!(manager.status("a_b"), Some(Status::Connected));
+    assert_eq!(
+        manager.status("a.b"),
+        Some(Status::Failed(
+            "Missing environment variables: NOT_SET".into()
+        ))
+    );
+    assert_eq!(manager.tools().len(), 5);
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_server_name_that_could_be_read_as_another_server_and_tool_is_refused() {
+    let project = Project::new();
+    project.mcp_json(json!({
+        "a": stdio(json!({})),
+        "a__b": stdio(json!({})),
+        "a_": stdio(json!({})),
+    }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+
+    assert_eq!(manager.status("a"), Some(Status::Connected));
+    for name in ["a__b", "a_"] {
+        let Some(Status::Failed(why)) = manager.status(name) else {
+            panic!("{name} should be refused");
+        };
+        assert!(why.contains(&format!("`{name}`")), "{why}");
+    }
+    assert!(
+        manager
+            .tools()
+            .iter()
+            .all(|tool| tool.spec().name.starts_with("mcp__a__"))
+    );
+    manager.shutdown().await;
+}
