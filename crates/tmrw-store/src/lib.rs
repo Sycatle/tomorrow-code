@@ -7,9 +7,9 @@
 mod writer;
 
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
 use tmrw_provider::{AccountSwitch, CacheTurn, MissCause, Role, SharedMessage};
 
 pub use tmrw_core::INTERRUPTED;
@@ -473,6 +473,9 @@ impl Journal {
     }
 }
 
+/// How long a connection waits for another one to release the journal.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// A connection with the schema migrated. WAL with `synchronous = NORMAL`: a commit survives
 /// the process being killed; only a power loss may take the last ones.
 fn connect(path: &Path) -> Result<Connection, Error> {
@@ -481,12 +484,30 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     }
     let mut conn = Connection::open(path)?;
     restrict_file(path)?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
-    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    enable_wal(&conn)?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.execute_batch(SCHEMA)?;
     migrate(&mut conn)?;
     Ok(conn)
+}
+
+/// Switches the journal to WAL, which stays in the file. A new or old journal is not in WAL yet:
+/// the switch reads its header, then takes the write lock, and SQLite answers `SQLITE_BUSY`
+/// at once, without the busy timeout, to a connection that another one beat to it (two processes
+/// that start together, or a thread and the writer). So the switch is retried until the timeout.
+fn enable_wal(conn: &Connection) -> Result<(), Error> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match conn.pragma_update(None, "journal_mode", "WAL") {
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if error.code == ErrorCode::DatabaseBusy && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            done => return Ok(done?),
+        }
+    }
 }
 
 /// In one transaction that takes the write lock first: a process that starts meanwhile waits
