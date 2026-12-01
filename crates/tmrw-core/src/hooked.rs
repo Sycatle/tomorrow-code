@@ -76,6 +76,8 @@ pub(crate) struct SessionHooks {
     pending: Vec<String>,
     /// How many times in a row `Stop` hooks sent the model back to work.
     continuations: u32,
+    /// How many times in a row `asyncRewake` hooks woke the session with no prompt.
+    wakes: u32,
     /// `prompt_id`: the prompt of the person the session works for; a subagent's is its
     /// parent's.
     prompt: Option<std::sync::Arc<str>>,
@@ -94,6 +96,7 @@ impl SessionHooks {
             agent,
             pending: Vec::new(),
             continuations: 0,
+            wakes: 0,
             prompt,
         }
     }
@@ -117,6 +120,29 @@ impl SessionHooks {
                 .field("agent_id", agent.id.clone())
                 .field("agent_type", agent.kind.clone()),
             None => fire,
+        }
+    }
+
+    /// What background hooks of the main conversation answered since, taken; a subagent takes
+    /// none, its parent's turn does.
+    pub(crate) fn take_late(&self) -> Vec<String> {
+        match self.agent {
+            Some(_) => Vec::new(),
+            None => self.hooks.take_late(&self.session),
+        }
+    }
+
+    /// Resolves once an `asyncRewake` hook of the main conversation woke it; never in a
+    /// subagent.
+    pub(crate) fn woken(&self) -> impl Future<Output = ()> + Send + 'static {
+        // Nothing is copied for a wait that no hook can end.
+        let waker = (self.agent.is_none() && self.hooks.rewakes())
+            .then(|| (self.hooks.clone(), self.session.clone()));
+        async move {
+            match waker {
+                Some((hooks, session)) => hooks.woken(&session).await,
+                None => std::future::pending().await,
+            }
         }
     }
 
@@ -163,6 +189,7 @@ impl SessionHooks {
     ) -> Result<(), (String, PromptStop)> {
         self.prompt = Some(crate::uuid());
         self.continuations = 0;
+        self.wakes = 0;
         if !self.hooks.listens(HookEvent::UserPromptSubmit) {
             return Ok(());
         }
@@ -291,6 +318,89 @@ impl SessionHooks {
         StopVerdict::Continue(feedback)
     }
 
+    /// Whether `PreCompact` hooks listen: the session then compacts by itself, never the
+    /// provider, so that they run.
+    pub(crate) fn hears_compaction(&self) -> bool {
+        self.hooks.listens(HookEvent::PreCompact)
+    }
+
+    /// Whether `PostCompact` hooks listen, which read the summary.
+    pub(crate) fn hears_post_compact(&self) -> bool {
+        self.hooks.listens(HookEvent::PostCompact)
+    }
+
+    /// An `asyncRewake` hook woke the session: its turn is a continuation, as one a `Stop` hook
+    /// starts, so that `stop_hook_active` lets a `Stop` hook let it end. `Err` when hooks already
+    /// woke it as many times in a row as `Stop` hooks may send it back, with the warning.
+    pub(crate) fn woke(&mut self) -> Result<(), String> {
+        let cap = self.hooks.stop_continuations();
+        if self.wakes >= cap {
+            // What woke it goes with the next prompt, and stops waking it.
+            let late = self.hooks.take_late(&self.session);
+            self.pending.extend(late);
+            return Err(format!(
+                "asyncRewake hooks woke the session {cap} times in a row with no prompt in \
+                 between: this wake is ignored until the next prompt."
+            ));
+        }
+        self.wakes += 1;
+        self.continuations = self.continuations.max(1);
+        Ok(())
+    }
+
+    /// `PreCompact`, before the conversation is summarized: `Err` is why a hook blocks the
+    /// compaction; otherwise the instructions of the summary, with what the hooks printed.
+    pub(crate) async fn pre_compact(
+        &self,
+        trigger: &str,
+        instructions: Option<String>,
+    ) -> Result<Option<String>, String> {
+        if !self.hooks.listens(HookEvent::PreCompact) {
+            return Ok(instructions);
+        }
+        let fire = self
+            .fire(HookEvent::PreCompact)
+            .target(trigger)
+            .field("trigger", trigger)
+            .field(
+                "custom_instructions",
+                instructions.clone().unwrap_or_default(),
+            );
+        let outcome = self.hooks.fire(fire).await;
+        if outcome.blocked() {
+            return Err(format!(
+                "PreCompact hook blocked the compaction: {}",
+                outcome.block_reasons().join("\n")
+            ));
+        }
+        let added = outcome.compaction_instructions();
+        if added.is_empty() {
+            return Ok(instructions);
+        }
+        Ok(Some(
+            instructions
+                .into_iter()
+                .chain(added.iter().cloned())
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        ))
+    }
+
+    /// `PostCompact`, once the conversation was summarized into `summary` (empty when the
+    /// provider wrote it as items nobody can read). Its answer changes nothing.
+    pub(crate) async fn post_compact(&self, trigger: &str, summary: impl FnOnce() -> String) {
+        if !self.hooks.listens(HookEvent::PostCompact) {
+            return;
+        }
+        let summary = summary();
+        let fire = self
+            .fire(HookEvent::PostCompact)
+            .target(trigger)
+            .field("trigger", trigger)
+            .field("compact_summary", summary.as_str());
+        self.hooks.fire(fire).await;
+    }
+
     /// `StopFailure`, when the turn ends on an error of the API. Its answer changes nothing.
     pub(crate) async fn stop_failure(
         &self,
@@ -413,6 +523,29 @@ mod tests {
             session.stop(&Said("done"), None, true).await,
             StopVerdict::Continue(_)
         ));
+    }
+
+    #[tokio::test]
+    async fn a_woken_turn_is_a_continuation_and_wakes_in_a_row_have_a_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = SessionHooks::new(
+            hooks(dir.path(), "Stop", "", "cat > /dev/null"),
+            "s".into(),
+            None,
+            None,
+        );
+        for _ in 0..3 {
+            assert_eq!(session.woke(), Ok(()));
+            assert_eq!(
+                session.continuations, 1,
+                "stop_hook_active is true in a woken turn"
+            );
+        }
+        let warning = session.woke().unwrap_err();
+        assert!(warning.contains("3 times in a row"), "{warning}");
+        // A prompt of the person starts the count again.
+        assert!(session.user_prompt_submit("go").await.is_ok());
+        assert_eq!(session.woke(), Ok(()));
     }
 
     #[tokio::test]

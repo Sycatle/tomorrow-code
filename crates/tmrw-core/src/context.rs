@@ -738,6 +738,49 @@ impl Session {
         if self.history.len() < 2 {
             return Ok(self.error(ErrorKind::InvalidRequest, NOT_ENOUGH_MESSAGES.into()));
         }
+        let name = match trigger {
+            CompactTrigger::Auto => "auto",
+            CompactTrigger::Manual => "manual",
+        };
+        let asked = instructions.clone();
+        let tokens = self.tokens();
+        let instructions = match self.hooks.pre_compact(name, instructions).await {
+            Ok(instructions) => instructions,
+            // A conversation that no longer fits cannot be sent as it is: as in Claude Code, the
+            // compaction runs whatever the hook says, and the person is told why.
+            Err(blocked) if trigger == CompactTrigger::Auto && !self.budget.fits(tokens) => {
+                let warning = format!(
+                    "{blocked}; the conversation no longer fits the window, so it is compacted \
+                     all the same"
+                );
+                self.emit(Event::HookWarning {
+                    session_id: self.id.clone(),
+                    message: warning,
+                })
+                .await?;
+                asked
+            }
+            Err(blocked) => return Ok(self.error(ErrorKind::InvalidRequest, blocked)),
+        };
+        let keep_summary = self.hooks.hears_post_compact();
+        let (compacted, summary) = self
+            .compact_now(trigger, instructions, decision, keep_summary)
+            .await?;
+        if let Event::Compacted { .. } = &compacted {
+            self.hooks.post_compact(name, || summary).await;
+        }
+        Ok(compacted)
+    }
+
+    /// The compaction itself, and the text of its summary: empty when the provider wrote it as
+    /// items nobody can read, or when it failed.
+    async fn compact_now(
+        &mut self,
+        trigger: CompactTrigger,
+        instructions: Option<String>,
+        decision: Option<Decision>,
+        keep_summary: bool,
+    ) -> Result<(Event, String), Closed> {
         let tokens_before = self.tokens();
         if instructions.is_none() && self.budget.server_compaction() {
             match self.compact_on_server(trigger).await? {
@@ -751,9 +794,10 @@ impl Session {
                         tokens_after: 0,
                     };
                     let id = self.log_compaction(decision, tokens_before).await?;
-                    return self.commit(edit, trigger, tokens_before, usage, id).await;
+                    let event = self.commit(edit, trigger, tokens_before, usage, id).await?;
+                    return Ok((event, String::new()));
                 }
-                Served::Failed(error) => return Ok(*error),
+                Served::Failed(error) => return Ok((*error, String::new())),
                 Served::Declined => self.budget.server_compaction_declined(),
             }
         }
@@ -764,18 +808,25 @@ impl Session {
         };
         let (summary, usage) = match self.request_summary(instructions.as_deref(), kept).await? {
             Ok(written) => written,
-            Err(error) => return Ok(error),
+            Err(error) => return Ok((error, String::new())),
         };
 
         let id = self.log_compaction(decision, tokens_before).await?;
+        let summary = summary.into_text();
+        // Copied for the `PostCompact` hooks only.
+        let kept_summary = match keep_summary {
+            true => summary.clone(),
+            false => String::new(),
+        };
         let edit = ContextEdit::Compact {
-            summary: summary.into_text(),
+            summary,
             kept,
             trigger,
             tokens_before,
             tokens_after: 0,
         };
-        self.commit(edit, trigger, tokens_before, usage, id).await
+        let event = self.commit(edit, trigger, tokens_before, usage, id).await?;
+        Ok((event, kept_summary))
     }
 
     /// Tells what the cost model made of a compaction that succeeded: `decision`, or the

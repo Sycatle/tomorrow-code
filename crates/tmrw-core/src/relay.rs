@@ -15,6 +15,7 @@
 
 use std::collections::VecDeque;
 use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 
 use tmrw_context::{
@@ -161,19 +162,30 @@ impl Relay {
     }
 }
 
-/// Runs `work` while the commands come: only a prompt, or the end of the channel, cuts it short
-/// and is returned. Esc has nothing to stop; the other commands are `held` for after it.
+/// What ends the wait between turns.
+pub(crate) enum Waited {
+    /// A command; `None` when the channel closed.
+    Command(Option<Command>),
+    /// An `asyncRewake` hook woke the session.
+    Woken,
+}
+
+/// Runs `work` while the commands come: only a prompt, the end of the channel, or the wake of a
+/// hook cuts it short and is returned. Esc has nothing to stop; the other commands are `held` for
+/// after it.
 async fn unless_prompted<T>(
     work: impl Future<Output = T>,
     commands: &mut mpsc::Receiver<Command>,
     held: &mut VecDeque<Command>,
-) -> Result<T, Option<Command>> {
+    mut wake: Pin<&mut impl Future<Output = ()>>,
+) -> Result<T, Waited> {
     tokio::pin!(work);
     loop {
         tokio::select! {
             done = &mut work => return Ok(done),
+            () = &mut wake => return Err(Waited::Woken),
             command = commands.recv() => match command {
-                Some(Command::Prompt { .. }) | None => return Err(command),
+                Some(Command::Prompt { .. }) | None => return Err(Waited::Command(command)),
                 Some(Command::Interrupt) => {}
                 Some(other) => held.push_back(other),
             },
@@ -200,27 +212,37 @@ impl Session {
     /// The next command, waiting for it as a session does between turns: a session that relays
     /// uses the wait to prepare the summary or keep the entry warm before it expires. `None`
     /// when the channel is closed.
-    pub(crate) async fn idle(&mut self, commands: &mut mpsc::Receiver<Command>) -> Option<Command> {
+    /// `woken` ends the wait as a prompt would: what the wait was preparing is cut short the
+    /// same way.
+    pub(crate) async fn idle(
+        &mut self,
+        commands: &mut mpsc::Receiver<Command>,
+        mut woken: Pin<&mut impl Future<Output = ()>>,
+    ) -> Waited {
         loop {
             if let Some(command) = self.relay.held.pop_front() {
-                return Some(command);
+                return Waited::Command(Some(command));
             }
             let wake = match self.budget.waits() {
                 true => self.relay.next_wake(self.cache.clock().expires()),
                 false => None,
             };
             let Some((at, wake)) = wake else {
-                return commands.recv().await;
+                return tokio::select! {
+                    command = commands.recv() => Waited::Command(command),
+                    () = &mut woken => Waited::Woken,
+                };
             };
             tokio::select! {
-                command = commands.recv() => return command,
+                command = commands.recv() => return Waited::Command(command),
+                () = &mut woken => return Waited::Woken,
                 () = sleep_until(at) => {}
             }
             match wake {
-                Wake::Decide => match self.consider_wait(commands).await {
+                Wake::Decide => match self.consider_wait(commands, woken.as_mut()).await {
                     Ok(None) => {}
-                    Ok(Some(command)) => return command,
-                    Err(Closed) => return None,
+                    Ok(Some(waited)) => return waited,
+                    Err(Closed) => return Waited::Command(None),
                 },
                 Wake::Expire => self.relay.planner.expired(),
             }
@@ -233,7 +255,8 @@ impl Session {
     async fn consider_wait(
         &mut self,
         commands: &mut mpsc::Receiver<Command>,
-    ) -> Result<Option<Option<Command>>, Closed> {
+        mut woken: Pin<&mut impl Future<Output = ()>>,
+    ) -> Result<Option<Waited>, Closed> {
         // Nothing is prepared while a subagent or a command of the session still works.
         let idle = self
             .tools
@@ -248,30 +271,34 @@ impl Session {
         let mut held = VecDeque::new();
         let cut = match self.relay.step(decision.action) {
             Step::Prepare(preparation) => {
-                match unless_prompted(self.summarize_warm(), commands, &mut held).await {
+                match unless_prompted(self.summarize_warm(), commands, &mut held, woken.as_mut())
+                    .await
+                {
                     Ok(written) => {
                         let prepared = written?.map(|(summary, usage)| Prepared { summary, usage });
                         self.relay.prepared(preparation, prepared);
                         None
                     }
-                    Err(command) => {
+                    Err(cut) => {
                         // What the call read of the prefix is spent: the estimate stands for it.
                         self.relay.planner.cut_short(preparation);
                         self.cache.relay_lost(decision.inputs.prompt);
-                        Some(command)
+                        Some(cut)
                     }
                 }
             }
-            Step::Ping(ping) => match unless_prompted(self.ping(), commands, &mut held).await {
-                Ok(through) => {
-                    self.relay.pinged(ping, through?);
-                    None
+            Step::Ping(ping) => {
+                match unless_prompted(self.ping(), commands, &mut held, woken.as_mut()).await {
+                    Ok(through) => {
+                        self.relay.pinged(ping, through?);
+                        None
+                    }
+                    Err(cut) => {
+                        self.relay.pinged(ping, false);
+                        Some(cut)
+                    }
                 }
-                Err(command) => {
-                    self.relay.pinged(ping, false);
-                    Some(command)
-                }
-            },
+            }
             Step::Leave => None,
         };
         self.relay.held.extend(held);
@@ -439,8 +466,9 @@ mod tests {
             tokio::task::yield_now().await;
             let _ = done.send(());
         });
+        let never_woken = std::pin::pin!(std::future::pending::<()>());
         assert!(matches!(
-            unless_prompted(work, &mut commands, &mut held).await,
+            unless_prompted(work, &mut commands, &mut held, never_woken).await,
             Ok(7)
         ));
         finished.await.unwrap();
@@ -454,9 +482,33 @@ mod tests {
         .await
         .unwrap();
         let never = std::future::pending::<()>();
+        let never_woken = std::pin::pin!(std::future::pending::<()>());
         assert!(matches!(
-            unless_prompted(never, &mut commands, &mut held).await,
-            Err(Some(Command::Prompt { .. }))
+            unless_prompted(never, &mut commands, &mut held, never_woken).await,
+            Err(Waited::Command(Some(Command::Prompt { .. })))
         ));
+    }
+
+    #[tokio::test]
+    async fn the_wake_of_a_hook_cuts_the_work_of_the_wait_short_as_a_prompt_does() {
+        let (send, mut commands) = mpsc::channel(8);
+        send.send(Command::Context).await.unwrap();
+        let mut held = VecDeque::new();
+        // The work of the wait never ends; the hook wakes the session.
+        let preparing = std::future::pending::<()>();
+        let (wake, woken) = tokio::sync::oneshot::channel::<()>();
+        let woken = std::pin::pin!(async move {
+            let _ = woken.await;
+        });
+        tokio::spawn(async move {
+            tokio::task::yield_now().await;
+            let _ = wake.send(());
+        });
+        assert!(matches!(
+            unless_prompted(preparing, &mut commands, &mut held, woken).await,
+            Err(Waited::Woken)
+        ));
+        // A command that came meanwhile is held, not lost.
+        assert!(matches!(held.pop_front(), Some(Command::Context)));
     }
 }

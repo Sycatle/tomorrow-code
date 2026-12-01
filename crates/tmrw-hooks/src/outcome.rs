@@ -7,6 +7,9 @@ use crate::reply::{Output, Reply, TopDecision};
 use crate::spill::Spill;
 use crate::update::PermissionUpdate;
 
+/// The longest instructions a `PreCompact` hook gives the summary.
+const COMPACT_INSTRUCTIONS: usize = 10_000;
+
 /// A permission decision of `PreToolUse`, from the most lenient to the strictest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Strictness {
@@ -70,6 +73,8 @@ pub struct Outcome {
     updated_output: Option<Value>,
     /// `continue: false`, with its `stopReason`.
     stop: Option<String>,
+    /// The plain stdout of `PreCompact` hooks: instructions for the summary.
+    instructions: Vec<String>,
     #[cfg(test)]
     ran: usize,
 }
@@ -92,6 +97,7 @@ impl Outcome {
             request: None,
             updated_output: None,
             stop: None,
+            instructions: Vec::new(),
             #[cfg(test)]
             ran: 0,
         }
@@ -107,6 +113,16 @@ impl Outcome {
             Reply::Success { output, plain } => {
                 if !plain.is_empty() && event.reads_plain_stdout() {
                     self.successes.push(spill.bound(plain));
+                } else if !plain.is_empty() && event == HookEvent::PreCompact {
+                    // Each is cut at 10,000 characters: the summary has no file to read.
+                    let over = plain.chars().count().saturating_sub(COMPACT_INSTRUCTIONS);
+                    let mut kept = plain.chars().take(COMPACT_INSTRUCTIONS).collect::<String>();
+                    if over > 0 {
+                        kept.push_str(&format!(
+                            "\n\n(output cut: {over} characters is over the limit)"
+                        ));
+                    }
+                    self.instructions.push(kept);
                 }
                 if let Some(output) = output {
                     self.apply(event, command, output, spill);
@@ -359,6 +375,11 @@ impl Outcome {
             feedback.push('\n');
         }
         Some(feedback)
+    }
+
+    /// What `PreCompact` hooks printed: instructions for the summary, one per hook.
+    pub fn compaction_instructions(&self) -> &[String] {
+        &self.instructions
     }
 
     /// Whether a hook blocked: exit code 2, `decision: "block"`, or a failure that blocks.

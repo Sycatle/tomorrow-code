@@ -257,6 +257,21 @@ fn permission_suggestion(rule: &str) -> Value {
     })
 }
 
+/// The most `SessionEnd` hooks may take together, whatever their `timeout`s say.
+const SESSION_END_BUDGET: Duration = Duration::from_secs(60);
+
+/// `SessionEnd`, as session `session` ends for `reason` (`clear`, `resume`, `other`). Its
+/// answer changes nothing; each hook has 1.5 s unless it sets its own `timeout`.
+pub async fn session_end(hooks: &Hooks, session: &str, reason: &str) {
+    if !hooks.listens(HookEvent::SessionEnd) {
+        return;
+    }
+    let fire = Fire::new(HookEvent::SessionEnd, session)
+        .target(reason)
+        .field("reason", reason);
+    let _ = tokio::time::timeout(SESSION_END_BUDGET, hooks.fire(fire)).await;
+}
+
 fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }

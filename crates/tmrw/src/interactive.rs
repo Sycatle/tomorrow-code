@@ -24,8 +24,8 @@ use tokio::sync::{mpsc, watch};
 use crate::cli::Cli;
 use crate::login::{LoginSettings, ScreenLogin};
 use crate::session::{
-    Audience, Connection, Env, Harness, Interface, Permissions, Preflight, Progress, SessionInfo,
-    SessionPlan, Started, Startup,
+    Audience, Connection, Ending, Env, Harness, Interface, Permissions, Preflight, Progress,
+    SessionInfo, SessionPlan, Started, Startup,
 };
 use crate::settings;
 
@@ -162,7 +162,7 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
     if let Some(error) = harness.journal_error() {
         eprintln!("Warning: the journal stopped recording: {error}");
     }
-    harness.shutdown().await;
+    harness.shutdown(Ending::PromptInputExit).await;
     match result {
         Ok(()) => 0,
         Err(error) => {

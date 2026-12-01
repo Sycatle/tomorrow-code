@@ -296,6 +296,16 @@ impl Switcher {
         self.inner.template.core(model, opening)
     }
 
+    /// The session on the screen.
+    pub(super) fn session_id(&self) -> String {
+        self.inner.current().id.clone()
+    }
+
+    /// The hooks of the settings files.
+    pub(super) fn hooks(&self) -> &tmrw_hooks::Hooks {
+        &self.inner.template.hooks
+    }
+
     /// The effort a session on `model` starts with.
     pub(super) fn effort(&self, model: &str) -> Option<Effort> {
         self.inner.template.framing.effort(model)
@@ -456,7 +466,17 @@ impl SessionHost for Switcher {
 
     fn open(&self, switch: Switch) -> BoxFuture<'static, Result<Opened, String>> {
         let inner = self.inner.clone();
+        // The conversation on the screen ends, unless `/model` goes on with it.
+        let ending = match &switch {
+            Switch::New => Some("clear"),
+            Switch::Resume(_) => Some("resume"),
+            Switch::Model(_) => None,
+        };
         Box::pin(async move {
+            if let Some(reason) = ending {
+                let session = inner.current().id.clone();
+                super::hooks::session_end(&inner.template.hooks, &session, reason).await;
+            }
             // The plan reads the journal on its own connection: what the sessions queued must be
             // committed first, or a resume misses the last messages.
             inner.template.journal.flush().await;

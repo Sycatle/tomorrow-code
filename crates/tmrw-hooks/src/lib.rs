@@ -10,6 +10,7 @@ mod config;
 mod event;
 mod handler;
 mod http;
+mod inbox;
 mod judge;
 mod matcher;
 mod model;
@@ -33,6 +34,7 @@ pub use update::{PermissionUpdate, RuleBehavior};
 
 use config::{Hook, Mode};
 use handler::{Call, Launch, Response};
+use inbox::Inbox;
 use spill::Spill;
 
 /// The permission mode of the session when a hook fires: it changes while the session runs.
@@ -139,6 +141,8 @@ impl Fire {
 
 struct Engine {
     set: HookSet,
+    /// What background hooks answered, for the next turn of their session.
+    inbox: Inbox,
     stop_continuations: u32,
     transcript: String,
     cwd: String,
@@ -178,6 +182,7 @@ impl Hooks {
         };
         Self(Some(Arc::new(Engine {
             set,
+            inbox: Inbox::default(),
             stop_continuations: env.stop_continuations,
             transcript: env
                 .transcript
@@ -211,6 +216,34 @@ impl Hooks {
         })
     }
 
+    /// What the background hooks of `session` answered since the last call, as text for the
+    /// model.
+    pub fn take_late(&self, session: &str) -> Vec<String> {
+        self.0
+            .as_ref()
+            .map_or_else(Vec::new, |engine| engine.inbox.take(session))
+    }
+
+    /// Whether some hook is an `asyncRewake` one, which may wake an idle session.
+    pub fn rewakes(&self) -> bool {
+        self.0.as_ref().is_some_and(|engine| {
+            engine
+                .set
+                .groups()
+                .iter()
+                .flat_map(|group| group.hooks.iter())
+                .any(|hook| hook.mode == Mode::AsyncRewake)
+        })
+    }
+
+    /// Resolves once an `asyncRewake` hook of `session` exited 2; never without hooks.
+    pub async fn woken(&self, session: &str) {
+        match &self.0 {
+            Some(engine) => engine.inbox.woken(session).await,
+            None => std::future::pending().await,
+        }
+    }
+
     /// Whether some hook is configured for `event`: when none is, firing it costs nothing and
     /// its input need not be built.
     pub fn listens(&self, event: HookEvent) -> bool {
@@ -222,7 +255,8 @@ impl Hooks {
     /// Runs the hooks that `fire` matches, all at once, and reads their answers in the order of
     /// the configuration.
     pub async fn fire(&self, fire: Fire) -> Outcome {
-        let mut outcome = Outcome::new(fire.name());
+        let name = fire.name();
+        let mut outcome = Outcome::new(name.clone());
         let Some(engine) = &self.0 else {
             return outcome;
         };
@@ -237,6 +271,11 @@ impl Hooks {
         if let Some(mode) = &engine.mode {
             input.insert("permission_mode".into(), mode.permission_mode().into());
         }
+        let session = input
+            .get("session_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let input = Value::Object(input).to_string();
         let transcript = fire.transcript;
         let event = fire.event;
@@ -244,7 +283,7 @@ impl Hooks {
             .into_iter()
             .partition(|hook| hook.mode != Mode::Blocking);
         for hook in background {
-            engine.detach(hook, input.clone(), event);
+            engine.detach(hook, input.clone(), event, &name, &session);
         }
         let runs = blocking.iter().map(|hook| {
             let timeout = hook.timeout.unwrap_or(hook.handler.default_timeout(event));
@@ -302,17 +341,32 @@ impl Engine {
             .collect()
     }
 
-    /// Starts a background hook: nothing waits for it, and its answer decides nothing. Its
-    /// `timeout` still ends it, so that none outlives its welcome.
-    fn detach(self: &Arc<Self>, hook: Hook, input: String, event: HookEvent) {
+    /// Starts a background hook: nothing waits for it, and its answer decides nothing. What it
+    /// says reaches `session` on its next turn, and an `asyncRewake` hook that exits 2 wakes it.
+    /// Its `timeout` still ends it, so that none outlives its welcome.
+    fn detach(
+        self: &Arc<Self>,
+        hook: Hook,
+        input: String,
+        event: HookEvent,
+        name: &str,
+        session: &str,
+    ) {
         let engine = self.clone();
         let timeout = hook.timeout.unwrap_or(hook.handler.default_timeout(event));
+        let (name, session) = (name.to_owned(), session.to_owned());
         tokio::spawn(async move {
             let call = Call {
                 input: &input,
                 transcript: None,
             };
-            let _ = tokio::time::timeout(timeout, hook.handler.run(call, &engine.launch)).await;
+            let run = hook.handler.run(call, &engine.launch);
+            if let Ok(response) = tokio::time::timeout(timeout, run).await {
+                let rewake = hook.mode == Mode::AsyncRewake;
+                engine
+                    .inbox
+                    .deliver(&session, &name, response, rewake, &engine.spill);
+            }
         });
     }
 }

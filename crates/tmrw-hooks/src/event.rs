@@ -113,6 +113,8 @@ impl HookEvent {
         match self {
             UserPromptSubmit | PreModelSwitch | PostModelSwitch => Duration::from_secs(30),
             MessageDisplay => Duration::from_secs(10),
+            // The hooks of a session that ends share a budget of 1.5 s.
+            SessionEnd => Duration::from_millis(1500),
             _ => Duration::from_secs(600),
         }
     }

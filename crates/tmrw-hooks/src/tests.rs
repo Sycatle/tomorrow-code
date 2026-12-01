@@ -636,3 +636,23 @@ async fn a_stop_model_hook_judges_the_transcript() {
             .starts_with("You are evaluating a stop-condition hook in Claude Code.")
     );
 }
+
+#[tokio::test]
+async fn a_pre_compact_instruction_over_the_limit_is_cut_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = json!({"hooks": {"PreCompact": [{"hooks": [
+        {"command": "head -c 10005 /dev/zero | tr '\\0' k"}
+    ]}]}});
+    let hooks = hooks(dir.path(), &[(Source::User, settings)]);
+    let outcome = hooks
+        .fire(Fire::new(HookEvent::PreCompact, "s1").target("manual"))
+        .await;
+    let instructions = outcome.compaction_instructions();
+    assert_eq!(instructions.len(), 1);
+    assert!(instructions[0].starts_with(&"k".repeat(10_000)));
+    assert!(
+        instructions[0].ends_with("(output cut: 5 characters is over the limit)"),
+        "{}",
+        &instructions[0][10_000..]
+    );
+}

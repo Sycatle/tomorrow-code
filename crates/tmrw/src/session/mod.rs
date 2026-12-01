@@ -473,9 +473,15 @@ impl Harness {
         self.writer.take_error()
     }
 
-    /// Ends what the session started: the commands left in the background (`claude -p` waits for
-    /// them; tmrw does not) and the MCP servers.
-    pub async fn shutdown(self) {
+    /// Ends what the session started: `SessionEnd` hooks, the commands left in the background
+    /// (`claude -p` waits for them; tmrw does not) and the MCP servers.
+    pub async fn shutdown(self, ending: Ending) {
+        let session = self.switcher.session_id();
+        let reason = match ending {
+            Ending::PromptInputExit => "prompt_input_exit",
+            Ending::Other => "other",
+        };
+        hooks::session_end(self.switcher.hooks(), &session, reason).await;
         self.services.shutdown().await;
     }
 }
@@ -506,6 +512,15 @@ fn structured_output(schema: &str, cwd: &Path) -> Result<Arc<dyn Tool>, String> 
     };
     let tool = StructuredOutput::new(schema).map_err(|error| format!("--json-schema {error}"))?;
     Ok(Arc::new(tool))
+}
+
+/// Why a session ends, as `SessionEnd` hooks read it in `reason`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    /// The person left the terminal client from its prompt.
+    PromptInputExit,
+    /// The run ended, or was interrupted.
+    Other,
 }
 
 /// The budget of the tool results from `context.tool_output` in `tmrw.jsonc`. A file that cannot

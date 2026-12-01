@@ -1873,3 +1873,98 @@ async fn a_cache_with_one_lifetime_never_asks_for_the_long_one() {
 
     assert!(provider.requests().iter().all(|request| !request.long_turn));
 }
+
+/// Hooks of `settings`, run in `dir`.
+fn hooks_of(dir: &std::path::Path, settings: serde_json::Value) -> tmrw_hooks::Hooks {
+    let mut set = tmrw_hooks::HookSet::default();
+    let warnings = set.add_settings(
+        tmrw_hooks::Origin::Settings(tmrw_policy::Source::User),
+        &settings,
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let env = tmrw_hooks::HookEnv {
+        cwd: dir.to_path_buf(),
+        project_dir: dir.to_path_buf(),
+        spill_dir: dir.join("spill"),
+        transcript: None,
+        mode: None,
+        stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
+        judge: None,
+    };
+    let conditions = tmrw_policy::Policy::new(tmrw_policy::Mode::Default, dir, None);
+    tmrw_hooks::Hooks::new(set, env, conditions)
+}
+
+#[tokio::test]
+async fn pre_compact_hooks_instruct_the_summary_and_post_compact_hooks_read_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("post.json");
+    let hooks = hooks_of(
+        dir.path(),
+        serde_json::json!({"hooks": {
+            "PreCompact": [{"matcher": "manual", "hooks": [{"command": "echo 'Keep the API names.'"}]}],
+            "PostCompact": [{"hooks": [{"command": format!("cat > {}", log.display())}]}],
+        }}),
+    );
+    let provider = Simulated::new(200_000);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()).with_hooks(hooks),
+        ResumedHistory::default(),
+    );
+    session.turn("prompt 1").await;
+    session.turn("prompt 2").await;
+
+    assert!(matches!(
+        session.compact(None).await,
+        Event::Compacted { .. }
+    ));
+
+    let asked = provider
+        .requests()
+        .into_iter()
+        .find(asks_for_a_summary)
+        .unwrap();
+    assert!(
+        told(&asked).contains("Keep the API names."),
+        "{}",
+        told(&asked)
+    );
+    let post: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&log).unwrap()).unwrap();
+    assert_eq!(post["hook_event_name"], "PostCompact");
+    assert_eq!(post["trigger"], "manual");
+    assert!(
+        post["compact_summary"]
+            .as_str()
+            .is_some_and(|summary| !summary.is_empty())
+    );
+}
+
+#[tokio::test]
+async fn a_pre_compact_hook_that_exits_2_blocks_the_compaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let hooks = hooks_of(
+        dir.path(),
+        serde_json::json!({"hooks": {"PreCompact": [{"hooks": [{"command": "echo 'not now' >&2; exit 2"}]}]}}),
+    );
+    let provider = Simulated::new(200_000);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()).with_hooks(hooks),
+        ResumedHistory::default(),
+    );
+    session.turn("prompt 1").await;
+    session.turn("prompt 2").await;
+
+    let Event::Error { message, .. } = session.compact(None).await else {
+        panic!("the hook blocks");
+    };
+    assert!(
+        message.starts_with("PreCompact hook blocked the compaction: "),
+        "{message}"
+    );
+    assert!(message.contains("not now"), "{message}");
+    assert_eq!(provider.summary_requests(), 0);
+    assert!(journal.edits().is_empty());
+}

@@ -1791,3 +1791,51 @@ async fn session_start_fires_on_a_real_opening_and_not_when_the_core_reopens_a_c
         "\"source\":\"startup\"\n"
     );
 }
+
+#[tokio::test]
+async fn an_async_rewake_hook_that_exits_2_wakes_the_idle_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut set = tmrw_hooks::HookSet::default();
+    let settings = serde_json::json!({"hooks": {"UserPromptSubmit": [{"hooks": [
+        {"command": "sleep 0.3; echo 'the build broke' >&2; exit 2", "asyncRewake": true}
+    ]}]}});
+    set.add_settings(
+        tmrw_hooks::Origin::Settings(tmrw_policy::Source::User),
+        &settings,
+    );
+    let env = tmrw_hooks::HookEnv {
+        cwd: dir.path().to_path_buf(),
+        project_dir: dir.path().to_path_buf(),
+        spill_dir: dir.path().join("spill"),
+        transcript: None,
+        mode: None,
+        stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
+        judge: None,
+    };
+    let hooks = tmrw_hooks::Hooks::new(
+        set,
+        env,
+        tmrw_policy::Policy::new(tmrw_policy::Mode::Default, dir.path(), None),
+    );
+    let provider = ScriptedProvider::new(vec![text_reply("one", 1, 1), text_reply("on it", 1, 1)]);
+    let core = Core::new(config(provider.clone(), dir.path())).with_hooks(hooks);
+    let mut session = Harness::resume(&core, sid(), Vec::new());
+
+    session.prompt("build it").await;
+    session.turn().await;
+    // No prompt: the hook wakes the session, which answers.
+    let woken = session.turn().await;
+
+    assert!(
+        matches!(woken.last(), Some(Event::TurnEnd { .. })),
+        "{woken:?}"
+    );
+    let last = sent(&provider.requests()[1]).pop().unwrap();
+    assert_eq!(
+        last.content,
+        [ContentBlock::Text {
+            text: "<system-reminder>\nUserPromptSubmit hook: the build broke\n</system-reminder>"
+                .into()
+        }]
+    );
+}

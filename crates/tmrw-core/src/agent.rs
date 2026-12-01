@@ -6,8 +6,9 @@ use futures::{StreamExt, stream};
 use serde_json::Value;
 use tmrw_context::ContextPolicy;
 use tmrw_provider::{
-    AccountSwitch, ClearAt, ContentBlock, Effort, ErrorKind, ImageSource, Message, ModelFallback,
-    Provider, Role, StopReason, StreamEvent, SystemNotice, ToolContent, ToolSpecs, Usage,
+    AccountSwitch, ClearAt, Compaction, ContentBlock, Effort, ErrorKind, ImageSource, Message,
+    ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, ToolContent, ToolSpecs,
+    Usage,
 };
 use tmrw_tools::{
     APPROVER, Approver, CALLER, Caller, Failure, Finished, OutputLimit, SHELF, ToolRegistry,
@@ -21,7 +22,7 @@ use crate::effort::EffortState;
 use crate::history::History;
 use crate::hooked::{SessionHooks, SessionStart, StopVerdict, reminder_block, text_blocks};
 use crate::outputs::{OutputRoom, ToolOutputs};
-use crate::relay::Relay;
+use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
 use crate::stagger::Warmer;
 use crate::telemetry::CacheLedger;
@@ -276,6 +277,8 @@ enum Queued {
     Pin(String),
     Effort(Effort),
     Full,
+    /// An `asyncRewake` hook woke the idle session: a turn on what it said.
+    Woken,
 }
 
 impl Queued {
@@ -325,6 +328,14 @@ async fn until_interrupted<T>(
     }
 }
 
+/// The next command, or the wake of an `asyncRewake` hook, whichever comes first: the wake cuts
+/// the work of the wait short as a prompt does.
+async fn idle_or_woken(session: &mut Session, commands: &mut mpsc::Receiver<Command>) -> Waited {
+    let woken = session.hooks.woken();
+    tokio::pin!(woken);
+    session.idle(commands, woken).await
+}
+
 async fn run_session(
     mut session: Session,
     mut commands: mpsc::Receiver<Command>,
@@ -349,17 +360,20 @@ async fn run_session(
         let next = match queued.pop_front() {
             Some(next) => next,
             None if !commands_open => return,
-            None => match session.idle(&mut commands).await {
-                Some(Command::Interrupt) => continue,
-                Some(Command::Permission { id, answer }) => {
-                    desk.answer(&id, answer);
-                    continue;
-                }
-                Some(command) => match Queued::of(command) {
-                    Some(next) => next,
-                    None => continue,
+            None => match idle_or_woken(&mut session, &mut commands).await {
+                Waited::Woken => Queued::Woken,
+                Waited::Command(None) => return,
+                Waited::Command(Some(command)) => match command {
+                    Command::Interrupt => continue,
+                    Command::Permission { id, answer } => {
+                        desk.answer(&id, answer);
+                        continue;
+                    }
+                    command => match Queued::of(command) {
+                        Some(next) => next,
+                        None => continue,
+                    },
                 },
-                None => return,
             },
         };
 
@@ -405,6 +419,32 @@ async fn run_session(
                     }
                 }
             },
+            Queued::Woken => {
+                // A hook that keeps waking the session with nobody prompting is let be.
+                if let Err(warning) = session.hooks.woke() {
+                    let event = Event::HookWarning {
+                        session_id: session.id.clone(),
+                        message: warning,
+                    };
+                    if session.emit(event).await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                if session.on_prompt().await.is_err() {
+                    return;
+                }
+                turn = true;
+                session.woken().await;
+                until_interrupted(
+                    session.run_turn(),
+                    &mut commands,
+                    &mut queued,
+                    &mut commands_open,
+                    &desk,
+                )
+                .await
+            }
             Queued::Compact(instructions) => {
                 session.relay_invalidated();
                 until_interrupted(
@@ -497,6 +537,10 @@ impl Session {
         // The model called tools since a `Stop` hook last sent it back.
         let mut tools_since_stop = false;
         loop {
+            // What background hooks said since reaches the model with this call.
+            for text in self.hooks.take_late() {
+                self.notice(SystemNotice::text(text, ClearAt::Never)).await;
+            }
             if self.max_turns.is_some_and(|max| self.calls >= max) {
                 return Ok(self.error(ErrorKind::InvalidRequest, MAX_TURNS.into()));
             }
@@ -508,7 +552,12 @@ impl Session {
             self.calls += 1;
             self.refresh_specs();
             let started = Instant::now();
-            let request = self.request(self.history.request(), self.budget.compaction());
+            // The provider's own compaction would skip `PreCompact` hooks: they keep the session's.
+            let compaction = match self.hooks.hears_compaction() {
+                true => Compaction::Off,
+                false => self.budget.compaction(),
+            };
+            let request = self.request(self.history.request(), compaction);
             let sent = CachedTail {
                 bytes: self.history.bytes(),
                 long: request.long_turn,
@@ -604,6 +653,8 @@ impl Session {
             if !compaction.is_empty() {
                 let event = self.adopt_compaction(compaction).await?;
                 self.emit(event).await?;
+                // Its summary is items nobody can read.
+                self.hooks.post_compact("auto", String::new).await;
             }
             // A server tool (web search) that ran long: the API gives the turn back, and sending
             // the history as it is, assistant message last, resumes it.
@@ -761,6 +812,24 @@ impl Session {
                 .check()
                 .map_err(|reason| format!("image {} of the prompt: {reason}", at + 1))
         })
+    }
+
+    /// An `asyncRewake` hook woke the session: what the background hooks said opens the turn,
+    /// as system reminders.
+    pub(crate) async fn woken(&mut self) {
+        let content = self
+            .hooks
+            .take_late()
+            .iter()
+            .map(|text| reminder_block(text))
+            .collect::<Vec<_>>();
+        if !content.is_empty() {
+            self.record(Message {
+                role: Role::User,
+                content,
+            })
+            .await;
+        }
     }
 
     /// Records the prompt of a turn: its images, then its text, in one user message. The first

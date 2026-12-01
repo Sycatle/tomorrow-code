@@ -105,7 +105,7 @@ use tokio::sync::mpsc;
 
 use crate::cli::{Cli, InputFormat, OutputFormat};
 use crate::session::{
-    Audience, Connection, Harness, SessionInfo, SessionPlan, Started, Startup, is_uuid,
+    Audience, Connection, Ending, Harness, SessionInfo, SessionPlan, Started, Startup, is_uuid,
 };
 use input::{Prompts, Request};
 use limits::Budget;
@@ -181,14 +181,16 @@ pub async fn run(
                 started,
                 turns,
             };
-            drive(cli, &harness, &info, connection, job, out, err)
-                .await
-                .unwrap_or(1)
+            // Ctrl-C ends the run through the same way out: `SessionEnd` hooks, MCP servers.
+            tokio::select! {
+                code = drive(cli, &harness, &info, connection, job, out, err) => code.unwrap_or(1),
+                _ = tokio::signal::ctrl_c() => 130,
+            }
         }
         Err(_) => 1,
     };
     // `claude -p` waits for its background commands; tmrw ends them with the session.
-    harness.shutdown().await;
+    harness.shutdown(Ending::Other).await;
     code
 }
 

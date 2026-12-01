@@ -827,3 +827,64 @@ async fn a_prompt_hook_names_a_model_by_its_alias_and_falls_back_on_the_session_
     assert_eq!(requests[1].model, alias);
     assert_eq!(requests[2].model, requests[0].model);
 }
+
+// --- Background hooks ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn an_async_hook_does_not_hold_the_call_and_its_context_reaches_a_later_call() {
+    let output = json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "Tests passed after the edit."}});
+    let settings = json!({"hooks": {"PostToolUse": [{"matcher": "Bash", "hooks": [
+        {"command": answer(output), "async": true}
+    ]}]}});
+    let project = Project::with_settings(settings);
+    let bash = |id: &str, command: &str| {
+        reply(
+            ContentBlock::ToolUse {
+                id: id.into(),
+                name: "Bash".into(),
+                input: json!({ "command": command }),
+            },
+            StopReason::ToolUse,
+        )
+    };
+    let provider = Scripted::new(vec![
+        bash("toolu_1", "true"),
+        bash("toolu_2", "sleep 1"),
+        says("done"),
+    ]);
+
+    project
+        .run(&["--permission-mode", "bypassPermissions"], &provider)
+        .await;
+
+    assert_eq!(provider.calls(), 3);
+    assert!(
+        provider
+            .texts(2)
+            .iter()
+            .any(|text| text.contains("Tests passed after the edit.")),
+        "{:?}",
+        provider.texts(2)
+    );
+    // The results themselves carry nothing of an async hook.
+    let (first, _) = provider.tool_result();
+    assert!(!first.contains("Tests passed"), "{first}");
+}
+
+#[tokio::test]
+async fn session_end_hooks_run_when_the_run_ends() {
+    let project = Project::with_settings(json!({}));
+    let input = project.dir.path().join("end.json");
+    std::fs::write(
+        project.work().join(".claude/settings.json"),
+        hooks("SessionEnd", "", &format!("cat > {}", input.display())).to_string(),
+    )
+    .unwrap();
+    let provider = Scripted::new(done());
+
+    project.run(&[], &provider).await;
+
+    let input: Value = serde_json::from_str(&std::fs::read_to_string(input).unwrap()).unwrap();
+    assert_eq!(input["hook_event_name"], "SessionEnd");
+    assert_eq!(input["reason"], "other");
+}

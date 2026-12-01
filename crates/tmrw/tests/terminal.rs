@@ -270,7 +270,9 @@ async fn an_interrupt_ends_the_turn_and_the_journal_keeps_the_prompt_without_a_p
     ));
     let session_id = info.id;
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
     let rows = sandbox.rows(&session_id);
     assert_eq!(rows.len(), 2, "the context and the prompt: {rows:?}");
     assert_eq!(rows[1].0, Role::User);
@@ -292,7 +294,9 @@ async fn an_interrupt_ends_the_turn_and_the_journal_keeps_the_prompt_without_a_p
     assert_eq!(past.len(), 1);
     say(&mut connection, "and now?").await;
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
 }
 
 #[tokio::test]
@@ -313,7 +317,9 @@ async fn continuing_shows_the_past_and_the_model_gets_it_back() {
     say(&mut connection, "2+2?").await;
     let session_id = info.id;
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
 
     let provider = Scripted::new(vec![answer("Six.")]);
     let Live {
@@ -340,7 +346,9 @@ async fn continuing_shows_the_past_and_the_model_gets_it_back() {
     say(&mut connection, "and 3+3?").await;
     assert_eq!(provider.requests()[0].messages.len(), 3);
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
 }
 
 #[tokio::test]
@@ -359,7 +367,9 @@ async fn resuming_by_id_works_and_an_unknown_id_is_an_error() {
     say(&mut connection, "hello").await;
     let session_id = info.id;
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
 
     let provider = Scripted::new(vec![]);
     let Live {
@@ -373,7 +383,9 @@ async fn resuming_by_id_works_and_an_unknown_id_is_an_error() {
         .unwrap();
     assert_eq!(past.len(), 2);
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
 
     let error = sandbox
         .start(&["--resume", "nope"], Audience::Terminal, &provider)
@@ -398,7 +410,9 @@ async fn the_plan_gives_the_id_and_the_past_before_anything_starts() {
         .unwrap();
     say(&mut connection, "hello").await;
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
 
     let cli = Cli::try_parse_from(["tmrw", "-c"]).unwrap();
     let env = Env {
@@ -499,7 +513,9 @@ async fn a_call_that_would_ask_waits_for_the_user_and_runs_when_allowed() {
     assert!(!asked.result.1 && !asked.result.2, "{:?}", asked.result);
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), "x");
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
 }
 
 #[tokio::test]
@@ -533,7 +549,9 @@ async fn a_call_the_user_refuses_does_not_run_and_the_model_gets_the_instruction
     );
     assert!(!marker.exists());
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
 }
 
 #[tokio::test]
@@ -559,7 +577,9 @@ async fn a_rule_remembered_during_the_session_stops_the_questions_and_is_saved_i
     assert_eq!(saved["permissions"]["allow"], json!(["Write"]));
     assert!(!sandbox.work().join(".claude/settings.local.json").exists());
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
 }
 
 #[tokio::test]
@@ -599,7 +619,9 @@ async fn a_call_that_would_ask_is_refused_in_plain_view_when_nobody_can_answer()
     assert!(refusal.0.contains("cannot ask"), "{refusal:?}");
     assert!(!marker.exists());
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
 }
 
 #[tokio::test]
@@ -631,7 +653,9 @@ async fn accept_edits_lets_the_terminal_write_inside_the_project() {
 
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "hello");
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
 }
 
 #[tokio::test]
@@ -647,7 +671,9 @@ async fn both_clients_open_the_conversation_with_the_instructions_and_leave_the_
         say(&mut connection, "hi").await;
         let without = provider.requests().remove(0);
         drop(connection);
-        harness.shutdown().await;
+        harness
+            .shutdown(tmrw::session::Ending::PromptInputExit)
+            .await;
 
         let sandbox = Sandbox::new();
         std::fs::create_dir_all(sandbox.home().join(".claude")).unwrap();
@@ -709,7 +735,9 @@ async fn both_clients_open_the_conversation_with_the_instructions_and_leave_the_
         // The journal holds the context as a message of its own, before the prompt.
         let session_id = info.id;
         drop(connection);
-        harness.shutdown().await;
+        harness
+            .shutdown(tmrw::session::Ending::PromptInputExit)
+            .await;
         let rows = sandbox.rows(&session_id);
         assert_eq!(rows.len(), 3, "{rows:?}");
         assert!(rows[0].1.contains("<system-reminder>"));
@@ -752,7 +780,9 @@ async fn the_tool_specs_do_not_follow_the_subagent_limit_of_the_machine() {
         say(&mut connection, "hi").await;
         requests.push(provider.requests().remove(0));
         drop(connection);
-        harness.shutdown().await;
+        harness
+            .shutdown(tmrw::session::Ending::PromptInputExit)
+            .await;
     }
     assert!(requests[0].tools.iter().any(|tool| tool.name == "Task"));
     assert_eq!(requests[0].tools, requests[1].tools);
@@ -775,7 +805,9 @@ async fn a_resume_sends_the_context_it_started_with_even_when_the_files_changed(
     say(&mut connection, "first").await;
     let session_id = info.id;
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
 
     std::fs::write(sandbox.work().join("CLAUDE.md"), "Use spaces.").unwrap();
     let again = Scripted::new(vec![answer("Two.")]);
@@ -796,7 +828,9 @@ async fn a_resume_sends_the_context_it_started_with_even_when_the_files_changed(
     );
     say(&mut connection, "second").await;
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
 
     let head = |request: &Request| {
         let first = request.messages.iter().next().unwrap().message();
@@ -867,9 +901,12 @@ async fn the_session_is_ready_while_a_server_still_connects() {
     assert_eq!(progress.borrow().connecting, vec!["fake".to_owned()]);
 
     drop(connection);
-    tokio::time::timeout(Duration::from_secs(10), harness.shutdown())
-        .await
-        .expect("a server that is still connecting does not hold the shutdown");
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        harness.shutdown(tmrw::session::Ending::PromptInputExit),
+    )
+    .await
+    .expect("a server that is still connecting does not hold the shutdown");
 }
 
 #[tokio::test]
@@ -922,5 +959,7 @@ async fn the_tools_of_a_server_join_the_session_when_it_answers() {
         .collect();
     assert_eq!(results, vec![(false, false), (false, false)], "{events:?}");
     drop(connection);
-    harness.shutdown().await;
+    harness
+        .shutdown(tmrw::session::Ending::PromptInputExit)
+        .await;
 }
