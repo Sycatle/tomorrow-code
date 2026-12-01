@@ -13,6 +13,7 @@ mod judge;
 mod permissions;
 mod plan;
 mod planning;
+mod plugins;
 mod prompt_tool;
 mod rules;
 mod selection;

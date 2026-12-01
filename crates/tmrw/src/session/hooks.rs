@@ -15,6 +15,7 @@ use tmrw_provider::{ResultBlock, ToolContent};
 use tmrw_tools::Caller;
 
 use super::permissions::Audience;
+use super::plugins::{EnabledPlugins, PluginCatalog};
 
 /// Where the settings files of a session are.
 pub struct HookSources<'a> {
@@ -71,6 +72,8 @@ impl ToolHooks {
         });
         let mut set = HookSet::default();
         let mut held_back = Vec::new();
+        // `enabledPlugins` of the files the session reads, the most specific last.
+        let mut enabled = EnabledPlugins::default();
         for file in files {
             let Ok(settings) = serde_json::from_str::<Value>(file.json()) else {
                 // The policy refuses every call over a file it cannot read, and says so.
@@ -85,6 +88,16 @@ impl ToolHooks {
             }
             for warning in set.add_settings(Origin::Settings(file.source()), &settings) {
                 warnings.push(format!("{}: {warning}", file.path().display()));
+            }
+            enabled.add(file.json());
+        }
+        // The hooks of the enabled plugins come after those of the settings.
+        if let Some(config_dir) = sources.config_dir {
+            let catalog = PluginCatalog::new(config_dir, sources.root);
+            for (plugin, files) in catalog.hooks(&enabled, warnings) {
+                for hooks in files {
+                    warnings.extend(set.add_plugin(&plugin, &hooks));
+                }
             }
         }
         if !held_back.is_empty() {

@@ -26,7 +26,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use tmrw_policy::Policy;
 
-pub use config::{HookSet, Origin};
+pub use config::{HookSet, Origin, Plugin};
 pub use event::HookEvent;
 pub use judge::{Judge, Judgement};
 pub use outcome::{Outcome, RequestVerdict, ToolVerdict};
@@ -330,9 +330,13 @@ impl Engine {
                     .is_some_and(|(tool, input)| self.conditions.covers(rule, tool, input)),
             })
             .filter(|hook| {
-                let key = match hook.origin {
+                // A plugin's copy of a handler stays apart from the settings' own.
+                let key = match &hook.origin {
                     Origin::Settings(_) => {
                         format!("{}\0{:?}", hook.handler.key(), hook.condition)
+                    }
+                    Origin::Plugin(id) => {
+                        format!("{id}\0{}\0{:?}", hook.handler.key(), hook.condition)
                     }
                 };
                 seen.insert(key)

@@ -888,3 +888,71 @@ async fn session_end_hooks_run_when_the_run_ends() {
     assert_eq!(input["hook_event_name"], "SessionEnd");
     assert_eq!(input["reason"], "other");
 }
+
+// --- Plugins ------------------------------------------------------------------------------------
+
+/// Installs the plugin `name@market` for the user, with `hooks` as its `hooks/hooks.json`, and
+/// enables it (or not) in the user's settings.
+fn install_plugin(project: &Project, name: &str, hooks: &Value, enabled: bool) -> PathBuf {
+    let claude = project.dir.path().join("home/.claude");
+    let root = claude.join(format!("plugins/cache/market/{name}/1.0.0"));
+    std::fs::create_dir_all(root.join("hooks")).unwrap();
+    std::fs::write(root.join("hooks/hooks.json"), hooks.to_string()).unwrap();
+    let installed = json!({"version": 2, "plugins": {format!("{name}@market"): [
+        {"scope": "user", "installPath": root, "version": "1.0.0"}
+    ]}});
+    std::fs::write(
+        claude.join("plugins/installed_plugins.json"),
+        installed.to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        claude.join("settings.json"),
+        json!({"enabledPlugins": {format!("{name}@market"): enabled}}).to_string(),
+    )
+    .unwrap();
+    root
+}
+
+#[tokio::test]
+async fn the_hooks_of_an_enabled_plugin_run_with_its_root_and_data() {
+    let project = Project::with_settings(json!({}));
+    let log = project.dir.path().join("plugin.log");
+    let hooks = json!({"description": "guard", "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+        {"type": "command", "command": format!("echo \"$CLAUDE_PLUGIN_ROOT|$CLAUDE_PLUGIN_DATA\" > {}", log.display())},
+        {"type": "command", "command": "printf '%s' \"${CLAUDE_PLUGIN_ROOT}\" > /dev/null; echo 'plugin says no' >&2; exit 2"},
+    ]}]}});
+    let root = install_plugin(&project, "guard", &hooks, true);
+    let marker = project.work().join("created");
+    let provider = Scripted::new(bash_then_done(&format!("touch {}", marker.display())));
+
+    project
+        .run(&["--permission-mode", "bypassPermissions"], &provider)
+        .await;
+
+    assert!(!marker.exists(), "the plugin's hook blocked the call");
+    let logged = std::fs::read_to_string(log).unwrap();
+    let data = project
+        .dir
+        .path()
+        .join("home/.claude/plugins/data/guard-market");
+    assert_eq!(
+        logged.trim(),
+        format!("{}|{}", root.display(), data.display())
+    );
+}
+
+#[tokio::test]
+async fn a_disabled_plugin_runs_no_hook() {
+    let project = Project::with_settings(json!({}));
+    let hooks = json!({"hooks": {"PreToolUse": [{"hooks": [{"command": "exit 2"}]}]}});
+    install_plugin(&project, "off", &hooks, false);
+    let marker = project.work().join("created");
+    let provider = Scripted::new(bash_then_done(&format!("touch {}", marker.display())));
+
+    project
+        .run(&["--permission-mode", "bypassPermissions"], &provider)
+        .await;
+
+    assert!(marker.exists());
+}

@@ -33,6 +33,9 @@ pub(crate) struct CommandHook {
     args: Option<Vec<String>>,
     /// The command as messages show it: with its arguments in the exec form.
     label: String,
+    /// What the hook's own environment adds: `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PLUGIN_DATA` of a
+    /// plugin's hook.
+    env: Vec<(String, String)>,
 }
 
 impl CommandHook {
@@ -45,14 +48,21 @@ impl CommandHook {
             command,
             args,
             label,
+            env: Vec::new(),
         }
+    }
+
+    /// The hook of a plugin: its environment, and its placeholders, add `env`.
+    pub(crate) fn with_env(mut self, env: Vec<(String, String)>) -> Self {
+        self.env = env;
+        self
     }
 
     fn command(&self, launch: &Launch) -> Command {
         let mut command = match &self.args {
             Some(args) => {
-                let mut command = Command::new(substitute(&self.command, launch));
-                command.args(args.iter().map(|arg| substitute(arg, launch)));
+                let mut command = Command::new(self.substitute(&self.command, launch));
+                command.args(args.iter().map(|arg| self.substitute(arg, launch)));
                 command
             }
             None => {
@@ -70,6 +80,7 @@ impl CommandHook {
         command
             .current_dir(&launch.cwd)
             .envs(launch.env.iter().map(|(name, value)| (name, value)))
+            .envs(self.env.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -80,16 +91,24 @@ impl CommandHook {
     }
 }
 
-/// `${NAME}` of a placeholder replaced by its value, as a plain string.
-fn substitute(text: &str, launch: &Launch) -> String {
-    let mut text = text.to_owned();
-    for name in PLACEHOLDERS {
-        let pattern = format!("${{{name}}}");
-        if let Some((_, value)) = launch.env.iter().find(|(var, _)| var == name) {
-            text = text.replace(&pattern, value);
+impl CommandHook {
+    /// `${NAME}` of a placeholder replaced by its value, as a plain string: the hook's own
+    /// first, then the session's.
+    fn substitute(&self, text: &str, launch: &Launch) -> String {
+        let mut text = text.to_owned();
+        for name in PLACEHOLDERS {
+            let pattern = format!("${{{name}}}");
+            let value = self
+                .env
+                .iter()
+                .chain(&launch.env)
+                .find(|(var, _)| var == name);
+            if let Some((_, value)) = value {
+                text = text.replace(&pattern, value);
+            }
         }
+        text
     }
-    text
 }
 
 impl Handler for CommandHook {

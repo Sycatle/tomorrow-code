@@ -1,6 +1,7 @@
 //! The `hooks` of the settings files: events, matcher groups and hook handlers, read at the
 //! protocol of Claude Code.
 
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,10 +16,73 @@ use crate::matcher::Matcher;
 use crate::model::ModelHook;
 
 /// Where a hook was defined.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
     /// A settings file: user, project or local.
     Settings(Source),
+    /// The `hooks/hooks.json` of an enabled plugin, by its id (`name@marketplace`).
+    Plugin(Arc<str>),
+}
+
+/// An enabled plugin of Claude Code, as installed: an absolute root, and the files a manifest
+/// names only below it.
+#[derive(Debug, Clone)]
+pub struct Plugin {
+    /// `name@marketplace`.
+    id: String,
+    /// `CLAUDE_PLUGIN_ROOT`: where it is installed, absolute.
+    root: PathBuf,
+    /// `CLAUDE_PLUGIN_DATA`: its data that outlives its updates.
+    data: PathBuf,
+}
+
+impl Plugin {
+    /// # Errors
+    /// The root or the data folder is not absolute.
+    pub fn new(id: &str, root: &Path, data: &Path) -> Result<Self, String> {
+        if !root.is_absolute() || !data.is_absolute() {
+            return Err(format!(
+                "its installPath {} and data folder {} must be absolute",
+                root.display(),
+                data.display()
+            ));
+        }
+        Ok(Self {
+            id: id.to_owned(),
+            root: root.to_path_buf(),
+            data: data.to_path_buf(),
+        })
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn data(&self) -> &Path {
+        &self.data
+    }
+
+    /// `relative`, a path a manifest gives, below the root: `None` when it is absolute, goes up,
+    /// or leads out through a link.
+    pub fn inside(&self, relative: &str) -> Option<PathBuf> {
+        let path = Path::new(relative);
+        let below = path.is_relative()
+            && path
+                .components()
+                .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+        if !below {
+            return None;
+        }
+        let joined = self.root.join(path);
+        match (joined.canonicalize(), self.root.canonicalize()) {
+            (Ok(target), Ok(root)) if !target.starts_with(&root) => None,
+            _ => Some(joined),
+        }
+    }
 }
 
 /// How a hook runs against the action that fired it.
@@ -88,7 +152,7 @@ impl HookSet {
             None | Some(Value::Null) => {}
             Some(Value::Object(events)) => {
                 for (name, groups) in events {
-                    self.add_event(origin, name, groups, &mut warnings);
+                    self.add_event(&origin, name, groups, &[], &mut warnings);
                 }
             }
             Some(_) => warnings.push("`hooks` must be an object".into()),
@@ -96,11 +160,37 @@ impl HookSet {
         warnings
     }
 
+    /// Adds the hooks of `plugin`, the content of its hooks file: after those of the settings,
+    /// which keep their order. Its command hooks get `CLAUDE_PLUGIN_ROOT` and
+    /// `CLAUDE_PLUGIN_DATA`.
+    pub fn add_plugin(&mut self, plugin: &Plugin, hooks: &Value) -> Vec<String> {
+        let origin = Origin::Plugin(plugin.id.as_str().into());
+        let env = [
+            ("CLAUDE_PLUGIN_ROOT", &plugin.root),
+            ("CLAUDE_PLUGIN_DATA", &plugin.data),
+        ]
+        .map(|(name, path)| (name.to_owned(), path.display().to_string()));
+        let mut warnings = Vec::new();
+        match hooks.get("hooks") {
+            Some(Value::Object(events)) => {
+                for (name, groups) in events {
+                    self.add_event(&origin, name, groups, &env, &mut warnings);
+                }
+            }
+            _ => warnings.push("the hooks file of the plugin has no `hooks` object".into()),
+        }
+        warnings
+            .into_iter()
+            .map(|warning| format!("plugin {}: {warning}", plugin.id))
+            .collect()
+    }
+
     fn add_event(
         &mut self,
-        origin: Origin,
+        origin: &Origin,
         name: &str,
         groups: &Value,
+        env: &[(String, String)],
         warnings: &mut Vec<String>,
     ) {
         let Some(event) = HookEvent::parse(name) else {
@@ -123,7 +213,7 @@ impl HookSet {
                 .map(Vec::as_slice)
                 .unwrap_or_default()
                 .iter()
-                .filter_map(|hook| match parse_hook(hook, origin, event) {
+                .filter_map(|hook| match parse_hook(hook, origin.clone(), event, env) {
                     Ok(hook) => Some(hook),
                     Err(error) => {
                         warnings.push(format!("hooks.{name}: {error}"));
@@ -163,7 +253,12 @@ impl HookSet {
     }
 }
 
-fn parse_hook(hook: &Value, origin: Origin, event: HookEvent) -> Result<Hook, String> {
+fn parse_hook(
+    hook: &Value,
+    origin: Origin,
+    event: HookEvent,
+    env: &[(String, String)],
+) -> Result<Hook, String> {
     let hook = hook.as_object().ok_or("a hook handler must be an object")?;
     let kind = hook
         .get("type")
@@ -175,7 +270,7 @@ fn parse_hook(hook: &Value, origin: Origin, event: HookEvent) -> Result<Hook, St
             event.name()
         ));
     }
-    let handler = handler(kind, hook)?;
+    let handler = handler(kind, hook, env)?;
     let flag = |key: &str| hook.get(key).and_then(Value::as_bool) == Some(true);
     let timeout = match hook.get("timeout") {
         None | Some(Value::Null) => None,
@@ -213,7 +308,11 @@ fn parse_hook(hook: &Value, origin: Origin, event: HookEvent) -> Result<Hook, St
 }
 
 /// The handler of a hook of type `kind`: the one place that knows every type.
-fn handler(kind: &str, hook: &Map<String, Value>) -> Result<Arc<dyn Handler>, String> {
+fn handler(
+    kind: &str,
+    hook: &Map<String, Value>,
+    env: &[(String, String)],
+) -> Result<Arc<dyn Handler>, String> {
     match kind {
         "command" => {
             let command = hook
@@ -233,7 +332,9 @@ fn handler(kind: &str, hook: &Map<String, Value>) -> Result<Arc<dyn Handler>, St
                         .ok_or("`args` must be a list of strings")?,
                 ),
             };
-            Ok(Arc::new(CommandHook::new(command.to_owned(), args)))
+            Ok(Arc::new(
+                CommandHook::new(command.to_owned(), args).with_env(env.to_vec()),
+            ))
         }
         "http" => {
             let url = hook
