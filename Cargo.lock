@@ -3462,6 +3462,7 @@ dependencies = [
  "fs4",
  "futures",
  "globset",
+ "grep-matcher",
  "grep-regex",
  "grep-searcher",
  "htmd",

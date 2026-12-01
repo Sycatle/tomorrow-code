@@ -89,6 +89,9 @@ fn registry_exposes_claude_code_names_and_schemas() {
         "-C",
         "multiline",
         "head_limit",
+        "context",
+        "offset",
+        "-o",
     ] {
         assert!(grep_properties.iter().any(|p| p == key), "Grep lacks {key}");
     }
@@ -229,7 +232,7 @@ async fn grep_head_limit_and_no_match() {
     )
     .await
     .unwrap();
-    assert!(limited.contains("(Showing 2 of "), "{limited}");
+    assert!(limited.contains("(Showing results 1-2 of "), "{limited}");
 
     let none = run("Grep", json!({ "pattern": "zzz-not-there" }))
         .await
@@ -488,4 +491,74 @@ async fn bash_stops_a_command_whose_output_file_passes_the_cap() {
         .await
         .unwrap_err();
     assert!(err.contains("reached the limit"), "{err}");
+}
+
+#[tokio::test]
+async fn grep_takes_context_over_c_and_both_over_a_and_b() {
+    let out = run(
+        "Grep",
+        json!({ "pattern": "TODO", "output_mode": "content", "context": 1, "-C": 0, "-A": 2 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(lines(&out).len(), 3, "{out}");
+    let out = run(
+        "Grep",
+        json!({ "pattern": "TODO", "output_mode": "content", "-C": 0, "-B": 1 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        lines(&out),
+        ["src/util.rs:2:    // TODO: localise the greeting"]
+    );
+}
+
+#[tokio::test]
+async fn grep_pages_with_offset_and_prints_only_the_matches_with_o() {
+    let all = run("Grep", json!({ "pattern": "e", "path": "src" }))
+        .await
+        .unwrap();
+    let skipped = run(
+        "Grep",
+        json!({ "pattern": "e", "path": "src", "offset": 1 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(lines(&skipped), lines(&all)[1..]);
+    let past = run(
+        "Grep",
+        json!({ "pattern": "e", "path": "src", "offset": 99 }),
+    )
+    .await
+    .unwrap();
+    assert!(past.starts_with("No results past offset 99"), "{past}");
+
+    let only = run(
+        "Grep",
+        json!({ "pattern": "Hel+o|Good\\w+", "output_mode": "content", "-o": true, "path": "src/util.rs" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        lines(&only),
+        ["src/util.rs:3:Hello", "src/util.rs:7:Goodbye"]
+    );
+}
+
+#[tokio::test]
+async fn grep_omits_a_line_longer_than_500_characters() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("min.js"),
+        format!("{}needle\n", "x".repeat(900)),
+    )
+    .unwrap();
+    let out = ToolRegistry::core(dir.path())
+        .get("Grep")
+        .unwrap()
+        .call(json!({ "pattern": "needle", "output_mode": "content" }))
+        .await
+        .unwrap();
+    assert_eq!(out, "min.js:1:[Omitted long line with 1 matches]");
 }

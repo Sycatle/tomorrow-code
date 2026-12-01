@@ -15,6 +15,7 @@ workspace = true
 fs4.workspace = true
 futures.workspace = true
 globset.workspace = true
+grep-matcher.workspace = true
 grep-regex.workspace = true
 grep-searcher.workspace = true
 htmd.workspace = true

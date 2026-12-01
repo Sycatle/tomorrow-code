@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use futures::future::BoxFuture;
+use grep_matcher::Matcher;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkMatch};
 use ignore::overrides::OverrideBuilder;
@@ -16,6 +17,8 @@ use crate::walk::{display, resolve, walker};
 use crate::{Tool, parse_input};
 
 const DEFAULT_HEAD_LIMIT: usize = 250;
+/// A line longer than this is not shown, as ripgrep's `--max-columns 500` does for Claude Code.
+const MAX_COLUMNS: usize = 500;
 
 pub struct Grep {
     cwd: PathBuf,
@@ -44,9 +47,16 @@ struct Input {
     before: Option<usize>,
     #[serde(rename = "-C")]
     context: Option<usize>,
+    /// Claude Code's name of `-C`, which wins over it.
+    #[serde(rename = "context")]
+    context_lines: Option<usize>,
+    #[serde(rename = "-o", default)]
+    only_matching: bool,
     #[serde(default)]
     multiline: bool,
     head_limit: Option<usize>,
+    #[serde(default)]
+    offset: usize,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -83,48 +93,60 @@ impl Tool for Grep {
                     },
                     "path": {
                         "type": "string",
-                        "description": "File or directory to search in. Defaults to the current working directory."
+                        "description": "File or directory to search in (rg PATH). Defaults to current working directory."
                     },
                     "glob": {
                         "type": "string",
-                        "description": "Glob pattern to filter files (e.g. \"*.js\", \"*.{ts,tsx}\")"
-                    },
-                    "type": {
-                        "type": "string",
-                        "description": "File type to search (e.g. js, py, rust, go, java)"
+                        "description": "Glob pattern to filter files (e.g. \"*.js\", \"*.{ts,tsx}\") - maps to rg --glob"
                     },
                     "output_mode": {
                         "type": "string",
                         "enum": ["content", "files_with_matches", "count"],
-                        "description": "Output mode. Defaults to \"files_with_matches\"."
-                    },
-                    "-i": {
-                        "type": "boolean",
-                        "description": "Case insensitive search"
-                    },
-                    "-n": {
-                        "type": "boolean",
-                        "description": "Show line numbers in output. Requires output_mode \"content\". Defaults to true."
-                    },
-                    "-A": {
-                        "type": "number",
-                        "description": "Number of lines to show after each match. Requires output_mode \"content\"."
+                        "description": "Output mode: \"content\" shows matching lines (supports -A/-B/-C context, -n line numbers, head_limit), \"files_with_matches\" shows file paths (supports head_limit), \"count\" shows match counts (supports head_limit). Defaults to \"files_with_matches\"."
                     },
                     "-B": {
                         "type": "number",
-                        "description": "Number of lines to show before each match. Requires output_mode \"content\"."
+                        "description": "Number of lines to show before each match (rg -B). Requires output_mode: \"content\", ignored otherwise."
+                    },
+                    "-A": {
+                        "type": "number",
+                        "description": "Number of lines to show after each match (rg -A). Requires output_mode: \"content\", ignored otherwise."
                     },
                     "-C": {
                         "type": "number",
-                        "description": "Number of lines to show before and after each match. Requires output_mode \"content\"."
+                        "description": "Alias for context."
                     },
-                    "multiline": {
+                    "context": {
+                        "type": "number",
+                        "description": "Number of lines to show before and after each match (rg -C). Requires output_mode: \"content\", ignored otherwise."
+                    },
+                    "-n": {
                         "type": "boolean",
-                        "description": "Enable multiline mode where . matches newlines and patterns can span lines. Default: false."
+                        "description": "Show line numbers in output (rg -n). Requires output_mode: \"content\", ignored otherwise. Defaults to true."
+                    },
+                    "-i": {
+                        "type": "boolean",
+                        "description": "Case insensitive search (rg -i)"
+                    },
+                    "-o": {
+                        "type": "boolean",
+                        "description": "Print only the matched (non-empty) parts of each matching line, one match per output line (rg -o / --only-matching). Requires output_mode: \"content\", ignored otherwise. Defaults to false."
+                    },
+                    "type": {
+                        "type": "string",
+                        "description": "File type to search (rg --type). Common types: js, py, rust, go, java, etc. More efficient than include for standard file types."
                     },
                     "head_limit": {
                         "type": "number",
-                        "description": "Limit output to the first N lines or entries. Defaults to 250. Pass 0 for unlimited."
+                        "description": "Limit output to first N lines/entries, equivalent to \"| head -N\". Works across all output modes: content (limits output lines), files_with_matches (limits file paths), count (limits count entries). Defaults to 250 when unspecified. Pass 0 for unlimited (use sparingly \u{2014} large result sets waste context)."
+                    },
+                    "offset": {
+                        "type": "number",
+                        "description": "Skip first N lines/entries before applying head_limit, equivalent to \"| tail -n +N | head -N\". Works across all output modes. Defaults to 0."
+                    },
+                    "multiline": {
+                        "type": "boolean",
+                        "description": "Enable multiline mode where . matches newlines and patterns can span lines (rg -U --multiline-dotall). Default: false."
                     }
                 },
                 "required": ["pattern"],
@@ -159,6 +181,8 @@ struct Query {
     matcher: RegexMatcher,
     searcher: Searcher,
     mode: OutputMode,
+    /// `-o`: each match on a line of its own, not the whole line.
+    only_matching: bool,
 }
 
 impl Query {
@@ -170,8 +194,11 @@ impl Query {
             .dot_matches_new_line(input.multiline)
             .build(&input.pattern)
             .map_err(|err| format!("Invalid regex: {err}"))?;
-        let before = input.before.or(input.context).unwrap_or(0);
-        let after = input.after.or(input.context).unwrap_or(0);
+        // As Claude Code: `context`, else `-C`; either one sets both sides, `-A` and `-B` aside.
+        let (before, after) = match input.context_lines.or(input.context) {
+            Some(around) => (around, around),
+            None => (input.before.unwrap_or(0), input.after.unwrap_or(0)),
+        };
         let mut searcher = SearcherBuilder::new();
         searcher
             .line_number(true)
@@ -184,6 +211,7 @@ impl Query {
             matcher,
             searcher: searcher.build(),
             mode,
+            only_matching: input.only_matching,
         })
     }
 
@@ -191,7 +219,10 @@ impl Query {
         Collector {
             keep_lines: self.mode == OutputMode::Content,
             stop_at_first: self.mode == OutputMode::FilesWithMatches,
-            ..Collector::default()
+            matcher: self.matcher.clone(),
+            only_matching: self.only_matching,
+            matches: 0,
+            lines: Vec::new(),
         }
     }
 }
@@ -216,11 +247,8 @@ fn search(cwd: &Path, input: Input) -> Result<String, String> {
     if !root.exists() {
         return Err(format!("Path does not exist: {}", root.display()));
     }
-    let Query {
-        matcher,
-        mut searcher,
-        mode,
-    } = Query::new(&input)?;
+    let mut query = Query::new(&input)?;
+    let mode = query.mode;
 
     let mut walk = walker(&root);
     if let Some(glob) = &input.glob {
@@ -244,13 +272,12 @@ fn search(cwd: &Path, input: Input) -> Result<String, String> {
         if !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
         }
-        let mut sink = Collector {
-            keep_lines: mode == OutputMode::Content,
-            stop_at_first: mode == OutputMode::FilesWithMatches,
-            ..Collector::default()
-        };
+        let mut sink = query.sink();
+        let Query {
+            matcher, searcher, ..
+        } = &mut query;
         if searcher
-            .search_path(&matcher, entry.path(), &mut sink)
+            .search_path(&*matcher, entry.path(), &mut sink)
             .is_err()
             || sink.matches == 0
         {
@@ -313,14 +340,24 @@ fn render(
     }
     let limit = input.head_limit.unwrap_or(DEFAULT_HEAD_LIMIT);
     let total = lines.len();
-    let truncated = limit > 0 && total > limit;
+    if input.offset >= total {
+        return Ok(format!(
+            "No results past offset {}: the search found {total}.",
+            input.offset
+        ));
+    }
+    let mut lines = lines.split_off(input.offset);
+    let truncated = limit > 0 && lines.len() > limit;
     if truncated {
         lines.truncate(limit);
     }
     let mut out = lines.join("\n");
     if truncated {
+        let last = input.offset + limit;
         out.push_str(&format!(
-            "\n\n(Showing {limit} of {total} results. Narrow the search or raise head_limit.)"
+            "\n\n(Showing results {}-{last} of {total}. Narrow the search, or pass \
+             offset={last} to see the next ones.)",
+            input.offset + 1
         ));
     }
     Ok(out)
@@ -339,12 +376,28 @@ enum Line {
     Break,
 }
 
-#[derive(Default)]
 struct Collector {
     keep_lines: bool,
     stop_at_first: bool,
+    /// Finds the matches within a line: for `-o`, and to count those of a line too long to show.
+    matcher: RegexMatcher,
+    only_matching: bool,
     matches: usize,
     lines: Vec<Line>,
+}
+
+impl Collector {
+    /// The parts of `line` the pattern matches.
+    fn parts<'a>(&self, line: &'a [u8]) -> Vec<&'a [u8]> {
+        let mut parts = Vec::new();
+        let _ = self.matcher.find_iter(line, |found| {
+            if !found.is_empty() {
+                parts.push(&line[found]);
+            }
+            true
+        });
+        parts
+    }
 }
 
 impl Sink for Collector {
@@ -355,20 +408,37 @@ impl Sink for Collector {
         if self.keep_lines {
             let first = mat.line_number().unwrap_or(0);
             for (offset, line) in mat.lines().enumerate() {
-                self.lines.push(Line::Text {
-                    number: first + offset as u64,
-                    text: trim_line(line),
-                    is_match: true,
-                });
+                let number = first + offset as u64;
+                let texts = match self.only_matching {
+                    true => self.parts(line).into_iter().map(trim_line).collect(),
+                    false => vec![match columns(line) > MAX_COLUMNS {
+                        true => format!(
+                            "[Omitted long line with {} matches]",
+                            self.parts(line).len().max(1)
+                        ),
+                        false => trim_line(line),
+                    }],
+                };
+                for text in texts {
+                    self.lines.push(Line::Text {
+                        number,
+                        text,
+                        is_match: true,
+                    });
+                }
             }
         }
         Ok(!self.stop_at_first)
     }
 
     fn context(&mut self, _: &Searcher, ctx: &SinkContext<'_>) -> Result<bool, Self::Error> {
+        let text = match columns(ctx.bytes()) > MAX_COLUMNS {
+            true => "[Omitted long context line]".to_owned(),
+            false => trim_line(ctx.bytes()),
+        };
         self.lines.push(Line::Text {
             number: ctx.line_number().unwrap_or(0),
-            text: trim_line(ctx.bytes()),
+            text,
             is_match: false,
         });
         Ok(true)
@@ -378,6 +448,14 @@ impl Sink for Collector {
         self.lines.push(Line::Break);
         Ok(true)
     }
+}
+
+/// The characters of a line, without its end.
+fn columns(bytes: &[u8]) -> usize {
+    String::from_utf8_lossy(bytes)
+        .trim_end_matches(['\n', '\r'])
+        .chars()
+        .count()
 }
 
 fn trim_line(bytes: &[u8]) -> String {

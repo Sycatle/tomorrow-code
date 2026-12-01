@@ -119,7 +119,7 @@ mapping seulement. Les outils rares sont différés derrière la recherche d'out
 | Bash en arrière-plan, `shell_output`, `shell_kill`, notification de fin | CC tools-reference (`Bash` background, `TaskStop`, `/bashes`, `/tasks`); Codex slash (`/ps`, `/stop`); Fork seam `background-shell` | Paramètre `background`, lecture et arrêt de la tâche, notification système à la fin. Livré : `run_in_background` (sandbox appliqué, sortie dans un fichier que le modèle lit avec `Read`, limite 30 min par défaut et 2 h au plus, ligne finale `[Command exited with code N]`), arrêt par `TaskStop`. Comme `claude -p`, la session attend ses commandes de fond et reçoit une `<task-notification>` à la fin de chacune. Pas d'outil `BashOutput` ni `KillShell` (absents de Claude Code 2.1.326) | 2 | fait |
 | Limite mémoire des commandes Bash (cgroup, Linux) et récupération des shells de fond inactifs | CC tools-reference, changelog 2.1.193, 2.1.233 | Cgroup mémoire optionnel (`CLAUDE_CODE_TOOL_MEMORY_LIMIT`) pour qu'un build qui s'emballe ne bloque pas la session ; shells de fond inactifs récupérés sous pression mémoire (`CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1` pour couper) | 2 | à faire |
 | `Monitor` : suivre la sortie d'une commande en arrière-plan | CC tools-reference; Fork seam `monitor` | Attente d'un motif, de la fin ou du succès d'une commande relancée | 2 | à faire |
-| `Grep` (ripgrep : `output_mode`, `-i`, contexte, `type`, `head_limit`, `multiline`) | CC tools-reference; Fork seams `grep-options`, `ripgrep-search` | Crates ripgrep embarqués, options de Claude Code, structure englobante et résultats déjà vus résumés | 2 | à faire |
+| `Grep` (ripgrep : `output_mode`, `-i`, contexte, `type`, `head_limit`, `multiline`) | CC tools-reference; Fork seams `grep-options`, `ripgrep-search` | Crates ripgrep embarqués, options de Claude Code, structure englobante et résultats déjà vus résumés. Livré : options et descriptions de Claude Code 2.1.330 mot pour mot, dont `context` (prioritaire sur `-C`, et l'un ou l'autre l'emporte sur `-A` et `-B`), `-o` et `offset` (résultats sautés avant `head_limit`, dans tous les modes) ; une ligne de plus de 500 caractères est remplacée par `[Omitted long line with N matches]`, comme `--max-columns 500` de ripgrep. Grep reste sans état comme dans Claude Code : la structure englobante et le résumé des résultats déjà vus, absents de Claude Code, sont écartés (décision du 2026-12-01 : à rouvrir en option à la demande, avec une vraie grammaire) | 2 | fait |
 | `Glob` | CC tools-reference | Globset sur la liste de fichiers incrémentale (ignore et notify) | 2 | à faire |
 | `LSP` : définitions, références, diagnostics ; sortie compacte `chemin:ligne:col` | CC tools-reference, plugins/code-intelligence; Fork seams `lsp-default`, `lsp-format` | LSP paresseux, outil actif par défaut, sortie compacte | 2 | à faire |
 | Diagnostics LSP et formatters après édition | Fork decisions (parité) ; CC plugins/code-intelligence | Formatters et diagnostics LSP lancés après chaque édition, erreurs rendues au modèle | 2 | à faire |
@@ -664,7 +664,7 @@ l'élagage de la phase 0.
 À faire par tranche :
 
 - Tranche 1 : 10
-- Tranche 2 : 94
+- Tranche 2 : 93
 - Tranche 3 : 91
 - Tranche 4 : 40
 - Tranche 5 : 23
@@ -673,8 +673,8 @@ l'élagage de la phase 0.
 
 Par statut :
 
-- à faire : 301
-- fait : 56
+- à faire : 300
+- fait : 57
 - remplacé : 19
 - hors périmètre : 62
 
