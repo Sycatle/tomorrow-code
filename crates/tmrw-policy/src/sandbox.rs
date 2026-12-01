@@ -18,6 +18,8 @@ pub struct FilesystemRules {
     deny_write: Vec<PathBuf>,
     deny_read: Vec<PathBuf>,
     allow_read: Vec<PathBuf>,
+    /// The entries that name no path the sandbox can mount, each as `` key `entry` is ignored: why ``.
+    unapplied: Vec<String>,
 }
 
 impl FilesystemRules {
@@ -40,6 +42,13 @@ impl FilesystemRules {
 
     pub fn allow_read(&self) -> &[PathBuf] {
         &self.allow_read
+    }
+
+    /// The entries of the four lists that were left out because they name no path (a wildcard,
+    /// a `~` without a home), each as `` key `entry` is ignored: why ``. A deny rule among them opens what it
+    /// was to close, so whoever applies the lists tells them.
+    pub fn unapplied(&self) -> &[String] {
+        &self.unapplied
     }
 }
 
@@ -118,11 +127,16 @@ impl SandboxSettings {
             }
         };
         let (filesystem, network) = (section("filesystem")?, section("network")?);
-        let paths = |key: &str| -> Result<Vec<PathBuf>, String> {
-            Ok(list(&filesystem, key)?
-                .iter()
-                .filter_map(|entry| sandbox_path(entry, anchor, home))
-                .collect())
+        // The paths of one list, and the entries that name none.
+        let paths = |key: &str| -> Result<(Vec<PathBuf>, Vec<String>), String> {
+            let (mut kept, mut left_out) = (Vec::new(), Vec::new());
+            for entry in list(&filesystem, key)? {
+                match sandbox_path(&entry, anchor, home) {
+                    Ok(path) => kept.push(path),
+                    Err(why) => left_out.push(format!("{key} `{entry}` is ignored: {why}")),
+                }
+            }
+            Ok((kept, left_out))
         };
 
         let mut merged = self.clone();
@@ -158,10 +172,17 @@ impl SandboxSettings {
         merged
             .excluded_commands
             .extend(list(block, "excludedCommands")?);
-        merged.filesystem.allow_write.extend(paths("allowWrite")?);
-        merged.filesystem.deny_write.extend(paths("denyWrite")?);
-        merged.filesystem.deny_read.extend(paths("denyRead")?);
-        merged.filesystem.allow_read.extend(paths("allowRead")?);
+        let rules = &mut merged.filesystem;
+        for (key, target) in [
+            ("allowWrite", &mut rules.allow_write),
+            ("denyWrite", &mut rules.deny_write),
+            ("denyRead", &mut rules.deny_read),
+            ("allowRead", &mut rules.allow_read),
+        ] {
+            let (kept, left_out) = paths(key)?;
+            target.extend(kept);
+            rules.unapplied.extend(left_out);
+        }
         merged
             .allowed_domains
             .extend(list(&network, "allowedDomains")?);
@@ -174,24 +195,25 @@ impl SandboxSettings {
 
 /// Sandbox paths: `/` and `//` absolute, `~/` in the home directory, anything else relative to
 /// the project (or `~/.claude` in the user settings). A trailing `/**` is the directory itself;
-/// other wildcards do not work with bwrap, and the entry is dropped.
-fn sandbox_path(entry: &str, anchor: &Path, home: Option<&Path>) -> Option<PathBuf> {
+/// other wildcards do not work with bwrap, and `~` needs a home: the entry is refused, with why.
+fn sandbox_path(entry: &str, anchor: &Path, home: Option<&Path>) -> Result<PathBuf, &'static str> {
+    const NO_HOME: &str = "`~` needs a home directory, and there is none";
     let entry = entry.trim();
     let entry = entry.strip_suffix("/**").unwrap_or(entry);
     if entry.contains(['*', '?']) {
-        return None;
+        return Err("the sandbox mounts paths, not patterns (only a trailing `/**` works)");
     }
     let entry = entry.trim_end_matches('/');
     let path = if let Some(rest) = entry.strip_prefix("~/") {
-        home?.join(rest)
+        home.ok_or(NO_HOME)?.join(rest)
     } else if entry == "~" {
-        home?.to_path_buf()
+        home.ok_or(NO_HOME)?.to_path_buf()
     } else if let Some(rest) = entry.strip_prefix('/') {
         Path::new("/").join(rest.trim_start_matches('/'))
     } else {
         anchor.join(entry.strip_prefix("./").unwrap_or(entry))
     };
-    Some(path)
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -203,14 +225,34 @@ mod tests {
     fn sandbox_paths_follow_the_prefix_rules() {
         let (anchor, home) = (Path::new("/work/app"), Some(Path::new("/home/me")));
         let path = |entry| sandbox_path(entry, anchor, home);
-        assert_eq!(path("/tmp/build"), Some("/tmp/build".into()));
-        assert_eq!(path("//tmp/build"), Some("/tmp/build".into()));
-        assert_eq!(path("~/.kube"), Some("/home/me/.kube".into()));
-        assert_eq!(path("./out/"), Some("/work/app/out".into()));
-        assert_eq!(path("out"), Some("/work/app/out".into()));
-        assert_eq!(path("~/build/**"), Some("/home/me/build".into()));
-        assert_eq!(path("./src/*.rs"), None);
-        assert_eq!(sandbox_path("~/x", anchor, None), None);
+        assert_eq!(path("/tmp/build"), Ok("/tmp/build".into()));
+        assert_eq!(path("//tmp/build"), Ok("/tmp/build".into()));
+        assert_eq!(path("~/.kube"), Ok("/home/me/.kube".into()));
+        assert_eq!(path("./out/"), Ok("/work/app/out".into()));
+        assert_eq!(path("out"), Ok("/work/app/out".into()));
+        assert_eq!(path("~/build/**"), Ok("/home/me/build".into()));
+        assert!(path("./src/*.rs").is_err());
+        assert!(path("**/.env").is_err());
+        assert!(sandbox_path("~/x", anchor, None).is_err());
+    }
+
+    #[test]
+    fn an_entry_that_names_no_path_is_left_out_and_reported_with_its_key() {
+        let block = serde_json::json!({ "filesystem": {
+            "denyRead": ["**/.env", "~/.ssh", "/abs"],
+            "allowWrite": ["out?"],
+        }});
+        let merged = SandboxSettings::default()
+            .merged(Source::Project, Path::new("/work/app"), None, &block)
+            .unwrap();
+        let filesystem = &merged.filesystem;
+        assert_eq!(filesystem.deny_read(), [PathBuf::from("/abs")]);
+        assert!(filesystem.allow_write().is_empty());
+        let reported = filesystem.unapplied();
+        assert_eq!(reported.len(), 3, "{reported:?}");
+        assert!(reported[0].starts_with("allowWrite `out?` is ignored"));
+        assert!(reported[1].starts_with("denyRead `**/.env` is ignored"));
+        assert!(reported[2].starts_with("denyRead `~/.ssh` is ignored"));
     }
 
     fn policy(mode: Mode, settings: Value) -> Policy {

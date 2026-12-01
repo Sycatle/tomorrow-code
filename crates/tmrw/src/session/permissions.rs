@@ -54,6 +54,8 @@ struct Live {
 pub struct Permissions {
     live: Arc<RwLock<Live>>,
     sandbox: SandboxState,
+    /// The sandbox rules the sandbox does not apply, one warning each.
+    ignored_rules: Vec<String>,
     audience: Audience,
     cwd: PathBuf,
     local: LocalSettings,
@@ -141,6 +143,7 @@ impl Permissions {
         Self {
             live: Arc::new(RwLock::new(Live { policy, mode })),
             sandbox: SandboxState::Off,
+            ignored_rules: Vec::new(),
             audience,
             cwd: cwd.to_path_buf(),
             local,
@@ -194,11 +197,14 @@ impl Permissions {
         if !self.read().policy.sandbox().enabled() {
             return;
         }
-        self.sandbox = match self
-            .sandbox_config(cwd, home, config_dir)
-            .map_err(|error| Unavailable(format!("invalid sandbox rule: {error}")))
-            .and_then(Sandbox::new)
-        {
+        let built = match self.sandbox_config(cwd, home, config_dir) {
+            Ok((config, ignored)) => {
+                self.ignored_rules = ignored.into_warnings();
+                Sandbox::new(config)
+            }
+            Err(error) => Err(Unavailable(format!("invalid sandbox rule: {error}"))),
+        };
+        self.sandbox = match built {
             Ok(sandbox) => SandboxState::On(Arc::new(sandbox)),
             Err(unavailable) => SandboxState::Unavailable(unavailable.0),
         };
@@ -206,32 +212,41 @@ impl Permissions {
         self.write().policy.set_sandbox_available(available);
     }
 
-    /// A rule that is not an absolute path is skipped and the rest of the sandbox stays in force:
-    /// refusing the whole configuration would leave Bash unsandboxed when `failIfUnavailable` is
-    /// off. Only the working directory, which is no rule, can make the configuration fail.
+    /// The sandbox rules that do not apply, one warning each: a rule that is not an absolute path
+    /// or that the sandbox cannot express (a wildcard, a `~` without a home). Skipped rather than
+    /// refused, so that one bad rule does not leave Bash unsandboxed when `failIfUnavailable` is
+    /// off, but a deny rule that vanishes opens what it was to close, so each is told.
+    pub fn sandbox_warnings(&self) -> &[String] {
+        &self.ignored_rules
+    }
+
+    /// The configuration of the sandbox, with the rules it leaves out. Only the working
+    /// directory, which is no rule, can make it fail.
     fn sandbox_config(
         &self,
         cwd: &Path,
         home: Option<&Path>,
         config_dir: Option<&Path>,
-    ) -> Result<tmrw_sandbox::Config, NotAbsolute> {
+    ) -> Result<(tmrw_sandbox::Config, IgnoredRules), NotAbsolute> {
         let live = self.read();
         let settings = live.policy.sandbox();
         let filesystem = settings.filesystem();
         let gate = Arc::new(PolicyGate(live.policy.network_policy(), self.audience));
-        Ok(tmrw_sandbox::Config::new(cwd.to_path_buf(), gate)?
-            .write_roots(&absolute_rules(live.policy.working_directories()))?
-            .allow_write(&absolute_rules(filesystem.allow_write()))?
-            .deny_write(&absolute_rules(filesystem.deny_write()))?
-            .deny_read(&absolute_rules(filesystem.deny_read()))?
-            .allow_read(&absolute_rules(filesystem.allow_read()))?
+        let mut ignored = IgnoredRules::of(filesystem.unapplied());
+        let config = tmrw_sandbox::Config::new(cwd.to_path_buf(), gate)?
+            .write_roots(&ignored.keep("workingDirectories", live.policy.working_directories()))?
+            .allow_write(&ignored.keep("allowWrite", filesystem.allow_write()))?
+            .deny_write(&ignored.keep("denyWrite", filesystem.deny_write()))?
+            .deny_read(&ignored.keep("denyRead", filesystem.deny_read()))?
+            .allow_read(&ignored.keep("allowRead", filesystem.allow_read()))?
             .protect_user_files(
                 home.filter(|path| path.is_absolute()),
                 config_dir.filter(|path| path.is_absolute()),
             )?
             .filesystem_isolated(filesystem.enforced())
             .allow_unix_sockets(settings.allow_all_unix_sockets())
-            .allow_nested_userns(settings.allow_nested_user_namespaces()))
+            .allow_nested_userns(settings.allow_nested_user_namespaces());
+        Ok((config, ignored))
     }
 
     /// The Bash tool, in the sandbox when the settings ask for it. Without a working sandbox it
@@ -434,13 +449,36 @@ impl Tool for Guarded {
     }
 }
 
-/// The absolute paths of a list of sandbox rules. A relative one is dropped, as it always was.
-fn absolute_rules(paths: &[PathBuf]) -> Vec<PathBuf> {
-    paths
-        .iter()
-        .filter(|path| path.is_absolute())
-        .cloned()
-        .collect()
+/// The sandbox rules the sandbox leaves out, as warnings.
+struct IgnoredRules(Vec<String>);
+
+impl IgnoredRules {
+    /// Starts from the rules the policy could not turn into a path.
+    fn of(unapplied: &[String]) -> Self {
+        Self(
+            unapplied
+                .iter()
+                .map(|rule| format!("sandbox rule {rule}"))
+                .collect(),
+        )
+    }
+
+    /// The absolute paths of the rules of `setting`, noting the others.
+    fn keep(&mut self, setting: &str, paths: &[PathBuf]) -> Vec<PathBuf> {
+        let (absolute, relative): (Vec<_>, Vec<_>) =
+            paths.iter().cloned().partition(|path| path.is_absolute());
+        self.0.extend(relative.into_iter().map(|path| {
+            format!(
+                "sandbox rule {setting} `{}` is ignored: it is not an absolute path",
+                path.display()
+            )
+        }));
+        absolute
+    }
+
+    fn into_warnings(self) -> Vec<String> {
+        self.0
+    }
 }
 
 #[cfg(test)]
@@ -635,6 +673,65 @@ mod tests {
             Some(Path::new("home/.claude")),
         );
         assert!(relative_user_files.is_ok());
+    }
+
+    #[test]
+    fn each_relative_sandbox_rule_is_told_by_name_and_the_absolute_ones_are_not() {
+        let mut p = with_relative_rules();
+        p.start_sandbox(Path::new(CWD), None, None);
+        let warnings = p.sandbox_warnings();
+        let rules = warnings.iter().map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(rules.len(), 4, "{warnings:?}");
+        for (setting, path) in [
+            ("allowWrite", "relative/out"),
+            ("denyWrite", "relative/secret"),
+            ("denyRead", "relative/secret"),
+            ("allowRead", "relative/docs"),
+        ] {
+            let told = format!("sandbox rule {setting} `{path}` is ignored");
+            assert!(rules.iter().any(|rule| rule.starts_with(&told)), "{told}");
+        }
+        assert!(!warnings.iter().any(|warning| warning.contains("/abs/out")));
+        let mut again = Vec::new();
+        let _ = p.bash(PathBuf::from(CWD), &mut again);
+        let _ = p.bash(PathBuf::from(CWD), &mut again);
+        assert!(
+            again
+                .iter()
+                .all(|warning| !warning.starts_with("sandbox rule")),
+            "bash() does not repeat them: {again:?}"
+        );
+    }
+
+    #[test]
+    fn a_wildcard_or_a_home_rule_the_sandbox_cannot_express_is_told_by_name() {
+        let mut policy = Policy::new(policy_mode(PermissionMode::Default), Path::new(CWD), None);
+        let settings = json!({ "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": false,
+            "filesystem": { "denyRead": ["**/.env", "~/.ssh", "/abs/ok"] },
+        }});
+        policy
+            .add_settings(
+                tmrw_policy::Source::Project,
+                Path::new(CWD),
+                &settings.to_string(),
+            )
+            .unwrap();
+        let mut p = Permissions::with_flags(
+            policy,
+            PermissionMode::Default,
+            &[],
+            &[],
+            Audience::Headless,
+            Path::new(CWD),
+        );
+        p.start_sandbox(Path::new(CWD), None, None);
+
+        let warnings = p.sandbox_warnings();
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings[0].contains("denyRead `**/.env`"), "{warnings:?}");
+        assert!(warnings[1].contains("denyRead `~/.ssh`"), "{warnings:?}");
     }
 
     #[test]

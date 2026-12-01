@@ -173,6 +173,7 @@ impl Harness {
             &env.cwd,
             audience,
         );
+        warnings.extend(permissions.sandbox_warnings().iter().cloned());
         let bash = permissions.bash(env.cwd.clone(), warnings)?;
         // Read from the run's variables, not the process's, so that a test has its own skills.
         let home = env
