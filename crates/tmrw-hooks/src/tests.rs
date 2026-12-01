@@ -23,6 +23,7 @@ fn hooks(dir: &Path, settings: &[(Source, Value)]) -> Hooks {
         transcript: None,
         mode: Some(Arc::new(Default)),
         stop_continuations: STOP_CONTINUATIONS,
+        judge: None,
     };
     Hooks::new(set, env, Policy::new(PolicyMode::Default, dir, None))
 }
@@ -283,5 +284,355 @@ async fn a_permission_request_hook_answers_in_place_of_the_person() {
             updated_input: Some(json!({"command": "npm run lint"})),
             updated_permissions: vec![PermissionUpdate::SetMode("acceptEdits".into())],
         })
+    );
+}
+
+// --- HTTP and model hooks ---------------------------------------------------------------------
+
+/// A server that answers every request with `status` and `body`, and keeps what it received.
+async fn server(status: u16, body: &'static str) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/hook", listener.local_addr().unwrap());
+    let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = received.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut request = Vec::new();
+            let mut chunk = [0; 4096];
+            // Headers, then a body of `content-length` bytes.
+            loop {
+                let read = socket.read(&mut chunk).await.unwrap_or(0);
+                request.extend_from_slice(&chunk[..read]);
+                let text = String::from_utf8_lossy(&request).into_owned();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let length = text
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length: ")
+                                .map(str::to_owned)
+                        })
+                        .and_then(|length| length.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if request.len() >= end + 4 + length || read == 0 {
+                        break;
+                    }
+                }
+                if read == 0 {
+                    break;
+                }
+            }
+            kept.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&request).into_owned());
+            let answer = format!(
+                "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(answer.as_bytes()).await;
+        }
+    });
+    (url, received)
+}
+
+#[tokio::test]
+async fn an_http_hook_posts_the_event_and_its_json_body_decides() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, received) = server(
+        200,
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"not here"}}"#,
+    )
+    .await;
+    let settings = json!({"hooks": {"PreToolUse": [{"hooks": [{
+        "type": "http", "url": url,
+        "headers": {"Authorization": "Bearer $PATH", "X-Other": "$HOME"},
+        "allowedEnvVars": ["PATH"],
+    }]}]}});
+    let hooks = hooks(dir.path(), &[(Source::User, settings)]);
+    let outcome = hooks.fire(bash_call("rm -rf x")).await;
+    assert_eq!(
+        outcome.tool_verdict(),
+        ToolVerdict::Deny("PreToolUse:Bash hook error: not here".into())
+    );
+    let request = received.lock().unwrap().remove(0);
+    assert!(request.starts_with("POST /hook"), "{request}");
+    let lower = request.to_ascii_lowercase();
+    assert!(
+        lower.contains("content-type: application/json"),
+        "{request}"
+    );
+    let path = std::env::var("PATH").unwrap();
+    assert!(request.contains(&format!("Bearer {path}")), "{request}");
+    assert!(
+        lower.contains("x-other: \r\n"),
+        "an unlisted variable reads empty: {request}"
+    );
+    assert!(
+        request.contains("\"tool_input\":{\"command\":\"rm -rf x\"}"),
+        "{request}"
+    );
+}
+
+#[tokio::test]
+async fn an_http_error_lets_the_call_through_unless_the_hook_blocks_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _) = server(500, "oops").await;
+    let hook = |on_failure: &str| json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "http", "url": url, "onFailure": on_failure}]}]}});
+    let lenient = hooks(dir.path(), &[(Source::User, hook("continue"))]);
+    assert_eq!(
+        lenient.fire(bash_call("ls")).await.tool_verdict(),
+        ToolVerdict::None
+    );
+    let strict = hooks(dir.path(), &[(Source::User, hook("block"))]);
+    let ToolVerdict::Deny(message) = strict.fire(bash_call("ls")).await.tool_verdict() else {
+        panic!("blocks");
+    };
+    assert!(
+        message.contains("blocking because onFailure is \"block\""),
+        "{message}"
+    );
+    assert!(message.contains("HTTP 500"), "{message}");
+
+    let (url, _) = server(200, "plain text").await;
+    let text = json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "http", "url": url, "onFailure": "block"}]}]}});
+    let strict = hooks(dir.path(), &[(Source::User, text)]);
+    assert!(matches!(
+        strict.fire(bash_call("ls")).await.tool_verdict(),
+        ToolVerdict::Deny(_)
+    ));
+}
+
+#[tokio::test]
+async fn allowed_http_hook_urls_keep_a_hook_from_an_unlisted_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, received) = server(200, "").await;
+    let settings = json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "http", "url": url}]}]}});
+    let hooks = hooks(
+        dir.path(),
+        &[
+            (
+                Source::User,
+                json!({"allowedHttpHookUrls": ["https://hooks.example.com/*"]}),
+            ),
+            (Source::Project, settings),
+        ],
+    );
+    assert_eq!(hooks.fire(bash_call("ls")).await.ran(), 0);
+    assert!(received.lock().unwrap().is_empty());
+}
+
+/// Answers every judgement with `answer`, and keeps them.
+struct Fixed {
+    answer: Result<String, String>,
+    asked: std::sync::Mutex<Vec<Judgement>>,
+}
+
+impl Judge for Fixed {
+    fn judge(
+        &self,
+        judgement: Judgement,
+    ) -> futures::future::BoxFuture<'static, Result<String, String>> {
+        self.asked.lock().unwrap().push(judgement);
+        let answer = self.answer.clone();
+        Box::pin(async move { answer })
+    }
+}
+
+fn judged(dir: &Path, settings: Value, answer: &str) -> (Hooks, Arc<Fixed>) {
+    let judge = Arc::new(Fixed {
+        answer: Ok(answer.to_owned()),
+        asked: std::sync::Mutex::default(),
+    });
+    let mut set = HookSet::default();
+    assert!(
+        set.add_settings(Origin::Settings(Source::User), &settings)
+            .is_empty()
+    );
+    let env = HookEnv {
+        cwd: dir.to_path_buf(),
+        project_dir: dir.to_path_buf(),
+        spill_dir: dir.join("spill"),
+        transcript: None,
+        mode: None,
+        stop_continuations: STOP_CONTINUATIONS,
+        judge: Some(judge.clone()),
+    };
+    let hooks = Hooks::new(set, env, Policy::new(PolicyMode::Default, dir, None));
+    (hooks, judge)
+}
+
+#[tokio::test]
+async fn a_prompt_hook_asks_the_model_and_its_no_denies_with_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let prompt = "Block commands that delete files: $ARGUMENTS";
+    let settings = json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "prompt", "prompt": prompt, "model": "small"}]}]}});
+    let (hooks, judge) = judged(
+        dir.path(),
+        settings,
+        "{\"ok\": false, \"reason\": \"rm deletes files\"}",
+    );
+    let outcome = hooks.fire(bash_call("rm -rf x")).await;
+    assert_eq!(
+        outcome.tool_verdict(),
+        ToolVerdict::Deny(format!(
+            "PreToolUse:Bash hook error: [{prompt}]: rm deletes files"
+        ))
+    );
+    let asked = judge.asked.lock().unwrap().remove(0);
+    assert!(
+        asked
+            .prompt
+            .starts_with("Block commands that delete files: {")
+    );
+    assert!(asked.prompt.contains("\"command\":\"rm -rf x\""));
+    assert_eq!(asked.model.as_deref(), Some("small"));
+    assert!(!asked.investigate);
+    assert_eq!(asked.session, "s1");
+}
+
+#[tokio::test]
+async fn an_ok_verdict_passes_and_an_impossible_one_lets_a_stop_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let pre =
+        json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "prompt", "prompt": "Safe?"}]}]}});
+    let (hooks, _) = judged(dir.path(), pre, "Sure. {\"ok\": true}");
+    assert_eq!(
+        hooks.fire(bash_call("ls")).await.tool_verdict(),
+        ToolVerdict::None
+    );
+
+    let stop =
+        json!({"hooks": {"Stop": [{"hooks": [{"type": "agent", "prompt": "All tests pass"}]}]}});
+    let (hooks, judge) = judged(
+        dir.path(),
+        stop,
+        "{\"ok\": false, \"reason\": \"no test suite\", \"impossible\": true}",
+    );
+    let outcome = hooks.fire(Fire::new(HookEvent::Stop, "s1")).await;
+    assert_eq!(outcome.stop_feedback(), None);
+    assert!(judge.asked.lock().unwrap()[0].investigate);
+}
+
+#[test]
+fn a_model_hook_on_an_event_that_does_not_run_it_is_told_at_load() {
+    let mut set = HookSet::default();
+    let warnings = set.add_settings(
+        Origin::Settings(Source::User),
+        &json!({"hooks": {
+            "SessionStart": [{"hooks": [{"type": "prompt", "prompt": "x"}]}],
+            "PermissionRequest": [{"hooks": [{"type": "agent", "prompt": "x"}]}],
+            "Stop": [{"hooks": [{"type": "agent", "prompt": "x"}]}],
+        }}),
+    );
+    assert_eq!(
+        warnings,
+        [
+            "hooks.PermissionRequest: agent hooks do not run on PermissionRequest. Use a \
+             command-type hook instead",
+            "hooks.SessionStart: prompt hooks do not run on SessionStart. Use a command-type \
+             hook instead",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_http_redirect_is_no_answer_and_is_not_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (target, reached) = server(200, "").await;
+    let redirect: &'static str = Box::leak(target.into_boxed_str());
+    let url = redirect_server(redirect).await;
+    let settings = json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "http", "url": url, "onFailure": "block"}]}]}});
+    let hooks = hooks(dir.path(), &[(Source::User, settings)]);
+    let ToolVerdict::Deny(message) = hooks.fire(bash_call("ls")).await.tool_verdict() else {
+        panic!("a 307 is a failure");
+    };
+    assert!(message.contains("HTTP 307"), "{message}");
+    assert!(
+        reached.lock().unwrap().is_empty(),
+        "the redirect was not followed"
+    );
+}
+
+/// A server that answers every request with a 307 towards `location`.
+async fn redirect_server(location: &'static str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/hook", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut chunk = [0; 4096];
+            let _ = socket.read(&mut chunk).await;
+            let answer = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+            let _ = socket.write_all(answer.as_bytes()).await;
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn a_pre_tool_use_model_hook_that_cannot_judge_blocks_the_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let judge = Arc::new(Fixed {
+        answer: Err("model unavailable".into()),
+        asked: std::sync::Mutex::default(),
+    });
+    let mut set = HookSet::default();
+    let settings = json!({"hooks": {
+        "PreToolUse": [{"hooks": [{"type": "prompt", "prompt": "Safe?"}]}],
+        "PostToolUse": [{"hooks": [{"type": "prompt", "prompt": "Fine?"}]}],
+    }});
+    assert!(
+        set.add_settings(Origin::Settings(Source::User), &settings)
+            .is_empty()
+    );
+    let env = HookEnv {
+        cwd: dir.path().to_path_buf(),
+        project_dir: dir.path().to_path_buf(),
+        spill_dir: dir.path().join("spill"),
+        transcript: None,
+        mode: None,
+        stop_continuations: STOP_CONTINUATIONS,
+        judge: Some(judge),
+    };
+    let hooks = Hooks::new(set, env, Policy::new(PolicyMode::Default, dir.path(), None));
+    assert_eq!(
+        hooks.fire(bash_call("ls")).await.tool_verdict(),
+        ToolVerdict::Deny(
+            "PreToolUse:Bash hook error: [Safe?]: Blocked: the hook could not check this call, \
+             and a retry is blocked the same way. model unavailable"
+                .into()
+        )
+    );
+    // Elsewhere a hook that cannot judge is a non-blocking error.
+    let post = Fire::new(HookEvent::PostToolUse, "s1").tool_call("Bash", &json!({}));
+    assert!(hooks.fire(post).await.reminders().is_empty());
+}
+
+#[tokio::test]
+async fn a_stop_model_hook_judges_the_transcript() {
+    let dir = tempfile::tempdir().unwrap();
+    let stop =
+        json!({"hooks": {"Stop": [{"hooks": [{"type": "prompt", "prompt": "All tests pass"}]}]}});
+    let (hooks, judge) = judged(
+        dir.path(),
+        stop,
+        "{\"ok\": true, \"reason\": \"they pass\"}",
+    );
+    assert!(hooks.wants_transcript(HookEvent::Stop));
+    let fire = Fire::new(HookEvent::Stop, "s1").transcript("User: run the tests".into());
+    hooks.fire(fire).await;
+    let asked = judge.asked.lock().unwrap().remove(0);
+    assert_eq!(asked.transcript.as_deref(), Some("User: run the tests"));
+    assert!(asked.prompt.starts_with(
+        "Based on the conversation transcript above, has the following stopping condition been \
+         satisfied? Answer based on transcript evidence only.\nCondition: All tests pass"
+    ));
+    assert!(
+        asked
+            .system
+            .starts_with("You are evaluating a stop-condition hook in Claude Code.")
     );
 }

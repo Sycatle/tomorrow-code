@@ -39,6 +39,13 @@ pub enum PromptStop {
     StoppedByHook { reason: Option<String> },
 }
 
+/// What `Stop` hooks read of the conversation, only when one listens: its last answer, and the
+/// whole of it for the model hooks that judge it.
+pub(crate) trait Conversation: Sync {
+    fn last_text(&self) -> String;
+    fn transcript(&self) -> String;
+}
+
 /// What hooks know of a subagent: the session it runs in and the name of its agent.
 #[derive(Debug, Clone)]
 pub(crate) struct HookAgent {
@@ -232,7 +239,7 @@ impl SessionHooks {
     /// which starts the count again. `continue: false` ends the turn.
     pub(crate) async fn stop(
         &mut self,
-        last_assistant_message: impl FnOnce() -> String,
+        conversation: &dyn Conversation,
         effort: Option<Effort>,
         after_tools: bool,
     ) -> StopVerdict {
@@ -249,7 +256,10 @@ impl SessionHooks {
         let mut fire = self
             .fire(event)
             .field("stop_hook_active", self.continuations > 0)
-            .field("last_assistant_message", last_assistant_message());
+            .field("last_assistant_message", conversation.last_text());
+        if self.hooks.wants_transcript(event) {
+            fire = fire.transcript(conversation.transcript());
+        }
         if let Some(effort) = effort {
             fire = fire.field("effort", json!({ "level": effort.as_str() }));
         }
@@ -344,6 +354,19 @@ mod tests {
 
     use super::*;
 
+    /// A conversation whose last answer is the text.
+    struct Said(&'static str);
+
+    impl Conversation for Said {
+        fn last_text(&self) -> String {
+            self.0.into()
+        }
+
+        fn transcript(&self) -> String {
+            format!("Assistant: {}", self.0)
+        }
+    }
+
     fn hooks(dir: &Path, event: &str, matcher: &str, command: &str) -> Hooks {
         let mut set = HookSet::default();
         let settings =
@@ -359,6 +382,7 @@ mod tests {
             transcript: None,
             mode: None,
             stop_continuations: 3,
+            judge: None,
         };
         Hooks::new(set, env, Policy::new(Mode::Default, dir, None))
     }
@@ -374,19 +398,19 @@ mod tests {
         );
         for _ in 0..3 {
             assert_eq!(
-                session.stop(|| "done".into(), None, false).await,
+                session.stop(&Said("done"), None, false).await,
                 StopVerdict::Continue(
                     "Stop hook feedback:\n[echo again >&2; exit 2]: again\n".into()
                 )
             );
         }
-        let StopVerdict::Capped(warning) = session.stop(|| "done".into(), None, false).await else {
+        let StopVerdict::Capped(warning) = session.stop(&Said("done"), None, false).await else {
             panic!("the fourth is over the limit");
         };
         assert!(warning.starts_with("A hook blocked the turn from ending 3 consecutive times"));
         // Tools called since: the count starts again.
         assert!(matches!(
-            session.stop(|| "done".into(), None, true).await,
+            session.stop(&Said("done"), None, true).await,
             StopVerdict::Continue(_)
         ));
     }
@@ -407,7 +431,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            session.stop(|| "found it".into(), None, false).await,
+            session.stop(&Said("found it"), None, false).await,
             StopVerdict::End
         );
         let input: Value = serde_json::from_str(&std::fs::read_to_string(&input).unwrap()).unwrap();

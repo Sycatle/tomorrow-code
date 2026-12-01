@@ -3314,6 +3314,7 @@ dependencies = [
  "tmrw-tools",
  "tmrw-tui",
  "tokio",
+ "tracing",
  "tracing-subscriber",
 ]
 
@@ -3359,6 +3360,7 @@ dependencies = [
  "futures",
  "nix 0.31.4",
  "regex",
+ "reqwest",
  "serde_json",
  "tempfile",
  "tmrw-policy",

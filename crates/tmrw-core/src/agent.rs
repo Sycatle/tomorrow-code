@@ -702,10 +702,9 @@ impl Session {
         if finished.is_empty() {
             // A `Stop` hook may send the model back to work, with what it says.
             let effort = self.effort.in_force();
-            let history = &self.history;
             let verdict = self
                 .hooks
-                .stop(|| history.last_text(), effort, *tools_since_stop)
+                .stop(&self.history, effort, *tools_since_stop)
                 .await;
             match verdict {
                 StopVerdict::End => {}

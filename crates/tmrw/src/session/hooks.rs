@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tmrw_hooks::{
-    Fire, HookEnv, HookEvent, HookSet, Hooks, ModeSource, Origin, Outcome, RequestVerdict,
+    Fire, HookEnv, HookEvent, HookSet, Hooks, Judge, ModeSource, Origin, Outcome, RequestVerdict,
 };
 use tmrw_policy::{Mode, Policy, SettingsFiles, Source};
 use tmrw_provider::{ResultBlock, ToolContent};
@@ -49,6 +49,7 @@ impl ToolHooks {
         audience: Audience,
         transcript: Option<PathBuf>,
         mode: Arc<dyn ModeSource>,
+        judge: Arc<dyn Judge>,
         warnings: &mut Vec<String>,
     ) -> Self {
         let mut found = Vec::new();
@@ -99,6 +100,7 @@ impl ToolHooks {
             transcript,
             mode: Some(mode),
             stop_continuations: sources.stop_continuations,
+            judge: Some(judge),
         };
         let conditions = Policy::new(Mode::Default, sources.cwd, sources.home);
         Self {
@@ -347,6 +349,18 @@ mod tests {
 
     struct Plan;
 
+    /// A judge that never answers: these tests run no model hook.
+    struct Nobody;
+
+    impl Judge for Nobody {
+        fn judge(
+            &self,
+            _: tmrw_hooks::Judgement,
+        ) -> futures::future::BoxFuture<'static, Result<String, String>> {
+            Box::pin(async { Err("nobody".into()) })
+        }
+    }
+
     impl ModeSource for Plan {
         fn permission_mode(&self) -> &'static str {
             "plan"
@@ -375,7 +389,14 @@ mod tests {
             tmrw_dir: None,
             stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
         };
-        let hooks = ToolHooks::load(&sources, audience, None, Arc::new(Plan), &mut warnings);
+        let hooks = ToolHooks::load(
+            &sources,
+            audience,
+            None,
+            Arc::new(Plan),
+            Arc::new(Nobody),
+            &mut warnings,
+        );
         (hooks, warnings)
     }
 

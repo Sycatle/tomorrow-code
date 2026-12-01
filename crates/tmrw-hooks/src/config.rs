@@ -10,7 +10,9 @@ use tmrw_policy::Source;
 use crate::command::CommandHook;
 use crate::event::HookEvent;
 use crate::handler::Handler;
+use crate::http::HttpHook;
 use crate::matcher::Matcher;
+use crate::model::ModelHook;
 
 /// Where a hook was defined.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +58,10 @@ pub struct HookSet {
     groups: Vec<Group>,
     /// `disableAllHooks` of the most specific file that sets it.
     disabled: bool,
+    /// `allowedHttpHookUrls`, merged over the files; `None` when no file sets it.
+    http_urls: Option<Vec<String>>,
+    /// `httpHookAllowedEnvVars`, merged over the files; `None` when no file sets it.
+    http_env: Option<Vec<String>>,
 }
 
 impl HookSet {
@@ -65,6 +71,17 @@ impl HookSet {
     pub fn add_settings(&mut self, origin: Origin, settings: &Value) -> Vec<String> {
         if let Some(disabled) = settings.get("disableAllHooks").and_then(Value::as_bool) {
             self.disabled = disabled;
+        }
+        if let Some(object) = settings.as_object() {
+            for (key, list) in [
+                ("allowedHttpHookUrls", &mut self.http_urls),
+                ("httpHookAllowedEnvVars", &mut self.http_env),
+            ] {
+                if object.get(key).is_some_and(Value::is_array) {
+                    list.get_or_insert_with(Vec::new)
+                        .extend(strings(object, key));
+                }
+            }
         }
         let mut warnings = Vec::new();
         match settings.get("hooks") {
@@ -106,7 +123,7 @@ impl HookSet {
                 .map(Vec::as_slice)
                 .unwrap_or_default()
                 .iter()
-                .filter_map(|hook| match parse_hook(hook, origin) {
+                .filter_map(|hook| match parse_hook(hook, origin, event) {
                     Ok(hook) => Some(hook),
                     Err(error) => {
                         warnings.push(format!("hooks.{name}: {error}"));
@@ -133,17 +150,31 @@ impl HookSet {
         self.groups.is_empty()
     }
 
+    pub(crate) fn http_urls(&self) -> Option<&[String]> {
+        self.http_urls.as_deref()
+    }
+
+    pub(crate) fn http_env(&self) -> Option<&[String]> {
+        self.http_env.as_deref()
+    }
+
     pub(crate) fn groups(&self) -> &[Group] {
         &self.groups
     }
 }
 
-fn parse_hook(hook: &Value, origin: Origin) -> Result<Hook, String> {
+fn parse_hook(hook: &Value, origin: Origin, event: HookEvent) -> Result<Hook, String> {
     let hook = hook.as_object().ok_or("a hook handler must be an object")?;
     let kind = hook
         .get("type")
         .and_then(Value::as_str)
         .unwrap_or("command");
+    if matches!(kind, "prompt" | "agent") && !crate::model::supports(event, kind == "agent") {
+        return Err(format!(
+            "{kind} hooks do not run on {}. Use a command-type hook instead",
+            event.name()
+        ));
+    }
     let handler = handler(kind, hook)?;
     let flag = |key: &str| hook.get(key).and_then(Value::as_bool) == Some(true);
     let timeout = match hook.get("timeout") {
@@ -204,11 +235,53 @@ fn handler(kind: &str, hook: &Map<String, Value>) -> Result<Arc<dyn Handler>, St
             };
             Ok(Arc::new(CommandHook::new(command.to_owned(), args)))
         }
-        "http" | "mcp_tool" | "prompt" | "agent" => {
-            Err(format!("hooks of type `{kind}` do not run in tmrw yet"))
+        "http" => {
+            let url = hook
+                .get("url")
+                .and_then(Value::as_str)
+                .filter(|url| url.starts_with("http://") || url.starts_with("https://"))
+                .ok_or("an http hook needs an http or https `url`")?;
+            let headers = hook
+                .get("headers")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
+                .collect();
+            Ok(Arc::new(HttpHook::new(
+                url.to_owned(),
+                headers,
+                strings(hook, "allowedEnvVars"),
+            )))
         }
+        "prompt" | "agent" => {
+            let prompt = hook
+                .get("prompt")
+                .and_then(Value::as_str)
+                .filter(|prompt| !prompt.is_empty())
+                .ok_or(format!("a {kind} hook needs `prompt`"))?;
+            let model = hook.get("model").and_then(Value::as_str).map(str::to_owned);
+            Ok(Arc::new(ModelHook::new(
+                prompt.to_owned(),
+                model,
+                kind == "agent",
+            )))
+        }
+        "mcp_tool" => Err("hooks of type `mcp_tool` do not run in tmrw yet".into()),
         other => Err(format!("unknown hook type `{other}`")),
     }
+}
+
+/// The strings of the list `key` of `object`; none when it is absent or not a list.
+fn strings(object: &Map<String, Value>, key: &str) -> Vec<String> {
+    object
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]

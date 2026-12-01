@@ -9,7 +9,10 @@ mod command;
 mod config;
 mod event;
 mod handler;
+mod http;
+mod judge;
 mod matcher;
+mod model;
 mod outcome;
 mod reply;
 mod spill;
@@ -24,11 +27,12 @@ use tmrw_policy::Policy;
 
 pub use config::{HookSet, Origin};
 pub use event::HookEvent;
+pub use judge::{Judge, Judgement};
 pub use outcome::{Outcome, RequestVerdict, ToolVerdict};
 pub use update::{PermissionUpdate, RuleBehavior};
 
 use config::{Hook, Mode};
-use handler::{Launch, Response};
+use handler::{Call, Launch, Response};
 use spill::Spill;
 
 /// The permission mode of the session when a hook fires: it changes while the session runs.
@@ -53,6 +57,8 @@ pub struct HookEnv {
     /// How many times in a row `Stop` hooks may send the model back to work
     /// (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`).
     pub stop_continuations: u32,
+    /// What evaluates `prompt` and `agent` hooks; without it they fail.
+    pub judge: Option<Arc<dyn Judge>>,
 }
 
 /// The default of [`HookEnv::stop_continuations`], as in Claude Code.
@@ -63,6 +69,8 @@ pub const STOP_CONTINUATIONS: u32 = 8;
 #[derive(Debug, Clone)]
 pub struct Fire {
     event: HookEvent,
+    /// The conversation so far, which the model hooks of `Stop` and `SubagentStop` judge.
+    transcript: Option<String>,
     /// The directory of the call, when it is not where the session started.
     cwd: Option<String>,
     target: Option<String>,
@@ -78,6 +86,7 @@ impl Fire {
         input.insert("hook_event_name".into(), event.name().into());
         Self {
             event,
+            transcript: None,
             cwd: None,
             target: None,
             call: None,
@@ -98,6 +107,12 @@ impl Fire {
         self.input.insert("tool_input".into(), input.clone());
         self.target = Some(tool.to_owned());
         self.call = Some((tool.to_owned(), input.clone()));
+        self
+    }
+
+    /// The conversation so far, for the model hooks that judge it; no input carries it.
+    pub fn transcript(mut self, transcript: String) -> Self {
+        self.transcript = Some(transcript);
         self
     }
 
@@ -157,6 +172,9 @@ impl Hooks {
                 "CLAUDE_PROJECT_DIR".into(),
                 env.project_dir.display().to_string(),
             )],
+            http_urls: set.http_urls().map(<[String]>::to_vec),
+            http_env: set.http_env().map(<[String]>::to_vec),
+            judge: env.judge,
         };
         Self(Some(Arc::new(Engine {
             set,
@@ -177,6 +195,20 @@ impl Hooks {
         self.0
             .as_ref()
             .map_or(STOP_CONTINUATIONS, |engine| engine.stop_continuations)
+    }
+
+    /// Whether a hook of `event` judges the conversation: only then is it worth writing out
+    /// ([`Fire::transcript`]).
+    pub fn wants_transcript(&self, event: HookEvent) -> bool {
+        self.0.as_ref().is_some_and(|engine| {
+            engine
+                .set
+                .groups()
+                .iter()
+                .filter(|group| group.event == event)
+                .flat_map(|group| group.hooks.iter())
+                .any(|hook| hook.handler.reads_transcript())
+        })
     }
 
     /// Whether some hook is configured for `event`: when none is, firing it costs nothing and
@@ -206,6 +238,7 @@ impl Hooks {
             input.insert("permission_mode".into(), mode.permission_mode().into());
         }
         let input = Value::Object(input).to_string();
+        let transcript = fire.transcript;
         let event = fire.event;
         let (background, blocking): (Vec<_>, Vec<_>) = hooks
             .into_iter()
@@ -214,8 +247,12 @@ impl Hooks {
             engine.detach(hook, input.clone(), event);
         }
         let runs = blocking.iter().map(|hook| {
-            let timeout = hook.timeout.unwrap_or(event.default_timeout());
-            let run = hook.handler.run(&input, &engine.launch);
+            let timeout = hook.timeout.unwrap_or(hook.handler.default_timeout(event));
+            let call = Call {
+                input: &input,
+                transcript: transcript.as_deref(),
+            };
+            let run = hook.handler.run(call, &engine.launch);
             async move {
                 tokio::time::timeout(timeout, run)
                     .await
@@ -244,6 +281,7 @@ impl Engine {
             .filter(|group| group.event == fire.event)
             .filter(|group| group.matcher.matches(fire.target.as_deref()))
             .flat_map(|group| group.hooks.iter())
+            .filter(|hook| hook.handler.runs(fire.event, &self.launch))
             .filter(|hook| match &hook.condition {
                 None => true,
                 Some(_) if !fire.event.reads_if() => false,
@@ -268,9 +306,13 @@ impl Engine {
     /// `timeout` still ends it, so that none outlives its welcome.
     fn detach(self: &Arc<Self>, hook: Hook, input: String, event: HookEvent) {
         let engine = self.clone();
-        let timeout = hook.timeout.unwrap_or(event.default_timeout());
+        let timeout = hook.timeout.unwrap_or(hook.handler.default_timeout(event));
         tokio::spawn(async move {
-            let _ = tokio::time::timeout(timeout, hook.handler.run(&input, &engine.launch)).await;
+            let call = Call {
+                input: &input,
+                transcript: None,
+            };
+            let _ = tokio::time::timeout(timeout, hook.handler.run(call, &engine.launch)).await;
         });
     }
 }

@@ -2,8 +2,13 @@
 
 use std::fmt::Debug;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 use futures::future::BoxFuture;
+
+use crate::event::HookEvent;
+use crate::judge::Judge;
 
 /// How a handler's run ended, before the protocol reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,11 +28,26 @@ pub(crate) enum Response {
     TimedOut,
 }
 
-/// Where a handler runs: the working directory and what its environment adds to tmrw's.
-#[derive(Debug, Clone)]
+/// Where a handler runs: the working directory, what its environment adds to tmrw's, and what
+/// the settings allow the HTTP hooks and give the model hooks.
+#[derive(Clone)]
 pub(crate) struct Launch {
     pub(crate) cwd: PathBuf,
     pub(crate) env: Vec<(String, String)>,
+    /// `allowedHttpHookUrls`: when set, an HTTP hook runs only towards a URL it matches.
+    pub(crate) http_urls: Option<Vec<String>>,
+    /// `httpHookAllowedEnvVars`: when set, the only variables an HTTP hook's headers may read.
+    pub(crate) http_env: Option<Vec<String>>,
+    /// What evaluates the `prompt` and `agent` hooks; without it they fail.
+    pub(crate) judge: Option<Arc<dyn Judge>>,
+}
+
+/// What a hook runs on: the event's JSON, and the conversation so far for the model hooks of
+/// `Stop` and `SubagentStop`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Call<'a> {
+    pub(crate) input: &'a str,
+    pub(crate) transcript: Option<&'a str>,
 }
 
 /// One hook entry, ready to run. Each `type` of Claude Code (and of the fork) implements it.
@@ -39,7 +59,23 @@ pub(crate) trait Handler: Send + Sync + Debug {
     /// settings files runs once.
     fn key(&self) -> String;
 
-    /// Runs the hook on `input`, the JSON of the event. The caller bounds it with the timeout of
+    /// Runs the hook on `call`, the JSON of the event. The caller bounds it with the timeout of
     /// the hook; dropping the future cancels what it started.
-    fn run<'a>(&'a self, input: &'a str, launch: &'a Launch) -> BoxFuture<'a, Response>;
+    fn run<'a>(&'a self, call: Call<'a>, launch: &'a Launch) -> BoxFuture<'a, Response>;
+
+    /// Whether the hook runs on `event` with what `launch` allows; one that does not is skipped,
+    /// as Claude Code skips it.
+    fn runs(&self, _event: HookEvent, _launch: &Launch) -> bool {
+        true
+    }
+
+    /// Whether the hook judges the conversation itself, which [`Call::transcript`] gives it.
+    fn reads_transcript(&self) -> bool {
+        false
+    }
+
+    /// The `timeout` of the hook on `event` when it sets none.
+    fn default_timeout(&self, event: HookEvent) -> Duration {
+        event.default_timeout()
+    }
 }

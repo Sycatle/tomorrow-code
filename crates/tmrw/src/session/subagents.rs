@@ -20,10 +20,14 @@ use tmrw_tools::{
     TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, load_agents, load_skills,
 };
 
+use super::hooks::ToolHooks;
 use super::permissions::{Guard, Guarded};
 use super::selection::ToolSelection;
 use super::services::Services;
 use super::switcher::{Active, ActiveModel};
+
+/// The model calls of the subagent of an `agent` hook.
+const HOOK_AGENT_TURNS: u32 = 50;
 
 /// What the session runs on: the provider, and the model with the profile of its family that
 /// shapes the tools it is given. The model is the one in use: `/model` changes it, and the
@@ -39,6 +43,8 @@ pub struct Target {
     pub selection: ToolSelection,
     /// `--max-turns`: the model calls of the main conversation, and of each subagent.
     pub max_turns: Option<u32>,
+    /// What judges the `agent` hooks: it runs them as subagents of the session.
+    pub judge: Arc<super::judge::HookJudge>,
     /// The tool the main conversation gives its answer through (`--json-schema`); subagents
     /// answer in text.
     pub output: Option<Arc<dyn Tool>>,
@@ -122,6 +128,26 @@ pub fn registry(
         tasks: target.tasks,
         boards: target.boards.clone(),
     });
+    // The subagents of `agent` hooks fire no hook themselves: one could start another without
+    // end. They get the permissions, and no `Task`.
+    // Nor do they read the project's instructions, and 50 calls bound each, as in Claude Code.
+    let quiet = Arc::new(Host {
+        guard: Guard::new(guard.permissions(), ToolHooks::default()),
+        context: None,
+        ..(*host).clone()
+    });
+    target.judge.install(Subagents::new(
+        quiet,
+        background.clone(),
+        recording.journal.clone(),
+        recording.tool_output.clone(),
+        recording.context.clone(),
+        Inherited {
+            allowed_tools: None,
+            max_turns: Some(HOOK_AGENT_TURNS),
+            hooks: tmrw_hooks::Hooks::default(),
+        },
+    ));
     if target.tasks == TaskTools::Board {
         // Deferred, after the cache breakpoint, as in Claude Code; the tools find the board of
         // each call's conversation, so the main conversation and the subagents share them.
@@ -181,6 +207,7 @@ pub fn registry(
     factory
 }
 
+#[derive(Clone)]
 struct Host {
     cwd: PathBuf,
     provider: Arc<dyn Provider>,

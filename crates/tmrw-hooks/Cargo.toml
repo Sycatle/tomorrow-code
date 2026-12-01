@@ -15,6 +15,7 @@ workspace = true
 futures.workspace = true
 nix.workspace = true
 regex.workspace = true
+reqwest.workspace = true
 serde_json.workspace = true
 tmrw-policy.workspace = true
 tokio = { workspace = true, features = ["io-util", "process", "rt", "sync", "time"] }
@@ -22,4 +23,4 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }

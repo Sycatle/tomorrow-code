@@ -9,6 +9,7 @@
 
 mod hooks;
 mod interface;
+mod judge;
 mod permissions;
 mod plan;
 mod planning;
@@ -227,6 +228,7 @@ impl Harness {
         };
         warnings.extend(instructions.warnings().iter().cloned());
         let project_root = permissions.project_root();
+        let judge = judge::HookJudge::new(provider.clone(), model.clone());
         let hooks = ToolHooks::load(
             &HookSources {
                 cwd: &env.cwd,
@@ -243,6 +245,7 @@ impl Harness {
             audience,
             Some(env.journal.clone()),
             Arc::new(permissions.clone()),
+            judge.clone(),
             warnings,
         );
         let guard = Guard::new(&permissions, hooks);
@@ -357,6 +360,7 @@ impl Harness {
                 context: context.clone(),
                 selection: ToolSelection::new(cli.tools.as_deref(), &cli.disallowed_tools),
                 max_turns: cli.max_turns,
+                judge,
                 output,
                 disabled,
                 tasks,

@@ -8,7 +8,7 @@ use futures::future::BoxFuture;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
-use crate::handler::{Handler, Launch, Response};
+use crate::handler::{Call, Handler, Launch, Response};
 
 /// What is kept of each stream: enough for any answer the protocol reads (it cuts at 10,000
 /// characters), and a bound on memory for a hook that prints without end. The rest is read and
@@ -104,7 +104,8 @@ impl Handler for CommandHook {
         }
     }
 
-    fn run<'a>(&'a self, input: &'a str, launch: &'a Launch) -> BoxFuture<'a, Response> {
+    fn run<'a>(&'a self, call: Call<'a>, launch: &'a Launch) -> BoxFuture<'a, Response> {
+        let input = call.input;
         Box::pin(async move {
             let mut child = match self.command(launch).spawn() {
                 Ok(child) => child,
@@ -190,11 +191,18 @@ mod tests {
         Launch {
             cwd: dir.to_path_buf(),
             env: vec![("CLAUDE_PROJECT_DIR".into(), dir.display().to_string())],
+            http_urls: None,
+            http_env: None,
+            judge: None,
         }
     }
 
     async fn run(hook: &CommandHook, input: &str, dir: &std::path::Path) -> Response {
-        hook.run(input, &launch(dir)).await
+        let call = Call {
+            input,
+            transcript: None,
+        };
+        hook.run(call, &launch(dir)).await
     }
 
     #[tokio::test]

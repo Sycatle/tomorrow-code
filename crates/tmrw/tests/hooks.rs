@@ -686,3 +686,144 @@ async fn stop_failure_hooks_hear_of_an_api_error() {
     assert_eq!(input["error"], "rate_limit");
     assert_eq!(input["error_details"], "429 Too Many Requests");
 }
+
+// --- Model hooks: the provider of the session judges ------------------------------------------
+
+impl Scripted {
+    /// The system prompt and tool names of call `n`.
+    fn shape(&self, n: usize) -> (String, Vec<String>) {
+        let requests = self.requests.lock().unwrap();
+        let request = &requests[n];
+        let tools = request.tools.iter().map(|tool| tool.name.clone()).collect();
+        (request.system.to_string(), tools)
+    }
+}
+
+fn says(text: &str) -> Script {
+    reply(
+        ContentBlock::Text { text: text.into() },
+        StopReason::EndTurn,
+    )
+}
+
+#[tokio::test]
+async fn a_prompt_hook_is_judged_by_the_session_provider_and_its_no_blocks_the_call() {
+    let settings = json!({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+        {"type": "prompt", "prompt": "Refuse any rm. $ARGUMENTS"}
+    ]}]}});
+    let project = Project::with_settings(settings);
+    let marker = project.work().join("created");
+    let mut scripts = bash_then_done(&format!("touch {}", marker.display()));
+    scripts.insert(
+        1,
+        says("{\"ok\": false, \"reason\": \"touch is not allowed today\"}"),
+    );
+    let provider = Scripted::new(scripts);
+
+    project
+        .run(&["--permission-mode", "bypassPermissions"], &provider)
+        .await;
+
+    assert!(!marker.exists());
+    let (system, tools) = provider.shape(1);
+    assert!(
+        system.contains("\"ok\" decides what happens next"),
+        "{system}"
+    );
+    assert!(tools.is_empty());
+    let texts = provider.texts(1);
+    assert!(texts[0].starts_with("Refuse any rm. {"), "{texts:?}");
+    let result = provider
+        .texts(2)
+        .into_iter()
+        .find(|text| text.contains("hook error"))
+        .unwrap();
+    assert_eq!(
+        result,
+        "PreToolUse:Bash hook error: [Refuse any rm. $ARGUMENTS]: touch is not allowed today"
+    );
+}
+
+#[tokio::test]
+async fn an_agent_hook_runs_as_a_subagent_that_may_only_read() {
+    let settings = json!({"hooks": {"Stop": [{"hooks": [
+        {"type": "agent", "prompt": "The README mentions the new flag."}
+    ]}]}});
+    let project = Project::with_settings(settings);
+    let provider = Scripted::new(vec![says("done"), says("{\"ok\": true}")]);
+
+    assert_eq!(project.run(&[], &provider).await, 0);
+
+    assert_eq!(provider.calls(), 2);
+    let (system, mut tools) = provider.shape(1);
+    assert!(system.contains("Read, Grep and Glob"), "{system}");
+    tools.sort();
+    assert_eq!(tools, ["Glob", "Grep", "Read"]);
+}
+
+#[tokio::test]
+async fn the_subagent_of_an_agent_hook_fires_no_hook_itself() {
+    let settings = json!({"hooks": {"PreToolUse": [{"matcher": "Read", "hooks": [
+        {"type": "agent", "prompt": "The file is not a secret."}
+    ]}]}});
+    let project = Project::with_settings(settings);
+    std::fs::write(project.work().join("notes.txt"), "hello").unwrap();
+    let read = |id: &str| {
+        reply(
+            ContentBlock::ToolUse {
+                id: id.into(),
+                name: "Read".into(),
+                input: json!({ "file_path": "notes.txt" }),
+            },
+            StopReason::ToolUse,
+        )
+    };
+    // The model reads; the hook's subagent reads too, then answers; the model is done. A hook
+    // fired by the subagent's own Read would ask for one more call.
+    let provider = Scripted::new(vec![
+        read("toolu_1"),
+        read("toolu_2"),
+        says("{\"ok\": true}"),
+        says("done"),
+    ]);
+
+    assert_eq!(project.run(&[], &provider).await, 0);
+
+    assert_eq!(provider.calls(), 4);
+    assert!(
+        !provider
+            .texts(3)
+            .iter()
+            .any(|text| text.contains("hook error"))
+    );
+}
+
+#[tokio::test]
+async fn a_prompt_hook_names_a_model_by_its_alias_and_falls_back_on_the_session_model() {
+    let settings = json!({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+        {"type": "prompt", "prompt": "Refuse everything.", "model": "haiku"}
+    ]}]}});
+    let project = Project::with_settings(settings);
+    let marker = project.work().join("created");
+    let mut scripts = bash_then_done(&format!("touch {}", marker.display()));
+    // The provider refuses the hook's model, then the session's model judges.
+    scripts.insert(
+        1,
+        vec![Err(ProviderError {
+            kind: ErrorKind::InvalidRequest,
+            message: "model not available".into(),
+        })],
+    );
+    scripts.insert(2, says("{\"ok\": false, \"reason\": \"no\"}"));
+    let provider = Scripted::new(scripts);
+
+    project
+        .run(&["--permission-mode", "bypassPermissions"], &provider)
+        .await;
+
+    assert!(!marker.exists());
+    let requests = provider.requests.lock().unwrap();
+    let alias = tmrw_provider::ClaudeModel::alias("haiku").unwrap();
+    assert_eq!(requests[1].model, alias);
+    assert_eq!(requests[2].model, requests[0].model);
+}

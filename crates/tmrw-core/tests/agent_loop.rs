@@ -1748,6 +1748,7 @@ fn session_start_hooks(dir: &std::path::Path, log: &std::path::Path) -> tmrw_hoo
         transcript: None,
         mode: None,
         stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
+        judge: None,
     };
     let conditions = tmrw_policy::Policy::new(tmrw_policy::Mode::Default, dir, None);
     tmrw_hooks::Hooks::new(set, env, conditions)
