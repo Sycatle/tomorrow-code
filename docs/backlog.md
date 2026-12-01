@@ -14,32 +14,32 @@ Règles :
 - **Ouverture de tranche :** un lot de questions de cadrage (ce que ni la spec ni `decisions.md` ne
   tranchent) et une passe d'élagage. **Fermeture :** critères d'acceptation vérifiés dans le vrai binaire.
 
-## Phase 0 : stabiliser (en cours)
+## Phase 0 : stabiliser (faite le 2026-12-01, sauf l'élagage)
 
 - [x] Train web #105, W0-W13 : rebasé sur main et fusionné par avance rapide (`f57285d`), PR empilées fermées.
-- [ ] #147 : points d'arrêt écrits dans les octets sérialisés (suites du lot 5), en attente de `perf.sh`.
-- [ ] `context-system-notices` : suites du lot 5 (notices système).
-- [ ] `context-relay-chapters` (#150) : lot 7 de l'ADR 0018 (relais anticipé, chapitres, maintien au chaud,
-  échelonnement) ; l'héritage du préfixe par les forks passe en tranche 4 (`/fork`, `/subtask`).
-- [ ] #78 : corrections Gemini et catalogue, rebasées sur #143.
-- [ ] Docs : backlog réécrit, `parity.md` à jour des fusions #109 à #146, totaux corrigés.
-- [ ] Élagage de la matrice : proposition prête, à trancher.
+- [x] #147 points d'arrêt écrits dans les octets, #149 messages système et effort par message (lot 5).
+- [x] #150 lot 7 de l'ADR 0018 (relais, chapitres, `/full`, maintien au chaud, échelonnement) ; l'héritage du
+  préfixe par les forks passe en tranche 4 (`/fork`, `/subtask`).
+- [x] #78 corrections Gemini et catalogue.
+- [x] Suites de refonte #151 (MCP, #94), #152 (sandbox, #91), #153 (`allowed_tools`, #98).
+- [x] #156 « database is locked » : `journal_mode = WAL` réessayé sur `SQLITE_BUSY` à l'ouverture.
+- [x] #157 garde de perf déterministe (provider scripté sans parcours de l'historique, `malloc_trim` avant
+  les fenêtres, pic du tour seul à 5 %, pic concurrent contre une cible absolue) ; base refaite au repos.
+- [x] Docs : backlog réécrit, `parity.md` à jour des fusions, totaux corrigés (#148).
+- [ ] Élagage de la matrice : proposition prête (`~/.cache/tmrw-work/pruning-proposal.md`), à trancher.
+- [ ] CI GitHub : tous les runs finissent en `startup_failure` depuis #145 (quota Actions du dépôt privé ?).
 
 ## Phase 1 : banc contre `claude -p` (#87), porte avant T4
 
 - Cible : réussite au moins égale à `claude -p`, coût médian par tâche réussie au moins 20 % plus bas.
   Modèle : `claude-sonnet-5-5` pour les deux harness.
-- Côté `claude -p` : lancé le 2026-12-01 sur les 21 tâches validées (résultats en cache par version).
-- Côté `tmrw` : après la phase 0.
+- Côté `claude -p` (2.1.330) : 16/21 réussies, 2,70 $, 91 % de lecture du cache.
+- Côté `tmrw` : cycle 1 lancé le 2026-12-01 sur main `7162406`.
 - Tâches Rust du corpus (9) : à valider (`bench/validate.sh --all`).
 - Échec : jusqu'à 3 cycles de correctifs moteur (prompt, contexte, outils), puis recadrage chiffré.
 
 ## Phase 2 : parité T1-2 et reste de T3
 
-- Suites de refonte :
-  - MCP : noms qui se normalisent pareil → garder le premier, avertir pour les autres (#94) ;
-  - Sandbox : règle à chemin relatif ignorée → avertissement nommant la règle (#91) ;
-  - Core : `allowed_tools` filtre le registre à la construction de la session et du sous-agent (#98).
 - Lignes T1-T3 restantes de la matrice élaguée, en tickets M au plus :
   - drapeaux CLI et stream-json ;
   - outils ;
