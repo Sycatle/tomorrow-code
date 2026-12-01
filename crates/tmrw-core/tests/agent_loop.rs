@@ -1526,3 +1526,85 @@ async fn a_new_effort_goes_with_the_requests_of_a_model_without_updates() {
             .all(|block| !block.is_configuration_update())
     );
 }
+
+/// A scripted provider whose model takes the effort as a system message of the conversation.
+struct Noticing(Arc<ScriptedProvider>);
+
+impl Provider for Noticing {
+    fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
+        self.0.stream(request)
+    }
+
+    fn capabilities(&self, _: &str) -> Capabilities {
+        Capabilities {
+            system_messages: true,
+            ..Capabilities::default()
+        }
+    }
+
+    fn effort_notice(&self, _: &str, effort: Effort) -> Option<tmrw_provider::SystemNotice> {
+        Some(tmrw_provider::SystemNotice::effort(effort))
+    }
+}
+
+fn system_messages(request: &Request) -> Vec<Message> {
+    sent(request)
+        .into_iter()
+        .filter(|message| message.role == Role::System)
+        .collect()
+}
+
+/// On a model that takes it, a new effort is a system message after the last turn, and the
+/// requests keep the effort they began with.
+#[tokio::test]
+async fn a_new_effort_is_a_system_message_for_a_model_that_takes_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripted = ScriptedProvider::new(vec![text_reply("one", 1, 1), text_reply("two", 1, 1)]);
+    let mut core = Harness::open(config(Arc::new(Noticing(scripted.clone())), dir.path()));
+
+    core.prompt("a").await;
+    core.turn().await;
+    core.commands
+        .send(Command::Effort {
+            effort: Effort::High,
+        })
+        .await
+        .unwrap();
+    core.prompt("b").await;
+    core.turn().await;
+
+    let requests = scripted.requests();
+    assert!(system_messages(&requests[0]).is_empty());
+    assert_eq!(requests[1].effort, None);
+    assert_eq!(
+        system_messages(&requests[1]),
+        [tmrw_provider::SystemNotice::effort(Effort::High).message()]
+    );
+}
+
+/// The same effort asked twice says nothing the second time.
+#[tokio::test]
+async fn the_effort_already_in_force_is_not_said_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripted = ScriptedProvider::new(vec![
+        text_reply("one", 1, 1),
+        text_reply("two", 1, 1),
+        text_reply("three", 1, 1),
+    ]);
+    let mut core = Harness::open(config(Arc::new(Noticing(scripted.clone())), dir.path()));
+
+    core.prompt("a").await;
+    core.turn().await;
+    for prompt in ["b", "c"] {
+        core.commands
+            .send(Command::Effort {
+                effort: Effort::High,
+            })
+            .await
+            .unwrap();
+        core.prompt(prompt).await;
+        core.turn().await;
+    }
+
+    assert_eq!(system_messages(&scripted.requests()[2]).len(), 1);
+}

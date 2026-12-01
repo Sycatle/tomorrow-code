@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 
 use crate::agent::Session;
 use crate::context::ContextBudget;
+use crate::effort::EffortState;
 use crate::history::History;
 use crate::outputs::ToolOutputs;
 use crate::telemetry::CacheLedger;
@@ -124,6 +125,10 @@ impl SubagentRunner for Subagents {
         // background subagent keeps it after that call is over.
         let approver = current_approver()
             .map(|parent| Arc::new(OnBehalfOf::new(parent, run.agent.name.clone())) as _);
+        let effort = self
+            .host
+            .effort()
+            .or(tmrw_context::Profile::of(&model).effort());
         let mut session = Session {
             id: SessionId(id.clone()),
             events,
@@ -134,10 +139,7 @@ impl SubagentRunner for Subagents {
             specs_version,
             tools,
             provider,
-            effort: self
-                .host
-                .effort()
-                .or(tmrw_context::Profile::of(&model).effort()),
+            effort: EffortState::new(effort, None),
             budget: ContextBudget::new(&model, capabilities.max_context, self.context.clone())
                 .with_provider(&capabilities),
             outputs: ToolOutputs::new(

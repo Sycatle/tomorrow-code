@@ -270,10 +270,10 @@ impl Journal {
                 let role = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
                 let content = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
                 messages.push(JournaledMessage {
-                    role: if role == "assistant" {
-                        Role::Assistant
-                    } else {
-                        Role::User
+                    role: match role {
+                        "assistant" => Role::Assistant,
+                        "system" => Role::System,
+                        _ => Role::User,
                     },
                     json: content.to_owned(),
                 });
@@ -602,6 +602,7 @@ fn role_name(role: Role) -> &'static str {
     match role {
         Role::User => "user",
         Role::Assistant => "assistant",
+        Role::System => "system",
     }
 }
 

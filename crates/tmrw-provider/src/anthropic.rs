@@ -4,14 +4,14 @@ use crate::accounts::{Account, AccountPlan, Method};
 use crate::auth::{self, AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential, TokenFile};
 use crate::cache::{CacheMiss, CacheTracker, MissCause, PREFIX_TTL, Segments, TURN_TTL, Turn};
 use crate::claude::ClaudeModel;
-use crate::context_management::{self, AppliedEdit};
+use crate::context_management::{self, AppliedEdit, SystemPolicy};
 use crate::quota::{self, Exhausted, Quota};
 use crate::secret::Secret;
 use crate::shared::{Anchor, Assembly, Body, Items, SharedMessage, canonical};
 use crate::sse::{Decoder, SseParser, WireError};
 use crate::{
-    AccountSwitch, Capabilities, Compaction, ErrorKind, Feature, Provider, ProviderError, Request,
-    Role, StreamEvent, ToolSpec, Transcript, Usage,
+    AccountSwitch, Capabilities, Compaction, Effort, ErrorKind, Feature, Provider, ProviderError,
+    Request, Role, StreamEvent, SystemNotice, ToolSpec, Transcript, Usage,
 };
 use bytes::Bytes;
 use futures::StreamExt;
@@ -139,11 +139,28 @@ impl Provider for AnthropicProvider {
     fn capabilities(&self, model: &str) -> Capabilities {
         Capabilities {
             images: true,
+            effort: efforts_of(model).next().is_some(),
             max_context: ClaudeModel::parse(model).map_or(200_000, |model| model.window()),
             threshold_compaction: !self.inner.refused_everywhere(Feature::Compaction),
             server_clearing: !self.inner.refused_everywhere(Feature::Clearing),
+            system_messages: SystemNotice::supported(model),
             ..Capabilities::default()
         }
+    }
+
+    /// The levels of `output_config.effort` the model accepts, from its name (ADR 0018).
+    fn efforts(&self, model: &str) -> Vec<Effort> {
+        efforts_of(model).collect()
+    }
+
+    /// The effort as a system message, for the models that take one and as long as no account
+    /// of this process was refused it.
+    fn effort_notice(&self, model: &str, effort: Effort) -> Option<SystemNotice> {
+        ClaudeModel::parse(model)
+            .filter(|model| model.per_message_effort())
+            .filter(|_| !self.inner.refused_everywhere(Feature::EffortMessages))
+            .and_then(|_| wire_effort(model, effort))
+            .map(SystemNotice::effort)
     }
 
     fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
@@ -482,7 +499,23 @@ fn wanted(request: &Request) -> Vec<Feature> {
     if matches!(request.compaction, Compaction::Threshold(_)) {
         wanted.push(Feature::Compaction);
     }
+    wanted.extend(request.messages.notices().features());
     wanted
+}
+
+/// The levels of effort the model named accepts, lowest first: none for a name that says nothing
+/// of the generation.
+fn efforts_of(model: &str) -> impl DoubleEndedIterator<Item = Effort> + use<> {
+    ClaudeModel::parse(model)
+        .into_iter()
+        .flat_map(|model| model.efforts())
+}
+
+/// The level of `model` closest to `asked` without going over it: `xhigh` asked of a model that
+/// stops at `high` is `high`, and `max` asked of one that has `max` only is `max`. `None` when
+/// the model takes no effort.
+fn wire_effort(model: &str, asked: Effort) -> Option<Effort> {
+    efforts_of(model).rfind(|level| *level <= asked)
 }
 
 /// The beta of `features`, the ones the request carried, that a 400 with `message` refuses: the
@@ -672,17 +705,28 @@ fn bind_thinking(body: &mut Value, model: &str) -> bool {
 ///   one.
 pub(crate) fn prepare(request: &Request, oauth: bool, refused: &[Feature]) -> Prepared {
     let messages = &request.messages;
+    let policy = SystemPolicy::of(&request.model, refused);
     let first_user = messages.first_user();
     let mut body = json!({
         "model": request.model,
         "max_tokens": request.max_tokens,
         "stream": true,
     });
+    // The effort of a message the request cannot send goes with the request itself: the first
+    // call after a change of effort works at the new one.
+    let asked = match policy.keeps(Feature::EffortMessages) {
+        true => request.effort,
+        false => messages.effort().or(request.effort),
+    };
+    if let Some(effort) = asked.and_then(|asked| wire_effort(&request.model, asked)) {
+        body["output_config"] = json!({ "effort": effort });
+    }
     // The API checks the prefix the signed reasoning blocks were written on. A divergence nothing
     // here foresaw (an old session resumed, an account changed) costs the block, not a 400
     // (ADR 0018); the response counts it.
     let binds_thinking = bind_thinking(&mut body, &request.model);
-    let features = write_context_management(&mut body, request, refused);
+    let mut features = write_context_management(&mut body, request, refused);
+    features.extend(policy.carried(messages.notices()));
     let mut rebuilt = Rebuilt::default();
     let moved_at = write_system(&mut body, request, oauth, first_user, &mut rebuilt);
     write_tools(&mut body, request);
@@ -703,7 +747,14 @@ pub(crate) fn prepare(request: &Request, oauth: bool, refused: &[Feature]) -> Pr
         ttl: longest_ttl(&body, &rebuilt, head_at, turn_ttl),
     };
     Prepared {
-        body: assemble(body, messages, head_at, &tail, rebuilt),
+        body: assemble(
+            body,
+            messages,
+            &Messages { policy },
+            head_at,
+            &tail,
+            rebuilt,
+        ),
         turn,
         binds_thinking,
         features,
@@ -1043,12 +1094,13 @@ fn longest_ttl(
 fn assemble(
     body: Value,
     messages: &Transcript,
+    assembly: &Messages,
     moved_at: Option<usize>,
     tail: &Tail,
     mut rebuilt: Rebuilt,
 ) -> Body {
     let (from, count) = (tail.from, messages.len());
-    let history = messages.prefix(&Messages, moved_at, from);
+    let history = messages.prefix(assembly, moved_at, from);
     Body::new(body, "messages", |body| {
         let mut rebuilt_item = |index: usize| {
             rebuilt
@@ -1057,7 +1109,9 @@ fn assemble(
         };
         if let Some(first) = moved_at {
             for message in messages.range(0, first) {
-                body.item(Messages::item(message));
+                if let Some(item) = assembly.item(message) {
+                    body.item(item);
+                }
             }
             if first < from {
                 body.item([rebuilt_item(first).expect("the moved first message is rebuilt")]);
@@ -1065,60 +1119,85 @@ fn assemble(
         }
         body.runs(&history.runs);
         for (index, message) in (from..count).zip(messages.range(from, count)) {
+            let marked = tail
+                .anchor(index)
+                .and_then(|anchor| Messages::marked(message, anchor, tail.ttl));
             if let Some(item) = rebuilt_item(index) {
                 body.item([item]);
-            } else if let Some(anchor) = tail.anchor(index) {
-                body.item(Messages::marked(message, anchor, tail.ttl));
-            } else {
-                body.item(Messages::item(message));
+            } else if let Some(item) = marked {
+                body.item(item);
+            } else if let Some(item) = assembly.item(message) {
+                body.item(item);
             }
         }
     })
 }
 
-/// The messages as the Messages API takes them, which is how they are kept: their bytes.
-struct Messages;
+/// The messages as the Messages API takes them, which is how they are kept: their bytes. The
+/// system messages are written as the request takes them (`policy`), or not at all.
+struct Messages {
+    policy: SystemPolicy,
+}
 
 impl Messages {
     /// The pieces of the element of `message` with a breakpoint of `ttl` written in the block
     /// `anchor` names: its bytes, cut where the breakpoint goes. `cache_control` is the first key
     /// of a block, as the keys are sorted.
-    fn marked(message: &SharedMessage, anchor: Anchor, ttl: Duration) -> [Bytes; 5] {
+    /// `None` for a system message, which no breakpoint is ever written in.
+    fn marked(message: &SharedMessage, anchor: Anchor, ttl: Duration) -> Option<[Bytes; 5]> {
+        let role = Self::role(message.role())?;
         let [before, member, after] = message.content_with(anchor, cache_control_member(ttl));
-        [
+        Some([
             Bytes::from_static(br#"{"content":"#),
             before,
             member,
             after,
-            Self::role(message),
-        ]
+            Bytes::from_static(role),
+        ])
     }
 
-    fn role(message: &SharedMessage) -> Bytes {
-        Bytes::from_static(match message.role() {
-            Role::User => br#","role":"user"}"#,
-            Role::Assistant => br#","role":"assistant"}"#,
-        })
+    /// The end of the element of a message of `role`, with its role. A system message has its
+    /// options as fields before its content, and is written whole.
+    fn role(role: Role) -> Option<&'static [u8]> {
+        match role {
+            Role::User => Some(br#","role":"user"}"#),
+            Role::Assistant => Some(br#","role":"assistant"}"#),
+            Role::System => None,
+        }
     }
 
     /// The pieces of the element of `message`, its blocks as they were serialized.
-    fn item(message: &SharedMessage) -> [Bytes; 3] {
-        [
+    fn item(&self, message: &SharedMessage) -> Option<[Bytes; 3]> {
+        let Some(role) = Self::role(message.role()) else {
+            // Its options are fields of the message and not blocks: written once, in full.
+            return self.policy.wire(message).map(|wire| {
+                [
+                    Bytes::from(canonical(wire).to_string()),
+                    Bytes::new(),
+                    Bytes::new(),
+                ]
+            });
+        };
+        Some([
             Bytes::from_static(br#"{"content":"#),
             message.content_bytes(),
-            Self::role(message),
-        ]
+            Bytes::from_static(role),
+        ])
     }
 }
 
 impl Assembly for Messages {
-    type Variant = ();
+    type Variant = SystemPolicy;
     type Carry = ();
 
-    fn variant(&self) {}
+    fn variant(&self) -> SystemPolicy {
+        self.policy
+    }
 
     fn add(&self, message: &SharedMessage, (): &mut (), items: &mut Items) {
-        items.item(Self::item(message));
+        if let Some(item) = self.item(message) {
+            items.item(item);
+        }
     }
 }
 
@@ -1513,7 +1592,8 @@ mod tests {
     mod context {
         use super::*;
         use crate::{
-            ContentBlock, Message, ServerClearing, ThinkingKeep, ToolContent, ToolUseClearing,
+            ContentBlock, EFFORT_MESSAGES_BETA, Message, ServerClearing, ThinkingKeep, ToolContent,
+            ToolUseClearing,
         };
 
         fn message(role: Role, content: Vec<ContentBlock>) -> SharedMessage {
@@ -1966,6 +2046,213 @@ mod tests {
                 assert_eq!(declined_beta(&both, message), wanted, "{message}");
             }
             assert_eq!(declined_beta(&[], "anthropic-beta"), None);
+        }
+
+        /// A conversation of one turn, a system message, then the next prompt.
+        fn with_system(blocks: Vec<ContentBlock>) -> Vec<SharedMessage> {
+            let mut messages = working(1);
+            messages.push(message(Role::System, blocks));
+            messages.push(message(
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "next".into(),
+                }],
+            ));
+            messages
+        }
+
+        fn effort_message(effort: Effort) -> Vec<ContentBlock> {
+            SystemNotice::effort(effort).message().content
+        }
+
+        #[test]
+        fn an_effort_is_written_as_the_output_config_of_the_system_message_and_asks_for_its_beta() {
+            let request = request("claude-opus-5-5", with_system(effort_message(Effort::High)));
+            let prepared = prepare(&request, true, &[]);
+            assert_eq!(prepared.features, [Feature::EffortMessages]);
+            assert!(prepared.betas().contains(&EFFORT_MESSAGES_BETA));
+            let body = body(&request, true, &[]);
+            assert_eq!(
+                body["messages"][3],
+                json!({
+                    "role": "system",
+                    "output_config": { "effort": "high" },
+                    "content": [],
+                })
+            );
+            assert!(body.get("output_config").is_none());
+        }
+
+        #[test]
+        fn a_refused_beta_takes_the_effort_from_the_message_and_the_message_goes_when_nothing_is_left()
+         {
+            let request = request("claude-opus-5-5", with_system(effort_message(Effort::High)));
+            let prepared = prepare(&request, true, &[Feature::EffortMessages]);
+            assert!(prepared.features.is_empty());
+            let body = body(&request, true, &[Feature::EffortMessages]);
+            let roles = body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|message| message["role"].as_str().unwrap())
+                .collect::<Vec<_>>();
+            assert!(!roles.contains(&"system"), "{roles:?}");
+        }
+
+        #[test]
+        fn a_model_without_the_effort_per_message_loses_it_and_keeps_the_rest_of_the_message() {
+            let mut blocks = effort_message(Effort::High);
+            blocks.push(ContentBlock::Text {
+                text: "Check the diff first.".into(),
+            });
+            // Opus 4.8 takes system messages, not the effort in them.
+            let request = request("claude-opus-4-8", with_system(blocks));
+            let prepared = prepare(&request, true, &[]);
+            assert!(prepared.features.is_empty());
+            let body = body(&request, true, &[]);
+            assert_eq!(body["messages"][3]["role"], "system");
+            assert!(body["messages"][3].get("output_config").is_none());
+            assert_eq!(
+                body["messages"][3]["content"][0]["text"],
+                "Check the diff first."
+            );
+        }
+
+        #[test]
+        fn a_model_that_takes_no_system_message_never_sees_one() {
+            let request = request("claude-sonnet-5", with_system(effort_message(Effort::High)));
+            let body = body(&request, true, &[]);
+            assert!(
+                body["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|message| message["role"] != "system")
+            );
+        }
+
+        #[test]
+        fn a_system_message_is_never_a_breakpoint() {
+            let request = request("claude-opus-5-5", with_system(effort_message(Effort::Low)));
+            let found = breakpoints(&body(&request, true, &[]));
+            assert!(
+                found
+                    .iter()
+                    .all(|(path, _)| !path.starts_with("messages.3.")),
+                "{found:?}"
+            );
+        }
+
+        #[test]
+        fn the_effort_asked_is_brought_to_the_level_the_model_has() {
+            assert_eq!(
+                wire_effort("claude-opus-4-5", Effort::XHigh),
+                Some(Effort::High)
+            );
+            assert_eq!(
+                wire_effort("claude-opus-4-6", Effort::XHigh),
+                Some(Effort::High)
+            );
+            assert_eq!(
+                wire_effort("claude-opus-4-6", Effort::Max),
+                Some(Effort::Max)
+            );
+            assert_eq!(
+                wire_effort("claude-opus-5-5", Effort::XHigh),
+                Some(Effort::XHigh)
+            );
+            assert_eq!(wire_effort("claude-haiku-4-5", Effort::High), None);
+        }
+
+        #[test]
+        fn the_effort_of_a_message_the_request_cannot_send_goes_with_the_request() {
+            let request = Request {
+                effort: Some(Effort::Low),
+                ..request("claude-opus-5-5", with_system(effort_message(Effort::High)))
+            };
+            let carried =
+                |refused: &[Feature]| body(&request, true, refused)["output_config"].clone();
+            assert_eq!(
+                carried(&[]),
+                json!({ "effort": "low" }),
+                "the message says it"
+            );
+            assert_eq!(
+                carried(&[Feature::EffortMessages]),
+                json!({ "effort": "high" })
+            );
+            // Opus 4.8 takes system messages and not the effort in them.
+            let opus_4_8 = Request {
+                model: "claude-opus-4-8".into(),
+                ..request
+            };
+            assert_eq!(
+                body(&opus_4_8, true, &[])["output_config"],
+                json!({ "effort": "high" })
+            );
+        }
+
+        #[test]
+        fn a_request_that_adapts_a_system_message_does_not_assemble_the_history_again() {
+            let reminder = vec![
+                ContentBlock::MessageOptions {
+                    clear_at: Some(crate::ClearAt::NextUserMessage),
+                    effort: Some(Effort::High),
+                },
+                ContentBlock::Text {
+                    text: "Look at the diff first.".into(),
+                },
+            ];
+            let mut transcript: Transcript = with_system(reminder).into();
+            for turn in 0..40 {
+                transcript.push(message(
+                    Role::Assistant,
+                    vec![ContentBlock::Text {
+                        text: format!("a{turn}"),
+                    }],
+                ));
+                transcript.push(message(
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: format!("u{turn}"),
+                    }],
+                ));
+            }
+            let refused = [Feature::EffortMessages];
+            let adapted = |transcript: &Transcript| {
+                let request = request("claude-opus-5-5", Vec::new());
+                let request = Request {
+                    messages: transcript.clone(),
+                    ..request
+                };
+                let chunks = prepare(&request, true, &refused).body.chunks();
+                chunks
+                    .into_iter()
+                    .find(|chunk| chunk.windows(8).any(|window| window == b"clear_at"))
+                    .expect("the message is in the body without its effort")
+            };
+            let first = adapted(&transcript);
+            assert!(!String::from_utf8_lossy(&first).contains("output_config"));
+            for turn in 40..44 {
+                transcript.push(message(
+                    Role::Assistant,
+                    vec![ContentBlock::Text {
+                        text: format!("a{turn}"),
+                    }],
+                ));
+                transcript.push(message(
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: format!("u{turn}"),
+                    }],
+                ));
+            }
+            let second = adapted(&transcript);
+            assert_eq!(
+                first.as_ptr(),
+                second.as_ptr(),
+                "the adapted message was written once and shared"
+            );
         }
     }
 }

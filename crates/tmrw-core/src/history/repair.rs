@@ -32,7 +32,11 @@ impl History {
     /// so the journal and the requests share them.
     pub(super) fn fold(&mut self, recorded: Recorded) {
         let blank = |block: &ContentBlock| matches!(block, ContentBlock::Text { text } if text.trim().is_empty());
-        let Some(recorded) = recorded.without(blank) else {
+        // The options of a message and the tools it offers belong to the system role.
+        let system = recorded.role() == Role::System;
+        let Some(recorded) =
+            recorded.without(|block| blank(block) || !system && block.is_system_only())
+        else {
             return;
         };
         let pending = self.pending();
@@ -44,12 +48,42 @@ impl History {
                     Some(last) if last.role() == Role::Assistant && pending.is_empty() => {
                         let joined = last.joined(recorded.shared());
                         self.replace_last(joined);
+                        if recorded.shared().has_summary() {
+                            self.noticed = None;
+                        }
                         return;
                     }
                     Some(_) => {}
                 }
                 if !pending.is_empty() {
                     self.push(interrupted(&pending));
+                }
+                if recorded.shared().has_summary() {
+                    self.noticed = None;
+                }
+                self.push(recorded.into_shared());
+            }
+            Role::System => {
+                let Some(last) = self.transcript.last() else {
+                    return;
+                };
+                // Its options come first, once.
+                if recorded.shared().options_misplaced() {
+                    return;
+                }
+                // A message with something to say follows a user turn, results included: not an
+                // assistant turn, and never between a call and its result.
+                if recorded.shared().says_something()
+                    && pending.is_empty()
+                    && last.role() != Role::User
+                {
+                    return;
+                }
+                if !pending.is_empty() {
+                    self.push(interrupted(&pending));
+                }
+                if let Some(effort) = recorded.shared().effort() {
+                    self.noticed = Some(effort);
                 }
                 self.push(recorded.into_shared());
             }

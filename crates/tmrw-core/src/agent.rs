@@ -7,13 +7,14 @@ use serde_json::Value;
 use tmrw_context::ContextPolicy;
 use tmrw_provider::{
     AccountSwitch, ContentBlock, Effort, ErrorKind, ImageSource, Message, Provider, Role,
-    StopReason, StreamEvent, ToolContent, ToolSpec, Usage,
+    StopReason, StreamEvent, SystemNotice, ToolContent, ToolSpec, Usage,
 };
 use tmrw_tools::{APPROVER, Approver, CALLER, Caller, Failure, Finished, SHELF, ToolRegistry};
 use tokio::sync::mpsc;
 
 use crate::context::ContextBudget;
 use crate::desk::Desk;
+use crate::effort::EffortState;
 use crate::history::History;
 use crate::outputs::ToolOutputs;
 use crate::telemetry::CacheLedger;
@@ -105,6 +106,7 @@ impl Core {
         // Before the specs: a tool that joins in between is read at the first request.
         let specs_version = tools.deferred_version();
         let desk = Desk::new(id.clone(), event_tx.clone());
+        let effort = EffortState::new(config.effort, history.noticed());
         let session = Session {
             outputs: ToolOutputs::new(id.clone(), self.tool_output.clone(), config.journal.clone()),
             id,
@@ -126,7 +128,7 @@ impl Core {
             model: config.model.clone(),
             system: config.system.clone(),
             context: config.context.clone(),
-            effort: config.effort,
+            effort,
             allowed_tools: config.allowed_tools.clone(),
             journal: config.journal.clone(),
             max_turns: config.max_turns,
@@ -166,7 +168,7 @@ pub(crate) struct Session {
     pub(crate) context: Option<String>,
     /// The conversation opens with its context message.
     pub(crate) frozen_head: bool,
-    pub(crate) effort: Option<Effort>,
+    pub(crate) effort: EffortState,
     pub(crate) allowed_tools: Option<Vec<String>>,
     pub(crate) journal: Option<Arc<dyn Journal>>,
     pub(crate) max_turns: Option<u32>,
@@ -409,7 +411,16 @@ impl Session {
                 .filter(|block| block.is_compaction())
                 .cloned()
                 .collect::<Vec<_>>();
+            let summarized = message
+                .content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::Compaction { content: Some(_) }));
             self.record(message.clone()).await;
+            // The API ignores the system messages before its summary: the requests carry the
+            // effort in force from now on.
+            if summarized {
+                self.effort.summarized();
+            }
             self.budget.observe(&call_usage, self.history.bytes());
             self.cache_call(&call_usage).await?;
             self.emit(Event::AssistantMessage {
@@ -496,6 +507,9 @@ impl Session {
     /// prompt of a new conversation follows the context message, which is written first, once;
     /// the history merges the two into one user message.
     pub(crate) async fn record_prompt(&mut self, text: String, images: Vec<ImageSource>) {
+        // A resumed conversation comes back with the effort its journal ended on, and the
+        // session starts from the one it is asked for.
+        self.sync_effort().await;
         if self.history.is_empty()
             && let Some(context) = self.context.clone()
         {
@@ -532,6 +546,7 @@ impl Session {
     /// the requests stays the one the conversation began with: the prefix does not change, and
     /// the cache entries behind it live on. Otherwise the requests carry the new effort.
     pub(crate) async fn set_effort(&mut self, effort: Effort) {
+        self.effort.ask(effort);
         match self.provider.effort_update(&self.model, effort) {
             Some(update) if !self.history.is_empty() => {
                 self.record(Message {
@@ -539,9 +554,52 @@ impl Session {
                     content: vec![update],
                 })
                 .await;
+                self.effort.told();
             }
-            _ => self.effort = Some(effort),
+            _ => self.sync_effort().await,
         }
+    }
+
+    /// Brings the effort in force to the one asked for. A conversation that has begun and whose
+    /// provider takes a system message for it ([`Provider::effort_notice`]) gets the message, and
+    /// the requests keep their effort; otherwise the requests carry the new one.
+    async fn sync_effort(&mut self) {
+        let Some(wanted) = self.effort.due() else {
+            return;
+        };
+        let notice = match self.history.is_empty() {
+            true => None,
+            false => self.provider.effort_notice(&self.model, wanted),
+        };
+        let told = match notice {
+            Some(notice) => self.notice(notice).await,
+            None => false,
+        };
+        match told {
+            true => self.effort.told(),
+            false => self.effort.carried(),
+        }
+    }
+
+    /// Tells the model `notice` from now on, in the middle of the conversation: as a system
+    /// message where the provider takes one, as a reminder in a user message where it does not.
+    /// Returns whether the model was told: a notice with neither form goes. A system message
+    /// that has something to say is taken only after a user turn (see `History`).
+    pub(crate) async fn notice(&mut self, notice: SystemNotice) -> bool {
+        if self.provider.capabilities(&self.model).system_messages {
+            self.record(notice.message()).await;
+            return true;
+        }
+        let Some(text) = notice.reminder() else {
+            return false;
+        };
+        let text = format!("<system-reminder>\n{text}\n</system-reminder>");
+        self.record(Message {
+            role: Role::User,
+            content: vec![ContentBlock::Text { text }],
+        })
+        .await;
+        true
     }
 
     /// Runs the calls of one message and returns their results, in the order of the calls.

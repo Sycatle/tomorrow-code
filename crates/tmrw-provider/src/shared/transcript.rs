@@ -4,7 +4,8 @@ use std::sync::Arc;
 use super::message::SharedMessage;
 use super::persistent::Persistent;
 use super::prefix::{Assembly, Prefix, PrefixCache};
-use crate::Role;
+use crate::context_management::NoticeUse;
+use crate::{Effort, Role};
 
 /// The conversation as a request carries it: messages in order, added at the end, and a handle
 /// that costs the same however long the conversation is to clone. A request holds the snapshot it
@@ -47,6 +48,10 @@ pub(super) struct Cell {
     images: bool,
     /// The blocks of this message and of those before it.
     blocks: u64,
+    /// What the system messages of this message and of those before it use of the betas.
+    notices: NoticeUse,
+    /// The effort the last system message of these put in force.
+    effort: Option<Effort>,
     /// Added by one request for itself (the results that close an interrupted call): no
     /// assembled prefix is kept at it, since the session never holds it.
     provisional: bool,
@@ -65,6 +70,9 @@ impl Cell {
         };
         let images = message.has_images() || prev.is_some_and(|prev| prev.images);
         let blocks = u64::from(message.block_count()) + prev.map_or(0, |prev| prev.blocks);
+        let notices = prev.map_or(NoticeUse::default(), |prev| prev.notices);
+        let notices = notices.or(message.notices());
+        let effort = message.effort().or(prev.and_then(|prev| prev.effort));
         Arc::new(Cell {
             prev: prev.cloned(),
             index,
@@ -73,6 +81,8 @@ impl Cell {
             first_user,
             images,
             blocks,
+            notices,
+            effort,
             provisional,
         })
     }
@@ -179,6 +189,18 @@ impl Transcript {
     /// The blocks of all the messages.
     pub(crate) fn block_count(&self) -> u64 {
         self.head.as_ref().map_or(0, |head| head.blocks)
+    }
+
+    /// What the system messages of the conversation use of the betas.
+    pub(crate) fn notices(&self) -> NoticeUse {
+        self.head
+            .as_ref()
+            .map_or(NoticeUse::default(), |head| head.notices)
+    }
+
+    /// The effort the last system message of the conversation put in force, if one did.
+    pub(crate) fn effort(&self) -> Option<Effort> {
+        self.head.as_ref().and_then(|head| head.effort)
     }
 
     /// The messages, first to last. Costs the length of the transcript: a request does not call

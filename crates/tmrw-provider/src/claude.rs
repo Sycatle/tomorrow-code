@@ -2,6 +2,8 @@
 //! its reasoning from turn to turn. One reading of the name, for the adapter that sends the
 //! request and for the code that decides what the client may rewrite.
 
+use crate::Effort;
+
 /// The window of the models that have it by default, with no beta header, in tokens.
 const LONG_WINDOW: u64 = 1_000_000;
 /// The window of the others.
@@ -80,6 +82,43 @@ impl ClaudeModel {
             Line::Opus => self.at_least(4, 8),
             Line::Sonnet | Line::Haiku => self.at_least(5, 5),
         }
+    }
+
+    /// Whether a `role: "system"` message may carry `output_config.effort`: Fable and Mythos 5.1
+    /// and later, Opus 5 and later, Sonnet and Haiku 5.5 and later. Not Fable and Mythos 5, nor
+    /// Opus 4.8.
+    /// <https://platform.claude.com/docs/en/build-with-claude/effort-per-message>
+    pub fn per_message_effort(&self) -> bool {
+        match self.line {
+            Line::Fable | Line::Mythos => self.at_least(5, 1),
+            Line::Opus => self.at_least(5, 0),
+            Line::Sonnet | Line::Haiku => self.at_least(5, 5),
+        }
+    }
+
+    /// The effort levels the API accepts for the model, from the lowest, with the gaps there
+    /// are: `low`, `medium` and `high` from the first generation that has effort, then `xhigh`
+    /// and `max` from the ones that added them. A name without a version has none.
+    /// <https://platform.claude.com/docs/en/build-with-claude/effort>
+    pub fn efforts(&self) -> impl DoubleEndedIterator<Item = Effort> + use<> {
+        // (first version with effort, with `xhigh`, with `max`); a name without a version has none.
+        let ((effort, xhigh, max), version) = match (self.line, self.version) {
+            (Line::Fable | Line::Mythos, Some(version)) => (((5, 0), (5, 0), (5, 0)), version),
+            (Line::Opus, Some(version)) => (((4, 5), (4, 7), (4, 6)), version),
+            (Line::Sonnet, Some(version)) => (((4, 6), (5, 0), (4, 6)), version),
+            (Line::Haiku, Some(version)) => (((5, 5), (5, 5), (5, 5)), version),
+            (_, None) => (((u32::MAX, 0), (u32::MAX, 0), (u32::MAX, 0)), (0, 0)),
+        };
+        [
+            (Effort::Low, effort),
+            (Effort::Medium, effort),
+            (Effort::High, effort),
+            (Effort::XHigh, xhigh),
+            (Effort::Max, max),
+        ]
+        .into_iter()
+        .filter(move |(_, from)| version >= *from)
+        .map(|(level, _)| level)
     }
 
     /// The window the model has by default, with no beta header: 1 M tokens for Fable and
@@ -162,6 +201,57 @@ mod tests {
             "claude-opus",
         ] {
             assert!(!model(name).preserves_thinking(), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_levels_are_those_the_model_accepts_gaps_included() {
+        use Effort::{High, Low, Max, Medium, XHigh};
+        for (name, levels) in [
+            ("claude-opus-4-5", vec![Low, Medium, High]),
+            ("claude-opus-4-6", vec![Low, Medium, High, Max]),
+            ("claude-opus-4-7", vec![Low, Medium, High, XHigh, Max]),
+            ("claude-opus-5-5", vec![Low, Medium, High, XHigh, Max]),
+            ("claude-sonnet-4-6", vec![Low, Medium, High, Max]),
+            ("claude-sonnet-5", vec![Low, Medium, High, XHigh, Max]),
+            ("claude-haiku-5-5", vec![Low, Medium, High, XHigh, Max]),
+            ("claude-fable-5-1", vec![Low, Medium, High, XHigh, Max]),
+            ("claude-mythos-5", vec![Low, Medium, High, XHigh, Max]),
+        ] {
+            assert_eq!(model(name).efforts().collect::<Vec<_>>(), levels, "{name}");
+        }
+        for name in [
+            "claude-opus-4-1",
+            "claude-sonnet-4-5",
+            "claude-haiku-4-5",
+            "claude-opus",
+            "claude-fable",
+        ] {
+            assert!(model(name).efforts().next().is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_effort_goes_in_the_conversation_from_the_5_1_of_fable_and_mythos_and_opus_5() {
+        for name in [
+            "claude-fable-5-1",
+            "claude-mythos-5-2",
+            "claude-opus-5",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+        ] {
+            assert!(model(name).per_message_effort(), "{name}");
+        }
+        for name in [
+            "claude-fable-5",
+            "claude-mythos-5",
+            "claude-opus-4-8",
+            "claude-sonnet-5",
+            "claude-haiku-4-5",
+            "claude-opus",
+        ] {
+            assert!(!model(name).per_message_effort(), "{name}");
         }
     }
 

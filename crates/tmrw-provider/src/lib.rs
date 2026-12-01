@@ -42,8 +42,8 @@ pub use cache::{CacheMiss, CacheTurn, MissCause};
 pub use claude::ClaudeModel;
 pub use compat::{CompatConfig, CompatProvider, Endpoint, Probed, endpoints, is_local_endpoint};
 pub use context_management::{
-    CLEAR_AT_BETA, ClearAt, Feature, INLINE_TOOLS_BETA, KEPT_TOOL_USES, ServerClearing,
-    SystemNotice, ThinkingKeep, ToolChange, ToolUseClearing,
+    CLEAR_AT_BETA, ClearAt, EFFORT_MESSAGES_BETA, Feature, INLINE_TOOLS_BETA, KEPT_TOOL_USES,
+    ServerClearing, SystemNotice, ThinkingKeep, ToolChange, ToolUseClearing,
 };
 pub use gemini::{GeminiConfig, GeminiProvider};
 pub use openai::{CacheTtl, ExplicitCache, OpenAiConfig, OpenAiProvider, effort_update};
@@ -143,6 +143,10 @@ pub struct Capabilities {
     /// [`Request::clearing`] says so, and leaves the messages of the client as they are
     /// (Anthropic context editing).
     pub server_clearing: bool,
+    /// Takes `role: "system"` messages in the middle of the conversation (Anthropic, on the
+    /// models that do). Elsewhere the core says a reminder in a user message, and an adapter
+    /// leaves the system messages of a history out.
+    pub system_messages: bool,
     /// The least a call must add to what the cache holds for the addition to be cached; below it
     /// the last tokens of the request are processed again at the full price (Gemini 4: the last
     /// 2 050 tokens of the request, when the call adds fewer). 0 where no such step exists.
@@ -168,6 +172,7 @@ impl Default for Capabilities {
             server_compaction: false,
             threshold_compaction: false,
             server_clearing: false,
+            system_messages: false,
             min_cached_turn: 0,
             min_cacheable: 0,
         }
@@ -231,6 +236,14 @@ pub trait Provider: Send + Sync {
     /// behind it, as they are. `None` when the model has no such item: its effort can only change
     /// with the request, and the prefix with it.
     fn effort_update(&self, _model: &str, _effort: Effort) -> Option<ContentBlock> {
+        None
+    }
+
+    /// The system message that has the effort of a conversation on `model` become `effort` from
+    /// where it stands in the history, which leaves the top-level setting, and the cache entries
+    /// behind it, as they are. `None` when the model takes no such message, or the account was
+    /// refused it: the effort then changes with the request.
+    fn effort_notice(&self, _model: &str, _effort: Effort) -> Option<SystemNotice> {
         None
     }
 
@@ -354,6 +367,9 @@ pub struct Request {
 pub enum Role {
     User,
     Assistant,
+    /// A message of the middle of the conversation that speaks with the authority of the system
+    /// prompt (see [`SystemNotice`]). Only the adapters of the models that take it send it.
+    System,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -410,6 +426,25 @@ pub enum ContentBlock {
     /// <https://platform.claude.com/docs/en/build-with-claude/compaction-threshold>
     Compaction {
         content: Option<String>,
+    },
+    /// What a `system` message says besides its blocks: the API takes them as fields of the
+    /// message and not as blocks, so the history keeps them here, first in the message, and the
+    /// adapter writes them where they belong. That keeps the journal and the replay of a message
+    /// to its blocks, whatever the message is.
+    MessageOptions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clear_at: Option<ClearAt>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<Effort>,
+    },
+    /// A tool offered from here on, in a `system` message: a reference to one the request
+    /// declares or its definition, as the API writes it.
+    ToolAddition {
+        tool: Value,
+    },
+    /// A tool withdrawn from here on, in a `system` message.
+    ToolRemoval {
+        tool: Value,
     },
 }
 
@@ -493,6 +528,15 @@ impl ImageSource {
 }
 
 impl ContentBlock {
+    /// A block that only a `system` message holds: its options and the tools it offers or
+    /// withdraws.
+    pub fn is_system_only(&self) -> bool {
+        matches!(
+            self,
+            Self::MessageOptions { .. } | Self::ToolAddition { .. } | Self::ToolRemoval { .. }
+        )
+    }
+
     /// An item the provider's own compaction wrote: opaque, encrypted, sent back as it is. It
     /// replaces the conversation before it and keeps the reasoning that follows valid.
     pub fn is_compaction(&self) -> bool {

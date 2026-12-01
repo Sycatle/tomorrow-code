@@ -16,7 +16,9 @@ mod repair;
 use std::fmt;
 
 use tmrw_context::BYTES_PER_TOKEN;
-use tmrw_provider::{CacheTurn, ContentBlock, Message, Recorded, Role, SharedMessage, Transcript};
+use tmrw_provider::{
+    CacheTurn, ContentBlock, Effort, Message, Recorded, Role, SharedMessage, Transcript,
+};
 
 use crate::{ContextEdit, JournaledEdit, SessionId};
 use facts::PinnedFacts;
@@ -116,11 +118,15 @@ impl ResumedHistory {
 #[derive(Default)]
 pub(crate) struct History {
     transcript: Transcript,
-    /// The bytes of the messages of the transcript, kept as they are added: the size of the
-    /// conversation costs nothing to ask.
+    /// The bytes of the view a request sends, kept as the messages are added: the size of the
+    /// conversation costs nothing to ask. A message that holds the summary the API wrote at its
+    /// threshold restarts the count, the API ignoring what precedes it.
     bytes: u64,
     /// What a compaction carries over of the messages it replaces.
     facts: PinnedFacts,
+    /// The effort the last system message of the view put in force, if one did: what a session
+    /// that resumes starts from. A summary of the API ignores the messages before it, and resets it.
+    noticed: Option<Effort>,
 }
 
 impl History {
@@ -169,13 +175,19 @@ impl History {
     }
 
     fn push(&mut self, message: SharedMessage) {
-        self.bytes += size(&message);
+        self.bytes = match message.has_summary() {
+            true => size(&message),
+            false => self.bytes + size(&message),
+        };
         self.transcript.push(message);
     }
 
     fn replace_last(&mut self, message: SharedMessage) {
         let replaced = self.transcript.last().map_or(0, size);
-        self.bytes = self.bytes - replaced + size(&message);
+        self.bytes = match message.has_summary() {
+            true => size(&message),
+            false => self.bytes - replaced + size(&message),
+        };
         self.transcript.replace_last(message);
     }
 
@@ -184,7 +196,13 @@ impl History {
         self.transcript.len()
     }
 
-    /// The bytes of the messages of the conversation.
+    /// The effort the system messages of the view put in force, if any did.
+    pub(crate) fn noticed(&self) -> Option<Effort> {
+        self.noticed
+    }
+
+    /// The bytes of the view a request sends: the messages from the last summary of the API on,
+    /// or all of them when it wrote none. What the model is counted on, not what the journal holds.
     pub(crate) fn bytes(&self) -> u64 {
         self.bytes
     }
@@ -231,6 +249,7 @@ impl History {
             transcript: self.transcript.clone(),
             bytes: self.bytes,
             facts: PinnedFacts::default(),
+            noticed: self.noticed,
         };
         asked.fold(Recorded::new(message));
         asked.request()
@@ -545,5 +564,125 @@ mod tests {
             ],
         });
         assert_eq!(history.last_text(), "one\ntwo");
+    }
+
+    fn summary(text: &str) -> Message {
+        Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::Compaction {
+                    content: Some("the summary".into()),
+                },
+                ContentBlock::Text { text: text.into() },
+            ],
+        }
+    }
+
+    #[test]
+    fn the_size_counts_the_view_from_the_last_summary_of_the_api() {
+        let mut history = History::default();
+        history.record(text(Role::User, &"a".repeat(4_000)));
+        history.record(text(Role::Assistant, &"b".repeat(4_000)));
+        let whole = history.bytes();
+        history.record(text(Role::User, "more"));
+        history.record(summary("on"));
+        let view: u64 = history.request().iter().skip(3).map(size).sum();
+        assert_eq!(history.bytes(), view);
+        assert!(history.bytes() < whole, "the summary restarts the count");
+        history.record(text(Role::User, "next"));
+        let view: u64 = history.request().iter().skip(3).map(size).sum();
+        assert_eq!(history.bytes(), view, "what follows it adds up");
+    }
+
+    #[test]
+    fn a_resume_counts_the_same_view_as_the_session() {
+        let mut live = Vec::new();
+        let mut history = History::default();
+        for message in [
+            text(Role::User, &"a".repeat(4_000)),
+            text(Role::Assistant, "b"),
+            text(Role::User, "more"),
+            summary("on"),
+            text(Role::User, "next"),
+        ] {
+            live.push(journaled(&message));
+            history.record(message);
+        }
+        let resumed = History::open(&session(), live, Vec::new()).unwrap();
+        assert_eq!(resumed.bytes(), history.bytes());
+        assert!(resumed.bytes() < 4_000);
+    }
+
+    fn effort(effort: Effort) -> Message {
+        Message {
+            role: Role::System,
+            content: vec![ContentBlock::MessageOptions {
+                clear_at: None,
+                effort: Some(effort),
+            }],
+        }
+    }
+
+    #[test]
+    fn the_effort_in_force_is_the_last_one_a_system_message_set_since_the_last_summary() {
+        let mut history = History::default();
+        assert_eq!(history.noticed(), None);
+        history.record(effort(Effort::Low));
+        assert!(history.is_empty(), "nothing precedes it: it goes");
+        history.record(text(Role::User, "go"));
+        history.record(text(Role::Assistant, "ok"));
+        history.record(effort(Effort::Low));
+        history.record(effort(Effort::High));
+        assert_eq!(history.noticed(), Some(Effort::High));
+        assert_eq!(history.len(), 4);
+        history.record(text(Role::User, "next"));
+        history.record(summary("on"));
+        assert_eq!(
+            history.noticed(),
+            None,
+            "the API ignores what precedes the summary"
+        );
+    }
+
+    #[test]
+    fn the_blocks_of_a_system_message_belong_to_that_role_and_its_options_come_first() {
+        let mut history = History::default();
+        history.record(text(Role::User, "go"));
+        history.record(text(Role::Assistant, "ok"));
+        let options = ContentBlock::MessageOptions {
+            clear_at: None,
+            effort: Some(Effort::High),
+        };
+        let note = ContentBlock::Text {
+            text: "note".into(),
+        };
+        // A user message loses them, and is left out when nothing else is in it.
+        history.record(Message {
+            role: Role::User,
+            content: vec![options.clone()],
+        });
+        history.record(Message {
+            role: Role::User,
+            content: vec![options.clone(), note.clone()],
+        });
+        let request = history.request();
+        assert_eq!(request.len(), 3);
+        assert!(request.iter().all(|message| !message.holds_system_blocks()));
+        // Options after a block, or twice, make no message.
+        for content in [
+            vec![note.clone(), options.clone()],
+            vec![options.clone(), options.clone()],
+        ] {
+            history.record(Message {
+                role: Role::System,
+                content,
+            });
+        }
+        assert_eq!(history.len(), 3);
+        history.record(Message {
+            role: Role::System,
+            content: vec![options, note],
+        });
+        assert_eq!(history.len(), 4);
     }
 }

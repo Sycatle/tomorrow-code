@@ -301,6 +301,7 @@ impl Provider for OpenAiProvider {
             server_compaction: reasoning && !self.inner.refused.compaction(),
             threshold_compaction: false,
             server_clearing: false,
+            system_messages: false,
             min_cached_turn: 0,
             min_cacheable: 0,
         }
@@ -1290,6 +1291,8 @@ fn items(message: &Message, updates: bool) -> Vec<Value> {
     let (role, kind) = match message.role {
         Role::User => ("user", "input_text"),
         Role::Assistant => ("assistant", "output_text"),
+        // The system messages of the middle of a conversation are Anthropic's.
+        Role::System => return items,
     };
     let mut text: Vec<Value> = Vec::new();
     let flush = |text: &mut Vec<Value>, items: &mut Vec<Value>| {
@@ -1334,7 +1337,10 @@ fn items(message: &Message, updates: bool) -> Vec<Value> {
             // Tools the API ran itself and its summary belong to Anthropic's conversation.
             ContentBlock::ServerToolUse { .. }
             | ContentBlock::WebSearchToolResult { .. }
-            | ContentBlock::Compaction { .. } => {}
+            | ContentBlock::Compaction { .. }
+            | ContentBlock::MessageOptions { .. }
+            | ContentBlock::ToolAddition { .. }
+            | ContentBlock::ToolRemoval { .. } => {}
         }
     }
     flush(&mut text, &mut items);

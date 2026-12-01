@@ -645,6 +645,9 @@ impl Session {
         id: Option<u64>,
     ) -> Result<Event, Closed> {
         self.history.apply(&edit);
+        // The summary replaces the system messages that changed the effort: the requests carry
+        // the one in force.
+        self.effort.summarized();
         self.cache.edited(id);
         self.budget.compacted(self.history.bytes());
         let tokens_after = self.tokens();
@@ -731,7 +734,7 @@ impl Session {
             messages,
             tools: self.specs.clone(),
             max_tokens: MAX_TOKENS,
-            effort: self.effort,
+            effort: self.effort.request(),
             // One conversation is one cache key: its calls share their prefix.
             cache_key: Some(self.id.0.clone()),
             frozen_head: self.frozen_head,
@@ -748,6 +751,10 @@ impl Session {
         match feature {
             Feature::Compaction => self.budget.server_compaction_declined(),
             Feature::Clearing => self.budget.clearing_declined(),
+            // The provider drops the messages it cannot send: the requests carry the effort
+            // that was asked for themselves.
+            Feature::EffortMessages => self.effort.declined(),
+            Feature::ClearAt | Feature::InlineTools => {}
         }
     }
 

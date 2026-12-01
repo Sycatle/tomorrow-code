@@ -193,6 +193,8 @@ impl Conversation {
             match message.role {
                 Role::User => self.replay_user(&message.content),
                 Role::Assistant => self.add_assistant_blocks(&message.content, true),
+                // Said to the model, not to the person: nothing to show.
+                Role::System => {}
             }
         }
         self.cancel_running();

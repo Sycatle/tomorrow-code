@@ -197,6 +197,7 @@ impl Provider for GeminiProvider {
             server_compaction: false,
             threshold_compaction: false,
             server_clearing: false,
+            system_messages: false,
             // On Gemini 4 a call that adds fewer than 2 050 tokens to the conversation has the last
             // 2 050 tokens of its (reprocessed) final window processed again, at the full price.
             // There is no explicit cache to avoid it, so the cost is reported

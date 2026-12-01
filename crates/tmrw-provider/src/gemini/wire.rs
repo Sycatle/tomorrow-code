@@ -120,7 +120,8 @@ fn closed((role, parts): (Role, Vec<Bytes>)) -> impl Iterator<Item = Bytes> {
         .into_iter()
         .chain(parts)
         .chain([Bytes::from_static(match role {
-            Role::User => br#"],"role":"user"}"#,
+            // A system message has no part: it never opens a content.
+            Role::User | Role::System => br#"],"role":"user"}"#,
             Role::Assistant => br#"],"role":"model"}"#,
         })])
 }
@@ -194,6 +195,10 @@ impl WireFormat for Contents {
 /// is the name of the call the result answers, which another message holds.
 fn parts(message: &Message, gemini_3: bool) -> Fragment {
     let mut out = FragmentBuilder::default();
+    // The system messages of the middle of a conversation are Anthropic's.
+    if message.role == Role::System {
+        return out.finish();
+    }
     let mut first = true;
     let mut separate = |out: &mut FragmentBuilder| {
         if !std::mem::take(&mut first) {

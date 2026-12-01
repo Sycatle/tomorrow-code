@@ -533,6 +533,10 @@ fn messages(short_ids: bool, message: &Message) -> String {
     let mut messages = Vec::new();
     let mut text = Vec::new();
     let mut calls = Vec::new();
+    // The system messages of the middle of a conversation are Anthropic's.
+    if message.role == Role::System {
+        return String::new();
+    }
     for block in &message.content {
         match block {
             ContentBlock::Text { text: part } if !part.is_empty() => text.push(part.as_str()),

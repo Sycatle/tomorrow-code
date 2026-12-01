@@ -16,7 +16,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::ClaudeModel;
+use crate::shared::SharedMessage;
+use crate::{ClaudeModel, ContentBlock, Effort, Message, Role};
 
 /// Context editing: `context_management` in the request, `applied_edits` in the response.
 pub(crate) const CONTEXT_MANAGEMENT_BETA: &str = "context-management-2025-06-27";
@@ -26,6 +27,9 @@ pub(crate) const COMPACTION_BETA: &str = "compact-2026-01-12";
 pub const CLEAR_AT_BETA: &str = "mid-conversation-system-clear-at-2026-08-21";
 /// `tool_addition` and `tool_removal` blocks, defined tools included.
 pub const INLINE_TOOLS_BETA: &str = "inline-tools-2026-09-15";
+/// `output_config` on a system message of the conversation, which changes the effort from there
+/// on (`https://platform.claude.com/docs/en/build-with-claude/effort-per-message`).
+pub const EFFORT_MESSAGES_BETA: &str = "mid-conversation-output-config-2026-07-01";
 
 const CLEAR_TOOL_USES: &str = "clear_tool_uses_20250919";
 const CLEAR_THINKING: &str = "clear_thinking_20251015";
@@ -47,16 +51,31 @@ pub enum Feature {
     Clearing,
     /// `compact_20260112` at the ceiling of the window.
     Compaction,
+    /// `clear_at` on a system message of the conversation.
+    ClearAt,
+    /// `output_config` on a system message of the conversation.
+    EffortMessages,
+    /// `tool_addition` and `tool_removal` in a system message of the conversation.
+    InlineTools,
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 2] = [Feature::Clearing, Feature::Compaction];
+    pub(crate) const ALL: [Feature; 5] = [
+        Feature::Clearing,
+        Feature::Compaction,
+        Feature::ClearAt,
+        Feature::EffortMessages,
+        Feature::InlineTools,
+    ];
 
     /// The value of the `anthropic-beta` header the feature needs.
     pub(crate) fn beta(self) -> &'static str {
         match self {
             Self::Clearing => CONTEXT_MANAGEMENT_BETA,
             Self::Compaction => COMPACTION_BETA,
+            Self::ClearAt => CLEAR_AT_BETA,
+            Self::EffortMessages => EFFORT_MESSAGES_BETA,
+            Self::InlineTools => INLINE_TOOLS_BETA,
         }
     }
 
@@ -65,6 +84,9 @@ impl Feature {
         match self {
             Self::Clearing => &[CONTEXT_MANAGEMENT_BETA, "clear_tool_uses", "clear_thinking"],
             Self::Compaction => &[COMPACTION_BETA, COMPACT],
+            Self::ClearAt => &[CLEAR_AT_BETA],
+            Self::EffortMessages => &[EFFORT_MESSAGES_BETA, "per-turn effort"],
+            Self::InlineTools => &[INLINE_TOOLS_BETA, "tool_addition", "tool_removal"],
         }
     }
 
@@ -72,6 +94,9 @@ impl Feature {
         match self {
             Self::Clearing => "clearing",
             Self::Compaction => "compaction",
+            Self::ClearAt => "clear_at",
+            Self::EffortMessages => "effort_messages",
+            Self::InlineTools => "inline_tools",
         }
     }
 }
@@ -211,7 +236,8 @@ impl AppliedEdit {
 }
 
 /// When a system message of the conversation is no longer rendered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ClearAt {
     /// Never: it renders at its place on every request (the default of the API).
     Never,
@@ -233,20 +259,17 @@ pub enum ToolChange {
 }
 
 impl ToolChange {
-    fn block(&self) -> Value {
+    fn block(&self) -> ContentBlock {
         match self {
-            Self::Offer(name) => json!({
-                "type": "tool_addition",
-                "tool": { "type": "tool_reference", "name": name },
-            }),
-            Self::Withdraw(name) => json!({
-                "type": "tool_removal",
-                "tool": { "type": "tool_reference", "name": name },
-            }),
-            Self::Define(definition) => json!({
-                "type": "tool_addition",
-                "tool": { "type": "tool_definition", "definition": definition },
-            }),
+            Self::Offer(name) => ContentBlock::ToolAddition {
+                tool: json!({ "type": "tool_reference", "name": name }),
+            },
+            Self::Withdraw(name) => ContentBlock::ToolRemoval {
+                tool: json!({ "type": "tool_reference", "name": name }),
+            },
+            Self::Define(definition) => ContentBlock::ToolAddition {
+                tool: json!({ "type": "tool_definition", "definition": definition }),
+            },
         }
     }
 }
@@ -262,6 +285,7 @@ pub struct SystemNotice {
     text: String,
     clear_at: ClearAt,
     tools: Vec<ToolChange>,
+    effort: Option<Effort>,
 }
 
 impl SystemNotice {
@@ -278,6 +302,7 @@ impl SystemNotice {
             text: text.into(),
             clear_at,
             tools: Vec::new(),
+            effort: None,
         }
     }
 
@@ -287,34 +312,215 @@ impl SystemNotice {
             text: String::new(),
             clear_at: ClearAt::Never,
             tools: changes,
+            effort: None,
+        }
+    }
+
+    /// A message with no content that changes the effort from the next user turn, where the
+    /// top-level `output_config` would invalidate the cache. Only the models of
+    /// [`ClaudeModel::per_message_effort`] take it.
+    pub fn effort(effort: Effort) -> Self {
+        Self {
+            text: String::new(),
+            clear_at: ClearAt::Never,
+            tools: Vec::new(),
+            effort: Some(effort),
+        }
+    }
+
+    /// The text a user message can say in its place, where the model takes no system message:
+    /// `None` for a message with no text, since a tool or an effort has no such form.
+    pub fn reminder(&self) -> Option<&str> {
+        (!self.text.is_empty()).then_some(self.text.as_str())
+    }
+
+    /// The message as the history keeps it: its options first, then its text, then its tools.
+    pub fn message(&self) -> Message {
+        let mut content = Vec::new();
+        let clear_at = (self.clear_at == ClearAt::NextUserMessage).then_some(self.clear_at);
+        if clear_at.is_some() || self.effort.is_some() {
+            content.push(ContentBlock::MessageOptions {
+                clear_at,
+                effort: self.effort,
+            });
+        }
+        if !self.text.is_empty() {
+            content.push(ContentBlock::Text {
+                text: self.text.clone(),
+            });
+        }
+        content.extend(self.tools.iter().map(ToolChange::block));
+        Message {
+            role: Role::System,
+            content,
         }
     }
 
     /// The `anthropic-beta` values the message needs, none for a plain reminder.
     pub fn betas(&self) -> Vec<&'static str> {
-        let mut betas = Vec::new();
-        if self.clear_at == ClearAt::NextUserMessage {
-            betas.push(CLEAR_AT_BETA);
-        }
-        if !self.tools.is_empty() {
-            betas.push(INLINE_TOOLS_BETA);
-        }
-        betas
+        NoticeUse::of(&self.message().content)
+            .features()
+            .map(Feature::beta)
+            .collect()
     }
 
     /// The element of `messages` the message is.
     pub fn wire(&self) -> Value {
-        let mut content = Vec::new();
-        if !self.text.is_empty() {
-            content.push(json!({ "type": "text", "text": self.text }));
-        }
-        content.extend(self.tools.iter().map(ToolChange::block));
-        let mut message = json!({ "role": "system", "content": content });
-        if self.clear_at == ClearAt::NextUserMessage {
-            message["clear_at"] = json!("next_user_message");
-        }
-        message
+        system_wire(&self.message().content)
     }
+}
+
+/// What the system messages of a conversation use that a beta covers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub(crate) struct NoticeUse {
+    clear_at: bool,
+    effort: bool,
+    tools: bool,
+}
+
+impl NoticeUse {
+    /// What the blocks of one system message use.
+    pub(crate) fn of(blocks: &[ContentBlock]) -> Self {
+        let mut used = Self::default();
+        for block in blocks {
+            match block {
+                ContentBlock::MessageOptions { clear_at, effort } => {
+                    used.clear_at |= clear_at.is_some();
+                    used.effort |= effort.is_some();
+                }
+                ContentBlock::ToolAddition { .. } | ContentBlock::ToolRemoval { .. } => {
+                    used.tools = true;
+                }
+                _ => {}
+            }
+        }
+        used
+    }
+
+    /// What `self` and `other` use together.
+    pub(crate) fn or(self, other: Self) -> Self {
+        Self {
+            clear_at: self.clear_at || other.clear_at,
+            effort: self.effort || other.effort,
+            tools: self.tools || other.tools,
+        }
+    }
+
+    /// The betas they need, in the order of [`Feature::ALL`].
+    pub(crate) fn features(self) -> impl Iterator<Item = Feature> {
+        [
+            (self.clear_at, Feature::ClearAt),
+            (self.effort, Feature::EffortMessages),
+            (self.tools, Feature::InlineTools),
+        ]
+        .into_iter()
+        .filter_map(|(used, feature)| used.then_some(feature))
+    }
+}
+
+/// What a request takes of the system messages of the conversation: none when the model takes
+/// no such message, and of those it takes, what the model and the account allow. It is the
+/// variant of the assembly of the messages, so the prefix of a request is kept for as long as it
+/// does not change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct SystemPolicy {
+    takes: bool,
+    kept: NoticeUse,
+}
+
+impl SystemPolicy {
+    /// The policy of `model` for an account that was refused the betas of `refused`: the effort
+    /// of a message only goes to the models that read it there.
+    pub(crate) fn of(model: &str, refused: &[Feature]) -> Self {
+        let per_message_effort =
+            ClaudeModel::parse(model).is_some_and(|model| model.per_message_effort());
+        let kept = |feature: Feature| {
+            !refused.contains(&feature)
+                && (feature != Feature::EffortMessages || per_message_effort)
+        };
+        Self {
+            takes: SystemNotice::supported(model),
+            kept: NoticeUse {
+                clear_at: kept(Feature::ClearAt),
+                effort: kept(Feature::EffortMessages),
+                tools: kept(Feature::InlineTools),
+            },
+        }
+    }
+
+    /// Whether the request may use `feature` in a system message.
+    pub(crate) fn keeps(&self, feature: Feature) -> bool {
+        self.takes
+            && match feature {
+                Feature::ClearAt => self.kept.clear_at,
+                Feature::EffortMessages => self.kept.effort,
+                Feature::InlineTools => self.kept.tools,
+                Feature::Clearing | Feature::Compaction => true,
+            }
+    }
+
+    /// What of `used` the request carries.
+    pub(crate) fn carried(&self, used: NoticeUse) -> impl Iterator<Item = Feature> + '_ {
+        used.features().filter(|feature| self.keeps(*feature))
+    }
+
+    /// The element of `messages` a system message of the history is for this request: its blocks,
+    /// and what its options say as the fields of the message (`clear_at`, `output_config`). `None`
+    /// when nothing of it is left to say, which is the case of every message of a model that takes
+    /// none.
+    ///
+    /// What the model cannot take is left out of the message. Without a `clear_at` a reminder
+    /// would stay in view for good, so a message of that kind goes whole.
+    pub(crate) fn wire(&self, message: &SharedMessage) -> Option<Value> {
+        if !self.takes {
+            return None;
+        }
+        let blocks = message.message().content;
+        if self.carried(message.notices()).count() == message.notices().features().count() {
+            return Some(system_wire(&blocks));
+        }
+        let clear_at_lost = !self.keeps(Feature::ClearAt);
+        let mut adapted = Vec::new();
+        for block in blocks {
+            match block {
+                ContentBlock::MessageOptions { clear_at, effort } => {
+                    if clear_at.is_some() && clear_at_lost {
+                        return None;
+                    }
+                    let effort = effort.filter(|_| self.keeps(Feature::EffortMessages));
+                    if clear_at.is_some() || effort.is_some() {
+                        adapted.push(ContentBlock::MessageOptions { clear_at, effort });
+                    }
+                }
+                ContentBlock::ToolAddition { .. } | ContentBlock::ToolRemoval { .. }
+                    if !self.keeps(Feature::InlineTools) => {}
+                block => adapted.push(block),
+            }
+        }
+        (!adapted.is_empty()).then(|| system_wire(&adapted))
+    }
+}
+
+/// The element of `messages` that a system message of the history is: its blocks, and what its
+/// options say as the fields of the message (`clear_at`, `output_config`).
+pub(crate) fn system_wire(blocks: &[ContentBlock]) -> Value {
+    let mut content = Vec::new();
+    let mut message = json!({ "role": "system" });
+    for block in blocks {
+        match block {
+            ContentBlock::MessageOptions { clear_at, effort } => {
+                if let Some(clear_at) = clear_at {
+                    message["clear_at"] = json!(clear_at);
+                }
+                if let Some(effort) = effort {
+                    message["output_config"] = json!({ "effort": effort });
+                }
+            }
+            block => content.push(json!(block)),
+        }
+    }
+    message["content"] = Value::Array(content);
+    message
 }
 
 #[cfg(test)]

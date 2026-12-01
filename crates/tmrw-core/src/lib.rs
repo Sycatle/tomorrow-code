@@ -7,6 +7,7 @@ mod ansi;
 mod context;
 mod desk;
 mod edit;
+mod effort;
 mod history;
 mod outputs;
 mod subagent;

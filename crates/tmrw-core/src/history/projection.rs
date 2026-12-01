@@ -189,7 +189,11 @@ impl History {
     }
 
     fn replace_all(&mut self, messages: Vec<SharedMessage>) {
-        self.bytes = messages.iter().map(size).sum();
+        let view = messages
+            .iter()
+            .rposition(SharedMessage::has_summary)
+            .unwrap_or(0);
+        self.bytes = messages[view..].iter().map(size).sum();
         self.transcript = messages.into();
     }
 }

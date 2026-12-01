@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 
 use super::json::{canonical, element_ranges};
 use super::wire::{Translation, WireCache, WireFormat};
-use crate::{ContentBlock, Message, ResultBlock, Role, ToolContent};
+use crate::context_management::NoticeUse;
+use crate::{ContentBlock, Effort, Message, ResultBlock, Role, ToolContent};
 
 /// A message of the history: its blocks as JSON, the form the Anthropic body and the journal take
 /// as it is, and what the blocks say about the message, read once when it is made. The typed form
@@ -72,6 +73,17 @@ struct Index {
     image_data: u64,
     /// How many blocks the message has.
     blocks: u32,
+    /// What the message uses of the betas of the system messages.
+    notices: NoticeUse,
+    /// The effort the options of the message set, the last one when there are several.
+    effort: Option<Effort>,
+    /// Whether the message has more to say than a change of effort: a block that is not an option
+    /// without a `clear_at`.
+    says_something: bool,
+    /// Whether a block only a system message holds is there.
+    system_blocks: bool,
+    /// Whether a `MessageOptions` block is anywhere but first, or there are two.
+    options_misplaced: bool,
 }
 
 impl Index {
@@ -125,6 +137,19 @@ impl Index {
             images,
             image_data,
             blocks: u32::try_from(blocks.len()).unwrap_or(u32::MAX),
+            notices: NoticeUse::of(blocks),
+            effort: blocks.iter().rev().find_map(|block| match block {
+                ContentBlock::MessageOptions { effort, .. } => *effort,
+                _ => None,
+            }),
+            says_something: blocks
+                .iter()
+                .any(|block| !matches!(block, ContentBlock::MessageOptions { clear_at: None, .. })),
+            system_blocks: blocks.iter().any(ContentBlock::is_system_only),
+            options_misplaced: blocks
+                .iter()
+                .enumerate()
+                .any(|(at, block)| matches!(block, ContentBlock::MessageOptions { .. }) && at > 0),
         }
     }
 
@@ -137,6 +162,11 @@ impl Index {
             images: self.images + next.images,
             image_data: self.image_data + next.image_data,
             blocks: self.blocks.saturating_add(next.blocks),
+            notices: self.notices.or(next.notices),
+            effort: next.effort.or(self.effort),
+            says_something: self.says_something || next.says_something,
+            system_blocks: self.system_blocks || next.system_blocks,
+            options_misplaced: self.options_misplaced || next.options_misplaced,
             calls: self.calls.iter().chain(&next.calls).cloned().collect(),
             references: self
                 .references
@@ -240,7 +270,9 @@ impl SharedMessage {
         Self::made(message.role, content, Index::of(&message.content))
     }
 
-    fn made(role: Role, content: String, index: Index) -> Self {
+    fn made(role: Role, content: String, mut index: Index) -> Self {
+        // The API takes no `cache_control` on a system message of the conversation.
+        index.cacheable &= role != Role::System;
         Self(Arc::new(Inner {
             role,
             content: content.into_boxed_str(),
@@ -300,6 +332,32 @@ impl SharedMessage {
         self.0.index.results
     }
 
+    /// The effort the message puts in force, when it is a system message that does.
+    pub fn effort(&self) -> Option<Effort> {
+        self.0.index.effort
+    }
+
+    /// Whether the message has more to say than a change of effort: text, tools or a lifetime.
+    pub fn says_something(&self) -> bool {
+        self.0.index.says_something
+    }
+
+    /// Whether the message holds a block that only a system message may hold.
+    pub fn holds_system_blocks(&self) -> bool {
+        self.0.index.system_blocks
+    }
+
+    /// Whether a `MessageOptions` block is anywhere but first, or there are two: the message is
+    /// not one the API takes.
+    pub fn options_misplaced(&self) -> bool {
+        self.0.index.options_misplaced
+    }
+
+    /// What the message uses of the betas of the system messages.
+    pub(crate) fn notices(&self) -> NoticeUse {
+        self.0.index.notices
+    }
+
     /// How many `image` blocks the message holds.
     pub fn image_count(&self) -> u64 {
         self.0.index.images
@@ -353,8 +411,10 @@ impl SharedMessage {
         })
     }
 
-    /// Whether a block of the message is a compaction summary the API will read.
-    pub(crate) fn has_summary(&self) -> bool {
+    /// Whether a block of the message is a compaction summary the API will read: the summary the
+    /// API wrote at its threshold ([`ContentBlock::Compaction`] with a content), which makes it
+    /// ignore what precedes it.
+    pub fn has_summary(&self) -> bool {
         self.0.index.summary
     }
 
