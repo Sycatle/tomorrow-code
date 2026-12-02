@@ -33,6 +33,7 @@ mod statusline;
 mod suggest;
 mod terminal;
 mod theme;
+mod transcript;
 mod view;
 mod viewport;
 mod welcome_panel;

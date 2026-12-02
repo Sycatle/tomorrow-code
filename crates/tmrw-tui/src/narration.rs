@@ -54,6 +54,10 @@ const RESUME_KEYS: Localized = Localized::new(
     "entrée reprend · ↑↓ choisit · /resume toutes",
     "enter resume · ↑↓ choose · /resume all",
 );
+const TRANSCRIPT_KEYS: Localized = Localized::new(
+    "↑↓ j/k élément · [ ] tours · n/N échecs · entrée replie · y copie · ctrl+o ferme",
+    "↑↓ j/k item · [ ] turns · n/N failures · enter folds · y copies · ctrl+o closes",
+);
 const JUST_NOW: Localized = Localized::new("à l'instant", "just now");
 const MINUTES_AGO: Localized = Localized::new("il y a {} min", "{} min ago");
 const HOURS_AGO: Localized = Localized::new("il y a {} h", "{} h ago");
@@ -216,6 +220,11 @@ pub fn resume(lang: Lang) -> &'static str {
 /// The keys of the last sessions under the welcome.
 pub fn resume_keys(lang: Lang) -> &'static str {
     RESUME_KEYS.get(lang)
+}
+
+/// The keys of Ctrl+O, while it is open.
+pub fn transcript_keys(lang: Lang) -> &'static str {
+    TRANSCRIPT_KEYS.get(lang)
 }
 
 /// How long ago `then_ms` was, for a list: `just now`, `5 min ago`, `3 h ago`, `2 d ago`.

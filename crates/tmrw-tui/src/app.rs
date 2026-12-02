@@ -36,6 +36,7 @@ use crate::slash::{self, Dispatch};
 use crate::statusline::{Context, Snapshot, StatusCommand, StatusLine, Styled};
 use crate::suggest::Suggestions;
 use crate::theme::Theme;
+use crate::transcript::Transcript;
 use crate::viewport::Viewport;
 use crate::welcome_panel::{Choice as WelcomeChoice, WelcomePanel};
 use crate::workspace::{Job, JobOutcome, Workspace};
@@ -56,6 +57,8 @@ pub enum Action {
     QueueAfterTurn,
     /// Ctrl+T: the whole team and the detailed plan over the conversation, or back.
     Details,
+    /// Ctrl+O: the whole story with a cursor, or back.
+    Transcript,
     Backspace,
     Delete,
     Left,
@@ -142,6 +145,10 @@ pub struct App {
     steps: Vec<PlanStep>,
     /// The team and the detailed plan stand over the conversation (Ctrl+T).
     details: bool,
+    /// The cursor of Ctrl+O, while the whole story shows.
+    transcript: Option<Transcript>,
+    /// Text the user copied, for the loop of the screen to hand to the terminal.
+    clipboard: Option<String>,
     totals: Usage,
     cost: Option<f64>,
     hint: Option<Hint>,
@@ -256,6 +263,8 @@ impl App {
             resume_point: None,
             steps: Vec::new(),
             details: false,
+            transcript: None,
+            clipboard: None,
             totals: Usage::default(),
             cost: Some(0.0),
             hint: None,
@@ -779,6 +788,23 @@ impl App {
         &self.steps
     }
 
+    /// The entry under the cursor of Ctrl+O while it is open, and whether the cursor moved since
+    /// the window last showed it.
+    pub(crate) fn transcript_cursor(&mut self) -> Option<(usize, bool)> {
+        let transcript = self.transcript.as_mut()?;
+        transcript.settle(&self.conversation);
+        Some((transcript.cursor(), transcript.take_moved()))
+    }
+
+    pub(crate) fn shows_transcript(&self) -> bool {
+        self.transcript.is_some()
+    }
+
+    /// What the user copied, once: the loop of the screen hands it to the terminal.
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        self.clipboard.take()
+    }
+
     /// Whether the team and the detailed plan stand over the conversation.
     pub fn shows_details(&self) -> bool {
         self.details
@@ -1140,7 +1166,11 @@ impl App {
         {
             return self.answer(action);
         }
-        if self.greet(&action) || self.configure(&action) || self.page(&action) {
+        if self.greet(&action)
+            || self.configure(&action)
+            || self.page(&action)
+            || self.read_transcript(&action)
+        {
             return None;
         }
         // Choosing in a list can ask something of the core.
@@ -1172,6 +1202,7 @@ impl App {
             // With no turn running, Ctrl+Q sends as Enter does.
             Action::QueueAfterTurn => return self.submit(true),
             Action::Details => self.details = !self.details,
+            Action::Transcript => self.transcript = Transcript::open(&self.conversation),
             Action::Backspace => self.composer.backspace(),
             Action::Delete => self.composer.delete(),
             Action::Left => self.composer.left(),
@@ -1432,6 +1463,44 @@ impl App {
                     None => {}
                 }
             }
+            _ => {}
+        }
+        true
+    }
+
+    /// The keys of Ctrl+O, while it is open. Scrolling and quitting stay the screen's.
+    fn read_transcript(&mut self, action: &Action) -> bool {
+        let Some(transcript) = self.transcript.as_mut() else {
+            return false;
+        };
+        let conversation = &mut self.conversation;
+        // A turn that ended may have folded over the cursor.
+        transcript.settle(conversation);
+        match action {
+            Action::Up | Action::Insert('k') => transcript.step(conversation, false),
+            Action::Down | Action::Insert('j') => transcript.step(conversation, true),
+            Action::Insert('[') => {
+                transcript.jump(conversation, false, |at| conversation.heads_turn(at))
+            }
+            Action::Insert(']') => {
+                transcript.jump(conversation, true, |at| conversation.heads_turn(at))
+            }
+            Action::Insert('N') => {
+                transcript.jump(conversation, false, |at| conversation.fails(at))
+            }
+            Action::Insert('n') => transcript.jump(conversation, true, |at| conversation.fails(at)),
+            Action::Submit => {
+                conversation.toggle_turn(transcript.cursor());
+            }
+            Action::Insert('y') => self.clipboard = Some(self.lines.text(transcript.cursor())),
+            Action::Interrupt | Action::Transcript | Action::Insert('q') => self.transcript = None,
+            Action::Quit
+            | Action::EndOfInput
+            | Action::CycleMode
+            | Action::ScrollUp(_)
+            | Action::ScrollDown(_)
+            | Action::PageUp
+            | Action::PageDown => return false,
             _ => {}
         }
         true

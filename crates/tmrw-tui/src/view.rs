@@ -100,6 +100,7 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
     // The theme is fixed for the run: the cached lines never go stale for it.
     let theme = app.theme();
     let lang = app.lang();
+    let cursor = app.transcript_cursor();
     let (conversation, cache, viewport) = app.render_parts();
     let mut starts = Vec::with_capacity(conversation.entries().len());
     let mut total = 0;
@@ -108,6 +109,9 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
         total += cache.fit(at, width, conversation.revision(at), || {
             shown_lines(conversation.shown(at), width, theme, lang)
         });
+    }
+    if let Some((at, true)) = cursor {
+        viewport.reveal(starts[at], element_rows(cache.lines(at)), total, height);
     }
     let first = viewport.fit(total, height);
     let end = first + height;
@@ -122,9 +126,29 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
         }
         let from = first.saturating_sub(*start);
         let to = lines.len().min(end - start);
-        shown.extend_from_slice(&lines[from..to]);
+        match cursor {
+            // The element under the cursor of Ctrl+O is tinted whole, its blank row aside.
+            Some((cursor, _)) if cursor == at => {
+                let tinted = element_rows(lines);
+                shown.extend(lines[from..to].iter().enumerate().map(|(row, line)| {
+                    match from + row < tinted {
+                        true => line.clone().patch_style(Style::new().bg(theme.selection)),
+                        false => line.clone(),
+                    }
+                }));
+            }
+            _ => shown.extend_from_slice(&lines[from..to]),
+        }
     }
     frame.render_widget(Paragraph::new(shown), area);
+}
+
+/// The rows of an element without the blank row that parts it from the next.
+fn element_rows(lines: &[Line<'static>]) -> usize {
+    match lines.last() {
+        Some(last) if last.width() == 0 => lines.len() - 1,
+        _ => lines.len(),
+    }
 }
 
 /// The text of `/diff` over the conversation: a title row, then the lines, cut at the width.
@@ -1373,7 +1397,12 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
     let dot = if left.is_empty() { "" } else { " · " };
     let used: usize = left.iter().map(|span| span.content.width()).sum();
     let room = budget.saturating_sub(used + dot.width()).max(1);
-    let middle: Vec<Span<'static>> = if let Some(hint) = hint {
+    let middle: Vec<Span<'static>> = if app.shows_transcript() {
+        vec![Span::styled(
+            wrap::truncate(narration::transcript_keys(lang), room),
+            dim,
+        )]
+    } else if let Some(hint) = hint {
         vec![Span::styled(
             wrap::truncate(hint, room),
             Style::new().fg(theme.warn),
@@ -1787,6 +1816,82 @@ mod tests {
             .unwrap();
         assert!(last.starts_with("› fix the date parser"), "{screen}");
         assert!(last.ends_with(&narration::clock(2_000)), "{screen}");
+    }
+
+    /// The row of `screen` that holds `needle`, and its background where it starts.
+    fn row_of(app: &mut App, needle: &str) -> Option<(String, ratatui::style::Color)> {
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|frame| render(app, frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..30).find_map(|y| {
+            let row: String = (0..100).map(|x| buffer[(x, y)].symbol()).collect();
+            let at = row.find(needle)?;
+            let x = row[..at].chars().count() as u16;
+            Some((row.trim_end().to_owned(), buffer[(x, y)].bg))
+        })
+    }
+
+    #[test]
+    fn ctrl_o_moves_a_tinted_cursor_and_enter_reopens_a_folded_turn() {
+        let mut app = app();
+        editing_turn(&mut app, "add the --agents flag", 1_000);
+        app.send("fix the date parser".into());
+        app.on_event(&started(2_000));
+        app.on_event(&tool_call(
+            "f",
+            "Bash",
+            serde_json::json!({"command": "cargo build", "description": "Build"}),
+        ));
+        app.on_event(&tool_result("f", "error: no such crate", true));
+        app.on_event(&ended());
+        let tint = app.theme().selection;
+
+        app.apply(Action::Transcript);
+        let keys = screen(&mut app, 100, 30);
+        assert!(keys.contains("n/N failures · enter folds"), "{keys}");
+        let (_, last) = row_of(&mut app, "⏺ Bash(cargo build)").unwrap();
+        assert_ne!(last, tint, "the cursor starts on the last element");
+
+        app.apply(Action::Insert('N'));
+        let (_, failure) = row_of(&mut app, "Bash(cargo build)").unwrap();
+        assert_eq!(failure, tint, "N goes back to the failure");
+
+        app.apply(Action::Insert('['));
+        app.apply(Action::Insert('['));
+        let (row, folded) = row_of(&mut app, "add the --agents flag").unwrap();
+        assert!(row.starts_with("▸ add the --agents flag"), "{row}");
+        assert_eq!(folded, tint);
+        assert!(!screen(&mut app, 100, 30).contains("Update(src/date.rs)"));
+
+        app.apply(Action::Submit);
+        let opened = screen(&mut app, 100, 30);
+        assert!(
+            opened.contains("Update(src/date.rs)"),
+            "Enter reopens: {opened}"
+        );
+
+        app.apply(Action::Insert('y'));
+        let copied = app.take_clipboard().expect("y copies the element");
+        assert!(copied.contains("add the --agents flag"), "{copied}");
+
+        app.apply(Action::Submit);
+        assert!(!screen(&mut app, 100, 30).contains("Update(src/date.rs)"));
+        app.apply(Action::Interrupt);
+        let (_, closed) = row_of(&mut app, "add the --agents flag").unwrap();
+        assert_ne!(closed, tint, "Esc leaves Ctrl+O");
+    }
+
+    #[test]
+    fn a_turn_that_folds_over_the_cursor_leaves_it_on_its_prompt() {
+        let mut app = app();
+        editing_turn(&mut app, "add the --agents flag", 1_000);
+        app.apply(Action::Transcript);
+
+        app.send("fix the date parser".into());
+
+        let (row, background) = row_of(&mut app, "add the --agents flag").unwrap();
+        assert!(row.starts_with("▸ add the --agents flag"), "{row}");
+        assert_eq!(background, app.theme().selection);
     }
 
     #[test]

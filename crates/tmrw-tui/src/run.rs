@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine;
 use crossterm::event::{Event as Input, EventStream};
 use futures::{Stream, StreamExt};
 use ratatui::Terminal;
@@ -186,6 +187,9 @@ async fn drive<W: Write>(
         if let Some((command, payload)) = app.take_status_request() {
             start_status(command, payload, done.clone());
         }
+        if let Some(text) = app.take_clipboard() {
+            copy(terminal.backend_mut(), &text)?;
+        }
         if !opening
             && let Some(switch) = app.take_switch()
             && let Some(host) = app.host()
@@ -194,6 +198,13 @@ async fn drive<W: Write>(
             open(switch, host.as_ref(), opened.clone());
         }
     }
+}
+
+/// Hands `text` to the clipboard of the terminal (OSC 52), which works over SSH and tmux too.
+fn copy(out: &mut impl Write, text: &str) -> io::Result<()> {
+    let encoded = base64::engine::general_purpose::STANDARD.encode(text);
+    write!(out, "\x1b]52;c;{encoded}\x07")?;
+    out.flush()
 }
 
 /// What the tasks the loop starts come to.

@@ -48,6 +48,21 @@ impl Viewport {
         total.saturating_sub(height + self.above_end)
     }
 
+    /// Moves the window on a conversation of `total` lines shown on `height` rows so that the
+    /// `len` lines from `start` show, the least it can.
+    pub fn reveal(&mut self, start: usize, len: usize, total: usize, height: usize) {
+        self.total = total;
+        self.height = height;
+        let first = total.saturating_sub(height + self.above_end);
+        let end = (start + len).min(total);
+        if start < first {
+            self.above_end = total.saturating_sub(height + start);
+        } else if end > first + height {
+            self.above_end = total - end;
+        }
+        self.above_end = self.above_end.min(self.max_above());
+    }
+
     fn max_above(&self) -> usize {
         self.total.saturating_sub(self.height)
     }
@@ -105,5 +120,17 @@ mod tests {
         assert_eq!(viewport.fit(100, 10), 82);
         viewport.page_down();
         assert_eq!(viewport.fit(100, 10), 90);
+    }
+
+    #[test]
+    fn reveal_moves_the_least_to_show_the_lines() {
+        let mut viewport = Viewport::default();
+        assert_eq!(viewport.fit(100, 10), 90);
+        viewport.reveal(20, 3, 100, 10);
+        assert_eq!(viewport.fit(100, 10), 20, "up to the first line");
+        viewport.reveal(28, 4, 100, 10);
+        assert_eq!(viewport.fit(100, 10), 22, "down to the last line");
+        viewport.reveal(25, 2, 100, 10);
+        assert_eq!(viewport.fit(100, 10), 22, "already shown");
     }
 }

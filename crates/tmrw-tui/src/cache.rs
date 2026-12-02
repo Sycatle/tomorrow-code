@@ -46,6 +46,16 @@ impl LineCache {
     }
 
     /// The lines of entry `at` as of the last [`fit`](Self::fit); empty for an entry never fitted.
+    /// The text of the entry `at` as the screen last drew it, without the trailing blank rows.
+    pub fn text(&self, at: usize) -> String {
+        let rows: Vec<String> = self
+            .lines(at)
+            .iter()
+            .map(|line| line.to_string().trim_end().to_owned())
+            .collect();
+        rows.join("\n").trim_end().to_owned()
+    }
+
     pub fn lines(&self, at: usize) -> &[Line<'static>] {
         self.slots
             .get(at)

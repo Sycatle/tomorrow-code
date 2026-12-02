@@ -189,7 +189,7 @@ enum Place {
     Folds(usize),
     /// Leads the reads and searches in a row that go on to entry `.0`.
     Explores(usize),
-    /// Inside a group of reads or a folded turn: nothing of its own.
+    /// Inside a group of reads: nothing of its own.
     Inside,
 }
 
@@ -264,6 +264,9 @@ pub struct Conversation {
     revisions: Vec<u64>,
     /// One per entry: how it shows.
     places: Vec<Place>,
+    /// One per entry: inside a folded turn, it shows nothing of its own. Kept apart from
+    /// `places`, so a turn unfolds with its groups of reads as they were.
+    hidden: Vec<bool>,
     turns: Vec<Turn>,
     /// The turns before this one are folded, or stay open for good.
     folded: usize,
@@ -284,6 +287,7 @@ impl Conversation {
             entries: Vec::new(),
             revisions: Vec::new(),
             places: Vec::new(),
+            hidden: Vec::new(),
             turns: Vec::new(),
             folded: 0,
             exploring: None,
@@ -296,6 +300,9 @@ impl Conversation {
     /// What the entry `at` shows as.
     pub fn shown(&self, at: usize) -> Shown<'_> {
         let entry = &self.entries[at];
+        if self.hidden[at] {
+            return Shown::Hidden;
+        }
         match (self.places[at], entry) {
             (Place::Inside, _) => Shown::Hidden,
             (Place::Explores(last), _) => Shown::Explored(&self.entries[at..=last]),
@@ -384,14 +391,59 @@ impl Conversation {
                 continue;
             };
             if turn.outcome != Outcome::Failed {
-                self.places[head] = Place::Folds(self.folded);
-                self.revisions[head] += 1;
-                for at in head + 1..end {
-                    self.places[at] = Place::Inside;
-                    self.revisions[at] += 1;
-                }
+                self.set_folded(self.folded, head, end, true);
             }
             self.folded += 1;
+        }
+    }
+
+    /// Folds turn `turn`, its prompt at `head` and its end before `end`, or unfolds it.
+    fn set_folded(&mut self, turn: usize, head: usize, end: usize, folded: bool) {
+        self.places[head] = match folded {
+            true => Place::Folds(turn),
+            false => Place::Heads(turn),
+        };
+        self.revisions[head] += 1;
+        for at in head + 1..end {
+            self.hidden[at] = folded;
+            self.revisions[at] += 1;
+        }
+    }
+
+    /// Folds or unfolds the finished turn whose prompt is entry `at`; `false` when `at` is not
+    /// the prompt of a finished turn. A turn unfolded this way stays open.
+    pub fn toggle_turn(&mut self, at: usize) -> bool {
+        let turn = match self.places.get(at) {
+            Some(Place::Heads(turn) | Place::Folds(turn)) => *turn,
+            _ => return false,
+        };
+        let Some(end) = self.turns[turn].end else {
+            return false;
+        };
+        let folded = matches!(self.places[at], Place::Heads(_));
+        self.set_folded(turn, at, end, folded);
+        true
+    }
+
+    /// Whether entry `at` is the prompt of a turn.
+    pub fn heads_turn(&self, at: usize) -> bool {
+        matches!(self.places[at], Place::Heads(_) | Place::Folds(_))
+    }
+
+    /// Whether entry `at` shows a failure: a call or a command that failed, tests that failed,
+    /// an error, a turn that failed.
+    pub fn fails(&self, at: usize) -> bool {
+        match (&self.entries[at], self.places[at]) {
+            (_, Place::Heads(turn) | Place::Folds(turn)) => {
+                self.turns[turn].outcome == Outcome::Failed
+            }
+            (Entry::Tool(call), _) => {
+                matches!(call.state, ToolState::Failed(_))
+                    || call.tests.as_ref().is_some_and(|tests| tests.failed() > 0)
+            }
+            (Entry::Notice { level, .. }, _) => *level == Level::Error,
+            (Entry::Command { output, .. }, _) => output.as_ref().is_some_and(|output| !output.ok),
+            _ => false,
         }
     }
 
@@ -649,6 +701,7 @@ impl Conversation {
         self.entries.push(entry);
         self.revisions.push(0);
         self.places.push(Place::Own);
+        self.hidden.push(false);
         match (explores, self.exploring) {
             (true, Some((first, _))) => {
                 self.places[first] = Place::Explores(at);
