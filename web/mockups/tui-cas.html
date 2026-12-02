@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TUI : autres cas</title>
+<style>
+  :root {
+    --page: #111113; --ink: #e4e4e7; --mute: #a1a1aa; --line: #27272a; --pick: #e4e4e7;
+    --term: #1e1e1e; --t-ink: #d4d4d4; --t-dim: #8b8b8b; --t-rule: #3a3a3a; --tint: #2c2c30;
+    --ok: #4ade80; --err: #f87171; --warn: #fbbf24; --teal: #2dd4bf; --acc: #c4b5fd; --yel: #e5c07b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 Inter, system-ui, sans-serif; padding-bottom: 72px; }
+  main { max-width: 1480px; margin: 0 auto; padding: 32px 16px; }
+  h1 { font-size: 22px; margin: 0 0 4px; text-align: center; }
+  .lead { color: var(--mute); text-align: center; margin: 0 auto; max-width: 860px; }
+  .part { text-align: center; margin: 56px 0 0; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+  section { margin-top: 36px; }
+  h2 { font-size: 17px; margin: 0 0 4px; text-align: center; }
+  .why { color: var(--mute); text-align: center; max-width: 860px; margin: 0 auto 14px; font-size: 13.5px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 16px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; cursor: pointer; background: #151517; }
+  .card:hover { border-color: #3f3f46; }
+  .card.on { border-color: var(--pick); background: #1b1b1e; }
+  .card h3 { font-size: 14px; margin: 0 0 2px; display: flex; gap: 8px; align-items: center; }
+  .card p { margin: 0 0 10px; color: var(--mute); font-size: 13px; }
+  .letter { display: inline-flex; width: 22px; height: 22px; border-radius: 11px; align-items: center; justify-content: center; background: #3f3f46; color: #fff; font: 700 12px Inter, sans-serif; flex: none; }
+  .card.on .letter { background: var(--pick); color: #111; }
+  .rec { color: var(--ok); font-weight: 600; font-size: 12px; }
+  .term { background: var(--term); color: var(--t-ink); border: 1px solid var(--line); border-radius: 6px;
+          font: 12px/1.6 "JetBrains Mono", ui-monospace, monospace; padding: 8px 0 6px; overflow: hidden; position: relative; }
+  .term .l { white-space: pre; padding: 0 10px; min-height: 1.6em; }
+  .term .row { display: flex; justify-content: space-between; gap: 12px; white-space: pre; padding: 0 10px; min-height: 1.6em; }
+  .term .input { border-top: 1px solid var(--t-rule); border-bottom: 1px solid var(--t-rule); padding: 2px 0; margin: 3px 0 4px; }
+  .term .sel { background: var(--tint); }
+  .tab { background: #2a2a2d; margin: -8px 0 6px; padding: 4px 10px; display: flex; gap: 18px; color: var(--t-dim); font-size: 11.5px; }
+  .tab b { color: var(--t-ink); font-weight: 600; }
+  .notif { position: absolute; right: 10px; top: 34px; width: 250px; background: #2f2f33; border: 1px solid #4a4a50; border-radius: 8px; padding: 8px 10px; font: 12px/1.4 Inter, sans-serif; color: #eee; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
+  .notif small { color: #aaa; display: block; }
+  .d { color: var(--t-dim); } .b { font-weight: 700; color: #f4f4f5; } .ok { color: var(--ok); } .err { color: var(--err); }
+  .warn { color: var(--warn); } .teal { color: var(--teal); } .acc { color: var(--acc); } .yel { color: var(--yel); }
+  .u { text-decoration: underline; text-decoration-color: #6b6b6b; text-underline-offset: 2px; }
+  .add { background: rgba(74,222,128,.12); } .del { background: rgba(248,113,113,.12); }
+  .hue-a { color: #f472b6; } .hue-b { color: #fb923c; } .hue-c { color: #60a5fa; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: #18181b; border-top: 1px solid var(--line); padding: 10px 16px; display: flex; justify-content: center; gap: 12px; align-items: center; font-size: 13.5px; }
+  .bar code { font: 13px "JetBrains Mono", monospace; color: var(--ink); }
+  .bar button { background: var(--pick); color: #111; border: 0; border-radius: 6px; padding: 6px 12px; font: 600 13px Inter, sans-serif; cursor: pointer; }
+  .bar .mute { color: var(--mute); }
+</style>
+</head>
+<body>
+<main>
+  <h1>TUI tmrw : les cas qu'on n'a pas encore vus</h1>
+  <p class="lead">Troisième planche, même principe : une option par question, la réponse se compose en bas. A est Claude Code 2.1.330 tel quel ; chaque question porte une recommandation.</p>
+  <div id="root"></div>
+</main>
+<div class="bar"><span class="mute">Ta réponse :</span><code id="answer">—</code><button id="copy">Copier</button></div>
+<script>
+const d = (x) => `<span class="d">${x}</span>`, b = (x) => `<span class="b">${x}</span>`, ok = (x) => `<span class="ok">${x}</span>`,
+  err = (x) => `<span class="err">${x}</span>`, warn = (x) => `<span class="warn">${x}</span>`, teal = (x) => `<span class="teal">${x}</span>`,
+  acc = (x) => `<span class="acc">${x}</span>`, yel = (x) => `<span class="yel">${x}</span>`, u = (x) => `<span class="u">${x}</span>`,
+  add = (x) => `<span class="add">${x}</span>`, del = (x) => `<span class="del">${x}</span>`, hue = (k, x) => `<span class="hue-${k}">${x}</span>`;
+const line = (s) => {
+  let cls = '';
+  if (s.startsWith('~')) { cls = ' sel'; s = s.slice(1); }
+  if (s.includes('⇥')) { const [l, r] = s.split('⇥'); return `<div class="row${cls}"><span>${l}</span><span>${r}</span></div>`; }
+  return `<div class="l${cls}">${s || ' '}</div>`;
+};
+const lines = (a) => a.map(line).join('');
+const input = (t = '') => `<div class="input">${line(d('❯ ') + t)}</div>`;
+const term = (html, h) => `<div class="term"${h ? ` style="height:${h}px"` : ''}>${html}</div>`;
+const RULE = d('──────────────────────────────────────────────────────────');
+const MODE = `${yel('⏵⏵ auto mode on')} ${d('(shift+tab)')}`;
+const REC = ok('recommended');
+
+const Q = [
+  { part: 'Suivre et naviguer' },
+  { n: 1, title: 'Voir ce que fait un sous-agent', why: 'L\'équipe montre une ligne par agent. Pour comprendre ce que fait « explore », il faut voir son récit.', opts: [
+    { t: 'Par /tasks, comme Claude Code', p: 'La liste des tâches, puis le détail de l\'une d\'elles.', h: 260, html: () => lines([RULE, b('Background tasks'), `~${acc('❯')} explore  finding the other callers  ${d('2m · running')}`, '  tests    adding zone cases          ' + d('waiting'), '', d('enter to view · k to stop · esc to close')]) },
+    { t: 'Entrée sur sa ligne d\'équipe', rec: 1, p: 'Le curseur monte dans l\'équipe (↑ depuis une saisie vide) ; Entrée ouvre le récit de l\'agent en plein écran, avec la même mise en page ; Échap revient. On peut lui écrire.', h: 260, html: () => lines([`${d('← main')}  ${teal('○')} ${b('explore')} ${d('· finding the other callers · 2m')}`, '', `${ok('⏺')} Explored ${b('14 files')}, 3 searches`, `  ${d('⎿')}  ${d('cli.rs, args.rs, since.rs, +11')}`, `${teal('⏺')} Grep("parse_offset|parse_date")`, '', `${teal('◒')} Reading tmrw-web/src/filters.rs ${d('· 2m 10s')}`]) + input(d('message explore…')) + line(d('esc back to main · ctrl+x stop this agent')) },
+  ]},
+  { n: 2, title: 'Liste des sessions', why: 'Ctrl-K (saisie vide) ou /resume : retrouver une session, voir celles qui attendent, y aller.', opts: [
+    { t: 'Liste chronologique, comme /resume', p: 'Titre, âge, nombre de messages, branche.', h: 260, html: () => lines([RULE, b('Resume a session'), `~${acc('❯')} fix the date parser          ${d('2h ago · 24 msgs · main')}`, '  add the --agents flag        ' + d('yesterday · 61 msgs · parity/cli-agents'), '  make the config parser strict' + d(' yesterday · 18 msgs · main'), '  web: session page            ' + d('2 days ago · 40 msgs · web/session')]) },
+    { t: 'Groupée par état', rec: 1, p: 'Ce qui attend, ce qui travaille, puis fini aujourd\'hui (replié) et plus ancien. Une couleur par projet, le tout en une ligne par session.', h: 260, html: () => lines([`${b('Waits for you')} ${d('2')}`, `~${b('●')} ${hue('a', '■')} fix the date parser    ${d('tests asks 1 question · 4m')}`, `${b('●')} ${hue('b', '■')} web: session page      ${d('plan to approve · 12m')}`, `${d('Working')} ${d('3')}`, `${teal('◒')} ${hue('a', '■')} add the --agents flag  ${d('running the tests · 2m')}`, `${teal('◒')} ${hue('c', '■')} senior-mode: check     ${d('reading 40 files · 6m')}`, `${d('▸ Done today 5 · ▸ Older 41')}`, '', d('enter open · type to filter · esc close')]) },
+  ]},
+  { n: 3, title: 'Menus / et @', why: 'Les suggestions sous la saisie : commandes, skills, plugins, MCP ; fichiers et ressources.', opts: [
+    { t: 'Comme Claude Code', p: 'Nom et description, une liste.', html: () => input('/rev') + lines([`~${acc('/review')}            Review a pull request`, '/review-turn       ' + d('Review the diff of a turn'), '/release-notes     ' + d('Show the release notes')]) },
+    { t: 'Avec la source et les touches', rec: 1, p: 'Une étiquette dit d\'où vient l\'entrée (intégrée, skill, plugin, MCP) ; Tab complète, et pour @ la ligne montre la taille du fichier.', html: () => input('/rev') + lines([`~${acc('/review')}            Review a pull request⇥${d('built-in')}`, `/review-turn       ${d('Review the diff of a turn')}⇥${d('built-in')}`, `/senior-review     ${d('Review against the house rules')}⇥${d('plugin senior-mode')}`, `/mcp__gh__review   ${d('Ask GitHub for a review')}⇥${d('MCP gh')}`]) },
+  ]},
+
+  { part: 'Approuver et corriger' },
+  { n: 4, title: 'Permission sur une édition', why: 'En mode par défaut, chaque édition demande. Claude Code montre le diff et trois choix.', opts: [
+    { t: 'Comme Claude Code', p: 'Le diff, puis oui, oui pour toute la session, non.', h: 280, html: () => lines([RULE, ` ${b('Edit file')}`, `   ${u('crates/tmrw-config/src/date.rs')}`, `   ${del(' 88 -  let offset = parse_offset(tz)?;    ')}`, `   ${add(' 88 +  let offset = parse_offset(tz).unwrap_or(Utc);')}`, '', ' Do you want to make this edit to date.rs?', ` ${acc('❯ 1. Yes')}`, '   2. Yes, allow all edits during this session (shift+tab)', `   3. No, and tell tmrw what to do differently ${d('(esc)')}`]) },
+    { t: 'Les mêmes, plus corriger avant d\'accepter', rec: 1, p: 'Le diff chiffré ; « e » ouvre l\'édition proposée dans $EDITOR, on la retouche, et c\'est la version retouchée qui est appliquée (l\'agent en est informé).', h: 280, html: () => lines([RULE, ` ${b('Edit file')}  ${u('crates/tmrw-config/src/date.rs')}  ${ok('+1')} ${err('−1')}`, `   ${del(' 88 -  let offset = parse_offset(tz)?;    ')}`, `   ${add(' 88 +  let offset = parse_offset(tz).unwrap_or(Utc);')}`, '', ' Do you want to make this edit to date.rs?', ` ${acc('❯ 1. Yes')}`, '   2. Yes, allow all edits during this session (shift+tab)', `   3. No, and tell tmrw what to do differently ${d('(esc)')}`, d(' e edit before accepting')]) },
+  ]},
+  { n: 5, title: 'Outil refusé ou bloqué', why: 'Une règle deny, un hook ou le sandbox bloque un appel. Claude Code affiche l\'erreur sous l\'outil.', opts: [
+    { t: 'Comme Claude Code', p: 'Le message d\'erreur en rouge.', html: () => lines([`${err('⏺')} Bash(git push --force)`, `  ${d('⎿')}  ${err('Error: Permission to use Bash with command git push --force has been denied.')}`]) },
+    { t: 'Qui a bloqué, et pourquoi', rec: 1, p: 'Une ligne courte : la source (règle, hook, sandbox) et la raison ; Ctrl-O montre la règle exacte et où elle est écrite.', html: () => lines([`${err('⏺')} Bash(git push --force)`, `  ${d('⎿')}  ${err('Blocked')} ${d('by rule')} Bash(git push --force:*) ${d('· ~/.claude/settings.json · ctrl+o')}`, `${err('⏺')} Write(${u('.env')})`, `  ${d('⎿')}  ${err('Blocked')} ${d('by hook')} protect-secrets ${d('· "no writes to .env" · ctrl+o')}`]) },
+  ]},
+  { n: 6, title: 'Interrompre', why: 'Échap pendant que l\'agent travaille. Claude Code coupe et demande quoi faire à la place.', opts: [
+    { t: 'Comme Claude Code', p: '« Interrupted by user », puis la saisie.', html: () => lines([`${teal('⏺')} Bash(cargo test -p tmrw-config)`, `  ${d('⎿')}  ${err('Interrupted by user')}`, '', d('What should tmrw do instead?')]) + input() },
+    { t: 'Dire ce qui reste, proposer la suite', rec: 1, p: 'Ce qui a été fait et gardé, ce qui a été coupé ; trois suites à une touche, ou taper une nouvelle consigne.', html: () => lines([`${teal('⏺')} Bash(cargo test -p tmrw-config)`, `  ${d('⎿')}  ${warn('Interrupted')} ${d('· 1 edit kept · cargo test stopped · 2 agents still running')}`, '', d('r resume · u undo this turn · s stop the agents too · or type a new instruction')]) + input() },
+  ]},
+  { n: 7, title: 'Modèle, effort et compte', why: 'Trois réglages qu\'on change souvent ensemble. Claude Code a /model, /effort, et le compte se change hors de la session.', opts: [
+    { t: 'Trois commandes, comme Claude Code', p: '/model ouvre une liste, /effort une autre.', html: () => lines([RULE, b('Select model'), `~${acc('❯')} 1. Opus 5.5    ${d('Most capable')}`, '  2. Sonnet 5.5  ' + d('Fast and capable'), '  3. Haiku 5.5   ' + d('Fastest')]) },
+    { t: 'Un seul sélecteur', rec: 1, p: '/model ouvre les trois : ↑↓ le modèle, ←→ l\'effort, Tab le compte, avec la marge de chaque compte. Les commandes séparées restent.', html: () => lines([RULE, `${b('Model')}                     ${b('Effort')}             ${b('Account')}`, `~${acc('❯')} Opus 5.5             low med ${acc('[high]')} max   perso ${d('5h')} ${warn('87%')}`, '  Sonnet 5.5                               ' + acc('pro') + d('   5h 12%'), '  Haiku 5.5', '', d('↑↓ model · ←→ effort · tab account · enter apply')]) },
+  ]},
+  { n: 8, title: 'Collage long et images', why: 'Coller un log de 120 lignes ou une capture d\'écran dans la saisie.', opts: [
+    { t: 'Comme Claude Code', p: 'Un jeton à la place du contenu.', html: () => input(`voici le log ${d('[Pasted text #1 +120 lines]')} et l'écran ${d('[Image #1]')}`) },
+    { t: 'Jetons avec leur poids, et un aperçu', rec: 1, p: 'Le jeton dit sa taille en tokens ; le curseur sur un jeton et Tab montre un aperçu (premières lignes, dimensions de l\'image), Suppr le retire.', html: () => lines([d('Pasted text #1 · 120 lines · ~3.1k tokens'), d('│ thread \'main\' panicked at crates/tmrw-config/src/date.rs:88:41:'), d('│ called `Result::unwrap()` on an `Err` value: InvalidOffset("+05:45")'), d('│ …')]) + input(`voici le log ${acc('[Pasted #1 · 3.1k]')} et l'écran ${d('[Image #1 · 1280×720]')}`) + line(d('tab preview · del remove')) },
+  ]},
+
+  { part: 'Fin et absence' },
+  { n: 9, title: 'Plan et todos en détail (Ctrl-T)', why: 'Le plan tient en une ligne dans la pile ; Ctrl-T le déplie.', opts: [
+    { t: 'Liste de Claude Code', p: 'Cases cochées ou non.', html: () => lines([`${ok('☒')} ${d('Find the crash')}`, `☐ ${b('Fix half-hour offsets')}`, '☐ Check the callers', '☐ Add zone cases']) },
+    { t: 'Avec durée et agent', rec: 1, p: 'La durée de chaque étape faite, l\'étape en cours en gras, et l\'agent qui la porte quand elle est déléguée.', html: () => lines([`${ok('✓')} ${d('Find the crash')}⇥${d('3m')}`, `${teal('◒')} ${b('Fix half-hour offsets')}⇥${d('main · 1m')}`, `☐ Check the callers⇥${d('explore')}`, `☐ Add zone cases⇥${d('tests · waits for you')}`]) },
+  ]},
+  { n: 10, title: 'Quand l\'agent attend et que je suis ailleurs', why: 'Le terminal n\'a pas le focus (autre fenêtre, autre onglet).', opts: [
+    { t: 'Cloche du terminal', p: 'Le réglage par défaut de Claude Code.', h: 200, html: () => `<div class="tab"><b>tmrw</b><span>zsh</span></div>` + lines([`${b('●')} tests asks 1 question`, '', d('(terminal bell)')]) },
+    { t: 'Notification bureau', p: 'Le nom de la session et la question ; un clic ramène au terminal.', h: 200, html: () => `<div class="tab"><b>tmrw</b><span>zsh</span></div>` + lines([`${b('●')} tests asks 1 question`]) + `<div class="notif"><b>tmrw · fix the date parser</b><small>tests asks: Les cas à 45 minutes sont-ils à couvrir ?</small></div>` },
+    { t: 'Notification et titre de l\'onglet', rec: 1, p: 'Comme B, et le titre de l\'onglet change (« ● waits · fix the date parser ») tant que ce n\'est pas réglé.', h: 200, html: () => `<div class="tab"><b>● waits · fix the date parser</b><span>zsh</span></div>` + lines([`${b('●')} tests asks 1 question`]) + `<div class="notif"><b>tmrw · fix the date parser</b><small>tests asks: Les cas à 45 minutes sont-ils à couvrir ?</small></div>` },
+  ]},
+  { n: 11, title: 'Quitter une session', why: 'Ctrl-D ou /exit. Claude Code affiche la commande pour reprendre.', opts: [
+    { t: 'Comme Claude Code', p: 'La commande de reprise.', html: () => lines([d('Resume this session with:'), 'tmrw --resume 8f3c2a1e']) },
+    { t: 'Bilan de session', rec: 1, p: 'Ce que la session a fait et ce qui reste ouvert (étapes, agents en fond), puis la commande de reprise.', html: () => lines([`${b('fix the date parser')} ${d('· 3 turns · 42m · $2.10')}`, `${ok('✓')} ${d('2 files changed · 50 tests ok · commit a1b2c3d')}`, `${warn('!')} ${d('open: 1 plan step · explore still running in the background')}`, '', d('Resume with: tmrw --resume 8f3c2a1e')]) },
+  ]},
+
+  { part: 'Quotas : où on en est, où on devrait en être' },
+  { n: 12, title: 'Rythme des fenêtres 5 h et 7 j', why: 'Exemple : 2 h 15 écoulées sur 5 h (45 % du temps), 62 % du quota consommé. Au même moment de la semaine, 3 j sur 7 (43 %), 31 % consommé.', opts: [
+    { t: 'Le pourcentage seul', p: 'Comme /usage dans Claude Code : combien est consommé.', html: () => lines([`${d('5h')} 62% ${d('· resets 17:30')}`, `${d('7d')} 31% ${d('· resets Mon 09:00')}`]) },
+    { t: 'Pourcentage et rythme attendu', p: 'Une barre avec un repère « où on devrait en être » (part du temps écoulé) ; ambre quand on dépasse le repère de plus de 15 points.', html: () => lines([`${d('5h')} ${warn('▓▓▓▓▓▓')}${d('▓│░░░░')} ${warn('62%')} ${d('· expected 45% · resets 17:30')}`, `${d('7d')} ▓▓▓${d('░│░░░░░')} 31% ${d('· expected 43% · resets Mon 09:00')}`]) },
+    { t: 'Rythme et projection', rec: 1, p: 'Comme B, plus l\'heure à laquelle la limite sera atteinte au rythme actuel ; ambre si elle tombe avant la remise à zéro.', html: () => lines([`${d('5h')} ${warn('▓▓▓▓▓▓')}${d('▓│░░░░')} ${warn('62%')} ${d('· expected 45%')}`, `   ${warn('at this pace: limit at 16:40, 50m before the reset')}`, `${d('7d')} ▓▓▓${d('░│░░░░░')} 31% ${d('· expected 43% · on pace, 12 pts of margin')}`]) },
+  ]},
+  { n: 13, title: 'Quand le pied montre le quota', why: 'Décidé : visible à 70 %, ambre à 85 %, rouge à 95 %. Le rythme permet d\'alerter plus tôt.', opts: [
+    { t: 'Seuils fixes seulement', p: 'À 62 %, rien ne s\'affiche, même si la limite tombera avant la remise à zéro.', html: () => lines([`⇥${d('● high · /effort')}`]) + input() + line(`${yel('⏵⏵ auto mode on')} ${d('(shift+tab)')}`) },
+    { t: 'Seuils fixes, ou rythme qui mène à la limite', rec: 1, p: 'Le quota apparaît aussi dès que la projection atteint la limite avant la remise à zéro, en ambre, avec l\'heure prévue.', html: () => lines([`⇥${warn('5h 62% · limit at 16:40')} ${d('· ● high · /effort')}`]) + input() + line(`${yel('⏵⏵ auto mode on')} ${d('(shift+tab)')}`) },
+  ]},
+];
+
+const root = document.getElementById('root');
+root.innerHTML = Q.map((q) => q.part ? `<p class="part">${q.part}</p>` : `
+  <section>
+    <h2>${q.n}. ${q.title}</h2>
+    <p class="why">${q.why}</p>
+    <div class="grid">${q.opts.map((o, i) => {
+      const L = String.fromCharCode(65 + i);
+      return `<div class="card" data-q="${q.n}" data-o="${L}"><h3><span class="letter">${L}</span>${o.t}${o.rec ? ' <span class="rec">recommandé</span>' : ''}</h3><p>${o.p}</p>${term(o.html(), o.h)}</div>`;
+    }).join('')}</div>
+  </section>`).join('');
+
+const KEY = 'tui-cas-picks';
+let picks = {};
+try { picks = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch {}
+const qs = Q.filter((q) => q.n);
+const render = () => {
+  document.querySelectorAll('.card').forEach((c) => c.classList.toggle('on', picks[c.dataset.q] === c.dataset.o));
+  const txt = qs.filter((q) => picks[q.n]).map((q) => `${q.n}${picks[q.n]}`).join(' ');
+  document.getElementById('answer').textContent = txt || '—';
+};
+root.addEventListener('click', (e) => {
+  const c = e.target.closest('.card'); if (!c) return;
+  picks[c.dataset.q] = picks[c.dataset.q] === c.dataset.o ? undefined : c.dataset.o;
+  try { localStorage.setItem(KEY, JSON.stringify(picks)); } catch {}
+  render();
+});
+document.getElementById('copy').onclick = () => navigator.clipboard?.writeText(document.getElementById('answer').textContent);
+render();
+</script>
+</body>
+</html>

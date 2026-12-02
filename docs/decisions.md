@@ -983,3 +983,28 @@ Planche : `web/mockups/tui-questions.html` (réponse `1A 2B 3C 4B 5B 6B 7B 8B 9B
 - **Parité TUI → web d'ici le branchement de `tmrw-web` :** chaque PR du TUI expose ses données dans les événements
   du core et ajoute sa ligne dans la matrice TUI → web (`docs/parity.md`) ; la règle de la même PR s'applique dès
   que `tmrw-web` est branché sur le core.
+
+### Autres cas du TUI (2026-12-02)
+
+Planche : `web/mockups/tui-cas.html` (réponse `1B 2B 3B 4B 5B 6B 7B 8B 9B 10C 11B` ; les questions 12 et 13 sur le
+rythme des fenêtres de quota restent ouvertes).
+
+- **Sous-agent :** ↑ depuis une saisie vide monte dans l'équipe ; Entrée ouvre le récit de l'agent en plein écran,
+  avec la même mise en page, et on peut lui écrire ; Échap revient, Ctrl-X l'arrête.
+- **Liste des sessions** (Ctrl-K, `/resume`) : groupée par état (attend, travaille, fini aujourd'hui replié, plus
+  ancien), une ligne par session avec la couleur de son projet et ce qu'elle fait ou attend.
+- **Menus `/` et `@` :** une étiquette dit d'où vient l'entrée (intégrée, skill, plugin, MCP) ; Tab complète ; pour
+  `@`, la taille du fichier.
+- **Permission sur une édition :** diff chiffré ; `e` ouvre l'édition proposée dans `$EDITOR`, la version retouchée
+  est appliquée et l'agent en est informé.
+- **Refus :** une ligne dit qui a bloqué (règle et fichier, hook, sandbox) et pourquoi ; Ctrl-O montre la règle.
+- **Interruption :** ce qui a été gardé et coupé (éditions, commande, agents encore actifs), puis `r` reprendre,
+  `u` annuler le tour, `s` arrêter aussi les agents, ou une nouvelle consigne.
+- **Modèle, effort et compte :** `/model` ouvre un sélecteur unique (↑↓ modèle, ←→ effort, Tab compte avec la marge
+  de chaque compte) ; `/effort` et le reste demeurent.
+- **Collage et images :** le jeton dit sa taille en tokens ; Tab sur un jeton montre un aperçu, Suppr le retire.
+- **Plan détaillé** (Ctrl-T) : durée de chaque étape faite, étape en cours en gras, agent qui porte une étape déléguée.
+- **Absence :** notification bureau (session et question, un clic ramène au terminal) et titre de l'onglet
+  « ● waits · <session> » tant que rien n'est réglé.
+- **Quitter :** bilan de session (tours, temps, coût, fichiers, tests, commit), ce qui reste ouvert (étapes, agents
+  en fond), puis la commande de reprise.
