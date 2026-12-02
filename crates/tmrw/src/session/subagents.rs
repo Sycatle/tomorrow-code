@@ -21,7 +21,7 @@ use tmrw_tools::{
     TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, load_agents, load_skills,
 };
 
-use super::hooks::{ScopedSkill, ToolHooks};
+use super::hooks::{ScopedSkill, TaskEvents, ToolHooks};
 use super::permissions::{Guard, Guarded};
 use super::selection::ToolSelection;
 use super::services::Services;
@@ -201,11 +201,21 @@ pub fn registry(
         // Deferred, after the cache breakpoint, as in Claude Code; the tools find the board of
         // each call's conversation, so the main conversation and the subagents share them.
         let boards = target.boards;
+        let (mut create, mut update) = (
+            TaskCreate::new(boards.clone()),
+            TaskUpdate::new(boards.clone()),
+        );
+        if let Some(gate) = TaskEvents::creation(guard.hooks()) {
+            create = create.gated(gate);
+        }
+        if let Some(gate) = TaskEvents::completion(guard.hooks()) {
+            update = update.gated(gate);
+        }
         services.deferred().add([
-            Arc::new(Guarded::new(TaskCreate::new(boards.clone()), guard)) as Arc<dyn Tool>,
+            Arc::new(Guarded::new(create, guard)) as Arc<dyn Tool>,
             Arc::new(Guarded::new(TaskGet::new(boards.clone()), guard)),
-            Arc::new(Guarded::new(TaskList::new(boards.clone()), guard)),
-            Arc::new(Guarded::new(TaskUpdate::new(boards), guard)),
+            Arc::new(Guarded::new(TaskList::new(boards), guard)),
+            Arc::new(Guarded::new(update, guard)),
         ]);
     }
     let runner = Subagents::new(

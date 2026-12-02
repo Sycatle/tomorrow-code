@@ -34,6 +34,17 @@ pub enum ToolVerdict {
     Defer,
 }
 
+/// What `PreModelSwitch` hooks say about a model switch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SwitchVerdict {
+    /// The switch goes ahead.
+    Proceed,
+    /// The person confirms the switch, told why.
+    Ask(Option<String>),
+    /// The switch does not happen, for this reason.
+    Block(String),
+}
+
 /// What a `PermissionRequest` hook answered in place of the person.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RequestVerdict {
@@ -62,6 +73,7 @@ struct Block {
 /// order of the configuration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
+    event: HookEvent,
     /// `PreToolUse:Bash`, `SessionStart:startup`, `Stop`: what messages call these hooks.
     name: String,
     blocks: Vec<Block>,
@@ -86,8 +98,9 @@ impl Outcome {
         self.ran
     }
 
-    pub(crate) fn new(name: String) -> Self {
+    pub(crate) fn new(event: HookEvent, name: String) -> Self {
         Self {
+            event,
             name,
             blocks: Vec::new(),
             permission: None,
@@ -103,8 +116,9 @@ impl Outcome {
         }
     }
 
-    /// Adds the reply of hook `command` on `event`.
-    pub(crate) fn absorb(&mut self, event: HookEvent, command: &str, reply: Reply, spill: &Spill) {
+    /// Adds the reply of hook `command`.
+    pub(crate) fn absorb(&mut self, command: &str, reply: Reply, spill: &Spill) {
+        let event = self.event;
         #[cfg(test)]
         {
             self.ran += 1;
@@ -203,6 +217,7 @@ impl Outcome {
         }
         match event {
             HookEvent::PreToolUse => self.apply_pre_tool_use(command, &output),
+            HookEvent::PreModelSwitch => self.apply_permission_decision(command, &output),
             HookEvent::PermissionRequest => self.apply_permission_request(&output),
             HookEvent::PostToolUse => {
                 let replaced = output
@@ -222,6 +237,11 @@ impl Outcome {
         if let Some(input) = output.specific.get("updatedInput") {
             self.updated_input = Some(input.clone());
         }
+        self.apply_permission_decision(command, output);
+    }
+
+    /// `permissionDecision` and its reason, of `PreToolUse` and `PreModelSwitch`.
+    fn apply_permission_decision(&mut self, command: &str, output: &Output) {
         let reason = output
             .specific_str("permissionDecisionReason")
             .map(str::to_owned);
@@ -302,6 +322,37 @@ impl Outcome {
                 ToolVerdict::Deny(reason.clone().unwrap_or_else(|| "denied".into()))
             }
         }
+    }
+
+    /// What `PreModelSwitch` hooks say about a switch: a block, by exit code 2, `decision:
+    /// "block"`, `deny`, a failure or a timeout, wins over `ask`, which wins over `allow`.
+    pub fn switch_verdict(&self) -> SwitchVerdict {
+        if let Some(block) = self.blocks.first() {
+            return SwitchVerdict::Block(block.reason.clone());
+        }
+        match &self.permission {
+            Some((Strictness::Ask, reason)) => SwitchVerdict::Ask(reason.clone()),
+            _ => SwitchVerdict::Proceed,
+        }
+    }
+
+    /// What the hooks of `TaskCreated` or `TaskCompleted` that refuse tell the model, as Claude
+    /// Code words it: `<event> hook feedback:` then `[<command>]: <reason>`, once per block.
+    /// `None` when none refuses.
+    pub fn block_feedback(&self) -> Option<String> {
+        let event = self.event.name();
+        let feedback = self
+            .blocks
+            .iter()
+            .map(|block| {
+                let labelled = format!("[{}]: ", block.command);
+                match block.reason.starts_with(&labelled) {
+                    true => format!("{event} hook feedback:\n{}", block.reason),
+                    false => format!("{event} hook feedback:\n{labelled}{}", block.reason),
+                }
+            })
+            .collect::<Vec<_>>();
+        (!feedback.is_empty()).then(|| feedback.join("\n"))
     }
 
     /// The input a hook gave the call in place of the model's (`updatedInput`), the last one.

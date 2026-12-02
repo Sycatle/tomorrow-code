@@ -35,7 +35,7 @@ pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use chapter::chapter_text;
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
-pub use hooked::{PromptStop, SessionStart};
+pub use hooked::{ModelSwitch, PromptStop, SessionStart};
 pub use outputs::BoundedOutputs;
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
 pub use subagent::{Child, Inherited, SubagentHost, Subagents};

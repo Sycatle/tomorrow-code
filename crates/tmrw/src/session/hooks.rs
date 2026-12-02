@@ -8,14 +8,17 @@ use std::time::Duration;
 
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
+use tmrw_core::ModelSwitch;
 use tmrw_hooks::{
     Fire, HookEnv, HookEvent, HookLine, HookObserver, HookSet, Hooks, Judge, ModeSource, Origin,
-    Outcome, RequestVerdict,
+    Outcome, RequestVerdict, SwitchVerdict,
 };
 use tmrw_policy::{Mode, Policy, SettingsFiles, Source};
 use tmrw_provider::ToolSpec;
 use tmrw_provider::{ResultBlock, ToolContent};
-use tmrw_tools::{CALLER, Caller, Skill, SkillDef, Tool};
+use tmrw_tools::{
+    CALLER, Caller, CompletionGate, CreationGate, Skill, SkillDef, TaskSummary, Tool,
+};
 
 use super::permissions::Audience;
 use super::plugins::{EnabledPlugins, PluginCatalog};
@@ -433,6 +436,99 @@ pub fn with_reminders(content: ToolContent, reminders: Vec<String>) -> ToolConte
     }
 }
 
+/// `TaskCreated` or `TaskCompleted`, which the task tools ask before they keep a new task or
+/// mark one completed.
+pub struct TaskEvents {
+    hooks: Hooks,
+    event: HookEvent,
+}
+
+impl TaskEvents {
+    /// What `TaskCreate` asks; `None` when no `TaskCreated` hook listens.
+    pub fn creation(hooks: &Hooks) -> Option<Arc<dyn CreationGate>> {
+        Self::listening(hooks, HookEvent::TaskCreated).map(|gate| gate as Arc<dyn CreationGate>)
+    }
+
+    /// What `TaskUpdate` asks; `None` when no `TaskCompleted` hook listens.
+    pub fn completion(hooks: &Hooks) -> Option<Arc<dyn CompletionGate>> {
+        Self::listening(hooks, HookEvent::TaskCompleted).map(|gate| gate as Arc<dyn CompletionGate>)
+    }
+
+    fn listening(hooks: &Hooks, event: HookEvent) -> Option<Arc<Self>> {
+        hooks.listens(event).then(|| {
+            Arc::new(Self {
+                hooks: hooks.clone(),
+                event,
+            })
+        })
+    }
+
+    /// Fires the event on `task`, in the conversation of the call; the feedback of the hooks
+    /// that refuse.
+    async fn ask(&self, task: TaskSummary) -> Result<(), String> {
+        let session = CALLER
+            .try_with(|caller| caller.session.clone())
+            .unwrap_or_default();
+        let mut fire = Fire::new(self.event, &session)
+            .scope(&session)
+            .field("task_id", task.id.to_string())
+            .field("task_subject", task.subject);
+        if !task.description.is_empty() {
+            fire = fire.field("task_description", task.description);
+        }
+        match self.hooks.fire(fire).await.block_feedback() {
+            Some(feedback) => Err(feedback),
+            None => Ok(()),
+        }
+    }
+}
+
+impl CreationGate for TaskEvents {
+    fn created(&self, task: TaskSummary) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(self.ask(task))
+    }
+}
+
+impl CompletionGate for TaskEvents {
+    fn completing(&self, task: TaskSummary) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(self.ask(task))
+    }
+}
+
+/// `PreModelSwitch`, before `/model` makes `switch` in session `session`: `Err` with what to
+/// tell the person when a hook refuses it. Nothing here can ask the person to confirm: an `ask`
+/// refuses, as on the surfaces of Claude Code that cannot ask.
+pub async fn pre_model_switch(
+    hooks: &Hooks,
+    session: &str,
+    switch: &ModelSwitch,
+) -> Result<(), String> {
+    if !hooks.listens(HookEvent::PreModelSwitch) {
+        return Ok(());
+    }
+    let fire = switch.describe(Fire::new(HookEvent::PreModelSwitch, session));
+    let reason = match hooks.fire(fire).await.switch_verdict() {
+        SwitchVerdict::Proceed => return Ok(()),
+        SwitchVerdict::Block(reason) => reason,
+        SwitchVerdict::Ask(reason) => reason
+            .unwrap_or_else(|| "confirmation required, and this session cannot ask".to_owned()),
+    };
+    Err(format!(
+        "Model switch to {} was blocked by a PreModelSwitch hook: {reason}",
+        switch.to()
+    ))
+}
+
+/// `CwdChanged`, once a command of the main conversation `session` moved its shell from
+/// `old` to `new`. Its answer changes nothing.
+pub async fn cwd_changed(hooks: &Hooks, session: &str, old: &Path, new: &Path) {
+    let fire = Fire::new(HookEvent::CwdChanged, session)
+        .cwd(new)
+        .field("old_cwd", old.display().to_string())
+        .field("new_cwd", new.display().to_string());
+    hooks.fire(fire).await;
+}
+
 /// The `Skill` tool, which gives the conversation that invokes a skill the hooks of its
 /// frontmatter, for the rest of that conversation.
 pub struct ScopedSkill {
@@ -608,6 +704,53 @@ mod tests {
             "{warnings:?}"
         );
         assert!(warnings[0].contains("trusted"), "{warnings:?}");
+    }
+
+    #[tokio::test]
+    async fn a_pre_model_switch_hook_that_refuses_or_asks_keeps_the_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = |command: &str| {
+            let mut set = HookSet::default();
+            let settings =
+                json!({"hooks": {"PreModelSwitch": [{"hooks": [{"command": command}]}]}});
+            assert!(
+                set.add_settings(Origin::Settings(Source::User), &settings)
+                    .is_empty()
+            );
+            let env = HookEnv {
+                cwd: dir.path().to_path_buf(),
+                project_dir: dir.path().to_path_buf(),
+                spill_dir: dir.path().join("spill"),
+                transcript: None,
+                mode: None,
+                stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
+                judge: None,
+                observer: None,
+            };
+            Hooks::new(set, env, Policy::new(Mode::Default, dir.path(), None))
+        };
+        let switch =
+            ModelSwitch::new("claude-sonnet-5-5", "claude-opus-4-8", "claude-opus-4-8").unwrap();
+        let refused = pre_model_switch(&hooks("echo 'Retired.' >&2; exit 2"), "s", &switch).await;
+        assert_eq!(
+            refused,
+            Err(
+                "Model switch to claude-opus-4-8 was blocked by a PreModelSwitch hook: \
+                 [echo 'Retired.' >&2; exit 2]: Retired.\n"
+                    .into()
+            )
+        );
+        let ask = json!({"hookSpecificOutput": {"hookEventName": "PreModelSwitch", "permissionDecision": "ask"}});
+        let asked = pre_model_switch(&hooks(&format!("echo '{ask}'")), "s", &switch).await;
+        assert_eq!(
+            asked,
+            Err(
+                "Model switch to claude-opus-4-8 was blocked by a PreModelSwitch hook: \
+                 confirmation required, and this session cannot ask"
+                    .into()
+            )
+        );
+        assert_eq!(pre_model_switch(&hooks("true"), "s", &switch).await, Ok(()));
     }
 
     #[test]

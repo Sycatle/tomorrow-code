@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::future::BoxFuture;
 use tmrw_context::{Environment, Family, Instructions, Profile};
 use tmrw_core::{
-    AgentConfig, ContextPolicy, Core, ReminderFactory, SessionId, SessionStart, ToolFactory,
-    ToolOutputBudget,
+    AgentConfig, ContextPolicy, Core, ModelSwitch, ReminderFactory, SessionId, SessionStart,
+    ToolFactory, ToolOutputBudget,
 };
 use tmrw_provider::{
     ANTHROPIC, COMPAT, ContentBlock, Effort, GEMINI, OPENAI, Provider, route, split_endpoint,
@@ -397,6 +397,29 @@ impl Inner {
         Ok(())
     }
 
+    /// The model `/model <name>` switches to: `name`, or the model its alias names, when the
+    /// session's provider serves it.
+    fn target(&self, name: &str) -> Result<String, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Usage: /model <name>".to_owned());
+        }
+        // `/model opus` names the latest Opus, as in Claude Code.
+        let name = tmrw_provider::ClaudeModel::alias(name).unwrap_or(name);
+        self.check(name)?;
+        Ok(name.to_owned())
+    }
+
+    /// The change of model `switch` makes, when it changes it.
+    fn model_switch(&self, switch: &Switch) -> Result<Option<ModelSwitch>, String> {
+        let Switch::Model(name) = switch else {
+            return Ok(None);
+        };
+        let to = self.target(name)?;
+        let from = self.current().model.clone();
+        Ok(ModelSwitch::new(&from, &to, name.trim()))
+    }
+
     /// Reads what `switch` leads to from the journal and records the session in it. Blocking.
     fn prepare(&self, switch: Switch) -> Result<Prepared, String> {
         let (here, model) = {
@@ -412,16 +435,7 @@ impl Inner {
         let (model, id) = match &switch {
             Switch::New => (model, None),
             Switch::Resume(id) => (model, Some(id.clone())),
-            Switch::Model(name) => {
-                let name = name.trim();
-                if name.is_empty() {
-                    return Err("Usage: /model <name>".to_owned());
-                }
-                // `/model opus` names the latest Opus, as in Claude Code.
-                let name = tmrw_provider::ClaudeModel::alias(name).unwrap_or(name);
-                self.check(name)?;
-                (name.to_owned(), Some(here))
-            }
+            Switch::Model(name) => (self.target(name)?, Some(here)),
         };
         let plan = SessionPlan::for_switch(&self.journal, &self.cwd, id.as_deref())?;
         // A conversation that goes on shows what it already shows.
@@ -477,6 +491,11 @@ impl SessionHost for Switcher {
             Switch::Model(_) => None,
         };
         Box::pin(async move {
+            let changed = inner.model_switch(&switch)?;
+            if let Some(changed) = &changed {
+                let session = inner.current().id.clone();
+                super::hooks::pre_model_switch(&inner.template.hooks, &session, changed).await?;
+            }
             if let Some(reason) = ending {
                 let session = inner.current().id.clone();
                 super::hooks::session_end(&inner.template.hooks, &session, reason).await;
@@ -504,9 +523,10 @@ impl SessionHost for Switcher {
                 checkpoints.follow(&id);
             }
             let core = inner.template.core(&model, opening);
-            let core = match start {
-                Some(start) => core.with_session_start(start),
-                None => core,
+            let core = match (start, changed) {
+                (Some(start), _) => core.with_session_start(start),
+                (None, Some(changed)) => core.with_model_switch(changed),
+                (None, None) => core,
             };
             let (commands, events) = core.open(SessionId(id.clone()), history);
             let left = std::mem::replace(

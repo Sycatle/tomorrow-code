@@ -20,7 +20,9 @@ use crate::context::{CachedTail, ContextBudget};
 use crate::desk::Desk;
 use crate::effort::EffortState;
 use crate::history::History;
-use crate::hooked::{SessionHooks, SessionStart, StopVerdict, reminder_block, text_blocks};
+use crate::hooked::{
+    ModelSwitch, Opening, SessionHooks, SessionStart, StopVerdict, reminder_block, text_blocks,
+};
 use crate::outputs::{OutputRoom, ToolOutputs};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
@@ -83,9 +85,9 @@ pub struct Core {
     environment: Option<Arc<str>>,
     reminders: Option<ReminderFactory>,
     hooks: tmrw_hooks::Hooks,
-    /// How the sessions this opens start, for `SessionStart` hooks; `None` fires none (a
-    /// `/model` that reopens the same conversation).
-    start: Option<SessionStart>,
+    /// How the sessions this opens start, for `SessionStart` or `PostModelSwitch` hooks; `None`
+    /// fires neither.
+    start: Option<Opening>,
 }
 
 impl Core {
@@ -112,7 +114,14 @@ impl Core {
     /// How the sessions this opens start, which their `SessionStart` hooks read; without it
     /// none fires.
     pub fn with_session_start(mut self, start: SessionStart) -> Self {
-        self.start = Some(start);
+        self.start = Some(Opening::Start(start));
+        self
+    }
+
+    /// The sessions this opens go on with the conversation of another model, which their
+    /// `PostModelSwitch` hooks read.
+    pub fn with_model_switch(mut self, switch: ModelSwitch) -> Self {
+        self.start = Some(Opening::Switched(switch));
         self
     }
 
@@ -225,7 +234,7 @@ impl Core {
             reported: 0,
         };
         let spending = Spending::new(session.id.clone(), session.events.clone());
-        tokio::spawn(spending.around(run_session(session, command_rx, desk, self.start)));
+        tokio::spawn(spending.around(run_session(session, command_rx, desk, self.start.clone())));
         (command_tx, event_rx)
     }
 }
@@ -403,15 +412,22 @@ async fn run_session(
     mut session: Session,
     mut commands: mpsc::Receiver<Command>,
     desk: Desk,
-    start: Option<SessionStart>,
+    start: Option<Opening>,
 ) {
     let mut queued = VecDeque::new();
     let mut commands_open = true;
     // Before the first prompt, which waits in the queue; an interrupt cancels the hooks.
     if let Some(start) = start {
         let model = session.model.clone();
+        let hooks = &mut session.hooks;
+        let opened = async move {
+            match start {
+                Opening::Start(start) => hooks.session_start(start, &model).await,
+                Opening::Switched(switch) => hooks.post_model_switch(&switch).await,
+            }
+        };
         until_interrupted(
-            session.hooks.session_start(start, &model),
+            opened,
             &mut commands,
             &mut queued,
             &mut commands_open,

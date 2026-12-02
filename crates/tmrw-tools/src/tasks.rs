@@ -90,6 +90,26 @@ struct Boards {
     parents: HashMap<String, String>,
 }
 
+/// A task as the hooks of `TaskCreated` and `TaskCompleted` read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskSummary {
+    pub id: u64,
+    pub subject: String,
+    pub description: String,
+}
+
+/// What `TaskCreate` asks before it keeps a task it created: the `TaskCreated` hooks of Claude
+/// Code. `Err` refuses, with the feedback the model reads.
+pub trait CreationGate: Send + Sync {
+    fn created(&self, task: TaskSummary) -> BoxFuture<'_, Result<(), String>>;
+}
+
+/// What `TaskUpdate` asks before it marks a task completed: the `TaskCompleted` hooks of Claude
+/// Code. `Err` refuses, with the feedback the model reads.
+pub trait CompletionGate: Send + Sync {
+    fn completing(&self, task: TaskSummary) -> BoxFuture<'_, Result<(), String>>;
+}
+
 impl TaskBoards {
     /// The board of `session`, or of the conversation it is a subagent of; a new one the first
     /// time.
@@ -235,11 +255,7 @@ impl Board {
         }
         match input.status {
             Some(NewStatus::Deleted) => {
-                self.tasks.remove(&id);
-                for task in self.tasks.values_mut() {
-                    task.blocks.retain(|&other| other != id);
-                    task.blocked_by.retain(|&other| other != id);
-                }
+                self.delete(id);
                 return Some(vec!["deleted"]);
             }
             Some(status) => {
@@ -258,6 +274,23 @@ impl Board {
             changed.push("blockedBy");
         }
         Some(changed)
+    }
+
+    /// Removes task `id` and the dependencies on it; its id is not given again.
+    fn delete(&mut self, id: u64) {
+        self.tasks.remove(&id);
+        for task in self.tasks.values_mut() {
+            task.blocks.retain(|&other| other != id);
+            task.blocked_by.retain(|&other| other != id);
+        }
+    }
+
+    /// Task `id` as the hooks read it, when it is there and not completed yet.
+    fn completable(&self, id: u64) -> Option<TaskSummary> {
+        self.tasks
+            .get(&id)
+            .filter(|task| task.status != TaskStatus::Completed)
+            .map(TaskItem::summary)
     }
 
     /// Adds the dependencies `others` of task `id`, both ways; whether one was new.
@@ -404,14 +437,32 @@ const UPDATED: &str = "Updated task #";
 /// What Claude Code answers for a task that is not on the board.
 const NOT_FOUND: &str = "Task not found";
 
+impl TaskItem {
+    fn summary(&self) -> TaskSummary {
+        TaskSummary {
+            id: self.id,
+            subject: self.subject.clone(),
+            description: self.description.clone(),
+        }
+    }
+}
+
 /// Adds a task to the board.
 pub struct TaskCreate {
     boards: TaskBoards,
+    gate: Option<Arc<dyn CreationGate>>,
 }
 
 impl TaskCreate {
     pub fn new(boards: TaskBoards) -> Self {
-        Self { boards }
+        Self { boards, gate: None }
+    }
+
+    /// Asks `gate` before keeping each task: a refused one is deleted, and the call fails with
+    /// the feedback, as in Claude Code.
+    pub fn gated(mut self, gate: Arc<dyn CreationGate>) -> Self {
+        self.gate = Some(gate);
+        self
     }
 
     /// The id a successful result of this tool gave the task it created: the one place that
@@ -435,12 +486,21 @@ impl Tool for TaskCreate {
         Box::pin(async move {
             let input = parse_input::<CreateInput>("TaskCreate", input)?;
             let board = self.boards.of_call();
-            let mut board = board.lock();
-            let task = board.create(input);
-            Ok(format!(
-                "{CREATED}{} created successfully: {}",
-                task.id, task.subject
-            ))
+            let created =
+                |id: u64, subject: &str| format!("{CREATED}{id} created successfully: {subject}");
+            let Some(gate) = &self.gate else {
+                let mut board = board.lock();
+                let task = board.create(input);
+                return Ok(created(task.id, &task.subject));
+            };
+            let task = board.lock().create(input).summary();
+            let id = task.id;
+            let result = created(id, &task.subject);
+            if let Err(feedback) = gate.created(task).await {
+                board.lock().delete(id);
+                return Err(feedback);
+            }
+            Ok(result)
         })
     }
 }
@@ -549,11 +609,19 @@ impl Tool for TaskList {
 /// Changes a task: its fields, status, owner, dependencies, or deletes it.
 pub struct TaskUpdate {
     boards: TaskBoards,
+    gate: Option<Arc<dyn CompletionGate>>,
 }
 
 impl TaskUpdate {
     pub fn new(boards: TaskBoards) -> Self {
-        Self { boards }
+        Self { boards, gate: None }
+    }
+
+    /// Asks `gate` before marking a task completed: a refusal leaves the task as it was, and
+    /// the result is the feedback, as in Claude Code.
+    pub fn gated(mut self, gate: Arc<dyn CompletionGate>) -> Self {
+        self.gate = Some(gate);
+        self
     }
 
     /// Whether a result of this tool says the update was made, rather than refused.
@@ -574,6 +642,16 @@ impl Tool for TaskUpdate {
                 return Ok(NOT_FOUND.into());
             };
             let board = self.boards.of_call();
+            if let Some(gate) = &self.gate
+                && input.status == Some(NewStatus::Completed)
+            {
+                let completing = board.lock().completable(id);
+                if let Some(task) = completing
+                    && let Err(feedback) = gate.completing(task).await
+                {
+                    return Ok(feedback);
+                }
+            }
             // Like Claude Code, a task that is not there is a result, not an error.
             let changed = board.lock().update(id, input);
             Ok(match changed {

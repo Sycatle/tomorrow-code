@@ -1,5 +1,6 @@
-//! The hook events of the agent loop (ADR 0005): `SessionStart`, `UserPromptSubmit`,
-//! `PostToolBatch`, `Stop`, `StopFailure`, `SubagentStart` and `SubagentStop`, at the protocol
+//! The hook events of the agent loop (ADR 0005): `SessionStart`, `PostModelSwitch`,
+//! `UserPromptSubmit`, `PostToolBatch`, `Stop`, `StopFailure`, `SubagentStart` and
+//! `SubagentStop`, at the protocol
 //! of Claude Code. The tool events are fired around each call by the host's tools.
 
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,51 @@ impl SessionStart {
             Self::Clear => "clear",
         }
     }
+}
+
+/// A change of the session's model, as `PreModelSwitch` and `PostModelSwitch` hooks read it.
+/// `/model` makes every switch tmrw has: `source` is `command`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelSwitch {
+    from: String,
+    to: String,
+    /// The name the person gave: an alias such as `opus`, or a model id.
+    requested: String,
+}
+
+impl ModelSwitch {
+    /// The switch from `from` to `to` that `requested` asked for; `None` when the model stays.
+    pub fn new(from: &str, to: &str, requested: &str) -> Option<Self> {
+        (from != to).then(|| Self {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            requested: requested.to_owned(),
+        })
+    }
+
+    /// The model the session switches to.
+    pub fn to(&self) -> &str {
+        &self.to
+    }
+
+    /// `fire` with the fields of the switch, its matchers comparing the model it switches to,
+    /// without a `[1m]` suffix.
+    pub fn describe(&self, fire: Fire) -> Fire {
+        fire.target(self.to.trim_end_matches("[1m]"))
+            .field("from_model", self.from.as_str())
+            .field("to_model", self.to.as_str())
+            .field("requested_model", self.requested.as_str())
+            .field("source", "command")
+    }
+}
+
+/// What the hooks hear of a session as it opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Opening {
+    /// `SessionStart`.
+    Start(SessionStart),
+    /// `PostModelSwitch`: the conversation goes on with another model.
+    Switched(ModelSwitch),
 }
 
 /// Why hooks kept a prompt from the model, as Claude Code tells it in `prompt_submit_outcome`.
@@ -164,6 +210,17 @@ impl SessionHooks {
             .target(source.as_str())
             .field("source", source.as_str())
             .field("model", model);
+        let outcome = self.hooks.fire(fire).await;
+        self.pending.extend(outcome.context());
+    }
+
+    /// `PostModelSwitch`, once the conversation goes on with another model: its context goes
+    /// with the next prompt. It cannot block, the model has changed.
+    pub(crate) async fn post_model_switch(&mut self, switch: &ModelSwitch) {
+        if !self.hooks.listens(HookEvent::PostModelSwitch) {
+            return;
+        }
+        let fire = switch.describe(self.fire(HookEvent::PostModelSwitch));
         let outcome = self.hooks.fire(fire).await;
         self.pending.extend(outcome.context());
     }
@@ -549,6 +606,39 @@ mod tests {
         // A prompt of the person starts the count again.
         assert!(session.user_prompt_submit("go").await.is_ok());
         assert_eq!(session.woke(), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn post_model_switch_matches_the_new_model_and_its_stdout_goes_with_the_next_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.json");
+        let command = format!("cat > {}; echo 'Delegate to subagents.'", input.display());
+        let mut session = SessionHooks::new(
+            hooks(dir.path(), "PostModelSwitch", ".*opus.*", &command),
+            "main".into(),
+            None,
+            None,
+        );
+        let switch = |to: &str| ModelSwitch::new("claude-sonnet-5-5", to, "opus").unwrap();
+        session.post_model_switch(&switch("claude-haiku-5-5")).await;
+        assert!(
+            session.take_pending().is_empty(),
+            "the matcher leaves Haiku out"
+        );
+
+        session
+            .post_model_switch(&switch("claude-opus-5-5[1m]"))
+            .await;
+        assert_eq!(
+            session.take_pending(),
+            ["PostModelSwitch:claude-opus-5-5 hook success: Delegate to subagents."]
+        );
+        let input: Value = serde_json::from_str(&std::fs::read_to_string(&input).unwrap()).unwrap();
+        assert_eq!(input["hook_event_name"], "PostModelSwitch");
+        assert_eq!(input["from_model"], "claude-sonnet-5-5");
+        assert_eq!(input["to_model"], "claude-opus-5-5[1m]");
+        assert_eq!(input["requested_model"], "opus");
+        assert_eq!(input["source"], "command");
     }
 
     #[tokio::test]

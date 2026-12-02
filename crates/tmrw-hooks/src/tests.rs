@@ -732,3 +732,96 @@ async fn an_agent_s_stop_hooks_are_subagent_stop_ones_and_end_with_it() {
     assert!(!hooks.listens(HookEvent::SubagentStop));
     assert_eq!(hooks.fire(stop()).await.ran(), 0);
 }
+
+fn model_switch(to: &str) -> Fire {
+    Fire::new(HookEvent::PreModelSwitch, "s1")
+        .target(to)
+        .field("to_model", to)
+}
+
+#[tokio::test]
+async fn pre_model_switch_reads_the_decisions_of_pre_tool_use_but_defer() {
+    let dir = tempfile::tempdir().unwrap();
+    let answer = |decision: &str| {
+        let output = json!({"hookSpecificOutput": {
+            "hookEventName": "PreModelSwitch",
+            "permissionDecision": decision,
+            "permissionDecisionReason": format!("{decision} reason"),
+        }});
+        format!("echo '{output}'")
+    };
+    let settings = |commands: &[String]| {
+        let hooks = commands
+            .iter()
+            .map(|command| json!({"command": command}))
+            .collect::<Vec<_>>();
+        json!({"hooks": {"PreModelSwitch": [{"matcher": "claude-opus-4-6", "hooks": hooks}]}})
+    };
+    let fire = |settings: Value| {
+        let hooks = hooks(dir.path(), &[(Source::User, settings)]);
+        async move { hooks.fire(model_switch("claude-opus-4-6")).await }
+    };
+
+    let outcome = fire(settings(&[answer("allow"), answer("ask")])).await;
+    assert_eq!(
+        outcome.switch_verdict(),
+        SwitchVerdict::Ask(Some("ask reason".into()))
+    );
+    let outcome = fire(settings(&[answer("ask"), answer("deny")])).await;
+    assert_eq!(
+        outcome.switch_verdict(),
+        SwitchVerdict::Block("deny reason".into())
+    );
+    let command = "echo 'Opus 4.6 is retired.' >&2; exit 2".to_owned();
+    let outcome = fire(settings(std::slice::from_ref(&command))).await;
+    assert_eq!(
+        outcome.switch_verdict(),
+        SwitchVerdict::Block(format!("[{command}]: Opus 4.6 is retired.\n"))
+    );
+    // `defer` is no decision of this event: the output fails validation, and the switch goes on.
+    let outcome = fire(settings(&[answer("defer")])).await;
+    assert_eq!(outcome.switch_verdict(), SwitchVerdict::Proceed);
+    // Another model is not matched.
+    let hooks = hooks(dir.path(), &[(Source::User, settings(&[answer("deny")]))]);
+    let outcome = hooks.fire(model_switch("claude-opus-5-5")).await;
+    assert_eq!(outcome.switch_verdict(), SwitchVerdict::Proceed);
+}
+
+#[tokio::test]
+async fn a_pre_model_switch_hook_that_does_not_answer_in_time_blocks_the_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = json!({"hooks": {"PreModelSwitch": [{"hooks": [
+        {"command": "sleep 5", "timeout": 0.2}
+    ]}]}});
+    let hooks = hooks(dir.path(), &[(Source::User, settings)]);
+    let outcome = hooks.fire(model_switch("claude-opus-5-5")).await;
+    assert_eq!(
+        outcome.switch_verdict(),
+        SwitchVerdict::Block(
+            "PreModelSwitch hook sleep 5 did not respond before its timeout".into()
+        )
+    );
+}
+
+#[tokio::test]
+async fn task_hooks_that_refuse_give_one_feedback_each() {
+    let dir = tempfile::tempdir().unwrap();
+    let block = json!({"decision": "block", "reason": "No ticket number"});
+    let settings = json!({"hooks": {"TaskCreated": [{"matcher": "ignored", "hooks": [
+        {"command": "echo 'Use the format [TICKET-1] subject' >&2; exit 2"},
+        {"command": format!("echo '{block}'")},
+        {"command": "true"},
+    ]}]}});
+    let hooks = hooks(dir.path(), &[(Source::User, settings)]);
+    let outcome = hooks
+        .fire(Fire::new(HookEvent::TaskCreated, "s1").field("task_id", "1"))
+        .await;
+    assert_eq!(
+        outcome.block_feedback().as_deref(),
+        Some(
+            "TaskCreated hook feedback:\n[echo 'Use the format [TICKET-1] subject' >&2; exit 2]: \
+             Use the format [TICKET-1] subject\n\nTaskCreated hook feedback:\n[echo \
+             '{\"decision\":\"block\",\"reason\":\"No ticket number\"}']: No ticket number"
+        )
+    );
+}

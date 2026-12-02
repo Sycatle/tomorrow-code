@@ -1149,3 +1149,123 @@ Check things.
     assert_eq!(code, 0);
     assert_eq!(lines_in(&log), ["agent", "stop"]);
 }
+
+// --- TaskCreated, TaskCompleted, CwdChanged ---
+
+#[tokio::test]
+async fn a_task_created_hook_that_exits_2_deletes_the_task_and_fails_the_call() {
+    let project = Project::with_settings(json!({}));
+    let input = project.dir.path().join("input.json");
+    let command = format!(
+        "cat > {}; echo 'Subjects start with a ticket' >&2; exit 2",
+        input.display()
+    );
+    std::fs::write(
+        project.work().join(".claude/settings.json"),
+        hooks("TaskCreated", "", &command).to_string(),
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![
+        call(
+            "toolu_1",
+            "TaskCreate",
+            json!({"subject": "Add login", "description": "Login and signup endpoints"}),
+        ),
+        call("toolu_2", "TaskList", json!({})),
+        says("done"),
+    ]);
+
+    let code = project.run(&[], &provider).await;
+
+    assert_eq!(code, 0);
+    let (text, is_error) = provider.tool_result();
+    assert!(is_error);
+    assert_eq!(
+        text,
+        format!("TaskCreated hook feedback:\n[{command}]: Subjects start with a ticket\n")
+    );
+    assert_eq!(provider.texts(2).last().unwrap(), "No tasks found");
+    let input: Value = serde_json::from_str(&std::fs::read_to_string(input).unwrap()).unwrap();
+    assert_eq!(input["hook_event_name"], "TaskCreated");
+    assert_eq!(input["task_id"], "1");
+    assert_eq!(input["task_subject"], "Add login");
+    assert_eq!(input["task_description"], "Login and signup endpoints");
+}
+
+#[tokio::test]
+async fn a_task_completed_hook_that_blocks_keeps_the_task_open() {
+    let project = Project::with_settings(json!({}));
+    let log = project.dir.path().join("log");
+    let block = json!({"decision": "block", "reason": "Tests are failing"});
+    let command = format!(
+        "grep -o '\"task_subject\":\"[^\"]*\"' >> {}; echo '{block}'",
+        log.display()
+    );
+    std::fs::write(
+        project.work().join(".claude/settings.json"),
+        hooks("TaskCompleted", "", &command).to_string(),
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![
+        call("toolu_1", "TaskCreate", json!({"subject": "Fix the build"})),
+        call(
+            "toolu_2",
+            "TaskUpdate",
+            json!({"taskId": "1", "status": "in_progress"}),
+        ),
+        call(
+            "toolu_3",
+            "TaskUpdate",
+            json!({"taskId": "1", "status": "completed"}),
+        ),
+        call("toolu_4", "TaskList", json!({})),
+        says("done"),
+    ]);
+
+    let code = project.run(&[], &provider).await;
+
+    assert_eq!(code, 0);
+    let texts = provider.texts(4);
+    let results = &texts[texts.len() - 3..];
+    assert_eq!(results[0], "Updated task #1 status");
+    assert_eq!(
+        results[1],
+        format!("TaskCompleted hook feedback:\n[{command}]: Tests are failing")
+    );
+    assert_eq!(results[2], "#1 [in_progress] Fix the build");
+    assert_eq!(lines_in(&log), ["\"task_subject\":\"Fix the build\""]);
+}
+
+#[tokio::test]
+async fn a_cd_of_the_main_conversation_fires_cwd_changed() {
+    let project = Project::with_settings(json!({}));
+    let log = project.dir.path().join("log");
+    let command = format!("grep -o '\"[a-z_]*cwd\":\"[^\"]*\"' >> {}", log.display());
+    std::fs::write(
+        project.work().join(".claude/settings.json"),
+        hooks("CwdChanged", "", &command).to_string(),
+    )
+    .unwrap();
+    let bash = |id: &str, command: &str| call(id, "Bash", json!({ "command": command }));
+    let provider = Scripted::new(vec![
+        bash("toolu_1", "mkdir -p sub && cd sub"),
+        bash("toolu_2", "true"),
+        says("done"),
+    ]);
+
+    project
+        .run(&["--permission-mode", "bypassPermissions"], &provider)
+        .await;
+
+    let work = std::fs::canonicalize(project.work()).unwrap();
+    let sub = work.join("sub");
+    assert_eq!(
+        lines_in(&log),
+        [
+            format!("\"cwd\":\"{}\"", sub.display()),
+            format!("\"new_cwd\":\"{}\"", sub.display()),
+            format!("\"old_cwd\":\"{}\"", work.display()),
+        ],
+        "one change, the second command stays"
+    );
+}

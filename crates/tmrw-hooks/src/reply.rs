@@ -111,21 +111,25 @@ fn validate_specific(specific: &Map<String, Value>, event: HookEvent) -> Result<
             return Err(format!("hookSpecificOutput.{key}: expected string"));
         }
     }
-    if event == HookEvent::PreToolUse
+    // `PreModelSwitch` takes the decisions of `PreToolUse` but `defer`.
+    let decisions: &[&str] = match event {
+        HookEvent::PreToolUse => &["allow", "deny", "ask", "defer"],
+        HookEvent::PreModelSwitch => &["allow", "deny", "ask"],
+        _ => &[],
+    };
+    if !decisions.is_empty()
         && let Some(decision) = specific.get("permissionDecision")
+        && !decision
+            .as_str()
+            .is_some_and(|decision| decisions.contains(&decision))
     {
-        match decision.as_str() {
-            Some("allow" | "deny" | "ask" | "defer") => {}
-            _ => {
-                return Err(format!(
-                    "Unknown hook permissionDecision type: {}. Valid types are: allow, deny, \
-                     ask, defer",
-                    decision
-                        .as_str()
-                        .map_or_else(|| decision.to_string(), str::to_owned)
-                ));
-            }
-        }
+        return Err(format!(
+            "Unknown hook permissionDecision type: {}. Valid types are: {}",
+            decision
+                .as_str()
+                .map_or_else(|| decision.to_string(), str::to_owned),
+            decisions.join(", ")
+        ));
     }
     if specific
         .get("updatedInput")
@@ -231,6 +235,12 @@ pub(crate) fn read(
         ),
     };
     let (code, stdout, stderr) = match response {
+        // A model switch does not go ahead on a hook that did not answer.
+        Response::TimedOut if event == HookEvent::PreModelSwitch => {
+            return Reply::Failure(format!(
+                "PreModelSwitch hook {label} did not respond before its timeout"
+            ));
+        }
         Response::TimedOut => return failed("timed out", ""),
         Response::Failed(detail) => return failed("failed", &detail),
         Response::Exited {

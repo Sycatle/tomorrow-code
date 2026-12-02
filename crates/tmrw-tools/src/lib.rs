@@ -68,7 +68,10 @@ pub use task::{
     AgentDef, Background, CALLER, Caller, Finished, MAX_CONCURRENT, MAX_DEPTH, Slot, Started,
     SubagentRun, SubagentRunner, Task, builtin_agents, load_agents, parse_agent,
 };
-pub use tasks::{TaskBoards, TaskCreate, TaskGet, TaskList, TaskUpdate};
+pub use tasks::{
+    CompletionGate, CreationGate, TaskBoards, TaskCreate, TaskGet, TaskList, TaskSummary,
+    TaskUpdate,
+};
 pub use todo::{Todo, TodoList, TodoStatus, TodoWrite};
 pub use tool_search::ToolSearch;
 pub use webfetch::WebFetch;

@@ -22,7 +22,7 @@ use tmrw_tools::{
     WorkingDirs, ask_user,
 };
 
-use super::hooks::{CallHooks, ToolHooks, replaced_output, with_reminders};
+use super::hooks::{CallHooks, ToolHooks, cwd_changed, replaced_output, with_reminders};
 use super::prompt_tool::PromptTool;
 use super::rules::{LocalSettings, rule_for, summarize};
 use crate::cli::PermissionMode;
@@ -898,6 +898,17 @@ impl Tool for Guarded {
                 .into_iter()
                 .any(|event| hooks.listens(event))
                 .then(|| without_injected_flag(&input, asked_escape));
+            // Where the main conversation's shell was, when a `CwdChanged` hook would hear it move.
+            let moving = (name == "Bash" && self.guard.hooks.listens(HookEvent::CwdChanged))
+                .then(|| {
+                    CALLER.try_with(|caller| (caller.depth == 0).then(|| caller.session.clone()))
+                })
+                .and_then(Result::ok)
+                .flatten()
+                .map(|session| {
+                    let before = permissions.dirs.current(&session);
+                    (session, before)
+                });
             let started = Instant::now();
             let result = match self.inner.call_content(input).await {
                 // A command the sandbox kept off the network is a refused request.
@@ -915,6 +926,12 @@ impl Tool for Guarded {
                 }
                 other => other,
             };
+            if let Some((session, before)) = moving {
+                let after = permissions.dirs.current(&session);
+                if after != before {
+                    cwd_changed(self.guard.hooks.hooks(), &session, &before, &after).await;
+                }
+            }
             self.post_tool_use(&hooks, &name, kept, result, started, reminders)
                 .await
         })

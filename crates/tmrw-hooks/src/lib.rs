@@ -32,7 +32,7 @@ pub use config::{HookSet, Origin, Plugin};
 pub use event::HookEvent;
 pub use judge::{Judge, Judgement};
 pub use observe::{HookLine, HookObserver, RunOutcome};
-pub use outcome::{Outcome, RequestVerdict, ToolVerdict};
+pub use outcome::{Outcome, RequestVerdict, SwitchVerdict, ToolVerdict};
 pub use update::{PermissionUpdate, RuleBehavior};
 
 use config::{Group, Hook, Mode};
@@ -314,7 +314,7 @@ impl Hooks {
     /// the configuration.
     pub async fn fire(&self, fire: Fire) -> Outcome {
         let name = fire.name();
-        let mut outcome = Outcome::new(name.clone());
+        let mut outcome = Outcome::new(fire.event, name.clone());
         let Some(engine) = &self.0 else {
             return outcome;
         };
@@ -390,7 +390,7 @@ impl Hooks {
             let label = hook.handler.label();
             let block_on_failure = hook.block_on_failure && event.honors_on_failure();
             let reply = reply::read(event, response, label, block_on_failure);
-            outcome.absorb(event, label, reply, &engine.spill);
+            outcome.absorb(label, reply, &engine.spill);
         }
         outcome
     }
