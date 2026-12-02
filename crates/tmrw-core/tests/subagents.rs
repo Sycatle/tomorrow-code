@@ -649,9 +649,13 @@ async fn a_subagent_opens_with_the_project_context_ahead_of_its_prompt() {
     let dir = tempfile::tempdir().unwrap();
     let router = Router::new(|request| {
         Some(match &*request.system {
-            "parent system" if request.messages.len() == 1 => {
-                tool_call("t", "Task", task_input("Explore", "find it"))
-            }
+            "parent system" if request.messages.len() == 1 => reply(
+                vec![
+                    tool_use("a", "Task", task_input("general-purpose", "find it")),
+                    tool_use("b", "Task", task_input("Explore", "look")),
+                ],
+                StopReason::ToolUse,
+            ),
             "parent system" => text("done"),
             _ => text("report"),
         })
@@ -662,8 +666,24 @@ async fn a_subagent_opens_with_the_project_context_ahead_of_its_prompt() {
     core.prompt("go").await;
     core.turn().await;
 
-    let child = &router.children()[0];
+    let children = router.children();
+    let child = children
+        .iter()
+        .find(|child| texts(child).last().is_some_and(|last| last == "find it"))
+        .unwrap();
     assert!(child.frozen_head);
+    // Explore leaves the project's instructions out, as in Claude Code.
+    let explore = children
+        .iter()
+        .find(|child| texts(child).last().is_some_and(|last| last == "look"))
+        .unwrap();
+    assert!(!explore.frozen_head);
+    assert_eq!(
+        explore.messages.iter().next().unwrap().message().content,
+        [ContentBlock::Text {
+            text: "look".into()
+        }]
+    );
     assert_eq!(
         child.messages.iter().next().unwrap().message().content,
         [
@@ -758,12 +778,10 @@ async fn subagents_of_every_role_send_the_prefix_of_the_parent_and_their_role_af
     let first = explore.messages.iter().next().unwrap().message().content;
     let role = role_of(&explore).unwrap();
     assert!(role.contains("READ-ONLY"), "{role}");
+    // Explore and Plan leave the project's instructions out, as in Claude Code.
     assert_eq!(
         first,
         [
-            ContentBlock::Text {
-                text: context.into()
-            },
             ContentBlock::Text { text: role },
             ContentBlock::Text {
                 text: "find it".into()

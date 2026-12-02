@@ -731,6 +731,7 @@ mod tests {
                 hooks: frontmatter,
                 cache_ttl: None,
                 file: Some(config.join("agents/checker.md")),
+                ..tmrw_tools::AgentDef::default()
             }],
         };
         let mut warnings = Vec::new();

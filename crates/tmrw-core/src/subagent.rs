@@ -224,7 +224,11 @@ impl SubagentRunner for Subagents {
             .effort()
             .or(tmrw_context::Profile::of(&model).effort());
         let caller = (id.as_str().into(), model.as_str().into());
-        let context = self.host.context();
+        let context = if run.agent.omit_claude_md {
+            None
+        } else {
+            self.host.context()
+        };
         let (system, role) = match self.host.system(&model) {
             Some(shared) => (
                 shared,

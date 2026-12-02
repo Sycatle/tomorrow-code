@@ -131,9 +131,7 @@ impl Judge for HookJudge {
                 tools: Some(vec!["Read".into(), "Grep".into(), "Glob".into()]),
                 disallowed_tools: Vec::new(),
                 model: judgement.model.as_deref().map(Self::named),
-                hooks: None,
-                cache_ttl: None,
-                file: None,
+                ..AgentDef::default()
             },
             description: "hook".into(),
             prompt,
