@@ -1,29 +1,70 @@
 //! The skills and commands the terminal client invokes with `/name`, loaded as `-p` loads them.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
+use tmrw_hooks::{HookEvent, Hooks};
 use tmrw_tools::{Expansion, Skills};
 use tmrw_tui::{Expanded, SlashCommands};
 
+use super::hooks::PromptExpansion;
 use super::shell::SkillShell;
 
 #[derive(Clone)]
 pub struct SessionCommands {
     skills: Skills,
     shell: Arc<SkillShell>,
+    hooks: Hooks,
+    /// The project root: a skill under it is the project's, any other the user's.
+    root: PathBuf,
 }
 
 impl SessionCommands {
-    pub fn new(skills: Skills, shell: Arc<SkillShell>) -> Self {
-        Self { skills, shell }
+    pub fn new(skills: Skills, shell: Arc<SkillShell>, hooks: Hooks, root: PathBuf) -> Self {
+        Self {
+            skills,
+            shell,
+            hooks,
+            root,
+        }
     }
 
-    /// `prompt` as the model gets it: `/name args` loads the skill or command `name`.
+    /// `prompt` as the model gets it: `/name args` loads the skill or command `name`, unless a
+    /// `UserPromptExpansion` hook refuses it; the context of those hooks follows it.
     pub async fn expand(&self, prompt: &str, session: &str) -> Expansion {
-        self.skills
+        let mut context = Vec::new();
+        if self.hooks.listens(HookEvent::UserPromptExpansion)
+            && let Some((def, args)) = self.skills.invoked(prompt)
+        {
+            let source = match def.file().starts_with(&self.root) {
+                true => "projectSettings",
+                false => "userSettings",
+            };
+            let expansion = PromptExpansion {
+                session,
+                name: def.name(),
+                args,
+                source,
+            };
+            match expansion.fire(&self.hooks).await {
+                Ok(given) => context = given,
+                Err(message) => return Expansion::Local(message),
+            }
+        }
+        match self
+            .skills
             .expand(prompt, session, self.shell.as_ref())
             .await
+        {
+            Expansion::Prompt(text) if !context.is_empty() => Expansion::Prompt(
+                std::iter::once(text)
+                    .chain(context)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            expansion => expansion,
+        }
     }
 }
 

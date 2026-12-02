@@ -1,6 +1,6 @@
 //! A prompt that starts with `/name`: the user invokes a skill or a command, as in Claude Code.
 
-use super::{Injector, Skills};
+use super::{Injector, SkillDef, Skills};
 
 /// How many commands the reminder of an unknown command names.
 const NAMED_COMMANDS: usize = 20;
@@ -45,6 +45,14 @@ impl Skills {
             frame.push_str(&format!("<command-args>{args}</command-args>\n"));
         }
         Expansion::Prompt(format!("{frame}{content}"))
+    }
+
+    /// The skill or command that `text` invokes, when the user may invoke it, and its
+    /// arguments.
+    pub fn invoked<'a>(&self, text: &'a str) -> Option<(&SkillDef, &'a str)> {
+        let (name, args) = parse(text)?;
+        let def = self.find(name).filter(|def| def.is_user_invocable())?;
+        Some((def, args))
     }
 
     /// Claude Code's reminder for a `/name` that names no command.

@@ -124,8 +124,22 @@ impl Project {
 
     /// The exit code and the lines of stdout.
     async fn run_output(&self, args: &[&str], provider: &Arc<Scripted>) -> (i32, String) {
-        let cli = Cli::try_parse_from(["tmrw", "-p", "go"].into_iter().chain(args.iter().copied()))
-            .expect("the test arguments parse");
+        self.prompt_output("go", args, provider).await
+    }
+
+    /// [`Self::run_output`] with `prompt` in place of `go`.
+    async fn prompt_output(
+        &self,
+        prompt: &str,
+        args: &[&str],
+        provider: &Arc<Scripted>,
+    ) -> (i32, String) {
+        let cli = Cli::try_parse_from(
+            ["tmrw", "-p", prompt]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )
+        .expect("the test arguments parse");
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = run(
             &cli,
@@ -1305,4 +1319,110 @@ async fn a_watched_file_that_a_command_changes_fires_file_changed() {
         input["file_path"],
         project.work().join("data.csv").display().to_string()
     );
+}
+
+// --- UserPromptExpansion, InstructionsLoaded ---
+
+/// A project with the command `/deploy` and `settings`.
+fn deploying(settings: Value) -> Project {
+    let project = Project::with_settings(settings);
+    let commands = project.work().join(".claude/commands");
+    std::fs::create_dir_all(&commands).unwrap();
+    std::fs::write(commands.join("deploy.md"), "Deploy to $ARGUMENTS.\n").unwrap();
+    project
+}
+
+#[tokio::test]
+async fn a_user_prompt_expansion_hook_that_exits_2_keeps_the_command_from_the_model() {
+    let input = tempfile::NamedTempFile::new().unwrap();
+    let command = format!(
+        "cat > {}; echo 'No deploys on Friday' >&2; exit 2",
+        input.path().display()
+    );
+    let project = deploying(hooks("UserPromptExpansion", "deploy", &command));
+    let provider = Scripted::new(done());
+
+    let (code, out) = project.prompt_output("/deploy prod", &[], &provider).await;
+
+    assert_eq!(code, 0);
+    assert_eq!(provider.calls(), 0, "the model is not called");
+    assert!(
+        out.contains(&format!(
+            "UserPromptExpansion operation blocked by hook:\n[{command}]: No deploys on Friday\n\n\
+             Original prompt: /deploy prod"
+        )),
+        "{out}"
+    );
+    let input: Value =
+        serde_json::from_str(&std::fs::read_to_string(input.path()).unwrap()).unwrap();
+    assert_eq!(input["hook_event_name"], "UserPromptExpansion");
+    assert_eq!(input["expansion_type"], "slash_command");
+    assert_eq!(input["command_name"], "deploy");
+    assert_eq!(input["command_args"], "prod");
+    assert_eq!(input["command_source"], "projectSettings");
+    assert_eq!(input["prompt"], "/deploy prod");
+}
+
+#[tokio::test]
+async fn user_prompt_expansion_context_follows_the_expanded_prompt() {
+    let output = json!({"hookSpecificOutput": {
+        "hookEventName": "UserPromptExpansion",
+        "additionalContext": "Check the release notes first.",
+    }});
+    let project = deploying(hooks("UserPromptExpansion", "", &answer(output)));
+    let provider = Scripted::new(done());
+
+    project.prompt_output("/deploy prod", &[], &provider).await;
+
+    let texts = provider.texts(0);
+    let prompt = texts
+        .iter()
+        .find(|text| text.contains("Deploy to prod."))
+        .unwrap();
+    assert!(
+        prompt.ends_with(
+            "<system-reminder>\nUserPromptExpansion hook additional context: Check the release \
+             notes first.\n</system-reminder>"
+        ),
+        "{prompt}"
+    );
+}
+
+#[tokio::test]
+async fn instructions_loaded_hooks_hear_of_each_file_read_at_the_start() {
+    let project = Project::with_settings(json!({}));
+    let log = project.dir.path().join("log");
+    std::fs::write(project.work().join("CLAUDE.md"), "Be brief.\n@extra.md\n").unwrap();
+    std::fs::write(project.work().join("extra.md"), "Use tabs.\n").unwrap();
+    let command = format!("cat >> {}; echo >> {}", log.display(), log.display());
+    std::fs::write(
+        project.work().join(".claude/settings.json"),
+        hooks("InstructionsLoaded", "", &command).to_string(),
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![
+        call("toolu_1", "Bash", json!({ "command": "sleep 1" })),
+        says("done"),
+    ]);
+
+    project
+        .run(&["--permission-mode", "bypassPermissions"], &provider)
+        .await;
+
+    let (claude_md, extra) = (
+        project.work().join("CLAUDE.md").display().to_string(),
+        project.work().join("extra.md").display().to_string(),
+    );
+    let inputs = lines_in(&log)
+        .iter()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(inputs.len(), 2, "{inputs:?}");
+    assert_eq!(inputs[0]["hook_event_name"], "InstructionsLoaded");
+    assert_eq!(inputs[0]["file_path"], claude_md.as_str());
+    assert_eq!(inputs[0]["memory_type"], "Project");
+    assert_eq!(inputs[0]["load_reason"], "session_start");
+    assert_eq!(inputs[1]["file_path"], extra.as_str());
+    assert_eq!(inputs[1]["load_reason"], "include");
+    assert_eq!(inputs[1]["parent_file_path"], claude_md.as_str());
 }

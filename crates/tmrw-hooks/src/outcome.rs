@@ -400,14 +400,23 @@ impl Outcome {
     /// The context these hooks give the model, as text the host frames: their plain stdout on
     /// the events where it is context, then their `additionalContext`.
     pub fn context(&self) -> Vec<String> {
+        self.context_of(&self.name)
+    }
+
+    /// [`Self::context`] under the name of the event alone, without what its matchers compared:
+    /// `UserPromptExpansion`, where Claude Code names it so.
+    pub fn event_context(&self) -> Vec<String> {
+        self.context_of(self.event.name())
+    }
+
+    fn context_of(&self, name: &str) -> Vec<String> {
         let successes = self
             .successes
             .iter()
-            .map(|text| format!("{} hook success: {text}", self.name));
+            .map(|text| format!("{name} hook success: {text}"));
         let context = (!self.contexts.is_empty()).then(|| {
             format!(
-                "{} hook additional context: {}",
-                self.name,
+                "{name} hook additional context: {}",
                 self.contexts.join("\n")
             )
         });

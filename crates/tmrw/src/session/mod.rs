@@ -378,6 +378,8 @@ impl Harness {
         let slash_commands = SessionCommands::new(
             skills.clone(),
             Arc::new(SkillShell::new(bash.clone(), permissions.clone())),
+            guard.hooks().clone(),
+            project_root.clone(),
         );
         // Plan mode: its files beside the user's settings, as Claude Code's are in `~/.claude`.
         let plans_dir = tmrw_dir.as_ref().map(|dir| dir.join("plans"));
@@ -500,6 +502,7 @@ impl Harness {
         };
         let progress = services.progress();
         let watch = file_watch::FileWatch::start(guard.hooks(), switcher.clone());
+        hooks::instructions_loaded(guard.hooks(), &info.id, &instructions);
         Ok(Started {
             harness: Self {
                 writer,

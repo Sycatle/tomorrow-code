@@ -99,6 +99,18 @@ struct InstructionFile {
     path: PathBuf,
     scope: Scope,
     content: String,
+    /// The file that imports it, for an import.
+    parent: Option<PathBuf>,
+}
+
+/// An instruction file the session read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Loaded<'a> {
+    pub path: &'a Path,
+    /// `Managed`, `User`, `Project` or `Local`, as Claude Code names the scopes.
+    pub memory_type: &'static str,
+    /// The file that imports it, for an import.
+    pub parent: Option<&'a Path>,
 }
 
 /// Where the instruction files of a session are.
@@ -188,6 +200,25 @@ impl Instructions {
 
     pub fn is_empty(&self) -> bool {
         self.files.is_empty() && self.memory.is_none()
+    }
+
+    /// The instruction files read, in order, as `InstructionsLoaded` hooks hear of them; the
+    /// index of the auto memory is none.
+    pub fn loaded(&self) -> impl Iterator<Item = Loaded<'_>> {
+        self.files.iter().filter_map(|file| {
+            let memory_type = match file.scope {
+                Scope::Managed => "Managed",
+                Scope::User => "User",
+                Scope::Project => "Project",
+                Scope::Local => "Local",
+                Scope::AutoMem => return None,
+            };
+            Some(Loaded {
+                path: &file.path,
+                memory_type,
+                parent: file.parent.as_deref(),
+            })
+        })
     }
 
     /// The files read, in order, imports included.
@@ -327,12 +358,20 @@ impl Reader {
     }
 
     fn read(&mut self, path: &Path, scope: Scope, depth: usize) {
-        self.read_file(path, scope, depth, false);
+        self.read_file(path, scope, depth, false, None);
     }
 
     /// Reads `path` and its imports; a rule (`is_rule`) with `paths:` in its frontmatter is
     /// left for later.
-    fn read_file(&mut self, path: &Path, scope: Scope, depth: usize, is_rule: bool) {
+    /// `parent` imports it.
+    fn read_file(
+        &mut self,
+        path: &Path,
+        scope: Scope,
+        depth: usize,
+        is_rule: bool,
+        parent: Option<&Path>,
+    ) {
         if !path.is_file() || (scope.excludable() && self.excludes.excludes(path)) {
             return;
         }
@@ -361,6 +400,7 @@ impl Reader {
             path: path.to_path_buf(),
             scope,
             content: content.to_owned(),
+            parent: parent.map(Path::to_path_buf),
         }));
         if depth >= MAX_IMPORT_DEPTH {
             return;
@@ -370,7 +410,7 @@ impl Reader {
             if scope.bounded() && !self.within_bounds(&target, &import, path) {
                 continue;
             }
-            self.read(&target, scope, depth + 1);
+            self.read_file(&target, scope, depth + 1, false, Some(path));
         }
     }
 
@@ -400,7 +440,7 @@ impl Reader {
             if path.is_dir() {
                 self.rules_in(&path, scope, depth + 1, visited);
             } else if path.extension().is_some_and(|ext| ext == "md") {
-                self.read_file(&path, scope, 0, true);
+                self.read_file(&path, scope, 0, true, None);
             }
         }
     }
@@ -418,6 +458,7 @@ impl Reader {
             path: path.to_path_buf(),
             scope: Scope::AutoMem,
             content: bounded_index(&content),
+            parent: None,
         }));
     }
 

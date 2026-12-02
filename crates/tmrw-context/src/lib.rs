@@ -25,7 +25,7 @@ mod tool_output;
 mod window;
 
 pub use environment::Environment;
-pub use instructions::{Instructions, MAX_IMPORT_DEPTH, Sources, managed_dir};
+pub use instructions::{Instructions, Loaded, MAX_IMPORT_DEPTH, Sources, managed_dir};
 pub use memory::AutoMemory;
 use tmrw_provider::{ANTHROPIC, Effort, GEMINI, OPENAI, is_local_endpoint, route, split_endpoint};
 

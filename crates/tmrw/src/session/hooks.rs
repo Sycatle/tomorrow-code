@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
+use tmrw_context::Instructions;
 use tmrw_core::ModelSwitch;
 use tmrw_hooks::{
     Fire, HookEnv, HookEvent, HookLine, HookObserver, HookSet, Hooks, Judge, ModeSource, Origin,
@@ -513,6 +514,83 @@ pub async fn pre_model_switch(
         "Model switch to {} was blocked by a PreModelSwitch hook: {reason}",
         switch.to()
     ))
+}
+
+/// `InstructionsLoaded` for each instruction file session `session` read as it started, in
+/// the background: these hooks decide nothing.
+pub fn instructions_loaded(hooks: &Hooks, session: &str, instructions: &Instructions) {
+    if !hooks.listens(HookEvent::InstructionsLoaded) {
+        return;
+    }
+    let fires = instructions
+        .loaded()
+        .map(|file| {
+            let reason = match file.parent {
+                Some(_) => "include",
+                None => "session_start",
+            };
+            let fire = Fire::new(HookEvent::InstructionsLoaded, session)
+                .target(reason)
+                .field("file_path", file.path.display().to_string())
+                .field("memory_type", file.memory_type)
+                .field("load_reason", reason);
+            match file.parent {
+                Some(parent) => fire.field("parent_file_path", parent.display().to_string()),
+                None => fire,
+            }
+        })
+        .collect::<Vec<_>>();
+    let hooks = hooks.clone();
+    tokio::spawn(async move {
+        for fire in fires {
+            hooks.fire(fire).await;
+        }
+    });
+}
+
+/// A skill or command the person invokes with `/name`, as `UserPromptExpansion` hooks read it.
+pub struct PromptExpansion<'a> {
+    pub session: &'a str,
+    pub name: &'a str,
+    pub args: &'a str,
+    /// `projectSettings` or `userSettings`.
+    pub source: &'static str,
+}
+
+impl PromptExpansion<'_> {
+    /// Fires `UserPromptExpansion`: `Err` with what to tell the person when a hook refuses the
+    /// expansion, else the context that goes with the expanded prompt, as system reminders.
+    pub async fn fire(&self, hooks: &Hooks) -> Result<Vec<String>, String> {
+        let prompt = match self.args.is_empty() {
+            true => format!("/{}", self.name),
+            false => format!("/{} {}", self.name, self.args),
+        };
+        let fire = Fire::new(HookEvent::UserPromptExpansion, self.session)
+            .target(self.name)
+            .field("expansion_type", "slash_command")
+            .field("command_name", self.name)
+            .field("command_args", self.args)
+            .field("command_source", self.source)
+            .field("prompt", prompt.as_str());
+        let outcome = hooks.fire(fire).await;
+        if outcome.blocked() {
+            return Err(format!(
+                "UserPromptExpansion operation blocked by hook:\n{}\nOriginal prompt: {prompt}",
+                outcome.block_reasons().join("\n")
+            ));
+        }
+        if let Some(reason) = outcome.stop() {
+            return Err(match reason.is_empty() {
+                true => "Operation stopped by hook".to_owned(),
+                false => format!("Operation stopped by hook: {reason}"),
+            });
+        }
+        Ok(outcome
+            .event_context()
+            .iter()
+            .map(|text| format!("<system-reminder>\n{text}\n</system-reminder>"))
+            .collect())
+    }
 }
 
 /// `CwdChanged`, once a command of the main conversation `session` moved its shell from
