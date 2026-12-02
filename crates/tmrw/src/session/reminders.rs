@@ -136,6 +136,7 @@ impl Reminders for SkillReminders {
                 self.permissions.gate_skills(arrived.gated());
                 arrived.reminder()
             })
+            .chain(self.skills.untold())
             .collect::<Vec<_>>();
         (!parts.is_empty()).then(|| parts.join("\n\n"))
     }

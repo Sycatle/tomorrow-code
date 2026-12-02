@@ -106,7 +106,7 @@ impl Skill {
             let known = self
                 .skills
                 .at_start()
-                .filter(|def| def.is_model_invocable())
+                .filter(|def| def.is_model_invocable() && self.skills.visibility(def).for_model())
                 .map(|def| def.name())
                 .collect::<Vec<_>>();
             format!(
@@ -114,6 +114,11 @@ impl Skill {
                 known.join(", ")
             )
         })?;
+        if !self.skills.visibility(&def).for_model() {
+            return Err(format!(
+                "Skill {name} is disabled for model invocation in skillOverrides settings"
+            ));
+        }
         if !def.is_model_invocable() {
             return Err(format!(
                 "Skill {name} cannot be used with Skill tool due to disable-model-invocation. Ask \

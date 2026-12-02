@@ -67,8 +67,8 @@ pub use read::Read;
 pub use shadow::{ShadowError, ShadowRepo};
 pub use shell::{Shells, TaskStop};
 pub use skill::{
-    Expansion, ExtensionRoots, Form, Injector, LoadedSkill, Refusal, Skill, SkillDef, SkillTurns,
-    Skills, Steering, TurnGrants,
+    Expansion, ExtensionRoots, Form, Injector, LoadedSkill, Refusal, Reloaded, Skill, SkillDef,
+    SkillOverrides, SkillTurns, Skills, Steering, TurnGrants, Visibility,
 };
 pub use structured_output::StructuredOutput;
 pub use task::{

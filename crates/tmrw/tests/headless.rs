@@ -4342,3 +4342,114 @@ async fn the_skills_of_a_subfolder_join_the_session_once_a_file_under_it_is_read
         .unwrap();
     assert_ne!(loaded["is_error"], true, "{loaded}");
 }
+
+#[tokio::test]
+async fn skill_overrides_hide_a_skill_from_the_model_or_from_both() {
+    let sandbox = Sandbox::new();
+    for (name, description) in [
+        ("quiet", "Quiet one"),
+        ("gone", "Gone one"),
+        ("short", "Short one"),
+    ] {
+        let skill = sandbox
+            .work()
+            .join(format!(".claude/skills/{name}/SKILL.md"));
+        std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        std::fs::write(
+            &skill,
+            format!("---\ndescription: {description}\n---\nDo it.\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        sandbox.work().join(".claude/settings.json"),
+        r#"{"skillOverrides": {"quiet": "user-invocable-only", "gone": "off", "short": "name-only"}}"#,
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![
+        tool_reply("toolu_1", "Skill", json!({ "skill": "quiet" })),
+        text_reply("done"),
+    ]);
+
+    let gone = sandbox
+        .run(&["/gone", "--output-format", "json"], &provider)
+        .await;
+    let outcome = sandbox
+        .run(
+            &["go", "--output-format", "stream-json", "--verbose"],
+            &provider,
+        )
+        .await;
+
+    let result: Value = serde_json::from_str(&gone.out).unwrap();
+    assert_eq!(
+        result["result"],
+        "Skill \"gone\" is disabled via skillOverrides. Remove the override from your settings \
+         to run it."
+    );
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    let skill = requests[0]
+        .tools
+        .iter()
+        .find(|tool| tool.name == "Skill")
+        .unwrap();
+    assert!(
+        skill.description.lines().any(|line| line == "- short"),
+        "{}",
+        skill.description
+    );
+    assert!(!skill.description.contains("Short one"));
+    assert!(!skill.description.contains("quiet"));
+    assert!(!skill.description.contains("gone"));
+    let refused = outcome
+        .claude_lines()
+        .iter()
+        .flat_map(|line| {
+            line["message"]["content"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .find(|block| block["tool_use_id"] == "toolu_1")
+        .unwrap();
+    assert_eq!(refused["is_error"], true);
+    assert!(
+        refused["content"]
+            .to_string()
+            .contains("Skill quiet is disabled for model invocation in skillOverrides settings"),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
+async fn skills_lists_them_and_reload_skills_picks_up_a_new_one() {
+    let sandbox = Sandbox::new();
+    let skill = sandbox.work().join(".claude/skills/first/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, "---\ndescription: The first\n---\nOne.\n").unwrap();
+    let provider = Scripted::new(vec![]);
+
+    let listed = sandbox
+        .run(&["/skills", "--output-format", "json"], &provider)
+        .await;
+
+    assert_eq!(listed.code, 0, "{}", listed.err);
+    let result: Value = serde_json::from_str(&listed.out).unwrap();
+    let text = result["result"].as_str().unwrap();
+    assert!(text.starts_with("1 skills · ~"), "{text}");
+    assert!(text.contains("  first · ~"), "{text}");
+    assert!(text.ends_with(" tokens · project"), "{text}");
+    let added = sandbox.work().join(".claude/skills/second/SKILL.md");
+    std::fs::create_dir_all(added.parent().unwrap()).unwrap();
+    std::fs::write(&added, "---\ndescription: The second\n---\nTwo.\n").unwrap();
+    let reloaded = sandbox
+        .run(&["/reload-skills", "--output-format", "json"], &provider)
+        .await;
+    let result: Value = serde_json::from_str(&reloaded.out).unwrap();
+    assert_eq!(
+        result["result"],
+        "Reloaded skills: 2 skills available (none added or removed)."
+    );
+    assert!(provider.requests().is_empty());
+}

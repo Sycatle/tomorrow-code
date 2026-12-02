@@ -25,6 +25,15 @@ impl Skills {
             return Expansion::Prompt(text.to_owned());
         };
         let def = self.find(name).filter(|def| def.is_user_invocable());
+        if def
+            .as_ref()
+            .is_some_and(|def| !self.visibility(def).for_user())
+        {
+            return Expansion::Local(format!(
+                "Skill \"{name}\" is disabled via skillOverrides. Remove the override from your \
+                 settings to run it."
+            ));
+        }
         let Some(def) = def else {
             return match self.find(name) {
                 Some(_) => Expansion::Local(format!(
@@ -51,7 +60,9 @@ impl Skills {
     /// arguments.
     pub fn invoked<'a>(&self, text: &'a str) -> Option<(SkillDef, &'a str)> {
         let (name, args) = parse(text)?;
-        let def = self.find(name).filter(|def| def.is_user_invocable())?;
+        let def = self
+            .find(name)
+            .filter(|def| def.is_user_invocable() && self.visibility(def).for_user())?;
         Some((def, args))
     }
 

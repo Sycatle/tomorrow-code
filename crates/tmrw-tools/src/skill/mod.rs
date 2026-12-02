@@ -6,6 +6,7 @@
 
 mod arrivals;
 mod body;
+mod overrides;
 mod plugin;
 mod slash;
 mod tool;
@@ -20,8 +21,9 @@ use tmrw_provider::Effort;
 use crate::plugin::{PluginParts, PluginVars};
 use crate::task::{Field, parse_header, split_top_level};
 
-pub use arrivals::Arrived;
+pub use arrivals::{Arrived, Reloaded};
 pub use body::{Injector, Refusal};
+pub use overrides::{SkillOverrides, Visibility};
 pub use slash::Expansion;
 pub use tool::{LoadedSkill, Skill};
 pub use turn::{SkillTurns, Steering, TurnGrants};
@@ -195,6 +197,11 @@ impl SkillDef {
         &self.description
     }
 
+    /// Whether a plugin brings it.
+    pub fn is_plugin(&self) -> bool {
+        self.plugin.is_some()
+    }
+
     /// The file the definition is read from.
     pub fn file(&self) -> &Path {
         &self.file
@@ -333,6 +340,8 @@ pub struct Skills {
     /// The skills that join the session as it touches files: none join the empty list of
     /// `--disable-slash-commands`.
     later: Option<Arc<RwLock<arrivals::Later>>>,
+    /// How the settings show each skill (`skillOverrides`).
+    overrides: Arc<SkillOverrides>,
 }
 
 impl Skills {
@@ -358,6 +367,7 @@ impl Skills {
         Self {
             defs: Arc::new(kept),
             later: Some(Arc::default()),
+            overrides: Arc::default(),
         }
     }
 
@@ -379,6 +389,19 @@ impl Skills {
         )
     }
 
+    /// The same skills, shown as the `skillOverrides` of the settings say.
+    pub fn with_overrides(self, overrides: SkillOverrides) -> Self {
+        Self {
+            overrides: Arc::new(overrides),
+            ..self
+        }
+    }
+
+    /// How the settings show `def`.
+    pub fn visibility(&self, def: &SkillDef) -> Visibility {
+        self.overrides.of(def)
+    }
+
     /// The skills and commands the session started with, those that wait for a file included.
     pub fn iter(&self) -> impl Iterator<Item = &SkillDef> {
         self.defs.iter()
@@ -393,8 +416,7 @@ impl Skills {
     /// The listing of the `Skill` tool: those available from the start the model may load.
     pub(crate) fn listing(&self) -> String {
         self.at_start()
-            .filter(|def| def.is_model_invocable())
-            .map(SkillDef::listing_line)
+            .filter_map(|def| self.overrides.line(def))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -405,8 +427,11 @@ impl Skills {
         let available = |def: &&SkillDef| {
             !def.is_conditional() || later.as_ref().is_some_and(|l| l.is_activated(&def.name))
         };
+        let defs = later
+            .as_ref()
+            .map_or(self.defs.as_slice(), |later| later.current(&self.defs));
         let found = || later.iter().flat_map(|later| later.found());
-        let all = || self.defs.iter().filter(available).chain(found());
+        let all = || defs.iter().filter(available).chain(found());
         all()
             .find(|def| def.name == name)
             .or_else(|| all().find(|def| def.answers_to(name)))
@@ -419,6 +444,46 @@ impl Skills {
         self.later_mut()
             .map(|mut later| later.touch(&self.defs, file, cwd))
             .unwrap_or_default()
+            .shown_with(self.overrides.clone())
+    }
+
+    /// Takes `fresh`, the skills and commands read again from disk, in place of the current
+    /// ones (`/reload-skills`). The listing of the `Skill` tool stays: the skills added are told
+    /// to the model in a reminder ([`Skills::untold`]).
+    pub fn reload(&self, fresh: Skills) -> Option<Reloaded> {
+        let mut later = self.later_mut()?;
+        Some(later.reload(&self.defs, fresh.defs.to_vec()))
+    }
+
+    /// The listing of the skills a reload added that the model was not told of yet.
+    pub fn untold(&self) -> Option<String> {
+        let untold = self.later_mut()?.untold();
+        let lines = untold
+            .iter()
+            .filter_map(|def| self.overrides.line(def))
+            .collect::<Vec<_>>();
+        (!lines.is_empty()).then(|| format!("{}\n{}", arrivals::ALSO_AVAILABLE, lines.join("\n")))
+    }
+
+    /// Every skill and command the session has now, with how the settings show it: `/skills`.
+    pub fn now(&self) -> Vec<(SkillDef, Visibility)> {
+        let later = self.later();
+        let defs = later
+            .as_ref()
+            .map_or(self.defs.as_slice(), |later| later.current(&self.defs));
+        let available = |def: &&SkillDef| {
+            !def.is_conditional() || later.as_ref().is_some_and(|l| l.is_activated(&def.name))
+        };
+        defs.iter()
+            .filter(available)
+            .chain(later.iter().flat_map(|later| later.found()))
+            .map(|def| (def.clone(), self.overrides.of(def)))
+            .collect()
+    }
+
+    /// Its line in the listing of the `Skill` tool, if the model sees it.
+    pub fn listing_line_of(&self, def: &SkillDef) -> Option<String> {
+        self.overrides.line(def)
     }
 
     /// Takes again the skills that a past `notice` of the conversation made available
@@ -448,7 +513,7 @@ impl Skills {
 
     fn user_names(&self, keep: impl Fn(&SkillDef) -> bool) -> Vec<String> {
         self.at_start()
-            .filter(|def| def.user_invocable && keep(def))
+            .filter(|def| def.user_invocable && self.visibility(def).for_user() && keep(def))
             .map(|def| def.name.clone())
             .collect()
     }

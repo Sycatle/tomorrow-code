@@ -481,3 +481,62 @@ fn the_skills_of_a_subfolder_arrive_when_a_file_under_it_is_touched_and_come_bac
         "a folder found before is not told again"
     );
 }
+
+#[test]
+fn overrides_show_a_skill_by_name_only_or_hide_it_and_the_first_settings_win() {
+    let project = tempfile::tempdir().unwrap();
+    let local = project.path().join(".claude/skills");
+    for name in ["a", "b", "c"] {
+        write(
+            &local,
+            name,
+            &format!("---\ndescription: About {name}\n---\nX.\n"),
+        );
+    }
+    let local_settings = json!({ "b": "name-only", "c": "bogus" });
+    let user_settings = json!({ "b": "off", "c": "user-invocable-only" });
+
+    let skills = Skills::load(&ExtensionRoots::new(project.path(), &[])).with_overrides(
+        SkillOverrides::from_settings([&local_settings, &user_settings]),
+    );
+
+    assert_eq!(skills.listing(), "- a: About a\n- b");
+    let c = skills.find("c").unwrap();
+    assert_eq!(skills.visibility(&c), Visibility::UserInvocableOnly);
+    assert_eq!(skills.command_names(), ["a", "b", "c"]);
+}
+
+#[test]
+fn a_reload_takes_the_skills_of_the_disk_and_tells_the_new_ones_once() {
+    let project = tempfile::tempdir().unwrap();
+    let local = project.path().join(".claude/skills");
+    write(&local, "old", "---\ndescription: Old\n---\nO.\n");
+    write(&local, "gone", "---\ndescription: Gone\n---\nG.\n");
+    let roots = ExtensionRoots::new(project.path(), &[]);
+    let skills = Skills::load(&roots);
+    std::fs::remove_dir_all(local.join("gone")).unwrap();
+    write(&local, "new", "---\ndescription: New\n---\nN.\n");
+
+    let reloaded = skills.reload(Skills::load(&roots)).unwrap();
+
+    assert_eq!(
+        reloaded.message(),
+        "Reloaded skills: 2 skills available (1 added, 1 removed)."
+    );
+    assert!(skills.find("new").is_some());
+    assert!(skills.find("gone").is_none());
+    assert_eq!(
+        skills.listing(),
+        "- gone: Gone\n- old: Old",
+        "the listing stays"
+    );
+    assert_eq!(
+        skills.untold().unwrap(),
+        format!("{}\n- new: New", arrivals::ALSO_AVAILABLE)
+    );
+    assert_eq!(skills.untold(), None);
+    assert_eq!(
+        skills.reload(Skills::load(&roots)).unwrap().message(),
+        "Reloaded skills: 2 skills available (none added or removed)."
+    );
+}

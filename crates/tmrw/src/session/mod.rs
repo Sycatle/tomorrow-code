@@ -253,9 +253,8 @@ impl Harness {
             audience,
             warnings,
         );
-        let mut extensions = subagents::Extensions::load(
-            &ExtensionRoots::new(&env.cwd, &user_dirs).with_plugins(plugins.parts(warnings)),
-        );
+        let roots = ExtensionRoots::new(&env.cwd, &user_dirs).with_plugins(plugins.parts(warnings));
+        let mut extensions = subagents::Extensions::load(&roots);
         if let Some(agents) = &cli.agents {
             warnings.extend(extensions.add_cli_agents(agents, &env.cwd, cli.print));
         }
@@ -263,6 +262,8 @@ impl Harness {
         if cli.disable_slash_commands {
             extensions.skills = Skills::default();
         }
+        extensions.skills = std::mem::take(&mut extensions.skills)
+            .with_overrides(skill_overrides(&project_root, config_dir.as_deref()));
         let project_root = permissions.project_root();
         let instructions = {
             // The instructions read the user's directories from the least specific.
@@ -429,6 +430,7 @@ impl Harness {
             project_root.clone(),
             services.mcp_control().roster(),
             permissions.skill_turns(),
+            commands::SkillSource::new(roots, permissions.clone()),
         );
         // Plan mode: its files beside the user's settings, as Claude Code's are in `~/.claude`.
         let plans_dir = tmrw_dir.as_ref().map(|dir| dir.join("plans"));
@@ -869,4 +871,24 @@ pub(crate) fn uuid() -> String {
 struct Followed {
     nested: Nested,
     changes: Changes,
+}
+
+/// The `skillOverrides` of the settings of the project `root` and of the user's `config_dir`,
+/// the most specific file first.
+fn skill_overrides(root: &Path, config_dir: Option<&Path>) -> tmrw_tools::SkillOverrides {
+    let Some(config_dir) = config_dir else {
+        return tmrw_tools::SkillOverrides::default();
+    };
+    let found = tmrw_policy::SettingsFiles::read(root, config_dir);
+    let settings = found
+        .files()
+        .iter()
+        .rev()
+        .filter_map(|file| serde_json::from_str::<serde_json::Value>(file.json()).ok())
+        .collect::<Vec<_>>();
+    tmrw_tools::SkillOverrides::from_settings(
+        settings
+            .iter()
+            .filter_map(|settings| settings.get("skillOverrides")),
+    )
 }

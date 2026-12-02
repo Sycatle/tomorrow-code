@@ -9,7 +9,9 @@ use std::process::Stdio;
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
-use super::{SkillDef, read_skills};
+use std::sync::Arc;
+
+use super::{SkillDef, SkillOverrides, read_skills};
 
 /// What the session learned of its skills since it started.
 #[derive(Debug, Default)]
@@ -20,6 +22,10 @@ pub(crate) struct Later {
     found: Vec<SkillDef>,
     /// The `skills` folders already looked at.
     scanned: HashSet<PathBuf>,
+    /// The skills and commands read again by `/reload-skills`, in place of those of the start.
+    reloaded: Option<Vec<SkillDef>>,
+    /// The skills `/reload-skills` added, not told to the model yet.
+    untold: Vec<SkillDef>,
 }
 
 impl Later {
@@ -29,6 +35,56 @@ impl Later {
 
     pub(crate) fn found(&self) -> &[SkillDef] {
         &self.found
+    }
+
+    /// The skills and commands of the session: those of the start, `start`, until a reload.
+    pub(crate) fn current<'a>(&'a self, start: &'a [SkillDef]) -> &'a [SkillDef] {
+        self.reloaded.as_deref().unwrap_or(start)
+    }
+
+    /// Takes `fresh`, the skills and commands read again, in place of the current ones. A skill
+    /// brings hooks only if the one of its name at the start, `start`, had some: hooks wait for
+    /// the session to start again.
+    pub(crate) fn reload(&mut self, start: &[SkillDef], fresh: Vec<SkillDef>) -> Reloaded {
+        let fresh = fresh
+            .into_iter()
+            .map(|def| {
+                let had_hooks = start
+                    .iter()
+                    .any(|known| known.name == def.name && known.hooks.is_some());
+                match had_hooks {
+                    true => def,
+                    false => SkillDef { hooks: None, ..def },
+                }
+            })
+            .collect::<Vec<_>>();
+        let available = |defs: &[SkillDef], activated: &HashSet<String>| {
+            defs.iter()
+                .filter(|def| !def.is_conditional() || activated.contains(def.name()))
+                .map(|def| def.name().to_owned())
+                .collect::<HashSet<_>>()
+        };
+        let before = available(self.current(start), &self.activated);
+        let after = available(&fresh, &self.activated);
+        self.untold.retain(|def| after.contains(def.name()));
+        self.untold.extend(
+            fresh
+                .iter()
+                .filter(|def| after.contains(def.name()) && !before.contains(def.name()))
+                .cloned(),
+        );
+        let reloaded = Reloaded {
+            available: after.len(),
+            added: after.difference(&before).count(),
+            removed: before.difference(&after).count(),
+        };
+        self.reloaded = Some(fresh);
+        reloaded
+    }
+
+    /// The skills a reload added that the model has not been told of.
+    pub(crate) fn untold(&mut self) -> Vec<SkillDef> {
+        std::mem::take(&mut self.untold)
     }
 
     /// Takes again what a past reminder said was available (`--continue`, `--resume`): the
@@ -65,7 +121,7 @@ impl Later {
             arrived.skills.extend(skills);
         }
         if let Ok(relative) = file.strip_prefix(cwd) {
-            for def in defs {
+            for def in self.reloaded.as_deref().unwrap_or(defs) {
                 if def.paths.is_empty() || self.activated.contains(def.name()) {
                     continue;
                 }
@@ -159,6 +215,37 @@ fn ignored_by_git(cwd: &Path, dir: &Path) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// What `/reload-skills` found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reloaded {
+    available: usize,
+    added: usize,
+    removed: usize,
+}
+
+impl Reloaded {
+    /// What `/reload-skills` answers, in Claude Code 2.1.330's words.
+    pub fn message(&self) -> String {
+        let changes = [(self.added, "added"), (self.removed, "removed")]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, what)| format!("{count} {what}"))
+            .collect::<Vec<_>>();
+        let changes = match changes.is_empty() {
+            true => "none added or removed".to_owned(),
+            false => changes.join(", "),
+        };
+        let skills = match self.available {
+            1 => "skill",
+            _ => "skills",
+        };
+        format!(
+            "Reloaded skills: {} {skills} available ({changes}).",
+            self.available
+        )
+    }
+}
+
 /// What a touched file brought.
 #[derive(Debug, Default)]
 pub struct Arrived {
@@ -167,9 +254,15 @@ pub struct Arrived {
     dirs: Vec<(String, Vec<String>)>,
     /// The skills that are available from now on.
     skills: Vec<SkillDef>,
+    /// How the settings show them.
+    overrides: Arc<SkillOverrides>,
 }
 
 impl Arrived {
+    pub(crate) fn shown_with(self, overrides: Arc<SkillOverrides>) -> Self {
+        Self { overrides, ..self }
+    }
+
     /// The skills that need approval before the model loads them.
     pub fn gated(&self) -> Vec<String> {
         self.skills
@@ -185,12 +278,16 @@ impl Arrived {
         let mut parts = self
             .dirs
             .iter()
-            .filter(|(_, names)| !names.is_empty())
             .map(|(dir, names)| {
                 let names = names
                     .iter()
+                    .filter(|name| self.overrides.shows(name))
                     .map(|name| format!("- {name}"))
                     .collect::<Vec<_>>();
+                (dir, names)
+            })
+            .filter(|(_, names)| !names.is_empty())
+            .map(|(dir, names)| {
                 format!(
                     "{DISCOVERED}{dir}, now available via the Skill tool:\n{}",
                     names.join("\n")
@@ -200,8 +297,7 @@ impl Arrived {
         let listed = self
             .skills
             .iter()
-            .filter(|def| def.is_model_invocable())
-            .map(SkillDef::listing_line)
+            .filter_map(|def| self.overrides.line(def))
             .collect::<Vec<_>>();
         if !listed.is_empty() {
             parts.push(format!("{ALSO_AVAILABLE}\n{}", listed.join("\n")));
