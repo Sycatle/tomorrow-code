@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::boundary::Boundary;
 use crate::rule::{Behavior, Rule, Source};
 use crate::sandbox::SandboxSettings;
 
@@ -17,6 +18,7 @@ pub(crate) struct Settings {
     pub(crate) directories: Vec<PathBuf>,
     /// `permissions.defaultMode`, by Claude Code's name for it.
     pub(crate) default_mode: Option<&'static str>,
+    pub(crate) boundary: Boundary,
 }
 
 /// The modes `permissions.defaultMode` may name.
@@ -63,6 +65,7 @@ impl Settings {
             rules: Vec::new(),
             directories: Vec::new(),
             default_mode: None,
+            boundary: Boundary::default(),
         };
         let Some(permissions) = settings.get("permissions") else {
             return Ok(parsed);
@@ -88,6 +91,7 @@ impl Settings {
                 .filter_map(|text| Rule::parse(behavior, source, anchor.to_path_buf(), text));
             parsed.rules.extend(rules);
         }
+        parsed.boundary = Boundary::parse(permissions)?;
         parsed.default_mode = permissions
             .get("defaultMode")
             .and_then(|value| default_mode(source, value));

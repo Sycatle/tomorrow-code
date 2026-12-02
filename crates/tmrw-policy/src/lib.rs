@@ -11,6 +11,7 @@
 //! an allow rule covers nothing.
 
 mod bash;
+mod boundary;
 mod confinement;
 mod decision;
 mod matching;
@@ -40,6 +41,7 @@ pub use rule::{Behavior, Source, split_entries};
 pub use sandbox::FilesystemRules;
 pub use settings::{SettingsFile, SettingsFiles};
 
+use boundary::{Boundary, Held};
 use matching::RuleSet;
 use readonly::Reach;
 use rule::Rule;
@@ -74,6 +76,8 @@ pub struct Policy {
     gated_skills: HashSet<String>,
     /// `permissions.defaultMode` of the most specific settings that set one, and their source.
     default_mode: Option<(Source, &'static str)>,
+    /// `blockWritesOutsideWorkingDirectories` and `blockReadsOutsideWorkingDirectories`.
+    boundary: Boundary,
 }
 
 /// The rules the skills invoked in a turn add to the policy until the next prompt: their
@@ -128,6 +132,7 @@ impl Policy {
             memory: None,
             gated_skills: HashSet::new(),
             default_mode: None,
+            boundary: Boundary::default(),
         }
     }
 
@@ -280,6 +285,7 @@ impl Policy {
             self.sandbox.replace_settings(sandbox);
         }
         self.rules.extend(settings.rules);
+        self.boundary.join(settings.boundary);
         // The files are not read from the least specific to the most (`~/.config/tmrw` comes
         // last): the source decides.
         if let Some(mode) = settings.default_mode
@@ -530,6 +536,48 @@ impl Policy {
             .all(|behavior| self.rules.hit(behavior, &read, input, workspace).is_none())
     }
 
+    /// What the working directories as a wall say about the call: a file tool outside them is
+    /// refused, a shell command that reads outside is asked about in every mode, unless a
+    /// `Read` allow rule covers what it reads. The session's plan file and the memory folder
+    /// stay open.
+    fn boundary_holds(
+        &self,
+        tool: &str,
+        input: &Value,
+        call: &units::Call,
+        workspace: &Workspace,
+        plan: Option<&Path>,
+    ) -> Option<Decision> {
+        let shell = tool::ToolKind::of(tool) == tool::ToolKind::Bash;
+        if let Some(Held::Refused(reason)) = self.boundary.holds_raw(tool, input) {
+            return Some(Decision::Deny(reason.to_owned()));
+        }
+        for unit in &call.units {
+            if Self::is_plan_file(unit, input, plan) || self.is_memory_file(unit, input) {
+                continue;
+            }
+            let asked = match self.boundary.holds(workspace, tool, unit) {
+                Some(Held::Refused(reason)) => return Some(Decision::Deny(reason.to_owned())),
+                Some(Held::Asked) => !self.rules.allowed_by_rule(unit, input, workspace),
+                // A read-only command reads its operands: outside, it no longer passes freely.
+                None => {
+                    shell
+                        && self.boundary.blocks_reads()
+                        && matches!(&unit.subject,
+                            Subject::Command(command) if command.read_only().is_some())
+                        && !self.reads_only(unit, call, input, workspace)
+                }
+            };
+            if asked {
+                return Some(
+                    self.mode
+                        .resolve_ask(Boundary::reads_message().to_owned(), AskKind::Mode),
+                );
+            }
+        }
+        None
+    }
+
     fn check_in(
         &self,
         tool: &str,
@@ -555,6 +603,9 @@ impl Policy {
                     requested.display()
                 ));
             }
+        }
+        if let Some(decision) = self.boundary_holds(tool, input, &call, workspace, plan) {
+            return decision;
         }
         for behavior in [Behavior::Deny, Behavior::Ask] {
             for unit in &call.units {

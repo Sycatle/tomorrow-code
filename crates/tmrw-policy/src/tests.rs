@@ -1884,3 +1884,96 @@ fn the_most_specific_settings_name_the_default_mode_and_a_project_cannot_bypass(
     }
     assert_eq!(read(&[(Source::User, "yolo")]), None);
 }
+
+// --- blockWritesOutsideWorkingDirectories, blockReadsOutsideWorkingDirectories ---------------------
+
+fn walled(mode: Mode, allow: &[&str]) -> Policy {
+    let mut policy = make(
+        mode,
+        Rules {
+            allow,
+            ..Rules::default()
+        },
+    );
+    let wall = json!({ "permissions": {
+        "blockWritesOutsideWorkingDirectories": true,
+        "blockReadsOutsideWorkingDirectories": true,
+    }});
+    policy
+        .add_settings(Source::Project, Path::new(CWD), &wall.to_string())
+        .unwrap();
+    // A later file cannot take it back.
+    let off = json!({ "permissions": { "blockWritesOutsideWorkingDirectories": false }});
+    policy
+        .add_settings(Source::Local, Path::new(CWD), &off.to_string())
+        .unwrap();
+    policy
+}
+
+#[test]
+fn the_wall_refuses_file_tools_outside_in_every_mode_whatever_the_rules() {
+    for mode in [Mode::Default, Mode::AcceptEdits, Mode::BypassPermissions] {
+        let policy = walled(mode, &["Edit", "Read", "Write"]);
+        for decision in [
+            edit(&policy, "/etc/hosts"),
+            edit(&policy, "../other/a"),
+            read(&policy, "/etc/passwd"),
+            policy.check("Grep", &json!({ "pattern": "x", "path": "/etc" })),
+        ] {
+            assert!(is_deny(&decision), "{decision:?} {mode:?}");
+        }
+        let Decision::Deny(reason) = edit(&policy, "/tmp/x") else {
+            panic!()
+        };
+        assert!(reason.starts_with("Writes outside the working directories are blocked"));
+        // Settings files are refused inside the working directories too.
+        assert!(
+            is_deny(&edit(&policy, ".claude/settings.local.json")),
+            "{mode:?}"
+        );
+        assert!(is_deny(&edit(&policy, ".tmrw/tmrw.jsonc")), "{mode:?}");
+        assert!(is_allow(&read(&policy, "src/a.rs")), "{mode:?}");
+        // A `..` may go through a link the text does not show.
+        assert!(is_deny(&edit(&policy, "src/../a.rs")), "{mode:?}");
+    }
+}
+
+#[test]
+fn the_wall_follows_a_dangling_link_to_where_a_write_would_create_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let work = root.join("work");
+    std::fs::create_dir_all(work.join(".claude")).unwrap();
+    std::os::unix::fs::symlink(root.join("outside/new"), work.join("out")).unwrap();
+    std::os::unix::fs::symlink(work.join(".claude/settings.json"), work.join("conf")).unwrap();
+    let mut policy = Policy::new(Mode::BypassPermissions, &work, Some(Path::new(HOME)));
+    let wall = json!({ "permissions": { "blockWritesOutsideWorkingDirectories": true }});
+    policy
+        .add_settings(Source::Project, &work, &wall.to_string())
+        .unwrap();
+    let write = |path: &Path| {
+        policy.check(
+            "Write",
+            &json!({ "file_path": path.to_str().unwrap(), "content": "x" }),
+        )
+    };
+    assert!(is_deny(&write(&work.join("out"))));
+    assert!(is_deny(&write(&work.join("conf"))));
+    assert!(is_allow(&write(&work.join("in.txt"))));
+}
+
+#[test]
+fn the_wall_asks_for_a_shell_read_outside_even_in_bypass_unless_a_read_rule_allows_it() {
+    let bypass = walled(Mode::BypassPermissions, &[]);
+    assert!(is_ask(&bash(&bypass, "cat /etc/passwd")));
+    assert!(is_ask(&bash(&bypass, "wc -l < /etc/passwd")));
+    assert!(is_allow(&bash(&bypass, "cat a")));
+    assert!(is_ask(&bash(&bypass, "cat < ~/.ssh/id_rsa")));
+    // A write by a shell command is the sandbox's business.
+    assert!(is_allow(&bash(&bypass, "echo x > /tmp/out")));
+    let allowed = walled(Mode::BypassPermissions, &["Read(//etc/**)"]);
+    assert!(is_allow(&bash(&allowed, "wc -l < /etc/passwd")));
+    let default = walled(Mode::Default, &[]);
+    assert!(is_ask(&bash(&default, "cat /etc/passwd")));
+    assert!(is_allow(&bash(&default, "git status")));
+}

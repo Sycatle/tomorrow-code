@@ -132,17 +132,33 @@ pub(crate) fn absolute(path: &str, cwd: &Path, home: Option<&Path>) -> PathBuf {
     folded
 }
 
+/// Links followed before a path counts as leading nowhere, as the kernel's limit.
+const MAX_LINKS: usize = 40;
+
 /// Where the path leads through symlinks: the deepest existing ancestor is resolved, the rest is
-/// kept as written.
+/// kept as written. A dangling link is followed to where it points, since writing through it
+/// creates its target.
 pub(crate) fn resolve(path: &Path) -> PathBuf {
+    resolve_within(path, MAX_LINKS)
+}
+
+fn resolve_within(path: &Path, links: usize) -> PathBuf {
     let mut missing = Vec::new();
     let mut existing = path;
     loop {
         if let Ok(real) = existing.canonicalize() {
-            return missing
-                .iter()
-                .rev()
-                .fold(real, |real, name| real.join(name));
+            return join_back(real, &missing);
+        }
+        let dangling = existing
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_symlink());
+        if dangling
+            && links > 0
+            && let Ok(target) = std::fs::read_link(existing)
+        {
+            let parent = existing.parent().unwrap_or(Path::new("/"));
+            let target = absolute(&target.to_string_lossy(), parent, None);
+            return resolve_within(&join_back(target, &missing), links - 1);
         }
         match (existing.parent(), existing.file_name()) {
             (Some(parent), Some(name)) => {
@@ -152,6 +168,14 @@ pub(crate) fn resolve(path: &Path) -> PathBuf {
             _ => return path.to_path_buf(),
         }
     }
+}
+
+/// `base` with the names left out on the way up put back, the deepest last.
+fn join_back(base: PathBuf, missing: &[&std::ffi::OsStr]) -> PathBuf {
+    missing
+        .iter()
+        .rev()
+        .fold(base, |path, name| path.join(name))
 }
 
 /// The entries of the directory `dir`, at most `limit`: `Some(empty)` when it does not exist,
