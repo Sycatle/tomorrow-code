@@ -24,7 +24,7 @@ use crate::hooked::{
     ModelSwitch, Opening, SessionHooks, SessionStart, StopVerdict, reminder_block, text_blocks,
 };
 use crate::outputs::{OutputRoom, ToolOutputs};
-use crate::queue::PromptQueue;
+use crate::queue::{PromptQueue, Sent};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
 use crate::stagger::{PrefixKey, Warmer};
@@ -375,8 +375,19 @@ impl Queued {
     /// What `command` queues, the prompts it sends to `prompts` included.
     async fn taking(command: Command, prompts: &PromptQueue) -> Result<Option<Self>, Closed> {
         match command {
-            Command::Enqueue { text, images } => {
-                let id = prompts.push(text, images).await?;
+            Command::Enqueue {
+                text,
+                images,
+                after_turn,
+                prepared,
+            } => {
+                let sent = Sent {
+                    text,
+                    images,
+                    after_turn,
+                    prepared,
+                };
+                let id = prompts.push(sent).await?;
                 Ok(Some(Queued::Prompt(Prompt::Waiting(id))))
             }
             Command::Unqueue { id } => prompts.remove(id).await.map(|()| None),
@@ -394,15 +405,18 @@ enum Prompt {
 }
 
 impl Prompt {
-    /// Its text and images; `None` for a queued one that already steered a turn or was taken
-    /// out.
+    /// Its text and images; `None` for a queued one that already steered a turn, opened one
+    /// merged with another, or was taken out.
     async fn take(
         self,
         prompts: &PromptQueue,
     ) -> Result<Option<(String, Vec<ImageSource>)>, Closed> {
         match self {
             Prompt::Sent(text, images) => Ok(Some((text, images))),
-            Prompt::Waiting(id) => prompts.start(id).await,
+            Prompt::Waiting(id) => Ok(prompts
+                .start(id)
+                .await?
+                .map(|merged| (merged.read, merged.images))),
         }
     }
 }

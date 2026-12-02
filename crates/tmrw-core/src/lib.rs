@@ -104,11 +104,20 @@ pub enum Command {
     /// ([`Event::Queue`]) and steers the turn at its next safe point, between two tool calls; one
     /// with images, or one the turn ends before, is the prompt of the next turn. Either way
     /// [`Event::Delivered`] says when it reaches the model. Sent while the session waits, it
-    /// starts a turn at once, told the same way.
+    /// starts a turn at once, told the same way. The prompts still queued when a turn ends
+    /// open the next one together, merged into one prompt.
     Enqueue {
+        /// What the user typed: the queue, the recall and [`Event::Delivered`] show it.
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<ImageSource>,
+        /// Waits for the end of the turn instead of steering it (Ctrl+Q).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        after_turn: bool,
+        /// What the model reads in place of `text`, when the host prepared it: a `/command` it
+        /// expanded, the files an `@` mentions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prepared: Option<String>,
     },
     /// Takes the queued prompt `id` out of the queue unsent (to edit it, or drop it). One that
     /// already reached the model is ignored.

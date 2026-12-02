@@ -1090,7 +1090,7 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
     }
     for prompt in app.queued() {
         let first = prompt.text().lines().next().unwrap_or_default();
-        let line = narration::queued(lang, &clean(first));
+        let line = narration::queued(lang, &clean(first), prompt.after_turn());
         rows.push(Line::styled(
             format!(
                 "↳ {}",
@@ -1211,8 +1211,12 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         Some(Hint::TurnRunning) => Some("A turn is running: wait for it or press Esc"),
         Some(Hint::FilesBusy) => Some("The files are being read: wait for /undo or /diff"),
         Some(Hint::ShellRunning) => Some("A ! command is running: wait for it or press Esc"),
+        Some(Hint::Preparing) => Some(narration::preparing(app.lang())),
         None => None,
     };
+    // While the agent works, the key that holds a message for the end of the turn.
+    let keys = (hint.is_none() && app.is_running() && !app.dialog().is_open())
+        .then(|| narration::queue_key(app.lang()));
     let right = gauges(app);
     let right_width: usize = right.iter().map(|span| span.content.width()).sum();
     let budget = width.saturating_sub(right_width + 1);
@@ -1221,7 +1225,9 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         // has something to say.
         (None, None, Some(text)) => text.spans(budget),
         _ => {
-            let middle = hint.map_or(String::new(), |hint| format!("  {hint}"));
+            let middle = hint
+                .or(keys)
+                .map_or(String::new(), |hint| format!("  {hint}"));
             let text = format!("{left}{middle}");
             let text = if text.width() + right_width > width {
                 wrap::truncate(&text, budget)
@@ -1792,6 +1798,26 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_held_for_the_end_of_the_turn_says_so() {
+        let mut app = app();
+        team_at_work(&mut app);
+        app.on_event(&Event::Queue {
+            session_id: SessionId("s".into()),
+            prompts: serde_json::from_value(
+                serde_json::json!([{"id": 0, "text": "then the docs", "after_turn": true}]),
+            )
+            .unwrap(),
+        });
+
+        let screen = screen(&mut app, 80, 45);
+
+        assert!(
+            screen.contains("↳ after the turn: then the docs"),
+            "{screen}"
+        );
+    }
+
+    #[test]
     fn a_short_terminal_counts_the_queued_prompts() {
         let mut app = app();
         team_at_work(&mut app);
@@ -1982,6 +2008,7 @@ mod tests {
             screen.contains("◐ Waiting for the model · 0s · esc to interrupt"),
             "{screen}"
         );
+        assert!(screen.contains("ctrl+q queue after the turn"), "{screen}");
     }
 
     #[test]

@@ -51,6 +51,8 @@ pub enum Action {
     PasteImage,
     Newline,
     Submit,
+    /// Ctrl+Q: the input waits in the queue for the end of the turn instead of steering it.
+    QueueAfterTurn,
     Backspace,
     Delete,
     Left,
@@ -87,6 +89,8 @@ pub enum Hint {
     FilesBusy,
     /// The user sent a prompt or another `!` command while a `!` command runs.
     ShellRunning,
+    /// The user queued a command or a prompt that mentions files while another is prepared.
+    Preparing,
 }
 
 /// What the host tells the screen outside of the core's events: what its background work
@@ -178,8 +182,9 @@ pub struct App {
     commands: Option<Arc<dyn SlashCommands>>,
     /// A `/name` prompt sent, which the loop has not started loading.
     to_expand: Option<String>,
-    /// The images of the `/name` prompt the host loads.
-    expanding: Option<Vec<ImageSource>>,
+    /// The prompt the host loads (`/name`) or whose mentioned files the loop reads, until it is
+    /// ready to go.
+    preparing: Option<Preparing>,
     /// What `/login` and `/logout` act on, when the host has logins.
     login: Option<Arc<dyn Login>>,
     /// What `/mcp` acts on, when the host has MCP servers.
@@ -197,8 +202,22 @@ pub struct App {
     attachments: Attachments,
     /// The prompt whose mentioned files the loop of the screen has to read.
     mentions: Option<mentions::Job>,
-    /// The images of the prompt that waits for its mentioned files.
-    mentioning_images: Vec<ImageSource>,
+}
+
+/// A prompt the screen prepares before it goes: a `/name` the host loads, or the files an `@`
+/// mentions.
+#[derive(Debug)]
+struct Preparing {
+    images: Vec<ImageSource>,
+    /// Sent while a turn ran: it goes to the queue, as typed, once ready.
+    queued: Option<Queued>,
+}
+
+/// A prepared prompt bound for the queue.
+#[derive(Debug)]
+struct Queued {
+    typed: String,
+    after_turn: bool,
 }
 
 impl std::fmt::Debug for dyn PermissionControl {
@@ -248,7 +267,7 @@ impl App {
             shell: None,
             commands: None,
             to_expand: None,
-            expanding: None,
+            preparing: None,
             login: None,
             mcp: None,
             awaiting_code: false,
@@ -258,7 +277,6 @@ impl App {
             since: Instant::now(),
             attachments: Attachments::default(),
             mentions: None,
-            mentioning_images: Vec::new(),
         }
     }
 
@@ -795,23 +813,58 @@ impl App {
         if let Some(workspace) = &self.workspace {
             workspace.begin_turn();
         }
+        match self.prepare(text, images, None) {
+            Ok(()) => None,
+            Err((text, images)) => Some(self.prompt(text, images)),
+        }
+    }
+
+    /// Whether `text` needs preparing before it goes: a skill or command, or mentioned files.
+    fn needs_preparing(&self, text: &str) -> bool {
+        skills::invoked(text).is_some_and(|name| self.knows_command(name))
+            || !mentions::mentioned(text).is_empty()
+    }
+
+    /// Starts preparing `text` when it needs it; gives it back when it does not.
+    fn prepare(
+        &mut self,
+        text: String,
+        images: Vec<ImageSource>,
+        queued: Option<Queued>,
+    ) -> Result<(), (String, Vec<ImageSource>)> {
         // A skill or command: the host loads it, away from the screen's thread, since its body
         // may run commands.
         if skills::invoked(&text).is_some_and(|name| self.knows_command(name)) {
             self.to_expand = Some(text);
-            self.expanding = Some(images);
-            return None;
-        }
         // The files the prompt mentions go after it, the notes before it. Reading the files is
         // left to the loop, which does it away from the screen's thread.
-        if !mentions::mentioned(&text).is_empty() {
+        } else if !mentions::mentioned(&text).is_empty() {
             let root = PathBuf::from(&self.header.cwd);
             let job = mentions::Job::new(root, text, self.control.clone());
             self.mentions = Some(job.with_mcp(self.mcp.clone()));
-            self.mentioning_images = images;
+        } else {
+            return Err((text, images));
+        }
+        self.preparing = Some(Preparing { images, queued });
+        Ok(())
+    }
+
+    /// The prepared prompt goes: to the queue when it was sent during a turn, else as the prompt
+    /// of a turn. `None` when the agent stopped in the meantime, or nothing waited.
+    fn prepared(&mut self, text: String) -> Option<Command> {
+        let Preparing { images, queued } = self.preparing.take()?;
+        if self.stopped {
             return None;
         }
-        Some(self.prompt(text, images))
+        Some(match queued {
+            None => self.prompt(text, images),
+            Some(Queued { typed, after_turn }) => Command::Enqueue {
+                text: typed,
+                images,
+                after_turn,
+                prepared: Some(self.noted(text)),
+            },
+        })
     }
 
     /// The prompt and its images, with the notes that wait for it before it.
@@ -831,25 +884,42 @@ impl App {
         format!("{}\n\n{text}", notes.collect::<Vec<_>>().join("\n"))
     }
 
-    /// The input, sent while a turn runs: the core queues it and it steers the turn. A command
-    /// or a prompt that mentions files waits for the turn to end, since the screen prepares it.
-    fn enqueue(&mut self) -> Option<Command> {
+    /// The input, sent while a turn runs: the core queues it and it steers the turn, or waits
+    /// for its end when `after_turn` (Ctrl+Q) or when it is a command. A command or a prompt that
+    /// mentions files is prepared first, one at a time, and queued as typed once ready.
+    fn enqueue(&mut self, after_turn: bool) -> Option<Command> {
         let typed = self.composer.text();
         if typed.trim().is_empty() {
             return None;
         }
-        if skills::invoked(&typed).is_some_and(|name| self.knows_command(name))
-            || !mentions::mentioned(&typed).is_empty()
-        {
-            self.hint = Some(Hint::TurnRunning);
+        if self.preparing.is_some() && self.needs_preparing(&typed) {
+            self.hint = Some(Hint::Preparing);
             return None;
         }
         let text = self.composer.take();
-        let attached = self.attachments.take_in(&text);
+        let images = self
+            .attachments
+            .take_in(&text)
+            .iter()
+            .map(images::Image::source)
+            .collect();
         self.viewport.follow();
+        // A command runs after the turn, as in Claude Code: it never steers.
+        let queued = Queued {
+            typed: text.clone(),
+            after_turn: after_turn
+                || skills::invoked(&text).is_some_and(|name| self.knows_command(name)),
+        };
+        let (text, images) = match self.prepare(text, images, Some(queued)) {
+            Ok(()) => return None,
+            Err(unprepared) => unprepared,
+        };
+        let prepared = (!self.notes.is_empty()).then(|| self.noted(text.clone()));
         Some(Command::Enqueue {
-            text: self.noted(text),
-            images: attached.iter().map(images::Image::source).collect(),
+            text,
+            images,
+            after_turn,
+            prepared,
         })
     }
 
@@ -872,12 +942,15 @@ impl App {
     /// The host loaded the `/name` prompt: what the model gets goes out, or the answer shows and
     /// the turn ends. `None` when the agent stopped in the meantime, or nothing waited.
     pub(crate) fn finish_expansion(&mut self, expanded: Expanded) -> Option<Command> {
-        let images = self.expanding.take()?;
         match expanded {
-            Expanded::Prompt(text) => (!self.stopped).then(|| self.prompt(text, images)),
+            Expanded::Prompt(text) => self.prepared(text),
             Expanded::Local(text) => {
+                let preparing = self.preparing.take()?;
                 self.notice(Level::Info, text);
-                self.turn_started = None;
+                // A queued command answered without the model leaves the turn that runs be.
+                if preparing.queued.is_none() {
+                    self.turn_started = None;
+                }
                 None
             }
         }
@@ -891,8 +964,7 @@ impl App {
     /// The files are read: `text` is the prompt followed by them, and goes out. `None` when the
     /// agent stopped in the meantime.
     pub(crate) fn finish_mentions(&mut self, text: String) -> Option<Command> {
-        let images = std::mem::take(&mut self.mentioning_images);
-        (!self.stopped).then(|| self.prompt(text, images))
+        self.prepared(text)
     }
 
     /// Takes an event of the core.
@@ -1037,7 +1109,9 @@ impl App {
             Action::Paste(text) => self.paste(&text),
             Action::PasteImage => self.paste_clipboard_image(),
             Action::Newline => self.composer.newline(),
-            Action::Submit => return self.submit(),
+            Action::Submit => return self.submit(false),
+            // With no turn running, Ctrl+Q sends as Enter does.
+            Action::QueueAfterTurn => return self.submit(true),
             Action::Backspace => self.composer.backspace(),
             Action::Delete => self.composer.delete(),
             Action::Left => self.composer.left(),
@@ -1345,7 +1419,9 @@ impl App {
             Suggestions::compute(&self.composer, &slash::catalog(), self.files.as_ref());
     }
 
-    fn submit(&mut self) -> Option<Command> {
+    /// Enter, or Ctrl+Q (`after_turn`): during a turn, the input waits for its end instead of
+    /// steering it.
+    fn submit(&mut self, after_turn: bool) -> Option<Command> {
         if self.composer.continue_line() || self.composer.is_empty() {
             return None;
         }
@@ -1375,8 +1451,8 @@ impl App {
         if self.stopped {
             return None;
         }
-        if self.is_running() || !self.queue.is_empty() {
-            return self.enqueue();
+        if self.is_running() || !self.queue.is_empty() || self.preparing.is_some() {
+            return self.enqueue(after_turn);
         }
         if self.busy.is_some() {
             self.hint = Some(Hint::FilesBusy);
@@ -1515,12 +1591,35 @@ mod tests {
             app.apply(Action::Submit),
             Some(Command::Enqueue {
                 text: "two".into(),
-                images: Vec::new()
+                images: Vec::new(),
+                after_turn: false,
+                prepared: None,
             })
         );
 
         assert!(app.composer().is_empty());
         assert_eq!(app.conversation().entries().len(), 1, "the core shows it");
+    }
+
+    #[test]
+    fn ctrl_q_holds_the_prompt_for_the_end_of_the_turn_and_sends_when_idle() {
+        let mut app = app();
+        type_text(&mut app, "one");
+        assert!(matches!(
+            app.apply(Action::QueueAfterTurn),
+            Some(Command::Prompt { .. })
+        ));
+        type_text(&mut app, "two");
+
+        assert_eq!(
+            app.apply(Action::QueueAfterTurn),
+            Some(Command::Enqueue {
+                text: "two".into(),
+                images: Vec::new(),
+                after_turn: true,
+                prepared: None,
+            })
+        );
     }
 
     /// The queue the core tells of, with the prompts `texts`.
@@ -1551,17 +1650,30 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_that_mentions_files_waits_for_the_turn_and_says_why() {
+    fn a_prompt_that_mentions_files_is_read_then_queued_as_typed() {
         let mut app = app();
         type_text(&mut app, "one");
         app.apply(Action::Submit);
         type_text(&mut app, "read @src/main.rs");
 
         assert_eq!(app.apply(Action::Submit), None);
+        assert!(app.take_mentions().is_some());
+        type_text(&mut app, "and @b.rs");
+        assert_eq!(app.apply(Action::QueueAfterTurn), None);
+        assert_eq!(app.hint(), Some(Hint::Preparing), "one at a time");
+        assert_eq!(app.composer().text(), "and @b.rs");
 
-        assert_eq!(app.hint(), Some(Hint::TurnRunning));
-        app.apply(Action::Left);
-        assert_eq!(app.hint(), None);
+        assert_eq!(
+            app.finish_mentions("read @src/main.rs\n<main.rs>".into()),
+            Some(Command::Enqueue {
+                text: "read @src/main.rs".into(),
+                images: Vec::new(),
+                after_turn: false,
+                prepared: Some("read @src/main.rs\n<main.rs>".into()),
+            })
+        );
+        assert!(app.is_running(), "the turn still runs");
+        assert_eq!(app.conversation().entries().len(), 1, "the core shows it");
     }
 
     #[test]

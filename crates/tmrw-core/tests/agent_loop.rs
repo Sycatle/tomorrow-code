@@ -678,6 +678,8 @@ async fn a_prompt_sent_during_a_turn_steers_it_after_the_tools_and_one_sent_idle
     let enqueue = |text: &str| Command::Enqueue {
         text: text.into(),
         images: Vec::new(),
+        after_turn: false,
+        prepared: None,
     };
     core.commands.send(enqueue("also the CLI")).await.unwrap();
     let events = core.turn().await;

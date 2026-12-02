@@ -1,7 +1,8 @@
 //! The prompts the user sends while a turn runs: each waits in a queue the host shows, until it
 //! reaches the model. A prompt steers the turn that runs by default: it joins the next results of
 //! tools, the safe point between two calls (as Claude Code does). One the turn ends before is the
-//! prompt of the next turn.
+//! prompt of the next turn. One sent to wait for the end of the turn (Ctrl+Q) never steers it.
+//! The prompts still waiting when a turn ends open the next one together, merged into one.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -17,6 +18,9 @@ use crate::{Event, SessionId};
 pub struct QueuedPrompt {
     id: u64,
     text: String,
+    /// It waits for the end of the turn instead of steering it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    after_turn: bool,
 }
 
 impl QueuedPrompt {
@@ -25,9 +29,23 @@ impl QueuedPrompt {
         self.id
     }
 
+    /// What the user typed.
     pub fn text(&self) -> &str {
         &self.text
     }
+
+    /// Whether it waits for the end of the turn instead of steering it.
+    pub fn after_turn(&self) -> bool {
+        self.after_turn
+    }
+}
+
+/// A prompt the host sends to the queue ([`crate::Command::Enqueue`]).
+pub(crate) struct Sent {
+    pub(crate) text: String,
+    pub(crate) images: Vec<ImageSource>,
+    pub(crate) after_turn: bool,
+    pub(crate) prepared: Option<String>,
 }
 
 /// How a queued prompt reached the model.
@@ -43,6 +61,28 @@ pub enum Delivery {
 struct Waiting {
     prompt: QueuedPrompt,
     images: Vec<ImageSource>,
+    /// What the model reads, when it is not what the user typed.
+    prepared: Option<String>,
+}
+
+impl Waiting {
+    /// It may join the turn that runs: no image, and not held for the end of the turn.
+    fn steers(&self) -> bool {
+        self.images.is_empty() && !self.prompt.after_turn
+    }
+
+    /// What the model reads.
+    fn read(self) -> String {
+        self.prepared.unwrap_or(self.prompt.text)
+    }
+}
+
+/// The prompt a turn opens with: the queued ones merged, as the user typed them and as the model
+/// reads them.
+pub(crate) struct Merged {
+    pub(crate) shown: String,
+    pub(crate) read: String,
+    pub(crate) images: Vec<ImageSource>,
 }
 
 #[derive(Default)]
@@ -70,14 +110,19 @@ impl PromptQueue {
     }
 
     /// Queues a prompt; returns what names it.
-    pub(crate) async fn push(&self, text: String, images: Vec<ImageSource>) -> Result<u64, Closed> {
+    pub(crate) async fn push(&self, sent: Sent) -> Result<u64, Closed> {
         let id = {
             let mut queue = self.lock();
             let id = queue.next;
             queue.next += 1;
             queue.waiting.push(Waiting {
-                prompt: QueuedPrompt { id, text },
-                images,
+                prompt: QueuedPrompt {
+                    id,
+                    text: sent.text,
+                    after_turn: sent.after_turn,
+                },
+                images: sent.images,
+                prepared: sent.prepared,
             });
             id
         };
@@ -94,48 +139,60 @@ impl PromptQueue {
         Ok(())
     }
 
-    /// The prompt `id`, out of the queue, as the prompt of the turn that starts; `None` when it
-    /// already left it.
-    pub(crate) async fn start(
-        &self,
-        id: u64,
-    ) -> Result<Option<(String, Vec<ImageSource>)>, Closed> {
-        let Some(Waiting { prompt, images }) = self.take(id) else {
-            return Ok(None);
+    /// The prompt of the turn that starts: `id` and every prompt still waiting with it, out of
+    /// the queue, merged in order; `None` when `id` already left it.
+    pub(crate) async fn start(&self, id: u64) -> Result<Option<Merged>, Closed> {
+        let waiting = {
+            let mut queue = self.lock();
+            if !queue.waiting.iter().any(|waiting| waiting.prompt.id == id) {
+                return Ok(None);
+            }
+            std::mem::take(&mut queue.waiting)
         };
-        self.delivered(prompt.text.clone(), Delivery::Turn).await?;
+        let mut shown = Vec::with_capacity(waiting.len());
+        let mut read = Vec::with_capacity(waiting.len());
+        let mut images = Vec::new();
+        for mut each in waiting {
+            images.append(&mut each.images);
+            shown.push(each.prompt.text.clone());
+            read.push(each.read());
+        }
+        let merged = Merged {
+            shown: shown.join("\n"),
+            read: read.join("\n"),
+            images,
+        };
+        self.delivered(merged.shown.clone(), Delivery::Turn).await?;
         self.changed().await?;
-        Ok(Some((prompt.text, images)))
+        Ok(Some(merged))
     }
 
     /// The prompts that steer the turn at this safe point, out of the queue, as the blocks that
-    /// follow the results of the tools. A prompt with images waits for a turn of its own.
+    /// follow the results of the tools. A prompt with images, or held for the end of the turn,
+    /// waits for a turn of its own.
     pub(crate) async fn steer(&self) -> Result<Vec<ContentBlock>, Closed> {
         let steered = {
             let mut queue = self.lock();
-            if queue
-                .waiting
-                .iter()
-                .all(|waiting| !waiting.images.is_empty())
-            {
+            if !queue.waiting.iter().any(Waiting::steers) {
                 return Ok(Vec::new());
             }
             let (steered, kept) = std::mem::take(&mut queue.waiting)
                 .into_iter()
-                .partition::<Vec<_>, _>(|waiting| waiting.images.is_empty());
+                .partition::<Vec<_>, _>(Waiting::steers);
             queue.waiting = kept;
             steered
         };
         let mut blocks = Vec::with_capacity(steered.len());
-        for Waiting { prompt, .. } in steered {
+        for waiting in steered {
+            let shown = waiting.prompt.text.clone();
             blocks.push(ContentBlock::Text {
                 text: format!(
                     "<system-reminder>\nThe user sent the following message:\n{}\n\nPlease \
                      address this message and continue with your tasks.\n</system-reminder>",
-                    prompt.text
+                    waiting.read()
                 ),
             });
-            self.delivered(prompt.text, Delivery::Steered).await?;
+            self.delivered(shown, Delivery::Steered).await?;
         }
         self.changed().await?;
         Ok(blocks)
@@ -191,6 +248,15 @@ mod tests {
         (PromptQueue::new(SessionId("s".into()), events), received)
     }
 
+    fn sent(text: &str) -> Sent {
+        Sent {
+            text: text.into(),
+            images: Vec::new(),
+            after_turn: false,
+            prepared: None,
+        }
+    }
+
     fn texts(event: Event) -> Vec<String> {
         match event {
             Event::Queue { prompts, .. } => prompts.iter().map(|p| p.text().to_owned()).collect(),
@@ -201,13 +267,16 @@ mod tests {
     #[tokio::test]
     async fn a_prompt_steers_the_turn_and_one_with_images_waits_for_its_own() {
         let (queue, mut events) = queue();
-        queue.push("also the CLI".into(), Vec::new()).await.ok();
+        queue.push(sent("also the CLI")).await.ok();
         let image = ImageSource::Base64 {
             media_type: "image/png".into(),
             data: "AA==".into(),
         };
         let pictured = queue
-            .push("this one".into(), vec![image])
+            .push(Sent {
+                images: vec![image],
+                ..sent("this one")
+            })
             .await
             .ok()
             .unwrap();
@@ -229,18 +298,17 @@ mod tests {
         );
         assert_eq!(texts(events.recv().await.unwrap()), ["this one"]);
         let started = queue.start(pictured).await.ok().unwrap().unwrap();
-        assert_eq!((started.0.as_str(), started.1.len()), ("this one", 1));
+        assert_eq!(
+            (started.read.as_str(), started.images.len()),
+            ("this one", 1)
+        );
         assert!(queue.start(pictured).await.ok().unwrap().is_none());
     }
 
     #[tokio::test]
     async fn a_removed_prompt_leaves_the_queue_unsent() {
         let (queue, mut events) = queue();
-        let id = queue
-            .push("never mind".into(), Vec::new())
-            .await
-            .ok()
-            .unwrap();
+        let id = queue.push(sent("never mind")).await.ok().unwrap();
         events.recv().await;
 
         queue.remove(id).await.ok();
@@ -248,5 +316,47 @@ mod tests {
         assert!(texts(events.recv().await.unwrap()).is_empty());
         assert!(queue.steer().await.ok().unwrap().is_empty());
         assert!(events.try_recv().is_err(), "nothing to tell");
+    }
+
+    #[tokio::test]
+    async fn a_prompt_held_for_the_end_never_steers_and_what_waits_opens_one_turn_merged() {
+        let (queue, mut events) = queue();
+        let held = queue
+            .push(Sent {
+                after_turn: true,
+                ..sent("then the docs")
+            })
+            .await
+            .ok()
+            .unwrap();
+        queue
+            .push(Sent {
+                prepared: Some("read @a.rs\n<file a.rs>".into()),
+                after_turn: true,
+                ..sent("read @a.rs")
+            })
+            .await
+            .ok();
+        let queued = events.recv().await;
+        assert!(
+            matches!(&queued, Some(Event::Queue { prompts, .. }) if prompts[0].after_turn()),
+            "{queued:?}"
+        );
+        events.recv().await;
+
+        assert!(queue.steer().await.ok().unwrap().is_empty());
+        let merged = queue.start(held).await.ok().unwrap().unwrap();
+
+        assert_eq!(merged.shown, "then the docs\nread @a.rs");
+        assert_eq!(merged.read, "then the docs\nread @a.rs\n<file a.rs>");
+        assert_eq!(
+            events.recv().await,
+            Some(Event::Delivered {
+                session_id: SessionId("s".into()),
+                text: merged.shown,
+                delivery: Delivery::Turn,
+            })
+        );
+        assert!(texts(events.recv().await.unwrap()).is_empty());
     }
 }

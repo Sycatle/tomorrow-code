@@ -15,6 +15,7 @@ use crate::app::Action;
 /// The names of the actions. Those Claude Code has keep its name.
 const ACTIONS: &[(&str, Action)] = &[
     ("chat:submit", Action::Submit),
+    ("chat:queueAfterTurn", Action::QueueAfterTurn),
     ("chat:newline", Action::Newline),
     ("chat:cycleMode", Action::CycleMode),
     ("chat:imagePaste", Action::PasteImage),
@@ -39,6 +40,7 @@ const ACTIONS: &[(&str, Action)] = &[
 const DEFAULTS: &[(&str, &str)] = &[
     ("enter", "chat:submit"),
     ("ctrl+enter", "chat:submit"),
+    ("ctrl+q", "chat:queueAfterTurn"),
     ("shift+enter", "chat:newline"),
     ("alt+enter", "chat:newline"),
     ("ctrl+j", "chat:newline"),

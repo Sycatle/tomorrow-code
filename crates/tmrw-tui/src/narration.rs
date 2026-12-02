@@ -37,6 +37,15 @@ const WAITS: Localized = Localized::new("t'attend", "waits for you");
 const AGENTS: Localized = Localized::new("{} agents", "{} agents");
 const AGENT: Localized = Localized::new("1 agent", "1 agent");
 const QUEUED: Localized = Localized::new("en file : {}", "queued: {}");
+const QUEUED_AFTER: Localized = Localized::new("après le tour : {}", "after the turn: {}");
+const QUEUE_KEY: Localized = Localized::new(
+    "ctrl+q en file après le tour",
+    "ctrl+q queue after the turn",
+);
+const PREPARING: Localized = Localized::new(
+    "Un message se prépare : attends-le",
+    "A message is being prepared: wait for it",
+);
 const QUEUED_COUNT: Localized = Localized::new("{} en file", "{} queued");
 const PACE: Localized = Localized::new(
     "à ce rythme : limite à {}, {} avant la remise à zéro",
@@ -142,9 +151,22 @@ pub fn more_failures(lang: Lang, count: usize) -> String {
     fill(MORE_FAILURES, lang, count)
 }
 
-/// `queued: also check the CLI`.
-pub fn queued(lang: Lang, text: &str) -> String {
-    fill(QUEUED, lang, text)
+/// `queued: also check the CLI`, or `after the turn: …` for one held for the end of the turn.
+pub fn queued(lang: Lang, text: &str, after_turn: bool) -> String {
+    match after_turn {
+        true => fill(QUEUED_AFTER, lang, text),
+        false => fill(QUEUED, lang, text),
+    }
+}
+
+/// The key that holds the input for the end of the turn, while the agent works.
+pub fn queue_key(lang: Lang) -> &'static str {
+    QUEUE_KEY.get(lang)
+}
+
+/// A command or a prompt with mentions is still prepared: another one waits for it.
+pub fn preparing(lang: Lang) -> &'static str {
+    PREPARING.get(lang)
 }
 
 /// `2 queued`.
