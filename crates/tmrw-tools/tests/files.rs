@@ -10,6 +10,7 @@ struct Session {
     read: Read,
     edit: Edit,
     write: Write,
+    files: FileState,
 }
 
 impl Session {
@@ -19,7 +20,8 @@ impl Session {
             dir: tempfile::tempdir().unwrap(),
             read: Read::new(files.clone()),
             edit: Edit::new(files.clone()),
-            write: Write::new(files),
+            write: Write::new(files.clone()),
+            files,
         }
     }
 
@@ -238,6 +240,37 @@ async fn write_creates_files_and_overwrites_only_after_a_read() {
         .unwrap();
     assert!(out.contains("overwritten"), "{out}");
     assert_eq!(std::fs::read_to_string(&other).unwrap(), "new");
+}
+
+/// After an edit of the context, an earlier read may be gone from the conversation: the next one
+/// gives the content, not a notice or a diff against what the model no longer sees (#187).
+#[tokio::test]
+async fn after_an_edit_of_the_context_a_read_gives_the_content_again() {
+    let session = Session::new();
+    let body = (1..=40).map(|n| format!("line {n}\n")).collect::<String>();
+    let path = session.file("a.txt", &body);
+    read(&session, &path).await.unwrap();
+
+    session.files.context_edited();
+    let again = read(&session, &path).await.unwrap();
+    assert!(again.contains("    40\tline 40"), "{again}");
+    assert!(
+        read(&session, &path).await.unwrap().contains("unchanged"),
+        "the read just made is in the conversation"
+    );
+
+    session.files.context_edited();
+    std::fs::write(&path, body.replace("line 7\n", "line seven\n")).unwrap();
+    let changed = read(&session, &path).await.unwrap();
+    assert!(changed.contains("     7\tline seven"), "{changed}");
+
+    // What was seen still guards an edit: the file was read, and has not changed since.
+    session.files.context_edited();
+    session
+        .edit
+        .call(json!({ "file_path": path, "old_string": "line seven", "new_string": "line 7" }))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

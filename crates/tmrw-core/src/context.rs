@@ -699,7 +699,7 @@ impl Session {
             .expect("a masking applies to any conversation");
         self.cache.edited(id);
         self.budget.masked(plan.freed, self.history.bytes());
-        self.journal_edit(&edit).await;
+        self.record_edit(&edit).await;
         Ok(())
     }
 
@@ -871,7 +871,7 @@ impl Session {
         self.budget
             .compacted(self.history.bytes(), self.history.frozen_bytes());
         let tokens_after = self.tokens();
-        self.journal_edit(&edit.leaving(tokens_after)).await;
+        self.record_edit(&edit.leaving(tokens_after)).await;
         Ok(Event::Compacted {
             session_id: self.id.clone(),
             trigger,
@@ -1077,7 +1077,7 @@ impl Session {
         self.budget
             .compacted(self.history.bytes(), self.history.frozen_bytes());
         let tokens_after = self.tokens();
-        self.journal_edit(&edit.leaving(tokens_after)).await;
+        self.record_edit(&edit.leaving(tokens_after)).await;
         (self.history.chapter(), tokens_after)
     }
 
@@ -1090,7 +1090,7 @@ impl Session {
         };
         // The chapter `abandon_chapter` names is the open one.
         self.history.apply(&edit).ok()?;
-        self.journal_edit(&edit).await;
+        self.record_edit(&edit).await;
         // The entry that is left is the prefix of the chapter, not of this conversation.
         self.cache.cooled();
         self.budget
@@ -1194,7 +1194,7 @@ impl Session {
         self.history
             .apply(&edit)
             .expect("a pin applies to any conversation");
-        self.journal_edit(&edit).await;
+        self.record_edit(&edit).await;
     }
 
     /// `/autocompact`.
@@ -1217,7 +1217,9 @@ impl Session {
             .tokens(self.history.bytes(), &self.system, &self.specs)
     }
 
-    async fn journal_edit(&self, edit: &ContextEdit) {
+    /// Tells the tools that the context changed, then journals `edit`.
+    async fn record_edit(&self, edit: &ContextEdit) {
+        self.tools.context_edited();
         if let Some(journal) = &self.journal {
             journal.edit(&self.id, edit).await;
         }

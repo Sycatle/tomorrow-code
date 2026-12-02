@@ -390,6 +390,7 @@ impl Host {
             tools.disable(name);
         }
         let files = FileState::default();
+        tools.track_files(files.clone());
         let mut read = Read::new(files.clone());
         if !(capabilities.images && capabilities.tool_result_media) {
             read = read.without_media();

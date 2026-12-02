@@ -263,6 +263,8 @@ pub struct ToolRegistry {
     shared_specs: Mutex<Option<SharedSpecs>>,
     /// Tools this client does not offer: a call to one is told so, not that it is unknown.
     disabled: Vec<String>,
+    /// What the file tools of this registry have seen, told when the context is edited.
+    files: Option<FileState>,
 }
 
 impl ToolRegistry {
@@ -274,11 +276,26 @@ impl ToolRegistry {
     pub fn core(cwd: impl Into<PathBuf>) -> Self {
         let cwd = cwd.into();
         let mut registry = Self::new();
-        registry.register(Read::new(FileState::default()));
+        let files = FileState::default();
+        registry.register(Read::new(files.clone()));
+        registry.track_files(files);
         registry.register(Grep::new(cwd.clone()));
         registry.register(Glob::new(cwd.clone()));
         registry.register(Bash::new(cwd));
         registry
+    }
+
+    /// `files` is what the file tools of this registry share: [`Self::context_edited`] tells it.
+    pub fn track_files(&mut self, files: FileState) {
+        self.files = Some(files);
+    }
+
+    /// The session edited the context of the conversation (a masking, a compaction, a chapter):
+    /// a read the model may no longer see does not stand for the file any more.
+    pub fn context_edited(&self) {
+        if let Some(files) = &self.files {
+            files.context_edited();
+        }
     }
 
     /// Names a tool this client does not offer (`claude -p` has no plan tools): a call to it

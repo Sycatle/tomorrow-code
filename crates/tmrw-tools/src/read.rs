@@ -311,7 +311,7 @@ impl Read {
             false => window.limit.unwrap_or(DEFAULT_LIMIT),
         };
         let previous = self.files.replace(path, &text, Some((start, limit))).await;
-        if let Some(previous) = previous {
+        if let Some(previous) = previous.filter(|previous| previous.shown) {
             if previous.matches(&text) {
                 if previous.window == Some((start, limit)) {
                     return Ok(format!(

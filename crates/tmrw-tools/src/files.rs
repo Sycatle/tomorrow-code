@@ -18,6 +18,9 @@ pub(crate) struct Seen {
     /// The first line and the line count of the Read that saw it; `None` when Edit or Write
     /// produced the content.
     pub window: Option<(usize, usize)>,
+    /// Whether the conversation still holds what was seen: an edit of the context (a masking, a
+    /// compaction, a chapter) may have taken it out.
+    pub shown: bool,
 }
 
 #[derive(Clone)]
@@ -73,7 +76,22 @@ impl FileState {
                 hash: hash(content),
             },
         };
-        self.lock().insert(key, Seen { body, window })
+        self.lock().insert(
+            key,
+            Seen {
+                body,
+                window,
+                shown: true,
+            },
+        )
+    }
+
+    /// The context of the conversation was edited: what the reads showed may be gone from it, so
+    /// none of them stands for the content any more. What was seen still guards Edit and Write.
+    pub fn context_edited(&self) {
+        for seen in self.lock().values_mut() {
+            seen.shown = false;
+        }
     }
 
     /// Refuses a change to a file that was never read, or that differs from what was read.

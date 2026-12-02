@@ -574,3 +574,25 @@ async fn grep_omits_a_line_longer_than_500_characters() {
         .unwrap();
     assert_eq!(out, "min.js:1:[Omitted long line with 1 matches]");
 }
+
+/// The registry tells its file tools when the context is edited: a read the model may no longer
+/// see does not answer "unchanged" (#187).
+#[tokio::test]
+async fn a_registry_whose_context_is_edited_reads_a_file_whole_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.txt");
+    std::fs::write(&path, "alpha\n").unwrap();
+    let registry = ToolRegistry::core(dir.path());
+    let read = registry.get("Read").unwrap();
+    let input = json!({ "file_path": path });
+
+    read.call(input.clone()).await.unwrap();
+    assert!(
+        read.call(input.clone())
+            .await
+            .unwrap()
+            .contains("unchanged")
+    );
+    registry.context_edited();
+    assert_eq!(read.call(input).await.unwrap(), "     1\talpha");
+}
