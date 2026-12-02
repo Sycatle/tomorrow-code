@@ -75,8 +75,44 @@ const WILDCARDS: [char; 3] = ['*', '?', '['];
 pub(crate) enum Reach<'a> {
     /// The path it names.
     Path(&'a str),
-    /// Any entry of this directory: the operand is a pattern in its last part.
-    Entries(&'a str),
+    /// The entries of this directory that the pattern of the operand's last part names.
+    Entries(&'a str, EntryPattern<'a>),
+}
+
+/// The last part of an operand, a pattern the shell expands to entries of a directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EntryPattern<'a>(&'a str);
+
+impl EntryPattern<'_> {
+    /// The pattern compiled once, to be matched against each entry of the directory.
+    pub(crate) fn compile(self) -> EntryFilter {
+        if self.0.contains(['(', '\\']) {
+            return EntryFilter(None);
+        }
+        EntryFilter(
+            globset::GlobBuilder::new(self.0)
+                .case_insensitive(true)
+                .literal_separator(true)
+                .build()
+                .ok()
+                .map(|glob| glob.compile_matcher()),
+        )
+    }
+}
+
+/// The entries an [`EntryPattern`] may name. A dot file counts, and case does not, as `dotglob`
+/// and `nocaseglob` may be on in the person's shell; a pattern that cannot be read names every
+/// entry.
+pub(crate) struct EntryFilter(Option<globset::GlobMatcher>);
+
+impl EntryFilter {
+    /// Whether the shell may expand the pattern to `name`.
+    pub(crate) fn may_name(&self, name: &std::ffi::OsStr) -> bool {
+        match (&self.0, name.to_str()) {
+            (Some(matcher), Some(name)) => matcher.is_match(name),
+            _ => true,
+        }
+    }
 }
 
 impl<'a> Reach<'a> {
@@ -84,11 +120,12 @@ impl<'a> Reach<'a> {
         let Some(at) = operand.find(WILDCARDS) else {
             return Self::Path(operand);
         };
-        Self::Entries(match operand[..at].rfind('/') {
-            Some(0) => "/",
-            Some(slash) => &operand[..slash],
-            None => ".",
-        })
+        let (dir, last) = match operand[..at].rfind('/') {
+            Some(0) => ("/", &operand[1..]),
+            Some(slash) => (&operand[..slash], &operand[slash + 1..]),
+            None => (".", operand),
+        };
+        Self::Entries(dir, EntryPattern(last))
     }
 }
 
@@ -169,7 +206,7 @@ mod tests {
             .reaches()
             .map(|reach| match reach {
                 Reach::Path(path) => path.to_owned(),
-                Reach::Entries(dir) => format!("{dir}/*"),
+                Reach::Entries(dir, _) => format!("{dir}/*"),
             })
             .collect()
     }

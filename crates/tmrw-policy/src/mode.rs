@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use crate::decision::{Ask, AskKind, Decision, Deny, DenyCause};
+use crate::secret_path;
 use crate::tool::ToolKind;
 use crate::units::{Access, Subject, Unit};
 use crate::workspace::Workspace;
@@ -25,12 +26,37 @@ pub enum Mode {
 impl Mode {
     /// The answer to something that needs a human.
     pub(crate) fn resolve_ask(self, reason: String, kind: AskKind) -> Decision {
+        self.resolve(Ask::new(reason, kind))
+    }
+
+    /// The answer to `ask`.
+    pub(crate) fn resolve(self, ask: Ask) -> Decision {
         match self {
             Self::DontAsk => Decision::Deny(Deny::new(
-                format!("{reason}; dontAsk mode denies what would ask"),
+                format!("{ask}; dontAsk mode denies what would ask"),
                 DenyCause::Mode,
             )),
-            _ => Decision::Ask(Ask::new(reason, kind)),
+            _ => Decision::Ask(ask),
+        }
+    }
+
+    /// The path a read would reach that looks like it holds secrets (`.env`, `~/.ssh`...), as
+    /// requested or through its links: in every mode but bypass, it asks, whatever an allow rule
+    /// says, unless one names the file itself (#70).
+    pub(crate) fn secret_read(self, unit: &Unit) -> Option<&Path> {
+        if self.skips_checks() {
+            return None;
+        }
+        match &unit.subject {
+            Subject::Path {
+                access: Access::Read,
+                requested,
+                resolved,
+            } => [requested, resolved]
+                .into_iter()
+                .find(|path| secret_path::looks_secret(path))
+                .map(|_| requested.as_path()),
+            _ => None,
         }
     }
 

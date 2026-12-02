@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 globset.workspace = true
+regex.workspace = true
 serde_json.workspace = true
 tmrw-config.workspace = true
 tmrw-sandbox.workspace = true

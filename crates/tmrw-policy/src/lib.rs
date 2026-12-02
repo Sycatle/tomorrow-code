@@ -21,6 +21,7 @@ mod path;
 mod readonly;
 mod rule;
 mod sandbox;
+mod secret_path;
 mod settings;
 mod tool;
 mod units;
@@ -557,7 +558,7 @@ impl Policy {
         };
         let moved = call.parsed.as_ref().is_some_and(bash::Parsed::changes_dir);
         read_only.reaches().all(|reach| {
-            let (Reach::Path(raw) | Reach::Entries(raw)) = reach;
+            let (Reach::Path(raw) | Reach::Entries(raw, _)) = reach;
             if moved && !raw.starts_with('/') {
                 return false;
             }
@@ -567,23 +568,30 @@ impl Policy {
             }
             match reach {
                 Reach::Path(_) => true,
-                // What the shell expands the pattern to is some entry of the directory: each
-                // must be readable, links followed.
-                Reach::Entries(_) => {
-                    path::entries(&requested, MAX_PATTERN_ENTRIES).is_some_and(|entries| {
+                // What the shell expands the pattern to is some entry of the directory: each it
+                // may name must be readable, links followed.
+                Reach::Entries(_, pattern) => path::entries(&requested, MAX_PATTERN_ENTRIES)
+                    .is_some_and(|entries| {
+                        let pattern = pattern.compile();
                         entries
                             .into_iter()
+                            .filter(|entry| {
+                                entry.file_name().is_none_or(|name| pattern.may_name(name))
+                            })
                             .all(|entry| self.readable(entry, input, workspace))
-                    })
-                }
+                    }),
             }
         })
     }
 
     /// Whether a command may read `requested` with no question: it lies in the working
-    /// directories, as named and through its links, and no deny or ask rule of `Read` covers it.
+    /// directories, as named and through its links, does not look like it holds secrets, and no
+    /// deny or ask rule of `Read` covers it.
     fn readable(&self, requested: PathBuf, input: &Value, workspace: &Workspace) -> bool {
         let resolved = path::resolve(&requested);
+        if secret_path::looks_secret(&requested) || secret_path::looks_secret(&resolved) {
+            return false;
+        }
         let inside = |path: &Path| {
             workspace.in_working_directories(path) || workspace.in_read_directories(path)
         };
@@ -748,6 +756,19 @@ impl Policy {
         for unit in &units {
             if let Some(reason) = self.mode.protected_edit(workspace, tool, unit) {
                 return self.mode.resolve_ask(reason, AskKind::Protected);
+            }
+        }
+        for unit in &units {
+            if let Some(path) = self.mode.secret_read(unit)
+                && !self.rules.names_file(unit, workspace)
+            {
+                return self.mode.resolve(Ask::secret(
+                    format!(
+                        "{tool} needs approval to read {}, which looks like it holds secrets",
+                        path.display()
+                    ),
+                    secret_path::consent_rule(path),
+                ));
             }
         }
         for unit in &units {

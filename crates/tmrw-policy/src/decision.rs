@@ -69,6 +69,9 @@ impl fmt::Display for Deny {
 pub struct Ask {
     reason: String,
     kind: AskKind,
+    /// The allow rule that settles the question for good, when the policy knows it: the one that
+    /// names a file which looks like it holds secrets.
+    settled_by: Option<String>,
 }
 
 /// What a question is about, so that a consumer does not read it from the wording of the reason.
@@ -89,11 +92,27 @@ pub enum AskKind {
     Plan,
     /// A `PreToolUse` hook asked for the person's confirmation (`permissionDecision: "ask"`).
     Hook,
+    /// The call reads a file that looks like it holds secrets (`.env`, `~/.ssh`...): only a
+    /// person's answer, or an allow rule that names the file itself, lets it, once per file and
+    /// project (#70).
+    Secret,
 }
 
 impl Ask {
     pub(crate) fn new(reason: String, kind: AskKind) -> Self {
-        Self { reason, kind }
+        Self {
+            reason,
+            kind,
+            settled_by: None,
+        }
+    }
+
+    /// A question about a file that looks like it holds secrets, which `rule` settles.
+    pub(crate) fn secret(reason: String, rule: Option<String>) -> Self {
+        Self {
+            settled_by: rule,
+            ..Self::new(reason, AskKind::Secret)
+        }
     }
 
     /// The question a `PreToolUse` hook puts to the person, with its reason.
@@ -107,6 +126,12 @@ impl Ask {
 
     pub fn kind(&self) -> AskKind {
         self.kind
+    }
+
+    /// The allow rule that would settle the question from now on, when the policy knows a
+    /// narrower one than the tool's.
+    pub fn settled_by(&self) -> Option<&str> {
+        self.settled_by.as_deref()
     }
 }
 

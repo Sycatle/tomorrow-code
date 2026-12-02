@@ -632,6 +632,12 @@ impl Permissions {
             // Claude Code's words, as they are: no rule, flag nor prompt tool lets a file change
             // before the plan is approved. The hosts know the refusal by its `denied` mark.
             format!("{ask}.")
+        } else if ask.kind() == AskKind::Secret {
+            let rule = ask.settled_by().unwrap_or("Read(//path/of/the/file)");
+            format!(
+                "{DENIED_PREFIX} {ask}, and {cannot_ask}. Only a rule that names the file allows \
+                 it: --allowedTools \"{rule}\", or run with --permission-mode bypassPermissions."
+            )
         } else if ask.kind() == AskKind::Protected {
             format!(
                 "{DENIED_PREFIX} {ask}, and {cannot_ask}. No allow rule covers a protected \
@@ -718,10 +724,13 @@ impl Permissions {
                 false => Err(self.unanswered(ask)),
             };
         }
-        // The rule the person would be offered, which the hooks are told of too.
-        let rule = (!matches!(ask.kind(), AskKind::Protected | AskKind::Plan))
-            .then(|| rule_for(tool, &input, &self.cwd))
-            .flatten();
+        // The rule the person would be offered, which the hooks are told of too: for a file that
+        // looks like it holds secrets, the one that names it, which consents for the project.
+        let rule = match ask.kind() {
+            AskKind::Protected | AskKind::Plan => None,
+            AskKind::Secret => ask.settled_by().map(str::to_owned),
+            _ => rule_for(tool, &input, &self.cwd),
+        };
         if hooks.listens(HookEvent::PermissionRequest) {
             match hooks
                 .permission_request(tool, &input, rule.as_deref())
@@ -1728,6 +1737,43 @@ mod tests {
         );
         let refusal = admit(&headless, "Edit", settings).await.unwrap_err();
         assert!(refusal.contains("protected path"), "{refusal}");
+    }
+
+    #[tokio::test]
+    async fn a_file_that_looks_secret_is_read_once_the_person_agrees_for_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::Default);
+        let person = Person::new(Answer::Allow);
+        let env = json!({ "file_path": ".env" });
+        assert!(admit_with(&person, &p, "Read", env.clone()).await.is_ok());
+        let asked = person.asked.lock().unwrap().remove(0);
+        let named = format!("Read(/{})", dir.path().join(".env").display());
+        assert!(
+            matches!(&asked.topic, Topic::Call { rule: Some(rule), .. } if *rule == named),
+            "{:?}",
+            asked.topic
+        );
+
+        p.remember(&named, RuleScope::LocalSettings).unwrap();
+        assert!(admit_with(&person, &p, "Read", env).await.is_ok());
+        assert!(person.asked.lock().unwrap().is_empty(), "agreed once");
+        let other = json!({ "file_path": ".env.local" });
+        assert!(admit_with(&person, &p, "Read", other).await.is_ok());
+        assert_eq!(person.asked.lock().unwrap().len(), 1, "each file asks");
+
+        let headless = Permissions::with_flags(
+            Policy::new(Mode::Default, dir.path(), None),
+            PermissionMode::Default,
+            &["Read".to_owned()],
+            &[],
+            Audience::Headless,
+            dir.path(),
+        );
+        let refusal = admit(&headless, "Read", json!({ "file_path": "id_rsa" }))
+            .await
+            .unwrap_err();
+        assert!(refusal.contains("looks like it holds secrets"), "{refusal}");
+        assert!(refusal.contains("names the file"), "{refusal}");
     }
 
     #[test]

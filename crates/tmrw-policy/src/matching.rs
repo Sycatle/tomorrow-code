@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::path::Pattern;
 use crate::rule::{Behavior, Match, Rule, Source};
+use crate::secret_path;
 use crate::tool::ToolKind;
 use crate::units::{Access, Subject, Unit};
 use crate::web;
@@ -123,6 +124,34 @@ impl RuleSet {
             });
         }
         rules.any(|rule| rule_match(rule, unit, input) == Match::Yes)
+    }
+
+    /// Whether an allow rule of `Read` names the file of this part of the call itself, as
+    /// requested or through its links, without a wildcard: the consent a file that looks like it
+    /// holds secrets needs (#70).
+    pub(crate) fn names_file(&self, unit: &Unit, workspace: &Workspace) -> bool {
+        let Subject::Path {
+            requested,
+            resolved,
+            ..
+        } = &unit.subject
+        else {
+            return false;
+        };
+        self.0
+            .iter()
+            .filter(|rule| rule.behavior == Behavior::Allow && rule.is_read_rule())
+            .filter(|rule| {
+                rule.specifier
+                    .as_deref()
+                    .is_some_and(|spec| !spec.contains(secret_path::LITERAL_BREAKERS))
+            })
+            .any(|rule| match PathRule::of(rule, workspace) {
+                PathRule::Pattern(pattern) => [requested, resolved]
+                    .into_iter()
+                    .any(|path| pattern.matches_path(path)),
+                _ => false,
+            })
     }
 
     /// Deny and ask rules on a path. Rules of one source are read in order, so that `Read(!x)`

@@ -720,7 +720,7 @@ fn read_and_edit_rules_use_gitignore_like_paths() {
     assert!(is_deny(&read(&policy, "/home/me/.ssh/id_rsa")));
     assert!(is_deny(&read(&policy, "secrets/key")));
     assert!(is_deny(&read(&policy, "vendor/secrets/key")));
-    assert!(is_allow(&read(&policy, "src/.envrc")));
+    assert!(is_allow(&read(&policy, "src/.environment")));
     assert!(is_allow(&edit(&policy, "src/a/b.rs")));
     assert!(is_ask(&edit(&policy, "vendor/src/a.rs")));
     assert!(is_allow(&edit(&policy, "docs/a.md")));
@@ -1650,6 +1650,86 @@ fn a_protected_path_asks_in_every_mode_but_bypass_even_with_an_allow_rule() {
 }
 
 #[test]
+fn a_file_that_looks_secret_is_read_only_once_a_person_or_a_rule_naming_it_agrees() {
+    let secrets = [
+        "/work/app/.env",
+        "/work/app/config/.env.production",
+        "/work/app/certs/server.pem",
+        "/home/me/.ssh/id_ed25519",
+        "/home/me/.claude/.credentials.json",
+        "/home/me/.codex/auth.json",
+    ];
+    for mode in [Mode::Default, Mode::AcceptEdits, Mode::Plan] {
+        let policy = make(
+            mode,
+            Rules {
+                allow: &["Read", "Read(**)", "Read(//work/app/**)", "Read(~/.ssh/*)"],
+                ..Rules::default()
+            },
+        );
+        for path in secrets {
+            let Decision::Ask(ask) = read(&policy, path) else {
+                panic!("{mode:?} {path}");
+            };
+            assert_eq!(ask.kind(), AskKind::Secret, "{path}");
+            assert_eq!(
+                ask.settled_by(),
+                Some(format!("Read(/{path})").as_str()),
+                "{path}"
+            );
+            assert!(ask.reason().contains("looks like it holds secrets"));
+        }
+        let grep = policy.check("Grep", &json!({ "pattern": "KEY", "path": ".env" }));
+        assert!(matches!(grep, Decision::Ask(ask) if ask.kind() == AskKind::Secret));
+        assert!(is_allow(&read(&policy, "/work/app/.env.example")));
+        assert!(is_allow(&read(&policy, "/work/app/src/main.rs")));
+    }
+
+    // The rule the person saved names the file: that file only is read from now on.
+    let agreed = allowing(&["Read(//work/app/.env)", "Read(./certs/server.pem)"]);
+    assert!(is_allow(&read(&agreed, ".env")));
+    assert!(is_allow(&read(&agreed, "certs/server.pem")));
+    assert!(is_ask(&read(&agreed, ".env.local")));
+    assert!(is_ask(&read(&agreed, "sub/.env")));
+    // A deny rule still wins, and dontAsk refuses; bypass reads with no question.
+    let denied = make(
+        Mode::Default,
+        Rules {
+            allow: &["Read(//work/app/.env)"],
+            deny: &["Read(.env)"],
+            ..Rules::default()
+        },
+    );
+    assert!(is_deny(&read(&denied, ".env")));
+    assert!(is_deny(&read(
+        &make(Mode::DontAsk, Rules::default()),
+        ".env"
+    )));
+    assert!(is_allow(&read(
+        &make(Mode::BypassPermissions, Rules::default()),
+        ".env"
+    )));
+}
+
+#[test]
+fn a_command_does_not_read_a_file_that_looks_secret_without_a_question() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join(".env"), "").unwrap();
+    std::fs::write(work.join("a.txt"), "").unwrap();
+    std::os::unix::fs::symlink(work.join(".env"), work.join("innocent.txt")).unwrap();
+    let policy = Policy::new(Mode::Default, &work, Some(Path::new(HOME)));
+    assert!(is_allow(&bash(&policy, "cat a.txt")));
+    assert!(is_ask(&bash(&policy, "cat .env")));
+    assert!(is_ask(&bash(&policy, "cat innocent.txt")));
+    assert!(is_ask(&bash(&policy, "cat *")));
+    assert!(is_ask(&bash(&policy, "ls ~/.ssh")));
+    let redirect = policy.check("Bash", &json!({ "command": "wc -l < .env" }));
+    assert!(matches!(redirect, Decision::Ask(ask) if ask.kind() == AskKind::Secret));
+}
+
+#[test]
 fn a_protected_path_is_still_reached_through_a_symlink_and_a_loaded_config_directory() {
     let root = tempfile::tempdir().unwrap();
     let project = root.path().join("project");
@@ -1893,6 +1973,8 @@ fn a_read_only_command_does_not_follow_a_link_out_of_the_working_directories() {
     std::fs::write(work.join("src/a.rs"), "").unwrap();
     std::fs::write(work.join("src/.env"), "").unwrap();
     assert!(is_allow(&bash(&policy, "cat src/*.rs")));
+    assert!(is_ask(&bash(&policy, "cat src/*")));
+    assert!(is_ask(&bash(&policy, "cat src/.E*")));
     let mut guarded = Policy::new(Mode::Default, &work, Some(Path::new(HOME)));
     guarded.add_rules(Behavior::Deny, &["Read(./src/.env)".to_owned()]);
     assert!(is_ask(&bash(&guarded, "cat src/*")));
