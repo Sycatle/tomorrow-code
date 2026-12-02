@@ -457,7 +457,7 @@ impl Host {
             TaskStop::new(self.shells.clone()),
             &self.guard,
         ));
-        if self.skills.any_for_model() && self.guard.permissions().offers("Skill") {
+        if self.skills.offers_tool() && self.guard.permissions().offers("Skill") {
             let mut skill = Skill::new(
                 self.skills.clone(),
                 self.skill_shell.clone(),

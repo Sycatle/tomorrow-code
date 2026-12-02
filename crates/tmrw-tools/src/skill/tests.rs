@@ -201,7 +201,9 @@ fn commands_are_named_by_their_path_and_a_skill_wins_over_a_command_of_its_name(
         ["deploy", "frontend:build", "hello"]
     );
     assert_eq!(skills.gated(), ["deploy"]);
-    assert!(skills.any_for_model());
+    assert!(skills.offers_tool());
+    assert!(Skills::from_defs(Vec::new()).offers_tool());
+    assert!(!Skills::default().offers_tool());
 }
 
 #[tokio::test]

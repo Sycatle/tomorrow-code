@@ -494,10 +494,11 @@ impl Skills {
         }
     }
 
-    /// Whether the model may load one of them, now or once a file is touched: the session then
-    /// offers the [`Skill`] tool.
-    pub fn any_for_model(&self) -> bool {
-        self.defs.iter().any(SkillDef::is_model_invocable)
+    /// Whether the session offers the [`Skill`] tool: always, as Claude Code 2.1.330 does, even
+    /// without a skill at the start, since those of a subfolder may join later; never once
+    /// `--disable-slash-commands` turned them off.
+    pub fn offers_tool(&self) -> bool {
+        self.later.is_some()
     }
 
     /// The `skills` of the `system/init` line: the skills the user may invoke.

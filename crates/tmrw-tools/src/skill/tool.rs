@@ -149,13 +149,19 @@ struct Input {
 impl Tool for Skill {
     fn spec(&self) -> ToolSpec {
         let listing = self.skills.listing();
-        ToolSpec {
-            defer_loading: false,
-            name: "Skill".into(),
-            description: format!(
+        // Without a skill at the start there is nothing to list; those that join later come in
+        // reminders, so the description stays the same all session.
+        let description = match listing.is_empty() {
+            true => DESCRIPTION.to_owned(),
+            false => format!(
                 "{DESCRIPTION}\nThe following skills are available for use with the Skill \
                  tool:\n\n{listing}"
             ),
+        };
+        ToolSpec {
+            defer_loading: false,
+            name: "Skill".into(),
+            description,
             input_schema: json!({
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",

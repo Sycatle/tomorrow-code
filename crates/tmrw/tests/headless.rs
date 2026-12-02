@@ -551,6 +551,7 @@ async fn stream_json_with_a_tool_matches_the_recorded_sequence_and_shapes() {
             "WebFetch",
             "NotebookEdit",
             "TaskStop",
+            "Skill",
             "Task",
             "ToolSearch",
             "Monitor",
@@ -2272,11 +2273,11 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
     let requests = provider.requests();
     assert_eq!(requests.len(), 3);
 
-    // The request lists the 11 tools that are not deferred, ToolSearch the last of them, then the
+    // The request lists the 12 tools that are not deferred, ToolSearch the last of them, then the
     // deferred ones by name, all marked `defer_loading`: the two resource tools of a server that
     // has resources, Monitor, the four task tools and the 50 MCP tools.
     let tools = &requests[0].tools;
-    let (open, deferred) = tools.split_at(11);
+    let (open, deferred) = tools.split_at(12);
     assert_eq!(
         open.last().map(|tool| tool.name.as_str()),
         Some("ToolSearch")
@@ -2792,11 +2793,22 @@ async fn skills_are_listed_in_the_tool_and_loaded_by_name_under_the_test_home() 
     let loaded = last_tool_result(&requests[1]);
     assert!(loaded.contains("Run the checklist for 1.2."), "{loaded}");
 
-    // No skill, no tool.
+    // No skill: the tool all the same, as in Claude Code, its description alone.
     let empty = Sandbox::new();
     let provider = Scripted::new(vec![text_reply("ok")]);
     empty.run(&["go"], &provider).await;
-    assert!(!tool_names(&provider.requests()[0]).contains(&"Skill"));
+    let requests = provider.requests();
+    let spec = requests[0]
+        .tools
+        .iter()
+        .find(|t| t.name == "Skill")
+        .unwrap();
+    assert!(spec.description.starts_with("Invoke a skill."));
+    assert!(
+        !spec
+            .description
+            .contains("The following skills are available")
+    );
 }
 
 #[tokio::test]
@@ -3214,7 +3226,14 @@ async fn notebook_edit_changes_one_cell_and_keeps_the_prefix() {
     let requests = provider.requests();
     assert_eq!(requests.len(), 3);
     assert_eq!(tool_names(&requests[0]), tool_names(&requests[2]));
-    assert_eq!(requests[0].tools, requests[2].tools);
+    let skill_tool = |request: &Request| {
+        request
+            .tools
+            .iter()
+            .find(|tool| tool.name == "Skill")
+            .map(|tool| tool.description.clone())
+    };
+    assert_eq!(skill_tool(&requests[0]), skill_tool(&requests[2]));
 }
 
 #[tokio::test]
@@ -4283,10 +4302,7 @@ async fn the_skills_of_a_subfolder_join_the_session_once_a_file_under_it_is_read
     )
     .unwrap();
     std::fs::write(package.join("app.ts"), "export {}").unwrap();
-    // The session offers the `Skill` tool when it starts with a skill.
-    let review = sandbox.work().join(".claude/skills/review/SKILL.md");
-    std::fs::create_dir_all(review.parent().unwrap()).unwrap();
-    std::fs::write(&review, "---\ndescription: Review\n---\nReview it.\n").unwrap();
+    // No skill at the start: the session offers the `Skill` tool all the same, as Claude Code.
     let provider = Scripted::declaring(
         vec![
             tool_reply(
@@ -4316,6 +4332,15 @@ async fn the_skills_of_a_subfolder_join_the_session_once_a_file_under_it_is_read
 
     assert_eq!(outcome.code, 0, "{}", outcome.err);
     let requests = provider.requests();
+    assert!(tool_names(&requests[0]).contains(&"Skill"));
+    let skill_tool = |request: &Request| {
+        request
+            .tools
+            .iter()
+            .find(|tool| tool.name == "Skill")
+            .map(|tool| tool.description.clone())
+    };
+    assert_eq!(skill_tool(&requests[0]), skill_tool(&requests[2]));
     assert!(
         !system_texts(&requests[0])
             .iter()
