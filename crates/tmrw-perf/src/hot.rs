@@ -1,5 +1,5 @@
 //! Micro-benches of the hot paths: request preparation (`prepare` of the Anthropic adapter),
-//! journal append and SSE stream decoding.
+//! journal append, SSE stream decoding and `Glob` over a tree of 100 000 files.
 //!
 //! The workloads live here once; `cargo bench -p tmrw-perf` (divan) and the guard
 //! (`bench/perf.sh`) both run them. The guard times them itself rather than reading divan's
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use tmrw_provider::bench::{self, Adapter, Preparer};
 use tmrw_provider::{ContentBlock, Message, Request, Role, SharedMessage, Transcript};
 use tmrw_store::Journal;
+use tmrw_tools::{Glob, Tool};
 
 use crate::alloc;
 use crate::instr::Instructions;
@@ -237,7 +238,81 @@ pub fn run_all() -> Result<Vec<Micro>, String> {
     out.push(time("sse/decode_stream", &mut instructions, || {
         black_box(bench::decode_stream(black_box(&sse), 1_400));
     }));
+    let glob = GlobCase::new();
+    out.push(time("glob/100k_files", &mut instructions, || {
+        black_box(glob.find());
+    }));
     Ok(out)
+}
+
+/// A tree of [`GlobCase::FILES`] files in a throwaway directory, and the `Glob` tool of a
+/// session in it: a call after the first is what a session pays for each of its globs.
+pub struct GlobCase {
+    _dir: tempfile::TempDir,
+    runtime: tokio::runtime::Runtime,
+    glob: Glob,
+}
+
+impl GlobCase {
+    /// The files of the tree: 100 folders of 10 folders of 100 files, one in a hundred a `.rs`.
+    pub const FILES: usize = 100_000;
+
+    /// Creates the tree.
+    ///
+    /// # Panics
+    /// When the tree cannot be created.
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        for top in 0..100 {
+            for sub in 0..10 {
+                let folder = dir.path().join(format!("m{top}/s{sub}"));
+                std::fs::create_dir_all(&folder).expect("a folder");
+                for file in 0..Self::FILES / 1_000 {
+                    let extension = if file == 0 { "rs" } else { "txt" };
+                    std::fs::write(folder.join(format!("f{file}.{extension}")), "")
+                        .expect("a file");
+                }
+                settle(&folder);
+            }
+            settle(&dir.path().join(format!("m{top}")));
+        }
+        settle(dir.path());
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .build()
+            .expect("a runtime");
+        let glob = Glob::new(dir.path().to_path_buf());
+        Self {
+            _dir: dir,
+            runtime,
+            glob,
+        }
+    }
+
+    /// Finds the 1 000 `.rs` files of the tree, of which the first 100 come back.
+    ///
+    /// # Panics
+    /// When the call fails.
+    pub fn find(&self) -> String {
+        self.runtime
+            .block_on(self.glob.call(serde_json::json!({ "pattern": "**/*.rs" })))
+            .expect("a glob")
+    }
+}
+
+/// Dates `folder` an hour back, as a tree at rest: a folder changed in the last seconds is read
+/// again by each glob, its time being too close to tell a later change.
+fn settle(folder: &std::path::Path) {
+    let past = std::time::SystemTime::now() - Duration::from_secs(3_600);
+    std::fs::File::open(folder)
+        .and_then(|folder| folder.set_modified(past))
+        .expect("a folder dated back");
+}
+
+impl Default for GlobCase {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 const BATCHES: usize = 21;

@@ -64,6 +64,8 @@ pub struct Target {
     pub tasks: TaskTools,
     /// The boards of the task tools, one per conversation, which a resumed session refills.
     pub boards: TaskBoards,
+    /// The session's `Glob`: the subagents' globs share the folders it keeps.
+    pub glob: Glob,
 }
 
 /// What Claude Code's variables give the subagents whose call and definition name no model or
@@ -228,6 +230,7 @@ pub fn registry(
         disabled: target.disabled,
         tasks: target.tasks,
         boards: target.boards.clone(),
+        glob: target.glob,
     });
     // Deferred as in Claude Code: a monitor runs its script as Bash runs a command, in the same
     // sandbox and shells, and changes files as Bash may.
@@ -364,6 +367,7 @@ struct Host {
     tasks: TaskTools,
     /// A subagent is put on the board of the conversation that launches it.
     boards: TaskBoards,
+    glob: Glob,
     /// What runs the `context: fork` skills, once `Task` is built; weak, as `Task` holds the host.
     forker: Arc<OnceLock<Weak<dyn Forker>>>,
 }
@@ -400,7 +404,7 @@ impl Host {
         }
         tools.register(Guarded::new(read, &self.guard));
         tools.register(Guarded::new(Grep::new(self.cwd.clone()), &self.guard));
-        tools.register(Guarded::new(Glob::new(self.cwd.clone()), &self.guard));
+        tools.register(Guarded::new(self.glob.clone(), &self.guard));
         tools.register(self.changing(self.bash.clone()));
         match profile.edit_format() {
             EditFormat::EditWrite => {

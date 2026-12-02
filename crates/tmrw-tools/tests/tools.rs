@@ -244,45 +244,71 @@ async fn grep_head_limit_and_no_match() {
 }
 
 #[tokio::test]
-async fn glob_matches_at_any_depth_and_skips_ignored_files() {
+async fn glob_matches_at_any_depth_and_lists_ignored_and_hidden_files() {
     let out = run("Glob", json!({ "pattern": "*.rs" })).await.unwrap();
     let mut found = lines(&out);
     found.sort();
-    let absolute = |names: &[&str]| {
-        names
-            .iter()
-            .map(|name| fixture().join(name).display().to_string())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        found,
-        absolute(&["src/config.rs", "src/main.rs", "src/util.rs"])
-    );
+    assert_eq!(found, ["src/config.rs", "src/main.rs", "src/util.rs"]);
 
     let nested = run("Glob", json!({ "pattern": "src/*.rs", "path": "." }))
         .await
         .unwrap();
     assert_eq!(lines(&nested).len(), 3);
     assert!(
-        lines(&nested)
-            .iter()
-            .all(|path| path.starts_with('/') && !path.contains("/./")),
+        lines(&nested).iter().all(|path| path.starts_with("src/")),
         "{nested}"
     );
 
-    let all = run("Glob", json!({ "pattern": "**/*" })).await.unwrap();
-    assert!(
-        all.contains("/.github/ci.yml"),
-        "hidden files are listed: {all}"
-    );
-    assert!(
-        !all.contains("ignored.log") && !all.contains("build/"),
-        "{all}"
+    // As Claude Code's: ignore files are not read and dotfiles are listed.
+    let mut all = lines(&run("Glob", json!({ "pattern": "**/*" })).await.unwrap())
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    all.sort();
+    assert_eq!(
+        all,
+        [
+            ".github/ci.yml",
+            ".gitignore",
+            "README.md",
+            "build/out.txt",
+            "data.txt",
+            "ignored.log",
+            "src/config.rs",
+            "src/main.rs",
+            "src/util.rs"
+        ]
     );
 }
 
 #[tokio::test]
-async fn glob_sorts_by_modification_time_newest_first() {
+async fn glob_reads_ignore_files_and_skips_dotfiles_when_told_to() {
+    let vars = [
+        ("CLAUDE_CODE_GLOB_NO_IGNORE", "false"),
+        ("CLAUDE_CODE_GLOB_HIDDEN", "false"),
+    ]
+    .map(|(key, value)| (key.to_owned(), value.to_owned()))
+    .into();
+    let glob = tmrw_tools::Glob::from_vars(fixture(), &vars);
+    let out = tmrw_tools::Tool::call(&glob, json!({ "pattern": "**/*" }))
+        .await
+        .unwrap();
+    let mut all = lines(&out);
+    all.sort();
+    assert_eq!(
+        all,
+        [
+            "README.md",
+            "data.txt",
+            "src/config.rs",
+            "src/main.rs",
+            "src/util.rs"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn glob_sorts_by_modification_time_oldest_first() {
     let touch = |name: &str, secs: u64| {
         let file = std::fs::File::options()
             .write(true)
@@ -295,9 +321,7 @@ async fn glob_sorts_by_modification_time_newest_first() {
     touch("src/util.rs", 3_000_000);
     touch("src/config.rs", 2_000_000);
     let out = run("Glob", json!({ "pattern": "src/*.rs" })).await.unwrap();
-    let expected = ["src/util.rs", "src/config.rs", "src/main.rs"]
-        .map(|name| fixture().join(name).display().to_string());
-    assert_eq!(lines(&out), expected);
+    assert_eq!(lines(&out), ["src/main.rs", "src/config.rs", "src/util.rs"]);
 }
 
 #[tokio::test]

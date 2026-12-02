@@ -424,21 +424,83 @@ async fn bash_failing_command_with_long_output_keeps_the_exit_code() {
 }
 
 #[tokio::test]
-async fn glob_paths_are_absolute_even_from_a_relative_search_path() {
+async fn glob_paths_are_relative_to_the_session_folder_and_absolute_outside_it() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir(dir.path().join("src")).unwrap();
-    std::fs::write(dir.path().join("src/a.rs"), "").unwrap();
-    let glob = Glob::new(dir.path().to_path_buf());
-    let expected = dir.path().join("src/a.rs").display().to_string();
+    let cwd = dir.path().join("cwd");
+    std::fs::create_dir_all(cwd.join("src")).unwrap();
+    std::fs::create_dir(dir.path().join("other")).unwrap();
+    std::fs::write(cwd.join("src/a.rs"), "").unwrap();
+    std::fs::write(dir.path().join("other/b.rs"), "").unwrap();
+    let glob = Glob::new(cwd.clone());
 
     for input in [
         json!({ "pattern": "*.rs" }),
         json!({ "pattern": "src/*.rs", "path": "." }),
         json!({ "pattern": "*.rs", "path": "src" }),
-        json!({ "pattern": "*.rs", "path": dir.path() }),
+        json!({ "pattern": "*.rs", "path": cwd }),
     ] {
-        assert_eq!(glob.call(input.clone()).await.unwrap(), expected, "{input}");
+        assert_eq!(
+            glob.call(input.clone()).await.unwrap(),
+            "src/a.rs",
+            "{input}"
+        );
     }
+    let outside = dir.path().join("other");
+    assert_eq!(
+        glob.call(json!({ "pattern": "*.rs", "path": outside }))
+            .await
+            .unwrap(),
+        outside.join("b.rs").display().to_string()
+    );
+    let missing = glob
+        .call(json!({ "pattern": "*.rs", "path": "nope" }))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        missing,
+        format!(
+            "Directory does not exist: nope. Note: your current working directory is {}.",
+            cwd.display()
+        )
+    );
+}
+
+#[tokio::test]
+async fn glob_shows_the_oldest_hundred_and_sees_what_changed_since_the_last_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let glob = Glob::new(dir.path().to_path_buf());
+    for index in 0..101 {
+        let path = dir.path().join(format!("f{index:03}.txt"));
+        std::fs::write(&path, "").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(index))
+            .unwrap();
+    }
+    let out = glob.call(json!({ "pattern": "*.txt" })).await.unwrap();
+    let lines = out.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 101, "{out}");
+    assert_eq!((lines[0], lines[99]), ("f000.txt", "f099.txt"));
+    assert_eq!(
+        lines[100],
+        "(Showing the first 100 files; there are more than 100 matches. Narrow the pattern or \
+         path to see the rest.)"
+    );
+
+    std::fs::remove_file(dir.path().join("f000.txt")).unwrap();
+    std::fs::create_dir(dir.path().join("new")).unwrap();
+    std::fs::write(dir.path().join("new/g.md"), "").unwrap();
+    let out = glob.call(json!({ "pattern": "*.txt" })).await.unwrap();
+    assert!(
+        !out.contains("f000.txt") && out.ends_with("f100.txt"),
+        "{out}"
+    );
+    assert_eq!(
+        glob.call(json!({ "pattern": "new/*.md" })).await.unwrap(),
+        "new/g.md"
+    );
 }
 
 #[tokio::test]

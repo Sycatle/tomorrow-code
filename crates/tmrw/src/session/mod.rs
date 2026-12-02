@@ -404,6 +404,7 @@ impl Harness {
             .get("CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP")
             .is_some_and(|value| truthy(value));
         let tasks = subagents::TaskTools::from_vars(&env.vars);
+        let glob = tmrw_tools::Glob::from_vars(env.cwd.clone(), &env.vars);
         let subagent_defaults = subagents::SubagentDefaults::from_vars(&env.vars);
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         settings.config = cli.mcp_config.clone();
@@ -610,6 +611,7 @@ impl Harness {
                 disabled,
                 tasks,
                 boards: boards.clone(),
+                glob,
             },
             &guard,
             bash,

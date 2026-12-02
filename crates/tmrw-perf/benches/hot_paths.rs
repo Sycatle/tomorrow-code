@@ -46,3 +46,10 @@ fn sse_decode(bencher: divan::Bencher) {
     let sse = workload::sse_stream();
     bencher.bench_local(|| bench::decode_stream(black_box(&sse), 1_400));
 }
+
+/// `Glob` over a tree of 100 000 files, after the first call of the session.
+#[divan::bench]
+fn glob(bencher: divan::Bencher) {
+    let glob = hot::GlobCase::new();
+    bencher.bench_local(|| glob.find());
+}

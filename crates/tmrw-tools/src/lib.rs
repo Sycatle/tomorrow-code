@@ -13,6 +13,7 @@ mod checkpoints;
 mod deferred;
 mod edit;
 mod edit_diff;
+mod file_tree;
 mod files;
 mod glob;
 mod grep;
