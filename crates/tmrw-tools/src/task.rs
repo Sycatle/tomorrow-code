@@ -117,8 +117,14 @@ pub struct AgentDef {
     /// The file the agent comes from; `None` for a built-in one.
     pub file: Option<PathBuf>,
     /// Whether the agent opens without the project's instructions (`CLAUDE.md`), as Explore and
-    /// Plan do in Claude Code.
+    /// Plan do in Claude Code, or as `omitClaudeMd: true` asks.
     pub omit_claude_md: bool,
+    /// `maxTurns` of the frontmatter: the model calls the agent may make, in place of the
+    /// session's limit.
+    pub max_turns: Option<u32>,
+    /// `background: true` of the frontmatter: the agent always runs in the background, whatever
+    /// the call says.
+    pub background: bool,
 }
 
 impl AgentDef {
@@ -452,6 +458,11 @@ impl<'a> AgentFile<'a> {
         }
     }
 
+    /// Whether `key` is `true`, as Claude Code reads its flags: anything else is `false`.
+    fn flag(&self, key: &str) -> bool {
+        self.text_of(key).is_some_and(|value| value == "true")
+    }
+
     fn list_of(&self, key: &str) -> Option<Vec<String>> {
         let list = match self.fields.get(key) {
             Some(Field::Text(text)) => split_top_level(text),
@@ -473,6 +484,12 @@ impl<'a> AgentFile<'a> {
                 .and_then(|effort| effort.to_ascii_lowercase().parse().ok()),
             hooks: crate::yaml::nested(&self.header, "hooks"),
             cache_ttl: cache_ttl(&self.header),
+            omit_claude_md: self.flag("omitClaudeMd"),
+            max_turns: self
+                .text_of("maxTurns")
+                .and_then(|turns| turns.parse().ok())
+                .filter(|turns| *turns > 0),
+            background: self.flag("background"),
             prompt: self.prompt,
             ..AgentDef::default()
         }
@@ -1192,13 +1209,14 @@ impl Task {
         }
         let slot = self.background.acquire()?;
         let session = parent.session.clone();
+        let foreground = input.run_in_background == Some(false) && !agent.background;
         let started = self.runner.start(SubagentRun {
             agent: agent.briefed(input.model, input.effort),
             description: input.description.clone(),
             prompt: input.prompt,
             parent,
         })?;
-        if input.run_in_background == Some(false) {
+        if foreground {
             return started
                 .report
                 .await
@@ -1578,6 +1596,25 @@ mod tests {
             briefed
                 .prompt
                 .contains("\n\nMessages from the agent that launched you")
+        );
+    }
+
+    #[test]
+    fn the_frontmatter_names_turns_background_and_claude_md_as_claude_code_reads_them() {
+        let agent = parse_agent(
+            "---\nname: a\ndescription: d\nmaxTurns: 7\nbackground: true\nomitClaudeMd: true\n---\nbody",
+        )
+        .unwrap();
+        assert_eq!(agent.max_turns, Some(7));
+        assert!(agent.background);
+        assert!(agent.omit_claude_md);
+        let junk = parse_agent(
+            "---\nname: a\ndescription: d\nmaxTurns: 0\nbackground: yes\nomitClaudeMd: false\n---\nbody",
+        )
+        .unwrap();
+        assert_eq!(
+            (junk.max_turns, junk.background, junk.omit_claude_md),
+            (None, false, false)
         );
     }
 

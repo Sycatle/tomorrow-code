@@ -1983,6 +1983,61 @@ async fn a_markdown_agent_runs_with_its_tools_and_model_under_the_policy_of_the_
 }
 
 #[tokio::test]
+async fn an_agent_stops_at_its_max_turns_and_one_marked_background_never_waits() {
+    let sandbox = Sandbox::new();
+    std::fs::create_dir_all(sandbox.work().join(".claude/agents")).unwrap();
+    std::fs::write(
+        sandbox.work().join(".claude/agents/brief.md"),
+        "---\nname: brief\ndescription: One call\ntools: Read\nmaxTurns: 1\n---\nBe brief.\n",
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![
+        task_call("toolu_1", "brief", "read it"),
+        tool_reply("toolu_2", "Read", json!({ "file_path": "/nowhere" })),
+        text_reply("It stopped."),
+    ]);
+
+    let outcome = sandbox.run(&["go"], &provider).await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 3, "one call of the agent, no second one");
+    assert!(
+        last_tool_result(&requests[2]).contains("Reached the maximum number of turns"),
+        "{}",
+        last_tool_result(&requests[2])
+    );
+
+    std::fs::write(
+        sandbox.work().join(".claude/agents/brief.md"),
+        "---\nname: brief\ndescription: Always behind\nbackground: true\n---\nBe brief.\n",
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![
+        task_call("toolu_1", "brief", "read it"),
+        text_reply("Report."),
+        text_reply("Launched."),
+        text_reply("Done."),
+    ]);
+
+    let outcome = sandbox.run(&["go"], &provider).await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let launched = provider.requests().iter().any(|request| {
+        messages_of(request).last().is_some_and(|message| {
+            message.content.iter().any(|block| {
+                matches!(
+                    block,
+                    ContentBlock::ToolResult { content, .. }
+                        if content.text().starts_with("Async agent launched successfully.")
+                )
+            })
+        })
+    });
+    assert!(launched, "run_in_background: false does not hold it");
+}
+
+#[tokio::test]
 async fn a_deny_rule_on_an_agent_type_stops_that_agent_only() {
     let sandbox = Sandbox::new();
     let provider = Scripted::new(vec![

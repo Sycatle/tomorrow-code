@@ -300,7 +300,7 @@ impl SubagentRunner for Subagents {
             model,
             frozen_head: false,
             journal: self.journal.clone(),
-            max_turns: self.max_turns,
+            max_turns: run.agent.max_turns.or(self.max_turns),
             calls: 0,
             reads_images: capabilities.images,
             relay: Relay::new(&self.context.relay),
