@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TUI : directions</title>
+<style>
+  :root {
+    --page: #111113; --ink: #e4e4e7; --mute: #a1a1aa; --line: #27272a;
+    --term: #1e1e1e; --t-ink: #d4d4d4; --t-dim: #8b8b8b; --t-rule: #3a3a3a;
+    --ok: #4ade80; --err: #f87171; --warn: #fbbf24; --teal: #2dd4bf; --cc: #d77757; --acc: #c4b5fd; --yel: #e5c07b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 Inter, system-ui, sans-serif; }
+  main { max-width: 1560px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; text-align: center; }
+  .lead { color: var(--mute); text-align: center; margin: 0 auto 28px; max-width: 760px; }
+  h2 { font-size: 16px; margin: 40px 0 12px; text-align: center; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(700px, 1fr)); gap: 20px; }
+  .card h3 { font-size: 14px; margin: 0 0 2px; }
+  .card p { margin: 0 0 8px; color: var(--mute); font-size: 13px; }
+  .term { background: var(--term); color: var(--t-ink); border: 1px solid var(--line); border-radius: 6px;
+          font: 12.5px/1.55 "JetBrains Mono", ui-monospace, monospace; height: 470px; display: flex; flex-direction: column; padding: 10px 0 6px; overflow: hidden; }
+  .term pre { margin: 0; padding: 0 12px; font: inherit; white-space: pre; }
+  .top { flex: 1; overflow: hidden; }
+  .right { text-align: right; color: var(--t-dim); }
+  .input { border-top: 1px solid var(--t-rule); border-bottom: 1px solid var(--t-rule); padding: 3px 0; margin: 2px 0 4px; }
+  .d { color: var(--t-dim); } .b { font-weight: 700; color: #f4f4f5; } .ok { color: var(--ok); } .err { color: var(--err); }
+  .warn { color: var(--warn); } .teal { color: var(--teal); } .cc { color: var(--cc); } .acc { color: var(--acc); } .yel { color: var(--yel); }
+  .add { background: rgba(74,222,128,.12); } .del { background: rgba(248,113,113,.12); }
+  .notes { max-width: 980px; margin: 40px auto 0; color: var(--mute); font-size: 13.5px; }
+  .notes li { margin: 4px 0; }
+  .legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; margin-bottom: 8px; }
+  .legend div { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; font-size: 13px; color: var(--mute); }
+  .legend b { color: var(--ink); }
+</style>
+</head>
+<body>
+<main>
+  <h1>TUI tmrw : trois directions à partir de Claude Code</h1>
+  <p class="lead">Même contenu dans les quatre cadres : l'accueil, une session au travail, une demande de permission. A est Claude Code 2.1.331 tel quel, pour comparer. Le texte de l'interface est en anglais, la langue par défaut du produit.</p>
+
+  <div class="legend">
+    <div><b>A. Claude Code</b><br>La référence, reproduite d'après tes captures.</div>
+    <div><b>B. Fidèle</b><br>La mise en page de Claude Code à l'identique. Notre pâte se limite au logo Horizon (le soleil monte et passe en sarcelle quand un agent travaille), aux couleurs de signal du web et à nos mots.</div>
+    <div><b>C. Équipe</b><br>B plus nos principes : l'équipe de sous-agents visible au-dessus de la saisie, une attente toujours expliquée, un bilan en fin de tour, l'irréversible signalé. Les jauges n'apparaissent qu'au-delà d'un seuil.</div>
+    <div><b>D. Instrument</b><br>C plus la ligne d'état permanente décidée le 28/11 (modèle, compte et fenêtres, contexte, cache, coût) et les autres sessions en attente dès l'accueil.</div>
+  </div>
+
+  <div id="root"></div>
+
+  <div class="notes">
+    <p><b style="color:var(--ink)">Points communs à B, C et D</b></p>
+    <ul>
+      <li>Glyphes et touches de Claude Code : <code>⏺</code>, <code>⎿</code>, <code>❯</code>, shift+tab, Échap, <code>@</code>, <code>/</code>, <code>!</code>, <code>#</code>. Le TUI les a déjà.</li>
+      <li>Pleine largeur, pas de bordure colorée sur le côté, une couleur seulement quand elle informe : vert livré, ambre risque ou quota, rouge échec ou irréversible, sarcelle agents au travail.</li>
+      <li>Les mêmes signaux et le même logo que le web, pour que les deux surfaces se reconnaissent.</li>
+    </ul>
+  </div>
+</main>
+<script>
+const LOGO_CC = `<span class="cc"> ▐▛███▜▌</span>\n<span class="cc">▝▜█████▛▘</span>\n<span class="cc">  ▘▘ ▝▝</span>`;
+const horizon = (working) => working
+  ? [`  █  <span class="teal">▄██▄</span>`, `▀▀█▀▀▀▀▀▀▀`, `  ▀▄▄     `]
+  : [`  █   <span class="d">▄▄</span> `, `▀▀█▀▀▀▀▀▀▀`, `  ▀▄▄     `];
+const head = (logo, lines) => logo.map((l, i) => `${l}  ${lines[i] || ''}`).join('\n');
+const ccHead = (l) => LOGO_CC.split('\n').map((x, i) => `${x}${i === 2 ? '    ' : '  '}${l[i] || ''}`).join('\n');
+
+const convo = (who) => `<span class="d">❯</span> fix the date parser, it crashes on time zones
+
+${who.think}
+<span class="ok">⏺</span> Read <span class="b">crates/tmrw-config/src/date.rs</span> <span class="d">(212 lines)</span>
+<span class="ok">⏺</span> Update(<span class="b">crates/tmrw-config/src/date.rs</span>)
+  <span class="d">⎿</span>  Updated with 1 addition and 1 removal
+     <span class="del"> 88 -    let offset = parse_offset(tz)?;          </span>
+     <span class="add"> 88 +    let offset = parse_offset(tz).unwrap_or_default();</span>
+<span class="ok">⏺</span> Bash(cargo test -p tmrw-config)
+  <span class="d">⎿</span>  48 passed
+${who.agents}
+<span class="b">⏺</span> The parser now falls back to UTC on an unknown zone. 3 agents are
+  checking the other callers and adding zone cases.
+${who.bilan}`;
+
+const perm = (who) => `<span class="ok">⏺</span> Bash(cargo test -p tmrw-config)
+  <span class="d">⎿</span>  48 passed
+
+
+<span class="d">────────────────────────────────────────────────────────────────────────────</span>
+ <span class="b">Bash command</span>
+
+   cargo publish -p tmrw-config
+   <span class="d">Publish the crate to crates.io</span>
+${who.irrev}
+ Do you want to proceed?
+ <span class="acc">❯ 1. Yes</span>
+   2. ${who.always}
+   3. No, and tell ${who.name} what to do differently <span class="d">(esc)</span>`;
+
+const V = {
+  A: {
+    title: 'A. Claude Code 2.1.331', note: 'Référence.',
+    welcome: { top: ccHead(['<span class="b">Claude Code</span> <span class="d">v2.1.331</span>', '<span class="d">Opus 5.5 with high effort · Claude Max</span>', '<span class="d">~/Workspace/tomorrow-code</span>']),
+      right: '● high · /effort', input: '<span class="d">Try "create a util logging.py that…"</span>', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle)</span>' },
+    work: { who: { think: '<span class="d">✻ Thought for 12s</span>', agents: '<span class="ok">⏺</span> 3 agents launched <span class="d">(/tasks)</span>', bilan: '' },
+      spin: '<span class="cc">✻</span> <span class="cc">Pondering…</span> <span class="d">(1m 12s · ↓ 3.2k tokens · esc to interrupt)</span>',
+      right: '● high · /effort', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle) · ← 3 agents</span>' },
+    perm: { who: { irrev: '', always: "Yes, and don't ask again for <span class=\"b\">cargo publish</span> commands in this project", name: 'Claude' } },
+  },
+  B: {
+    title: 'B. Fidèle', note: 'Mise en page identique ; logo Horizon, couleurs de signal, nos mots.',
+    welcome: { top: head(horizon(false), ['<span class="b">tmrw</span> <span class="d">v0.9.0</span>', '<span class="d">Opus 5.5 with high effort · Claude Max (perso)</span>', '<span class="d">~/Workspace/tomorrow-code</span>']),
+      right: '● high · /effort', input: '<span class="d">Try "fix the date parser that…"</span>', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle)</span>' },
+    work: { who: { think: '<span class="d">✻ Thought for 12s</span>', agents: '<span class="teal">⏺</span> 3 agents launched <span class="d">(/tasks)</span>', bilan: '' },
+      spin: '<span class="teal">◒</span> <span class="teal">Working…</span> <span class="d">(1m 12s · ↓ 3.2k tokens · esc to interrupt)</span>',
+      right: '● high · /effort', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle) · </span><span class="teal">← 3 agents</span>' },
+    perm: { who: { irrev: '', always: "Yes, and don't ask again for <span class=\"b\">cargo publish</span> commands in this project", name: 'tmrw' } },
+  },
+  C: {
+    title: 'C. Équipe', note: 'B + équipe visible, attente expliquée, bilan de tour, irréversible signalé, jauges sur seuil.',
+    welcome: { top: head(horizon(false), ['<span class="b">tmrw</span> <span class="d">v0.9.0</span>', '<span class="d">Opus 5.5 with high effort · Claude Max (perso)</span>', '<span class="d">~/Workspace/tomorrow-code</span>']),
+      right: '● high · /effort', input: '<span class="d">Try "fix the date parser that…"</span>', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle)</span>' },
+    work: { who: { think: '<span class="d">✻ Thought for 12s</span>', agents: '<span class="teal">⏺</span> 3 agents launched', bilan: '\n  <span class="ok">✓</span> <span class="d">1 file changed · tests green (48) · 2m 10s · $0.42</span>' },
+      team: `<span class="teal">●</span> <span class="b">main</span>      fixing the date parser          <span class="d">working</span>
+<span class="teal">○</span> explore   finding the other callers       <span class="d">2m · read 14 files</span>
+<span class="b">●</span> <span class="b">tests</span>     adding zone cases               <span class="b">waits for you</span>
+<span class="ok">✓</span> review    reviewing the diff              <span class="d">done · no issue</span>`,
+      spin: '<span class="teal">◒</span> Running the tests of tmrw-config <span class="d">· 1m 12s · esc to interrupt</span>',
+      right: '<span class="warn">5h 87%</span> · ● high · /effort', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle) · ctrl+t team</span>' },
+    perm: { who: { irrev: '   <span class="err">Irreversible: publishes to crates.io</span>\n', always: 'Yes, and always allow <span class="b">Bash(cargo publish:*)</span> <span class="d">(tab to edit the rule)</span>', name: 'tmrw' } },
+  },
+  D: {
+    title: 'D. Instrument', note: 'C + ligne d\'état permanente et sessions en attente dès l\'accueil.',
+    welcome: { top: head(horizon(false), ['<span class="b">tmrw</span> <span class="d">v0.9.0</span>', '<span class="d">Opus 5.5 with high effort · Claude Max (perso)</span>', '<span class="d">~/Workspace/tomorrow-code</span>']) + `\n\n<span class="b">●</span> <span class="b">2 sessions wait for you</span> <span class="d">· 4 working · ctrl+k to switch</span>`,
+      right: 'opus 5.5 · high · perso 5h 42% 7d 18% · ctx 0% · $0.00', input: '<span class="d">Try "fix the date parser that…"</span>', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle)</span>' },
+    work: { who: { think: '<span class="d">✻ Thought for 12s</span>', agents: '<span class="teal">⏺</span> 3 agents launched', bilan: '\n  <span class="ok">✓</span> <span class="d">1 file changed · tests green (48) · 2m 10s · $0.42</span>' },
+      team: `<span class="teal">●</span> <span class="b">main</span>      fixing the date parser          <span class="d">working</span>
+<span class="teal">○</span> explore   finding the other callers       <span class="d">2m · read 14 files</span>
+<span class="b">●</span> <span class="b">tests</span>     adding zone cases               <span class="b">waits for you</span>
+<span class="ok">✓</span> review    reviewing the diff              <span class="d">done · no issue</span>`,
+      spin: '<span class="teal">◒</span> Running the tests of tmrw-config <span class="d">· 1m 12s · esc to interrupt</span>',
+      right: 'opus 5.5 · high · perso 5h <span class="warn">87%</span> 7d 31% · ctx 38% · cache 91% · $0.42', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle) · ctrl+t team · ctrl+k sessions</span>' },
+    perm: { who: { irrev: '   <span class="err">Irreversible: publishes to crates.io</span>\n', always: 'Yes, and always allow <span class="b">Bash(cargo publish:*)</span> <span class="d">(tab to edit the rule)</span>', name: 'tmrw' } },
+  },
+};
+
+const frame = ({ top, right, input, footer, team, spin }) => `
+  <div class="term">
+    <pre class="top">${top}</pre>
+    ${spin ? `<pre>${spin}</pre><pre> </pre>` : ''}
+    ${team ? `<pre>${team}</pre><pre> </pre>` : ''}
+    ${right ? `<pre class="right">${right}</pre>` : ''}
+    ${input !== undefined ? `<div class="input"><pre><span class="d">❯</span> ${input}</pre></div>` : ''}
+    ${footer ? `<pre>${footer}</pre>` : ''}
+  </div>`;
+
+const screens = [
+  ['1. Accueil', (v) => frame(v.welcome)],
+  ['2. Session au travail', (v) => {
+    const logoLines = v === V.A ? ccHead(['<span class="b">Claude Code</span> <span class="d">v2.1.331</span>', '', ''])
+      : head(horizon(true), ['<span class="b">tmrw</span> <span class="d">v0.9.0</span>', '', '']);
+    return frame({ top: logoLines + '\n\n' + convo(v.work.who), spin: v.work.spin, team: v.work.team, right: v.work.right, input: '', footer: v.work.footer });
+  }],
+  ['3. Demande de permission', (v) => frame({ top: perm(v.perm.who) })],
+];
+
+document.getElementById('root').innerHTML = screens.map(([name, render]) => `
+  <h2>${name}</h2>
+  <div class="grid">${Object.values(V).map((v) => `
+    <div class="card"><h3>${v.title}</h3><p>${v.note}</p>${render(v)}</div>`).join('')}
+  </div>`).join('');
+</script>
+</body>
+</html>

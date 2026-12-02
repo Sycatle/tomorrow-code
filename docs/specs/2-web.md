@@ -23,8 +23,12 @@ foi, et l'écart va dans « Écarts connus » (§ 10) jusqu'à correction.
   l'humain, ce qui avance et ce qui a été livré. On tranche, on lance, on règle. L'espace projet
   remplace VSCode pour naviguer, éditer légèrement et lancer les TUI d'agents (`claude`, `codex`, `tmrw`,
   shell) dans des terminaux persistants.
-- **Le TUI reste l'outil de conversation quotidien.** Le web ne réimplémente pas tout le TUI : il en
-  reprend les contrôles de session (interrompre, réorienter, annuler, modèle, compte, permissions).
+- **Le web couvre tout le TUI** (décision du 2026-12-02). Toute fonction du TUI existe dans le web : conversation
+  complète, commandes slash, `@`, `!`, `#`, dialogues (permissions, questions, plan), panneaux, raccourcis. La forme
+  suit le support : le `!` du TUI devient un terminal xterm, `$EDITOR` devient CodeMirror. Le sens inverse n'est pas
+  exigé : les pages de pilotage (Vue, Objectifs, Capacité, Journal, PR, Code) restent propres au web.
+  - Toute action est une commande du core. Un test échoue si une commande du TUI n'a pas sa liaison web ; une PR
+    qui ajoute une fonction au TUI la livre dans le web dans la même PR.
 - **Stack** (cadrée le 2026-11-30) :
   - **Serveur :** Rust, `axum` sur le runtime tokio du core, dans une crate `tmrw-web` que le daemon
     appelle. Écoute sur 127.0.0.1 avec un jeton par client ; téléphone par Tailscale ou tunnel SSH.
@@ -800,6 +804,7 @@ Choix faits puis remplacés, pour ne pas les rouvrir sans raison. Le détail est
 | Autonomie | formulaire d'enveloppe | — | confiance gagnée, formulaire en Réglages | aucun réglage préalable à faire |
 | Saisie de la Vue | barre d'intention à part | — | composant de Nouvelle session replié | un seul composant, mêmes pastilles |
 | Logo | logotype « tmrw » mono + curseur | — | Horizon | vivant (agents au travail) et lisible à 16 px |
+| Rôle du web | cockpit de supervision, pas un second client | — | couvre tout le TUI (2026-12-02) | une seule surface suffit pour tout faire, téléphone compris |
 
 ## 13. Construction (décidée le 2026-11-30)
 

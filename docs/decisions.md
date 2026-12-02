@@ -898,3 +898,17 @@ Cadrage croisé avec senior-mode (son ADR 0035). Amende les ADR 0008 et 0009.
   des agents, verdict `VERDICT: ok` ou `block`. Spec : `docs/specs/3-tomorrow-fields.md`. Code à la tranche 5.
 - Tracker : le plugin ne dépend d'aucun outil (`docs/backlog.md` par défaut, GitHub Projects en option). Le
   journal tmrw synchronise ce que le plugin écrit, il n'est pas imposé au plugin.
+
+### Parité fonctionnelle TUI → web (2026-12-02)
+
+Renverse « le web est un cockpit de supervision, pas un second client complet » (2026-11-28, 2026-11-29).
+
+- Le web couvre tout le TUI : chaque fonction du TUI existe dans le web. Le sens inverse n'est pas exigé, les pages
+  de pilotage restent propres au web.
+- Pas d'exception de support : la fonction existe partout, la forme suit le support (`!` → terminal xterm,
+  `$EDITOR` → CodeMirror).
+- Garantie : toute action est une commande du core ; un test échoue si une commande du TUI n'a pas sa liaison web,
+  et une PR qui ajoute une fonction au TUI la livre dans le web dans la même PR.
+- L'écart actuel est rattrapé par un lot « parité TUI/web » dès qu'un worktree se libère.
+- Design du TUI : s'inspirer fortement de Claude Code avec notre pâte. Planche `web/mockups/tui-directions.html`,
+  choix en attente.
