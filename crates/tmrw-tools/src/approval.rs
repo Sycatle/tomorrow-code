@@ -82,11 +82,12 @@ struct RawInquiry {
     questions: Vec<InquiryQuestion>,
 }
 
+/// What a client sends back may be a form of an MCP server: the rules of [`Inquiry::form`].
 impl TryFrom<RawInquiry> for Inquiry {
     type Error = String;
 
     fn try_from(raw: RawInquiry) -> Result<Self, String> {
-        Self::new(raw.questions)
+        Self::form(raw.questions)
     }
 }
 
@@ -122,6 +123,32 @@ impl Inquiry {
                 "Question texts must be unique, option labels must be unique within each question"
                     .into(),
             );
+        }
+        Ok(Self { questions })
+    }
+
+    /// The fields of a form an MCP server asks for: 1 to 4 questions of distinct texts, each
+    /// with at most 4 options of distinct labels. A question without options is answered by
+    /// writing.
+    ///
+    /// # Errors
+    /// What the questions break of those rules.
+    pub fn form(questions: Vec<InquiryQuestion>) -> Result<Self, String> {
+        if !(1..=4).contains(&questions.len()) {
+            return Err(format!("ask 1 to 4 questions, not {}", questions.len()));
+        }
+        let mut texts = HashSet::new();
+        let fits = questions.iter().all(|question| {
+            let mut labels = HashSet::new();
+            question.options.len() <= 4
+                && texts.insert(question.question.as_str())
+                && question
+                    .options
+                    .iter()
+                    .all(|option| labels.insert(option.label.as_str()))
+        });
+        if !fits {
+            return Err("a form has distinct questions with at most 4 distinct options".into());
         }
         Ok(Self { questions })
     }

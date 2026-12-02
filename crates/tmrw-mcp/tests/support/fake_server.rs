@@ -71,6 +71,42 @@ fn main() {
                     send(&mut out, reply(text(said.to_string())));
                     continue;
                 }
+                (Some("tools/call"), Some(asked @ ("form" | "page"))) => {
+                    let params = if asked == "form" {
+                        json!({
+                            "mode": "form",
+                            "message": "Set up the deploy",
+                            "requestedSchema": {
+                                "type": "object",
+                                "properties": {
+                                    "env": { "type": "string", "title": "Environment", "enum": ["dev", "prod"] },
+                                    "replicas": { "type": "integer", "description": "How many" },
+                                    "notify": { "type": "boolean" },
+                                    "note": { "type": "string" },
+                                },
+                                "required": ["env", "replicas", "notify"],
+                            },
+                        })
+                    } else {
+                        json!({
+                            "mode": "url",
+                            "message": "Sign in to continue",
+                            "url": "https://example.test/sign-in",
+                            "elicitationId": "e1",
+                        })
+                    };
+                    let ask = json!({ "jsonrpc": "2.0", "id": "ask-1", "method": "elicitation/create", "params": params });
+                    send(&mut out, ask);
+                    let answer = loop {
+                        let line = lines.next().unwrap().unwrap();
+                        let message = serde_json::from_str::<Value>(&line).unwrap();
+                        if message["id"] == "ask-1" {
+                            break message;
+                        }
+                    };
+                    send(&mut out, reply(text(answer["result"].to_string())));
+                    continue;
+                }
                 (Some("tools/call"), Some("grow")) => {
                     grown = true;
                     send(&mut out, reply(text("grown".into())));
@@ -121,7 +157,7 @@ fn main() {
                     let mut listed = handler::handle(&request, extra).response.unwrap();
                     let tools = listed["result"]["tools"].as_array_mut().unwrap();
                     let schema = json!({ "type": "object", "properties": {} });
-                    let mut names = vec!["roots", "grow"];
+                    let mut names = vec!["roots", "grow", "form", "page"];
                     if grown {
                         names.push("grown");
                     }

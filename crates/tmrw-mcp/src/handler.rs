@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use rmcp::model::{
-    ClientCapabilities, ClientConfig, ErrorData, Implementation, ListRootsResult, Root,
-    RootsCapabilities,
+    ClientCapabilities, ClientConfig, ElicitRequestParams, ElicitResult, ElicitationAction,
+    ElicitationCapability, ErrorData, FormElicitationCapability, Implementation, ListRootsResult,
+    Root, RootsCapabilities, UrlElicitationCapability,
 };
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ClientHandler, RoleClient};
@@ -15,7 +16,9 @@ use tokio::sync::watch;
 
 use crate::cache::Remembered;
 use crate::connect::{Connected, list_prompts};
+use crate::elicit::elicit;
 use crate::manager::{Limits, Roster};
+use crate::oauth::Browser;
 use crate::server::Server;
 
 /// The working directories of the session, which the servers read with `roots/list`; they hear
@@ -77,6 +80,8 @@ pub(crate) struct Sink {
     server: Arc<Server>,
     limits: Limits,
     remembered: Option<Remembered>,
+    /// Where a page the server asks the user to open goes.
+    browser: Arc<dyn Browser>,
 }
 
 impl Sink {
@@ -85,12 +90,14 @@ impl Sink {
         server: Arc<Server>,
         limits: Limits,
         remembered: Option<Remembered>,
+        browser: Arc<dyn Browser>,
     ) -> Self {
         Self {
             roster,
             server,
             limits,
             remembered,
+            browser,
         }
     }
 
@@ -140,6 +147,13 @@ impl ClientHandler for Handler {
         roots.list_changed = Some(true);
         let mut capabilities = ClientCapabilities::default();
         capabilities.roots = Some(roots);
+        if self.sink.is_some() {
+            capabilities.elicitation = Some(
+                ElicitationCapability::new()
+                    .with_form(FormElicitationCapability::default())
+                    .with_url(UrlElicitationCapability::new()),
+            );
+        }
         ClientConfig::new(
             capabilities,
             Implementation::new("tmrw", env!("CARGO_PKG_VERSION")),
@@ -161,6 +175,23 @@ impl ClientHandler for Handler {
         };
         if let Ok(tools) = context.peer.list_all_tools().await {
             sink.roster.admit(&sink.server, sink.limits, &tools);
+        }
+    }
+
+    /// Asks the person the running call would ask; with nobody, the request is declined.
+    async fn create_elicitation(
+        &self,
+        request: ElicitRequestParams,
+        context: RequestContext<RoleClient>,
+    ) -> Result<ElicitResult, ErrorData> {
+        let Some(sink) = &self.sink else {
+            return Ok(ElicitResult::new(ElicitationAction::Decline));
+        };
+        let asker = sink.server.asker();
+        // A request the server cancels, or a call stopped meanwhile, closes the dialog.
+        tokio::select! {
+            answer = elicit(sink.server.name(), asker, &*sink.browser, request) => Ok(answer),
+            () = context.ct.cancelled() => Ok(ElicitResult::new(ElicitationAction::Cancel)),
         }
     }
 

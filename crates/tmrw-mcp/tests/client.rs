@@ -1069,3 +1069,126 @@ async fn a_stdio_server_known_from_its_last_session_starts_on_first_use() {
     cut.shutdown().await;
     assert_eq!(starts(&log), 3);
 }
+
+/// Answers each question as `answer` says, and keeps what it was asked.
+struct Person {
+    asked: std::sync::Mutex<Vec<tmrw_tools::Question>>,
+    answer: fn(&tmrw_tools::InquiryQuestion) -> Option<tmrw_tools::Reply>,
+}
+
+impl tmrw_tools::Approver for Person {
+    fn ask(
+        &self,
+        question: tmrw_tools::Question,
+    ) -> futures::future::BoxFuture<'static, tmrw_tools::Answer> {
+        let answer = match &question.topic {
+            tmrw_tools::Topic::Inquiry(inquiry) => {
+                let replies = inquiry
+                    .questions()
+                    .iter()
+                    .filter_map(|asked| Some((asked.question.clone(), (self.answer)(asked)?)))
+                    .collect();
+                tmrw_tools::Answer::Replied { replies }
+            }
+            _ => tmrw_tools::Answer::Deny { instruction: None },
+        };
+        self.asked.lock().unwrap().push(question);
+        Box::pin(async move { answer })
+    }
+}
+
+async fn as_person(manager: &Manager, person: std::sync::Arc<Person>, tool: &str) -> Value {
+    let approver: std::sync::Arc<dyn tmrw_tools::Approver> = person;
+    let said = tmrw_tools::APPROVER
+        .scope(approver, call(manager, tool, json!({})))
+        .await
+        .unwrap();
+    serde_json::from_str(&said).unwrap()
+}
+
+#[tokio::test]
+async fn a_form_the_server_asks_for_is_put_to_the_person_of_the_call() {
+    use tmrw_tools::Reply;
+    let project = Project::new();
+    project.mcp_json(json!({ "fake": stdio(json!({ "FAKE_MCP_LIVE": "1" })) }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+
+    let filled = std::sync::Arc::new(Person {
+        asked: Default::default(),
+        answer: |asked| match asked.header.as_str() {
+            "env" => Some(Reply::Picked(vec!["prod".into()])),
+            "replicas" => Some(Reply::Wrote("3".into())),
+            "notify" => Some(Reply::Picked(vec!["Yes".into()])),
+            _ => Some(Reply::Picked(vec!["Skip".into()])),
+        },
+    });
+    let answer = as_person(&manager, filled.clone(), "mcp__fake__form").await;
+    assert_eq!(
+        answer,
+        json!({ "action": "accept", "content": { "env": "prod", "replicas": 3, "notify": true } })
+    );
+    let asked = filled.asked.lock().unwrap().clone();
+    assert_eq!(asked[0].tool, "fake (MCP)");
+    let tmrw_tools::Topic::Inquiry(inquiry) = &asked[0].topic else {
+        panic!("an inquiry");
+    };
+    let questions = inquiry.questions();
+    assert_eq!(questions.len(), 4);
+    assert!(
+        questions[0]
+            .question
+            .starts_with("Set up the deploy\n\nEnvironment"),
+        "{questions:?}"
+    );
+    assert!(
+        questions
+            .iter()
+            .any(|q| q.header == "replicas" && q.options.is_empty())
+    );
+    drop(asked);
+
+    // A required field left empty declines; a dismissed dialog cancels.
+    let partial = std::sync::Arc::new(Person {
+        asked: Default::default(),
+        answer: |asked| (asked.header == "env").then(|| Reply::Picked(vec!["dev".into()])),
+    });
+    let declined = as_person(&manager, partial, "mcp__fake__form").await;
+    assert_eq!(declined["action"], "decline");
+
+    // A page to open: the person declines it.
+    let no = std::sync::Arc::new(Person {
+        asked: Default::default(),
+        answer: |_| Some(Reply::Picked(vec!["Decline".into()])),
+    });
+    let page = as_person(&manager, no.clone(), "mcp__fake__page").await;
+    assert_eq!(page["action"], "decline");
+    let asked = no.asked.lock().unwrap().clone();
+    let tmrw_tools::Topic::Inquiry(inquiry) = &asked[0].topic else {
+        panic!("an inquiry");
+    };
+    assert_eq!(
+        inquiry.questions()[0].question,
+        "Sign in to continue\nhttps://example.test/sign-in"
+    );
+
+    // A number that does not read declines rather than sending a string.
+    let wrong = std::sync::Arc::new(Person {
+        asked: Default::default(),
+        answer: |asked| match asked.header.as_str() {
+            "env" => Some(Reply::Picked(vec!["prod".into()])),
+            "replicas" => Some(Reply::Wrote("three".into())),
+            "notify" => Some(Reply::Picked(vec!["No".into()])),
+            _ => Some(Reply::Picked(vec!["Skip".into()])),
+        },
+    });
+    let unfit = as_person(&manager, wrong, "mcp__fake__form").await;
+    assert_eq!(unfit["action"], "decline");
+
+    // Outside a call that has a person, the server is declined.
+    let alone = call(&manager, "mcp__fake__form", json!({})).await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&alone).unwrap()["action"],
+        "decline"
+    );
+    manager.shutdown().await;
+}

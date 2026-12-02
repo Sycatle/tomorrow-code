@@ -7,6 +7,7 @@ mod cache;
 mod config;
 mod connect;
 mod debug;
+mod elicit;
 mod handler;
 mod manage;
 mod manager;

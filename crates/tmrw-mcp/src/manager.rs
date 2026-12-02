@@ -469,6 +469,7 @@ impl Control {
                 server.clone(),
                 inner.limits,
                 remembered,
+                inner.browser.clone(),
             )),
             roots: inner.roots.clone(),
             server,

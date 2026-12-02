@@ -6,6 +6,7 @@ use std::time::Duration;
 use rmcp::RoleClient;
 use rmcp::model::Prompt;
 use rmcp::service::{Peer, RunningServiceCancellationToken};
+use tmrw_tools::Approver;
 use tokio::sync::{Notify, watch};
 
 use crate::config::Scope;
@@ -99,6 +100,10 @@ pub(crate) struct Server {
     changes: Changes,
     /// The prompts the server listed when it last connected or said they changed.
     prompts: Mutex<Vec<Prompt>>,
+    /// Who the calls under way would ask, latest last: whom a request of the server goes to. A
+    /// request cannot say which call it belongs to, so with two calls at once (two subagents), it
+    /// goes to the person of the latest.
+    askers: Mutex<Vec<Arc<dyn Approver>>>,
 }
 
 impl Server {
@@ -136,6 +141,7 @@ impl Server {
             wanted: Notify::new(),
             changes,
             prompts: Mutex::default(),
+            askers: Mutex::default(),
         }
     }
 
@@ -175,6 +181,25 @@ impl Server {
             )),
             Link::Disabled => Err(format!("MCP server {} is disabled.", self.name)),
         }
+    }
+
+    /// Who a request of the server asks while a call is under way: the person the call would ask
+    /// itself. They are no longer asked once the returned guard is dropped.
+    pub(crate) fn asking(self: &Arc<Self>, asker: Arc<dyn Approver>) -> Asking {
+        self.askers().push(asker.clone());
+        Asking {
+            server: self.clone(),
+            asker,
+        }
+    }
+
+    /// The person to ask, when a call is under way.
+    pub(crate) fn asker(&self) -> Option<Arc<dyn Approver>> {
+        self.askers().last().cloned()
+    }
+
+    fn askers(&self) -> MutexGuard<'_, Vec<Arc<dyn Approver>>> {
+        self.askers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn prompts(&self) -> Vec<Prompt> {
@@ -333,6 +358,24 @@ impl Server {
 
     fn link(&self) -> MutexGuard<'_, Link> {
         self.link.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A call under way: while it lasts, the server's requests ask its person.
+pub(crate) struct Asking {
+    server: Arc<Server>,
+    asker: Arc<dyn Approver>,
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        let mut askers = self.server.askers();
+        if let Some(at) = askers
+            .iter()
+            .rposition(|asker| Arc::ptr_eq(asker, &self.asker))
+        {
+            askers.remove(at);
+        }
     }
 }
 

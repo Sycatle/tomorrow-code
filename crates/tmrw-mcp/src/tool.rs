@@ -6,7 +6,7 @@ use futures::future::BoxFuture;
 use rmcp::model::CallToolRequestParams;
 use serde_json::Value;
 use tmrw_provider::ToolSpec;
-use tmrw_tools::Tool;
+use tmrw_tools::{Tool, current_approver};
 
 use crate::manager::Limits;
 use crate::output;
@@ -87,6 +87,8 @@ impl Tool for McpTool {
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
         Box::pin(async move {
             let peer = self.server.peer_on_use().await?;
+            // What the server asks during the call goes to the person the call would ask.
+            let _asking = current_approver().map(|asker| self.server.asking(asker));
             let mut params = CallToolRequestParams::new(self.original.clone());
             params.arguments = match input {
                 Value::Object(arguments) => Some(arguments),
