@@ -15,6 +15,20 @@ pub enum Expansion {
     Local(String),
 }
 
+impl Expansion {
+    /// The prompt of the command `/name args` whose content is `content`, under the frame Claude
+    /// Code gives it.
+    pub fn framed(name: &str, args: &str, content: &str) -> Self {
+        let mut frame = format!(
+            "<command-message>{name}</command-message>\n<command-name>/{name}</command-name>\n"
+        );
+        if !args.is_empty() {
+            frame.push_str(&format!("<command-args>{args}</command-args>\n"));
+        }
+        Self::Prompt(format!("{frame}{content}"))
+    }
+}
+
 impl Skills {
     /// `text` as the model gets it. `/name args` loads the skill or command `name` with `args`,
     /// under the frame Claude Code gives it; an unknown `/name` reaches the model as it is,
@@ -47,13 +61,7 @@ impl Skills {
             Ok(content) => content,
             Err(message) => return Expansion::Local(message),
         };
-        let mut frame = format!(
-            "<command-message>{name}</command-message>\n<command-name>/{name}</command-name>\n"
-        );
-        if !args.is_empty() {
-            frame.push_str(&format!("<command-args>{args}</command-args>\n"));
-        }
-        Expansion::Prompt(format!("{frame}{content}"))
+        Expansion::framed(name, args, &content)
     }
 
     /// The skill or command that `text` invokes, when the user may invoke it, and its

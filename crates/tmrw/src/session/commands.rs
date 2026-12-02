@@ -14,10 +14,44 @@ use super::hooks::PromptExpansion;
 use super::permissions::Permissions;
 use super::shell::SkillShell;
 
-/// The commands of tmrw itself that list and read again the skills, as in Claude Code: they win
-/// over a skill of their name.
-const LIST: &str = "skills";
-const RELOAD: &str = "reload-skills";
+/// The commands of tmrw itself that answer `/name`, as in Claude Code: they win over a skill of
+/// their name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Own {
+    /// `/skills` lists the skills.
+    List,
+    /// `/reload-skills` reads them again.
+    Reload,
+    /// `/init` asks the model for a `CLAUDE.md`, in the words of Claude Code 2.1.330.
+    Init,
+}
+
+impl Own {
+    const ALL: [Self; 3] = [Self::List, Self::Reload, Self::Init];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::List => "skills",
+            Self::Reload => "reload-skills",
+            Self::Init => "init",
+        }
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|own| own.name() == name)
+    }
+
+    /// The command `prompt` names, and its arguments.
+    fn invoked(prompt: &str) -> Option<(Self, &str)> {
+        let rest = prompt.trim_start().strip_prefix('/')?;
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let (name, args) = rest.split_at(end);
+        Some((Self::named(name)?, args.trim()))
+    }
+}
+
+/// The prompt of `/init`.
+const INIT_PROMPT: &str = include_str!("init.md");
 
 /// Where `/reload-skills` reads the skills again: the folders of the start, and the permissions
 /// that gate those that grant tools or add hooks.
@@ -119,23 +153,15 @@ impl SessionCommands {
         }
     }
 
-    /// The command of tmrw that `prompt` names, if any.
-    fn own(prompt: &str) -> Option<&str> {
-        let name = prompt
-            .trim_start()
-            .strip_prefix('/')?
-            .split_whitespace()
-            .next()?;
-        [LIST, RELOAD].into_iter().find(|own| *own == name)
-    }
-
     /// `prompt` as the model gets it: `/name args` loads the skill or command `name`, unless a
     /// `UserPromptExpansion` hook refuses it; the context of those hooks follows it.
     pub async fn expand(&self, prompt: &str, session: &str) -> Expansion {
-        match Self::own(prompt) {
-            Some(LIST) => return Expansion::Local(listing(&self.skills, &self.root)),
-            Some(_) => return Expansion::Local(self.source.reload(&self.skills)),
-            None => {}
+        if let Some((own, args)) = Own::invoked(prompt) {
+            return match own {
+                Own::List => Expansion::Local(listing(&self.skills, &self.root)),
+                Own::Reload => Expansion::Local(self.source.reload(&self.skills)),
+                Own::Init => Expansion::framed(own.name(), args, INIT_PROMPT),
+            };
         }
         if self.skills.invoked(prompt).is_none()
             && let Some(run) = self.mcp.run_prompt(prompt).await
@@ -191,7 +217,7 @@ impl std::fmt::Debug for SessionCommands {
 
 impl SlashCommands for SessionCommands {
     fn knows(&self, name: &str) -> bool {
-        [LIST, RELOAD].contains(&name)
+        Own::named(name).is_some()
             || self
                 .skills
                 .find(name)
