@@ -582,6 +582,12 @@ l'ADR 0010.
   Amendé le 2026-12-02 (#68) : le sandbox reste actif par défaut, mais Bash demande comme dans Claude Code ;
   passer sans question dans le sandbox demande d'activer soi-même `sandbox.autoAllowBashIfSandboxed`. tmrw n'est
   jamais plus permissif que Claude Code par défaut.
+  Précisé le 2026-12-02 : un dépôt peut durcir le sandbox (l'activer, ajouter des interdits), jamais le relâcher.
+  `excludedCommands`, `allowAllUnixSockets`, `allowNestedUserNamespaces`, `allowWrite` et la désactivation ne sont lus
+  que dans les réglages de l'utilisateur (`~/.claude`, `~/.config/tmrw`), de la même façon pour les deux.
+  Le dialogue « Yes, and don't ask again » : Tab ouvre la règle pour la modifier, Tab dans l'éditeur change la portée
+  (projet, utilisateur, session), Échap revient aux choix. Une règle qui semble contenir un secret est gardée pour la
+  session seulement, sans être écrite, comme dans Claude Code.
 - **Juge en zone grise :** en autonome, ce que règles et sandbox ne tranchent pas (commande hors
   règles, action après un contenu non fiable) passe par un juge au lieu de remonter à l'humain.
   - Backend enfichable : un petit modèle rapide, ou Jev (TypeSafe, classifieur structuré déjà
