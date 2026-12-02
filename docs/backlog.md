@@ -48,10 +48,12 @@ se libère ; H en dernier (il lit la config chargée par G).
 ### Remise à plat
 
 - [x] Matrice synchronisée avec main, totaux recomptés ; plan de A à Z dans ce backlog.
-- [ ] Fusionner #179 (hooks 6), #182 (worktrees), #183 (hooks 7, en conflit).
+- [x] #179 (hooks 6) et #183 (hooks 7) fusionnés, après relecture ADR ; lot vérifié (suite complète, `perf.sh`).
+- [ ] #182 (worktrees) : tenu par une autre session.
 - [x] Issues ouvertes triées : aucune entièrement couverte, chacune rattachée à un lot ci-dessous.
-- [ ] Tests instables #161 et #175 ; ouvrir l'issue du stub « unchanged » de `Read`.
-- [ ] Valider les 9 tâches Rust du corpus (`bench/validate.sh --all`).
+- [x] Tests : fuite des settings du développeur dans les tests (#185), #175 (#185), #161 (#186) ; issue du stub
+  « unchanged » de `Read` ouverte (#187).
+- [ ] Valider les 9 tâches Rust du corpus (`bench/validate.sh --all`) : sur `build-host`, injoignable le 2026-12-02.
 
 ### A. CLI, config, headless (`tmrw`, `tmrw-config`, refonte #95)
 
@@ -72,7 +74,7 @@ se libère ; H en dernier (il lit la config chargée par G).
 - [ ] B2 `ToolSearch` et outils différés : 50 outils MCP hors préfixe.
 - [ ] B3 LSP (définitions, références, diagnostics), diagnostics après édition, plugins LSP par langage.
 - [ ] B4 Bash : diff des fichiers modifiés, limite cgroup, récupération des shells inactifs.
-- [ ] B5 Glob indexé, stub « unchanged » de `Read`, WebSearch.
+- [ ] B5 Glob indexé, stub « unchanged » de `Read` (#187), WebSearch.
 - [ ] B6 Code mode et REPL (#85), descriptions compactes, résumé des grosses sorties par petit modèle.
 
 ### C. Contexte, cache, prompt (`tmrw-context`, `tmrw-provider`, refonte #99)
