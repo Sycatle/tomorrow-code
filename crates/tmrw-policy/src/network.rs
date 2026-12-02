@@ -31,7 +31,7 @@ impl NetworkPolicy {
         };
         Self {
             mode,
-            strict_allowlist: settings.strict_allowlist,
+            strict_allowlist: settings.strict_allowlist.on(),
             allowed: entries(&settings.allowed_domains, Behavior::Allow),
             denied: entries(&settings.denied_domains, Behavior::Deny),
         }

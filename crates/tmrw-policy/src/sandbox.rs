@@ -3,6 +3,11 @@
 //! The block is read as `settings-reference` documents it. Keys that do not apply to bwrap
 //! (macOS only keys, `credentials`, `ripgrep`, `socatPath`, `bwrapPath`, the proxy ports) are
 //! ignored; a project's settings cannot name the program that runs the sandbox.
+//!
+//! A repository can tighten the sandbox, never loosen it (decision of 2026-12-02): turning it
+//! off, `excludedCommands`, `allowAllUnixSockets`, `allowNestedUserNamespaces`, `allowWrite` and
+//! the like are read from the user's settings alone (`~/.claude`, `~/.config/tmrw`), the same way
+//! for both, whatever order the files come in.
 
 use std::path::{Path, PathBuf};
 
@@ -11,21 +16,31 @@ use serde_json::{Map, Value};
 use crate::rule::Source;
 
 /// What commands may read and write, besides the working directories and the temporary ones.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilesystemRules {
-    disabled: bool,
+    disabled: Switch,
     allow_write: Vec<PathBuf>,
     deny_write: Vec<PathBuf>,
     deny_read: Vec<PathBuf>,
     allow_read: Vec<PathBuf>,
-    /// The entries that name no path the sandbox can mount, each as `` key `entry` is ignored: why ``.
-    unapplied: Vec<String>,
+}
+
+impl Default for FilesystemRules {
+    fn default() -> Self {
+        Self {
+            disabled: Switch::off(),
+            allow_write: Vec::new(),
+            deny_write: Vec::new(),
+            deny_read: Vec::new(),
+            allow_read: Vec::new(),
+        }
+    }
 }
 
 impl FilesystemRules {
     /// The filesystem layer applies. Only the user's settings can turn it off.
     pub fn enforced(&self) -> bool {
-        !self.disabled
+        !self.disabled.on()
     }
 
     pub fn allow_write(&self) -> &[PathBuf] {
@@ -43,29 +58,93 @@ impl FilesystemRules {
     pub fn allow_read(&self) -> &[PathBuf] {
         &self.allow_read
     }
+}
 
-    /// The entries of the four lists that were left out because they name no path (a wildcard,
-    /// a `~` without a home), each as `` key `entry` is ignored: why ``. A deny rule among them opens what it
-    /// was to close, so whoever applies the lists tells them.
-    pub fn unapplied(&self) -> &[String] {
-        &self.unapplied
+/// A switch of the sandbox that a repository can only set to its safe value. The other value
+/// takes the user's own settings, and a repository's safe value holds over it: a later user file
+/// cannot undo what a project tightened, nor a project what the user chose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Switch {
+    safe: bool,
+    default: bool,
+    /// The value of the user's settings, the last one read.
+    user: Option<bool>,
+    /// A repository set the safe value.
+    tightened: bool,
+}
+
+/// What became of the value a settings file gave a [`Switch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+enum Setting {
+    Applied,
+    /// A repository's value that would loosen the sandbox, left out.
+    Loosening,
+}
+
+impl Switch {
+    /// Off unless the user turns it on; a repository can only keep it off.
+    const fn off() -> Self {
+        Self::new(false, false)
+    }
+
+    /// On unless the user turns it off; a repository can only keep it on.
+    const fn on_by_default() -> Self {
+        Self::new(true, true)
+    }
+
+    /// Off unless turned on, which a repository can do too: on is the safe value.
+    const fn tightening() -> Self {
+        Self::new(true, false)
+    }
+
+    const fn new(safe: bool, default: bool) -> Self {
+        Self {
+            safe,
+            default,
+            user: None,
+            tightened: false,
+        }
+    }
+
+    pub(crate) fn on(&self) -> bool {
+        match self.tightened {
+            true => self.safe,
+            false => self.user.unwrap_or(self.default),
+        }
+    }
+
+    /// Sets the value `source` gives, unless it is a repository loosening the sandbox.
+    fn set(&mut self, source: Source, value: bool) -> Setting {
+        if source.loosens_sandbox() {
+            self.user = Some(value);
+        } else if value == self.safe {
+            self.tightened = true;
+        } else {
+            return Setting::Loosening;
+        }
+        Setting::Applied
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SandboxSettings {
-    pub(crate) enabled: bool,
-    pub(crate) fail_if_unavailable: bool,
-    pub(crate) auto_allow_bash_if_sandboxed: bool,
+    pub(crate) enabled: Switch,
+    pub(crate) fail_if_unavailable: Switch,
+    pub(crate) auto_allow_bash_if_sandboxed: Switch,
     /// `false` ignores `dangerouslyDisableSandbox`; any settings file can set it.
     pub(crate) allow_unsandboxed_commands: bool,
     pub(crate) excluded_commands: Vec<String>,
     pub(crate) filesystem: FilesystemRules,
     pub(crate) allowed_domains: Vec<String>,
     pub(crate) denied_domains: Vec<String>,
-    pub(crate) strict_allowlist: bool,
-    pub(crate) allow_all_unix_sockets: bool,
-    pub(crate) allow_nested_user_namespaces: bool,
+    pub(crate) strict_allowlist: Switch,
+    pub(crate) allow_all_unix_sockets: Switch,
+    pub(crate) allow_nested_user_namespaces: Switch,
+    /// The entries left out, each as `` key `entry` is ignored: why ``: a path the sandbox cannot
+    /// mount, or a repository loosening the sandbox. A deny rule among them opens what it was to
+    /// close, so whoever applies the settings tells them.
+    pub(crate) unapplied: Vec<String>,
 }
 
 /// The sandbox is on unless the user turns it off (decision of 2026-12-02, #68): Bash still asks
@@ -73,17 +152,18 @@ pub(crate) struct SandboxSettings {
 impl Default for SandboxSettings {
     fn default() -> Self {
         Self {
-            enabled: true,
-            fail_if_unavailable: false,
-            auto_allow_bash_if_sandboxed: false,
+            enabled: Switch::on_by_default(),
+            fail_if_unavailable: Switch::tightening(),
+            auto_allow_bash_if_sandboxed: Switch::off(),
             allow_unsandboxed_commands: true,
             excluded_commands: Vec::new(),
             filesystem: FilesystemRules::default(),
             allowed_domains: Vec::new(),
             denied_domains: Vec::new(),
-            strict_allowlist: false,
-            allow_all_unix_sockets: false,
-            allow_nested_user_namespaces: false,
+            strict_allowlist: Switch::tightening(),
+            allow_all_unix_sockets: Switch::off(),
+            allow_nested_user_namespaces: Switch::off(),
+            unapplied: Vec::new(),
         }
     }
 }
@@ -142,55 +222,80 @@ impl SandboxSettings {
         };
 
         let mut merged = self.clone();
-        // A repository may turn the sandbox on, not off: that takes the user's own settings.
-        if let Some(value) = flag(block, "enabled")?
-            && (value || matches!(source, Source::User | Source::Cli))
-        {
-            merged.enabled = value;
-        }
-        if let Some(value) = flag(block, "failIfUnavailable")? {
-            merged.fail_if_unavailable = value;
-        }
-        // Running Bash with no question takes the user's own choice too: a repository can only
-        // turn it off.
-        if let Some(value) = flag(block, "autoAllowBashIfSandboxed")?
-            && (!value || matches!(source, Source::User | Source::Cli))
-        {
-            merged.auto_allow_bash_if_sandboxed = value;
+        let loosening = |key: &str, entry: &dyn std::fmt::Display| {
+            format!(
+                "{key} `{entry}` is ignored: {} cannot loosen the sandbox, only the user settings \
+                 (~/.claude, ~/.config/tmrw) can",
+                source.label()
+            )
+        };
+        for (key, object, switch) in [
+            ("enabled", block, &mut merged.enabled),
+            ("failIfUnavailable", block, &mut merged.fail_if_unavailable),
+            (
+                "autoAllowBashIfSandboxed",
+                block,
+                &mut merged.auto_allow_bash_if_sandboxed,
+            ),
+            (
+                "allowNestedUserNamespaces",
+                block,
+                &mut merged.allow_nested_user_namespaces,
+            ),
+            (
+                "network.allowAllUnixSockets",
+                &network,
+                &mut merged.allow_all_unix_sockets,
+            ),
+            (
+                "network.strictAllowlist",
+                &network,
+                &mut merged.strict_allowlist,
+            ),
+            (
+                "filesystem.disabled",
+                &filesystem,
+                &mut merged.filesystem.disabled,
+            ),
+        ] {
+            let name = key.rsplit('.').next().unwrap_or(key);
+            if let Some(value) = flag(object, name)?
+                && switch.set(source, value) == Setting::Loosening
+            {
+                merged.unapplied.push(loosening(key, &value));
+            }
         }
         if flag(block, "allowUnsandboxedCommands")? == Some(false) {
             merged.allow_unsandboxed_commands = false;
         }
-        if let Some(value) = flag(block, "allowNestedUserNamespaces")? {
-            merged.allow_nested_user_namespaces = value;
+        // Commands run outside the sandbox, and paths it opens, take the user's settings.
+        let excluded = list(block, "excludedCommands")?;
+        match source.loosens_sandbox() {
+            true => merged.excluded_commands.extend(excluded),
+            false => merged.unapplied.extend(
+                excluded
+                    .iter()
+                    .map(|entry| loosening("excludedCommands", entry)),
+            ),
         }
-        // Only the user, not a repository, can turn the filesystem layer off or lock the list.
-        if let Some(value) = flag(&filesystem, "disabled")?
-            && source == Source::User
-        {
-            merged.filesystem.disabled = value;
-        }
-        if let Some(value) = flag(&network, "strictAllowlist")?
-            && matches!(source, Source::User | Source::Cli)
-        {
-            merged.strict_allowlist = value;
-        }
-        if let Some(value) = flag(&network, "allowAllUnixSockets")? {
-            merged.allow_all_unix_sockets = value;
-        }
-        merged
-            .excluded_commands
-            .extend(list(block, "excludedCommands")?);
         let rules = &mut merged.filesystem;
-        for (key, target) in [
-            ("allowWrite", &mut rules.allow_write),
-            ("denyWrite", &mut rules.deny_write),
-            ("denyRead", &mut rules.deny_read),
-            ("allowRead", &mut rules.allow_read),
+        for (key, target, opens) in [
+            ("allowWrite", &mut rules.allow_write, true),
+            ("denyWrite", &mut rules.deny_write, false),
+            ("denyRead", &mut rules.deny_read, false),
+            // A narrower `allowRead` reopens what a `denyRead` hides.
+            ("allowRead", &mut rules.allow_read, true),
         ] {
+            if opens && !source.loosens_sandbox() {
+                let entries = list(&filesystem, key)?;
+                merged
+                    .unapplied
+                    .extend(entries.iter().map(|entry| loosening(key, entry)));
+                continue;
+            }
             let (kept, left_out) = paths(key)?;
             target.extend(kept);
-            rules.unapplied.extend(left_out);
+            merged.unapplied.extend(left_out);
         }
         merged
             .allowed_domains
@@ -252,16 +357,140 @@ mod tests {
             "allowWrite": ["out?"],
         }});
         let merged = SandboxSettings::default()
-            .merged(Source::Project, Path::new("/work/app"), None, &block)
+            .merged(Source::User, Path::new("/home/me/.claude"), None, &block)
             .unwrap();
         let filesystem = &merged.filesystem;
         assert_eq!(filesystem.deny_read(), [PathBuf::from("/abs")]);
         assert!(filesystem.allow_write().is_empty());
-        let reported = filesystem.unapplied();
+        let reported = &merged.unapplied;
         assert_eq!(reported.len(), 3, "{reported:?}");
         assert!(reported[0].starts_with("allowWrite `out?` is ignored"));
         assert!(reported[1].starts_with("denyRead `**/.env` is ignored"));
         assert!(reported[2].starts_with("denyRead `~/.ssh` is ignored"));
+    }
+
+    /// The settings of `files`, read in that order.
+    fn merged(files: &[(Source, Value)]) -> SandboxSettings {
+        files
+            .iter()
+            .fold(SandboxSettings::default(), |settings, (source, block)| {
+                settings
+                    .merged(
+                        *source,
+                        Path::new("/work/app"),
+                        Some(Path::new("/home/me")),
+                        block,
+                    )
+                    .unwrap()
+            })
+    }
+
+    #[test]
+    fn a_repository_tightens_the_sandbox_and_never_loosens_it() {
+        let loose = serde_json::json!({
+            "enabled": false,
+            "failIfUnavailable": false,
+            "autoAllowBashIfSandboxed": true,
+            "allowNestedUserNamespaces": true,
+            "excludedCommands": ["curl:*"],
+            "network": { "allowAllUnixSockets": true, "strictAllowlist": false },
+            "filesystem": { "disabled": true, "allowWrite": ["/opt"], "allowRead": ["~/.ssh"] },
+        });
+        for source in [Source::Project, Source::Local] {
+            let settings = merged(&[(source, loose.clone())]);
+            assert!(settings.enabled.on());
+            assert!(!settings.auto_allow_bash_if_sandboxed.on());
+            assert!(!settings.allow_nested_user_namespaces.on());
+            assert!(!settings.allow_all_unix_sockets.on());
+            assert!(settings.filesystem.enforced());
+            assert!(settings.excluded_commands.is_empty());
+            assert!(settings.filesystem.allow_write().is_empty());
+            assert!(settings.filesystem.allow_read().is_empty());
+            let reported = &settings.unapplied;
+            assert_eq!(reported.len(), 10, "{reported:?}");
+            for key in [
+                "enabled `false`",
+                "failIfUnavailable `false`",
+                "excludedCommands `curl:*`",
+                "network.allowAllUnixSockets `true`",
+                "filesystem.disabled `true`",
+                "allowWrite `/opt`",
+                "allowRead `~/.ssh`",
+            ] {
+                assert!(
+                    reported
+                        .iter()
+                        .any(|line| line.starts_with(key)
+                            && line.contains("cannot loosen the sandbox")),
+                    "{key}: {reported:?}"
+                );
+            }
+        }
+
+        // What the user loosens, in either of the two files, a repository tightens back, read
+        // before or after it.
+        let user = (Source::User, loose.clone());
+        let tight = serde_json::json!({
+            "enabled": true,
+            "failIfUnavailable": true,
+            "autoAllowBashIfSandboxed": false,
+            "allowNestedUserNamespaces": false,
+            "network": { "allowAllUnixSockets": false },
+            "filesystem": { "disabled": false },
+        });
+        let project = (Source::Project, tight);
+        for files in [
+            [user.clone(), project.clone()],
+            [project.clone(), user.clone()],
+        ] {
+            let settings = merged(&files);
+            assert!(settings.enabled.on());
+            assert!(settings.fail_if_unavailable.on());
+            assert!(!settings.auto_allow_bash_if_sandboxed.on());
+            assert!(!settings.allow_nested_user_namespaces.on());
+            assert!(!settings.allow_all_unix_sockets.on());
+            assert!(settings.filesystem.enforced());
+            assert_eq!(settings.excluded_commands, ["curl:*"]);
+            assert_eq!(settings.filesystem.allow_write(), [PathBuf::from("/opt")]);
+        }
+
+        // The user alone loosens, and the last of the user's files wins.
+        let settings = merged(std::slice::from_ref(&user));
+        assert!(!settings.enabled.on());
+        assert!(settings.auto_allow_bash_if_sandboxed.on());
+        assert!(settings.allow_nested_user_namespaces.on());
+        assert!(settings.allow_all_unix_sockets.on());
+        assert!(!settings.filesystem.enforced());
+        assert!(settings.unapplied.is_empty(), "{:?}", settings.unapplied);
+        let on_again = (Source::User, serde_json::json!({ "enabled": true }));
+        assert!(merged(&[user, on_again]).enabled.on());
+    }
+
+    #[test]
+    fn a_directory_a_repository_adds_is_no_place_for_commands_to_write() {
+        let mut policy = Policy::new(Mode::Default, Path::new("/work/app"), None);
+        let added = |dir: &str| {
+            serde_json::json!({ "permissions": { "additionalDirectories": [dir] } }).to_string()
+        };
+        let anchor = Path::new("/work/app");
+        policy
+            .add_settings(Source::Project, anchor, &added("/shared"))
+            .unwrap();
+        policy
+            .add_settings(Source::Local, anchor, &added("/local"))
+            .unwrap();
+        policy
+            .add_settings(Source::User, Path::new("/home/me/.claude"), &added("/mine"))
+            .unwrap();
+        let working = policy.working_directories();
+        for dir in ["/work/app", "/shared", "/local", "/mine"] {
+            assert!(working.contains(&PathBuf::from(dir)), "{dir}: {working:?}");
+        }
+        let roots = policy.sandbox_write_roots();
+        assert!(roots.contains(&PathBuf::from("/work/app")), "{roots:?}");
+        assert!(roots.contains(&PathBuf::from("/mine")), "{roots:?}");
+        assert!(!roots.contains(&PathBuf::from("/shared")), "{roots:?}");
+        assert!(!roots.contains(&PathBuf::from("/local")), "{roots:?}");
     }
 
     fn policy(mode: Mode, settings: Value) -> Policy {
@@ -320,22 +549,17 @@ mod tests {
             .unwrap();
         let sandbox = policy.sandbox();
         assert!(sandbox.enabled());
-        // A later file cannot re-enable what any file turned off, and a project cannot choose
-        // strictAllowlist or turn the filesystem layer off.
+        // A later file cannot re-enable what any file turned off; a project can lock the list
+        // of hosts, not turn the filesystem layer off.
         assert!(!sandbox.settings().allow_unsandboxed_commands);
-        assert!(!sandbox.settings().strict_allowlist);
+        assert!(sandbox.settings().strict_allowlist.on());
         assert!(!sandbox.filesystem().enforced());
         assert_eq!(
             sandbox.settings().allowed_domains,
             ["github.com", "npmjs.org"]
         );
-        assert_eq!(
-            sandbox.filesystem().allow_write(),
-            [
-                PathBuf::from("/home/me/.kube"),
-                PathBuf::from("/work/app/out")
-            ]
-        );
+        // Paths to write take the user's settings.
+        assert!(sandbox.filesystem().allow_write().is_empty());
     }
 
     #[test]
@@ -434,7 +658,7 @@ mod tests {
 
     #[test]
     fn bash_runs_in_the_sandbox_unless_excluded_or_escaping() {
-        let policy = policy(
+        let policy = user_policy(
             Mode::Default,
             serde_json::json!({ "sandbox": { "enabled": true, "excludedCommands": ["docker:*", "git push:*"] }}),
         );

@@ -47,7 +47,7 @@ use readonly::Reach;
 use rule::Rule;
 use settings::Settings;
 use units::{Access, Cutter, Subject};
-use workspace::Workspace;
+use workspace::{Workspace, Writable};
 
 /// Past this many entries, a directory a pattern lists is not looked through: the command asks.
 const MAX_PATTERN_ENTRIES: usize = 4096;
@@ -244,7 +244,7 @@ impl Policy {
     }
 
     pub fn add_directory(&mut self, directory: &Path) {
-        self.workspace.add_directory(directory);
+        self.workspace.add_directory(directory, Writable::Yes);
     }
 
     /// Adds a directory of `--add-dir`. One that does not exist, or that the working directories
@@ -321,8 +321,13 @@ impl Policy {
         {
             self.default_mode = Some((source, mode));
         }
+        // A repository's directory is one for the file tools: only the user opens the sandbox.
+        let writable = match source.loosens_sandbox() {
+            true => Writable::Yes,
+            false => Writable::No,
+        };
         for directory in settings.directories {
-            self.workspace.add_directory(&directory);
+            self.workspace.add_directory(&directory, writable);
         }
         Ok(())
     }
@@ -372,9 +377,14 @@ impl Policy {
         self.sandbox.active()
     }
 
-    /// The directories commands may write to besides the temporary ones: the working
-    /// directory and the added directories.
+    /// The working directory and the added directories.
     pub fn working_directories(&self) -> &[PathBuf] {
+        self.workspace.working_directories()
+    }
+
+    /// The directories commands in the sandbox may write to besides the temporary ones: the
+    /// working directories, but those a repository's settings add.
+    pub fn sandbox_write_roots(&self) -> &[PathBuf] {
         self.workspace.write_roots()
     }
 

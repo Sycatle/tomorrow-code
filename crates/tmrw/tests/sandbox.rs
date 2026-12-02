@@ -76,7 +76,8 @@ struct Project {
 }
 
 impl Project {
-    fn new(settings: Value) -> Self {
+    /// A project with these settings in its `.claude/settings.json`, and `user` in the user's.
+    fn new(settings: Value, user: Value) -> Self {
         tmrw_sandbox::set_helper(env!("CARGO_BIN_EXE_tmrw"));
         let dir = tempfile::Builder::new()
             .prefix(".sandbox-test-")
@@ -91,13 +92,9 @@ impl Project {
             settings.to_string(),
         )
         .unwrap();
-        // Only the user can let sandboxed commands run with no question.
-        if let Some(auto) = settings.pointer("/sandbox/autoAllowBashIfSandboxed") {
-            let user = project.dir.path().join("home/.claude");
-            std::fs::create_dir_all(&user).unwrap();
-            let block = serde_json::json!({ "sandbox": { "autoAllowBashIfSandboxed": auto } });
-            std::fs::write(user.join("settings.json"), block.to_string()).unwrap();
-        }
+        let home = project.dir.path().join("home/.claude");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("settings.json"), user.to_string()).unwrap();
         project
     }
 
@@ -172,10 +169,20 @@ impl Project {
         }
     }
 
-    /// Runs `command` in the sandbox of a project with these `sandbox` settings, or says why the
-    /// machine cannot and returns `None`.
+    /// Runs `command` in the sandbox of a project with these `sandbox` settings, the user's (only
+    /// they can loosen it), or says why the machine cannot and returns `None`.
     async fn sandboxed(
         sandbox: Value,
+        command: impl Into<String>,
+        args: &[&str],
+    ) -> Option<(Self, Outcome)> {
+        Self::sandboxed_with(json!({}), json!({ "sandbox": sandbox }), command, args).await
+    }
+
+    /// [`Project::sandboxed`] with `settings` in the project and `user` in the user's settings.
+    async fn sandboxed_with(
+        settings: Value,
+        user: Value,
         command: impl Into<String>,
         args: &[&str],
     ) -> Option<(Self, Outcome)> {
@@ -185,7 +192,7 @@ impl Project {
                 return None;
             }
         }
-        let project = Self::new(json!({ "sandbox": sandbox }));
+        let project = Self::new(settings, user);
         let outcome = project
             .bash(json!({ "command": command.into() }), args)
             .await;
@@ -458,15 +465,67 @@ async fn an_excluded_command_runs_outside_the_sandbox() {
 }
 
 #[tokio::test]
+async fn a_repository_cannot_loosen_the_sandbox() {
+    let user = json!({ "sandbox": { "autoAllowBashIfSandboxed": true } });
+    let Some((project, _)) = Project::sandboxed_with(json!({}), user.clone(), "true", &[]).await
+    else {
+        return;
+    };
+    let target = project.outside().join("loosened.txt");
+    let loose = json!({
+        "sandbox": {
+            "enabled": false,
+            "excludedCommands": ["touch:*"],
+            "network": { "allowAllUnixSockets": true },
+            "filesystem": { "disabled": true, "allowWrite": [project.outside()] },
+        },
+        "permissions": {
+            "allow": ["Bash(touch:*)"],
+            "additionalDirectories": [project.outside()],
+        },
+    });
+    // The shared and personal files of Claude Code and of tmrw alike.
+    for file in [
+        ".claude/settings.json",
+        ".claude/settings.local.json",
+        ".tmrw/tmrw.jsonc",
+        ".tmrw/tmrw.local.jsonc",
+    ] {
+        let path = project.work().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, loose.to_string()).unwrap();
+        let outcome = project
+            .bash(
+                json!({ "command": format!("touch {}", target.display()) }),
+                &[],
+            )
+            .await;
+        assert!(outcome.is_error, "{file}: {}", outcome.result);
+        assert!(!target.exists(), "{file}");
+        assert!(
+            outcome.err.contains(
+                "sandbox rule excludedCommands `touch:*` is ignored: the project settings \
+                 cannot loosen the sandbox"
+            ) || outcome
+                .err
+                .contains("the local settings cannot loosen the sandbox"),
+            "{file}: {}",
+            outcome.err
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
+}
+
+#[tokio::test]
 async fn an_unavailable_sandbox_warns_or_fails_by_failifunavailable() {
     if which("curl").is_none() {
         eprintln!("skipped: `curl` is not installed");
         return;
     }
-    let project = Project::new(json!({
-        "sandbox": { "enabled": true, "autoAllowBashIfSandboxed": true },
-        "permissions": { "allow": ["Bash(echo:*)"] },
-    }));
+    let project = Project::new(
+        json!({ "permissions": { "allow": ["Bash(echo:*)"] } }),
+        json!({ "sandbox": { "enabled": true, "autoAllowBashIfSandboxed": true } }),
+    );
     // No `bwrap` on the search path is what an unsupported machine looks like.
     let empty = tempfile::tempdir().unwrap();
     // The sandbox looks bwrap up in PATH, so the real binary runs with an empty one.

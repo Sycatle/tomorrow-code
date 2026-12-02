@@ -84,6 +84,10 @@ Faits connus :
 - **Par défaut (#68, 2026-12-02) :** le sandbox est actif sans réglage ; seuls les réglages utilisateur
   (`sandbox.enabled: false`) le coupent. Bash demande comme dans Claude Code tant que l'utilisateur
   n'active pas `autoAllowBashIfSandboxed` dans ses propres réglages (un dépôt ne le peut pas). Seul un binaire qui appelle `run_helper` lance le sandbox.
+  Un dépôt durcit, jamais ne relâche : désactivation, `excludedCommands`, `allowWrite`, `allowRead`,
+  `allowAllUnixSockets`, `allowNestedUserNamespaces`, `failIfUnavailable: false` ne viennent que des réglages
+  utilisateur (`~/.claude`, `~/.config/tmrw`) ; la valeur sûre d'un dépôt l'emporte, l'entrée écartée est signalée.
+  Les `additionalDirectories` d'un dépôt ne deviennent pas des dossiers où le sandbox laisse écrire.
 - **Échappement :** `dangerouslyDisableSandbox` n'existe que si le sandbox est actif et passe par la
   permission `sandbox_escape`, toujours demandée à la personne (ni hook ni outil de prompt), y
   compris en `bypassPermissions` ; sans personne (`-p`), refusée.

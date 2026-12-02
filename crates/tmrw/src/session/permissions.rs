@@ -425,9 +425,9 @@ impl Permissions {
         let settings = live.policy.sandbox();
         let filesystem = settings.filesystem();
         let gate = Arc::new(PolicyGate(live.policy.network_policy(), self.audience));
-        let mut ignored = IgnoredRules::of(filesystem.unapplied());
+        let mut ignored = IgnoredRules::of(settings.unapplied());
         let config = tmrw_sandbox::Config::new(cwd.to_path_buf(), gate)?
-            .write_roots(&ignored.keep("workingDirectories", live.policy.working_directories()))?
+            .write_roots(&ignored.keep("workingDirectories", live.policy.sandbox_write_roots()))?
             .allow_write(&ignored.keep("allowWrite", filesystem.allow_write()))?
             .deny_write(&ignored.keep("denyWrite", filesystem.deny_write()))?
             .deny_read(&ignored.keep("denyRead", filesystem.deny_read()))?
@@ -1291,7 +1291,7 @@ mod tests {
         }});
         policy
             .add_settings(
-                tmrw_policy::Source::Project,
+                tmrw_policy::Source::User,
                 Path::new("relative"),
                 &settings.to_string(),
             )
@@ -1370,7 +1370,7 @@ mod tests {
         }});
         policy
             .add_settings(
-                tmrw_policy::Source::Project,
+                tmrw_policy::Source::User,
                 Path::new(CWD),
                 &settings.to_string(),
             )

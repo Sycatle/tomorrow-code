@@ -23,23 +23,29 @@ pub struct SandboxPolicy {
 
 impl SandboxPolicy {
     pub fn enabled(&self) -> bool {
-        self.settings.enabled
+        self.settings.enabled.on()
     }
 
     pub fn fail_if_unavailable(&self) -> bool {
-        self.settings.fail_if_unavailable
+        self.settings.fail_if_unavailable.on()
     }
 
     pub fn filesystem(&self) -> &FilesystemRules {
         &self.settings.filesystem
     }
 
+    /// The entries of the `sandbox` blocks that were left out, each as `` key `entry` is ignored:
+    /// why ``: a path the sandbox cannot mount, or a repository loosening the sandbox.
+    pub fn unapplied(&self) -> &[String] {
+        &self.settings.unapplied
+    }
+
     pub fn allow_all_unix_sockets(&self) -> bool {
-        self.settings.allow_all_unix_sockets
+        self.settings.allow_all_unix_sockets.on()
     }
 
     pub fn allow_nested_user_namespaces(&self) -> bool {
-        self.settings.allow_nested_user_namespaces
+        self.settings.allow_nested_user_namespaces.on()
     }
 
     pub(crate) fn settings(&self) -> &SandboxSettings {
@@ -56,7 +62,7 @@ impl SandboxPolicy {
 
     /// The sandbox is on and works: Bash commands run in it unless they are excluded or escape.
     pub(crate) fn active(&self) -> bool {
-        self.settings.enabled && self.available
+        self.settings.enabled.on() && self.available
     }
 
     /// Whether a Bash call runs in the sandbox. A call that sets `dangerouslyDisableSandbox`
@@ -81,7 +87,7 @@ impl SandboxPolicy {
 
     /// `autoAllowBashIfSandboxed` is on and this Bash call runs in the sandbox.
     pub(crate) fn auto_allows_bash(&self, input: &Value, parsed: Option<&Parsed>) -> bool {
-        self.settings.auto_allow_bash_if_sandboxed
+        self.settings.auto_allow_bash_if_sandboxed.on()
             && self.bash_run(input, parsed) == Confinement::Sandboxed
     }
 

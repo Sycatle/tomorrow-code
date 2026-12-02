@@ -41,6 +41,13 @@ impl Source {
         }
     }
 
+    /// Whether these settings may loosen the sandbox: the user's own, not a repository's
+    /// (`.claude/settings*.json`, `.tmrw/tmrw*.jsonc`), which a clone, a submodule or the model
+    /// can write (decision of 2026-12-02).
+    pub(crate) fn loosens_sandbox(self) -> bool {
+        matches!(self, Self::User | Self::Cli)
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Cli => "the command line",

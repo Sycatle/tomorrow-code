@@ -26,6 +26,13 @@ impl DirectorySet {
     }
 }
 
+/// Whether commands in the sandbox may write to a working directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Writable {
+    Yes,
+    No,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Workspace {
     cwd: PathBuf,
@@ -36,6 +43,9 @@ pub(crate) struct Workspace {
     home: Option<PathBuf>,
     /// The working directory and the additional directories.
     working: DirectorySet,
+    /// The working directories commands may write to in the sandbox: those a repository's
+    /// settings add are left out, since only the user can loosen the sandbox.
+    writable: DirectorySet,
     /// The directories added beside the working directory, absolute, in the order they came.
     added: Vec<PathBuf>,
     /// Directories whose files may be read, never edited, without asking: what tmrw itself writes
@@ -73,11 +83,12 @@ impl Workspace {
             root,
             home: home.map(Path::to_path_buf),
             working: DirectorySet::default(),
+            writable: DirectorySet::default(),
             added: Vec::new(),
             read: DirectorySet::default(),
             protected,
         };
-        workspace.admit(cwd);
+        workspace.admit(cwd, Writable::Yes);
         workspace
     }
 
@@ -116,8 +127,10 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn add_directory(&mut self, directory: &Path) {
-        let directory = self.admit(directory);
+    /// Adds a working directory. A repository's (`Writable::No`) is one for the file tools only:
+    /// commands in the sandbox do not write to it.
+    pub(crate) fn add_directory(&mut self, directory: &Path, writable: Writable) {
+        let directory = self.admit(directory, writable);
         if let Some(directory) = directory {
             self.added.push(directory);
         }
@@ -136,7 +149,7 @@ impl Workspace {
                 absolute.parent().unwrap_or(&absolute).display()
             )),
             Ok(_) => {
-                self.add_directory(&absolute);
+                self.add_directory(&absolute, Writable::Yes);
                 Ok(())
             }
         }
@@ -144,10 +157,13 @@ impl Workspace {
 
     /// Makes `directory` a working directory: its absolute path when the working directories did
     /// not hold it yet.
-    fn admit(&mut self, directory: &Path) -> Option<PathBuf> {
+    fn admit(&mut self, directory: &Path, writable: Writable) -> Option<PathBuf> {
         let directory = self.absolute(&directory.to_string_lossy());
         let new = !self.working.contains(&directory);
         self.working.add(&directory);
+        if writable == Writable::Yes {
+            self.writable.add(&directory);
+        }
         new.then_some(directory)
     }
 
@@ -186,8 +202,13 @@ impl Workspace {
         self.read.contains(path)
     }
 
+    /// The working directory and the added ones, as given and with symlinks resolved.
+    pub(crate) fn working_directories(&self) -> &[PathBuf] {
+        &self.working.0
+    }
+
     /// The directories commands may write to besides the temporary ones.
     pub(crate) fn write_roots(&self) -> &[PathBuf] {
-        &self.working.0
+        &self.writable.0
     }
 }
