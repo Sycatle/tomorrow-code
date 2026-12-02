@@ -37,8 +37,8 @@ const MACHINE_WAIT: Duration = Duration::from_millis(300);
 struct Controls(Permissions);
 
 impl PermissionControl for Controls {
-    fn remember(&self, rule: &str) -> Result<(), String> {
-        self.0.remember(rule)
+    fn remember(&self, rule: &str, scope: tmrw_core::RuleScope) -> Result<(), String> {
+        self.0.remember(rule, scope)
     }
 
     fn cycle_mode(&self) -> String {

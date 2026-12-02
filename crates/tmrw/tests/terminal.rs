@@ -572,7 +572,10 @@ async fn a_rule_remembered_during_the_session_stops_the_questions_and_is_saved_i
         .start(&[], Audience::Terminal, &provider)
         .await
         .unwrap();
-    harness.permissions().remember("Write").unwrap();
+    harness
+        .permissions()
+        .remember("Write", tmrw_core::RuleScope::LocalSettings)
+        .unwrap();
 
     let asked = say_and_reply(&mut connection, "write the marker", &Answer::Allow).await;
 

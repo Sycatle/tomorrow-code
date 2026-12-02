@@ -54,7 +54,7 @@ pub use announcer::DeferredAnnouncer;
 pub use apply_patch::ApplyPatch;
 pub use approval::{
     APPROVER, Answer, ApprovedMode, Approver, Inquiry, InquiryOption, InquiryQuestion, OnBehalfOf,
-    Question, Reply, Topic, ask_user, current_approver,
+    Question, Reply, RuleScope, Topic, ask_user, current_approver,
 };
 pub use ask::AskUserQuestion;
 pub use bash::{Bash, MAX_OUTPUT_CHARS, MIN_OUTPUT_CHARS};

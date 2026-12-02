@@ -121,6 +121,18 @@ impl Rule {
         })
     }
 
+    /// Written as a settings file holds a rule: a tool name (`Bash`, `mcp__server__tool`, `mcp__*`)
+    /// and, when there is one, a content closed by its parenthesis. [`Rule::parse`] takes more,
+    /// as Claude Code reads a settings file, but a rule a person writes is held to this.
+    pub(crate) fn well_formed(&self) -> bool {
+        let named = !self.tool.is_empty()
+            && self
+                .tool
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '*'));
+        named && (self.specifier.is_none() || self.text.ends_with(')'))
+    }
+
     /// The rule is about this tool, not looking at what the call does.
     pub(crate) fn names(&self, tool: &str) -> bool {
         let rule = self.tool.as_str();

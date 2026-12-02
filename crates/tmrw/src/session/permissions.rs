@@ -19,12 +19,12 @@ use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::{Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
 use tmrw_tools::{
     Answer, ApprovedMode, Bash, BashEditDiff, CALLER, Caller, Failure, OutputLimit, Question,
-    Reported, ReportedCall, SkillTurns, Tool, Topic, WorkingDirs, ask_user,
+    Reported, ReportedCall, RuleScope, SkillTurns, Tool, Topic, WorkingDirs, ask_user,
 };
 
 use super::hooks::{CallHooks, ToolHooks, cwd_changed, replaced_output, with_reminders};
 use super::prompt_tool::PromptTool;
-use super::rules::{LocalSettings, rule_for, summarize};
+use super::rules::{RuleFile, rule_for, summarize};
 use crate::cli::PermissionMode;
 
 /// Who a call that would ask can turn to.
@@ -92,7 +92,9 @@ pub struct Permissions {
     /// The MCP tool that answers in place of a person, once the servers have brought it.
     prompter: Arc<OnceLock<PromptTool>>,
     cwd: PathBuf,
-    local: LocalSettings,
+    local: RuleFile,
+    /// The user's `tmrw.jsonc`, when there is a folder of tmrw to hold it.
+    user: Option<RuleFile>,
     /// Where the shell of each session is, which Bash keeps and the checks resolve paths from.
     dirs: Arc<WorkingDirs>,
     /// The mode is `plan`: what [`Live`] keeps, for a reader that takes no lock.
@@ -169,8 +171,11 @@ impl Permissions {
             policy.load_settings(config_dir);
         }
         // The user's own file of tmrw, `~/.config/tmrw/tmrw.jsonc`, counts as user settings too.
-        if let Ok(dirs) = tmrw_config::Dirs::from_vars(vars) {
-            policy.load_user_settings(dirs.config());
+        let user_dir = tmrw_config::Dirs::from_vars(vars)
+            .ok()
+            .map(|dirs| dirs.config().to_path_buf());
+        if let Some(dir) = &user_dir {
+            policy.load_user_settings(dir);
         }
         // The output files of background commands: the model reads them with `Read`.
         policy.add_read_directory(&tmrw_tools::scratch_dir());
@@ -186,6 +191,7 @@ impl Permissions {
             .filter_map(|dir| policy.add_cli_directory(dir).err())
             .collect();
         let mut permissions = Self::with_flags(policy, mode, allowed, disallowed, audience, cwd);
+        permissions.user = user_dir.as_deref().map(RuleFile::user);
         permissions.warnings = refused;
         permissions.start_sandbox(cwd, home.as_deref(), config_dir.as_deref());
         permissions
@@ -202,7 +208,7 @@ impl Permissions {
         policy.add_rules(Behavior::Allow, allowed);
         policy.add_rules(Behavior::Deny, disallowed);
         // The rules go where the policy reads them: the root of the project.
-        let local = LocalSettings::of(policy.project_root());
+        let local = RuleFile::local(policy.project_root());
         let planning = Arc::new(AtomicBool::new(mode == PermissionMode::Plan));
         Self {
             live: Arc::new(RwLock::new(Live {
@@ -218,6 +224,7 @@ impl Permissions {
             prompter: Arc::default(),
             cwd: cwd.to_path_buf(),
             local,
+            user: None,
             dirs: Arc::new(WorkingDirs::new(cwd.to_path_buf())),
             planning,
             roots: Arc::default(),
@@ -270,16 +277,33 @@ impl Permissions {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Allows `rule` from now on: for the running session at once, and for the next ones through
-    /// the `.tmrw/tmrw.local.jsonc` of the project.
+    /// Allows `rule`, which the person gave or edited, from now on: for the running session at
+    /// once, and for the next ones through the file of `scope`, the `.tmrw/tmrw.local.jsonc` of
+    /// the project or the user's `tmrw.jsonc`.
     ///
     /// # Errors
-    /// The file cannot be updated; the session keeps the rule all the same.
-    pub fn remember(&self, rule: &str) -> Result<(), String> {
+    /// A sentence for the person: `rule` is not one rule, and nothing changes; or the file cannot
+    /// be updated, and the session keeps the rule all the same.
+    pub fn remember(&self, rule: &str, scope: RuleScope) -> Result<(), String> {
+        let rule = rule.trim();
+        if !Policy::is_rule(rule) {
+            return Err(format!(
+                "{rule} is not a permission rule (Tool or Tool(content)): nothing was saved"
+            ));
+        }
         self.write()
             .policy
             .add_rules(Behavior::Allow, &[rule.to_owned()]);
-        self.local.allow(rule)
+        let file = match scope {
+            RuleScope::Session => return Ok(()),
+            RuleScope::LocalSettings => Some(&self.local),
+            RuleScope::UserSettings => self.user.as_ref(),
+        };
+        file.ok_or_else(|| "there is no user folder of tmrw".to_owned())
+            .and_then(|file| file.allow(rule))
+            .map_err(|error| {
+                format!("Allowed for this session only, {rule} was not saved: {error}")
+            })
     }
 
     /// Puts the calls that would ask to `prompter` from now on, in every clone, when nobody is
@@ -1668,7 +1692,8 @@ mod tests {
         let p = at_terminal(dir.path(), PermissionMode::Default);
         assert!(p.check("Bash", &bash("git fetch")).is_err());
 
-        p.remember("Bash(git fetch:*)").unwrap();
+        p.remember("Bash(git fetch:*)", RuleScope::LocalSettings)
+            .unwrap();
 
         assert!(p.check("Bash", &bash("git fetch origin")).is_ok());
         assert!(p.check("Bash", &bash("git push")).is_err());
@@ -1676,6 +1701,45 @@ mod tests {
         let saved: Value = serde_json::from_str(&saved.unwrap()).unwrap();
         assert_eq!(saved["permissions"]["allow"], json!(["Bash(git fetch:*)"]));
         assert!(!dir.path().join(".claude").exists());
+    }
+
+    #[tokio::test]
+    async fn a_rule_kept_for_the_session_or_the_user_goes_where_the_person_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = tempfile::tempdir().unwrap();
+        let mut p = at_terminal(dir.path(), PermissionMode::Default);
+
+        p.remember("Bash(git fetch:*)", RuleScope::Session).unwrap();
+        assert!(p.check("Bash", &bash("git fetch")).is_ok());
+        assert!(
+            !dir.path().join(".tmrw").exists(),
+            "a session rule is not saved"
+        );
+
+        let unsaved = p.remember("WebFetch(domain:docs.rs)", RuleScope::UserSettings);
+        assert!(unsaved.unwrap_err().contains("this session only"));
+
+        p.user = Some(RuleFile::user(user.path()));
+        p.remember(" WebFetch(domain:docs.rs) ", RuleScope::UserSettings)
+            .unwrap();
+        let saved = std::fs::read_to_string(user.path().join("tmrw.jsonc")).unwrap();
+        let saved: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            saved["permissions"]["allow"],
+            json!(["WebFetch(domain:docs.rs)"])
+        );
+        assert!(!dir.path().join(".tmrw").exists());
+
+        // What the person wrote must be one rule: nothing else is allowed nor saved.
+        for wrong in ["", "Bash(ls) Read", "Bash(ls"] {
+            let refused = p.remember(wrong, RuleScope::UserSettings).unwrap_err();
+            assert!(
+                refused.contains("not a permission rule"),
+                "{wrong}: {refused}"
+            );
+        }
+        let saved = std::fs::read_to_string(user.path().join("tmrw.jsonc")).unwrap();
+        assert!(!saved.contains("Read"), "{saved}");
     }
 
     #[test]

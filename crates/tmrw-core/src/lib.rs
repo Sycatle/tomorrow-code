@@ -33,7 +33,7 @@ use tmrw_provider::{
 };
 pub use tmrw_tools::{
     Answer, ApprovedMode, BashEditDiff, FileDiff, Hunk, Inquiry, InquiryOption, InquiryQuestion,
-    Question, Reply, Topic,
+    Question, Reply, RuleScope, Topic,
 };
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};

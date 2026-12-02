@@ -6,7 +6,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use tmrw_config::Lang;
-use tmrw_core::{Change, Severity, Topic};
+use tmrw_core::{Change, RuleScope, Severity, Topic};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Hint};
@@ -778,10 +778,8 @@ fn dialog_rows(
         let label = match choice {
             Choice::Call(CallChoice::Yes) => "Yes".to_owned(),
             Choice::Call(CallChoice::Always) => always_label(
-                match topic {
-                    Topic::Call { rule, .. } => rule.as_deref().unwrap_or_default(),
-                    _ => "",
-                },
+                dialog.rule().unwrap_or_default(),
+                dialog.scope(),
                 &app.header().cwd,
             ),
             Choice::Call(CallChoice::No) => "No, and tell tmrw what to do differently".to_owned(),
@@ -802,7 +800,17 @@ fn dialog_rows(
         )));
     }
     let mut cursor = None;
-    if let Some(instruction) = dialog.instruction() {
+    if let Some(draft) = dialog.draft() {
+        let lead = "  Rule: ";
+        let typed = wrap::truncate(draft, width.saturating_sub(lead.width() + 1).max(1));
+        cursor = Some((tail.len(), lead.width() + typed.width()));
+        tail.push(Line::from(format!("{lead}{typed}")));
+        tail.push(dim(line(&scope_label(dialog.scope())), theme));
+        tail.push(dim(
+            "  Tab changes where it is saved · Enter saves · Esc goes back",
+            theme,
+        ));
+    } else if let Some(instruction) = dialog.instruction() {
         let lead = match topic {
             Topic::ExitPlan { .. } => "  Tell tmrw what to change: ",
             _ => "  Tell tmrw what to do instead: ",
@@ -815,6 +823,11 @@ fn dialog_rows(
         tail.push(dim(
             "  ↑/↓ or a number choose · Enter confirms · PgUp/PgDn scroll the plan · Esc keeps \
              planning",
+            theme,
+        ));
+    } else if dialog.choices().contains(&Choice::Call(CallChoice::Always)) {
+        tail.push(dim(
+            "  ↑/↓ choose · Tab edits the rule · Enter confirms · Esc says no",
             theme,
         ));
     } else {
@@ -1274,9 +1287,10 @@ fn notice_style(level: Level, theme: Theme) -> Style {
     }
 }
 
-/// The choice that saves `rule` in the local settings, worded as Claude Code: a Bash prefix rule
-/// names its commands and the folder it holds for, any other rule is shown as written.
-fn always_label(rule: &str, cwd: &str) -> String {
+/// The choice that keeps `rule` in `scope`, worded as Claude Code: a Bash prefix rule names its
+/// commands and the folder it holds for, any other rule is shown as written; the user settings
+/// hold in any project, the session only for itself.
+fn always_label(rule: &str, scope: RuleScope, cwd: &str) -> String {
     let prefix = rule
         .strip_prefix("Bash(")
         .and_then(|rest| rest.strip_suffix(')'))
@@ -1286,14 +1300,33 @@ fn always_label(rule: &str, cwd: &str) -> String {
                 .or_else(|| content.strip_suffix(" *"))
         })
         .filter(|prefix| !prefix.trim().is_empty() && !prefix.contains('*'));
-    match prefix {
-        Some(prefix) => format!(
-            "Yes, and don't ask again for {} commands in {}",
-            clean(prefix),
+    let what = match prefix {
+        Some(prefix) => format!("{} commands", clean(prefix)),
+        None => clean(rule),
+    };
+    match (scope, prefix) {
+        (RuleScope::LocalSettings, Some(_)) => format!(
+            "Yes, and don't ask again for {what} in {}",
             clean(&home_relative(cwd))
         ),
-        None => format!("Yes, and don't ask again for {}", clean(rule)),
+        (RuleScope::LocalSettings, None) => format!("Yes, and don't ask again for {what}"),
+        (RuleScope::UserSettings, _) => {
+            format!("Yes, and don't ask again for {what} in any project (user settings)")
+        }
+        (RuleScope::Session, _) => {
+            format!("Yes, and don't ask again for {what} during this session")
+        }
     }
+}
+
+/// Where a rule of the scope is kept, in the words of Claude Code's rule dialog.
+fn scope_label(scope: RuleScope) -> String {
+    match scope {
+        RuleScope::LocalSettings => "Project settings (local) · Saved in .tmrw/tmrw.local.jsonc",
+        RuleScope::UserSettings => "User settings · Saved in ~/.config/tmrw/tmrw.jsonc",
+        RuleScope::Session => "This session only · Not saved",
+    }
+    .to_owned()
 }
 
 /// `cwd` with the home folder written `~`, as Claude Code shows it.
@@ -1402,20 +1435,36 @@ mod tests {
     #[test]
     fn the_choice_to_keep_a_rule_is_worded_as_in_claude_code() {
         assert_eq!(
-            always_label("Bash(npm run:*)", "/srv/app"),
+            always_label("Bash(npm run:*)", RuleScope::LocalSettings, "/srv/app"),
             "Yes, and don't ask again for npm run commands in /srv/app"
         );
         assert_eq!(
-            always_label("Bash(git push *)", "/srv/app"),
+            always_label("Bash(git push *)", RuleScope::LocalSettings, "/srv/app"),
             "Yes, and don't ask again for git push commands in /srv/app"
         );
         assert_eq!(
-            always_label("WebFetch(domain:docs.rs)", "/srv/app"),
+            always_label(
+                "WebFetch(domain:docs.rs)",
+                RuleScope::LocalSettings,
+                "/srv/app"
+            ),
             "Yes, and don't ask again for WebFetch(domain:docs.rs)"
         );
         assert_eq!(
-            always_label("Bash(npm run build)", "/srv/app"),
+            always_label("Bash(npm run build)", RuleScope::LocalSettings, "/srv/app"),
             "Yes, and don't ask again for Bash(npm run build)"
+        );
+        assert_eq!(
+            always_label(
+                "WebFetch(domain:docs.rs)",
+                RuleScope::UserSettings,
+                "/srv/app"
+            ),
+            "Yes, and don't ask again for WebFetch(domain:docs.rs) in any project (user settings)"
+        );
+        assert_eq!(
+            always_label("Bash(npm run:*)", RuleScope::Session, "/srv/app"),
+            "Yes, and don't ask again for npm run commands during this session"
         );
     }
 
@@ -1999,7 +2048,7 @@ mod tests {
     struct Modes;
 
     impl PermissionControl for Modes {
-        fn remember(&self, _rule: &str) -> Result<(), String> {
+        fn remember(&self, _: &str, _: tmrw_core::RuleScope) -> Result<(), String> {
             Ok(())
         }
 

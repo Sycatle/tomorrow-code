@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use tmrw_config::{Lang, Report, SettingsStore};
 use tmrw_core::{
-    Answer, ApprovedMode, Command, Delivery, Event, Gauge, QueuedPrompt, Topic, WindowPace,
+    Answer, ApprovedMode, Command, Delivery, Event, Gauge, QueuedPrompt, RuleScope, Topic,
+    WindowPace,
 };
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
@@ -1185,7 +1186,7 @@ impl App {
         }
         let decision = match action {
             Action::Insert(ch) => match ch.to_digit(10).and_then(|n| usize::try_from(n).ok()) {
-                Some(number) if self.dialog.instruction().is_none() => self.dialog.pick(number),
+                Some(number) if !self.dialog.typing() => self.dialog.pick(number),
                 _ => {
                     self.dialog.insert(ch.encode_utf8(&mut [0; 4]));
                     None
@@ -1207,6 +1208,10 @@ impl App {
                 self.dialog.down();
                 None
             }
+            Action::Complete => {
+                self.dialog.amend();
+                None
+            }
             Action::Submit => self.dialog.confirm(),
             Action::Interrupt => self.dialog.refuse(),
             _ => None,
@@ -1220,13 +1225,14 @@ impl App {
             id,
             choice,
             rule,
+            scope,
             instruction,
             replies,
         } = decision;
         let answer = match choice {
             Choice::Call(CallChoice::Yes) | Choice::EnterPlan(EnterChoice::Enter) => Answer::Allow,
             Choice::Call(CallChoice::Always) => {
-                self.remember(rule);
+                self.remember(rule, scope);
                 Answer::Allow
             }
             Choice::Call(CallChoice::No) | Choice::ExitPlan(PlanChoice::KeepPlanning) => {
@@ -1254,16 +1260,16 @@ impl App {
         )
     }
 
-    fn remember(&mut self, rule: Option<String>) {
+    fn remember(&mut self, rule: Option<String>, scope: RuleScope) {
         let (Some(control), Some(rule)) = (&self.control, rule) else {
             return;
         };
-        match control.remember(&rule) {
+        match control.remember(&rule, scope) {
+            Ok(()) if scope == RuleScope::Session => {
+                self.notice(Level::Info, format!("Allowed for this session: {rule}"));
+            }
             Ok(()) => self.notice(Level::Info, format!("Allowed from now on: {rule}")),
-            Err(error) => self.notice(
-                Level::Warning,
-                format!("Allowed for this session only, {rule} was not saved: {error}"),
-            ),
+            Err(error) => self.notice(Level::Warning, error),
         }
     }
 
@@ -1642,12 +1648,14 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         saved: Mutex<Vec<String>>,
+        scopes: Mutex<Vec<RuleScope>>,
         fails: bool,
     }
 
     impl PermissionControl for Fake {
-        fn remember(&self, rule: &str) -> Result<(), String> {
+        fn remember(&self, rule: &str, scope: RuleScope) -> Result<(), String> {
             self.saved.lock().unwrap().push(rule.to_owned());
+            self.scopes.lock().unwrap().push(scope);
             if self.fails {
                 Err("read-only".into())
             } else {
@@ -1848,11 +1856,38 @@ mod tests {
             })
         );
         assert_eq!(*control.saved.lock().unwrap(), ["Bash(cargo test:*)"]);
+        assert_eq!(*control.scopes.lock().unwrap(), [RuleScope::LocalSettings]);
         assert_eq!(
             app.conversation().entries().len(),
             2,
             "the prompt and the notice"
         );
+    }
+
+    #[test]
+    fn tab_edits_the_rule_and_its_scope_and_enter_saves_what_is_shown() {
+        let control = Arc::new(Fake::default());
+        let mut app = asking(control.clone());
+
+        app.apply(Action::Down);
+        app.apply(Action::Complete);
+        app.apply(Action::Backspace);
+        app.apply(Action::Backspace);
+        app.apply(Action::Backspace);
+        type_text(&mut app, ")");
+        app.apply(Action::Complete);
+        app.apply(Action::Complete);
+        let command = app.apply(Action::Submit);
+
+        assert!(matches!(
+            command,
+            Some(Command::Permission {
+                answer: Answer::Allow,
+                ..
+            })
+        ));
+        assert_eq!(*control.saved.lock().unwrap(), ["Bash(cargo test)"]);
+        assert_eq!(*control.scopes.lock().unwrap(), [RuleScope::Session]);
     }
 
     #[test]

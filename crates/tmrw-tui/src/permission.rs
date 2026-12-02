@@ -10,15 +10,15 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use tmrw_core::{InquiryQuestion, Question, Reply, Topic};
+use tmrw_core::{InquiryQuestion, Question, Reply, RuleScope, Topic};
 
 /// What the host does with the permissions of the session, outside the core's events.
 pub trait PermissionControl: Send + Sync {
-    /// Allows `rule` for good: from now on in this session, and in the settings of the project.
+    /// Allows `rule` from now on, in `scope`: this session, or its settings file too.
     ///
     /// # Errors
-    /// What went wrong when saving it; the rule applies to the session all the same.
-    fn remember(&self, rule: &str) -> Result<(), String>;
+    /// A sentence for the person: the rule is not one, or saving it failed.
+    fn remember(&self, rule: &str, scope: RuleScope) -> Result<(), String>;
 
     /// Moves to the next permission mode and returns its name.
     fn cycle_mode(&self) -> String;
@@ -150,8 +150,11 @@ impl Choice {
 pub struct Decision {
     pub id: String,
     pub choice: Choice,
-    /// The rule of the question, for [`CallChoice::Always`].
+    /// The rule of the question, or the one the user wrote in its place, for
+    /// [`CallChoice::Always`].
     pub rule: Option<String>,
+    /// Where the user keeps that rule.
+    pub scope: RuleScope,
     /// What the user typed for the model, for a choice that says something.
     pub instruction: Option<String>,
     /// The answers to an inquiry, by the text of each question answered; empty otherwise.
@@ -188,6 +191,10 @@ pub struct Dialog {
     shown: Option<Instant>,
     /// How far the plan in front is scrolled, in rows.
     scroll: usize,
+    /// The allow rule of the question in front as the user edits it (Tab), before it is saved.
+    draft: Option<String>,
+    /// Where the allow rule of the question in front goes.
+    scope: RuleScope,
 }
 
 impl Dialog {
@@ -281,13 +288,13 @@ impl Dialog {
     }
 
     pub fn up(&mut self) {
-        if self.instruction.is_none() {
+        if !self.typing() {
             self.selected = self.selected.saturating_sub(1);
         }
     }
 
     pub fn down(&mut self) {
-        if self.instruction.is_none() {
+        if !self.typing() {
             self.selected = (self.selected + 1).min(self.choices().len().saturating_sub(1));
         }
     }
@@ -296,7 +303,7 @@ impl Dialog {
     /// only moves the selection to it, and Enter confirms, so that a stray key approves no plan.
     /// A number that names none does nothing.
     pub fn pick(&mut self, number: usize) -> Option<Decision> {
-        if self.instruction.is_some() || number == 0 || number > self.choices().len() {
+        if self.typing() || number == 0 || number > self.choices().len() {
             return None;
         }
         self.selected = number - 1;
@@ -309,6 +316,13 @@ impl Dialog {
     /// Takes the selected choice. A choice that says something opens what to say; the next
     /// confirmation sends it.
     pub fn confirm(&mut self) -> Option<Decision> {
+        if let Some(draft) = &self.draft {
+            // An empty rule is no rule: the editor stays open.
+            if draft.trim().is_empty() {
+                return None;
+            }
+            return self.resolve(Choice::Call(CallChoice::Always), None);
+        }
         let choice = *self.choices().get(self.selected)?;
         if let Choice::Inquiry(choice) = choice {
             return self.answer(choice);
@@ -322,8 +336,12 @@ impl Dialog {
         }
     }
 
-    /// Escape: no, without a word; an inquiry is left unanswered.
+    /// Escape: no, without a word; an inquiry is left unanswered. While the rule is edited, it
+    /// only goes back to the choices.
     pub fn refuse(&mut self) -> Option<Decision> {
+        if self.draft.take().is_some() {
+            return None;
+        }
         let choice = Choice::refusal(&self.question()?.topic);
         // The answers given so far go with the refusal.
         self.answering = Answering::default();
@@ -331,14 +349,55 @@ impl Dialog {
     }
 
     pub fn insert(&mut self, text: &str) {
-        if let Some(instruction) = &mut self.instruction {
-            instruction.extend(text.chars().filter(|ch| !ch.is_control()));
+        if let Some(typed) = self.draft.as_mut().or(self.instruction.as_mut()) {
+            typed.extend(text.chars().filter(|ch| !ch.is_control()));
         }
     }
 
     pub fn backspace(&mut self) {
-        if let Some(instruction) = &mut self.instruction {
-            instruction.pop();
+        if let Some(typed) = self.draft.as_mut().or(self.instruction.as_mut()) {
+            typed.pop();
+        }
+    }
+
+    /// Whether the keys go to a text: what to do instead, or the rule.
+    pub fn typing(&self) -> bool {
+        self.instruction.is_some() || self.draft.is_some()
+    }
+
+    /// Tab: on the choice that allows from now on, opens its rule to edit; while it is edited,
+    /// moves to the next place to keep it. Elsewhere it does nothing.
+    pub fn amend(&mut self) {
+        if self.draft.is_some() {
+            self.scope = self.scope.next();
+            return;
+        }
+        if self.instruction.is_none()
+            && self.choices().get(self.selected) == Some(&Choice::Call(CallChoice::Always))
+        {
+            self.draft = self.offered().map(str::to_owned);
+        }
+    }
+
+    /// The rule being edited, once Tab opened it.
+    pub fn draft(&self) -> Option<&str> {
+        self.draft.as_deref()
+    }
+
+    /// The allow rule of the question in front: as the user edits it, else as offered.
+    pub fn rule(&self) -> Option<&str> {
+        self.draft.as_deref().or_else(|| self.offered())
+    }
+
+    /// Where the allow rule of the question in front goes.
+    pub fn scope(&self) -> RuleScope {
+        self.scope
+    }
+
+    fn offered(&self) -> Option<&str> {
+        match &self.question()?.topic {
+            Topic::Call { rule, .. } => rule.as_deref(),
+            _ => None,
         }
     }
 
@@ -347,6 +406,8 @@ impl Dialog {
         self.queue.clear();
         self.selected = 0;
         self.instruction = None;
+        self.draft = None;
+        self.scope = RuleScope::default();
         self.scroll = 0;
         self.shown = None;
         self.answering = Answering::default();
@@ -412,6 +473,8 @@ impl Dialog {
     }
 
     fn resolve(&mut self, choice: Choice, instruction: Option<String>) -> Option<Decision> {
+        let draft = self.draft.take().map(|draft| draft.trim().to_owned());
+        let scope = std::mem::take(&mut self.scope);
         let Pending { id, question } = self.queue.pop_front()?;
         self.selected = 0;
         self.instruction = None;
@@ -419,13 +482,14 @@ impl Dialog {
         self.shown = (!self.queue.is_empty()).then(Instant::now);
         let replies = std::mem::take(&mut self.answering).replies;
         let rule = match question.topic {
-            Topic::Call { rule, .. } => rule,
+            Topic::Call { rule, .. } => draft.or(rule),
             _ => None,
         };
         Some(Decision {
             id,
             choice,
             rule,
+            scope,
             instruction: instruction.filter(|text| !text.trim().is_empty()),
             replies,
         })
@@ -500,6 +564,60 @@ mod tests {
 
         assert_eq!(decision.choice, Choice::Call(CallChoice::Always));
         assert_eq!(decision.rule.as_deref(), Some("Bash(ls:*)"));
+    }
+
+    #[test]
+    fn tab_edits_the_rule_and_where_it_goes_before_it_is_saved() {
+        let mut dialog = dialog(true);
+        // Tab on yes does nothing: only the choice that allows from now on has a rule.
+        dialog.amend();
+        assert_eq!(dialog.draft(), None);
+        dialog.down();
+        dialog.amend();
+        assert_eq!(dialog.draft(), Some("Bash(ls:*)"));
+        assert!(dialog.typing());
+        for _ in 0..":*)".len() {
+            dialog.backspace();
+        }
+        dialog.insert(" -la)");
+        // A digit is part of the rule, not a choice.
+        assert_eq!(dialog.pick(1), None);
+        dialog.amend();
+        assert_eq!(dialog.scope(), RuleScope::UserSettings);
+        assert_eq!(dialog.rule(), Some("Bash(ls -la)"));
+
+        let decision = dialog.confirm().unwrap();
+
+        assert_eq!(decision.choice, Choice::Call(CallChoice::Always));
+        assert_eq!(decision.rule.as_deref(), Some("Bash(ls -la)"));
+        assert_eq!(decision.scope, RuleScope::UserSettings);
+    }
+
+    #[test]
+    fn escape_leaves_the_rule_editor_and_an_empty_rule_is_not_saved() {
+        let mut dialog = dialog(true);
+        dialog.down();
+        dialog.amend();
+        dialog.amend();
+        assert_eq!(dialog.refuse(), None, "Esc only closes the editor");
+        assert!(dialog.is_open());
+        assert_eq!(dialog.draft(), None);
+        assert_eq!(dialog.rule(), Some("Bash(ls:*)"));
+
+        dialog.amend();
+        for _ in 0.."Bash(ls:*)".len() {
+            dialog.backspace();
+        }
+        assert_eq!(dialog.confirm(), None);
+        assert!(dialog.is_open());
+        dialog.refuse();
+        let decision = dialog.confirm().unwrap();
+        assert_eq!(decision.rule.as_deref(), Some("Bash(ls:*)"));
+        assert_eq!(
+            decision.scope,
+            RuleScope::UserSettings,
+            "the scope chosen stays"
+        );
     }
 
     #[test]

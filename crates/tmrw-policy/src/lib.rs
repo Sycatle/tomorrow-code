@@ -265,6 +265,20 @@ impl Policy {
         self.workspace.add_read_directory(directory);
     }
 
+    /// Whether `text` is one permission rule, `Tool` or `Tool(content)`, as a settings file
+    /// takes it.
+    pub fn is_rule(text: &str) -> bool {
+        let entries = split_entries(text);
+        entries.len() == 1
+            && Rule::parse(
+                Behavior::Allow,
+                Source::Cli,
+                PathBuf::from("/"),
+                &entries[0],
+            )
+            .is_some_and(|rule| rule.well_formed())
+    }
+
     /// Adds command line rules, e.g. the values of `--allowedTools`: each value may hold several
     /// rules separated by commas or spaces outside parentheses.
     pub fn add_rules(&mut self, behavior: Behavior, values: &[String]) {

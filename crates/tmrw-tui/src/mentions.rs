@@ -405,7 +405,7 @@ mod tests {
     fn a_job_reads_with_what_the_host_lets_through() {
         struct Refuses;
         impl PermissionControl for Refuses {
-            fn remember(&self, _: &str) -> Result<(), String> {
+            fn remember(&self, _: &str, _: tmrw_core::RuleScope) -> Result<(), String> {
                 Ok(())
             }
             fn cycle_mode(&self) -> String {

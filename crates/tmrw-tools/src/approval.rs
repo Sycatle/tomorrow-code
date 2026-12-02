@@ -190,6 +190,32 @@ pub enum ApprovedMode {
     Default,
 }
 
+/// Where an allow rule that the person gives from a question is kept: Claude Code's destinations
+/// `session`, `localSettings` and `userSettings`, in tmrw's own files (ADR 0019).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RuleScope {
+    /// The running session only: nothing is written.
+    Session,
+    /// This project, for this person: `.tmrw/tmrw.local.jsonc`.
+    #[default]
+    LocalSettings,
+    /// Every project of this person: `~/.config/tmrw/tmrw.jsonc`.
+    UserSettings,
+}
+
+impl RuleScope {
+    /// The scope after this one, in the order a client goes through them.
+    #[must_use]
+    pub fn next(self) -> Self {
+        match self {
+            Self::LocalSettings => Self::UserSettings,
+            Self::UserSettings => Self::Session,
+            Self::Session => Self::LocalSettings,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Answer {

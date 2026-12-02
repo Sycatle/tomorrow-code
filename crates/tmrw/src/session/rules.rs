@@ -1,5 +1,6 @@
 //! The allow rules a person adds while a call waits for them: the rule that stands for a call, and
-//! the `.tmrw/tmrw.local.jsonc` of the project that keeps it, with the rule format of Claude Code.
+//! the file of tmrw that keeps it (`.tmrw/tmrw.local.jsonc` of the project, or the user's
+//! `tmrw.jsonc`), with the rule format of Claude Code.
 
 use std::path::{Path, PathBuf};
 
@@ -162,33 +163,65 @@ fn inside(cwd: &Path, path: &str) -> bool {
 /// What `.gitignore` gets for the personal file, which is not for the repository.
 const IGNORED: &str = ".tmrw/tmrw.local.jsonc";
 
-/// The `.tmrw/tmrw.local.jsonc` of a project: the personal file of tmrw, never `.claude/` (ADR
-/// 0019).
+/// A settings file of tmrw that keeps the allow rules a person gives, never one of `.claude/`
+/// (ADR 0019).
 #[derive(Debug, Clone)]
-pub(super) struct LocalSettings {
-    cwd: PathBuf,
+pub(super) struct RuleFile {
     path: PathBuf,
+    kind: RuleFileKind,
 }
 
-impl LocalSettings {
-    pub(super) fn of(cwd: &Path) -> Self {
+#[derive(Debug, Clone)]
+enum RuleFileKind {
+    /// `.tmrw/tmrw.local.jsonc` of the project in this folder: kept out of git, and replaced
+    /// rather than followed when it is a link, since a cloned repository may bring one.
+    Local { cwd: PathBuf },
+    /// The user's `tmrw.jsonc`: a link (dotfiles) is followed, the user made it.
+    User,
+}
+
+impl RuleFile {
+    /// The personal file of the project rooted at `cwd`.
+    pub(super) fn local(cwd: &Path) -> Self {
         Self {
-            cwd: cwd.to_path_buf(),
             path: cwd.join(IGNORED),
+            kind: RuleFileKind::Local {
+                cwd: cwd.to_path_buf(),
+            },
+        }
+    }
+
+    /// The `tmrw.jsonc` of the user's folder of tmrw (`~/.config/tmrw`).
+    pub(super) fn user(config_dir: &Path) -> Self {
+        Self {
+            path: config_dir.join("tmrw.jsonc"),
+            kind: RuleFileKind::User,
         }
     }
 
     /// Adds `rule` to `permissions.allow`, keeping the rest of the file as it is, comments
     /// included (those inside the list are not kept). A file that is not a JSON object is left
-    /// alone. The file is also added to the `.gitignore` of a project that is a git repository,
-    /// each time since it may have been removed there; a failure of that does not fail the
-    /// saving of the rule.
+    /// alone. The local file is also added to the `.gitignore` of a project that is a git
+    /// repository, each time since it may have been removed there; a failure of that does not
+    /// fail the saving of the rule.
     ///
     /// # Errors
     /// A message for the person: the file cannot be read, understood or written.
     pub(super) fn allow(&self, rule: &str) -> Result<(), String> {
+        let target = match self.kind {
+            RuleFileKind::User => std::fs::canonicalize(&self.path).unwrap_or(self.path.clone()),
+            RuleFileKind::Local { .. } => self.path.clone(),
+        };
         let shown = self.path.display();
-        let text = match std::fs::read_to_string(&self.path) {
+        // A local file that is a link is not read: it is replaced, so that a cloned repository
+        // gets neither the content nor the permissions of what it points at copied in.
+        let linked = matches!(self.kind, RuleFileKind::Local { .. })
+            && std::fs::symlink_metadata(&target).is_ok_and(|meta| meta.file_type().is_symlink());
+        let read = match linked {
+            true => Err(std::io::ErrorKind::NotFound.into()),
+            false => std::fs::read_to_string(&target),
+        };
+        let text = match read {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(format!("cannot read {shown}: {error}")),
@@ -214,44 +247,46 @@ impl LocalSettings {
             document
                 .set(&["permissions", "allow"], &Value::Array(allow))
                 .map_err(|error| format!("cannot update {shown}: {error}"))?;
-            replace(&self.path, document.text())
+            replace(&target, document.text())
                 .map_err(|error| format!("cannot write {shown}: {error}"))?;
         }
         // The rule is saved: the `.gitignore` is a courtesy that may fail on its own.
-        let _ = self.ignore();
+        if let RuleFileKind::Local { cwd } = &self.kind {
+            let _ = ignore(cwd);
+        }
         Ok(())
     }
+}
 
-    /// Adds the file to the `.gitignore` of the working directory, when a git repository holds it
-    /// and the file is not already named there.
-    fn ignore(&self) -> std::io::Result<()> {
-        if !self.cwd.ancestors().any(|dir| dir.join(".git").exists()) {
-            return Ok(());
-        }
-        let path = self.cwd.join(".gitignore");
-        let (mut text, existed) = match std::fs::read_to_string(&path) {
-            Ok(text) => (text, true),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (String::new(), false),
-            Err(error) => return Err(error),
-        };
-        if text
-            .lines()
-            .any(|line| matches!(line.trim(), IGNORED | "/.tmrw/tmrw.local.jsonc"))
-        {
-            return Ok(());
-        }
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(IGNORED);
-        text.push('\n');
-        replace(&path, &text)?;
-        if !existed {
-            // A file the repository shares is not private like the temporary file it came from.
-            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
-        }
-        Ok(())
+/// Adds the local file to the `.gitignore` of `cwd`, when a git repository holds it and the file
+/// is not already named there.
+fn ignore(cwd: &Path) -> std::io::Result<()> {
+    if !cwd.ancestors().any(|dir| dir.join(".git").exists()) {
+        return Ok(());
     }
+    let path = cwd.join(".gitignore");
+    let (mut text, existed) = match std::fs::read_to_string(&path) {
+        Ok(text) => (text, true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (String::new(), false),
+        Err(error) => return Err(error),
+    };
+    if text
+        .lines()
+        .any(|line| matches!(line.trim(), IGNORED | "/.tmrw/tmrw.local.jsonc"))
+    {
+        return Ok(());
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(IGNORED);
+    text.push('\n');
+    replace(&path, &text)?;
+    if !existed {
+        // A file the repository shares is not private like the temporary file it came from.
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
+    }
+    Ok(())
 }
 
 /// Through a file of the same directory, renamed over the old one: a failure leaves the file as
@@ -261,7 +296,10 @@ fn replace(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     std::io::Write::write_all(&mut file, text.as_bytes())?;
-    if let Ok(existing) = std::fs::metadata(path) {
+    if let Ok(existing) = std::fs::symlink_metadata(path).and_then(|meta| match meta.is_symlink() {
+        true => Err(std::io::ErrorKind::NotFound.into()),
+        false => Ok(meta),
+    }) {
         file.as_file().set_permissions(existing.permissions())?;
     }
     file.persist(path).map_err(|error| error.error)?;
@@ -390,7 +428,7 @@ mod tests {
             r#"{ "model": "opus", /* mine */ "permissions": { "deny": ["Bash(rm:*)"], "allow": ["Read"], }, "env": { "A": "1" } }"#,
         )
         .unwrap();
-        let settings = LocalSettings::of(dir.path());
+        let settings = RuleFile::local(dir.path());
 
         settings.allow("Bash(git log:*)").unwrap();
         settings.allow("Bash(git log:*)").unwrap();
@@ -413,7 +451,7 @@ mod tests {
     fn the_gitignore_is_seen_to_each_time_and_its_failure_does_not_lose_the_rule() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join(".git")).unwrap();
-        let settings = LocalSettings::of(dir.path());
+        let settings = RuleFile::local(dir.path());
         settings.allow("Edit").unwrap();
         let ignore = dir.path().join(".gitignore");
         assert!(
@@ -443,7 +481,7 @@ mod tests {
     fn a_missing_file_is_created_with_the_rule_and_a_broken_one_is_left_alone() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(".tmrw/tmrw.local.jsonc");
-        let settings = LocalSettings::of(dir.path());
+        let settings = RuleFile::local(dir.path());
 
         settings.allow("Edit").unwrap();
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
@@ -463,7 +501,7 @@ mod tests {
         std::fs::create_dir(dir.path().join(".git")).unwrap();
         let ignore = dir.path().join(".gitignore");
         std::fs::write(&ignore, "target").unwrap();
-        let settings = LocalSettings::of(dir.path());
+        let settings = RuleFile::local(dir.path());
 
         settings.allow("Edit").unwrap();
         settings.allow("Write").unwrap();
@@ -477,7 +515,7 @@ mod tests {
         let named = tempfile::tempdir().unwrap();
         std::fs::create_dir(named.path().join(".git")).unwrap();
         std::fs::write(named.path().join(".gitignore"), "/.tmrw/tmrw.local.jsonc\n").unwrap();
-        LocalSettings::of(named.path()).allow("Edit").unwrap();
+        RuleFile::local(named.path()).allow("Edit").unwrap();
         assert_eq!(
             std::fs::read_to_string(named.path().join(".gitignore")).unwrap(),
             "/.tmrw/tmrw.local.jsonc\n"
@@ -487,7 +525,41 @@ mod tests {
     #[test]
     fn outside_a_git_repository_no_gitignore_is_made() {
         let dir = tempfile::tempdir().unwrap();
-        LocalSettings::of(dir.path()).allow("Edit").unwrap();
+        RuleFile::local(dir.path()).allow("Edit").unwrap();
         assert!(!dir.path().join(".gitignore").exists());
+    }
+
+    #[test]
+    fn a_local_file_that_is_a_link_is_replaced_and_a_user_file_that_is_one_is_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere.json");
+        std::fs::write(&elsewhere, r#"{ "secret": "x" }"#).unwrap();
+        let project = dir.path().join("project");
+        std::fs::create_dir_all(project.join(".tmrw")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, project.join(IGNORED)).unwrap();
+
+        RuleFile::local(&project).allow("Edit").unwrap();
+
+        let local = std::fs::read_to_string(project.join(IGNORED)).unwrap();
+        assert!(!local.contains("secret"), "{local}");
+        assert_eq!(
+            std::fs::read_to_string(&elsewhere).unwrap(),
+            r#"{ "secret": "x" }"#
+        );
+
+        let dotfiles = dir.path().join("dotfiles.jsonc");
+        std::fs::write(&dotfiles, "{}").unwrap();
+        let config = dir.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::os::unix::fs::symlink(&dotfiles, config.join("tmrw.jsonc")).unwrap();
+
+        RuleFile::user(&config).allow("Edit").unwrap();
+
+        assert!(
+            std::fs::symlink_metadata(config.join("tmrw.jsonc"))
+                .unwrap()
+                .is_symlink()
+        );
+        assert!(std::fs::read_to_string(&dotfiles).unwrap().contains("Edit"));
     }
 }
