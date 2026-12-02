@@ -185,6 +185,7 @@ impl Harness {
             &cli.allowed_tools,
             &cli.disallowed_tools,
             &env.cwd,
+            &env.vars,
             audience,
         );
         if cli.allow_dangerously_skip_permissions {

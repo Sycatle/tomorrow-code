@@ -2,6 +2,7 @@
 //! ask, put to the person (`tmrw -p` has nobody to ask and refuses, as `claude -p` does, unless
 //! `--permission-prompt-tool` names an MCP tool that answers).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -134,27 +135,30 @@ impl Gate for PolicyGate {
 
 impl Permissions {
     /// Reads the settings files of Claude Code: the user one from `$CLAUDE_CONFIG_DIR` or
-    /// `~/.claude`, the others from `cwd`.
+    /// `~/.claude`, the others from `cwd`. Both variables come from the run's `vars`, not the
+    /// process's, so that a test never reads the settings of the person who runs it.
     pub fn new(
         mode: PermissionMode,
         allowed: &[String],
         disallowed: &[String],
         cwd: &Path,
+        vars: &HashMap<String, String>,
         audience: Audience,
     ) -> Self {
-        let home = std::env::var_os("HOME")
-            .filter(|home| !home.is_empty())
-            .map(PathBuf::from);
+        let var = |name: &str| {
+            vars.get(name)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        };
+        let home = var("HOME");
         let mut policy = Policy::new(policy_mode(mode), cwd, home.as_deref());
-        let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| home.as_ref().map(|home| home.join(".claude")));
+        let config_dir =
+            var("CLAUDE_CONFIG_DIR").or_else(|| home.as_ref().map(|home| home.join(".claude")));
         if let Some(config_dir) = &config_dir {
             policy.load_settings(config_dir);
         }
         // The user's own file of tmrw, `~/.config/tmrw/tmrw.jsonc`, counts as user settings too.
-        if let Ok(dirs) = tmrw_config::Dirs::from_env() {
+        if let Ok(dirs) = tmrw_config::Dirs::from_vars(vars) {
             policy.load_user_settings(dirs.config());
         }
         // The output files of background commands: the model reads them with `Read`.

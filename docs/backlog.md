@@ -5,8 +5,9 @@ remplacé ou hors périmètre validé), critères d'acceptation des 7 tranches t
 
 Règles :
 - **Ordre :** stabiliser → banc → parité T1-2 et reste de T3 → T4 → T5 → T6 → T7 et bascule.
-- **Fusion :** automatique quand fmt, clippy, tests, `bench/perf.sh` et la relecture ADR 0017 sont verts.
-  `perf.sh` en série, un seul à la fois. Garde locale seule : pas de CI GitHub (décision du 2026-12-02).
+- **Fusion :** automatique quand fmt, clippy, les tests des crates touchées et de `tmrw`, et la relecture
+  ADR 0017 du diff sont verts. Suite complète et `perf.sh` une fois par lot de fusions, en série. Garde locale
+  seule, pas de CI GitHub (décisions du 2026-12-02).
 - **Lot :** un ticket M au plus ; la ligne de matrice passe à `fait` avec sa preuve dans la même PR.
 - **Lots indépendants :** en parallèle, dans des worktrees, 3 pistes actives au plus (décision du 2026-12-02).
 - **Refonte ADR 0017 :** au fil de l'eau, une crate est refondue quand une fonctionnalité la touche.
@@ -48,7 +49,7 @@ se libère ; H en dernier (il lit la config chargée par G).
 
 - [x] Matrice synchronisée avec main, totaux recomptés ; plan de A à Z dans ce backlog.
 - [ ] Fusionner #179 (hooks 6), #182 (worktrees), #183 (hooks 7, en conflit).
-- [ ] Trier les issues ouvertes : fermer les couvertes, rattacher les autres à un lot ci-dessous.
+- [x] Issues ouvertes triées : aucune entièrement couverte, chacune rattachée à un lot ci-dessous.
 - [ ] Tests instables #161 et #175 ; ouvrir l'issue du stub « unchanged » de `Read`.
 - [ ] Valider les 9 tâches Rust du corpus (`bench/validate.sh --all`).
 
@@ -76,7 +77,7 @@ se libère ; H en dernier (il lit la config chargée par G).
 
 ### C. Contexte, cache, prompt (`tmrw-context`, `tmrw-provider`, refonte #99)
 
-- [ ] C1 Cache-miss au journal avec sa cause, préfixe partagé entre agents (#86), TTL 5 min et 1 h,
+- [ ] C1 Reste des messages système (#80), cache-miss au journal avec sa cause, préfixe partagé entre agents (#86), TTL 5 min et 1 h,
   `prompt_cache_key` OpenAI.
 - [ ] C2 Environnement figé par session, prompt en couches et version au journal, A/B au banc (#83).
 - [ ] C3 CLAUDE.md dans le préfixe et diff en cours de session (#79), skills sur une ligne.
@@ -86,7 +87,8 @@ se libère ; H en dernier (il lit la config chargée par G).
 
 ### D. Pilotage et modèles
 
-- [ ] D1 Effort par type de pas avec hystérésis (#81), thinking et résumés, `/fast` et `service_tier`.
+- [ ] D1 Effort par type de pas avec hystérésis (#81), reste de `/effort` et `ultrathink` (#82), thinking et
+  résumés, `/fast` et `service_tier`.
 - [ ] D2 Login ChatGPT et keyring, passerelles LLM, modèles locaux, rejeu `function_call` Responses.
 
 ### E. Permissions et sandbox (`tmrw-policy`, `tmrw-sandbox`)
@@ -99,7 +101,8 @@ se libère ; H en dernier (il lit la config chargée par G).
 
 ### F. Sous-agents (`tmrw-core`, refonte #61 et #98)
 
-- [ ] F1 `Explore`, `Plan`, `general-purpose` ; fond par défaut (plafond 20), profondeur, plafonds de 200.
+- [ ] F1 `Explore`, `Plan`, `general-purpose` ; fond par défaut (plafond 20), profondeur, plafonds de 200 ;
+  écarts de #45 (sous-agent tué journalisé, `mcp_servers` dans l'init, citations, compte épuisé sauté).
 - [ ] F2 Fork qui hérite, paramètre `effort`, lecture seule sur le worktree du parent, compaction propre.
 
 ### G. Extensions (T3)
@@ -125,7 +128,7 @@ se libère ; H en dernier (il lit la config chargée par G).
 - [ ] H6 Mémoire bornée sur des milliers de tours ; 100 000 fichiers sans parcours complet.
 - [ ] H7 Import au premier lancement en un écran et login ; `tmrw doctor` ; `--bare`, `-w`, `--no-alt-screen`.
 
-Sortie : critères T1 à T3 vérifiés dans le binaire, banc refait, refontes #93, #95, #97, #99 bouclées,
+Sortie : critères T1 à T3 vérifiés dans le binaire, banc refait, refontes #93, #95, #97, #99 et qualité (#62) bouclées,
 matrice T1-T3 à zéro.
 
 ## Phase 3 : tranche 4

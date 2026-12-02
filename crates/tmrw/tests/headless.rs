@@ -3102,10 +3102,12 @@ async fn a_json_schema_tmrw_cannot_use_is_refused_before_the_model_is_called() {
 async fn max_budget_stops_the_run_before_the_next_call() {
     let sandbox = Sandbox::new();
     let provider = Scripted::new(vec![
-        tool_reply("toolu_1", "Bash", json!({ "command": "sleep 5" })),
+        tool_reply("toolu_1", "Bash", json!({ "command": "sleep 60" })),
         text_reply("never asked"),
     ]);
 
+    // Far from the command's minute, so a loaded machine that is slow to start the run cannot
+    // pass for a command left to finish (#175).
     let started = std::time::Instant::now();
     let outcome = sandbox
         .run(
@@ -3124,7 +3126,7 @@ async fn max_budget_stops_the_run_before_the_next_call() {
 
     assert_eq!(outcome.code, 1);
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(4),
+        started.elapsed() < std::time::Duration::from_secs(30),
         "the command is stopped"
     );
     assert_eq!(provider.requests().len(), 1, "no second model call");

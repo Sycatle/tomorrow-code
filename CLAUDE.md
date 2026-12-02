@@ -8,23 +8,27 @@ Conception : tout le code suit l'ADR 0017 (objet, SOLID, encapsulation) ; un age
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --no-fail-fast -- --test-threads=4   # `-p <crate>` pour itérer
-bench/perf.sh                                               # garde de perf, avant fusion
+nice cargo clippy --workspace --all-targets -- -D warnings
+nice cargo test -p <crates du diff> -p tmrw --no-fail-fast -- --test-threads=4   # avant chaque PR
+nice cargo test --workspace --no-fail-fast -- --test-threads=4                   # une fois par lot de fusions
+bench/perf.sh                                                                    # une fois par lot de fusions
 pnpm -C web/app check && git diff --exit-code web/app/src/gen  # si web/ ou tmrw-web-types change
 ```
 
-Pas de CI GitHub : ces commandes, lancées en local, sont la garde de fusion.
+Pas de CI GitHub : la garde de fusion est locale (décision du 2026-12-02). Par PR : fmt, clippy, tests des crates
+touchées et de `tmrw`, relecture ADR 0017 du diff seul. Par lot de fusions : suite complète et `perf.sh`. Les
+commandes lourdes passent sous `nice`, sans limiter `-j`.
 
-## Avant fusion : `bench/perf.sh`
+## `bench/perf.sh`, une fois par lot de fusions
 
 Banc de charge (50 sessions, jusqu'à 10 000 tours), micro-bancs des chemins chauds, comparaison à
 `bench/baseline/perf.json`. Code de sortie 1 si une cible est dépassée (première saisie ≤ 50 ms,
 ≤ 10 Mo par session au repos, ≤ 25 Mo à 10 000 tours) ou si les instructions retirées, la mémoire
 ou les allocations régressent de plus de 5 % (le temps mural ne bloque que sur sa cible). Il faut
 `kernel.perf_event_paranoid ≤ 2`.
-Machine au repos, un seul cargo à la fois. Un lot qui change les chiffres refait la base
-(`bench/perf.sh baseline`) et la committe. Détail : `bench/README.md`, section « Garde de performance ».
+Machine au repos, un seul cargo à la fois. Une régression se retrouve par bissection des fusions du lot.
+Un lot qui change les chiffres refait la base (`bench/perf.sh baseline`) et la committe. Détail :
+`bench/README.md`, section « Garde de performance ».
 
 ## Carte du code
 
