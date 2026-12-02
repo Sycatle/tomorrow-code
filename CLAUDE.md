@@ -15,9 +15,21 @@ bench/perf.sh                                                                   
 pnpm -C web/app check && git diff --exit-code web/app/src/gen  # si web/ ou tmrw-web-types change
 ```
 
+Build : `mold` et `clang` sont requis (`.cargo/config.toml`) ; le profil dev ne garde que les numéros de ligne.
+
 Pas de CI GitHub : la garde de fusion est locale (décision du 2026-12-02). Par PR : fmt, clippy, tests des crates
 touchées et de `tmrw`, relecture ADR 0017 du diff seul. Par lot de fusions : suite complète et `perf.sh`. Les
 commandes lourdes passent sous `nice`, sans limiter `-j`.
+
+## Méthode de travail (systématique)
+
+- **Slots :** 4 lots en parallèle au plus, dans 4 worktrees permanents `~/.cache/tmrw-work/slot-{1..4}`, réutilisés
+  d'un lot à l'autre (`git switch -c <branche> origin/main`), jamais de `cargo clean` : l'incrémental reste chaud.
+  Pas de worktree jetable par lot (build à froid, disque plein).
+- **Lot :** une section de `docs/parity.md` ; l'agent du lot code, fait relire son diff contre l'ADR 0017 par un
+  sous-agent, corrige, se remet sur `origin/main`, passe la garde de PR et fusionne (squash) lui-même.
+- **Matrice :** une PR ne touche que ses lignes ; les totaux sortent de `docs/parity-totals.sh`.
+- **Commits et PR :** jamais de ligne `Co-Authored-By` ni d'attribution Claude.
 
 ## `bench/perf.sh`, une fois par lot de fusions
 

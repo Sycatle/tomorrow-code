@@ -74,6 +74,13 @@ tree-sitter-bash = "0.25.1"
 # Cells of a character on the terminal; already in the tree through `ratatui`.
 unicode-width = "0.2.2"
 
+[profile.dev]
+# Lines only for our crates, nothing for dependencies: links and the target dir shrink several times.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

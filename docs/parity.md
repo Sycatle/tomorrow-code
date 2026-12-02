@@ -653,29 +653,5 @@ Fonctionnalités propres à macOS et à Windows (cible : Linux).
 
 ## Totaux
 
-Calculés sur les lignes des tables ; une ligne à plusieurs sources compte pour chacune. Hors périmètre exclu
-(les lignes de la section dédiée et les lignes au statut `hors périmètre`). Recalculés le 2026-12-01, après
-l'élagage de la phase 0 ; mis à jour le 2026-12-02.
-
-- CC : 277
-- Codex : 151
-- Fork : 170
-
-À faire par tranche :
-
-- Tranche 1 : 6
-- Tranche 2 : 88
-- Tranche 3 : 88
-- Tranche 4 : 40
-- Tranche 5 : 23
-- Tranche 6 : 21
-- Tranche 7 : 22
-
-Par statut :
-
-- à faire : 288
-- fait : 69
-- remplacé : 19
-- hors périmètre : 62
-
-Total : 438 lignes dont 376 comptées. Seams du fork : les 88 de `docs/fork/seams.md` sont référencés.
+Calculés par `docs/parity-totals.sh` (par source, à faire par tranche, par statut), jamais écrits ici : une PR
+ne touche que ses lignes. Seams du fork : les 88 de `docs/fork/seams.md` sont référencés.

@@ -8,8 +8,9 @@ Règles :
 - **Fusion :** automatique quand fmt, clippy, les tests des crates touchées et de `tmrw`, et la relecture
   ADR 0017 du diff sont verts. Suite complète et `perf.sh` une fois par lot de fusions, en série. Garde locale
   seule, pas de CI GitHub (décisions du 2026-12-02).
-- **Lot :** un ticket M au plus ; la ligne de matrice passe à `fait` avec sa preuve dans la même PR.
-- **Lots indépendants :** en parallèle, dans des worktrees, 3 pistes actives au plus (décision du 2026-12-02).
+- **Lot :** une section de la matrice ; ses lignes passent à `fait` avec leur preuve dans la même PR. L'agent du lot
+  fait sa relecture ADR 0017, se remet sur main et fusionne lui-même (décision du 2026-12-02).
+- **Lots indépendants :** en parallèle, 4 au plus, dans les worktrees permanents `slot-1` à `slot-4` (`CLAUDE.md`).
 - **Refonte ADR 0017 :** au fil de l'eau, une crate est refondue quand une fonctionnalité la touche.
 - **Matrice :** élaguée. Les lignes candidates au statut « hors périmètre » sont proposées avec leur
   raison et tranchées par lots, au départ puis à l'ouverture de chaque tranche.
@@ -41,7 +42,7 @@ Règles :
 
 ## Phase 2 : fin de T1, T2 et T3 (en cours)
 
-Matrice au 2026-12-02 : 292 lignes à faire (T1 8, T2 89, T3 89, T4 40, T5 23, T6 21, T7 22).
+Matrice : `docs/parity-totals.sh` donne le reste à faire.
 Pistes A à H, chacune en worktree. Ordre : A, B, C d'abord ; D, E, F au fil des places libres ; G dès qu'une place
 se libère ; H en dernier (il lit la config chargée par G).
 
