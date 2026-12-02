@@ -552,6 +552,19 @@ pub enum PluginCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Install a plugin from available marketplaces (use plugin@marketplace for specific
+    /// marketplace)
+    #[command(visible_alias = "i")]
+    Install {
+        plugin: String,
+        /// Installation scope
+        #[arg(short, long, value_enum, default_value_t = PluginScope::User)]
+        scope: PluginScope,
+        /// Print one machine-readable result line on stdout instead of the human message (same
+        /// exit codes)
+        #[arg(long)]
+        json: bool,
+    },
     /// Enable a disabled plugin
     Enable {
         plugin: String,
@@ -599,6 +612,16 @@ pub enum PluginCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum MarketplaceCommand {
+    /// Add a marketplace from a URL, path, or GitHub repo
+    Add {
+        source: String,
+        /// Where to declare the marketplace
+        #[arg(long, value_enum, default_value_t = PluginScope::User)]
+        scope: PluginScope,
+        /// Print one machine-readable result line as the last line on stdout (same exit codes)
+        #[arg(long)]
+        json: bool,
+    },
     /// List all configured marketplaces
     List {
         /// Output as JSON

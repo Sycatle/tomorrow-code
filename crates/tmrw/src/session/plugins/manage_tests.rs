@@ -352,3 +352,159 @@ fn marketplace_list_names_each_source() {
     assert_eq!(listed[0]["repo"], "a/hub");
     assert_eq!(listed[1]["path"], market);
 }
+
+/// A folder marketplace `gm`, a git repository, whose plugin `demo` 1.2.0 has a skill.
+fn folder_market(fixture: &Fixture) -> std::path::PathBuf {
+    let repo = fixture.path("gm");
+    fixture.write(
+        "gm/.claude-plugin/marketplace.json",
+        json!({"name": "gm", "owner": {"name": "t"},
+               "plugins": [{"name": "demo", "source": "./plugins/demo", "version": "0.9.0"}]}),
+    );
+    fixture.write(
+        "gm/plugins/demo/.claude-plugin/plugin.json",
+        json!({"name": "demo", "version": "1.2.0"}),
+    );
+    std::fs::create_dir_all(repo.join("plugins/demo/skills/hi")).unwrap();
+    std::fs::write(repo.join("plugins/demo/skills/hi/SKILL.md"), "hi\n").unwrap();
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.email=t@t", "-c", "user.name=t"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    git(&["init", "--quiet"]);
+    git(&["add", "-A"]);
+    git(&["commit", "--quiet", "-m", "init"]);
+    repo
+}
+
+#[test]
+fn a_folder_marketplace_is_added_and_its_plugin_installed_from_it() {
+    let fixture = Fixture::new();
+    let repo = folder_market(&fixture);
+    let dir = repo.display().to_string();
+
+    let (code, out, _) = fixture.run(&["marketplace", "add", &dir]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        out,
+        "Adding marketplace…✔ Successfully added marketplace: gm (declared in user settings)\n"
+    );
+    let known = fixture.read("claude/plugins/known_marketplaces.json");
+    assert_eq!(
+        known["gm"]["source"],
+        json!({"source": "directory", "path": dir})
+    );
+    assert_eq!(known["gm"]["installLocation"], dir);
+    assert_eq!(
+        fixture.read("claude/settings.json")["extraKnownMarketplaces"]["gm"],
+        json!({"source": {"source": "directory", "path": dir}})
+    );
+
+    let (code, out, _) = fixture.run(&["install", "demo@gm"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        out,
+        "Installing plugin \"demo@gm\"...✔ Successfully installed plugin: demo@gm (scope: user)\n"
+    );
+    let cache = fixture.path("claude/plugins/cache/gm/demo/1.2.0");
+    assert!(cache.join("skills/hi/SKILL.md").is_file());
+    assert!(!cache.join(".git").exists());
+    let record = &fixture.read("claude/plugins/installed_plugins.json")["plugins"]["demo@gm"][0];
+    assert_eq!(record["installPath"], cache.display().to_string());
+    assert_eq!(record["version"], "1.2.0");
+    assert_eq!(record["gitCommitSha"].as_str().unwrap().len(), 40);
+    assert_eq!(
+        fixture.read("claude/settings.json")["enabledPlugins"]["demo@gm"],
+        true
+    );
+
+    let (code, out, _) = fixture.run(&["install", "demo", "-s", "project", "--json"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("\"pluginId\":\"demo@gm\",\"scope\":\"project\""),
+        "{out}"
+    );
+    let records = fixture.read("claude/plugins/installed_plugins.json");
+    assert_eq!(
+        records["plugins"]["demo@gm"][1]["projectPath"],
+        fixture.path("work").display().to_string()
+    );
+    assert_eq!(
+        fixture.read("work/.claude/settings.json"),
+        json!({"enabledPlugins": {"demo@gm": true}})
+    );
+
+    let (code, out, _) = fixture.run(&["install", "demo@gm", "--json"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains(&format!(
+            "is already installed (scope: user) — it loads in place from {dir}/plugins/demo"
+        )),
+        "{out}"
+    );
+    assert!(out.contains("\"installedVersion\":\"1.2.0\",\"availableVersion\":\"1.2.0\""));
+}
+
+#[test]
+fn what_cannot_be_added_or_installed_is_said_as_claude_code_says_it() {
+    let fixture = Fixture::new();
+
+    let (code, out, err) = fixture.run(&["install", "nope"]);
+    assert_eq!(code, 1);
+    assert_eq!(out, "Installing plugin \"nope\"...\n");
+    assert_eq!(
+        err,
+        "✘ Failed to install plugin \"nope\": Plugin \"nope\" not found in any configured \
+         marketplace\n"
+    );
+    let (_, out, _) = fixture.run(&["install", "nope@zz", "--json"]);
+    assert_eq!(
+        out,
+        "{\"command\":\"install\",\"outcome\":\"failed\",\"plugin\":\"nope@zz\",\"scope\":\"user\",\
+         \"message\":\"Plugin \\\"nope\\\" not found in marketplace \\\"zz\\\". Your local copy \
+         may be out of date — try `claude plugin marketplace update zz`.\",\"failureCode\":\
+         \"not_found\"}\n"
+    );
+    let (code, out, err) = fixture.run(&["marketplace", "add", "file://x"]);
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert_eq!(
+        err,
+        "✘ Invalid marketplace source format. Try: owner/repo, https://..., or ./path\n"
+    );
+    let work = fixture.path("work").display().to_string();
+    let (_, out, err) = fixture.run(&["marketplace", "add", &work]);
+    assert_eq!(out, "Adding marketplace…\n");
+    assert_eq!(
+        err,
+        format!(
+            "✘ Failed to add marketplace: Marketplace file not found at \
+             {work}/.claude-plugin/marketplace.json\n"
+        )
+    );
+}
+
+#[test]
+fn a_version_that_is_a_path_never_names_a_folder_outside_the_cache() {
+    let fixture = Fixture::new();
+    let repo = folder_market(&fixture);
+    fixture.write(
+        "gm/plugins/demo/.claude-plugin/plugin.json",
+        json!({"name": "demo", "version": "../../../../settings"}),
+    );
+    fixture.run(&["marketplace", "add", &repo.display().to_string()]);
+
+    let (code, _, err) = fixture.run(&["install", "demo@gm"]);
+
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("cannot name a folder of the plugin cache"),
+        "{err}"
+    );
+    assert!(fixture.path("claude/settings.json").is_file());
+}

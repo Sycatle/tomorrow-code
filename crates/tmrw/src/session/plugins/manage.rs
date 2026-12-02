@@ -20,6 +20,8 @@ pub struct PluginHome {
     config_dir: PathBuf,
     /// The project root, whose `.claude` holds the project and local settings.
     root: PathBuf,
+    /// What a marketplace's relative path is relative to.
+    cwd: PathBuf,
 }
 
 impl PluginHome {
@@ -27,6 +29,7 @@ impl PluginHome {
         Self {
             config_dir: config_dir.to_path_buf(),
             root: root.to_path_buf(),
+            cwd: root.to_path_buf(),
         }
     }
 
@@ -39,7 +42,10 @@ impl PluginHome {
             .map(PathBuf::from)
             .or_else(|| home.as_ref().map(|home| home.join(".claude")))?;
         let root = tmrw_config::project_root(cwd, home.as_deref());
-        Some(Self::new(&config_dir, &root))
+        Some(Self {
+            cwd: cwd.to_path_buf(),
+            ..Self::new(&config_dir, &root)
+        })
     }
 
     fn settings_file(&self, scope: PluginScope) -> PathBuf {
@@ -108,6 +114,20 @@ impl PluginHome {
                 json,
             } => self
                 .uninstall(&plugin, scope, keep_data)
+                .map(|report| report.print(json, out, err)),
+            PluginCommand::Install {
+                plugin,
+                scope,
+                json,
+            } => self
+                .install(&plugin, scope)
+                .map(|report| report.print(json, out, err)),
+            PluginCommand::Marketplace(MarketplaceCommand::Add {
+                source,
+                scope,
+                json,
+            }) => self
+                .add_market(&source, scope)
                 .map(|report| report.print(json, out, err)),
             PluginCommand::Marketplace(MarketplaceCommand::List { json }) => {
                 self.list_markets(json, out)
@@ -522,6 +542,23 @@ impl Settings {
         }
     }
 
+    /// Declares the marketplace `name` in `extraKnownMarketplaces`.
+    fn declare_market(&mut self, name: &str, source: Node) -> Result<(), String> {
+        let markets = self
+            .node
+            .entry("extraKnownMarketplaces")
+            .filter(|markets| matches!(markets, Node::Object(_)))
+            .ok_or_else(|| {
+                format!(
+                    "{}: extraKnownMarketplaces is not an object",
+                    self.path.display()
+                )
+            })?;
+        markets.set(name, Node::Object(vec![("source".into(), source)]));
+        self.changed = true;
+        Ok(())
+    }
+
     fn save(&self) -> Result<(), String> {
         match self.changed {
             true => ordered::write(&self.path, &self.node, Ending::Newline),
@@ -605,6 +642,18 @@ impl SettingsSet {
         }
     }
 
+    fn declare_market(
+        &mut self,
+        scope: PluginScope,
+        name: &str,
+        source: Node,
+    ) -> Result<(), String> {
+        match self.file_mut(scope) {
+            Some(file) => file.declare_market(name, source),
+            None => Ok(()),
+        }
+    }
+
     fn drop_market(&mut self, name: &str) {
         for file in &mut self.files {
             file.drop_market(name);
@@ -632,6 +681,8 @@ fn name_of(id: &str) -> &str {
 /// The outcome of a command that changes something, said as Claude Code says it: a line of
 /// text, or with `--json` one line of JSON on stdout (and the failure on stderr too).
 struct Report {
+    /// What the human output says before the outcome: `Installing plugin "x"...`.
+    progress: Option<String>,
     fields: Vec<(String, Node)>,
     extras: Vec<(String, Node)>,
     /// What a failure's message follows: `Failed to enable plugin "x"`.
@@ -643,6 +694,7 @@ struct Report {
 impl Report {
     fn new(command: &str, failure: String) -> Self {
         Self {
+            progress: None,
             fields: vec![("command".into(), Node::Scalar(command.into()))],
             extras: Vec::new(),
             failure,
@@ -655,6 +707,11 @@ impl Report {
     fn field(&mut self, key: &str, value: impl Into<Value>) {
         self.fields
             .push((key.to_owned(), Node::Scalar(value.into())));
+    }
+
+    /// What the human output says first, the outcome on its line.
+    fn progress(&mut self, text: String) {
+        self.progress = Some(text);
     }
 
     /// A field of the JSON line, after `message`.
@@ -693,13 +750,25 @@ impl Report {
             let line = serde_json::to_string(&Node::Object(entries)).unwrap_or_default();
             let _ = writeln!(out, "{line}");
         }
+        let progress = self.progress.as_ref().filter(|_| !json);
+        if let Some(progress) = progress {
+            let _ = write!(out, "{progress}");
+            let _ = out.flush();
+        }
         match self.ok {
             true if !json => {
                 let _ = writeln!(out, "✔ {}", self.message);
             }
             true => {}
             false => {
-                let _ = writeln!(err, "✘ {}: {}", self.failure, self.message);
+                let _ = match self.failure.is_empty() {
+                    true => writeln!(err, "✘ {}", self.message),
+                    false => writeln!(err, "✘ {}: {}", self.failure, self.message),
+                };
+                // The line the progress began ends after the failure, as Claude Code ends it.
+                if progress.is_some() {
+                    let _ = writeln!(out);
+                }
             }
         }
         i32::from(!self.ok)
@@ -912,6 +981,9 @@ fn market_json(name: &str, entry: Option<&Node>) -> Node {
     );
     Node::Object(entries)
 }
+
+#[path = "install.rs"]
+mod install;
 
 #[cfg(test)]
 #[path = "manage_tests.rs"]

@@ -65,7 +65,9 @@ Fait avant ce découpage : #190 (`stream-json`, budget des sous-agents), #189 (p
 - [ ] 1. Extensions : skills et commandes (#35, #36).
 - [ ] 2. Mémoire et instructions (CLAUDE.md, `@imports`, `rules/`, mémoire auto, #79).
 - [ ] 3. Extensions : MCP (CLI, OAuth, `/mcp`, `@ressources`, prompts, élicitation).
-- [ ] 4. Extensions : plugins (#37).
+- [x] 4. Extensions : plugins (#37) : plugins installés et `--plugin-dir` chargés tels quels (#207), `tmrw plugin`
+  (#214, #218). Reste, suivi dans `parity.md` : `/plugin`, `/reload-plugins`, `update`, dépendances,
+  `userConfig`, serveurs LSP, output styles.
 - [ ] 5. Extensions : hooks, le reste (#34).
 - [ ] 6. Contexte et cache (#59, #80, #83, #84, #86, TTL).
 - [ ] 7. Sous-agents et orchestration, T2 et T3 (#61, écarts de #45).
