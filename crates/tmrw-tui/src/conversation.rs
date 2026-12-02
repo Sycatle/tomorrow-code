@@ -203,6 +203,23 @@ impl Turn {
     }
 }
 
+/// What a session did and left open, as its turns tell it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionRecap<'a> {
+    /// The first line of its first prompt.
+    pub(crate) title: &'a str,
+    /// The turns the user prompted.
+    pub(crate) turns: usize,
+    /// The files its turns changed.
+    pub(crate) files: usize,
+    /// Passed and failed, of the last test run.
+    pub(crate) tests: Option<(u32, u32)>,
+    /// The steps of the plan left to do.
+    pub(crate) open_steps: usize,
+    /// The subagents still at work.
+    pub(crate) agents: Vec<&'a str>,
+}
+
 /// How an entry shows, as the turns fold and the reads group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
@@ -521,6 +538,34 @@ impl Conversation {
             }
             _ => None,
         }
+    }
+
+    /// What the session did and left open, for the recap when the user leaves; `None` when no
+    /// prompt was sent.
+    pub(crate) fn recap(&self) -> Option<SessionRecap<'_>> {
+        let title = self
+            .turns
+            .iter()
+            .find_map(|turn| match &self.entries[turn.head?] {
+                Entry::User(text) => text.lines().map(str::trim).find(|line| !line.is_empty()),
+                _ => None,
+            })?;
+        let files: std::collections::BTreeSet<&str> = self
+            .turns
+            .iter()
+            .flat_map(|turn| turn.recap.files().map(|(path, _)| path))
+            .collect();
+        Some(SessionRecap {
+            title,
+            turns: self.turns.iter().filter(|turn| turn.head.is_some()).count(),
+            files: files.len(),
+            tests: self.turns.iter().rev().find_map(|turn| turn.recap.tests()),
+            open_steps: self
+                .plan
+                .as_ref()
+                .map_or(0, |plan| plan.total().saturating_sub(plan.done())),
+            agents: self.team().map(|(agent, _)| agent).collect(),
+        })
     }
 
     /// The prompt of the turn entry `at` belongs to, as it was typed; `None` before the first

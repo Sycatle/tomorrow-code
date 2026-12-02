@@ -888,6 +888,50 @@ fn blocked_line(
     Line::from(spans)
 }
 
+/// What the screen leaves on the terminal when the user quits: what the session did, what it
+/// leaves open, then the command that resumes it. Nothing for a session where nothing was sent.
+pub(crate) fn farewell(app: &App) -> Vec<Line<'static>> {
+    let Some(recap) = app.conversation().recap() else {
+        return Vec::new();
+    };
+    let theme = app.theme();
+    let lang = app.lang();
+    let dim = Style::new().fg(theme.dim);
+    let joined = |parts: Vec<String>| parts.join(" · ");
+    let (_, cost) = app.totals();
+    let took = narration::session_took(lang, recap.turns, app.open_for(), cost);
+    let mut lines = vec![Line::from(vec![
+        Span::styled(
+            clean(recap.title),
+            Style::new().add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(format!(" · {}", joined(took)), dim),
+    ])];
+    let work = narration::session_work(lang, recap.files, recap.tests);
+    if !work.is_empty() {
+        let mark = match recap.tests {
+            Some((_, failed)) if failed > 0 => Span::styled("✕", Style::new().fg(theme.error)),
+            _ => Span::styled("✓", Style::new().fg(theme.ok)),
+        };
+        lines.push(Line::from(vec![
+            mark,
+            Span::styled(format!(" {}", joined(work)), dim),
+        ]));
+    }
+    if let Some(open) = narration::session_open(lang, recap.open_steps, &recap.agents) {
+        lines.push(Line::from(vec![
+            Span::styled("!", Style::new().fg(theme.warn)),
+            Span::styled(format!(" {open}"), dim),
+        ]));
+    }
+    lines.push(Line::default());
+    lines.push(Line::from(Span::styled(
+        narration::resume_with(lang, &app.header().session_id),
+        dim,
+    )));
+    lines
+}
+
 /// How many columns `spans` take.
 fn spans_width(spans: &[Span<'_>]) -> usize {
     spans.iter().map(|span| span.content.width()).sum()
@@ -2398,6 +2442,33 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
                 .skip(x as usize)
                 .collect::<String>(),
             "crates/tmrw-config/src/date.rs:141"
+        );
+    }
+
+    #[test]
+    fn leaving_prints_what_the_session_did_left_open_and_how_to_resume_it() {
+        let mut app = app();
+        assert!(farewell(&app).is_empty(), "nothing was sent");
+        editing_turn(&mut app, "add the --agents flag\nand its tests", 1_000);
+        failing_turn(&mut app, "fix the date parser");
+        app.send("delegate".into());
+        app.on_event(&tool_call(
+            "a",
+            "Task",
+            serde_json::json!({"subagent_type": "explore", "description": "map the parser"}),
+        ));
+
+        let text: Vec<String> = farewell(&app).iter().map(ToString::to_string).collect();
+
+        assert_eq!(
+            text,
+            [
+                "add the --agents flag · 3 turns",
+                "✕ 1 file changed · 1 failed",
+                "! open: explore still running",
+                "",
+                "Resume with: tmrw --resume 0123456789abcdef",
+            ]
         );
     }
 

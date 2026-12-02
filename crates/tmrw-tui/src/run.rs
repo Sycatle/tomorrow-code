@@ -7,9 +7,14 @@ use std::time::Duration;
 
 use base64::Engine;
 use crossterm::event::{Event as Input, EventStream};
+use crossterm::queue;
+use crossterm::style::{Attribute, ContentStyle, PrintStyledContent};
 use futures::{Stream, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
+use ratatui::backend::IntoCrossterm;
+use ratatui::style::Modifier;
+use ratatui::text::Line;
 use tmrw_core::{Command, Event};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc::{self, Receiver, Sender, UnboundedReceiver, UnboundedSender};
@@ -57,7 +62,29 @@ pub async fn run(
     ))
     .await;
     guard.restore();
+    let farewell = view::farewell(&app);
+    if !farewell.is_empty() {
+        // A terminal that takes no more output leaves the outcome of the session as it was.
+        let _ = print_lines(&mut io::stdout(), &farewell);
+    }
     result
+}
+
+/// Prints `lines` on the terminal given back, one after the other, in their colours and bold:
+/// the only styles the recap uses.
+fn print_lines(out: &mut impl Write, lines: &[Line<'_>]) -> io::Result<()> {
+    for line in lines {
+        for span in &line.spans {
+            let mut style = ContentStyle::new();
+            style.foreground_color = span.style.fg.map(IntoCrossterm::into_crossterm);
+            if span.style.add_modifier.contains(Modifier::BOLD) {
+                style.attributes.set(Attribute::Bold);
+            }
+            queue!(out, PrintStyledContent(style.apply(span.content.as_ref())))?;
+        }
+        writeln!(out)?;
+    }
+    out.flush()
 }
 
 async fn drive<W: Write>(
@@ -439,6 +466,31 @@ mod tests {
             KeyCode::Char('c'),
             KeyModifiers::CONTROL,
         )))
+    }
+
+    #[test]
+    fn the_lines_left_on_the_terminal_keep_their_colours() {
+        let lines = [
+            Line::from(vec![
+                ratatui::text::Span::styled(
+                    "title",
+                    ratatui::style::Style::new().add_modifier(Modifier::BOLD),
+                ),
+                ratatui::text::Span::styled(
+                    " · 2 turns",
+                    ratatui::style::Style::new().fg(ratatui::style::Color::DarkGray),
+                ),
+            ]),
+            Line::default(),
+        ];
+        let mut out = Vec::new();
+
+        print_lines(&mut out, &lines).unwrap();
+
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("\x1b[1mtitle"), "{text:?}");
+        assert!(text.contains(" · 2 turns"), "{text:?}");
+        assert_eq!(text.matches('\n').count(), 2, "{text:?}");
     }
 
     #[tokio::test]

@@ -67,6 +67,18 @@ const BY_PROMPT_TOOL: Localized =
     Localized::new(" par l'outil de permission", " by the permission tool");
 const BY_POLICY: Localized = Localized::new(" par la politique", " by the policy");
 const UNANSWERED: Localized = Localized::new(" : personne pour répondre", ": nobody could answer");
+const TURNS: Localized = Localized::new("{} tours", "{} turns");
+const TURN: Localized = Localized::new("1 tour", "1 turn");
+const FILES_CHANGED: Localized = Localized::new("{} fichiers modifiés", "{} files changed");
+const FILE_CHANGED: Localized = Localized::new("1 fichier modifié", "1 file changed");
+const OPEN: Localized = Localized::new("ouvert : {}", "open: {}");
+const PLAN_STEPS: Localized = Localized::new("{} étapes du plan", "{} plan steps");
+const PLAN_STEP: Localized = Localized::new("1 étape du plan", "1 plan step");
+const STILL_RUNNING: Localized = Localized::new("{} tourne encore", "{} still running");
+const RESUME_WITH: Localized = Localized::new(
+    "Reprendre avec : tmrw --resume {}",
+    "Resume with: tmrw --resume {}",
+);
 const EDITOR_FAILED: Localized = Localized::new(
     "L'éditeur n'a pas fini normalement : {}",
     "The editor did not end well: {}",
@@ -294,6 +306,55 @@ pub fn blocked(lang: Lang, refusal: &Refusal) -> Option<(&'static str, &'static 
         Refusal::Policy => BY_POLICY,
     };
     Some((BLOCKED.get(lang), by.get(lang)))
+}
+
+/// What a session took, after its title: `3 turns`, `42m`, `$2.10`.
+pub fn session_took(lang: Lang, turns: usize, elapsed: Duration, cost: Option<f64>) -> Vec<String> {
+    let mut parts = vec![match turns {
+        1 => TURN.get(lang).to_owned(),
+        turns => fill(TURNS, lang, turns),
+    }];
+    if elapsed.as_secs() > 0 {
+        parts.push(short(elapsed));
+    }
+    if let Some(cost) = cost.filter(|cost| *cost > 0.0) {
+        parts.push(money(cost));
+    }
+    parts
+}
+
+/// What a session changed and proved: `2 files changed`, `50 tests ok` or `2 failed`.
+pub fn session_work(lang: Lang, files: usize, tests: Option<(u32, u32)>) -> Vec<String> {
+    let mut parts = Vec::new();
+    match files {
+        0 => {}
+        1 => parts.push(FILE_CHANGED.get(lang).to_owned()),
+        files => parts.push(fill(FILES_CHANGED, lang, files)),
+    }
+    if let Some((passed, failed)) = tests {
+        parts.push(match failed {
+            0 => fill(TESTS_OK, lang, passed),
+            failed => fill(FAILED, lang, failed),
+        });
+    }
+    parts
+}
+
+/// What a session leaves open: `open: 1 plan step · explore still running`; `None` for nothing.
+pub fn session_open(lang: Lang, steps: usize, agents: &[&str]) -> Option<String> {
+    let mut parts = Vec::new();
+    match steps {
+        0 => {}
+        1 => parts.push(PLAN_STEP.get(lang).to_owned()),
+        steps => parts.push(fill(PLAN_STEPS, lang, steps)),
+    }
+    parts.extend(agents.iter().map(|agent| fill(STILL_RUNNING, lang, agent)));
+    (!parts.is_empty()).then(|| fill(OPEN, lang, parts.join(" · ")))
+}
+
+/// The command that takes the session up again.
+pub fn resume_with(lang: Lang, session: &str) -> String {
+    fill(RESUME_WITH, lang, session)
 }
 
 /// The keys of Ctrl+O, while it is open.

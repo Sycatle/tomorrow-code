@@ -925,6 +925,12 @@ impl App {
         self.turn_started.map(|started| started.elapsed())
     }
 
+    /// How long the session has been on the screen, as the status line and the recap at exit
+    /// tell it.
+    pub(crate) fn open_for(&self) -> Duration {
+        self.since.elapsed()
+    }
+
     /// What the session used so far, and what it cost when the model has a price.
     pub fn totals(&self) -> (Usage, Option<f64>) {
         (self.totals, self.cost)
