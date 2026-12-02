@@ -1,0 +1,139 @@
+//! The `Skill` tool of Claude Code 2.1.330: the model loads a skill or a command by name.
+
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tmrw_provider::{ResultBlock, ToolContent, ToolSpec};
+
+use super::{Injector, Skills};
+use crate::task::CALLER;
+use crate::{Failure, Tool, parse_input};
+
+/// Claude Code 2.1.330's description, word for word; the listing follows it here, where Claude
+/// Code sends it in a reminder.
+const DESCRIPTION: &str = "Invoke a skill.\n\nA skill is a packaged set of instructions the user \
+or project has set up for a particular kind of task (deploy steps, a review checklist, a \
+repo-specific workflow). Available skills appear in a system-reminder listing with one-line \
+descriptions. When the task at hand is one a listed skill covers, call this tool first \u{2014} \
+the skill's instructions load into the turn for you to follow in place of your default \
+approach; some skills instead run in a subagent and return the finished result. A skill that \
+runs in the background returns only the agent's name \u{2014} its result arrives later as a task \
+notification, so don't wait on it or invoke it again in the meantime. Users may also ask for \
+one by name (`/<name>`, or \"slash command\"); that's a request to invoke it.\n\n- `skill`: \
+exact name from the listing, no leading slash. Plugin skills use `plugin:skill`. \
+Directory-scoped skills are listed with a path prefix (`apps/web:deploy`); when both scoped and \
+unscoped variants of a name exist, pick the one whose directory contains the files you're \
+working on (most specific wins; unscoped otherwise).\n- `args`: optional arguments to pass \
+through.\n\nOnly names from the listing (or that the user typed explicitly) are valid. Built-in \
+CLI commands (`/help`, `/clear`, \u{2026}) aren't skills. If a `<command-name>` block is already \
+present this turn, the skill is loaded \u{2014} follow it directly rather than calling again.\n";
+
+pub struct Skill {
+    skills: Skills,
+    shell: Arc<dyn Injector>,
+}
+
+impl Skill {
+    /// `shell` runs the `!` commands of the bodies.
+    pub fn new(skills: Skills, shell: Arc<dyn Injector>) -> Self {
+        Self { skills, shell }
+    }
+
+    /// The instructions of `name` with `args`, or why they cannot be had.
+    async fn load(&self, name: &str, args: &str) -> Result<String, String> {
+        let def = self.skills.find(name).ok_or_else(|| {
+            let known = self
+                .skills
+                .iter()
+                .filter(|def| def.is_model_invocable())
+                .map(|def| def.name())
+                .collect::<Vec<_>>();
+            format!(
+                "Unknown skill: {name}. Available skills: {}.",
+                known.join(", ")
+            )
+        })?;
+        if !def.is_model_invocable() {
+            return Err(format!(
+                "Skill {name} cannot be used with Skill tool due to disable-model-invocation. Ask \
+                 the user to run /{name} themselves \u{2014} it cannot be invoked via the Skill \
+                 tool. Do not replicate this skill's workflow by other means \u{2014} it is \
+                 reserved for explicit user invocation."
+            ));
+        }
+        let session = CALLER
+            .try_with(|caller| caller.session.to_string())
+            .unwrap_or_default();
+        def.load(args, &session, self.shell.as_ref()).await
+    }
+}
+
+#[derive(Deserialize)]
+struct Input {
+    skill: String,
+    args: Option<String>,
+}
+
+impl Tool for Skill {
+    fn spec(&self) -> ToolSpec {
+        let listing = self
+            .skills
+            .iter()
+            .filter(|def| def.is_model_invocable())
+            .map(|def| format!("- {}: {}", def.name(), def.description()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        ToolSpec {
+            defer_loading: false,
+            name: "Skill".into(),
+            description: format!(
+                "{DESCRIPTION}\nThe following skills are available for use with the Skill \
+                 tool:\n\n{listing}"
+            ),
+            input_schema: json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                    "skill": {
+                        "description": "The name of a skill from the available-skills list. Do not guess names.",
+                        "type": "string"
+                    },
+                    "args": {
+                        "description": "Optional arguments for the skill",
+                        "type": "string"
+                    }
+                },
+                "required": ["skill"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move {
+            self.call_content(input)
+                .await
+                .map(|content| content.text())
+                .map_err(|failure| failure.into_content().text())
+        })
+    }
+
+    /// `Launching skill: name`, then the instructions in a block of their own, as Claude Code
+    /// sends them after the result.
+    fn call_content(&self, input: Value) -> BoxFuture<'_, Result<ToolContent, Failure>> {
+        Box::pin(async move {
+            let input = parse_input::<Input>("Skill", input)?;
+            let name = input.skill.trim().trim_start_matches('/');
+            let args = input.args.as_deref().unwrap_or_default();
+            let content = self.load(name, args).await?;
+            Ok(ToolContent::Blocks(vec![
+                ResultBlock::Text {
+                    text: format!("Launching skill: {name}"),
+                },
+                ResultBlock::Text { text: content },
+            ]))
+        })
+    }
+}

@@ -26,7 +26,7 @@ mod web;
 mod wildcard;
 mod workspace;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -62,6 +62,9 @@ pub struct Policy {
     /// The plan file of each session, by session id: that session reads and writes it with no
     /// question, in every mode.
     plan_files: HashMap<String, PathBuf>,
+    /// The skills whose frontmatter grants tools or adds hooks: the model loads one only once a
+    /// rule allows it, or a person does, as in Claude Code.
+    gated_skills: HashSet<String>,
 }
 
 impl Policy {
@@ -74,7 +77,28 @@ impl Policy {
             broken: None,
             sealed: Vec::new(),
             plan_files: HashMap::new(),
+            gated_skills: HashSet::new(),
         }
+    }
+
+    /// The skills `names` need approval before the model loads them.
+    pub fn gate_skills(&mut self, names: impl IntoIterator<Item = String>) {
+        self.gated_skills.extend(names);
+    }
+
+    /// The reason a call of `Skill` needs approval, when it loads a gated skill.
+    fn gated_skill(&self, tool: &str, input: &Value) -> Option<String> {
+        if tool::ToolKind::of(tool) != tool::ToolKind::Skill {
+            return None;
+        }
+        let name = input.get("skill").and_then(Value::as_str)?;
+        let name = name.trim().trim_start_matches('/');
+        self.gated_skills.contains(name).then(|| {
+            format!(
+                "Execute skill: {name}. The user can add the allow rule Skill({name}) to \
+                 .claude/settings.local.json to let it run without asking"
+            )
+        })
     }
 
     /// No call may change `file` from now on, not even in `bypassPermissions`: a refusal, not a
@@ -255,6 +279,24 @@ impl Policy {
         self.network_policy().blocked_search_domains()
     }
 
+    /// Whether the allow rules `rules` allow every part of the call by themselves: a command
+    /// with one part they do not name is not allowed.
+    pub fn allowed_by(&self, rules: &[String], tool: &str, input: &Value) -> bool {
+        let anchor = self.workspace.cwd().to_path_buf();
+        let mut set = RuleSet::default();
+        set.extend(
+            rules
+                .iter()
+                .filter_map(|rule| Rule::parse(Behavior::Allow, Source::Cli, anchor.clone(), rule)),
+        );
+        let call = Cutter::new(&self.workspace).cut(tool, input);
+        !call.units.is_empty()
+            && call
+                .units
+                .iter()
+                .all(|unit| set.allowed_by_rule(unit, input, &self.workspace))
+    }
+
     /// Whether the permission rule `rule` covers a part of the call: the `if` field of a hook. It
     /// matches as a deny rule does, so a part it cannot evaluate counts, and a Bash command is
     /// covered when any of its commands is. A rule that does not parse covers nothing.
@@ -388,6 +430,11 @@ impl Policy {
                 continue;
             }
             if let Some(reason) = self.mode.needs_approval(workspace, tool, unit) {
+                return self.mode.resolve_ask(reason, AskKind::Mode);
+            }
+            if let Some(reason) = self.gated_skill(tool, input)
+                && !self.mode.skips_checks()
+            {
                 return self.mode.resolve_ask(reason, AskKind::Mode);
             }
         }

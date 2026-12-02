@@ -31,10 +31,14 @@
 //!   for such commands; tmrw kills the ones left when the run ends. There is no completion notice.
 //! - `WebSearch` is the API's server tool, sent only when the policy allows it (default mode asks,
 //!   so headless needs `--allowedTools WebSearch` or `bypassPermissions`). `Skill` is sent only
-//!   when the `skills` of `.tmrw`, `.agents` or `.claude` (the project's, then the user's) hold a
-//!   skill the model may invoke; `.tmrw` wins over `.agents`, which wins over `.claude`. Skills read
-//!   `name`, `description`, `when_to_use` and `disable-model-invocation`, and `$ARGUMENTS`; the
-//!   other frontmatter fields, `!` injection and plugin skills are not supported.
+//!   when the `skills` or `commands` of `.tmrw`, `.agents` or `.claude` (the project's, then the
+//!   user's) hold one the model may invoke; `.tmrw` wins over `.agents`, which wins over
+//!   `.claude`, and a skill over a command of its name. Its listing follows Claude Code's
+//!   description of the tool, where Claude Code sends it in a reminder, and the instructions come
+//!   in a second block of the `tool_result`, where Claude Code sends them after it. A prompt
+//!   `/name args` loads the skill or command as Claude Code does, framed in one text block (two
+//!   in Claude Code); `model`, `effort`, `context: fork`, `agent` and `paths` are not supported,
+//!   and `allowed-tools` grants its rules only to the `!` commands of the body.
 //! - `AGENTS.md` and `CLAUDE.md` (the first one first, once if one imports or links to the other,
 //!   ADR 0019) are read once at the start (`tmrw_context::Instructions`: the user's, then each
 //!   directory from the git root to the working directory, `@imports` followed) and sent as Claude
@@ -75,7 +79,7 @@
 //!   exit 1 like every other error, as `claude -p` does; in text, their line goes to stdout with no
 //!   newline, as Claude Code prints it.
 //! - `total_cost_usd` and `costUSD` are 0 (no price list); `apiKeySource` is `none`;
-//!   `slash_commands`, `skills`, `plugins`, `agents` and `mcp_servers` are empty; `usage` holds
+//!   `plugins`, `agents` and `mcp_servers` are empty; `usage` holds
 //!   the four token counters only; `timestamp`, `tool_use_result` and `tool_result_meta` are
 //!   not printed; `rate_limit_event` and `thinking_tokens` lines are never emitted.
 //! - Subagents (`Task`): their messages are journaled under the session that launched them but
@@ -109,6 +113,7 @@ use std::time::Instant;
 use serde_json::Value;
 use tmrw_core::{Command, Event};
 use tmrw_provider::{ContentBlock, Provider, Usage};
+use tmrw_tools::Expansion;
 use tokio::sync::mpsc;
 
 use crate::cli::{Cli, InputFormat, OutputFormat};
@@ -237,14 +242,7 @@ async fn drive(
         mut events,
     } = connection;
     if turns.format == OutputFormat::StreamJson {
-        let init = output::init(
-            &info.id,
-            &info.cwd,
-            info.tool_names.clone(),
-            &info.model,
-            info.permission_mode.name(),
-            info.account.as_deref(),
-        );
+        let init = output::init(info);
         emit(out, &init)?;
     }
     let mut next = Some(first);
@@ -255,16 +253,27 @@ async fn drive(
         if cli.replay_user_messages {
             emit(out, &output::replay(&info.id, &request.line))?;
         }
-        let prompt = Command::Prompt {
-            text: request.input.text,
-            images: request.input.images,
+        let expansion = match cli.disable_slash_commands {
+            true => Expansion::Prompt(request.input.text),
+            false => harness.expand(&request.input.text, &info.id).await,
         };
-        if commands.send(prompt).await.is_err() {
-            return fail(err, "the agent stopped before the run started");
-        }
-        let outcome = turns
-            .turn(harness, &commands, &mut events, started, out, err)
-            .await?;
+        let outcome = match expansion {
+            Expansion::Prompt(text) => {
+                let prompt = Command::Prompt {
+                    text,
+                    images: request.input.images,
+                };
+                if commands.send(prompt).await.is_err() {
+                    return fail(err, "the agent stopped before the run started");
+                }
+                turns
+                    .turn(harness, &commands, &mut events, started, out, err)
+                    .await?
+            }
+            Expansion::Local(text) => {
+                Outcome::local(&info.id, &info.model, text, started.elapsed().as_millis())
+            }
+        };
         // `stream-json` gives the result of every turn; the other formats, the one that ends the
         // run.
         if turns.format == OutputFormat::StreamJson {

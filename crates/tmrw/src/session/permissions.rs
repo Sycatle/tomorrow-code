@@ -417,6 +417,33 @@ impl Permissions {
         }
     }
 
+    /// [`Self::check`] for a call a skill makes with its `allowed-tools` granted: what the mode
+    /// alone would ask is allowed when one of the `granted` rules covers it. A deny or ask rule
+    /// still wins, as in Claude Code.
+    pub fn check_granting(
+        &self,
+        tool: &str,
+        input: &Value,
+        granted: &[String],
+    ) -> Result<(), String> {
+        let live = self.read();
+        match live.policy.check(tool, input) {
+            Decision::Allow => Ok(()),
+            Decision::Deny(reason) => Err(format!("{DENIED_PREFIX} {reason}.")),
+            Decision::Ask(ask)
+                if ask.kind() == AskKind::Mode && live.policy.allowed_by(granted, tool, input) =>
+            {
+                Ok(())
+            }
+            Decision::Ask(ask) => Err(self.unanswered(&ask)),
+        }
+    }
+
+    /// The skills that need approval before the model loads them.
+    pub fn gate_skills(&self, names: Vec<String>) {
+        self.write().policy.gate_skills(names);
+    }
+
     /// Whether the model is shown `tool`, which is checked when it is called: the policy allows it,
     /// or it would ask and the `--permission-prompt-tool` can answer.
     pub fn offers(&self, tool: &str) -> bool {

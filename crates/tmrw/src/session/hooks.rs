@@ -17,7 +17,7 @@ use tmrw_policy::{Mode, Policy, SettingsFiles, Source};
 use tmrw_provider::ToolSpec;
 use tmrw_provider::{ResultBlock, ToolContent};
 use tmrw_tools::{
-    CALLER, Caller, CompletionGate, CreationGate, Skill, SkillDef, TaskSummary, Tool,
+    CALLER, Caller, CompletionGate, CreationGate, Failure, Skill, Skills, TaskSummary, Tool,
 };
 
 use super::permissions::Audience;
@@ -167,13 +167,9 @@ impl ToolHooks {
             );
             scoped |= !found.is_empty();
         };
-        for skill in &extensions.skills {
-            let origin = Origin::Skill(skill.name.as_str().into());
-            check(
-                skill.hooks.as_ref(),
-                origin,
-                Some(&skill.dir.join("SKILL.md")),
-            );
+        for skill in extensions.skills.iter() {
+            let origin = Origin::Skill(skill.name().into());
+            check(skill.hooks(), origin, Some(skill.file()));
         }
         for agent in &extensions.agents {
             let origin = Origin::Agent(agent.name.as_str().into());
@@ -539,12 +535,12 @@ pub struct ScopedSkill {
 }
 
 impl ScopedSkill {
-    pub fn new(inner: Skill, skills: &[SkillDef], hooks: &Hooks) -> Self {
+    pub fn new(inner: Skill, skills: &Skills, hooks: &Hooks) -> Self {
         Self {
             inner,
             hooked: skills
                 .iter()
-                .filter_map(|skill| Some((skill.name.clone(), skill.hooks.clone()?)))
+                .filter_map(|skill| Some((skill.name().to_owned(), skill.hooks()?.clone())))
                 .collect(),
             hooks: hooks.clone(),
         }
@@ -558,11 +554,20 @@ impl Tool for ScopedSkill {
 
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
         Box::pin(async move {
+            self.call_content(input)
+                .await
+                .map(|content| content.text())
+                .map_err(|failure| failure.into_content().text())
+        })
+    }
+
+    fn call_content(&self, input: Value) -> BoxFuture<'_, Result<ToolContent, Failure>> {
+        Box::pin(async move {
             let name = input
                 .get("skill")
                 .and_then(Value::as_str)
                 .map(|name| name.trim().trim_start_matches('/').to_owned());
-            let text = self.inner.call(input).await?;
+            let content = self.inner.call_content(input).await?;
             let hooked = name.and_then(|name| self.hooked.iter().find(|(known, _)| *known == name));
             if let Some((name, hooks)) = hooked
                 && let Ok(scope) = CALLER.try_with(|caller| caller.session.clone())
@@ -572,7 +577,7 @@ impl Tool for ScopedSkill {
                 let _ = set.add_frontmatter(Origin::Skill(name.as_str().into()), hooks);
                 self.hooks.scope(&scope, set);
             }
-            Ok(text)
+            Ok(content)
         })
     }
 }
@@ -637,13 +642,12 @@ mod tests {
         .unwrap();
         let frontmatter = Some(json!({"PreToolUse": [{"hooks": [{"command": "true"}]}]}));
         let mut extensions = Extensions {
-            skills: vec![SkillDef {
-                name: "guard".into(),
-                description: "Guards".into(),
-                dir: work.join(".claude/skills/guard"),
-                user_only: false,
-                hooks: frontmatter.clone(),
-            }],
+            skills: tmrw_tools::Skills::from_defs(vec![tmrw_tools::SkillDef::parse(
+                "---\ndescription: Guards\nhooks:\n  PreToolUse:\n    - hooks:\n        - command: \"true\"\n---\nGuard.\n",
+                "guard",
+                work.join(".claude/skills/guard/SKILL.md"),
+                tmrw_tools::Form::Skill,
+            )]),
             agents: vec![tmrw_tools::AgentDef {
                 name: "checker".into(),
                 description: "Checks".into(),
@@ -689,13 +693,13 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(headless.listens(HookEvent::Stop));
         assert!(headless.listens(HookEvent::PreToolUse));
-        assert!(extensions.skills[0].hooks.is_some());
+        assert!(extensions.skills.find("guard").unwrap().hooks().is_some());
 
         let (terminal, warnings, extensions) = load(Audience::Terminal);
         assert!(terminal.listens(HookEvent::Stop));
         assert!(!terminal.listens(HookEvent::PreToolUse));
         // The project's skill waits too; the user's agent keeps its hooks.
-        assert!(extensions.skills[0].hooks.is_none());
+        assert!(extensions.skills.find("guard").unwrap().hooks().is_none());
         assert!(extensions.agents[0].hooks.is_some());
         assert_eq!(warnings.len(), 1);
         assert!(

@@ -1,0 +1,358 @@
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+use serde_json::json;
+use tmrw_provider::ToolContent;
+
+use super::*;
+use crate::Tool;
+
+fn write(root: &Path, folder: &str, text: &str) {
+    let dir = root.join(folder);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("SKILL.md"), text).unwrap();
+}
+
+fn command(root: &Path, path: &str, text: &str) {
+    let file = root.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, text).unwrap();
+}
+
+/// Runs nothing: answers each command with `ran <command>`.
+struct Echo;
+
+impl Injector for Echo {
+    fn run<'a>(
+        &'a self,
+        command: &'a str,
+        _: &'a [String],
+    ) -> BoxFuture<'a, Result<String, Refusal>> {
+        Box::pin(async move { Ok(format!("ran {command}")) })
+    }
+}
+
+fn names(skills: &Skills) -> Vec<&str> {
+    skills.iter().map(SkillDef::name).collect()
+}
+
+#[test]
+fn skills_come_from_the_user_and_the_project_with_the_project_first_on_a_clash() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let user = home.path().join("skills");
+    let local = project.path().join(".claude/skills");
+    write(
+        &user,
+        "pdf",
+        "---\nname: pdf\ndescription: Read PDFs\n---\nUser pdf.\n",
+    );
+    write(
+        &user,
+        "zeta",
+        "---\ndescription: Last one\nwhen_to_use: When asked\n---\nZ\n",
+    );
+    write(
+        &local,
+        "pdf",
+        "---\ndescription: Project PDFs\n---\nProject pdf.\n",
+    );
+    write(&local, "plain", "# Title\n\nNo frontmatter here.\n");
+    write(
+        &local,
+        "secret",
+        "---\ndisable-model-invocation: true\n---\nOnly the user.\n",
+    );
+    std::fs::write(local.join("not-a-skill"), "x").unwrap();
+
+    let skills = Skills::load(&ExtensionRoots::new(
+        project.path(),
+        &[home.path().to_path_buf()],
+    ));
+
+    assert_eq!(names(&skills), ["pdf", "plain", "secret", "zeta"]);
+    let description = |name: &str| skills.find(name).unwrap().description().to_owned();
+    assert_eq!(description("pdf"), "Project PDFs");
+    assert_eq!(description("plain"), "# Title");
+    assert_eq!(description("zeta"), "Last one When asked");
+    let tool = Skill::new(skills, Arc::new(Echo));
+    let description = tool.spec().description;
+    assert!(
+        description.starts_with("Invoke a skill.\n\n"),
+        "{description}"
+    );
+    assert!(
+        description.contains(
+            "\nThe following skills are available for use with the Skill tool:\n\n- pdf: Project PDFs\n"
+        ),
+        "{description}"
+    );
+    assert!(!description.contains("secret"), "{description}");
+}
+
+#[test]
+fn on_a_clash_tmrw_wins_over_agents_which_wins_over_claude_and_the_project_over_the_user() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let skill = |root: &Path, name: &str, description: &str| {
+        write(
+            &root.join("skills"),
+            name,
+            &format!("---\ndescription: {description}\n---\nbody\n"),
+        );
+    };
+    let user = [
+        home.path().join("tmrw"),
+        home.path().join("agents"),
+        home.path().join("claude"),
+    ];
+    for root in &user {
+        skill(
+            root,
+            "all-user",
+            &root.file_name().unwrap().to_string_lossy(),
+        );
+    }
+    skill(&user[2], "only-claude", "user claude");
+    skill(&user[1], "only-agents", "user agents");
+    skill(&user[2], "both", "user claude");
+    let at = |name: &str| project.path().join(name);
+    skill(&at(".claude"), "layered", "project claude");
+    skill(&at(".agents"), "layered", "project agents");
+    skill(&at(".claude"), "layered-two", "project claude");
+    skill(&at(".tmrw"), "layered-two", "project tmrw");
+    skill(&at(".agents"), "both", "project agents");
+    skill(&at(".claude"), "all-user", "project claude");
+    skill(&at(".tmrw"), "all-three", "project tmrw");
+    skill(&at(".agents"), "all-three", "project agents");
+    skill(&at(".claude"), "all-three", "project claude");
+
+    let skills = Skills::load(&ExtensionRoots::new(project.path(), &user));
+
+    let description = |name: &str| {
+        skills
+            .find(name)
+            .unwrap_or_else(|| panic!("{name} is loaded"))
+            .description()
+            .to_owned()
+    };
+    assert_eq!(description("layered"), "project agents");
+    assert_eq!(description("layered-two"), "project tmrw");
+    assert_eq!(description("all-three"), "project tmrw");
+    assert_eq!(description("both"), "project agents");
+    assert_eq!(description("all-user"), "project claude");
+    assert_eq!(description("only-claude"), "user claude");
+    assert_eq!(description("only-agents"), "user agents");
+
+    // Without the project, the user's three folders settle among themselves.
+    let user_only = Skills::load(&ExtensionRoots::new(Path::new("/nonexistent"), &user));
+    assert_eq!(user_only.find("all-user").unwrap().description(), "tmrw");
+}
+
+#[test]
+fn commands_are_named_by_their_path_and_a_skill_wins_over_a_command_of_its_name() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let user = home.path().join("claude");
+    command(
+        &user,
+        "commands/hello.md",
+        "---\ndescription: Say hello\nargument-hint: <who>\n---\nHello $1.\n",
+    );
+    command(&user, "commands/notes.txt", "not a command");
+    let local = project.path().join(".claude");
+    command(
+        &local,
+        "commands/frontend/build.md",
+        "Build the frontend.\nSecond line.\n",
+    );
+    command(&local, "commands/deploy.md", "Command deploy.\n");
+    write(
+        &local.join("skills"),
+        "deploy",
+        "---\ndescription: Skill deploy\nallowed-tools: Bash(git add:*) Read, Grep\n---\nGo.\n",
+    );
+    write(
+        &local.join("skills"),
+        "hidden",
+        "---\ndescription: Only the model\nuser-invocable: false\n---\nH.\n",
+    );
+
+    let skills = Skills::load(&ExtensionRoots::new(project.path(), &[user]));
+
+    assert_eq!(
+        names(&skills),
+        ["deploy", "frontend:build", "hello", "hidden"]
+    );
+    let deploy = skills.find("deploy").unwrap();
+    assert_eq!(deploy.description(), "Skill deploy");
+    assert_eq!(
+        deploy.allowed_tools,
+        ["Bash(git add:*)", "Read", "Grep"].map(String::from)
+    );
+    assert!(deploy.needs_approval());
+    assert_eq!(
+        skills.find("frontend:build").unwrap().description(),
+        "Build the frontend."
+    );
+    assert_eq!(skills.skill_names(), ["deploy"]);
+    assert_eq!(
+        skills.command_names(),
+        ["deploy", "frontend:build", "hello"]
+    );
+    assert_eq!(skills.gated(), ["deploy"]);
+    assert!(skills.any_for_model());
+}
+
+#[tokio::test]
+async fn a_call_returns_the_instructions_with_the_arguments() {
+    let project = tempfile::tempdir().unwrap();
+    let local = project.path().join(".claude/skills");
+    write(
+        &local,
+        "fix",
+        "---\ndescription: Fix an issue\n---\nFix issue $ARGUMENTS now.\n",
+    );
+    write(&local, "plain", "---\ndescription: Plain\n---\nDo it.\n");
+    write(
+        &local,
+        "secret",
+        "---\ndisable-model-invocation: true\n---\nHidden.\n",
+    );
+    command(
+        &project.path().join(".claude"),
+        "commands/status.md",
+        "Status: !`git status`\n",
+    );
+    let skills = Skills::load(&ExtensionRoots::new(project.path(), &[]));
+    let tool = Skill::new(skills, Arc::new(Echo));
+
+    let fix = tool
+        .call_content(json!({ "skill": "/fix", "args": "42" }))
+        .await
+        .unwrap();
+    let plain = tool
+        .call(json!({ "skill": "plain", "args": "x y" }))
+        .await
+        .unwrap();
+    let status = tool.call(json!({ "skill": "status" })).await.unwrap();
+    let unknown = tool.call(json!({ "skill": "nope" })).await.unwrap_err();
+    let hidden = tool.call(json!({ "skill": "secret" })).await.unwrap_err();
+
+    let ToolContent::Blocks(blocks) = fix else {
+        panic!("{fix:?}")
+    };
+    let texts = blocks
+        .iter()
+        .map(|block| block.text().into_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        texts,
+        [
+            "Launching skill: fix".to_owned(),
+            format!(
+                "Base directory for this skill: {}\n\nFix issue 42 now.\n",
+                local.join("fix").display()
+            )
+        ]
+    );
+    assert!(plain.ends_with("Do it.\n\n\nARGUMENTS: x y"), "{plain}");
+    assert_eq!(status, "Launching skill: status\nStatus: ran git status\n");
+    assert!(
+        unknown.contains("Available skills: fix, plain, status."),
+        "{unknown}"
+    );
+    assert!(
+        hidden.starts_with(
+            "Skill secret cannot be used with Skill tool due to disable-model-invocation."
+        ),
+        "{hidden}"
+    );
+}
+
+#[tokio::test]
+async fn a_prompt_that_names_a_command_loads_it_in_its_frame() {
+    let project = tempfile::tempdir().unwrap();
+    let local = project.path().join(".claude");
+    write(
+        &local.join("skills"),
+        "greet",
+        "---\narguments: [who]\n---\nHello $who in ${CLAUDE_SESSION_ID}.\n",
+    );
+    write(
+        &local.join("skills"),
+        "inner",
+        "---\nuser-invocable: false\n---\nModel only.\n",
+    );
+    command(&local, "commands/hello.md", "Hi.\n");
+    let skills = Skills::load(&ExtensionRoots::new(project.path(), &[]));
+
+    let greet = skills.expand("/greet Bob", "s-1", &Echo).await;
+    let hello = skills.expand("  /hello", "s-1", &Echo).await;
+    let inner = skills.expand("/inner", "s-1", &Echo).await;
+    let unknown = skills.expand("/nope do it", "s-1", &Echo).await;
+    let path = skills.expand("/tmp/x is a path", "s-1", &Echo).await;
+
+    assert_eq!(
+        greet,
+        Expansion::Prompt(format!(
+            "<command-message>greet</command-message>\n<command-name>/greet</command-name>\n\
+             <command-args>Bob</command-args>\nBase directory for this skill: {}\n\n\
+             Hello Bob in s-1.\n",
+            local.join("skills/greet").display()
+        ))
+    );
+    assert_eq!(
+        hello,
+        Expansion::Prompt(
+            "<command-message>hello</command-message>\n<command-name>/hello</command-name>\nHi.\n"
+                .into()
+        )
+    );
+    assert_eq!(
+        inner,
+        Expansion::Local(
+            "This skill can only be invoked by Claude, not directly by users. Ask Claude to use \
+             the \"inner\" skill for you."
+                .into()
+        )
+    );
+    let Expansion::Prompt(unknown) = unknown else {
+        panic!("{unknown:?}")
+    };
+    assert!(
+        unknown.starts_with(
+            "<system-reminder>\nThe user's message starts with the slash command /nope, but no"
+        ),
+        "{unknown}"
+    );
+    assert!(
+        unknown.contains("Slash commands available in this session: /greet, /hello. Treat"),
+        "{unknown}"
+    );
+    assert!(
+        unknown.ends_with("</system-reminder>\n/nope do it"),
+        "{unknown}"
+    );
+    assert_eq!(path, Expansion::Prompt("/tmp/x is a path".into()));
+}
+
+#[test]
+fn hooks_of_a_definition_under_a_folder_are_held_back() {
+    let project = tempfile::tempdir().unwrap();
+    let local = project.path().join(".claude/skills");
+    write(
+        &local,
+        "guard",
+        "---\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: \"true\"\n---\nG.\n",
+    );
+    write(&local, "plain", "---\ndescription: P\n---\nP.\n");
+    let mut skills = Skills::load(&ExtensionRoots::new(project.path(), &[]));
+    assert!(skills.find("guard").unwrap().hooks().is_some());
+
+    let held = skills.hold_back_hooks(project.path());
+
+    assert_eq!(held, [local.join("guard/SKILL.md")]);
+    assert!(skills.find("guard").unwrap().hooks().is_none());
+    assert!(skills.gated().is_empty());
+}

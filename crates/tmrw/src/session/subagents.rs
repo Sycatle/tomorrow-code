@@ -16,9 +16,9 @@ use tmrw_mcp::WaitForMcpServers;
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools,
-    Edit, ExtensionRoots, FileState, Glob, Grep, Monitor, NotebookEdit, Read, Shells, Skill,
-    SkillDef, SubagentRun, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate,
-    TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, load_agents, load_skills,
+    Edit, ExtensionRoots, FileState, Glob, Grep, Injector, Monitor, NotebookEdit, Read, Shells,
+    Skill, Skills, SubagentRun, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop,
+    TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, load_agents,
 };
 
 use super::hooks::{ScopedSkill, TaskEvents, ToolHooks};
@@ -61,17 +61,17 @@ pub struct Target {
     pub boards: TaskBoards,
 }
 
-/// The skills and agents of the session: those of its extension roots, read once.
+/// The skills, commands and agents of the session: those of its extension roots, read once.
 #[derive(Debug, Default)]
 pub struct Extensions {
-    pub skills: Vec<SkillDef>,
+    pub skills: Skills,
     pub agents: Vec<AgentDef>,
 }
 
 impl Extensions {
     pub fn load(roots: &ExtensionRoots) -> Self {
         Self {
-            skills: load_skills(roots),
+            skills: Skills::load(roots),
             agents: load_agents(roots),
         }
     }
@@ -80,18 +80,14 @@ impl Extensions {
     /// cloned repository brings them, so they wait for the folder's trust, as the project's
     /// settings do. Returns those files, for the warning.
     pub fn hold_back_project_hooks(&mut self, cwd: &Path) -> Vec<PathBuf> {
-        let skills = self
-            .skills
-            .iter_mut()
-            .map(|skill| (&mut skill.hooks, Some(skill.dir.join("SKILL.md"))));
-        let agents = self
-            .agents
-            .iter_mut()
-            .map(|agent| (&mut agent.hooks, agent.file.clone()));
-        let mut held = Vec::new();
-        for (hooks, file) in skills.chain(agents) {
-            if let Some(file) = file.filter(|file| hooks.is_some() && file.starts_with(cwd)) {
-                *hooks = None;
+        let mut held = self.skills.hold_back_hooks(cwd);
+        for agent in &mut self.agents {
+            if let Some(file) = agent
+                .file
+                .clone()
+                .filter(|file| agent.hooks.is_some() && file.starts_with(cwd))
+            {
+                agent.hooks = None;
                 held.push(file);
             }
         }
@@ -152,6 +148,10 @@ pub fn registry(
 ) -> ToolFactory {
     let background = services.background();
     let shells = services.shells();
+    let skill_shell: Arc<dyn Injector> = Arc::new(super::shell::SkillShell::new(
+        bash.clone(),
+        guard.permissions().clone(),
+    ));
     let host = Arc::new(Host {
         cwd: cwd.to_path_buf(),
         provider: target.provider,
@@ -163,6 +163,7 @@ pub fn registry(
         bash: bash.with_shells(shells.clone()),
         shells: shells.clone(),
         skills: extensions.skills,
+        skill_shell,
         deferred: services.deferred(),
         waiting: services.waiting(),
         checkpoints: recording.checkpoints,
@@ -282,7 +283,9 @@ struct Host {
     /// Built once from the permissions, so that subagents run in the parent's sandbox.
     bash: Bash,
     shells: Arc<Shells>,
-    skills: Vec<SkillDef>,
+    skills: Skills,
+    /// Runs the `!` commands of the skills' bodies.
+    skill_shell: Arc<dyn Injector>,
     deferred: DeferredTools,
     /// Offered to the registries built while a server is connecting.
     waiting: WaitForMcpServers,
@@ -382,8 +385,8 @@ impl Host {
             TaskStop::new(self.shells.clone()),
             &self.guard,
         ));
-        let skill = Skill::new(self.skills.clone());
-        if !skill.is_empty() && self.guard.permissions().offers("Skill") {
+        if self.skills.any_for_model() && self.guard.permissions().offers("Skill") {
+            let skill = Skill::new(self.skills.clone(), self.skill_shell.clone());
             let skill = ScopedSkill::new(skill, &self.skills, self.guard.hooks());
             tools.register(Guarded::new(skill, &self.guard));
         }

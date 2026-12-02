@@ -7,34 +7,29 @@ use tmrw_core::PromptStop;
 use tmrw_hooks::HookLine;
 use tmrw_provider::{CacheTurn, ContentBlock, ErrorKind, StopReason, ToolContent, Usage};
 
-pub fn init(
-    session_id: &str,
-    cwd: &str,
-    tools: Vec<String>,
-    model: &str,
-    permission_mode: &str,
-    account: Option<&str>,
-) -> Value {
+use crate::session::SessionInfo;
+
+pub fn init(info: &SessionInfo) -> Value {
     let mut line = json!({
         "type": "system",
         "subtype": "init",
-        "cwd": cwd,
-        "session_id": session_id,
-        "tools": tools,
+        "cwd": info.cwd,
+        "session_id": info.id,
+        "tools": info.tool_names,
         "mcp_servers": [],
-        "model": model,
-        "permissionMode": permission_mode,
-        "slash_commands": [],
+        "model": info.model,
+        "permissionMode": info.permission_mode.name(),
+        "slash_commands": info.slash_commands,
         "apiKeySource": "none",
         "claude_code_version": env!("CARGO_PKG_VERSION"),
         "output_style": "default",
         "agents": [],
-        "skills": [],
+        "skills": info.skills,
         "plugins": [],
         "uuid": crate::session::uuid(),
     });
     // Not a Claude Code field, so only a run that uses a named account carries it (ADR 0016).
-    if let Some(account) = account {
+    if let Some(account) = &info.account {
         line["account"] = json!(account);
     }
     line
@@ -336,6 +331,27 @@ pub struct Outcome {
     pub duration_api_ms: u128,
     pub spent: Spent,
     pub permission_denials: Vec<Value>,
+}
+
+impl Outcome {
+    /// The result of a prompt answered without the model, as Claude Code answers a command it
+    /// runs itself: a success with no turn.
+    pub fn local(session_id: &str, model: &str, text: String, duration_ms: u128) -> Self {
+        Self {
+            session_id: session_id.to_owned(),
+            subtype: Subtype::Success,
+            result: Some(text),
+            structured_output: None,
+            errors: Vec::new(),
+            stop_reason: None,
+            api_error_status: None,
+            num_turns: 0,
+            duration_ms,
+            duration_api_ms: 0,
+            spent: Spent::new(model),
+            permission_denials: Vec::new(),
+        }
+    }
 }
 
 pub fn result(outcome: &Outcome) -> Value {

@@ -1444,6 +1444,43 @@ fn skill_rules_match_the_name_exactly_or_as_a_prefix_with_arguments() {
 }
 
 #[test]
+fn a_gated_skill_asks_unless_a_rule_or_bypass_allows_it() {
+    let skill = |policy: &Policy, name: &str| policy.check("Skill", &json!({ "skill": name }));
+    let mut free = make(Mode::Default, Rules::default());
+    free.gate_skills(["deploy".to_owned()]);
+    let Decision::Ask(ask) = skill(&free, "/deploy") else {
+        panic!("a gated skill asks")
+    };
+    assert!(
+        ask.to_string()
+            .starts_with("Execute skill: deploy. The user can add the allow rule Skill(deploy)"),
+        "{ask}"
+    );
+    assert!(is_allow(&skill(&free, "commit")));
+    assert!(is_allow(&free.check("Skill", &json!({}))));
+
+    let mut allowed = allowing(&["Skill(deploy)"]);
+    allowed.gate_skills(["deploy".to_owned()]);
+    assert!(is_allow(&skill(&allowed, "deploy")));
+    let mut bypass = make(Mode::BypassPermissions, Rules::default());
+    bypass.gate_skills(["deploy".to_owned()]);
+    assert!(is_allow(&skill(&bypass, "deploy")));
+    let mut dont_ask = make(Mode::DontAsk, Rules::default());
+    dont_ask.gate_skills(["deploy".to_owned()]);
+    assert!(is_deny(&skill(&dont_ask, "deploy")));
+}
+
+#[test]
+fn granted_rules_allow_a_command_only_when_they_name_every_part() {
+    let policy = make(Mode::Default, Rules::default());
+    let rules = ["Bash(git add:*)".to_owned(), "Read".to_owned()];
+    let command = |text: &str| json!({ "command": text });
+    assert!(policy.allowed_by(&rules, "Bash", &command("git add .")));
+    assert!(!policy.allowed_by(&rules, "Bash", &command("git add . && rm -rf x")));
+    assert!(!policy.allowed_by(&rules, "Bash", &command("touch x")));
+}
+
+#[test]
 fn task_stop_needs_no_approval() {
     let policy = make(Mode::Default, Rules::default());
     assert!(is_allow(

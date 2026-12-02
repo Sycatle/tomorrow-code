@@ -2,13 +2,18 @@
 //! tool as the model's calls, behind the same permission guard and in the same sandbox: a `deny`
 //! rule or a command the sandbox refuses holds for the user too. What the policy would put to a
 //! person is allowed, since the person is the one who typed the command.
+//!
+//! [`SkillShell`] runs the `!` commands of a skill's body, with the skill's `allowed-tools`
+//! granted.
 
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use serde_json::json;
-use tmrw_tools::{APPROVER, Answer, Approver, Question, Tool};
+use tmrw_tools::{APPROVER, Answer, Approver, Bash, Injector, Question, Refusal, Tool};
 use tmrw_tui::{Shell, ShellOutput};
+
+use super::permissions::Permissions;
 
 /// Answers yes to what the guard asks: the user typed the command.
 struct Typed;
@@ -58,6 +63,39 @@ impl Shell for UserShell {
                     ok: false,
                     text: failure.content().text(),
                 },
+            }
+        })
+    }
+}
+
+/// Runs the `!` commands of a skill's body, in the sandbox of Bash. The permissions decide, with
+/// the skill's `allowed-tools` granted; what they would put to a person is refused, as nobody
+/// typed the command.
+pub struct SkillShell {
+    bash: Bash,
+    permissions: Permissions,
+}
+
+impl SkillShell {
+    pub fn new(bash: Bash, permissions: Permissions) -> Self {
+        Self { bash, permissions }
+    }
+}
+
+impl Injector for SkillShell {
+    fn run<'a>(
+        &'a self,
+        command: &'a str,
+        granted: &'a [String],
+    ) -> BoxFuture<'a, Result<String, Refusal>> {
+        Box::pin(async move {
+            let input = json!({ "command": command });
+            self.permissions
+                .check_granting("Bash", &input, granted)
+                .map_err(Refusal::Denied)?;
+            match self.bash.call_content(input).await {
+                Ok(content) => Ok(content.text()),
+                Err(failure) => Err(Refusal::Failed(failure.content().text())),
             }
         })
     }

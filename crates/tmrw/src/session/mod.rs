@@ -36,7 +36,9 @@ use tmrw_core::{
 use tmrw_mcp::Settings;
 use tmrw_provider::{Effort, Provider};
 use tmrw_store::Writer;
-use tmrw_tools::{Checkpoints, ExtensionRoots, ShadowRepo, StructuredOutput, TaskBoards, Tool};
+use tmrw_tools::{
+    Checkpoints, Expansion, ExtensionRoots, ShadowRepo, Skills, StructuredOutput, TaskBoards, Tool,
+};
 use tmrw_tui::{Level, McpServers, SessionHost, Shell, Update, Workspace};
 use tokio::sync::{mpsc, watch};
 
@@ -49,7 +51,7 @@ pub use plan::SessionPlan;
 use prompt_tool::PromptTool;
 use selection::ToolSelection;
 pub use services::{Progress, Services, Startup};
-use shell::UserShell;
+use shell::{SkillShell, UserShell};
 use subagents::Recording;
 use switcher::{ActiveModel, Framing, ProfileRule, Setup, Switcher, SystemPrompt, Template};
 use workspace::SnapshotWorkspace;
@@ -96,6 +98,10 @@ pub struct SessionInfo {
     pub tool_names: Vec<String>,
     /// The `CLAUDE.md` files the context message carries.
     pub instructions: Vec<PathBuf>,
+    /// The skills the user may invoke with `/name`.
+    pub skills: Vec<String>,
+    /// The skills and commands the user may invoke with `/name`.
+    pub slash_commands: Vec<String>,
 }
 
 /// A session that started.
@@ -128,6 +134,10 @@ pub struct Harness {
     switcher: Switcher,
     /// Runs the commands the user types after `!`, with the permissions and the sandbox of Bash.
     shell: UserShell,
+    /// The skills and commands the user invokes with `/name`.
+    skills: Skills,
+    /// Runs the `!` commands of their bodies.
+    skill_shell: SkillShell,
     /// The hook runs a headless `stream-json` run prints.
     hook_log: Option<Arc<HookLog>>,
 }
@@ -220,6 +230,10 @@ impl Harness {
             .collect::<Vec<_>>();
         let mut extensions =
             subagents::Extensions::load(&ExtensionRoots::new(&env.cwd, &user_dirs));
+        // `--disable-slash-commands` turns every skill and command off, as in Claude Code.
+        if cli.disable_slash_commands {
+            extensions.skills = Skills::default();
+        }
         let instructions = {
             // The instructions read the user's directories from the least specific.
             let user_dirs = user_dirs.iter().rev().cloned().collect::<Vec<_>>();
@@ -269,6 +283,8 @@ impl Harness {
             warnings,
         );
         let guard = Guard::new(&permissions, hooks);
+        permissions.gate_skills(extensions.skills.gated());
+        let skills = extensions.skills.clone();
         let subagents = crate::settings::subagent_limit(&env.cwd, &env.vars);
         // Made absolute once, so that no `cd` changes which file it is, and sealed: no call may
         // write what the shell runs before each command.
@@ -337,6 +353,7 @@ impl Harness {
             bash.clone(),
             &Guard::new(&permissions, ToolHooks::default()),
         ));
+        let skill_shell = SkillShell::new(bash.clone(), permissions.clone());
         // Plan mode: its files beside the user's settings, as Claude Code's are in `~/.claude`.
         let plans_dir = tmrw_dir.as_ref().map(|dir| dir.join("plans"));
         let plans = Arc::new(planning::Plans::new(plans_dir, permissions.clone()));
@@ -453,6 +470,8 @@ impl Harness {
             account: env.account,
             tool_names,
             instructions: instructions.paths().map(PathBuf::from).collect(),
+            skills: skills.skill_names(),
+            slash_commands: skills.command_names(),
         };
         let progress = services.progress();
         Ok(Started {
@@ -463,6 +482,8 @@ impl Harness {
                 permissions,
                 switcher,
                 shell,
+                skills,
+                skill_shell,
                 hook_log,
             },
             connection: Connection { commands, events },
@@ -507,6 +528,12 @@ impl Harness {
         self.hook_log
             .as_ref()
             .map_or_else(Vec::new, |log| log.take())
+    }
+
+    /// A prompt as the model gets it: `/name args` loads the skill or command `name` of the
+    /// session `session`, as Claude Code does.
+    pub async fn expand(&self, prompt: &str, session: &str) -> Expansion {
+        self.skills.expand(prompt, session, &self.skill_shell).await
     }
 
     /// The error that stopped the journal from recording, once.

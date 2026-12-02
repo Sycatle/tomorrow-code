@@ -62,7 +62,7 @@ pub use outputs::{OutputArchive, OutputShelf, SHELF};
 pub use read::Read;
 pub use shadow::{ShadowError, ShadowRepo};
 pub use shell::{Shells, TaskStop};
-pub use skill::{ExtensionRoots, Skill, SkillDef, load_skills};
+pub use skill::{Expansion, ExtensionRoots, Form, Injector, Refusal, Skill, SkillDef, Skills};
 pub use structured_output::StructuredOutput;
 pub use task::{
     AgentDef, Background, CALLER, Caller, Finished, MAX_CONCURRENT, MAX_DEPTH, Slot, Started,

@@ -2556,6 +2556,193 @@ async fn a_denied_skill_tool_is_not_sent() {
     assert!(!tool_names(&provider.requests()[0]).contains(&"Skill"));
 }
 
+/// The last text block of `request`: the prompt of a first request, after the reminders.
+fn prompt_text(request: &Request) -> String {
+    messages_of(request)
+        .last()
+        .unwrap()
+        .content
+        .iter()
+        .rev()
+        .find_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.clone()),
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// A user skill that greets with a granted `!` command, one that runs an ungranted one, one the
+/// model alone may load, and a project command in a namespace.
+fn skills_and_commands(sandbox: &Sandbox) {
+    let write = |path: &Path, text: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let home = sandbox.dir.path().join("home/.claude");
+    write(
+        &home.join("skills/greet/SKILL.md"),
+        "---\ndescription: Greets\narguments: [who]\nallowed-tools: Bash(echo:*)\n---\n\
+         Hello $who, !`echo from-the-shell`.\n",
+    );
+    write(
+        &home.join("skills/touchy/SKILL.md"),
+        "---\ndescription: Touches\n---\nMade: !`touch made`\n",
+    );
+    write(
+        &home.join("skills/inner/SKILL.md"),
+        "---\ndescription: Inner\nuser-invocable: false\n---\nModel only.\n",
+    );
+    write(
+        &sandbox.work().join(".claude/commands/ops/status.md"),
+        "Report the status.\n",
+    );
+}
+
+#[tokio::test]
+async fn a_prompt_that_names_a_skill_loads_it_and_init_lists_skills_and_commands() {
+    let sandbox = Sandbox::new();
+    skills_and_commands(&sandbox);
+    let provider = Scripted::new(vec![text_reply("hi"), text_reply("ok")]);
+
+    let greet = sandbox
+        .run(
+            &["/greet Bob", "--output-format", "stream-json", "--verbose"],
+            &provider,
+        )
+        .await;
+    let command = sandbox.run(&["/ops:status now"], &provider).await;
+
+    assert_eq!(greet.code, 0, "{}", greet.err);
+    let init = &greet.lines()[0];
+    assert_eq!(init["skills"], json!(["greet", "touchy"]));
+    assert_eq!(
+        init["slash_commands"],
+        json!(["greet", "ops:status", "touchy"])
+    );
+    let requests = provider.requests();
+    let skill_dir = sandbox.dir.path().join("home/.claude/skills/greet");
+    assert_eq!(
+        prompt_text(&requests[0]),
+        format!(
+            "<command-message>greet</command-message>\n<command-name>/greet</command-name>\n\
+             <command-args>Bob</command-args>\nBase directory for this skill: {}\n\n\
+             Hello Bob, from-the-shell.\n",
+            skill_dir.display()
+        )
+    );
+    assert_eq!(command.code, 0, "{}", command.err);
+    assert_eq!(
+        prompt_text(&requests[1]),
+        "<command-message>ops:status</command-message>\n<command-name>/ops:status</command-name>\n\
+         <command-args>now</command-args>\nReport the status.\n\n\nARGUMENTS: now"
+    );
+}
+
+#[tokio::test]
+async fn a_command_the_user_may_not_run_or_that_fails_answers_without_the_model() {
+    let sandbox = Sandbox::new();
+    skills_and_commands(&sandbox);
+    let provider = Scripted::new(vec![text_reply("unused")]);
+
+    let inner = sandbox
+        .run(&["/inner", "--output-format", "json"], &provider)
+        .await;
+    let touchy = sandbox.run(&["/touchy"], &provider).await;
+
+    assert_eq!(inner.code, 0, "{}", inner.err);
+    let result: Value = serde_json::from_str(&inner.out).unwrap();
+    assert_eq!(
+        result["result"],
+        "This skill can only be invoked by Claude, not directly by users. Ask Claude to use the \
+         \"inner\" skill for you."
+    );
+    assert_eq!(result["num_turns"], 0);
+    assert_eq!(touchy.code, 0, "{}", touchy.err);
+    assert!(
+        touchy
+            .out
+            .starts_with("Shell command permission check failed for pattern \"!`touch made`\": "),
+        "{}",
+        touchy.out
+    );
+    assert!(!sandbox.work().join("made").exists());
+    assert!(provider.requests().is_empty());
+}
+
+#[tokio::test]
+async fn an_unknown_command_reaches_the_model_after_a_reminder_unless_commands_are_off() {
+    let sandbox = Sandbox::new();
+    skills_and_commands(&sandbox);
+    let provider = Scripted::new(vec![text_reply("ok"), text_reply("ok")]);
+
+    sandbox.run(&["/nope do it"], &provider).await;
+    let off = sandbox
+        .run(
+            &[
+                "/greet Bob",
+                "--disable-slash-commands",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ],
+            &provider,
+        )
+        .await;
+
+    let requests = provider.requests();
+    let unknown = prompt_text(&requests[0]);
+    assert!(
+        unknown.starts_with(
+            "<system-reminder>\nThe user's message starts with the slash command /nope, but no \
+             command with that name is available in this session, so it did not run. Slash \
+             commands available in this session: /greet, /ops:status, /touchy. Treat"
+        ),
+        "{unknown}"
+    );
+    assert!(
+        unknown.ends_with("</system-reminder>\n/nope do it"),
+        "{unknown}"
+    );
+    assert_eq!(prompt_text(&requests[1]), "/greet Bob");
+    assert!(!tool_names(&requests[1]).contains(&"Skill"));
+    assert_eq!(off.lines()[0]["skills"], json!([]));
+}
+
+#[tokio::test]
+async fn a_skill_that_grants_tools_needs_approval_before_the_model_loads_it() {
+    let sandbox = Sandbox::new();
+    skills_and_commands(&sandbox);
+    let call = || {
+        tool_reply(
+            "toolu_1",
+            "Skill",
+            json!({ "skill": "greet", "args": "Ann" }),
+        )
+    };
+    let provider = Scripted::new(vec![call(), text_reply("no"), call(), text_reply("yes")]);
+
+    let refused = sandbox
+        .run(&["go", "--output-format", "json"], &provider)
+        .await;
+    let allowed = sandbox
+        .run(&["go", "--allowedTools", "Skill(greet)"], &provider)
+        .await;
+
+    assert_eq!(refused.code, 0, "{}", refused.err);
+    let result: Value = serde_json::from_str(&refused.out).unwrap();
+    assert_eq!(result["permission_denials"][0]["tool_name"], "Skill");
+    let requests = provider.requests();
+    let denied = last_tool_result(&requests[1]);
+    assert!(denied.contains("Execute skill: greet."), "{denied}");
+    assert_eq!(allowed.code, 0, "{}", allowed.err);
+    let loaded = last_tool_result(&requests[3]);
+    assert!(
+        loaded.starts_with("Launching skill: greet\nBase directory for this skill: "),
+        "{loaded}"
+    );
+    assert!(loaded.ends_with("Hello Ann, from-the-shell.\n"), "{loaded}");
+}
+
 #[tokio::test]
 async fn notebook_edit_changes_one_cell_and_keeps_the_prefix() {
     let sandbox = Sandbox::new();

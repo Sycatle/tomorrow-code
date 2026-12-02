@@ -200,6 +200,10 @@ pub struct Cli {
     /// Use only the MCP servers of --mcp-config
     #[arg(long)]
     pub strict_mcp_config: bool,
+
+    /// Disable all skills and custom commands
+    #[arg(long)]
+    pub disable_slash_commands: bool,
 }
 
 /// A budget is a number of dollars above 0, as Claude Code requires.

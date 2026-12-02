@@ -1,0 +1,403 @@
+//! Skills and custom commands, as Claude Code reads them: the `SKILL.md` of each folder of
+//! `skills`, and the Markdown files of `commands` (a subfolder is a namespace: `frontend/build.md`
+//! is `/frontend:build`), in the `.tmrw`, `.agents` and `.claude` roots of the project and of the
+//! user. The model loads them with the [`Skill`] tool, the user with `/name args`
+//! ([`Skills::expand`]).
+
+mod body;
+mod slash;
+mod tool;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::Value;
+
+use crate::task::{Field, parse_header, split_top_level};
+
+pub use body::{Injector, Refusal};
+pub use slash::Expansion;
+pub use tool::Skill;
+
+/// Claude Code cuts the listing of a skill (`description` and `when_to_use`) at this length.
+const MAX_LISTING_CHARS: usize = 1_536;
+
+/// What a definition is: a skill folder, whose instructions refer to the files beside its
+/// `SKILL.md`, or a command file, which has no folder of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    Skill,
+    Command,
+}
+
+/// A skill or a command, as its frontmatter declares it. The body is read again at each
+/// invocation, so that an edit during the session applies at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillDef {
+    name: String,
+    description: String,
+    /// The `SKILL.md`, or the command's file.
+    file: PathBuf,
+    form: Form,
+    /// `disable-model-invocation: true` makes it the user's alone.
+    model_invocable: bool,
+    /// `user-invocable: false` keeps it out of the user's `/` commands.
+    user_invocable: bool,
+    /// `arguments`: the names `$name` stands for, in the order of the arguments.
+    arguments: Vec<String>,
+    /// `allowed-tools`: the permission rules a call of the skill grants.
+    allowed_tools: Vec<String>,
+    /// The `hooks` of the frontmatter, as JSON: they run once the skill is invoked.
+    hooks: Option<Value>,
+}
+
+impl SkillDef {
+    /// Reads the definition in `text`, the content of `file`; `name` is the one its path gives,
+    /// which the frontmatter's `name` replaces for a skill.
+    pub fn parse(text: &str, name: &str, file: PathBuf, form: Form) -> Self {
+        let (header, body) = split(text);
+        let fields = parse_header(&header);
+        let text_of = |key: &str| match fields.get(key) {
+            Some(Field::Text(text)) if !text.trim().is_empty() => Some(text.trim().to_string()),
+            _ => None,
+        };
+        let list_of = |key: &str| match fields.get(key) {
+            Some(Field::Text(text)) => words(text),
+            Some(Field::List(items)) => items.clone(),
+            None => Vec::new(),
+        };
+        let flag = |key: &str| {
+            text_of(key).map(|value| matches!(value.as_str(), "true" | "yes" | "on" | "1"))
+        };
+        let description = [text_of("description"), text_of("when_to_use")]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let description = match description.is_empty() {
+            // Without a description, Claude Code uses the first line of the content.
+            true => body
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or_default()
+                .to_string(),
+            false => description,
+        };
+        let name = match form {
+            Form::Skill => text_of("name").unwrap_or_else(|| name.to_string()),
+            Form::Command => name.to_string(),
+        };
+        Self {
+            name,
+            description: description.chars().take(MAX_LISTING_CHARS).collect(),
+            file,
+            form,
+            model_invocable: !flag("disable-model-invocation").unwrap_or(false),
+            user_invocable: flag("user-invocable").unwrap_or(true),
+            arguments: list_of("arguments"),
+            allowed_tools: list_of("allowed-tools"),
+            hooks: crate::yaml::nested(&header, "hooks"),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
+    /// The file the definition is read from.
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    pub fn hooks(&self) -> Option<&Value> {
+        self.hooks.as_ref()
+    }
+
+    /// Claude Code asks before the model loads a skill that grants tools or adds hooks: what it
+    /// changes reaches beyond its instructions.
+    pub fn needs_approval(&self) -> bool {
+        !self.allowed_tools.is_empty() || self.hooks.is_some()
+    }
+
+    pub fn is_model_invocable(&self) -> bool {
+        self.model_invocable
+    }
+
+    pub fn is_user_invocable(&self) -> bool {
+        self.user_invocable
+    }
+
+    /// Drops the hooks of a definition whose file lies under `dir`, and gives that file.
+    fn hold_back_hooks(&mut self, dir: &Path) -> Option<PathBuf> {
+        if self.hooks.is_none() || !self.file.starts_with(dir) {
+            return None;
+        }
+        self.hooks = None;
+        Some(self.file.clone())
+    }
+
+    /// The folder of a skill, which its instructions name; a command has none.
+    fn dir(&self) -> Option<&Path> {
+        match self.form {
+            Form::Skill => self.file.parent(),
+            Form::Command => None,
+        }
+    }
+
+    /// What the model reads of the definition invoked with `args`: the body, its arguments and
+    /// its `${…}` variables in place, the output of its `!` commands in place of them, and for a
+    /// skill the folder it lives in at the head.
+    ///
+    /// # Errors
+    /// The message of the file that cannot be read, or of a `!` command refused or failed.
+    pub async fn load(
+        &self,
+        args: &str,
+        session: &str,
+        shell: &dyn Injector,
+    ) -> Result<String, String> {
+        let text = tokio::fs::read_to_string(&self.file)
+            .await
+            .map_err(|err| format!("Cannot read the skill {}: {err}", self.name))?;
+        let dir = self.dir().map(|dir| dir.display().to_string());
+        let body = body::Body::new(split(&text).1)
+            .with_arguments(args, &self.arguments)
+            .with_variables(dir.as_deref(), session)
+            .with_injections(shell, &self.allowed_tools)
+            .await?;
+        Ok(match dir {
+            Some(dir) => format!("Base directory for this skill: {dir}\n\n{body}"),
+            None => body,
+        })
+    }
+}
+
+/// The directories that hold skills, agents, commands and hooks (ADR 0019): `.tmrw`, `.agents` and
+/// `.claude` in the project, and the same three for the user (`~/.config/tmrw`, `~/.agents`,
+/// `~/.claude`). On a name that two of them hold, the project wins over the user, and in each of
+/// the two `.tmrw` wins over `.agents`, which wins over `.claude`.
+#[derive(Debug, Clone, Default)]
+pub struct ExtensionRoots {
+    /// The least specific first: the order in which a later one replaces an earlier one.
+    roots: Vec<PathBuf>,
+}
+
+impl ExtensionRoots {
+    /// `user` holds the user's directories, the one that wins first.
+    pub fn new(cwd: &Path, user: &[PathBuf]) -> Self {
+        let project = [".tmrw", ".agents", ".claude"].map(|name| cwd.join(name));
+        Self {
+            roots: user
+                .iter()
+                .rev()
+                .chain(project.iter().rev())
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// The `kind` folder (`skills`, `agents`) of each root, the least specific first.
+    pub(crate) fn dirs(&self, kind: &str) -> impl Iterator<Item = PathBuf> + '_ {
+        let kind = kind.to_owned();
+        self.roots.iter().map(move |root| root.join(&kind))
+    }
+}
+
+/// The skills and commands of a session, by name. Cheap to clone: the tools of each conversation
+/// share one list.
+#[derive(Debug, Clone, Default)]
+pub struct Skills {
+    /// Sorted by name: the listing is part of the tool description, the same from run to run.
+    defs: Arc<Vec<SkillDef>>,
+}
+
+impl Skills {
+    /// The skills and commands of each root. One that a more specific root holds replaces the
+    /// other of the same name, and a skill replaces a command of its name, as in Claude Code.
+    pub fn load(roots: &ExtensionRoots) -> Self {
+        let commands = roots.dirs("commands").flat_map(|dir| read_commands(&dir));
+        let skills = roots.dirs("skills").flat_map(|dir| read_skills(&dir));
+        Self::from_defs(commands.chain(skills).collect())
+    }
+
+    /// `defs` in the order in which a later one replaces an earlier one of the same name.
+    pub fn from_defs(defs: Vec<SkillDef>) -> Self {
+        let mut kept = Vec::<SkillDef>::new();
+        for def in defs {
+            match kept.iter_mut().find(|known| known.name == def.name) {
+                Some(known) => *known = def,
+                None => kept.push(def),
+            }
+        }
+        kept.sort_by(|a, b| a.name.cmp(&b.name));
+        Self {
+            defs: Arc::new(kept),
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &SkillDef> {
+        self.defs.iter()
+    }
+
+    pub fn find(&self, name: &str) -> Option<&SkillDef> {
+        self.defs.iter().find(|def| def.name == name)
+    }
+
+    /// Whether the model may load one of them: the session then offers the [`Skill`] tool.
+    pub fn any_for_model(&self) -> bool {
+        self.defs.iter().any(SkillDef::is_model_invocable)
+    }
+
+    /// The `skills` of the `system/init` line: the skills the user may invoke.
+    pub fn skill_names(&self) -> Vec<String> {
+        self.user_names(|def| def.form == Form::Skill)
+    }
+
+    /// The `slash_commands` of the `system/init` line: the skills and commands the user may
+    /// invoke.
+    pub fn command_names(&self) -> Vec<String> {
+        self.user_names(|_| true)
+    }
+
+    fn user_names(&self, keep: impl Fn(&SkillDef) -> bool) -> Vec<String> {
+        self.defs
+            .iter()
+            .filter(|def| def.user_invocable && keep(def))
+            .map(|def| def.name.clone())
+            .collect()
+    }
+
+    /// The names of those the model loads only once a person, or a rule, approves.
+    pub fn gated(&self) -> Vec<String> {
+        self.defs
+            .iter()
+            .filter(|def| def.needs_approval())
+            .map(|def| def.name.clone())
+            .collect()
+    }
+
+    /// Drops the frontmatter hooks of the definitions whose file lies under `dir`, and gives
+    /// those files.
+    pub fn hold_back_hooks(&mut self, dir: &Path) -> Vec<PathBuf> {
+        Arc::make_mut(&mut self.defs)
+            .iter_mut()
+            .filter_map(|def| def.hold_back_hooks(dir))
+            .collect()
+    }
+}
+
+fn read_skills(root: &Path) -> Vec<SkillDef> {
+    sorted_entries(root)
+        .into_iter()
+        .filter_map(|dir| {
+            let file = dir.join("SKILL.md");
+            let text = std::fs::read_to_string(&file).ok()?;
+            let folder = dir.file_name()?.to_string_lossy().into_owned();
+            Some(SkillDef::parse(&text, &folder, file, Form::Skill))
+        })
+        .collect()
+}
+
+/// The `.md` files of `root` and of its subfolders, named by their path: `a/b.md` is `a:b`.
+fn read_commands(root: &Path) -> Vec<SkillDef> {
+    let mut found = Vec::new();
+    collect_commands(root, "", &mut found);
+    found
+}
+
+fn collect_commands(dir: &Path, namespace: &str, found: &mut Vec<SkillDef>) {
+    for path in sorted_entries(dir) {
+        let Some(stem) = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+        else {
+            continue;
+        };
+        if stem.starts_with('.') {
+            continue;
+        }
+        let name = format!("{namespace}{stem}");
+        if path.is_dir() {
+            collect_commands(&path, &format!("{name}:"), found);
+        } else if path.extension().is_some_and(|ext| ext == "md")
+            && let Ok(text) = std::fs::read_to_string(&path)
+        {
+            found.push(SkillDef::parse(&text, &name, path, Form::Command));
+        }
+    }
+}
+
+fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut paths = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    paths.sort();
+    paths
+}
+
+/// A list written as a string: separated by commas or spaces, outside parentheses
+/// (`Bash(git add:*) Read`).
+fn words(text: &str) -> Vec<String> {
+    split_top_level(text)
+        .iter()
+        .flat_map(|part| {
+            let mut words = vec![String::new()];
+            let mut depth = 0usize;
+            for ch in part.chars() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => depth = depth.saturating_sub(1),
+                    ch if ch.is_whitespace() && depth == 0 => {
+                        words.push(String::new());
+                        continue;
+                    }
+                    _ => {}
+                }
+                words.last_mut().expect("never empty").push(ch);
+            }
+            words
+        })
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+/// The frontmatter lines and the body, as it is in the file. A file whose first line is not
+/// `---` is all body.
+fn split(text: &str) -> (Vec<&str>, &str) {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut rest = text;
+    if next_line(&mut rest).map(str::trim_end) != Some("---") {
+        return (Vec::new(), text);
+    }
+    let mut header = Vec::new();
+    while let Some(line) = next_line(&mut rest) {
+        if line.trim_end() == "---" {
+            return (header, rest);
+        }
+        header.push(line);
+    }
+    // Never closed: Claude Code treats the file as content.
+    (Vec::new(), text)
+}
+
+/// The next line of `rest`, without its end, and `rest` moved past it.
+fn next_line<'a>(rest: &mut &'a str) -> Option<&'a str> {
+    if rest.is_empty() {
+        return None;
+    }
+    let (line, after) = rest.split_once('\n').unwrap_or((rest, ""));
+    *rest = after;
+    Some(line.strip_suffix('\r').unwrap_or(line))
+}
+
+#[cfg(test)]
+mod tests;

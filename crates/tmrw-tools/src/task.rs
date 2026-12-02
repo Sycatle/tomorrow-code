@@ -337,7 +337,7 @@ pub(crate) fn unquote(value: &str) -> String {
 }
 
 /// Splits on commas outside parentheses: `Agent(a, b), Read` is two entries.
-fn split_top_level(text: &str) -> Vec<String> {
+pub(crate) fn split_top_level(text: &str) -> Vec<String> {
     let mut parts = vec![String::new()];
     let mut depth = 0usize;
     for ch in text.chars() {

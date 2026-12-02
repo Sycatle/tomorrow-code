@@ -1,0 +1,88 @@
+//! A prompt that starts with `/name`: the user invokes a skill or a command, as in Claude Code.
+
+use super::{Injector, Skills};
+
+/// How many commands the reminder of an unknown command names.
+const NAMED_COMMANDS: usize = 20;
+
+/// What becomes of a prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expansion {
+    /// What the model gets: the prompt, or the skill it invokes.
+    Prompt(String),
+    /// The answer, given without the model: the skill is the model's alone, or a command of
+    /// its body failed.
+    Local(String),
+}
+
+impl Skills {
+    /// `text` as the model gets it. `/name args` loads the skill or command `name` with `args`,
+    /// under the frame Claude Code gives it; an unknown `/name` reaches the model as it is,
+    /// after a reminder that no such command ran. `session` is the id `${CLAUDE_SESSION_ID}`
+    /// stands for, `shell` runs the `!` commands of the body.
+    pub async fn expand(&self, text: &str, session: &str, shell: &dyn Injector) -> Expansion {
+        let Some((name, args)) = parse(text) else {
+            return Expansion::Prompt(text.to_owned());
+        };
+        let def = self.find(name).filter(|def| def.is_user_invocable());
+        let Some(def) = def else {
+            return match self.find(name) {
+                Some(_) => Expansion::Local(format!(
+                    "This skill can only be invoked by Claude, not directly by users. Ask Claude \
+                     to use the \"{name}\" skill for you."
+                )),
+                None => Expansion::Prompt(format!("{}\n{text}", self.unknown(name))),
+            };
+        };
+        let content = match def.load(args, session, shell).await {
+            Ok(content) => content,
+            Err(message) => return Expansion::Local(message),
+        };
+        let mut frame = format!(
+            "<command-message>{name}</command-message>\n<command-name>/{name}</command-name>\n"
+        );
+        if !args.is_empty() {
+            frame.push_str(&format!("<command-args>{args}</command-args>\n"));
+        }
+        Expansion::Prompt(format!("{frame}{content}"))
+    }
+
+    /// Claude Code's reminder for a `/name` that names no command.
+    fn unknown(&self, name: &str) -> String {
+        let commands = self.command_names();
+        let mut named = commands
+            .iter()
+            .take(NAMED_COMMANDS)
+            .map(|command| format!("/{command}"))
+            .collect::<Vec<_>>();
+        if commands.len() > NAMED_COMMANDS {
+            named.push(format!("and {} more", commands.len() - NAMED_COMMANDS));
+        }
+        let available = match named.is_empty() {
+            true => "none".to_owned(),
+            false => named.join(", "),
+        };
+        format!(
+            "<system-reminder>\nThe user's message starts with the slash command /{name}, but no \
+             command with that name is available in this session, so it did not run. Slash \
+             commands available in this session: {available}. Treat the message as a plain \
+             request and do the task with the tools you have. If the task needs that command, \
+             tell the user it is not installed in this session. The user can add it as an \
+             organization plugin or a project skill. Do not give installation steps you are not \
+             sure of. Do not say the command ran.\n</system-reminder>"
+        )
+    }
+}
+
+/// The name and the arguments of `/name args`; `None` when the text is no command (`/tmp/x` is
+/// a path).
+fn parse(text: &str) -> Option<(&str, &str)> {
+    let rest = text.trim_start().strip_prefix('/')?;
+    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let (name, args) = rest.split_at(end);
+    let valid = !name.is_empty()
+        && name
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.'));
+    valid.then(|| (name, args.trim()))
+}
