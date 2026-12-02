@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, OnceLock, Weak};
 
-use tmrw_context::ContextPolicy;
+use tmrw_context::{AgentRole, ContextPolicy};
 use tmrw_provider::{ANTHROPIC, CacheMode, Effort, ErrorKind, Provider, route};
 use tmrw_tools::{
     Background, MAX_DEPTH, OnBehalfOf, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry,
@@ -55,13 +55,21 @@ pub trait SubagentHost: Send + Sync {
         None
     }
 
-    /// Names the session of a subagent and gives its system prompt.
+    /// The system prompt of the main conversation on `model`. A subagent sends it, so that the
+    /// prefix the main conversation wrote (tools, system prompt, project context) is read from the
+    /// cache by agents of every role, and its agent's prompt opens its conversation after the
+    /// environment, as its role (ADR 0015). `None` by default: the agent's prompt is the system
+    /// prompt, as in Claude Code.
+    fn system(&self, _model: &str) -> Option<String> {
+        None
+    }
+
+    /// Names the session of a subagent.
     fn open(&self, run: &SubagentRun) -> Result<Child, String>;
 }
 
 pub struct Child {
     pub id: String,
-    pub system: String,
 }
 
 pub struct Subagents {
@@ -172,6 +180,14 @@ impl SubagentRunner for Subagents {
             .effort()
             .or(tmrw_context::Profile::of(&model).effort());
         let caller = (id.as_str().into(), model.as_str().into());
+        let context = self.host.context();
+        let (system, role) = match self.host.system(&model) {
+            Some(shared) => (
+                shared,
+                Some(AgentRole::new(&run.agent.prompt).render().into()),
+            ),
+            None => (run.agent.prompt.clone(), None),
+        };
         // The hooks of the agent's frontmatter run while it does, on its own events.
         let scoped = run.agent.hooks.as_ref().map(|hooks| {
             let mut set = tmrw_hooks::HookSet::default();
@@ -190,6 +206,8 @@ impl SubagentRunner for Subagents {
             id: id.clone(),
             kind: run.agent.name.clone(),
         };
+        let specs = tools.shared_specs();
+        let prefix = PrefixKey::of(&model, &system, &specs, context.as_deref());
         let mut session = Session {
             reminders: None,
             hooks: SessionHooks::new(
@@ -203,7 +221,7 @@ impl SubagentRunner for Subagents {
             approver,
             history: History::default(),
             depth,
-            specs: tools.shared_specs(),
+            specs,
             specs_version,
             tools,
             provider,
@@ -216,10 +234,12 @@ impl SubagentRunner for Subagents {
                 self.journal.clone(),
             ),
             cache: CacheLedger::new(&model, &capabilities),
-            model,
-            system: child.system.into(),
-            context: self.host.context(),
+            system: system.into(),
+            context,
+            cache_key: prefix.cache_key(),
             environment: self.host.environment().map(Into::into),
+            role,
+            model,
             frozen_head: false,
             journal: self.journal.clone(),
             max_turns: self.max_turns,
@@ -234,15 +254,7 @@ impl SubagentRunner for Subagents {
         let prompt = run.prompt;
         // A prefix that a cache keeps for a known time is written once for the siblings.
         let caches = capabilities.cache != CacheMode::None && session.budget.cache_expires();
-        let stagger = caches.then(|| {
-            let key = PrefixKey::of(
-                &session.model,
-                &session.system,
-                &session.specs,
-                session.context.as_deref(),
-            );
-            (self.stagger.clone(), key)
-        });
+        let stagger = caches.then(|| (self.stagger.clone(), prefix));
         let report = Box::pin(async move {
             let _scoped = scoped;
             // Nobody follows the events of a subagent: the parent only gets the report.

@@ -24,7 +24,7 @@ use super::hooks::{ScopedSkill, ToolHooks};
 use super::permissions::{Guard, Guarded};
 use super::selection::ToolSelection;
 use super::services::Services;
-use super::switcher::{Active, ActiveModel};
+use super::switcher::{Active, ActiveModel, Framing, Opening};
 
 /// The model calls of the subagent of an `agent` hook.
 const HOOK_AGENT_TURNS: u32 = 50;
@@ -37,6 +37,8 @@ pub struct Target {
     pub active: ActiveModel,
     /// What `--effort` asked for; subagents without it use the default of their family.
     pub effort: Option<Effort>,
+    /// The system prompt of the main conversation, which subagents share in the cache.
+    pub framing: Arc<Framing>,
     /// The project context (`CLAUDE.md`) that subagents open with, as the main conversation does.
     pub context: Option<String>,
     /// Takes out, for the main conversation and the subagents, the tools the model is not shown.
@@ -154,6 +156,7 @@ pub fn registry(
         provider: target.provider,
         active: target.active,
         effort: target.effort,
+        framing: Some(target.framing),
         context: target.context,
         guard: guard.clone(),
         bash: bash.with_shells(shells.clone()),
@@ -177,6 +180,7 @@ pub fn registry(
     let quiet = Arc::new(Host {
         guard: Guard::new(guard.permissions(), ToolHooks::default()),
         context: None,
+        framing: None,
         ..(*host).clone()
     });
     target.judge.install(Subagents::new(
@@ -257,6 +261,9 @@ struct Host {
     /// The model of the session on the screen, read each time the tools are built.
     active: ActiveModel,
     effort: Option<Effort>,
+    /// The system prompt of the main conversation, `None` for the judges of `agent` hooks: their
+    /// instructions stay their system prompt, and their three tools share no prefix anyway.
+    framing: Option<Arc<Framing>>,
     context: Option<String>,
     /// The permissions and the hooks every call goes through.
     guard: Guard,
@@ -394,16 +401,18 @@ impl SubagentHost for Host {
         Some(Environment::new(&self.cwd).render().to_owned())
     }
 
-    fn open(&self, run: &SubagentRun) -> Result<Child, String> {
+    fn system(&self, model: &str) -> Option<String> {
+        // The working directory is in the environment block the child opens with.
+        let framing = self.framing.as_ref()?;
+        Some(framing.system(model, Opening::Environment))
+    }
+
+    fn open(&self, _run: &SubagentRun) -> Result<Child, String> {
         let id = super::uuid();
         // Opened within the call of its parent: it shares the parent's task board.
         if let Ok(parent) = CALLER.try_with(|caller| caller.session.clone()) {
             self.boards.adopt(&id, &parent);
         }
-        Ok(Child {
-            id,
-            // The working directory is in the environment block the child opens with.
-            system: run.agent.prompt.clone(),
-        })
+        Ok(Child { id })
     }
 }

@@ -964,8 +964,8 @@ impl Session {
             tools: self.specs.clone(),
             max_tokens: MAX_TOKENS,
             effort: self.effort.request(),
-            // One conversation is one cache key: its calls share their prefix.
-            cache_key: Some(self.id.0.clone()),
+            // One prefix is one cache key: the sessions that open with it share its entry.
+            cache_key: Some(self.cache_key.clone()),
             frozen_head: self.frozen_head,
             compaction,
             prewarm: false,

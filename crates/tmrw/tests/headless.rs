@@ -1930,7 +1930,13 @@ async fn a_markdown_agent_runs_with_its_tools_and_model_under_the_policy_of_the_
 
     let child = &requests[1];
     assert_eq!(child.model, "claude-haiku-4-5", "the haiku alias");
-    assert!(child.system.starts_with("You review code."));
+    // The system prompt of the main conversation, so that its prefix is read from the cache; the
+    // agent's prompt opens the conversation as its role.
+    assert_eq!(child.system, parent.system);
+    assert!(messages_of(child)[0].content.iter().any(|block| matches!(
+        block,
+        ContentBlock::Text { text } if text.starts_with("<system-reminder>\n# role\nYou review code.")
+    )));
     assert_eq!(tool_names(child), ["Read", "Bash"]);
     assert_eq!(child.messages.len(), 1, "a context of its own");
     assert!(last_tool_result(&requests[2]).starts_with("Permission denied:"));

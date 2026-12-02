@@ -168,7 +168,7 @@ pub(super) struct Framing {
 }
 
 impl Framing {
-    fn system(&self, model: &str, opening: Opening) -> String {
+    pub fn system(&self, model: &str, opening: Opening) -> String {
         self.system
             .render(self.profiles.of(model).system_layer(), opening)
     }
@@ -182,7 +182,7 @@ impl Framing {
 pub(super) struct Template {
     pub provider: Arc<dyn Provider>,
     pub tools: ToolFactory,
-    pub framing: Framing,
+    pub framing: Arc<Framing>,
     pub context: Option<String>,
     /// What a new conversation opens with after the context.
     pub environment: Environment,

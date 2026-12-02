@@ -70,11 +70,19 @@ impl Router {
         self.requests.lock().unwrap().clone()
     }
 
-    /// The requests of the sessions whose system prompt starts with `system`.
-    fn of(&self, system: &str) -> Vec<Request> {
+    /// The requests of the main conversation.
+    fn parent(&self) -> Vec<Request> {
         self.requests()
             .into_iter()
-            .filter(|request| request.system.starts_with(system))
+            .filter(|request| &*request.system == "parent system")
+            .collect()
+    }
+
+    /// The requests of the subagents, whose system prompt is their agent's.
+    fn children(&self) -> Vec<Request> {
+        self.requests()
+            .into_iter()
+            .filter(|request| &*request.system != "parent system")
             .collect()
     }
 }
@@ -244,9 +252,15 @@ struct TestHost {
     context: Option<String>,
     /// The `Bash` of the subagents asks the user.
     asking: bool,
+    /// The subagents send the parent's system prompt.
+    shares: bool,
 }
 
 impl SubagentHost for TestHost {
+    fn system(&self, _model: &str) -> Option<String> {
+        self.shares.then(|| "parent system".into())
+    }
+
     fn context(&self) -> Option<String> {
         self.context.clone()
     }
@@ -272,7 +286,6 @@ impl SubagentHost for TestHost {
             .push(run.parent.session.to_string());
         Ok(Child {
             id: format!("child-{n}"),
-            system: format!("child system: {}", run.agent.prompt),
         })
     }
 }
@@ -282,6 +295,14 @@ struct Core {
     events: mpsc::Receiver<Event>,
     host: Arc<TestHost>,
     task: Arc<dyn Tool>,
+}
+
+/// The project context of a test session.
+enum Project<'a> {
+    /// The host gives this one to the subagents; the parent has none.
+    Subagents(Option<&'a str>),
+    /// The parent opens with it too, and the subagents send the parent's system prompt.
+    Shared(&'a str),
 }
 
 impl Core {
@@ -298,7 +319,7 @@ impl Core {
         Self::build(
             provider,
             dir,
-            context,
+            Project::Subagents(context),
             false,
             PARENT_MODEL,
             Background::new(),
@@ -311,7 +332,7 @@ impl Core {
         Self::build(
             provider,
             dir,
-            None,
+            Project::Subagents(None),
             true,
             PARENT_MODEL,
             Background::new(),
@@ -330,7 +351,7 @@ impl Core {
         Self::build(
             provider,
             dir,
-            Some(context),
+            Project::Subagents(Some(context)),
             false,
             "claude-sonnet-5-5",
             Background::with_limit(subagents),
@@ -344,7 +365,7 @@ impl Core {
         Self::build(
             provider,
             dir,
-            None,
+            Project::Subagents(None),
             false,
             PARENT_MODEL,
             Background::new(),
@@ -352,15 +373,33 @@ impl Core {
         )
     }
 
+    /// The parent opens with the project context `context` too, and the host gives the subagents
+    /// its system prompt: their agent's prompt becomes their role.
+    fn start_sharing(provider: Arc<Router>, dir: &std::path::Path, context: &str) -> Self {
+        Self::build(
+            provider,
+            dir,
+            Project::Shared(context),
+            false,
+            PARENT_MODEL,
+            Background::new(),
+            None,
+        )
+    }
+
     fn build(
         provider: Arc<Router>,
         dir: &std::path::Path,
-        context: Option<&str>,
+        project: Project<'_>,
         asking: bool,
         model: &str,
         background: Arc<Background>,
         allowed_tools: Option<Vec<String>>,
     ) -> Self {
+        let (context, shares) = match project {
+            Project::Subagents(context) => (context, false),
+            Project::Shared(context) => (Some(context), true),
+        };
         let host = Arc::new(TestHost {
             cwd: dir.to_path_buf(),
             provider: provider.clone(),
@@ -368,6 +407,7 @@ impl Core {
             parents: Mutex::default(),
             context: context.map(str::to_owned),
             asking,
+            shares,
         });
         let runner = Subagents::new(
             host.clone(),
@@ -397,7 +437,7 @@ impl Core {
             }),
             model: model.into(),
             system: "parent system".into(),
-            context: None,
+            context: context.filter(|_| shares).map(str::to_owned),
             allowed_tools,
             effort: None,
             journal: None,
@@ -493,7 +533,7 @@ async fn a_subagent_runs_in_a_context_of_its_own_and_only_its_report_comes_back(
     );
     assert!(matches!(events.last(), Some(Event::TurnEnd { .. })));
 
-    let child = &router.of("child system")[0];
+    let child = &router.children()[0];
     assert_eq!(
         child
             .messages
@@ -516,7 +556,7 @@ async fn a_subagent_runs_in_a_context_of_its_own_and_only_its_report_comes_back(
     assert_eq!(tool_names(child), ["Read", "Grep", "Glob", "Bash"]);
     assert_eq!(core.host.parents.lock().unwrap().as_slice(), ["main"]);
 
-    let parent_second = &router.of("parent system")[1];
+    let parent_second = &router.parent()[1];
     let last = parent_second.messages.last().unwrap().message();
     assert_eq!(
         last.content,
@@ -562,7 +602,7 @@ async fn a_subagent_asks_through_the_channel_of_the_conversation_with_its_name()
 
     let events = core.turn().await;
     assert_eq!(results(&events), [("listed".to_string(), false)]);
-    let second = &router.of("child system")[1];
+    let second = &router.children()[1];
     assert!(
         texts(second).iter().any(|text| text == "allowed"),
         "the subagent's call ran on the answer: {:?}",
@@ -600,7 +640,7 @@ async fn a_subagent_refused_by_the_user_gets_an_error_result_and_goes_on() {
 
     let events = core.turn().await;
     assert_eq!(results(&events), [("could not list".to_string(), false)]);
-    let second = &router.of("child system")[1];
+    let second = &router.children()[1];
     assert!(texts(second).iter().any(|text| text == "refused"));
 }
 
@@ -622,7 +662,7 @@ async fn a_subagent_opens_with_the_project_context_ahead_of_its_prompt() {
     core.prompt("go").await;
     core.turn().await;
 
-    let child = &router.of("child system")[0];
+    let child = &router.children()[0];
     assert!(child.frozen_head);
     assert_eq!(
         child.messages.iter().next().unwrap().message().content,
@@ -635,7 +675,7 @@ async fn a_subagent_opens_with_the_project_context_ahead_of_its_prompt() {
             }
         ]
     );
-    assert!(!router.of("parent system")[0].frozen_head);
+    assert!(!router.parent()[0].frozen_head);
 }
 
 #[tokio::test]
@@ -655,10 +695,81 @@ async fn a_subagent_with_the_same_tools_sends_the_same_tool_prefix() {
     core.prompt("go").await;
     core.turn().await;
 
-    let parent = &router.of("parent system")[0];
-    let child = &router.of("child system")[0];
+    let parent = &router.parent()[0];
+    let child = &router.children()[0];
     assert_eq!(tool_names(parent), ["Read", "Grep", "Glob", "Bash", "Task"]);
     assert_eq!(child.tools, parent.tools);
+}
+
+/// The role block a subagent opens with, when it shares the parent's system prompt.
+fn role_of(request: &Request) -> Option<String> {
+    texts(request)
+        .into_iter()
+        .find(|text| text.starts_with("<system-reminder>\n# role\n"))
+}
+
+#[tokio::test]
+async fn subagents_of_every_role_send_the_prefix_of_the_parent_and_their_role_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = Router::new(|request| {
+        Some(match role_of(request) {
+            Some(_) => text("report"),
+            None if request.messages.len() == 1 => reply(
+                vec![
+                    tool_use("a", "Task", task_input("general-purpose", "do it")),
+                    tool_use("b", "Task", task_input("Explore", "find it")),
+                    tool_use("c", "Task", task_input("Plan", "plan it")),
+                ],
+                StopReason::ToolUse,
+            ),
+            None => text("done"),
+        })
+    });
+    let context = "<project>rules</project>";
+    let mut core = Core::start_sharing(router.clone(), dir.path(), context);
+
+    core.prompt("go").await;
+    core.turn().await;
+
+    let parent = &router.parent()[0];
+    let children = router.children();
+    assert!(
+        children.is_empty(),
+        "every subagent sends the parent's system"
+    );
+    let child = |prompt: &str| {
+        router
+            .requests()
+            .into_iter()
+            .find(|request| texts(request).last().is_some_and(|last| last == prompt))
+            .unwrap()
+    };
+    let (general, explore, plan) = (child("do it"), child("find it"), child("plan it"));
+    // Same tools: the whole prefix the parent wrote, project context included.
+    assert_eq!(shared_prefix(&general), shared_prefix(parent));
+    assert!(general.frozen_head && parent.frozen_head);
+    // A cache routed by key finds it under the same key.
+    assert_eq!(general.cache_key, parent.cache_key);
+    // Two roles with the same tools share theirs, whatever their prompt.
+    assert_eq!(shared_prefix(&explore), shared_prefix(&plan));
+    assert_eq!(explore.cache_key, plan.cache_key);
+    assert_ne!(explore.cache_key, parent.cache_key, "fewer tools");
+    assert_ne!(role_of(&explore), role_of(&plan));
+    let first = explore.messages.iter().next().unwrap().message().content;
+    let role = role_of(&explore).unwrap();
+    assert!(role.contains("READ-ONLY"), "{role}");
+    assert_eq!(
+        first,
+        [
+            ContentBlock::Text {
+                text: context.into()
+            },
+            ContentBlock::Text { text: role },
+            ContentBlock::Text {
+                text: "find it".into()
+            },
+        ]
+    );
 }
 
 #[tokio::test]
@@ -715,7 +826,7 @@ async fn a_subagent_may_launch_one_more_layer_and_no_further() {
     let events = core.turn().await;
 
     assert_eq!(results(&events), [("level 1 report".to_string(), false)]);
-    let requests = router.of("child system");
+    let requests = router.children();
     let level1 = requests.iter().find(|r| texts(r)[0] == "level 1").unwrap();
     let level2 = requests.iter().find(|r| texts(r)[0] == "level 2").unwrap();
     assert!(tool_names(level1).contains(&"Task"));
@@ -780,7 +891,7 @@ async fn a_background_subagent_returns_an_id_and_its_result_reaches_the_parent()
         matches!(events.last(), Some(Event::TurnEnd { .. })) && at < events.len() - 1,
         "the turn ends after the result, in one turn"
     );
-    let last = router.of("parent system").pop().unwrap();
+    let last = router.parent().pop().unwrap();
     assert!(
         texts(&last)
             .iter()
@@ -903,7 +1014,7 @@ async fn a_fan_out_on_a_cold_prefix_writes_it_once() {
 
     assert_eq!(router.writes().len(), 1, "{:?}", router.writes());
     assert_eq!(
-        router.of("child system").len(),
+        router.children().len(),
         8,
         "the first call writes the prefix, no request is added"
     );
@@ -926,8 +1037,8 @@ async fn allowed_tools_cut_the_registry_of_a_subagent_as_well() {
     core.prompt("go").await;
     core.turn().await;
 
-    let parent = &router.of("parent system")[0];
-    let child = &router.of("child system")[0];
+    let parent = &router.parent()[0];
+    let child = &router.children()[0];
     assert_eq!(tool_names(parent), ["Read", "Grep", "Task"]);
     assert_eq!(tool_names(child), ["Read", "Grep", "Task"]);
 }

@@ -6,7 +6,7 @@
 //! A rewrite costs the length of the conversation and breaks the cache from the first message it
 //! changes: a session makes one when it frees enough to be worth it, not at each message.
 
-use tmrw_context::{Environment, Instructions, continuation, masked_output};
+use tmrw_context::{AgentRole, Environment, Instructions, continuation, masked_output};
 use tmrw_provider::{ContentBlock, Message, Recorded, Role, SharedMessage, ToolContent};
 
 use super::chapters::StaleAbandon;
@@ -316,8 +316,8 @@ fn call_name(message: &SharedMessage, id: &str) -> Option<String> {
     })
 }
 
-/// The blocks that open the first user message: the project context and the environment, those
-/// of them it has.
+/// The blocks that open the first user message: the project context, the environment and the
+/// role of a subagent, those of them it has.
 fn opening_blocks(first: &SharedMessage) -> Vec<ContentBlock> {
     if first.role() != Role::User {
         return Vec::new();
@@ -328,7 +328,9 @@ fn opening_blocks(first: &SharedMessage) -> Vec<ContentBlock> {
         .into_iter()
         .take_while(|block| {
             matches!(block, ContentBlock::Text { text }
-                if Instructions::is_context(text) || Environment::is_environment(text))
+                if Instructions::is_context(text)
+                    || Environment::is_environment(text)
+                    || AgentRole::is_role(text))
         })
         .collect()
 }

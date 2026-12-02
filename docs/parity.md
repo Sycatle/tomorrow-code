@@ -183,10 +183,10 @@ Priorité d'ingénierie n°1 (ADR 0007, 0015). Tout est jugé au banc sur le rap
 
 | Fonctionnalité | Source | Équivalent tmrw | Tranche | Statut |
 |---|---|---|---|---|
-| Préfixe de requête identique octet pour octet d'un tour à l'autre et entre rôles | CC prompt-caching; Codex features (`stable_environment_tools`); Fork seams `mcp-tool-order`, `stable-prefix` | Projection déterministe du journal : outils dans un ordre figé, noyau, couche de famille, contexte projet figé par session. Livré : outils dans un ordre figé, ceux du MCP après le point d'arrêt (un serveur qui arrive ne change pas le préfixe), contexte projet en premier message figé dont le JSON est gardé pour la vie de la session, journal réparé par une fonction pure : deux reprises envoient les mêmes octets | 2 | fait |
+| Préfixe de requête identique octet pour octet d'un tour à l'autre et entre rôles | CC prompt-caching; Codex features (`stable_environment_tools`); Fork seams `mcp-tool-order`, `stable-prefix` | Projection déterministe du journal : outils dans un ordre figé, noyau, couche de famille, contexte projet figé par session. Livré : outils dans un ordre figé, ceux du MCP après le point d'arrêt (un serveur qui arrive ne change pas le préfixe), contexte projet en premier message figé dont le JSON est gardé pour la vie de la session, journal réparé par une fonction pure : deux reprises envoient les mêmes octets ; un sous-agent envoie le prompt système de la conversation principale et reçoit le prompt de son agent en bloc de rôle après l'environnement, donc les agents de rôles différents aux mêmes outils lisent en cache le préfixe écrit par le premier (outils, système, contexte projet ; un rôle aux outils restreints ne partage qu'avec les rôles aux mêmes outils) | 2 | fait |
 | Points d'arrêt de cache et TTL (5 min, 1 h), `promptCacheTtl`, `subagentPromptCacheTtl` | CC prompt-caching, settings-reference, changelog 2.1.243, 2.1.248; Fork seam `cache-ttl` | TTL adaptatif par point d'arrêt : 1 h pour le préfixe partagé et les attentes, 5 min quand l'agent enchaîne ; TTL propre à un agent (`experimental.cacheTtl` du frontmatter, 5 min ou 1 h) quand aucun réglage de sous-agent n'est posé. Livré : quatre points d'arrêt au plus, la fin du système (outils compris) et le contexte projet figé à 1 h, la fin du tour précédent et la fin de la conversation à 5 min ou 1 h selon le calcul du modèle de coût. Reste : `promptCacheTtl` et `subagentPromptCacheTtl`, le TTL propre à un agent | 2 | à faire |
 | Breakpoint de cache posé quand un plugin d'auth déplace le système | Fork seam `auth-cache` | Remplacé : l'OAuth est natif (ADR 0004) et `tmrw-context` pose lui-même les points d'arrêt ; il n'y a plus de plugin à contourner | 2 | remplacé |
-| `prompt_cache_key` et cache côté OpenAI | Codex config (`responses`); Fork decisions (adopté sans débat) | Clé de cache OpenAI posée par session et par préfixe partagé. Livré : clé de cache = identifiant de session ; cache explicite (`prompt_cache_options`, points d'arrêt, durée de rétention) pour gpt-5.6 et suivants, `prompt_cache_retention` pour les anciens. Reste : une clé partagée entre sessions de même préfixe (sous-agents) | 2 | à faire |
+| `prompt_cache_key` et cache côté OpenAI | Codex config (`responses`); Fork decisions (adopté sans débat) | Clé de cache OpenAI posée par session et par préfixe partagé. Livré : clé de cache = empreinte du préfixe (modèle, outils non différés, système, contexte projet), partagée par les sessions et les sous-agents qui ouvrent sur le même préfixe ; cache explicite (`prompt_cache_options`, points d'arrêt, durée de rétention) pour gpt-5.6 et suivants, `prompt_cache_retention` pour les anciens | 2 | fait |
 | Diagnostic de cache-miss avec sa cause, taux de hit au cockpit | Fork backlog #7; Fork seam `telemetry-record` | Chaque miss journalisé avec sa cause, taux de hit affiché. Livré : chaque appel journalise les tokens lus, écrits et non cachés avec la cause du miss (`ttl_expired`, `tools_changed`, `own_edit`…) ; `/context` affiche le taux de lecture, le coût évité et la durée de vie de l'entrée | 2 | fait |
 | Messages système en cours de conversation (`role: system`, `clear_at`, `configuration_update`) pour plan, effort, rappels, notifications | CC context-window; Codex features (`current_time_reminder`, `steer`); Fork seam `unattended` | Rappels ajoutés à la suite sans réécrire l'historique, jamais collés à un `tool_result` ; rappel « personne ne peut répondre » en session sans humain. Livré : l'effort d'un modèle OpenAI à partir de gpt-6 change par un item `configuration_update` écrit dans la conversation, sans toucher au préfixe ; `/undo` et la commande `!` préviennent le modèle par une note jointe au prochain prompt. Livré (ADR 0018, lot 5) : `Role::System` dans l'historique et au journal, écrit par l'adaptateur Anthropic seul (`clear_at`, `output_config.effort` par message, `tool_addition` et `tool_removal`, avec leur bêta et le repli si le compte la refuse) pour les modèles qui les prennent ; l'effort par message sert à `/effort` sur ces modèles (préfixe inchangé), ailleurs les requêtes portent le nouvel effort. Jamais essayé contre l'API réelle. Livré : les rappels du mode plan de Claude Code 2.1.330 en message système de fin de contexte (préfixe inchangé), à son rythme : règles complètes à l'entrée, rappel court toutes les cinq invites, complet un rappel sur cinq, note de sortie avec le fichier de plan, note de retour sur un plan déjà écrit ; un modèle sans message système les lit dans l'invite, jamais collés à un `tool_result`. Reste : les rappels de notification, le rappel « personne ne peut répondre », les rappels de plan d'un sous-agent, leur réémission après compaction, les outils inline branchés au noyau | 2 | à faire |
 | Environnement (cwd, shell, OS, date, branche) en message figé par session | CC context-window; Codex config (`include_environment_context`) | Message d'environnement en tête de conversation, figé | 2 | à faire |
@@ -664,7 +664,7 @@ l'élagage de la phase 0 ; mis à jour le 2026-12-02.
 À faire par tranche :
 
 - Tranche 1 : 8
-- Tranche 2 : 89
+- Tranche 2 : 88
 - Tranche 3 : 89
 - Tranche 4 : 40
 - Tranche 5 : 23
@@ -673,8 +673,8 @@ l'élagage de la phase 0 ; mis à jour le 2026-12-02.
 
 Par statut :
 
-- à faire : 292
-- fait : 65
+- à faire : 291
+- fait : 66
 - remplacé : 19
 - hors périmètre : 62
 

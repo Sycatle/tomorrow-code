@@ -370,8 +370,45 @@ async fn requests_carry_the_effort_and_one_cache_key_per_session() {
     assert_eq!(requests.len(), 2);
     for request in &requests {
         assert_eq!(request.effort, Some(Effort::High));
-        assert_eq!(request.cache_key.as_deref(), Some("s1"));
     }
+    assert!(
+        requests[0]
+            .cache_key
+            .as_deref()
+            .is_some_and(|key| key.starts_with("tmrw-"))
+    );
+    assert_eq!(requests[0].cache_key, requests[1].cache_key);
+}
+
+#[tokio::test]
+async fn sessions_that_open_with_the_same_prefix_share_their_cache_key() {
+    let provider = ScriptedProvider::new(vec![
+        text_reply("a", 1, 1),
+        text_reply("b", 1, 1),
+        text_reply("c", 1, 1),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new(config(provider.clone(), dir.path()));
+    let other = Core::new(AgentConfig {
+        system: "another system".into(),
+        ..config(provider.clone(), dir.path())
+    });
+    let mut first = Harness::resume(&core, SessionId("first".into()), Vec::new());
+    let mut second = Harness::resume(&core, SessionId("second".into()), Vec::new());
+    let mut third = Harness::resume(&other, SessionId("third".into()), Vec::new());
+
+    for session in [&mut first, &mut second, &mut third] {
+        session.prompt("hi").await;
+        session.turn().await;
+    }
+
+    let keys: Vec<_> = provider
+        .requests()
+        .into_iter()
+        .map(|request| request.cache_key.unwrap())
+        .collect();
+    assert_eq!(keys[0], keys[1]);
+    assert_ne!(keys[0], keys[2]);
 }
 
 #[tokio::test]
@@ -1013,12 +1050,22 @@ async fn sessions_run_independently() {
     );
 }
 
-/// Streams a long answer to the session "slow" and a short one to the others.
+/// Streams a long answer to the prompt "talk" and a short one to the others.
 struct Chatty;
 
 impl Provider for Chatty {
     fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
-        let deltas = if request.cache_key.as_deref() == Some("slow") {
+        let talk = Message {
+            role: Role::User,
+            content: vec![ContentBlock::Text {
+                text: "talk".into(),
+            }],
+        };
+        let deltas = if request
+            .messages
+            .iter()
+            .any(|message| message.message() == talk)
+        {
             10_000
         } else {
             1

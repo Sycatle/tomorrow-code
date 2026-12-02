@@ -24,7 +24,7 @@ use crate::hooked::{SessionHooks, SessionStart, StopVerdict, reminder_block, tex
 use crate::outputs::{OutputRoom, ToolOutputs};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
-use crate::stagger::Warmer;
+use crate::stagger::{PrefixKey, Warmer};
 use crate::telemetry::CacheLedger;
 use crate::{
     Autocompact, Command, CompactTrigger, ContextChange, Event, Journal, ResumedHistory, SessionId,
@@ -168,6 +168,14 @@ impl Core {
         let effort = EffortState::new(config.effort, history.noticed());
         let frozen_bytes = history.frozen_bytes();
         let caller = (id.0.as_str().into(), config.model.as_str().into());
+        let specs = tools.shared_specs();
+        let cache_key = PrefixKey::of(
+            &config.model,
+            &config.system,
+            &specs,
+            config.context.as_deref(),
+        )
+        .cache_key();
         let session = Session {
             reminders: self
                 .reminders
@@ -187,7 +195,7 @@ impl Core {
             ),
             history,
             depth: 0,
-            specs: tools.shared_specs(),
+            specs,
             specs_version,
             tools,
             provider: config.provider.clone(),
@@ -195,6 +203,8 @@ impl Core {
             system: config.system.clone(),
             context: config.context.clone(),
             environment: self.environment.clone(),
+            role: None,
+            cache_key,
             effort,
             journal: config.journal.clone(),
             max_turns: config.max_turns,
@@ -239,6 +249,12 @@ pub(crate) struct Session {
     /// cache, then the environment.
     pub(crate) context: Option<String>,
     pub(crate) environment: Option<Arc<str>>,
+    /// The role of a subagent that shares the main conversation's system prompt: its agent's
+    /// prompt, after the environment ([`tmrw_context::AgentRole`]).
+    pub(crate) role: Option<Arc<str>>,
+    /// What routes the requests to the cache of every session that opens with the same prefix
+    /// ([`PrefixKey::cache_key`]).
+    pub(crate) cache_key: String,
     /// The conversation opens with its context message.
     pub(crate) frozen_head: bool,
     pub(crate) effort: EffortState,
@@ -931,6 +947,7 @@ impl Session {
                 .iter()
                 .cloned()
                 .chain(self.environment.iter().map(|text| text.to_string()))
+                .chain(self.role.iter().map(|text| text.to_string()))
                 .map(|text| ContentBlock::Text { text })
                 .collect::<Vec<_>>(),
             false => Vec::new(),

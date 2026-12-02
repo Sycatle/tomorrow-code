@@ -19,6 +19,7 @@ mod policy;
 mod prices;
 mod relay;
 mod rewrite;
+mod role;
 mod tool_output;
 mod window;
 
@@ -39,6 +40,7 @@ pub use policy::{Autocompact, ContextPolicy, RelayPolicy};
 pub use prices::{PRICES_DATE, PriceOverride, Prices};
 pub use relay::{GapLaw, Phase, Ping, Preparation, Recourse, RelayInputs, RelayPlanner, Return};
 pub use rewrite::RewritePolicy;
+pub use role::AgentRole;
 pub use tool_output::{Bounded, Cut, MIN_TOKENS, ToolOutputBudget};
 pub use window::{BYTES_PER_TOKEN, ContextMeter, ContextWindow, HARD_PERCENT, QUALITY_TOKENS};
 

@@ -367,6 +367,18 @@ impl Harness {
                 past,
             )) as Box<dyn tmrw_core::Reminders>
         });
+        let framing = Arc::new(Framing {
+            profiles,
+            system: SystemPrompt::new(
+                cli.system_prompt.clone(),
+                &cwd,
+                [cli.append_system_prompt.clone(), services.note()]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+            ),
+            effort: cli.effort,
+        });
         let tools = subagents::registry(
             &env.cwd,
             extensions,
@@ -380,6 +392,7 @@ impl Harness {
                 provider: provider.clone(),
                 active: active.clone(),
                 effort: cli.effort,
+                framing: framing.clone(),
                 context: context.clone(),
                 selection: ToolSelection::new(cli.tools.as_deref(), &cli.disallowed_tools),
                 max_turns: cli.max_turns,
@@ -393,14 +406,6 @@ impl Harness {
             bash,
             &services,
         );
-        let system = SystemPrompt::new(
-            cli.system_prompt.clone(),
-            &cwd,
-            [cli.append_system_prompt.clone(), services.note()]
-                .into_iter()
-                .flatten()
-                .collect(),
-        );
         let tool_names = tools()
             .specs()
             .into_iter()
@@ -411,11 +416,7 @@ impl Harness {
             template: Template {
                 provider,
                 tools,
-                framing: Framing {
-                    profiles,
-                    system,
-                    effort: cli.effort,
-                },
+                framing,
                 context,
                 environment: Environment::new(&env.cwd),
                 journal: Arc::new(writer.clone()),

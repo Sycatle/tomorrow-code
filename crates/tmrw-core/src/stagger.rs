@@ -31,24 +31,31 @@ pub(crate) struct Stagger {
     slots: Mutex<HashMap<u64, Slot>>,
 }
 
-/// The prefix a subagent opens with, as the cache sees it.
+/// The prefix a session opens with, as the cache sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct PrefixKey(u64);
 
 impl PrefixKey {
     /// The prefix of a request of `model` with `system`, the tools `specs` and the project
-    /// context `context`: the same bytes, the same entry.
+    /// context `context`: the same bytes, the same entry. The deferred tools are left out, as the
+    /// APIs leave them out of the cached prefix.
     pub(crate) fn of(model: &str, system: &str, specs: &[ToolSpec], context: Option<&str>) -> Self {
         let mut hasher = DefaultHasher::new();
         model.hash(&mut hasher);
         system.hash(&mut hasher);
-        for spec in specs {
+        for spec in specs.iter().filter(|spec| !spec.defer_loading) {
             spec.name.hash(&mut hasher);
             spec.description.hash(&mut hasher);
             spec.input_schema.to_string().hash(&mut hasher);
         }
         context.hash(&mut hasher);
         Self(hasher.finish())
+    }
+
+    /// The key that routes the requests of every session opening with this prefix to the same
+    /// cache (OpenAI `prompt_cache_key`): a subagent finds there what its parent wrote.
+    pub(crate) fn cache_key(self) -> String {
+        format!("tmrw-{:016x}", self.0)
     }
 }
 

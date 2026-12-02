@@ -1065,6 +1065,102 @@ async fn an_api_key_request_puts_the_frozen_context_between_the_system_and_the_h
     assert_eq!(head(&bodies[0]), head(&bodies[1]));
 }
 
+/// The entries of a prompt cache a body reads or writes: for every breakpoint, its lifetime and
+/// what the API keys the entry on, the tools, the system and the messages up to the block that
+/// carries it, in the order the API reads them.
+fn cached_prefixes(body: &str) -> Vec<(String, String)> {
+    let body: Value = serde_json::from_str(body).unwrap();
+    let mut read = String::new();
+    let mut entries = Vec::new();
+    let mut add = |block: &Value| {
+        read.push_str(&block.to_string());
+        if let Some(ttl) = block["cache_control"]["ttl"].as_str() {
+            entries.push((ttl.to_owned(), read.clone()));
+        }
+    };
+    for tool in body["tools"].as_array().into_iter().flatten() {
+        add(tool);
+    }
+    for block in body["system"].as_array().into_iter().flatten() {
+        add(block);
+    }
+    for message in body["messages"].as_array().into_iter().flatten() {
+        add(&message["role"]);
+        for block in message["content"].as_array().into_iter().flatten() {
+            add(block);
+        }
+    }
+    entries
+}
+
+/// A first prompt as the core sends it: the frozen project context, the environment, the `role`
+/// of a subagent, then the prompt.
+fn opening(role: Option<&str>, prompt: &str) -> Request {
+    let mut req = conversation(0);
+    let content = [
+        "<system-reminder>project</system-reminder>",
+        "<system-reminder>\n# environment\nWorking directory: /work\n</system-reminder>\n",
+    ]
+    .into_iter()
+    .chain(role)
+    .chain([prompt])
+    .map(|text| ContentBlock::Text { text: text.into() })
+    .collect();
+    req.messages = vec![
+        Message {
+            role: Role::User,
+            content,
+        }
+        .into(),
+    ]
+    .into();
+    req.frozen_head = true;
+    req
+}
+
+#[tokio::test]
+async fn a_subagent_reads_from_the_cache_the_prefix_its_parent_wrote() {
+    for oauth in [true, false] {
+        let server = TestServer::start(vec![Reply::sse(TOOLS_SSE), Reply::sse(TOOLS_SSE)]).await;
+        let dir = TempDir::new();
+        let config = config(&server, &dir);
+        match oauth {
+            true => write_fork(&config, "fork-access", "fork-refresh", FAR, 0o600),
+            false => config
+                .tmrw_auth
+                .save_api_key(&Secret::new("sk-ant-api03-OPT-IN"))
+                .unwrap(),
+        }
+        let provider = AnthropicProvider::with_config(config);
+        let role = "<system-reminder>\n# role\nYou review code.\n</system-reminder>\n";
+
+        let bodies = sent_bodies(
+            &provider,
+            &server,
+            vec![
+                opening(None, "Weather in Paris?"),
+                opening(Some(role), "Review src."),
+            ],
+        )
+        .await;
+
+        let long = |body: &String| {
+            cached_prefixes(body)
+                .into_iter()
+                .filter(|(ttl, _)| ttl == "1h")
+                .map(|(_, prefix)| prefix)
+                .collect::<Vec<_>>()
+        };
+        let (parent, child) = (long(&bodies[0]), long(&bodies[1]));
+        // The end of the system and the frozen context: both written by the parent.
+        assert_eq!(child.len(), 2, "oauth: {oauth}");
+        assert_eq!(child, parent, "oauth: {oauth}");
+        let last = |body: &String| cached_prefixes(body).pop().unwrap();
+        assert_eq!(last(&bodies[1]).0, "5m");
+        assert_ne!(last(&bodies[0]), last(&bodies[1]));
+    }
+}
+
 #[tokio::test]
 async fn a_request_without_a_frozen_context_has_no_extra_breakpoint() {
     let (server, _dir, provider) = with_fork_login(vec![Reply::sse(TOOLS_SSE)]).await;
