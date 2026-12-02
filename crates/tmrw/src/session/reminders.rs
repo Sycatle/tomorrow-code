@@ -61,11 +61,12 @@ pub struct InstructionReminders {
 
 impl InstructionReminders {
     /// The reminders of a conversation whose past is `past`: what it delivered is not delivered
-    /// again.
-    pub fn new(mut nested: Nested, changes: Changes, past: &[Recalled]) -> Self {
+    /// again, and an instruction file changed since it was told is told after the next prompt.
+    pub fn new(mut nested: Nested, mut changes: Changes, past: &[Recalled]) -> Self {
         for recalled in past {
             if let Recalled::Notice(text) = recalled {
                 nested.recall(text);
+                changes.recall(text);
             }
         }
         Self {

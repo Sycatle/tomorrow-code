@@ -863,9 +863,15 @@ async fn a_resume_sends_the_context_it_started_with_even_when_the_files_changed(
         panic!("a text block");
     };
     assert!(text.contains("Use tabs.") && !text.contains("Use spaces."));
-    // The context is not written twice: one message of its own, then the prompts and answers, and
-    // the names of the deferred tools after the first prompt.
-    assert_eq!(sandbox.rows(&session_id).len(), 6);
+    // The context is not written twice: one message of its own, then the prompts and answers, the
+    // names of the deferred tools after the first prompt, and the file changed since, told after
+    // the prompt of the resume.
+    assert_eq!(sandbox.rows(&session_id).len(), 7);
+    let told = resumed.messages.iter().last().unwrap().content_json();
+    assert!(
+        told.contains("These instruction files changed") && told.contains("Use spaces."),
+        "{told}"
+    );
     // The first message goes out with the bytes of the first request, byte for byte.
     assert_eq!(
         started.messages.iter().next().unwrap().content_json(),

@@ -1108,6 +1108,39 @@ async fn continue_picks_the_latest_session_of_the_cwd() {
     assert_eq!(provider.requests()[0].messages.len(), 3);
 }
 
+/// A `CLAUDE.md` changed while no session ran is told after the first prompt of the resume, the
+/// context message of the first session kept as it was.
+#[tokio::test]
+async fn an_instruction_file_changed_between_two_sessions_is_told_at_the_resume() {
+    let sandbox = Sandbox::new();
+    let file = sandbox.work().join("CLAUDE.md");
+    std::fs::write(&file, "Be brief.").unwrap();
+    let provider = Scripted::new(vec![text_reply("ok")]);
+    sandbox.run(&["first"], &provider).await;
+    std::fs::write(&file, "Be thorough.").unwrap();
+
+    let provider = Scripted::new(vec![text_reply("ok"), text_reply("ok")]);
+    let outcome = sandbox.run(&["second", "--continue"], &provider).await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    let sent = requests[0]
+        .messages
+        .iter()
+        .map(|message| message.content_json())
+        .collect::<Vec<_>>();
+    assert!(sent[0].contains("Be brief."), "{}", sent[0]);
+    let last = sent.last().unwrap();
+    assert!(last.contains("These instruction files changed"), "{last}");
+    assert!(last.contains("Be thorough."), "{last}");
+
+    let provider = Scripted::new(vec![text_reply("ok")]);
+    sandbox.run(&["third", "--continue"], &provider).await;
+    let requests = provider.requests();
+    let last = requests[0].messages.last().unwrap().content_json();
+    assert!(!last.contains("These instruction files changed"), "{last}");
+}
+
 /// Writes into the journal of `sandbox` a session that a kill left as `messages`.
 fn journal_killed_session(sandbox: &Sandbox, id: &str, messages: &[Message]) {
     let journal =

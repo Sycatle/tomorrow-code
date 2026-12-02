@@ -9,7 +9,8 @@ use std::time::SystemTime;
 use similar::TextDiff;
 
 use crate::instructions::{
-    InstructionFile, Instructions, Scope, Sources, project_dirs, render_file,
+    InstructionFile, Instructions, NO_LONGER_PRESENT, Scope, Sources, heading, project_dirs,
+    render_file, sections,
 };
 
 /// Opens the notice, after Claude Code, whose copies replace the earlier ones.
@@ -30,6 +31,9 @@ pub struct Changes {
     /// The files known and the directories a new file would appear in, with their [`Stamp`] when
     /// the files were last read: while they hold, nothing is read again.
     watched: Vec<(PathBuf, Stamp)>,
+    /// Whether `known` came from the journal of a resumed conversation, not from the disk: the
+    /// files are read again whatever the stamps say.
+    recalled: bool,
 }
 
 /// The modification time and the size of a path, if it exists.
@@ -65,6 +69,7 @@ impl Changes {
                 .cloned()
                 .collect(),
             watched: Vec::new(),
+            recalled: false,
         };
         changes.watch();
         changes
@@ -112,9 +117,10 @@ impl Changes {
 
     /// Reads the files again and says what changed since the model last read them, if anything.
     pub fn check(&mut self) -> Option<String> {
-        if self.watched.iter().all(|(path, was)| stamp(path) == *was) {
+        if !self.recalled && self.watched.iter().all(|(path, was)| stamp(path) == *was) {
             return None;
         }
+        self.recalled = false;
         let user_dirs = self
             .user_dirs
             .iter()
@@ -149,16 +155,118 @@ impl Changes {
         }
         for old in &self.known {
             if !now.iter().any(|file| file.path == old.path) {
-                pieces.push(format!(
-                    "Instructions no longer present: {}",
-                    old.path.display()
-                ));
+                pieces.push(format!("{NO_LONGER_PRESENT}{}", old.path.display()));
             }
         }
         self.known = now;
         self.watch();
         (!pieces.is_empty()).then(|| format!("{HEADER}\n\n{}", pieces.join("\n\n")))
     }
+}
+
+impl Changes {
+    /// Takes up `notice`, what a resumed conversation told the model apart from the prompts: its
+    /// context message gives the files as the model first read them, and each notice of a change
+    /// since, as they became. A file changed between the two sessions is then told after the
+    /// next prompt. Any other notice changes nothing.
+    pub fn recall(&mut self, notice: &str) {
+        if let Some(files) = Instructions::shown(notice) {
+            self.known = files
+                .into_iter()
+                .filter(|file| file.scope != Scope::AutoMem)
+                .collect();
+        } else if let Some(pieces) = notice.strip_prefix(HEADER) {
+            for piece in sections(pieces) {
+                self.take_up(piece);
+            }
+        } else {
+            return;
+        }
+        self.recalled = true;
+    }
+
+    /// One piece of a notice of a change: a file in full, its diff, or its name if it is gone.
+    fn take_up(&mut self, piece: &str) {
+        if let Some(gone) = piece.strip_prefix(NO_LONGER_PRESENT) {
+            self.known.retain(|file| file.path != Path::new(gone));
+            return;
+        }
+        let Some((line, body)) = piece.split_once("\n\n") else {
+            return;
+        };
+        if let Some((path, scope)) = heading(line, "Contents of ") {
+            match self.known.iter_mut().find(|file| file.path == path) {
+                Some(file) => {
+                    file.scope = scope;
+                    file.content = body.to_owned();
+                }
+                None => self.known.push(InstructionFile {
+                    path: path.to_path_buf(),
+                    scope,
+                    content: body.to_owned(),
+                    parent: None,
+                }),
+            }
+        } else if let Some((path, _)) = heading(line, "Changes to ")
+            && let Some(diff) = body
+                .strip_prefix("```diff\n")
+                .and_then(|diff| diff.strip_suffix("```"))
+            && let Some(file) = self.known.iter_mut().find(|file| file.path == path)
+            && let Some(content) = patched(&file.content, diff)
+        {
+            file.content = content;
+        }
+    }
+}
+
+/// `old` with the unified `diff` that [`change`] wrote applied; `None` if they do not match.
+fn patched(old: &str, diff: &str) -> Option<String> {
+    let lines = old.split_inclusive('\n').collect::<Vec<_>>();
+    let mut out = String::new();
+    let mut at = 0;
+    let mut in_hunk = false;
+    let mut added = false;
+    for line in diff.lines() {
+        if let Some(range) = line.strip_prefix("@@ -") {
+            let range = range.split(' ').next()?;
+            let (start, count) = range.split_once(',').unwrap_or((range, "1"));
+            let start = start.parse::<usize>().ok()?;
+            // An empty range names the line before it.
+            let before = if count == "0" {
+                start
+            } else {
+                start.saturating_sub(1)
+            };
+            out.push_str(&lines.get(at..before)?.concat());
+            at = before;
+            in_hunk = true;
+            added = false;
+            continue;
+        }
+        if !in_hunk {
+            continue;
+        }
+        let was_added = std::mem::replace(&mut added, false);
+        match line.split_at_checked(1) {
+            Some(("+", text)) => {
+                out.push_str(text);
+                out.push('\n');
+                added = true;
+            }
+            Some(("-", _)) => at += 1,
+            Some((" ", _)) => {
+                out.push_str(lines.get(at)?);
+                at += 1;
+            }
+            // `\ No newline at end of file` after an added line: that line ends the text.
+            Some(("\\", _)) if was_added => {
+                out.pop();
+            }
+            _ => {}
+        }
+    }
+    out.push_str(&lines.get(at..)?.concat());
+    Some(out)
 }
 
 /// The new content of `file`, as the context message shows a file.
@@ -253,5 +361,101 @@ mod tests {
             "Instructions no longer present: {}",
             file.display()
         )));
+    }
+
+    /// A resumed session: the context message of the first, and the notices it told after.
+    fn resumed(root: &Path, told: &[String]) -> Changes {
+        let mut changes = open(root);
+        for notice in told {
+            changes.recall(notice);
+        }
+        changes
+    }
+
+    fn context(root: &Path) -> String {
+        let sources = Sources {
+            managed: None,
+            user_dirs: &[],
+            home: None,
+            cwd: root,
+            additional: &[],
+            excludes: &[],
+            memory: None,
+        };
+        let text = Instructions::load(&sources).render().unwrap();
+        text.strip_prefix("<system-reminder>\n")
+            .and_then(|text| text.strip_suffix("\n</system-reminder>"))
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn a_file_changed_between_two_sessions_is_told_at_the_resume_and_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, local) = (
+            dir.path().join("CLAUDE.md"),
+            dir.path().join("CLAUDE.local.md"),
+        );
+        let long = (1..=40).map(|n| format!("line {n}\n")).collect::<String>();
+        fs::write(&file, &long).unwrap();
+        fs::write(
+            &local,
+            "mine\n\nContents of nothing (not a heading):\n\nstill mine",
+        )
+        .unwrap();
+        let first = context(dir.path());
+        assert_eq!(
+            resumed(dir.path(), std::slice::from_ref(&first)).check(),
+            None
+        );
+
+        // Told in the first session: a diff, then a file in full.
+        let mut changes = open(dir.path());
+        fs::write(&file, long.replace("line 20\n", "line twenty\n")).unwrap();
+        let diff = changes.check().unwrap();
+        assert!(diff.contains("```diff"), "{diff}");
+        fs::write(&local, "short").unwrap();
+        let whole = changes.check().unwrap();
+        let told = [first.clone(), diff, whole];
+        assert_eq!(resumed(dir.path(), &told).check(), None);
+
+        // Changed while no session ran: told after the first prompt of the resume, once.
+        fs::write(&file, long.replace("line 40\n", "line forty")).unwrap();
+        fs::remove_file(&local).unwrap();
+        let mut changes = resumed(dir.path(), &told);
+        let text = changes.check().unwrap();
+        assert!(text.contains("-line twenty\n+line 20\n"), "{text}");
+        assert!(
+            text.contains("-line 40\n") && text.contains("+line forty"),
+            "{text}"
+        );
+        assert!(text.ends_with(&format!(
+            "Instructions no longer present: {}",
+            local.display()
+        )));
+        assert_eq!(changes.check(), None);
+    }
+
+    #[test]
+    fn a_diff_applies_to_the_text_it_was_made_from() {
+        let old = (1..=12).map(|n| format!("l{n}\n")).collect::<String>();
+        for new in [
+            old.replace("l1\n", "first\n"),
+            old.replace("l12\n", "last"),
+            format!("{old}more"),
+            old.replace("l6\nl7\n", ""),
+            old.trim_end().to_owned(),
+        ] {
+            let diff = TextDiff::from_lines(&old, &new)
+                .unified_diff()
+                .context_radius(3)
+                .header("a", "a")
+                .to_string();
+            assert_eq!(
+                patched(&old, &diff).as_deref(),
+                Some(new.as_str()),
+                "{diff}"
+            );
+        }
     }
 }

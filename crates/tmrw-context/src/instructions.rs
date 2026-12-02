@@ -76,6 +76,49 @@ pub(crate) fn render_file(text: &mut String, file: &InstructionFile) {
     );
 }
 
+/// The path and the scope a heading names, as [`render_file`] writes it after `lead`
+/// (`Contents of `), or as the notice of a change does (`Changes to `).
+pub(crate) fn heading<'a>(line: &'a str, lead: &str) -> Option<(&'a Path, Scope)> {
+    let rest = line.strip_prefix(lead)?.strip_suffix("):")?;
+    Scope::ALL.into_iter().find_map(|scope| {
+        let path = rest.strip_suffix(scope.description())?.strip_suffix(" (")?;
+        Some((Path::new(path), scope))
+    })
+}
+
+/// The parts of a text that shows files one after the other, each opening a line after a blank
+/// one with a heading; what the model is told of its memory folder ends the last.
+pub(crate) fn sections(text: &str) -> Vec<&str> {
+    let text = text.strip_prefix("\n\n").unwrap_or(text);
+    let mut starts = vec![0];
+    let mut end = text.len();
+    for (at, _) in text.match_indices("\n\n") {
+        let rest = &text[at + 2..];
+        if AutoMemory::is_guidance(rest) {
+            end = at;
+            break;
+        }
+        let line = rest.lines().next().unwrap_or_default();
+        if heading(line, "Contents of ").is_some()
+            || heading(line, "Changes to ").is_some()
+            || line.starts_with(NO_LONGER_PRESENT)
+        {
+            starts.push(at + 2);
+        }
+    }
+    starts
+        .iter()
+        .enumerate()
+        .map(|(n, start)| {
+            let stop = starts.get(n + 1).map_or(end, |next| next - 2);
+            &text[*start..stop]
+        })
+        .collect()
+}
+
+/// Opens the line that names a file gone since the model read it.
+pub(crate) const NO_LONGER_PRESENT: &str = "Instructions no longer present: ";
+
 /// Whose instructions a file holds: it decides the description Claude Code gives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
@@ -87,6 +130,14 @@ pub(crate) enum Scope {
 }
 
 impl Scope {
+    const ALL: [Self; 5] = [
+        Self::Managed,
+        Self::User,
+        Self::Project,
+        Self::Local,
+        Self::AutoMem,
+    ];
+
     pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Managed => "organization-managed policy instructions",
@@ -275,6 +326,28 @@ impl Instructions {
         }
         text.push_str(CLOSING);
         Some(text)
+    }
+
+    /// The files a context message rendered by [`Instructions::render`] shows, `text` without
+    /// its `<system-reminder>` tags: what the model read of them, which a resumed session takes up
+    /// again. `None` for another text.
+    pub(crate) fn shown(text: &str) -> Option<Vec<InstructionFile>> {
+        let rest = text.strip_prefix(PREAMBLE)?;
+        Some(
+            sections(rest)
+                .into_iter()
+                .filter_map(|section| {
+                    let (line, content) = section.split_once("\n\n")?;
+                    let (path, scope) = heading(line, "Contents of ")?;
+                    Some(InstructionFile {
+                        path: path.to_path_buf(),
+                        scope,
+                        content: content.to_owned(),
+                        parent: None,
+                    })
+                })
+                .collect(),
+        )
     }
 
     /// Whether `text` is a context message rendered by [`Instructions::render`], as the journal
