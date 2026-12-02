@@ -39,7 +39,7 @@ pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
 pub use hooked::{ModelSwitch, PromptStop, SessionStart};
 pub use narrative::{
-    Activity, Change, DiffLine, EditDiff, FileChange, TestFailure, TestReport, TurnRecap,
+    Activity, Change, DiffLine, EditDiff, FileChange, Plan, TestFailure, TestReport, TurnRecap,
 };
 pub use outputs::BoundedOutputs;
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};

@@ -45,10 +45,10 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         (rows, Some(cursor), MAX_INPUT_ROWS)
     };
     let input_height = input_lines.len().clamp(1, max_rows) as u16 + 2;
-    let waits = app.is_running() && !app.dialog().is_open();
+    let stack = stack_rows(app, width, area.height > STACKED);
     let [conversation, wait, input, status] = Layout::vertical([
         Constraint::Min(1),
-        Constraint::Length(u16::from(waits)),
+        Constraint::Length(stack.len() as u16),
         Constraint::Length(input_height),
         Constraint::Length(1),
     ])
@@ -64,9 +64,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         draw_conversation(app, frame, conversation);
         draw_suggestions(app, frame, conversation);
     }
-    if waits {
-        frame.render_widget(Paragraph::new(wait_line(app, wait.width as usize)), wait);
-    }
+    frame.render_widget(Paragraph::new(stack), wait);
     draw_input(frame, input, input_lines, cursor, app.theme());
     frame.render_widget(
         Paragraph::new(status_line(app, status.width as usize)),
@@ -1029,6 +1027,119 @@ fn draw_input(
     }
 }
 
+/// Over this many rows the pile over the input is stacked; under it, it takes one line.
+const STACKED: u16 = 40;
+/// The most subagents listed one a line; over it, one line counts them.
+const TEAM_ROWS: usize = 4;
+
+/// What stands over the input: the plan, the team of subagents and the wait, one line each on a
+/// tall terminal, else one line for them all.
+fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
+    let theme = app.theme();
+    let lang = app.lang();
+    let conversation = app.conversation();
+    let waits = app.is_running() && !app.dialog().is_open();
+    let team = if app.is_running() {
+        conversation.team().count()
+    } else {
+        0
+    };
+    let asker = app
+        .dialog()
+        .question()
+        .and_then(|asked| asked.agent.as_deref());
+    let dim = Style::new().fg(theme.dim);
+    let mut rows = Vec::new();
+    if !tall {
+        if !waits {
+            return conversation
+                .plan()
+                .map(|plan| vec![plan_line(plan, width, theme, lang)])
+                .unwrap_or_default();
+        }
+        let mut extra = Vec::new();
+        if let Some(plan) = conversation.plan() {
+            extra.push(Span::styled(
+                format!("  ☐ {}/{}", plan.done(), plan.total()),
+                dim,
+            ));
+        }
+        if team > 0 {
+            extra.push(Span::raw("  "));
+            extra.push(Span::styled("●", Style::new().fg(theme.working)));
+            extra.push(Span::styled(
+                format!(" {}", narration::agents(lang, team)),
+                dim,
+            ));
+        }
+        let used: usize = extra.iter().map(|span| span.content.width()).sum();
+        let mut line = wait_line(app, width.saturating_sub(used));
+        line.spans.extend(extra);
+        return vec![line];
+    }
+    if let Some(plan) = conversation.plan() {
+        rows.push(plan_line(plan, width, theme, lang));
+    }
+    if team > TEAM_ROWS {
+        rows.push(Line::from(vec![
+            Span::styled("●", Style::new().fg(theme.working)),
+            Span::raw(format!(
+                " {} · {}",
+                narration::agents(lang, team),
+                narration::at_work(lang)
+            )),
+        ]));
+    } else if team > 0 {
+        let name_width = conversation
+            .team()
+            .map(|(agent, _)| agent.width())
+            .max()
+            .unwrap_or(0);
+        for (agent, task) in conversation.team() {
+            let asks = asker == Some(agent);
+            let state = match asks {
+                true => narration::waits(lang),
+                false => narration::at_work(lang),
+            };
+            let pad = " ".repeat(name_width - agent.width());
+            let room = width.saturating_sub(name_width + state.width() + 6).max(1);
+            let task = wrap::truncate(&clean(task), room);
+            let gap = " ".repeat(room.saturating_sub(task.width()) + 2);
+            let style = match asks {
+                true => Style::new().bold(),
+                false => Style::new(),
+            };
+            rows.push(Line::from(vec![
+                Span::styled("●", Style::new().fg(theme.working)),
+                Span::styled(format!(" {}{pad}  {task}{gap}", clean(agent)), style),
+                Span::styled(state, if asks { style } else { dim }),
+            ]));
+        }
+    }
+    if waits {
+        rows.push(wait_line(app, width));
+    }
+    rows
+}
+
+/// `☐ Plan 2/4 · Fixing the half-hour offsets`.
+fn plan_line(plan: &tmrw_core::Plan, width: usize, theme: Theme, lang: Lang) -> Line<'static> {
+    let head = format!("☐ {} ", narration::plan(lang));
+    let count = format!("{}/{}", plan.done(), plan.total());
+    let mut spans = vec![
+        Span::raw(head.clone()),
+        Span::styled(count.clone(), Style::new().bold()),
+    ];
+    if let Some(current) = plan.current() {
+        let room = width
+            .saturating_sub(head.width() + count.width() + 3)
+            .max(1);
+        spans.push(Span::styled(" · ", Style::new().fg(theme.dim)));
+        spans.push(Span::raw(wrap::truncate(&clean(current), room)));
+    }
+    Line::from(spans)
+}
+
 /// The sign of the wait, turning.
 const WAITING: [&str; 4] = ["◐", "◓", "◑", "◒"];
 
@@ -1527,6 +1638,67 @@ mod tests {
             shown.contains("Lit date.rs · 0s · échap pour interrompre"),
             "{shown}"
         );
+    }
+
+    /// A turn that wrote a plan and runs two subagents.
+    fn team_at_work(app: &mut App) {
+        app.send("go".into());
+        let todo = |content: &str, status: &str| serde_json::json!({"content": content, "status": status, "activeForm": format!("{content}ing")});
+        app.on_event(&tool_call(
+            "p",
+            "TodoWrite",
+            serde_json::json!({"todos": [todo("Read", "completed"), todo("Fix", "in_progress"), todo("Test", "pending")]}),
+        ));
+        app.on_event(&tool_result("p", "ok", false));
+        app.on_event(&tool_call(
+            "a",
+            "Task",
+            serde_json::json!({"description": "finding the other callers", "subagent_type": "explore"}),
+        ));
+        app.on_event(&tool_call(
+            "b",
+            "Task",
+            serde_json::json!({"description": "adding zone cases", "subagent_type": "tests"}),
+        ));
+    }
+
+    #[test]
+    fn a_tall_terminal_stacks_the_plan_the_team_and_the_wait_over_the_input() {
+        let mut app = app();
+        team_at_work(&mut app);
+
+        let screen = screen(&mut app, 80, 45);
+
+        let rows: Vec<&str> = screen.lines().collect();
+        let plan = rows
+            .iter()
+            .position(|row| row.starts_with("☐ Plan 1/3 · Fixing"))
+            .unwrap();
+        assert!(
+            rows[plan + 1].starts_with("● explore  finding the other callers"),
+            "{screen}"
+        );
+        assert!(rows[plan + 1].ends_with("working"), "{screen}");
+        assert!(rows[plan + 2].starts_with("● tests"), "{screen}");
+        assert!(
+            rows[plan + 3].contains("Delegating: adding zone cases"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn a_short_terminal_sums_the_pile_up_on_one_line() {
+        let mut app = app();
+        team_at_work(&mut app);
+
+        let screen = screen(&mut app, 100, 20);
+
+        assert!(!screen.contains("☐ Plan"), "{screen}");
+        let line = screen
+            .lines()
+            .find(|row| row.contains("esc to interrupt"))
+            .unwrap();
+        assert!(line.contains("  ☐ 1/3  ● 2 agents"), "{screen}");
     }
 
     #[test]

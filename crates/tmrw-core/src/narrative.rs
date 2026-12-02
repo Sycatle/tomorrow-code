@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
+use tmrw_tools::{Todo, TodoStatus};
 
 /// What a tool call is doing, for the line that explains the wait.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,8 +29,9 @@ pub enum Activity {
     Fetching {
         url: String,
     },
-    /// A subagent works on `task`.
+    /// A subagent of the kind `agent` works on `task`.
     Delegating {
+        agent: String,
         task: String,
     },
     /// Any other tool.
@@ -70,6 +72,9 @@ impl Activity {
                 pattern: text("query"),
             },
             "Task" | "Agent" => Self::Delegating {
+                agent: Some(text("subagent_type"))
+                    .filter(|agent| !agent.is_empty())
+                    .unwrap_or_else(|| "general-purpose".to_owned()),
                 task: text("description"),
             },
             _ => Self::Using {
@@ -81,6 +86,63 @@ impl Activity {
     /// A read or a search: what a run of them in a row tells in one line.
     pub fn explores(&self) -> bool {
         matches!(self, Self::Reading { .. } | Self::Searching { .. })
+    }
+}
+
+/// Where the plan of the session stands, from the last list `TodoWrite` wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    done: usize,
+    total: usize,
+    /// The step in progress, else the next one.
+    current: Option<String>,
+}
+
+impl Plan {
+    /// The plan the call `name` with `input` writes; `None` for another call. An empty list, or
+    /// one whose steps are all done, is no plan.
+    pub fn of(name: &str, input: &Value) -> Option<Option<Self>> {
+        if name != "TodoWrite" {
+            return None;
+        }
+        let todos: Vec<Todo> = input
+            .get("todos")
+            .and_then(|todos| serde_json::from_value(todos.clone()).ok())
+            .unwrap_or_default();
+        let done = todos
+            .iter()
+            .filter(|todo| todo.status == TodoStatus::Completed)
+            .count();
+        if done == todos.len() {
+            return Some(None);
+        }
+        let current = todos
+            .iter()
+            .find(|todo| todo.status == TodoStatus::InProgress)
+            .map(|todo| todo.active_form.clone())
+            .or_else(|| {
+                todos
+                    .iter()
+                    .find(|todo| todo.status == TodoStatus::Pending)
+                    .map(|todo| todo.content.clone())
+            });
+        Some(Some(Self {
+            done,
+            total: todos.len(),
+            current,
+        }))
+    }
+
+    pub fn done(&self) -> usize {
+        self.done
+    }
+
+    pub fn total(&self) -> usize {
+        self.total
+    }
+
+    pub fn current(&self) -> Option<&str> {
+        self.current.as_deref()
     }
 }
 
@@ -378,6 +440,34 @@ mod tests {
             Activity::of("Mystery", &json!({})),
             Activity::Using {
                 tool: "Mystery".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_todo_list_is_a_plan_until_its_steps_are_done() {
+        let todo = |content: &str, status: &str| json!({"content": content, "status": status, "activeForm": format!("{content}ing")});
+        let plan = Plan::of(
+            "TodoWrite",
+            &json!({"todos": [todo("Read", "completed"), todo("Fix", "in_progress"), todo("Test", "pending")]}),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            (plan.done(), plan.total(), plan.current()),
+            (1, 3, Some("Fixing"))
+        );
+        let over = Plan::of("TodoWrite", &json!({"todos": [todo("Read", "completed")]}));
+        assert_eq!(over, Some(None));
+        assert_eq!(Plan::of("Read", &json!({})), None);
+        assert_eq!(
+            Activity::of(
+                "Task",
+                &json!({"description": "find callers", "subagent_type": "Explore"})
+            ),
+            Activity::Delegating {
+                agent: "Explore".into(),
+                task: "find callers".into()
             }
         );
     }

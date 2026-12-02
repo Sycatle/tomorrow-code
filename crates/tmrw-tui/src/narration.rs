@@ -31,6 +31,11 @@ const PASSED: Localized = Localized::new("{} réussis", "{} passed");
 const FAILED: Localized = Localized::new("{} en échec", "{} failed");
 const INTERRUPTED: Localized = Localized::new("interrompu", "interrupted");
 const CHANGED_LINES: Localized = Localized::new("{} lignes modifiées", "{} changed lines");
+const PLAN: Localized = Localized::new("Plan", "Plan");
+const AT_WORK: Localized = Localized::new("au travail", "working");
+const WAITS: Localized = Localized::new("t'attend", "waits for you");
+const AGENTS: Localized = Localized::new("{} agents", "{} agents");
+const AGENT: Localized = Localized::new("1 agent", "1 agent");
 const MORE_FAILURES: Localized = Localized::new("… {} autres", "… {} more");
 
 fn fill(template: Localized, lang: Lang, value: impl std::fmt::Display) -> String {
@@ -54,7 +59,7 @@ pub fn doing(lang: Lang, doing: Doing<'_>, asking: bool) -> String {
             Activity::Searching { pattern } => fill(SEARCHING, lang, pattern),
             Activity::Editing { path } => fill(EDITING, lang, file_name(path)),
             Activity::Fetching { url } => fill(FETCHING, lang, url),
-            Activity::Delegating { task } => fill(DELEGATING, lang, task),
+            Activity::Delegating { task, .. } => fill(DELEGATING, lang, task),
             Activity::Using { tool } => fill(USING, lang, tool),
         },
         Doing::Thinking => THINKING.get(lang).to_owned(),
@@ -129,6 +134,26 @@ pub fn changed_lines(lang: Lang, count: usize) -> String {
 
 pub fn more_failures(lang: Lang, count: usize) -> String {
     fill(MORE_FAILURES, lang, count)
+}
+
+pub fn plan(lang: Lang) -> &'static str {
+    PLAN.get(lang)
+}
+
+pub fn at_work(lang: Lang) -> &'static str {
+    AT_WORK.get(lang)
+}
+
+pub fn waits(lang: Lang) -> &'static str {
+    WAITS.get(lang)
+}
+
+/// `3 agents`.
+pub fn agents(lang: Lang, count: usize) -> String {
+    match count {
+        1 => AGENT.get(lang).to_owned(),
+        count => fill(AGENTS, lang, count),
+    }
 }
 
 /// A time of a turn: `6m`, `45s`, `1h 12m`.

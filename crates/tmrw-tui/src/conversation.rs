@@ -4,7 +4,9 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use tmrw_core::{Activity, Autocompact, ContextChange, EditDiff, Event, TestReport, TurnRecap};
+use tmrw_core::{
+    Activity, Autocompact, ContextChange, EditDiff, Event, Plan, TestReport, TurnRecap,
+};
 use tmrw_provider::{ContentBlock, Message, Role, ToolContent, Usage};
 
 use crate::shell::ShellOutput;
@@ -267,6 +269,8 @@ pub struct Conversation {
     folded: usize,
     /// The first and the last call of the reads and searches in a row so far.
     exploring: Option<(usize, usize)>,
+    /// The plan the model wrote last, while steps of it are left.
+    plan: Option<Plan>,
     open: Open,
     /// The message being received came as deltas: its complete form adds nothing.
     streamed: bool,
@@ -283,6 +287,7 @@ impl Conversation {
             turns: Vec::new(),
             folded: 0,
             exploring: None,
+            plan: None,
             open: Open::Nothing,
             streamed: false,
         }
@@ -299,6 +304,26 @@ impl Conversation {
             (_, Entry::TurnEnd(turn)) => Shown::Ended(&self.turns[*turn]),
             _ => Shown::Entry(entry),
         }
+    }
+
+    /// The plan the model wrote last, while steps of it are left.
+    pub fn plan(&self) -> Option<&Plan> {
+        self.plan.as_ref()
+    }
+
+    /// The subagents of the turn that runs, at work: their kind and their task.
+    pub fn team(&self) -> impl Iterator<Item = (&str, &str)> {
+        let from = match self.turns.last() {
+            Some(turn) if turn.end.is_none() => turn.head.unwrap_or(self.entries.len()),
+            _ => self.entries.len(),
+        };
+        self.entries[from..].iter().filter_map(|entry| match entry {
+            Entry::Tool(call) if call.state == ToolState::Running => match &call.activity {
+                Activity::Delegating { agent, task } => Some((agent.as_str(), task.as_str())),
+                _ => None,
+            },
+            _ => None,
+        })
     }
 
     /// What the agent is doing now: the call that runs last, else what the model streams.
@@ -459,6 +484,9 @@ impl Conversation {
             Event::ToolCall {
                 id, name, input, ..
             } => {
+                if let Some(plan) = Plan::of(name, input) {
+                    self.plan = plan;
+                }
                 self.push(Entry::Tool(ToolCall::new(id, name, input)));
             }
             Event::ToolResult {
