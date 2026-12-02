@@ -8,7 +8,7 @@ use rmcp::service::{Peer, RunningServiceCancellationToken};
 use tokio::sync::{Notify, watch};
 
 use crate::config::Scope;
-use crate::connect::{Client, connect};
+use crate::connect::{Client, Failure, connect};
 use crate::transport::ServerTransport;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +20,8 @@ pub enum Status {
     Reconnecting,
     /// Holds why: it never started, or could not be brought back.
     Failed(String),
+    /// The server wants a sign-in: `tmrw mcp login`, then `/mcp reconnect`.
+    NeedsAuth,
     /// Cut on purpose: it stays cut.
     Disabled,
 }
@@ -53,6 +55,7 @@ enum Link {
     },
     Reconnecting,
     Failed(String),
+    NeedsAuth,
     Disabled,
 }
 
@@ -70,6 +73,7 @@ impl Link {
             Self::Connected { .. } => Status::Connected,
             Self::Reconnecting => Status::Reconnecting,
             Self::Failed(why) => Status::Failed(why.clone()),
+            Self::NeedsAuth => Status::NeedsAuth,
             Self::Disabled => Status::Disabled,
         }
     }
@@ -140,6 +144,11 @@ impl Server {
                 self.name
             )),
             Link::Failed(why) => Err(format!("MCP server {} is not connected: {why}", self.name)),
+            Link::NeedsAuth => Err(format!(
+                "MCP server {} needs authentication. Ask the user to run `tmrw mcp login {}`, \
+                 then `/mcp reconnect {}`.",
+                self.name, self.name, self.name
+            )),
             Link::Disabled => Err(format!("MCP server {} is disabled.", self.name)),
         }
     }
@@ -228,6 +237,14 @@ impl Server {
         self.leave(Link::Failed(why.into()));
     }
 
+    /// The connection was refused: a sign-in is wanted, or it failed.
+    pub(crate) fn refused(&self, failure: Failure) {
+        self.leave(match failure {
+            Failure::NeedsAuth => Link::NeedsAuth,
+            Failure::Failed(why) => Link::Failed(why),
+        });
+    }
+
     /// Replaces the link, unless the server is stopped: `Disabled` stays.
     fn leave(&self, next: Link) -> bool {
         let mut link = self.link();
@@ -295,7 +312,7 @@ impl Supervisor {
                         revived = Some(connected.client);
                         break;
                     }
-                    Err(error) => last = error,
+                    Err(error) => last = error.to_string(),
                 }
             }
             let Some(next) = revived else {

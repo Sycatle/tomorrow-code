@@ -6,9 +6,10 @@ use std::io::{self, Write};
 
 use serde_json::{Value, json};
 
-use crate::config::{self, Scope};
+use crate::config::{self, Choices, Scope};
 use crate::debug;
 use crate::manager::{Manager, Settings, Status};
+use crate::oauth::{self, SignIn};
 use crate::transport::{self, HttpServer, ServerTransport, SseServer, StdioServer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,13 +118,22 @@ pub enum Command {
     Debug {
         name: String,
     },
+    /// Signs in to an HTTP or SSE server; `open_browser: false` only prints the address.
+    Login {
+        name: String,
+        open_browser: bool,
+    },
+    /// Forgets the credentials of a server.
+    Logout {
+        name: String,
+    },
 }
 
 /// Runs a command and returns the exit code: 0, or 1 with the reason on `err`.
 pub async fn run(
     command: Command,
     settings: Settings,
-    out: &mut impl Write,
+    out: &mut (impl Write + Send),
     err: &mut impl Write,
 ) -> io::Result<i32> {
     let result = match command {
@@ -146,6 +156,8 @@ pub async fn run(
         Command::Remove { name, scope } => remove(&settings, &name, scope),
         Command::ResetProjectChoices => reset_project_choices(&settings),
         Command::Debug { name } => return debug::run(&settings, &name, out, err).await,
+        Command::Login { name, open_browser } => login(&settings, &name, open_browser, out).await,
+        Command::Logout { name } => logout(&settings, &name),
     };
     match result {
         Ok(message) => {
@@ -234,6 +246,63 @@ fn remove(settings: &Settings, name: &str, scope: Option<Scope>) -> Result<Strin
         scope.name(),
         modified(settings, scope)
     ))
+}
+
+/// The entry of a server, bound to its environment, with its scope.
+fn bound(settings: &Settings, name: &str) -> Result<(Scope, Box<dyn ServerTransport>), String> {
+    let (scope, raw) = config::merged(&settings.paths, &settings.config, settings.strict)?
+        .0
+        .remove(name)
+        .ok_or_else(|| format!("No MCP server found with name: {name}"))?;
+    let transport = transport::parse(&raw)
+        .and_then(|transport| transport::expand(transport, &settings.env))
+        .map_err(|error| format!("Invalid MCP server configuration: {error}"))?;
+    Ok((scope, transport))
+}
+
+async fn login(
+    settings: &Settings,
+    name: &str,
+    open_browser: bool,
+    out: &mut (impl Write + Send),
+) -> Result<String, String> {
+    let (scope, transport) = bound(settings, name)?;
+    let remote = transport.remote().ok_or_else(|| oauth::unsupported(name))?;
+    let sign_in = SignIn::of(name, remote)?;
+    let mut show = |line: String| {
+        let _ = writeln!(out, "{line}");
+        let _ = out.flush();
+    };
+    show(format!("Starting authentication for \"{name}\"\u{2026}"));
+    let browser = open_browser.then_some(&*settings.browser);
+    sign_in
+        .run(browser, &mut show)
+        .await
+        .map_err(|error| oauth::incomplete(name, &error))?;
+    Ok(if Choices::load(&settings.paths).keeps_off(name, scope) {
+        format!(
+            "Authenticated with \"{name}\", but it's currently disabled. Enable it in /mcp for \
+             its tools to load."
+        )
+    } else {
+        format!("Authenticated with \"{name}\". Its tools are now available in tmrw.")
+    })
+}
+
+fn logout(settings: &Settings, name: &str) -> Result<String, String> {
+    let (_, transport) = bound(settings, name)?;
+    let remote = transport.remote().ok_or_else(|| {
+        format!("\"{name}\" doesn't use OAuth \u{2014} there are no stored credentials to clear.")
+    })?;
+    let held = match &remote.credentials {
+        Some(file) => file.forget(&oauth::key(name, &remote.url))?,
+        None => false,
+    };
+    Ok(if held {
+        format!("Signed out of \"{name}\". Run `tmrw mcp login {name}` to authenticate again.")
+    } else {
+        format!("\"{name}\" has no stored credentials to clear.")
+    })
 }
 
 fn reset_project_choices(settings: &Settings) -> Result<String, String> {
@@ -359,6 +428,7 @@ fn describe(status: Option<&Status>) -> String {
     match status {
         Some(Status::Connected) => "✓ Connected".into(),
         Some(Status::Failed(why)) => format!("✗ Failed to connect: {why}"),
+        Some(Status::NeedsAuth) => "! Needs authentication".into(),
         Some(Status::Connecting | Status::Reconnecting | Status::Disabled) | None => {
             "✗ Failed to connect".into()
         }

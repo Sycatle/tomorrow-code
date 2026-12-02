@@ -7,7 +7,8 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::config::{self, Choices, Declared, Paths, Scope};
-use crate::connect::{Connected, connect};
+use crate::connect::{Connected, Failure, connect};
+use crate::oauth::{Browser, SignIn, SystemBrowser, incomplete, unsupported};
 use crate::output;
 use crate::server::{Changes, Server, Supervisor};
 use crate::tool::{McpTool, normalize};
@@ -30,6 +31,8 @@ pub struct Settings {
     pub env: HashMap<String, String>,
     /// How long to wait before each attempt to bring back a stdio server that died.
     pub reconnect_delays: Vec<Duration>,
+    /// Where a sign-in sends the user to authorize.
+    pub browser: Arc<dyn Browser>,
 }
 
 impl Settings {
@@ -44,6 +47,7 @@ impl Settings {
                 Duration::from_secs(10),
                 Duration::from_secs(30),
             ],
+            browser: Arc::new(SystemBrowser),
         }
     }
 }
@@ -120,6 +124,8 @@ struct Connections {
     delays: Arc<[Duration]>,
     /// Where `/mcp disable` and `/mcp enable` keep the choice.
     paths: Paths,
+    /// Where `/mcp login` sends the user to authorize.
+    browser: Arc<dyn Browser>,
 }
 
 impl Manager {
@@ -194,6 +200,7 @@ impl Manager {
                 limits: Limits::from_env(&settings.env),
                 delays: settings.reconnect_delays.into(),
                 paths: settings.paths,
+                browser: settings.browser,
             }),
         };
         for name in control.inner.roster.announced.iter() {
@@ -278,6 +285,29 @@ impl Control {
     /// Every declared server with its scope and state, by name.
     pub fn servers(&self) -> Vec<ServerInfo> {
         self.inner.roster.servers()
+    }
+
+    pub fn status(&self, name: &str) -> Option<Status> {
+        self.inner.roster.status(name)
+    }
+
+    /// Signs in to a remote server, then connects it again; returns how that went. `show` gets
+    /// the address to authorize at.
+    pub async fn login(
+        &self,
+        name: &str,
+        show: &mut (dyn FnMut(String) + Send),
+    ) -> Result<Status, String> {
+        let remote = match self.inner.entries.get(name) {
+            Some(Ok(transport)) => transport.remote(),
+            _ => None,
+        }
+        .ok_or_else(|| unsupported(name))?;
+        SignIn::of(name, remote)?
+            .run(Some(&*self.inner.browser), show)
+            .await
+            .map_err(|error| incomplete(name, &error))?;
+        Ok(self.reconnect(name).await.unwrap_or(Status::Disabled))
     }
 
     /// How many tools of the server have arrived.
@@ -583,7 +613,7 @@ impl Attempt {
         let mut answered = || pending.answer();
         let attempt = tokio::select! {
             result = connect(server.name(), &*transport, limits.startup_timeout) => result,
-            () = server.stopped() => Err("the server was cut while it connected".into()),
+            () = server.stopped() => Err(Failure::Failed("the server was cut while it connected".into())),
         };
         match attempt {
             Ok(Connected { client, tools }) => {
@@ -601,8 +631,8 @@ impl Attempt {
                     .run(client)
                     .await;
             }
-            Err(error) => {
-                server.failed(error);
+            Err(failure) => {
+                server.refused(failure);
                 answered();
             }
         }

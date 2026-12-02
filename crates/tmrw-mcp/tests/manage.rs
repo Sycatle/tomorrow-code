@@ -3,6 +3,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
+mod support;
+
 use tmrw_mcp::{Command, Kind, Scope, Settings, run};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_tmrw-fake-mcp");
@@ -536,4 +538,115 @@ async fn debug_shows_the_configuration_as_written_not_its_secrets() {
     let out = String::from_utf8(out).unwrap();
     assert!(out.contains("Authorization: Bearer ${TOKEN}"), "{out}");
     assert!(!out.contains("s3cret"), "{out}");
+}
+
+/// A browser that follows the authorization at once, as a user who approves.
+struct Approving;
+
+impl tmrw_mcp::Browser for Approving {
+    fn open(&self, url: &str) -> bool {
+        let url = url.to_owned();
+        tokio::spawn(async move {
+            let _ = reqwest::get(url).await;
+        });
+        true
+    }
+}
+
+#[tokio::test]
+async fn login_and_logout_keep_and_forget_the_credentials_of_a_server() {
+    let server = support::HttpServer::with_oauth().await;
+    let project = Project::new();
+    project
+        .run(Command::AddJson {
+            name: "legacy".into(),
+            json: json!({ "type": "sse", "url": format!("{}/sse", server.url) }).to_string(),
+            scope: Scope::Project,
+        })
+        .await;
+    project.add("local", Scope::Project).await;
+    let home = project.dir.path().join("home");
+    let ran = |command: Command| {
+        let env = HashMap::from([("HOME".to_string(), home.display().to_string())]);
+        let mut settings = Settings::new(project.cwd(), env);
+        settings.browser = std::sync::Arc::new(Approving);
+        async move {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run(command, settings, &mut out, &mut err).await.unwrap();
+            (
+                code,
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            )
+        }
+    };
+
+    let before = ran(Command::Get {
+        name: "legacy".into(),
+    })
+    .await;
+    assert!(
+        before.1.contains("Status: ! Needs authentication"),
+        "{}",
+        before.1
+    );
+    let login = ran(Command::Login {
+        name: "legacy".into(),
+        open_browser: true,
+    })
+    .await;
+    assert_eq!(login.0, 0, "{login:?}");
+    assert!(
+        login
+            .1
+            .starts_with("Starting authentication for \"legacy\"\u{2026}\n"),
+        "{}",
+        login.1
+    );
+    assert!(
+        login
+            .1
+            .ends_with("Authenticated with \"legacy\". Its tools are now available in tmrw.\n"),
+        "{}",
+        login.1
+    );
+    let after = ran(Command::Get {
+        name: "legacy".into(),
+    })
+    .await;
+    assert!(after.1.contains("Status: ✓ Connected"), "{}", after.1);
+    let debug = ran(Command::Debug {
+        name: "legacy".into(),
+    })
+    .await;
+    assert!(debug.1.contains("OAuth: credentials kept"), "{}", debug.1);
+    assert!(!debug.1.contains(support::TOKEN), "{}", debug.1);
+
+    let logout = ran(Command::Logout {
+        name: "legacy".into(),
+    })
+    .await;
+    assert_eq!(
+        logout.1,
+        "Signed out of \"legacy\". Run `tmrw mcp login legacy` to authenticate again.\n"
+    );
+    let gone = ran(Command::Get {
+        name: "legacy".into(),
+    })
+    .await;
+    assert!(gone.1.contains("Needs authentication"), "{}", gone.1);
+    let stdio = ran(Command::Logout {
+        name: "local".into(),
+    })
+    .await;
+    assert_eq!(
+        stdio.2,
+        "\"local\" doesn't use OAuth \u{2014} there are no stored credentials to clear.\n"
+    );
+    let unsupported = ran(Command::Login {
+        name: "local".into(),
+        open_browser: false,
+    })
+    .await;
+    assert_eq!(unsupported.0, 1);
 }

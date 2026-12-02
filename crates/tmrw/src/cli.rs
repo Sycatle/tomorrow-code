@@ -581,6 +581,15 @@ pub enum McpCommand {
     /// Connect to one server and show what it answers: version, capabilities, tools, resources,
     /// prompts, or why it fails
     Debug { name: String },
+    /// Authenticate with an MCP server (HTTP or SSE)
+    Login {
+        name: String,
+        /// Print the address to authorize at instead of opening the browser
+        #[arg(long)]
+        no_browser: bool,
+    },
+    /// Clear stored OAuth credentials for an MCP server
+    Logout { name: String },
 }
 
 impl McpCommand {
@@ -616,6 +625,11 @@ impl McpCommand {
             },
             Self::ResetProjectChoices => tmrw_mcp::Command::ResetProjectChoices,
             Self::Debug { name } => tmrw_mcp::Command::Debug { name },
+            Self::Login { name, no_browser } => tmrw_mcp::Command::Login {
+                name,
+                open_browser: !no_browser,
+            },
+            Self::Logout { name } => tmrw_mcp::Command::Logout { name },
         }
     }
 }

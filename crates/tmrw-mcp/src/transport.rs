@@ -7,7 +7,8 @@ use std::fmt::Debug;
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
-use crate::connect::{self, Client};
+use crate::connect::{self, Client, Failure};
+use crate::oauth::{CredentialFile, OAuthClient};
 
 /// A way to join a server: stdio, streamable HTTP or legacy SSE. [`parse`] is the only place that
 /// names them; everything else goes through this trait.
@@ -32,8 +33,12 @@ pub(crate) trait ServerTransport: Debug + Send + Sync {
     /// Whether a server that died is brought back: only a process of ours can be started again.
     fn reconnectable(&self) -> bool;
 
-    /// Starts the connection and runs the MCP handshake. `name` is the server's, for its helpers.
-    fn open<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Client, String>>;
+    /// What a remote server is joined at, for its sign-in; `None` for a process of ours.
+    fn remote(&self) -> Option<&Remote>;
+
+    /// Starts the connection and runs the MCP handshake. `name` is the server's, for its helpers
+    /// and its credentials.
+    fn open<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Client, Failure>>;
 }
 
 #[derive(Debug)]
@@ -111,8 +116,12 @@ impl ServerTransport for StdioServer {
         true
     }
 
-    fn open<'a>(&'a self, _name: &'a str) -> BoxFuture<'a, Result<Client, String>> {
-        Box::pin(connect::stdio(&self.command, &self.args, &self.env))
+    fn remote(&self) -> Option<&Remote> {
+        None
+    }
+
+    fn open<'a>(&'a self, _name: &'a str) -> BoxFuture<'a, Result<Client, Failure>> {
+        Box::pin(async { Ok(connect::stdio(&self.command, &self.args, &self.env).await?) })
     }
 }
 
@@ -123,6 +132,10 @@ pub(crate) struct Remote {
     pub(crate) headers: BTreeMap<String, String>,
     /// A command that prints a JSON object of extra headers, run at each connection.
     pub(crate) headers_helper: Option<String>,
+    /// `oauth` of the entry: the client to sign in as, and the port of the callback.
+    pub(crate) oauth: OAuthClient,
+    /// Where the tokens of a sign-in are kept, once the entry is bound to its environment.
+    pub(crate) credentials: Option<CredentialFile>,
 }
 
 impl Remote {
@@ -134,6 +147,16 @@ impl Remote {
         }
         if let Some(helper) = &self.headers_helper {
             entry["headersHelper"] = json!(helper);
+        }
+        let mut oauth = serde_json::Map::new();
+        if let Some(id) = &self.oauth.client_id {
+            oauth.insert("clientId".into(), json!(id));
+        }
+        if let Some(port) = self.oauth.callback_port {
+            oauth.insert("callbackPort".into(), json!(port));
+        }
+        if !oauth.is_empty() {
+            entry["oauth"] = Value::Object(oauth);
         }
         entry
     }
@@ -147,6 +170,8 @@ impl Remote {
                 .map(|(name, value)| (name, vars.text(value)))
                 .collect(),
             headers_helper: self.headers_helper,
+            oauth: self.oauth,
+            credentials: vars.credentials.clone(),
         }
     }
 
@@ -171,6 +196,8 @@ impl HttpServer {
             url,
             headers,
             headers_helper: None,
+            oauth: OAuthClient::default(),
+            credentials: None,
         })
     }
 }
@@ -204,7 +231,11 @@ impl ServerTransport for HttpServer {
         false
     }
 
-    fn open<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Client, String>> {
+    fn remote(&self) -> Option<&Remote> {
+        Some(&self.0)
+    }
+
+    fn open<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Client, Failure>> {
         Box::pin(connect::http(name, &self.0))
     }
 }
@@ -218,6 +249,8 @@ impl SseServer {
             url,
             headers,
             headers_helper: None,
+            oauth: OAuthClient::default(),
+            credentials: None,
         })
     }
 }
@@ -251,7 +284,11 @@ impl ServerTransport for SseServer {
         false
     }
 
-    fn open<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Client, String>> {
+    fn remote(&self) -> Option<&Remote> {
+        Some(&self.0)
+    }
+
+    fn open<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Client, Failure>> {
         Box::pin(connect::sse(name, &self.0))
     }
 }
@@ -283,6 +320,8 @@ pub(crate) fn parse(raw: &Value) -> Result<Box<dyn ServerTransport>, String> {
             url: text("url")?.ok_or("missing \"url\"")?,
             headers: strings("headers")?,
             headers_helper: text("headersHelper")?,
+            oauth: oauth(&raw["oauth"])?,
+            credentials: None,
         })
     };
     match kind.as_str() {
@@ -307,10 +346,35 @@ pub(crate) fn parse(raw: &Value) -> Result<Box<dyn ServerTransport>, String> {
     }
 }
 
-/// The `${VAR}` and `${VAR:-default}` of one transport being expanded, and the variables it lacked.
+/// `"oauth": {"clientId": "...", "callbackPort": 8080}` of a remote entry.
+fn oauth(raw: &Value) -> Result<OAuthClient, String> {
+    match raw {
+        Value::Null => Ok(OAuthClient::default()),
+        Value::Object(_) => Ok(OAuthClient {
+            client_id: match &raw["clientId"] {
+                Value::Null => None,
+                Value::String(id) => Some(id.clone()),
+                _ => return Err("\"oauth.clientId\" must be a string".into()),
+            },
+            callback_port: match &raw["callbackPort"] {
+                Value::Null => None,
+                port => Some(
+                    port.as_u64()
+                        .and_then(|port| u16::try_from(port).ok())
+                        .ok_or("\"oauth.callbackPort\" must be a port number")?,
+                ),
+            },
+        }),
+        _ => Err("\"oauth\" must be an object".into()),
+    }
+}
+
+/// One transport being bound to its environment: its `${VAR}` and `${VAR:-default}` expanded,
+/// the variables it lacked, and the file of the credentials of its sign-in.
 pub(crate) struct Expansion<'a> {
     env: &'a HashMap<String, String>,
     missing: Vec<String>,
+    credentials: Option<CredentialFile>,
 }
 
 impl Expansion<'_> {
@@ -319,7 +383,8 @@ impl Expansion<'_> {
     }
 }
 
-/// `${VAR}` and `${VAR:-default}` in the command, arguments, environment, URL and headers.
+/// `${VAR}` and `${VAR:-default}` in the command, arguments, environment, URL and headers; a
+/// remote server also learns where its credentials are kept.
 pub(crate) fn expand(
     transport: Box<dyn ServerTransport>,
     env: &HashMap<String, String>,
@@ -327,6 +392,7 @@ pub(crate) fn expand(
     let mut vars = Expansion {
         env,
         missing: Vec::new(),
+        credentials: CredentialFile::from_env(env),
     };
     let expanded = transport.expand(&mut vars);
     let mut missing = vars.missing;

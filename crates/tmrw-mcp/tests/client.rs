@@ -61,6 +61,23 @@ fn stdio(env: Value) -> Value {
     json!({ "type": "stdio", "command": FAKE, "args": [], "env": env })
 }
 
+async fn ask(control: &tmrw_mcp::Control, args: &str) -> String {
+    control.command(args, &mut |_| {}).await
+}
+
+/// A browser that follows the authorization at once, as a user who approves.
+struct Approving;
+
+impl tmrw_mcp::Browser for Approving {
+    fn open(&self, url: &str) -> bool {
+        let url = url.to_owned();
+        tokio::spawn(async move {
+            let _ = reqwest::get(url).await;
+        });
+        true
+    }
+}
+
 async fn call(manager: &Manager, tool: &str, input: Value) -> Result<String, String> {
     let tools = manager.tools();
     let tool = tools
@@ -732,7 +749,7 @@ async fn mcp_reconnects_enables_and_disables_servers_and_keeps_the_choice() {
     }));
     let manager = Manager::start(project.settings(&[])).await.unwrap();
     let control = manager.control();
-    let listing = control.command("").await;
+    let listing = ask(&control, "").await;
     assert!(
         listing.starts_with(
             "2 MCP servers: 1 connected, 1 not connected, 0 disabled. Reply `/mcp reconnect all` \
@@ -743,7 +760,7 @@ async fn mcp_reconnects_enables_and_disables_servers_and_keeps_the_choice() {
     assert!(listing.contains("fake "), "{listing}");
     assert!(listing.contains("stdio · 6 tools"), "{listing}");
 
-    assert_eq!(control.command("disable fake").await, "Disabled \"fake\".");
+    assert_eq!(ask(&control, "disable fake").await, "Disabled \"fake\".");
     assert_eq!(manager.status("fake"), Some(Status::Disabled));
     let user = |project: &Project| -> Value {
         serde_json::from_str(&std::fs::read_to_string(project.home().join(".claude.json")).unwrap())
@@ -755,11 +772,11 @@ async fn mcp_reconnects_enables_and_disables_servers_and_keeps_the_choice() {
         json!(["fake"])
     );
     assert_eq!(
-        control.command("reconnect fake").await,
+        ask(&control, "reconnect fake").await,
         "\"fake\" is disabled. Run `/mcp enable fake` to bring it back."
     );
     assert_eq!(
-        control.command("disable fake").await,
+        ask(&control, "disable fake").await,
         "\"fake\" is already disabled."
     );
 
@@ -768,7 +785,7 @@ async fn mcp_reconnects_enables_and_disables_servers_and_keeps_the_choice() {
     assert_eq!(next.status("fake"), Some(Status::Disabled));
     next.shutdown().await;
 
-    assert_eq!(control.command("enable fake").await, "Enabled \"fake\".");
+    assert_eq!(ask(&control, "enable fake").await, "Enabled \"fake\".");
     assert_eq!(manager.status("fake"), Some(Status::Connected));
     assert_eq!(
         user(&project)["projects"][&key]["disabledMcpServers"],
@@ -778,7 +795,7 @@ async fn mcp_reconnects_enables_and_disables_servers_and_keeps_the_choice() {
     assert_eq!(echo.unwrap(), "echo: hi");
 
     assert_eq!(
-        control.command("reconnect fake").await,
+        ask(&control, "reconnect fake").await,
         "Reconnected \"fake\"."
     );
     let echo = call(&manager, "mcp__fake__echo", json!({ "text": "again" })).await;
@@ -787,19 +804,19 @@ async fn mcp_reconnects_enables_and_disables_servers_and_keeps_the_choice() {
     assert_eq!(manager.tools().len(), 6);
 
     assert_eq!(
-        control.command("reconnect all").await,
+        ask(&control, "reconnect all").await,
         "Reconnected 0 of 1 MCP server. Run `/mcp` to see status."
     );
     assert_eq!(
-        control.command("frob").await,
+        ask(&control, "frob").await,
         "\"frob\" isn't a recognized /mcp action. Try reconnect, enable, or disable."
     );
     assert_eq!(
-        control.command("enable nope").await,
+        ask(&control, "enable nope").await,
         "There's no MCP server named \"nope\". Run `/mcp` to see configured servers."
     );
     assert_eq!(
-        control.command("enable").await,
+        ask(&control, "enable").await,
         "All MCP servers are already enabled."
     );
     manager.shutdown().await;
@@ -816,4 +833,65 @@ async fn a_server_disabled_while_it_connects_no_longer_holds_up_the_wait() {
         .expect("the wait ends once the server is cut");
     assert_eq!(manager.status("slow"), Some(Status::Disabled));
     manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_server_that_wants_oauth_needs_a_sign_in_then_connects_with_its_tokens() {
+    let server = HttpServer::with_oauth().await;
+    let project = Project::new();
+    let secure = format!("{}/mcp", server.url);
+    project.mcp_json(json!({
+        "secure": { "type": "http", "url": secure },
+        "legacy": { "type": "sse", "url": format!("{}/sse", server.url) },
+    }));
+    let settings = || {
+        let mut settings = project.settings(&[]);
+        settings.browser = std::sync::Arc::new(Approving);
+        settings
+    };
+    let manager = Manager::start(settings()).await.unwrap();
+    assert_eq!(manager.status("secure"), Some(Status::NeedsAuth));
+    assert_eq!(manager.status("legacy"), Some(Status::NeedsAuth));
+    let listing = ask(&manager.control(), "").await;
+    assert!(listing.contains("needs authentication"), "{listing}");
+    assert!(
+        listing.contains("Run `/mcp login secure` to authenticate."),
+        "{listing}"
+    );
+
+    // `/mcp login` signs in and connects the server again.
+    let mut shown = Vec::new();
+    let answer = manager
+        .control()
+        .command("login secure", &mut |line| shown.push(line))
+        .await;
+    assert_eq!(
+        answer,
+        "Authenticated with \"secure\". Its tools are now available in tmrw."
+    );
+    assert!(
+        shown[0].starts_with("Opening browser to authorize \"secure\""),
+        "{shown:?}"
+    );
+    assert_eq!(manager.status("secure"), Some(Status::Connected));
+    let echo = call(&manager, "mcp__secure__echo", json!({ "text": "hi" })).await;
+    assert_eq!(echo.unwrap(), "echo: hi");
+    manager.shutdown().await;
+
+    // The tokens are kept for the user alone, and a new session uses them.
+    use std::os::unix::fs::PermissionsExt;
+    let file = project
+        .home()
+        .join(".local/share/tmrw/mcp-credentials.json");
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(kept.get(format!("secure|{secure}")).is_some(), "{kept}");
+    let next = Manager::start(settings()).await.unwrap();
+    assert_eq!(next.status("secure"), Some(Status::Connected));
+    assert_eq!(
+        ask(&next.control(), "login nope").await,
+        "There's no MCP server named \"nope\". Run `/mcp` to see configured servers."
+    );
+    next.shutdown().await;
 }

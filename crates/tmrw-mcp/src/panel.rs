@@ -4,14 +4,15 @@
 
 use crate::manager::{Control, ServerInfo, Status};
 
-const USAGE: &str =
-    "Usage: /mcp [reconnect|enable|disable [<server>|all]]. With no server name, applies to all.";
+const USAGE: &str = "Usage: /mcp [reconnect|enable|disable [<server>|all]]. With no server name, \
+                     applies to all. /mcp login <server> signs in to a server that needs it.";
 /// The width of the name and state columns of the list.
 const COLUMN: usize = 28;
 
 impl Control {
-    /// What `/mcp <args>` answers.
-    pub async fn command(&self, args: &str) -> String {
+    /// What `/mcp <args>` answers. `show` gets the lines to see before the answer: the address
+    /// to authorize at, for `/mcp login`.
+    pub async fn command(&self, args: &str, show: &mut (dyn FnMut(String) + Send)) -> String {
         let args = args.trim();
         let servers = self.servers();
         if args.is_empty() {
@@ -21,6 +22,9 @@ impl Control {
             Some((action, target)) => (action.to_lowercase(), target.trim()),
             None => (args.to_lowercase(), "all"),
         };
+        if action == "login" {
+            return self.sign_in(target, show).await;
+        }
         if !matches!(action.as_str(), "reconnect" | "enable" | "disable") {
             return format!(
                 "\"{action}\" isn't a recognized /mcp action. Try reconnect, enable, or disable."
@@ -48,6 +52,33 @@ impl Control {
         }
     }
 
+    async fn sign_in(&self, name: &str, show: &mut (dyn FnMut(String) + Send)) -> String {
+        if name == "all" {
+            return "Name the server to sign in to: /mcp login <server>.".into();
+        }
+        if self.status(name).is_none() {
+            return format!(
+                "There's no MCP server named \"{name}\". Run `/mcp` to see configured servers."
+            );
+        }
+        match self.login(name, show).await {
+            Err(error) => error,
+            Ok(Status::Connected) => {
+                format!("Authenticated with \"{name}\". Its tools are now available in tmrw.")
+            }
+            Ok(Status::Disabled) => format!(
+                "Authenticated with \"{name}\", but it's currently disabled. Enable it in /mcp \
+                 for its tools to load."
+            ),
+            Ok(status) => format!(
+                "Authenticated with \"{name}\", but it isn't connected ({}).{} Check it with \
+                 `tmrw mcp debug {name}`.",
+                label(&status),
+                reason(Some(&status)),
+            ),
+        }
+    }
+
     fn listing(&self, servers: &[ServerInfo]) -> String {
         if servers.is_empty() {
             return format!("No MCP servers are configured. Add one with `tmrw mcp add`.\n{USAGE}");
@@ -72,10 +103,7 @@ impl Control {
                 String::new()
             },
         );
-        if servers
-            .iter()
-            .any(|server| matches!(server.status, Status::Failed(_)))
-        {
+        if servers.iter().any(|server| retried(&server.status)) {
             text.push_str(" Reply `/mcp reconnect all` here to retry.");
         }
         for server in servers {
@@ -90,8 +118,13 @@ impl Control {
                 label(&server.status),
                 self.kind(&server.name).unwrap_or("invalid"),
             ));
-            if let Status::Failed(why) = &server.status {
-                text.push_str(&format!("\n    {why}"));
+            match &server.status {
+                Status::Failed(why) => text.push_str(&format!("\n    {why}")),
+                Status::NeedsAuth => text.push_str(&format!(
+                    "\n    Run `/mcp login {}` to authenticate.",
+                    server.name
+                )),
+                _ => {}
             }
         }
         text.push('\n');
@@ -118,6 +151,10 @@ impl Control {
             }
             return match self.reconnect(name).await {
                 Some(Status::Connected) => format!("Reconnected \"{name}\"."),
+                Some(Status::NeedsAuth) => format!(
+                    "Couldn't reconnect \"{name}\" (needs authentication). Authenticate with \
+                     `/mcp login {name}`."
+                ),
                 status => format!(
                     "Couldn't reconnect \"{name}\" ({}).{} Check it with `tmrw mcp debug {name}`.",
                     status.as_ref().map_or("not connected", label),
@@ -127,7 +164,7 @@ impl Control {
         }
         let failed = chosen
             .iter()
-            .filter(|server| matches!(server.status, Status::Failed(_)))
+            .filter(|server| retried(&server.status))
             .collect::<Vec<_>>();
         if failed.is_empty() {
             let disabled = chosen
@@ -183,6 +220,10 @@ impl Control {
             return match &results[0] {
                 Err(error) => format!("Couldn't enable \"{name}\": {error}"),
                 Ok(Some(Status::Connected)) => format!("Enabled \"{name}\"."),
+                Ok(Some(Status::NeedsAuth)) => format!(
+                    "Enabled \"{name}\", but it isn't connected yet (needs authentication). \
+                     Authenticate with `/mcp login {name}`."
+                ),
                 Ok(status) => format!(
                     "Enabled \"{name}\", but it isn't connected yet{}.{} Check it with `tmrw \
                      mcp debug {name}`.",
@@ -267,6 +308,11 @@ impl Control {
     }
 }
 
+/// The servers `/mcp reconnect all` tries again: those that failed or want a sign-in.
+fn retried(status: &Status) -> bool {
+    matches!(status, Status::Failed(_) | Status::NeedsAuth)
+}
+
 fn pending(status: &Status) -> bool {
     matches!(status, Status::Connecting | Status::Reconnecting)
 }
@@ -277,6 +323,7 @@ fn label(status: &Status) -> &'static str {
         Status::Connected => "connected",
         Status::Connecting | Status::Reconnecting => "connecting",
         Status::Failed(_) => "not connected",
+        Status::NeedsAuth => "needs authentication",
         Status::Disabled => "disabled",
     }
 }

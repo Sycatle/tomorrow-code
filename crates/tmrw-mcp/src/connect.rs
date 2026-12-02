@@ -7,13 +7,17 @@ use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use rmcp::model::{ClientCapabilities, ClientConfig, Implementation, Tool};
-use rmcp::service::RunningService;
-use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::service::{ClientInitializeError, RunningService};
+use rmcp::transport::auth::AuthClient;
+use rmcp::transport::streamable_http_client::{
+    AuthRequiredError, StreamableHttpClientTransportConfig,
+};
 use rmcp::transport::{StreamableHttpClientTransport, TokioChildProcess};
 use rmcp::{RoleClient, ServiceExt};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::task::JoinHandle;
 
+use crate::oauth;
 use crate::sse::SseTransport;
 use crate::transport::{Remote, ServerTransport};
 
@@ -22,6 +26,47 @@ pub(crate) type Client = RunningService<RoleClient, ClientConfig>;
 pub(crate) struct Connected {
     pub(crate) client: Client,
     pub(crate) tools: Vec<Tool>,
+}
+
+/// Why a server did not connect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// The server wants a sign-in (HTTP 401): `tmrw mcp login`.
+    NeedsAuth,
+    Failed(String),
+}
+
+impl From<String> for Failure {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NeedsAuth => f.write_str("needs authentication"),
+            Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+impl Failure {
+    /// A handshake that failed: a 401 anywhere in its causes, or in those of the transport,
+    /// asks for a sign-in.
+    fn of(error: &ClientInitializeError) -> Self {
+        let mut cause: Option<&(dyn std::error::Error + 'static)> = match error {
+            ClientInitializeError::TransportError { error, .. } => Some(&*error.error),
+            other => Some(other),
+        };
+        while let Some(error) = cause {
+            if error.downcast_ref::<AuthRequiredError>().is_some() {
+                return Self::NeedsAuth;
+            }
+            cause = error.source();
+        }
+        Self::Failed(error.to_string())
+    }
 }
 
 const HELPER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -33,7 +78,7 @@ pub(crate) async fn connect(
     name: &str,
     transport: &dyn ServerTransport,
     timeout: Duration,
-) -> Result<Connected, String> {
+) -> Result<Connected, Failure> {
     tokio::time::timeout(timeout, async {
         let client = transport.open(name).await?;
         let tools = client
@@ -45,10 +90,10 @@ pub(crate) async fn connect(
     })
     .await
     .map_err(|_| {
-        format!(
+        Failure::Failed(format!(
             "timed out after {} ms (raise MCP_TIMEOUT)",
             timeout.as_millis()
-        )
+        ))
     })?
 }
 
@@ -84,25 +129,45 @@ pub(crate) async fn stdio(
     }
 }
 
-pub(crate) async fn http(name: &str, remote: &Remote) -> Result<Client, String> {
+/// Streamable HTTP. A server signed in to has its requests signed, and its tokens refreshed.
+pub(crate) async fn http(name: &str, remote: &Remote) -> Result<Client, Failure> {
     let http = http_client()?;
     let headers = headers(name, remote).await?;
     let config = StreamableHttpClientTransportConfig::with_uri(remote.url.as_str())
         .custom_headers(headers.into_iter().collect::<HashMap<_, _>>());
-    info()
-        .serve(StreamableHttpClientTransport::with_client(http, config))
-        .await
-        .map_err(|error| error.to_string())
+    let signed = oauth::signed_in(remote.credentials.as_ref(), name, &remote.url).await?;
+    let served = match signed {
+        Some(manager) => {
+            let client = AuthClient::new(http, manager);
+            info()
+                .serve(StreamableHttpClientTransport::with_client(client, config))
+                .await
+        }
+        None => {
+            info()
+                .serve(StreamableHttpClientTransport::with_client(http, config))
+                .await
+        }
+    };
+    served.map_err(|error| Failure::of(&error))
 }
 
-pub(crate) async fn sse(name: &str, remote: &Remote) -> Result<Client, String> {
+/// Legacy SSE. A server signed in to gets its access token, refreshed when it has expired, in the
+/// `Authorization` header of each request.
+pub(crate) async fn sse(name: &str, remote: &Remote) -> Result<Client, Failure> {
     let http = http_client()?;
     let headers = headers(name, remote)
         .await?
         .into_iter()
         .collect::<HeaderMap>();
-    let sse = SseTransport::connect(http, &remote.url, headers).await?;
-    info().serve(sse).await.map_err(|error| error.to_string())
+    let auth = oauth::signed_in(remote.credentials.as_ref(), name, &remote.url)
+        .await?
+        .map(|manager| AuthClient::new((), manager));
+    let sse = SseTransport::connect(http, &remote.url, headers, auth).await?;
+    info()
+        .serve(sse)
+        .await
+        .map_err(|error| Failure::Failed(error.to_string()))
 }
 
 /// The last lines a server wrote on stderr, which say why it failed to start.

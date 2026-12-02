@@ -46,6 +46,10 @@ impl Progress {
             match server.status {
                 Status::Connecting | Status::Reconnecting => progress.connecting.push(name),
                 Status::Failed(why) => progress.failed.push((name, why)),
+                Status::NeedsAuth => progress.failed.push((
+                    name.clone(),
+                    format!("needs authentication: run `/mcp login {name}`"),
+                )),
                 Status::Connected | Status::Disabled => {}
             }
         }

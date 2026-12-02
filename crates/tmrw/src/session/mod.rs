@@ -598,7 +598,11 @@ impl McpServers for ScreenMcp {
     fn command(&self, args: String) {
         let (control, updates) = (self.control.clone(), self.updates.clone());
         tokio::spawn(async move {
-            let answer = control.command(&args).await;
+            let shown = updates.clone();
+            let mut show = move |line: String| {
+                let _ = shown.send(Update::Notice(Level::Info, line));
+            };
+            let answer = control.command(&args, &mut show).await;
             let _ = updates.send(Update::Notice(Level::Info, answer));
         });
     }

@@ -6,16 +6,22 @@ use std::future::Future;
 
 use futures::StreamExt;
 use reqwest::Url;
-use reqwest::header::{ACCEPT, HeaderMap};
+use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue};
 use rmcp::RoleClient;
 use rmcp::service::{RxJsonRpcMessage, TxJsonRpcMessage};
 use rmcp::transport::Transport;
+use rmcp::transport::auth::{AuthClient, AuthError};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+
+use crate::connect::Failure;
 
 pub struct SseTransport {
     http: reqwest::Client,
     headers: HeaderMap,
+    /// The sign-in of the server, whose access token each request carries, refreshed when it has
+    /// expired.
+    auth: Option<AuthClient<()>>,
     endpoint: Url,
     incoming: mpsc::Receiver<RxJsonRpcMessage<RoleClient>>,
     reader: JoinHandle<()>,
@@ -27,17 +33,25 @@ impl SseTransport {
         http: reqwest::Client,
         url: &str,
         headers: HeaderMap,
-    ) -> Result<Self, String> {
+        auth: Option<AuthClient<()>>,
+    ) -> Result<Self, Failure> {
         let base = Url::parse(url).map_err(|error| format!("invalid URL {url}: {error}"))?;
+        let mut opening = headers.clone();
+        if let Some(auth) = &auth {
+            opening.insert(AUTHORIZATION, bearer(auth.get_access_token().await)?);
+        }
         let response = http
             .get(base.clone())
-            .headers(headers.clone())
+            .headers(opening)
             .header(ACCEPT, "text/event-stream")
             .send()
             .await
             .map_err(|error| format!("cannot reach {url}: {error}"))?;
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(Failure::NeedsAuth);
+        }
         if !response.status().is_success() {
-            return Err(format!("{url} answered HTTP {}", response.status()));
+            return Err(format!("{url} answered HTTP {}", response.status()).into());
         }
         let mut events = events(response.bytes_stream());
         let endpoint = loop {
@@ -48,7 +62,11 @@ impl SseTransport {
                         .map_err(|error| format!("invalid endpoint {:?}: {error}", event.data))?;
                 }
                 Some(_) => {}
-                None => return Err("the SSE stream closed before the endpoint event".into()),
+                None => {
+                    return Err("the SSE stream closed before the endpoint event"
+                        .to_string()
+                        .into());
+                }
             }
         };
         let (sender, incoming) = mpsc::channel(64);
@@ -68,6 +86,7 @@ impl SseTransport {
         Ok(Self {
             http,
             headers,
+            auth,
             endpoint,
             incoming,
             reader,
@@ -93,7 +112,16 @@ impl Transport<RoleClient> for SseTransport {
             .post(self.endpoint.clone())
             .headers(self.headers.clone())
             .json(&item);
+        let auth = self.auth.clone();
         async move {
+            let request = match auth {
+                Some(auth) => {
+                    let value = bearer(auth.get_access_token().await)
+                        .map_err(|_| std::io::Error::other("the sign-in is no longer valid"))?;
+                    request.header(AUTHORIZATION, value)
+                }
+                None => request,
+            };
             let response = request.send().await.map_err(std::io::Error::other)?;
             match response.status() {
                 status if status.is_success() => Ok(()),
@@ -112,6 +140,15 @@ impl Transport<RoleClient> for SseTransport {
         self.reader.abort();
         Ok(())
     }
+}
+
+/// The `Authorization` header of an access token, marked sensitive so that no `Debug` shows it.
+fn bearer(token: Result<String, AuthError>) -> Result<HeaderValue, Failure> {
+    let token = token.map_err(|_| Failure::NeedsAuth)?;
+    let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
+        .map_err(|_| "the access token is not a valid header value".to_string())?;
+    value.set_sensitive(true);
+    Ok(value)
 }
 
 struct Event {

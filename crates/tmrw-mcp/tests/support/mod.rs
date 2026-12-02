@@ -18,14 +18,28 @@ pub struct Recorded {
     pub headers: HashMap<String, String>,
 }
 
-/// Streamable HTTP on `/mcp` (answers in JSON) and legacy SSE on `/sse` and `/messages`.
+/// Streamable HTTP on `/mcp` (answers in JSON) and legacy SSE on `/sse` and `/messages`. With
+/// OAuth, both want `Authorization: Bearer good-token`, and the server is its own authorization
+/// server: discovery, client registration, `/authorize` (which redirects at once with a code) and
+/// `/token`.
 pub struct HttpServer {
     pub url: String,
     recorded: Arc<Mutex<Vec<Recorded>>>,
 }
 
+/// The token the fake authorization server hands out, and the MCP endpoints want with OAuth.
+pub const TOKEN: &str = "good-token";
+
 impl HttpServer {
     pub async fn start(extra_tools: usize) -> Self {
+        Self::launch(extra_tools, false).await
+    }
+
+    pub async fn with_oauth() -> Self {
+        Self::launch(0, true).await
+    }
+
+    async fn launch(extra_tools: usize, oauth: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let recorded = Arc::new(Mutex::new(Vec::new()));
@@ -36,7 +50,14 @@ impl HttpServer {
                 let Ok((socket, _)) = listener.accept().await else {
                     return;
                 };
-                tokio::spawn(serve(socket, seen.clone(), stream.clone(), extra_tools));
+                let base = url_of(&listener);
+                tokio::spawn(serve(
+                    socket,
+                    seen.clone(),
+                    stream.clone(),
+                    extra_tools,
+                    oauth.then_some(base),
+                ));
             }
         });
         Self { url, recorded }
@@ -47,18 +68,26 @@ impl HttpServer {
     }
 }
 
+fn url_of(listener: &TcpListener) -> String {
+    format!("http://{}", listener.local_addr().unwrap())
+}
+
 async fn serve(
     mut socket: TcpStream,
     recorded: Arc<Mutex<Vec<Recorded>>>,
     stream: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
     extra: usize,
+    oauth: Option<String>,
 ) {
     let (request, body) = read_request(&mut socket).await;
-    let route = (
-        request.method.as_str(),
-        request.path.split('?').next().unwrap_or(""),
-    );
+    let path = request.path.split('?').next().unwrap_or("").to_owned();
+    let route = (request.method.as_str(), path.as_str());
     recorded.lock().unwrap().push(request.clone_head());
+    if let Some(base) = &oauth
+        && authorize(&mut socket, base, &request, route).await
+    {
+        return;
+    }
     match route {
         ("POST", "/mcp") => {
             let message = serde_json::from_str::<Value>(&body).unwrap();
@@ -101,9 +130,125 @@ async fn serve(
     }
 }
 
+/// Answers the routes of the authorization server, and refuses an MCP request without the token.
+/// Returns whether it answered.
+async fn authorize(
+    socket: &mut TcpStream,
+    base: &str,
+    request: &Head,
+    route: (&str, &str),
+) -> bool {
+    let json = |value: Value| value.to_string();
+    match route {
+        ("GET", path) if path.starts_with("/.well-known/oauth-protected-resource") => {
+            let body = json(serde_json::json!({
+                "resource": base,
+                "authorization_servers": [base],
+            }));
+            reply(socket, 200, "application/json", &body).await;
+        }
+        ("GET", path)
+            if path.starts_with("/.well-known/oauth-authorization-server")
+                || path.starts_with("/.well-known/openid-configuration") =>
+        {
+            let body = json(serde_json::json!({
+                "issuer": base,
+                "authorization_endpoint": format!("{base}/authorize"),
+                "token_endpoint": format!("{base}/token"),
+                "registration_endpoint": format!("{base}/register"),
+                "response_types_supported": ["code"],
+                "grant_types_supported": ["authorization_code", "refresh_token"],
+                "code_challenge_methods_supported": ["S256"],
+                "token_endpoint_auth_methods_supported": ["none"],
+            }));
+            reply(socket, 200, "application/json", &body).await;
+        }
+        ("POST", "/register") => {
+            let body = json(serde_json::json!({
+                "client_id": "client-1",
+                "redirect_uris": [],
+                "token_endpoint_auth_method": "none",
+            }));
+            reply(socket, 201, "application/json", &body).await;
+        }
+        ("GET", "/authorize") => {
+            let query = request.path.split_once('?').map_or("", |(_, query)| query);
+            let param = |key: &str| {
+                query
+                    .split('&')
+                    .filter_map(|pair| pair.split_once('='))
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| value.to_owned())
+                    .unwrap_or_default()
+            };
+            let redirect = percent_decode(&param("redirect_uri"));
+            let location = format!("{redirect}?code=the-code&state={}", param("state"));
+            reply_with(socket, 302, &[("location", &location)], "text/plain", "").await;
+        }
+        ("POST", "/token") => {
+            let body = json(serde_json::json!({
+                "access_token": TOKEN,
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "refresh_token": "refresh",
+            }));
+            reply(socket, 200, "application/json", &body).await;
+        }
+        _ if request.headers.get("authorization").map(String::as_str)
+            == Some(&format!("Bearer {TOKEN}")) =>
+        {
+            return false;
+        }
+        _ => {
+            let challenge =
+                format!("Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\"");
+            reply_with(
+                socket,
+                401,
+                &[("www-authenticate", &challenge)],
+                "text/plain",
+                "",
+            )
+            .await;
+        }
+    }
+    true
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap();
+            out.push(u8::from_str_radix(hex, 16).unwrap());
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).unwrap()
+}
+
 async fn reply(socket: &mut TcpStream, status: u16, content_type: &str, body: &str) {
+    reply_with(socket, status, &[], content_type, body).await;
+}
+
+async fn reply_with(
+    socket: &mut TcpStream,
+    status: u16,
+    headers: &[(&str, &str)],
+    content_type: &str,
+    body: &str,
+) {
+    let extra = headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}\r\n"))
+        .collect::<String>();
     let head = format!(
-        "HTTP/1.1 {status} X\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        "HTTP/1.1 {status} X\r\n{extra}content-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
         body.len()
     );
     let _ = socket.write_all(head.as_bytes()).await;

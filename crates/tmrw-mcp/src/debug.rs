@@ -6,8 +6,9 @@ use std::time::Instant;
 use rmcp::model::ServerCapabilities;
 
 use crate::config::{self, Scope};
-use crate::connect::{Connected, connect};
+use crate::connect::{Connected, Failure, connect};
 use crate::manager::{Limits, Settings};
+use crate::oauth;
 use crate::transport;
 
 /// How many names of tools, resources or prompts a line shows.
@@ -58,6 +59,18 @@ pub(crate) async fn run(
         };
         writeln!(out, "  Note: the server is {how}; a session leaves it off")?;
     }
+    if let Some(remote) = transport.remote() {
+        let signed = remote
+            .credentials
+            .as_ref()
+            .is_some_and(|file| file.holds(&oauth::key(name, &remote.url)));
+        let state = if signed {
+            "credentials kept (tmrw mcp logout forgets them)"
+        } else {
+            "no credentials kept (tmrw mcp login signs in)"
+        };
+        writeln!(out, "  OAuth: {state}")?;
+    }
     let limits = Limits::from_env(&settings.env);
     writeln!(
         out,
@@ -68,7 +81,11 @@ pub(crate) async fn run(
     let Connected { client, tools } = match connect(name, &*transport, limits.startup_timeout).await
     {
         Ok(connected) => connected,
-        Err(error) => {
+        Err(Failure::NeedsAuth) => {
+            writeln!(out, "! Needs authentication: run `tmrw mcp login {name}`")?;
+            return Ok(1);
+        }
+        Err(Failure::Failed(error)) => {
             writeln!(out, "✗ Failed to connect: {error}")?;
             return Ok(1);
         }
