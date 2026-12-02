@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use tmrw_config::{Lang, Localized};
-use tmrw_core::{Activity, QuotaWindow, TurnRecap, WindowPace};
+use tmrw_core::{Activity, QuotaWindow, Refusal, TurnRecap, WindowPace};
 
 use crate::conversation::Doing;
 
@@ -58,6 +58,15 @@ const TRANSCRIPT_KEYS: Localized = Localized::new(
     "↑↓ j/k élément · [ ] tours · n/N échecs · entrée replie · e édite · y copie · r relance · ctrl+o ferme",
     "↑↓ j/k item · [ ] turns · n/N failures · enter folds · e edits · y copies · r reruns · ctrl+o closes",
 );
+const BLOCKED: Localized = Localized::new("Bloqué", "Blocked");
+const BY_RULE: Localized = Localized::new(" par la règle ", " by rule ");
+const BY_HOOK: Localized = Localized::new(" par un hook", " by hook");
+const BY_SANDBOX: Localized = Localized::new(" par le sandbox", " by the sandbox");
+const BY_MODE: Localized = Localized::new(" par le mode de permission", " by the permission mode");
+const BY_PROMPT_TOOL: Localized =
+    Localized::new(" par l'outil de permission", " by the permission tool");
+const BY_POLICY: Localized = Localized::new(" par la politique", " by the policy");
+const UNANSWERED: Localized = Localized::new(" : personne pour répondre", ": nobody could answer");
 const EDITOR_FAILED: Localized = Localized::new(
     "L'éditeur n'a pas fini normalement : {}",
     "The editor did not end well: {}",
@@ -269,6 +278,22 @@ pub fn resume_keys(lang: Lang) -> &'static str {
 /// The user's editor could not start, or ended with an error.
 pub fn editor_failed(lang: Lang, error: &str) -> String {
     fill(EDITOR_FAILED, lang, error)
+}
+
+/// What refused a call, on the line under it: `Blocked` and who blocked (`by rule `, `by hook`,
+/// `by the sandbox`…); `None` when the person said no, which the call's own text tells.
+pub fn blocked(lang: Lang, refusal: &Refusal) -> Option<(&'static str, &'static str)> {
+    let by = match refusal {
+        Refusal::Person => return None,
+        Refusal::Rule { .. } => BY_RULE,
+        Refusal::Hook => BY_HOOK,
+        Refusal::Sandbox => BY_SANDBOX,
+        Refusal::Mode => BY_MODE,
+        Refusal::PromptTool => BY_PROMPT_TOOL,
+        Refusal::Unanswered => UNANSWERED,
+        Refusal::Policy => BY_POLICY,
+    };
+    Some((BLOCKED.get(lang), by.get(lang)))
 }
 
 /// The keys of Ctrl+O, while it is open.

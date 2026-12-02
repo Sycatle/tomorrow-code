@@ -8,12 +8,12 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use tmrw_config::Lang;
-use tmrw_core::{Activity, Change, RuleScope, Severity, StepState, Topic};
+use tmrw_core::{Activity, Change, Refusal, RuleScope, Severity, StepState, Topic};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Hint};
 use crate::config_panel::{Emphasis, Screen};
-use crate::conversation::{Entry, Level, Outcome, Shown, ToolCall, ToolState, Turn};
+use crate::conversation::{Denial, Entry, Level, Outcome, Shown, ToolCall, ToolState, Turn};
 use crate::inquiry::{self, Form, Page};
 use crate::links::Link;
 use crate::mode::ModeBadge;
@@ -824,9 +824,16 @@ fn tool_lines(
     }
     first.extend(counts.into_iter().flatten());
     let mut lines = vec![Line::from(first)];
-    if let ToolState::Denied(reason) = call.state() {
-        let style = Style::new().fg(theme.error);
-        lines.extend(block(&clean(reason), width, "    ⎿ ", style));
+    if let ToolState::Denied(denial) = call.state() {
+        match narration::blocked(lang, denial.by()) {
+            Some((blocked, by)) => {
+                lines.push(blocked_line(denial, blocked, by, width, theme));
+            }
+            None => {
+                let style = Style::new().fg(theme.error);
+                lines.extend(block(&clean(denial.reason()), width, "    ⎿ ", style));
+            }
+        }
     }
     if let Some(diff) = diff {
         lines.extend(diff_lines(diff.lines(), width, theme, lang));
@@ -836,6 +843,49 @@ fn tool_lines(
         lines.extend(test_lines(tests, width, theme, lang, first, links));
     }
     lines
+}
+
+/// Who refused a call, on one line under it: `Blocked by rule Bash(rm:*) · ~/.claude/settings.json`,
+/// or the source and the first line of what the model was told (a hook, the sandbox).
+fn blocked_line(
+    denial: &Denial,
+    blocked: &'static str,
+    by: &'static str,
+    width: usize,
+    theme: Theme,
+) -> Line<'static> {
+    let dim = Style::new().fg(theme.dim);
+    let mut spans = vec![
+        Span::styled("    ⎿  ", dim),
+        Span::styled(blocked, Style::new().fg(theme.error)),
+        Span::styled(by, dim),
+    ];
+    let (what, detail) = match denial.by() {
+        Refusal::Rule { rule, file } => (
+            clean(rule),
+            file.as_ref()
+                .map(|file| format!(" · {}", clean(&file.to_string_lossy()))),
+        ),
+        _ => {
+            let first = denial
+                .reason()
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty());
+            (
+                String::new(),
+                first.map(|line| format!(" · {}", clean(line))),
+            )
+        }
+    };
+    let room = width.saturating_sub(spans_width(&spans));
+    let what = wrap::truncate(&what, room);
+    let room = room.saturating_sub(what.width());
+    spans.push(Span::raw(what));
+    if let Some(detail) = detail.filter(|_| room > 3) {
+        spans.push(Span::styled(wrap::truncate(&detail, room), dim));
+    }
+    Line::from(spans)
 }
 
 /// How many columns `spans` take.
@@ -2622,6 +2672,54 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             screen.contains("⎿ tmrw cannot ask for approval yet"),
             "{screen}"
         );
+    }
+
+    #[test]
+    fn a_blocked_call_says_who_blocked_it_on_one_line() {
+        let mut app = app();
+        app.send("push it".into());
+        app.on_event(&tool_call(
+            "r",
+            "Bash",
+            serde_json::json!({"command": "git push --force"}),
+        ));
+        app.on_event(&Event::ToolResult {
+            session_id: session(),
+            id: "r".into(),
+            content: ToolContent::Text("Permission to use Bash has been denied.".into()),
+            is_error: true,
+            refusal: Some(Refusal::Rule {
+                rule: "Bash(git push --force:*)".into(),
+                file: Some("/home/me/.claude/settings.json".into()),
+            }),
+        });
+        app.on_event(&tool_call(
+            "h",
+            "Write",
+            serde_json::json!({"file_path": ".env"}),
+        ));
+        app.on_event(&Event::ToolResult {
+            session_id: session(),
+            id: "h".into(),
+            content: ToolContent::Text("\nno writes to .env\nsecond line".into()),
+            is_error: true,
+            refusal: Some(Refusal::Hook),
+        });
+
+        let screen = screen(&mut app, 100, 14);
+
+        assert!(
+            screen.contains(
+                "⎿  Blocked by rule Bash(git push --force:*) · /home/me/.claude/settings.json"
+            ),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("⎿  Blocked by hook · no writes to .env"),
+            "{screen}"
+        );
+        assert!(!screen.contains("second line"), "{screen}");
+        assert!(!screen.contains("has been denied"), "{screen}");
     }
 
     #[test]

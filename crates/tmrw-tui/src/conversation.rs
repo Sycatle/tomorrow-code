@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tmrw_core::{
-    Activity, Autocompact, Change, ContextChange, Delivery, EditDiff, Event, Plan, TestReport,
-    TurnRecap,
+    Activity, Autocompact, Change, ContextChange, Delivery, EditDiff, Event, Plan, Refusal,
+    TestReport, TurnRecap,
 };
 use tmrw_provider::{ContentBlock, Message, Role, ToolContent, Usage};
 
@@ -22,10 +22,29 @@ pub enum ToolState {
     Done(String),
     /// Holds the first line of the error.
     Failed(String),
-    /// The policy refused the call; holds the refusal as the model received it. A replayed
-    /// journal does not record the refusal, so it shows there as `Failed`.
-    Denied(String),
+    /// The policy refused the call. A replayed journal does not record the refusal, so it shows
+    /// there as `Failed`.
+    Denied(Box<Denial>),
     Cancelled,
+}
+
+/// A refusal of a call: what refused it, and what the model was told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Denial {
+    reason: String,
+    by: Refusal,
+}
+
+impl Denial {
+    /// The refusal as the model received it.
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+
+    /// What refused the call, as the core said: a rule and its file, a hook, the sandbox.
+    pub fn by(&self) -> &Refusal {
+        &self.by
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,13 +102,16 @@ impl ToolCall {
         &self.state
     }
 
-    fn finish(&mut self, text: &str, is_error: bool, denied: bool) {
-        if matches!(self.activity, Activity::Running { .. }) && !denied {
+    fn finish(&mut self, text: &str, is_error: bool, refusal: Option<&Refusal>) {
+        if matches!(self.activity, Activity::Running { .. }) && refusal.is_none() {
             self.tests = TestReport::read(text);
         }
-        self.state = match (is_error, denied) {
-            (true, true) => ToolState::Denied(text.trim().to_owned()),
-            (true, false) => ToolState::Failed(first_line(text)),
+        self.state = match (is_error, refusal) {
+            (true, Some(by)) => ToolState::Denied(Box::new(Denial {
+                reason: text.trim().to_owned(),
+                by: by.clone(),
+            })),
+            (true, None) => ToolState::Failed(first_line(text)),
             (false, _) => ToolState::Done(summarize_output(text)),
         };
     }
@@ -582,7 +604,7 @@ impl Conversation {
                     tool_use_id,
                     content,
                     is_error,
-                } => self.finish_tool(tool_use_id, content, *is_error, false),
+                } => self.finish_tool(tool_use_id, content, *is_error, None),
                 _ => {}
             }
         }
@@ -614,7 +636,7 @@ impl Conversation {
                 is_error,
                 refusal,
                 ..
-            } => self.finish_tool(id, content, *is_error, refusal.is_some()),
+            } => self.finish_tool(id, content, *is_error, refusal.as_ref()),
             Event::Delivered { text, delivery, .. } => match delivery {
                 Delivery::Steered => self.push(Entry::User(text.clone())),
                 Delivery::Turn => self.say(text.clone()),
@@ -832,7 +854,13 @@ impl Conversation {
         }
     }
 
-    fn finish_tool(&mut self, id: &str, content: &ToolContent, is_error: bool, denied: bool) {
+    fn finish_tool(
+        &mut self,
+        id: &str,
+        content: &ToolContent,
+        is_error: bool,
+        refusal: Option<&Refusal>,
+    ) {
         let found = self
             .entries
             .iter_mut()
@@ -845,7 +873,7 @@ impl Conversation {
         let Some((at, call)) = found else {
             return;
         };
-        call.finish(&content.text(), is_error, denied);
+        call.finish(&content.text(), is_error, refusal);
         let diff = call.diff().cloned();
         let tests = call.tests().cloned();
         self.touch(at);
@@ -1093,10 +1121,11 @@ mod tests {
         );
         conversation.apply(&result("b", "No such file\nat all", true), None);
 
-        assert_eq!(
-            tool(&conversation, 0).state(),
-            &ToolState::Denied("Bash needs approval, and tmrw cannot ask.".into())
-        );
+        let ToolState::Denied(denial) = tool(&conversation, 0).state() else {
+            panic!("{:?}", tool(&conversation, 0).state());
+        };
+        assert_eq!(denial.reason(), "Bash needs approval, and tmrw cannot ask.");
+        assert_eq!(denial.by(), &Refusal::Person);
         assert_eq!(
             tool(&conversation, 1).state(),
             &ToolState::Failed("No such file".into())
