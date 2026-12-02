@@ -330,7 +330,7 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "subagents = auto (4)  [default]\n"
+            "subagents = auto (7)  [default]\n"
         );
 
         run(

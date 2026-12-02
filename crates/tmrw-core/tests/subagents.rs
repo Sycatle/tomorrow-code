@@ -16,8 +16,8 @@ use tmrw_provider::{
     Role, SharedMessage, StopReason, StreamEvent, ToolSpec, Usage,
 };
 use tmrw_tools::{
-    Answer, Background, CALLER, Caller, Question, SubagentRun, Task, Tool, ToolRegistry, ask_user,
-    builtin_agents,
+    Answer, Background, CALLER, Caller, Question, SubagentLimits, SubagentRun, Task, Tool,
+    ToolRegistry, ask_user, builtin_agents,
 };
 use tokio::sync::mpsc;
 
@@ -355,6 +355,19 @@ impl Core {
             false,
             "claude-sonnet-5-5",
             Background::with_limit(subagents),
+            None,
+        )
+    }
+
+    /// Subagents within `limits`.
+    fn start_within(provider: Arc<Router>, dir: &std::path::Path, limits: SubagentLimits) -> Self {
+        Self::build(
+            provider,
+            dir,
+            Project::Subagents(None),
+            false,
+            PARENT_MODEL,
+            Background::with_limits(limits),
             None,
         )
     }
@@ -821,7 +834,7 @@ async fn an_api_error_in_a_subagent_comes_back_as_an_error_result_and_the_sessio
 }
 
 #[tokio::test]
-async fn a_subagent_may_launch_one_more_layer_and_no_further() {
+async fn with_a_depth_of_two_a_subagent_may_launch_one_more_layer_and_no_further() {
     let dir = tempfile::tempdir().unwrap();
     // The two layers are told apart by their prompt, the first text of their conversation.
     let router = Router::new(|request| {
@@ -838,7 +851,7 @@ async fn a_subagent_may_launch_one_more_layer_and_no_further() {
             _ => text("level 2 report"),
         })
     });
-    let mut core = Core::start(router.clone(), dir.path());
+    let mut core = Core::start_within(router.clone(), dir.path(), SubagentLimits::new(20, 2));
 
     core.prompt("go").await;
     let events = core.turn().await;
@@ -863,7 +876,12 @@ async fn a_subagent_may_launch_one_more_layer_and_no_further() {
             core.task.call(task_input("Explore", "again")),
         )
         .await;
-    assert!(beyond.unwrap_err().contains("beyond 2 layers"));
+    assert_eq!(
+        beyond.unwrap_err(),
+        "Subagent nesting limit reached (depth 2 of 2). Complete this task directly using your \
+         tools instead of spawning another agent. If the user explicitly requested deeper \
+         nesting, ask them to raise CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH."
+    );
 }
 
 #[tokio::test]
@@ -918,7 +936,7 @@ async fn a_background_subagent_returns_an_id_and_its_result_reaches_the_parent()
 }
 
 #[tokio::test]
-async fn at_most_four_subagents_run_at_once() {
+async fn beyond_the_concurrent_limit_a_launch_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let router = Router::new(|request| {
         if &*request.system != "parent system" {
@@ -936,7 +954,7 @@ async fn at_most_four_subagents_run_at_once() {
             .collect();
         Some(reply(calls, StopReason::ToolUse))
     });
-    let mut core = Core::start(router.clone(), dir.path());
+    let mut core = Core::start_within(router.clone(), dir.path(), SubagentLimits::new(4, 3));
 
     core.prompt("go").await;
     let mut results = Vec::new();

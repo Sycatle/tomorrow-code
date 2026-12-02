@@ -68,7 +68,7 @@ pub use skill::{Expansion, ExtensionRoots, Form, Injector, Refusal, Skill, Skill
 pub use structured_output::StructuredOutput;
 pub use task::{
     AgentDef, Background, CALLER, Caller, Finished, MAX_CONCURRENT, MAX_DEPTH, Slot, Started,
-    SubagentRun, SubagentRunner, Task, builtin_agents, load_agents, parse_agent,
+    SubagentLimits, SubagentRun, SubagentRunner, Task, builtin_agents, load_agents, parse_agent,
 };
 pub use tasks::{
     CompletionGate, CreationGate, TaskBoards, TaskCreate, TaskGet, TaskList, TaskSummary,

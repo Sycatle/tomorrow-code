@@ -7,7 +7,7 @@ use tmrw_mcp::{
     Control, ListMcpResources, Manager, ReadMcpResource, Roster, Settings, Status,
     WaitForMcpServers,
 };
-use tmrw_tools::{Background, DeferredTools, Shells, Tool};
+use tmrw_tools::{Background, DeferredTools, Shells, SubagentLimits, Tool};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -88,7 +88,7 @@ impl Services {
         settings: Settings,
         guard: &Guard,
         startup: Startup,
-        subagents: usize,
+        subagents: SubagentLimits,
     ) -> Result<(Self, Vec<String>), String> {
         let upfront = settings
             .env
@@ -121,7 +121,7 @@ impl Services {
         pump.drain();
         let pump = tokio::spawn(pump.run());
 
-        let background = Background::with_limit(subagents);
+        let background = Background::with_limits(subagents);
         let shells = Shells::announced(tmrw_tools::scratch_dir().join("tasks"), background.clone());
         let services = Self {
             mcp,

@@ -332,7 +332,10 @@ impl Harness {
         let guard = Guard::new(&permissions, hooks);
         permissions.gate_skills(extensions.skills.gated());
         let skills = extensions.skills.clone();
-        let subagents = crate::settings::subagent_limit(&env.cwd, &env.vars);
+        let subagents = tmrw_tools::SubagentLimits::from_vars(
+            &env.vars,
+            crate::settings::subagent_limit(&env.cwd, &env.vars),
+        );
         let cache_ttl = cache_ttl::read(&project_root, config_dir.as_deref(), &env.vars);
         // Read once, at the start: the journal keeps the block and a resume sends it as it was.
         let environment = Environment::new(&Surroundings::probe(

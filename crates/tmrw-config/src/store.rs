@@ -776,8 +776,8 @@ mod tests {
 
         let effective = store.get("subagents", None).unwrap();
         assert_eq!(effective.value(), Some(&json!("auto")));
-        assert_eq!(effective.resolved(), Some(&json!(4)));
-        assert_eq!(effective.shown(), "auto (4)");
+        assert_eq!(effective.resolved(), Some(&json!(7)));
+        assert_eq!(effective.shown(), "auto (7)");
         assert_eq!(effective.typed(), "auto");
         assert_eq!(
             store.get("local_model", None).unwrap().shown(),
@@ -798,7 +798,7 @@ mod tests {
 
         // Back to auto, in the project: the more specific scope leaves it to the machine again.
         store.set("subagents", "auto", &Scope::Project).unwrap();
-        assert_eq!(store.get("subagents", None).unwrap().shown(), "auto (4)");
+        assert_eq!(store.get("subagents", None).unwrap().shown(), "auto (7)");
     }
 
     #[test]
@@ -829,6 +829,6 @@ mod tests {
 
         assert_eq!(tuning.workers(), 1);
         assert_eq!(tuning.local_model(), Some("llama3.2:1b"));
-        assert_eq!(tuning.subagents(), 4);
+        assert_eq!(tuning.subagents(), 7);
     }
 }

@@ -76,7 +76,7 @@ Detected machine
   rg: missing
   ollama: 0.3.12
 Resolved values
-  Concurrent subagents: 6
+  Concurrent subagents: 16
   Worker threads: 4
   Memory reserve: 3.1 GiB
   Recommended local model: qwen2.5-coder:7b

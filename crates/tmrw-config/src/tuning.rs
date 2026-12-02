@@ -7,6 +7,8 @@ use crate::machine::Machine;
 
 /// A subagent's share of the memory: a model call and the tools it runs, builds included.
 const SUBAGENT_MB: u64 = 1024;
+/// The subagents Claude Code 2.1.330 runs at once (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`).
+const CLAUDE_CODE_SUBAGENTS: usize = 20;
 const MIN_RESERVE_MB: u64 = 1024;
 const MAX_RESERVE_MB: u64 = 4096;
 const MIN_DISK_ALERT_MB: u64 = 1024;
@@ -69,15 +71,14 @@ impl Tuning {
         }
     }
 
-    /// One subagent per two cores, up to 8, and as many as the memory beyond the reserve holds;
-    /// at least one.
+    /// Claude Code's 20, or as many as the memory beyond the reserve holds; at least one. A
+    /// subagent mostly waits for its model: the cores do not bound it.
     fn subagents_for(machine: &Machine, reserve_mb: u64) -> usize {
-        let by_cores = (machine.cpus() / 2).clamp(1, 8);
         let by_memory = machine.memory().map_or(usize::MAX, |memory| {
             let room = memory.available_mb().saturating_sub(reserve_mb);
             usize::try_from(room / SUBAGENT_MB).unwrap_or(usize::MAX)
         });
-        by_cores.min(by_memory).max(1)
+        CLAUDE_CODE_SUBAGENTS.min(by_memory).max(1)
     }
 
     /// The biggest model that fits in the VRAM, or without a GPU in the memory available beyond
@@ -155,7 +156,11 @@ mod tests {
         let roomy = Tuning::automatic(&machine(8, 16_000, 9_000, None));
         assert_eq!(roomy.workers(), 4);
         assert_eq!(roomy.memory_reserve_mb(), 1600);
-        assert_eq!(roomy.subagents(), 4, "four cores' worth, memory has room");
+        assert_eq!(
+            roomy.subagents(),
+            7,
+            "7400 MB beyond the reserve hold seven"
+        );
 
         let tight = Tuning::automatic(&machine(16, 8_000, 3_000, None));
         assert_eq!(tight.memory_reserve_mb(), 1024);
@@ -165,7 +170,7 @@ mod tests {
         assert_eq!((small.workers(), small.subagents()), (2, 1));
 
         let big = Tuning::automatic(&machine(64, 256_000, 200_000, None));
-        assert_eq!((big.workers(), big.subagents()), (4, 8));
+        assert_eq!((big.workers(), big.subagents()), (4, 20), "Claude Code's");
         assert_eq!(big.memory_reserve_mb(), 4096);
         assert_eq!(big.disk_alert_mb(), 5120);
     }
@@ -241,6 +246,6 @@ mod tests {
             assert!(setting.kind().can_be_auto(), "{key}");
         }
         assert_eq!(tuning.value("account"), None);
-        assert_eq!(tuning.value("subagents"), Some(json!(4)));
+        assert_eq!(tuning.value("subagents"), Some(json!(7)));
     }
 }

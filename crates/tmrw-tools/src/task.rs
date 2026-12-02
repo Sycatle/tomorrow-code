@@ -19,12 +19,53 @@ use crate::plugin::PluginParts;
 use crate::skill::ExtensionRoots;
 use crate::{Tool, parse_input};
 
-/// Subagent layers below the main conversation: a subagent may launch one, which may not launch
-/// another.
-pub const MAX_DEPTH: u32 = 2;
-/// Subagents running at once, foreground and background, across the whole session, when the
-/// session does not set its own limit (the `subagents` setting).
-pub const MAX_CONCURRENT: usize = 4;
+/// Subagent layers below the main conversation, as in Claude Code 2.1.330: the agents of the
+/// third layer launch none.
+pub const MAX_DEPTH: u32 = 3;
+/// Subagents running at once, foreground and background, across the whole session, as in Claude
+/// Code 2.1.330, when nothing sets another limit.
+pub const MAX_CONCURRENT: usize = 20;
+
+/// How many subagents run at once and how deep they nest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubagentLimits {
+    concurrent: usize,
+    depth: u32,
+}
+
+impl Default for SubagentLimits {
+    fn default() -> Self {
+        Self::new(MAX_CONCURRENT, MAX_DEPTH)
+    }
+}
+
+impl SubagentLimits {
+    /// At least one subagent at a time; a depth of 0 lets the main conversation launch none.
+    pub fn new(concurrent: usize, depth: u32) -> Self {
+        Self {
+            concurrent: concurrent.max(1),
+            depth,
+        }
+    }
+
+    /// `concurrent` subagents at once and Claude Code's depth, unless
+    /// `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` or `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` say
+    /// otherwise.
+    pub fn from_vars(vars: &HashMap<String, String>, concurrent: usize) -> Self {
+        let number = |key: &str| vars.get(key).and_then(|value| value.trim().parse().ok());
+        Self::new(
+            number("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS").unwrap_or(concurrent),
+            number("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH")
+                .and_then(|depth: usize| u32::try_from(depth).ok())
+                .unwrap_or(MAX_DEPTH),
+        )
+    }
+
+    /// Whether an agent at `depth` (0 for the main conversation) may launch subagents.
+    pub fn may_launch(&self, depth: u32) -> bool {
+        depth < self.depth
+    }
+}
 /// A report longer than this is cut: it costs the parent's context, not the subagent's.
 const MAX_REPORT_CHARS: usize = 20_000;
 const GENERAL_PURPOSE: &str = "general-purpose";
@@ -640,7 +681,7 @@ pub trait SubagentRunner: Send + Sync {
 /// The subagents of a session tree that run in the background, and the limit on running ones.
 pub struct Background {
     state: Mutex<State>,
-    limit: usize,
+    limits: SubagentLimits,
     /// Whether a session whose turn ended takes the reports of its monitors in turns of their
     /// own ([`Self::wake_between_turns`]).
     between_turns: std::sync::atomic::AtomicBool,
@@ -839,16 +880,20 @@ impl Drop for Slot {
 }
 
 impl Background {
-    /// With the default limit, [`MAX_CONCURRENT`].
+    /// With Claude Code's limits.
     pub fn new() -> Arc<Self> {
-        Self::with_limit(MAX_CONCURRENT)
+        Self::with_limits(SubagentLimits::default())
     }
 
-    /// Lets `limit` subagents run at once (at least one).
+    /// Lets `limit` subagents run at once (at least one), nested as deep as Claude Code's.
     pub fn with_limit(limit: usize) -> Arc<Self> {
+        Self::with_limits(SubagentLimits::new(limit, MAX_DEPTH))
+    }
+
+    pub fn with_limits(limits: SubagentLimits) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::default(),
-            limit: limit.max(1),
+            limits,
             between_turns: std::sync::atomic::AtomicBool::new(false),
             posted: Notify::new(),
         })
@@ -870,7 +915,12 @@ impl Background {
 
     /// Subagents that may run at once.
     pub fn limit(&self) -> usize {
-        self.limit
+        self.limits.concurrent
+    }
+
+    /// Whether an agent at `depth` (0 for the main conversation) may launch subagents.
+    pub fn may_launch(&self, depth: u32) -> bool {
+        self.limits.may_launch(depth)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -881,11 +931,12 @@ impl Background {
 
     fn acquire(self: &Arc<Self>) -> Result<Slot, String> {
         let mut state = self.lock();
-        if state.running >= self.limit {
+        if state.running >= self.limits.concurrent {
             return Err(format!(
-                "Concurrent subagent limit reached (at most {} at once, all running). Do not \
-                 retry now: wait for a running agent to finish, or do the work yourself.",
-                self.limit
+                "Concurrent subagent limit reached. You can run {} subagents at once. Do not \
+                 retry. If the user wants more concurrent subagents, ask them to increase \
+                 CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS.",
+                self.limits.concurrent
             ));
         }
         state.running += 1;
@@ -1100,10 +1151,13 @@ impl Task {
             ));
         };
         let parent = CALLER.try_with(Caller::clone).unwrap_or_default();
-        if parent.depth >= MAX_DEPTH {
+        if !self.background.may_launch(parent.depth) {
             return Err(format!(
-                "Subagents cannot launch subagents beyond {MAX_DEPTH} layers: do the work \
-                 yourself and return one report."
+                "Subagent nesting limit reached (depth {} of {}). Complete this task directly \
+                 using your tools instead of spawning another agent. If the user explicitly \
+                 requested deeper nesting, ask them to raise \
+                 CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH.",
+                parent.depth, self.background.limits.depth
             ));
         }
         let slot = self.background.acquire()?;
@@ -1580,7 +1634,37 @@ mod tests {
     }
 
     #[test]
-    fn at_most_four_subagents_run_at_once() {
+    fn the_variables_of_claude_code_set_the_limits() {
+        let vars = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<HashMap<_, _>>()
+        };
+        assert_eq!(
+            SubagentLimits::from_vars(&vars(&[]), 7),
+            SubagentLimits::new(7, 3)
+        );
+        let set = SubagentLimits::from_vars(
+            &vars(&[
+                ("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", "30"),
+                ("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", " 1"),
+            ]),
+            7,
+        );
+        assert_eq!(set, SubagentLimits::new(30, 1));
+        assert!(set.may_launch(0) && !set.may_launch(1));
+        let claude_code = SubagentLimits::default();
+        assert!(claude_code.may_launch(2) && !claude_code.may_launch(3));
+        let junk = vars(&[("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", "many")]);
+        assert_eq!(
+            SubagentLimits::from_vars(&junk, 7),
+            SubagentLimits::new(7, 3)
+        );
+    }
+
+    #[test]
+    fn at_most_twenty_subagents_run_at_once() {
         let background = Background::new();
         let slots = (0..MAX_CONCURRENT)
             .map(|_| background.acquire().unwrap())
@@ -1601,7 +1685,10 @@ mod tests {
         let two = Background::with_limit(2);
         let held = [two.acquire().unwrap(), two.acquire().unwrap()];
         let refusal = two.acquire().err().unwrap();
-        assert!(refusal.contains("at most 2 at once"), "{refusal}");
+        assert!(
+            refusal.contains("You can run 2 subagents at once"),
+            "{refusal}"
+        );
         drop(held);
 
         let none = Background::with_limit(0);

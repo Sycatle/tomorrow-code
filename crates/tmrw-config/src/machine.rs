@@ -537,7 +537,7 @@ mod tests {
         assert!(text.contains("git: 2.43.0"));
         assert!(text.contains("rg: present"));
         assert!(text.contains("docker: missing"));
-        assert!(text.contains("Concurrent subagents: 4"));
+        assert!(text.contains("Concurrent subagents: 7"));
         let problems = text.split("Problems\n").nth(1).expect("a problems section");
         assert!(problems.contains("bwrap is not installed"), "{problems}");
         assert!(

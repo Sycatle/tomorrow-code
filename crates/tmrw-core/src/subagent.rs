@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use tmrw_context::{AgentRole, ContextPolicy};
 use tmrw_provider::{ANTHROPIC, CacheMode, Effort, ErrorKind, Provider, Usage, route};
 use tmrw_tools::{
-    Background, MAX_DEPTH, OnBehalfOf, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry,
+    Background, OnBehalfOf, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry,
     current_approver,
 };
 use tokio::sync::mpsc;
@@ -177,7 +177,7 @@ impl Subagents {
         })
     }
 
-    /// The `Task` tool that subagents get as well, until they reach [`MAX_DEPTH`].
+    /// The `Task` tool that subagents get as well, down to the depth of the session's limits.
     pub fn install(&self, task: &Arc<dyn Tool>) {
         // Installing twice keeps the first tool.
         let _ = self.task.set(Arc::downgrade(task));
@@ -185,7 +185,7 @@ impl Subagents {
 
     fn registry(&self, run: &SubagentRun, depth: u32, deferred_tools: bool) -> ToolRegistry {
         let mut tools = self.host.tools();
-        if depth < MAX_DEPTH
+        if self.background.may_launch(depth)
             && let Some(task) = self.task.get().and_then(Weak::upgrade)
         {
             tools.register_shared(task);

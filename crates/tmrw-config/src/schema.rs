@@ -514,14 +514,16 @@ static SETTINGS: [Setting; 11] = [
     Setting::new(
         "subagents",
         Group::Agents,
-        Kind::AutoInteger { min: 1, max: 16 },
+        Kind::AutoInteger { min: 1, max: 64 },
         USER_AND_PROJECT,
         Localized::new("Sous-agents simultanés", "Concurrent subagents"),
         Localized::new(
-            "Sous-agents qui tournent en même temps dans une session. `auto` suit les cœurs et \
-             la mémoire disponible au-delà de la réserve.",
-            "Subagents that run at the same time in a session. `auto` follows the cores and the \
-             memory available beyond the reserve.",
+            "Sous-agents qui tournent en même temps dans une session. `auto` en permet 20 comme \
+             Claude Code, moins si la mémoire disponible au-delà de la réserve n'y suffit pas ; \
+             `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` l'emporte.",
+            "Subagents that run at the same time in a session. `auto` allows 20 as Claude Code \
+             does, fewer when the memory available beyond the reserve does not hold them; \
+             `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` wins.",
         ),
     ),
     Setting::new(
