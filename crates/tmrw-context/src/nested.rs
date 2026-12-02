@@ -1,9 +1,10 @@
 //! The instruction files Claude Code 2.1.330 reads as the session reads files, after the context
 //! message: the `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules` and `CLAUDE.local.md` of the
 //! directories between the project root and a file, when they are not above the working
-//! directory, and the rules whose `paths:` match the file. Each is delivered once in a session.
+//! directory, and the rules whose `paths:` match the file. Each is delivered once in a session; a
+//! resumed session delivers again, as Claude Code does, only those that changed since.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -20,6 +21,8 @@ pub struct Nested {
     rules: Vec<Rule>,
     /// The directories whose files were read.
     scanned: HashSet<PathBuf>,
+    /// The files a resumed conversation delivered, as it delivered them, not met again yet.
+    recalled: HashMap<PathBuf, String>,
 }
 
 /// A rule with `paths:` and its globs, read with the syntax of `.gitignore`.
@@ -67,18 +70,33 @@ impl Nested {
                 .filter_map(Rule::new)
                 .collect(),
             scanned: HashSet::new(),
+            recalled: HashMap::new(),
         }
     }
 
-    /// Counts the files a notice of the past delivered (`--continue`, `--resume`).
+    /// Takes up the files a notice of the past delivered (`--continue`, `--resume`): when the
+    /// session meets one again, it is delivered again only if its content changed since, as
+    /// Claude Code compares it with the copy its transcript holds. A copy that runs into what
+    /// another reminder of the same notice says never equals the file: it is delivered again
+    /// rather than missed.
     pub fn recall(&mut self, notice: &str) {
-        for line in notice.lines() {
-            if let Some(path) = line
+        let lines = notice.lines().collect::<Vec<_>>();
+        let heading = |at: usize| {
+            let path = lines[at]
                 .strip_prefix(OPENING)
-                .and_then(|rest| rest.strip_suffix(':'))
-            {
-                self.reader.mark(Path::new(path));
-            }
+                .and_then(|rest| rest.strip_suffix(':'))?;
+            // The copy follows on the next line; a notice of a change leaves a blank one.
+            let opens = (at == 0 || lines[at - 1].is_empty())
+                && lines.get(at + 1).is_some_and(|line| !line.is_empty());
+            opens.then_some(path)
+        };
+        let starts = (0..lines.len())
+            .filter_map(|at| heading(at).map(|path| (at, path)))
+            .collect::<Vec<_>>();
+        for (n, (at, path)) in starts.iter().enumerate() {
+            let end = starts.get(n + 1).map_or(lines.len(), |(next, _)| next - 1);
+            let copy = lines[at + 1..end].join("\n");
+            self.recalled.insert(PathBuf::from(path), copy);
         }
     }
 
@@ -110,7 +128,9 @@ impl Nested {
         for rule in matched {
             self.reader.read(&rule.file.path, rule.file.scope, 0);
         }
-        let files = self.reader.take_files();
+        let mut files = self.reader.take_files();
+        // A recalled copy is compared once: met again, the file is followed as any other.
+        files.retain(|file| self.recalled.remove(&file.path).as_ref() != Some(&file.content));
         if files.is_empty() {
             return None;
         }
@@ -217,15 +237,50 @@ mod tests {
     }
 
     #[test]
-    fn a_resumed_session_does_not_deliver_again() {
+    fn a_resumed_session_delivers_again_only_what_changed() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        write(&root.join("a/CLAUDE.md"), "in a");
+        fs::create_dir(root.join(".git")).unwrap();
+        let (a, b, rule) = (
+            root.join("a/CLAUDE.md"),
+            root.join("b/CLAUDE.md"),
+            root.join(".claude/rules/rust.md"),
+        );
+        write(&a, "in a\n\nsecond paragraph");
+        write(&b, "in b");
+        write(&rule, "---\npaths: \"**/*.rs\"\n---\nUse anyhow.");
+        let told = format!(
+            "These instruction files changed:\n\nContents of {} (project instructions, checked \
+             into the codebase):\n\nroot\n\nContents of {}:\nin a\n\nsecond paragraph\n\n\
+             Contents of {}:\nUse anyhow.\n\nContents of {}:\nin b\n\nOther reminder.",
+            root.join("CLAUDE.md").display(),
+            a.display(),
+            rule.display(),
+            b.display()
+        );
+
         let mut nested = open(&root);
-        nested.recall(&format!(
-            "Contents of {}:\nin a",
-            root.join("a/CLAUDE.md").display()
-        ));
+        nested.recall(&told);
         assert_eq!(nested.read(&root.join("a/x.rs")), None);
+
+        // Changed while no session ran: delivered again in full, once.
+        write(&a, "in a");
+        write(&rule, "---\npaths: \"**/*.rs\"\n---\nUse thiserror.");
+        let mut nested = open(&root);
+        nested.recall(&told);
+        assert_eq!(
+            nested.read(&root.join("a/x.rs")).unwrap(),
+            format!(
+                "Contents of {}:\nin a\n\nContents of {}:\nUse thiserror.",
+                a.display(),
+                rule.display()
+            )
+        );
+        assert_eq!(nested.read(&root.join("a/y.rs")), None);
+        // A copy that runs into another reminder is delivered again rather than missed.
+        assert_eq!(
+            nested.read(&root.join("b/x.txt")).unwrap(),
+            format!("Contents of {}:\nin b", b.display())
+        );
     }
 }
