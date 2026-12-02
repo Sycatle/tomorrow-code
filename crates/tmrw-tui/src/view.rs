@@ -14,9 +14,10 @@ use unicode_width::UnicodeWidthStr;
 use crate::app::{App, Hint};
 use crate::config_panel::{Emphasis, Screen};
 use crate::conversation::{Entry, Level, Outcome, Shown, ToolCall, ToolState, Turn};
+use crate::inquiry::{self, Form, Page};
 use crate::mode::ModeBadge;
 use crate::narration;
-use crate::permission::{CallChoice, Choice, EnterChoice, InquiryChoice, PlanChoice};
+use crate::permission::{CallChoice, Choice, EnterChoice, PlanChoice};
 use crate::shell::ShellOutput;
 use crate::theme::Theme;
 use crate::wrap;
@@ -914,12 +915,12 @@ fn dialog_rows(
 ) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
     let dialog = app.dialog();
     let theme = app.theme();
+    if let Some(form) = dialog.form() {
+        return form_rows(app, form, width, height);
+    }
     let Some(question) = dialog.question() else {
         return (Vec::new(), None);
     };
-    if dialog.inquiry().is_some() {
-        return inquiry_rows(app, width);
-    }
     let (place, total) = dialog.position();
     let topic = &question.topic;
     let mut title = match topic {
@@ -958,7 +959,6 @@ fn dialog_rows(
             Choice::ExitPlan(PlanChoice::AcceptEdits) => "Yes, auto-accept edits".to_owned(),
             Choice::ExitPlan(PlanChoice::Manual) => "Yes, manually approve edits".to_owned(),
             Choice::ExitPlan(PlanChoice::KeepPlanning) => "No, keep planning".to_owned(),
-            Choice::Inquiry(_) => continue,
         };
         let (mark, style) = match at == dialog.selected() {
             true => ("❯", Style::new().fg(theme.accent)),
@@ -1094,86 +1094,332 @@ fn plan_rows(
         .collect()
 }
 
-/// The rows of the question of an inquiry shown: its header and place, the question, the options
-/// with their descriptions (checked or not when several may be picked), the answer of one's own
-/// and, then, the text being typed.
-fn inquiry_rows(app: &App, width: usize) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
-    let dialog = app.dialog();
+/// Under this many columns, the preview of an option goes under the list rather than beside it.
+const PREVIEW_BESIDE: usize = 120;
+
+/// The rows of the form of the agents' questions, at most about `height`, and where the cursor
+/// is: the bar of tabs, who asks and while doing what, then the question shown or the review.
+fn form_rows(
+    app: &App,
+    form: &Form,
+    width: usize,
+    height: usize,
+) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
     let theme = app.theme();
-    let Some((question, place, count)) = dialog.inquiry() else {
-        return (Vec::new(), None);
+    let lang = app.lang();
+    let full = width.max(1);
+    let dim_style = Style::new().fg(theme.dim);
+    let mut rows = vec![
+        tab_bar(form, full, theme, lang),
+        origin_line(app, form, full),
+    ];
+    let question = match form.page() {
+        Some(Page::Question(question)) => question,
+        Some(Page::Review) => {
+            rows.extend(review_rows(form, full, theme, lang));
+            return (rows, None);
+        }
+        None => return (rows, None),
     };
-    let bold = Style::new().add_modifier(Modifier::BOLD);
-    let mut title = format!("[{}]", clean(&question.header));
-    if count > 1 {
-        title.push_str(&format!(" · {place} of {count}"));
-    }
-    if let Some(agent) = dialog.question().and_then(|asked| asked.agent.as_ref()) {
-        title.push_str(&format!(" · asked by the {} agent", clean(agent)));
-    }
-    let (_, waiting) = dialog.position();
-    if waiting > 1 {
-        title.push_str(&format!(" · {} more waiting", waiting - 1));
-    }
-    let mut rows = vec![Line::from(Span::styled(
-        wrap::truncate(&title, width.max(1)),
-        bold.fg(theme.accent),
-    ))];
     rows.extend(
-        wrap::words(&clean(&question.question), width.saturating_sub(2).max(1))
+        wrap::words(&clean(&question.question), full)
             .into_iter()
-            .map(|text| Line::from(Span::styled(format!("  {text}"), bold))),
+            .map(|text| Line::styled(text, Style::new().bold())),
     );
-    for (at, choice) in dialog.choices().into_iter().enumerate() {
-        let label = match choice {
-            Choice::Inquiry(InquiryChoice::Pick(option)) => {
-                let option = &question.options[option];
-                let check = match (question.multi_select, dialog.is_checked(at)) {
-                    (false, _) => "",
-                    (true, true) => "[x] ",
-                    (true, false) => "[ ] ",
-                };
-                format!(
-                    "{check}{} · {}",
-                    clean(&option.label),
-                    clean(&option.description)
-                )
+    rows.push(Line::default());
+    let previews = question
+        .options
+        .iter()
+        .any(|option| option.preview.is_some());
+    let beside = previews && width >= PREVIEW_BESIDE;
+    let column = match beside {
+        true => (width * 2 / 5).max(1),
+        false => full,
+    };
+    // The list, the field and the note: the left column when the preview stands beside.
+    let mut list = Vec::new();
+    let recommended = inquiry::recommended(question);
+    for (at, option) in question.options.iter().enumerate() {
+        let selected = at == form.selected();
+        let mark = match selected {
+            true => Span::styled("❯ ", Style::new().fg(theme.accent)),
+            false => Span::raw("  "),
+        };
+        let check = match (question.multi_select, form.is_checked(at)) {
+            (false, _) => "",
+            (true, true) => "[x] ",
+            (true, false) => "[ ] ",
+        };
+        let label = format!("{check}{}. {}", at + 1, clean(inquiry::bare_label(option)));
+        let rec = recommended.is_some_and(|recommended| std::ptr::eq(recommended, option));
+        let tail = match rec {
+            true => format!("  {}", narration::recommended(lang)),
+            false => String::new(),
+        };
+        let room = column.saturating_sub(2 + tail.width()).max(1);
+        let label_style = match selected {
+            true => Style::new().fg(theme.accent),
+            false => Style::new(),
+        };
+        let mut spans = vec![
+            mark,
+            Span::styled(wrap::truncate(&label, room), label_style),
+        ];
+        if rec {
+            spans.push(Span::styled(tail, Style::new().fg(theme.ok)));
+        }
+        list.push(Line::from(spans));
+        if !option.description.trim().is_empty() {
+            list.push(Line::styled(
+                wrap::truncate(&format!("     {}", clean(&option.description)), column),
+                dim_style,
+            ));
+        }
+        if selected && let Some(note) = form.note() {
+            list.push(Line::from(vec![
+                Span::styled("     ✎ ", Style::new().fg(theme.accent)),
+                Span::raw(wrap::truncate(
+                    &clean(note),
+                    column.saturating_sub(7).max(1),
+                )),
+            ]));
+        }
+    }
+    if question.multi_select {
+        let at = question.options.len();
+        let selected = at == form.selected();
+        let mark = if selected { "❯ " } else { "  " };
+        let style = match selected {
+            true => Style::new().fg(theme.accent),
+            false => Style::new(),
+        };
+        let label = narration::next(lang, !form.has_tabs());
+        list.push(Line::styled(format!("{mark}{}. {label}", at + 1), style));
+    }
+    let typed = form.typed();
+    let lead = "  › ";
+    let field = match typed.is_empty() {
+        true => Line::from(vec![
+            Span::raw(lead),
+            Span::styled(narration::type_something(lang), dim_style),
+        ]),
+        false => Line::from(format!(
+            "{lead}{}",
+            wrap::truncate(
+                &clean(typed),
+                column.saturating_sub(lead.width() + 1).max(1)
+            )
+        )),
+    };
+    let field_row = list.len();
+    let field_col = lead.width() + wrap::truncate(&clean(typed), column).width();
+    list.push(field);
+    // Where the cursor is in the list: in the note while it is written, else in the field.
+    let note_row = list.iter().position(|line| {
+        line.spans
+            .first()
+            .is_some_and(|span| span.content.as_ref() == "     ✎ ")
+    });
+    let cursor = match (form.noting(), note_row) {
+        (true, Some(row)) => (row, list[row].width()),
+        _ => (field_row, field_col),
+    };
+    let preview = question
+        .options
+        .get(form.selected())
+        .and_then(|option| option.preview.as_deref())
+        .unwrap_or_default();
+    let keys = dim(
+        narration::form_keys(lang, form.has_tabs(), form.noting(), form.recommendations()),
+        theme,
+    );
+    let offset = rows.len();
+    if beside {
+        let right = width.saturating_sub(column + 3).max(1);
+        let preview_rows = preview
+            .lines()
+            .map(|line| wrap::truncate(&clean(line), right))
+            .collect::<Vec<_>>();
+        let room = height.saturating_sub(offset + 2).max(list.len());
+        let count = list.len().max(preview_rows.len().min(room));
+        let mut preview_rows = preview_rows.into_iter();
+        for at in 0..count {
+            let mut line = list.get(at).cloned().unwrap_or_default();
+            let pad = column.saturating_sub(line.width()) + 3;
+            line.spans.push(Span::raw(" ".repeat(pad)));
+            if let Some(text) = preview_rows.next() {
+                line.spans.push(Span::raw(text));
             }
-            Choice::Inquiry(InquiryChoice::Other) => "Other: type your own answer".to_owned(),
-            Choice::Inquiry(InquiryChoice::Done) => "Send the options checked".to_owned(),
-            _ => continue,
-        };
-        let (mark, style) = match at == dialog.selected() {
-            true => ("❯", Style::new().fg(theme.accent)),
-            false => (" ", Style::new()),
-        };
-        rows.push(Line::from(Span::styled(
-            wrap::truncate(&format!("{mark} {}. {label}", at + 1), width.max(1)),
-            style,
-        )));
-    }
-    let mut cursor = None;
-    if let Some(text) = dialog.instruction() {
-        let lead = "  Your answer: ";
-        let tail = wrap::truncate(text, width.saturating_sub(lead.width() + 1).max(1));
-        cursor = Some((rows.len(), lead.width() + tail.width()));
-        rows.push(Line::from(format!("{lead}{tail}")));
-        rows.push(dim(
-            "  Enter sends · Esc leaves the questions unanswered",
-            theme,
-        ));
-    } else if question.multi_select {
-        rows.push(dim(
-            "  ↑/↓ choose · Enter checks or sends · Esc leaves the questions unanswered",
-            theme,
-        ));
+            rows.push(line);
+        }
     } else {
-        rows.push(dim(
-            "  ↑/↓ choose · Enter answers · Esc leaves the questions unanswered",
-            theme,
+        rows.extend(list);
+        if previews {
+            rows.push(Line::styled(
+                format!("  {}", "─".repeat(full.min(40))),
+                dim_style,
+            ));
+            let room = height.saturating_sub(rows.len() + 2).max(1);
+            rows.extend(preview.lines().take(room).map(|line| {
+                Line::raw(format!(
+                    "  {}",
+                    wrap::truncate(&clean(line), full.saturating_sub(2).max(1))
+                ))
+            }));
+        }
+    }
+    rows.push(Line::default());
+    rows.push(keys);
+    (rows, Some((cursor.0 + offset, cursor.1)))
+}
+
+/// `←  ☒ Library   ☐ Targets   ✔ Submit  →`, the tab shown in the tint of the selection; a lone
+/// question has its header alone.
+fn tab_bar(form: &Form, width: usize, theme: Theme, lang: Lang) -> Line<'static> {
+    let current = Style::new().bg(theme.selection).bold();
+    let dim_style = Style::new().fg(theme.dim);
+    let mut spans = Vec::new();
+    if form.has_tabs() {
+        spans.push(Span::styled("←  ", dim_style));
+    }
+    for tab in form.tabs() {
+        let box_ = if tab.answered { "☒" } else { "☐" };
+        let agent = tab
+            .agent
+            .map(|agent| match agent.is_empty() {
+                true => format!("{}: ", narration::main_agent(lang)),
+                false => format!("{}: ", clean(agent)),
+            })
+            .unwrap_or_default();
+        let text = format!(" {box_} {agent}{} ", clean(tab.header));
+        spans.push(match tab.current {
+            true => Span::styled(text, current),
+            false => Span::raw(text),
+        });
+        spans.push(Span::raw(" "));
+    }
+    if form.has_tabs() {
+        let text = format!(" ✔ {} ", narration::submit(lang));
+        spans.push(match form.on_review() {
+            true => Span::styled(text, current),
+            false => Span::styled(text, dim_style),
+        });
+        spans.push(Span::styled("  →", dim_style));
+    }
+    let line = Line::from(spans);
+    match line.width() > width {
+        // Too many tabs for the row: the text alone, cut.
+        true => Line::raw(wrap::truncate(
+            &line
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>(),
+            width,
+        )),
+        false => line,
+    }
+}
+
+/// Who asks and while doing what, in grey: `Asked by ● tests (subagent) · while adding the zone
+/// cases · ctrl+o context`. The task comes from the team, the session's from its plan.
+fn origin_line(app: &App, form: &Form, width: usize) -> Line<'static> {
+    let theme = app.theme();
+    let lang = app.lang();
+    let conversation = app.conversation();
+    let dim_style = Style::new().fg(theme.dim);
+    let mut spans = vec![Span::styled(
+        format!("{} ", narration::asked_by(lang)),
+        dim_style,
+    )];
+    let task = match form.asker() {
+        Some(agent) => {
+            spans.push(Span::styled("● ", Style::new().fg(theme.working)));
+            spans.push(Span::styled(clean(agent), Style::new().bold()));
+            spans.push(Span::styled(
+                format!(" {}", narration::subagent(lang)),
+                dim_style,
+            ));
+            conversation
+                .team()
+                .find(|(kind, _)| *kind == agent)
+                .map(|(_, task)| task.to_owned())
+        }
+        None => {
+            spans.push(Span::styled(narration::the_session(lang), dim_style));
+            conversation
+                .plan()
+                .and_then(|plan| plan.current())
+                .map(str::to_owned)
+        }
+    };
+    let mut tail = String::new();
+    if let Some(task) = task {
+        tail.push_str(&format!(
+            " · {}",
+            narration::while_doing(lang, &clean(&task))
         ));
     }
-    (rows, cursor)
+    tail.push_str(&format!(" · {}", narration::context_key(lang)));
+    let used: usize = spans.iter().map(|span| span.content.width()).sum();
+    spans.push(Span::styled(
+        wrap::truncate(&tail, width.saturating_sub(used).max(1)),
+        dim_style,
+    ));
+    Line::from(spans)
+}
+
+/// The review before the answers go: each question with its answer and its note, then send or
+/// cancel.
+fn review_rows(form: &Form, width: usize, theme: Theme, lang: Lang) -> Vec<Line<'static>> {
+    let dim_style = Style::new().fg(theme.dim);
+    let mut rows = vec![Line::styled(narration::review(lang), Style::new().bold())];
+    for reviewed in form.review() {
+        rows.push(Line::raw(wrap::truncate(
+            &format!("● {}", clean(reviewed.question)),
+            width,
+        )));
+        let answer = match reviewed.answer {
+            Some(tmrw_core::Reply::Picked(labels)) => Line::raw(wrap::truncate(
+                &format!("  → {}", clean(&labels.join(", "))),
+                width,
+            )),
+            Some(tmrw_core::Reply::Wrote(text)) => {
+                Line::raw(wrap::truncate(&format!("  → {}", clean(text)), width))
+            }
+            None => Line::styled(format!("  → {}", narration::not_answered(lang)), dim_style),
+        };
+        rows.push(answer);
+        if let Some(note) = reviewed.note {
+            rows.push(Line::from(vec![
+                Span::styled("    ✎ ", Style::new().fg(theme.accent)),
+                Span::raw(wrap::truncate(&clean(note), width.saturating_sub(6).max(1))),
+            ]));
+        }
+    }
+    rows.push(Line::default());
+    if !form.complete() {
+        rows.push(Line::styled(
+            format!("⚠ {}", narration::not_all(lang)),
+            Style::new().fg(theme.warn),
+        ));
+    }
+    rows.push(Line::raw(narration::ready(lang)));
+    for (at, label) in [narration::submit_answers(lang), narration::cancel(lang)]
+        .into_iter()
+        .enumerate()
+    {
+        rows.push(match at == form.selected() {
+            true => Line::styled(
+                format!("❯ {}. {label}", at + 1),
+                Style::new().fg(theme.accent),
+            ),
+            false => Line::raw(format!("  {}. {label}", at + 1)),
+        });
+    }
+    rows.push(Line::default());
+    rows.push(dim(narration::review_keys(lang), theme));
+    rows
 }
 
 fn draw_input(
@@ -1219,18 +1465,24 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
     } else {
         0
     };
-    let asker = app
-        .dialog()
-        .question()
-        .and_then(|asked| asked.agent.as_deref());
+    let dialog = app.dialog();
+    let asker = dialog
+        .asker()
+        .or_else(|| dialog.announced().and_then(Form::asker));
     let dim = Style::new().fg(theme.dim);
-    let mut rows = Vec::new();
+    // What waits for the user stays detailed, on a short terminal too.
+    let mut rows = dialog
+        .announced()
+        .map(|form| announce_rows(form, width, theme, lang))
+        .unwrap_or_default();
     if !tall {
         if !waits {
-            return conversation
-                .plan()
-                .map(|plan| vec![plan_line(plan, width, theme, lang)])
-                .unwrap_or_default();
+            rows.extend(
+                conversation
+                    .plan()
+                    .map(|plan| plan_line(plan, width, theme, lang)),
+            );
+            return rows;
         }
         let mut extra = Vec::new();
         if let Some(plan) = conversation.plan() {
@@ -1256,7 +1508,8 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
         let used: usize = extra.iter().map(|span| span.content.width()).sum();
         let mut line = wait_line(app, width.saturating_sub(used));
         line.spans.extend(extra);
-        return vec![line];
+        rows.push(line);
+        return rows;
     }
     for prompt in app.queued() {
         let first = prompt.text().lines().next().unwrap_or_default();
@@ -1312,6 +1565,27 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
         rows.push(wait_line(app, width));
     }
     rows
+}
+
+/// The questions that came while the user typed, one line per agent that asks: `● tests asks 1
+/// question · enter on an empty input to answer`.
+fn announce_rows(form: &Form, width: usize, theme: Theme, lang: Lang) -> Vec<Line<'static>> {
+    form.askers()
+        .into_iter()
+        .map(|(agent, count)| {
+            let agent = agent.map_or_else(|| narration::main_agent(lang).to_owned(), clean);
+            let asks = narration::asks(lang, &agent, count);
+            let hint = format!(" · {}", narration::open_questions(lang));
+            let room = width.saturating_sub(2).max(1);
+            let asks = wrap::truncate(&asks, room);
+            let hint = wrap::truncate(&hint, room.saturating_sub(asks.width()).max(1));
+            Line::from(vec![
+                Span::styled("● ", Style::new().fg(theme.working)),
+                Span::styled(asks, Style::new().bold()),
+                Span::styled(hint, Style::new().fg(theme.dim)),
+            ])
+        })
+        .collect()
 }
 
 /// `☐ Plan 2/4 · Fixing the half-hour offsets`.
@@ -1593,7 +1867,7 @@ mod tests {
 
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use tmrw_core::{Event, Question, Refusal, SessionId};
+    use tmrw_core::{Answer, Command, Event, Question, Refusal, SessionId};
     use tmrw_provider::{ContentBlock, Message, Role, StopReason, ToolContent, Usage};
 
     use super::*;
@@ -3072,5 +3346,207 @@ mod tests {
         assert_eq!(failed(dark), Some(dark.error));
         assert_eq!(failed(colour_blind), Some(colour_blind.error));
         assert_ne!(failed(dark), failed(colour_blind));
+    }
+
+    fn option(label: &str, preview: Option<&str>) -> tmrw_core::InquiryOption {
+        tmrw_core::InquiryOption {
+            label: label.into(),
+            description: format!("about {}", label.trim_end_matches(" (Recommended)")),
+            preview: preview.map(str::to_owned),
+        }
+    }
+
+    fn inquiry(id: &str, agent: Option<&str>, questions: &[(&str, &str, bool)]) -> Event {
+        Event::PermissionRequest {
+            session_id: session(),
+            id: id.into(),
+            question: Question {
+                tool: "AskUserQuestion".into(),
+                agent: agent.map(str::to_owned),
+                topic: Topic::Inquiry(
+                    tmrw_core::Inquiry::new(
+                        questions
+                            .iter()
+                            .map(|(question, header, previews)| tmrw_core::InquiryQuestion {
+                                question: (*question).into(),
+                                header: (*header).into(),
+                                options: vec![
+                                    option("Yes (Recommended)", previews.then_some("fn yes() {}")),
+                                    option("No", previews.then_some("fn no() {}")),
+                                ],
+                                multi_select: false,
+                            })
+                            .collect(),
+                    )
+                    .unwrap(),
+                ),
+            },
+        }
+    }
+
+    #[test]
+    fn the_questions_of_an_agent_come_in_tabs_with_the_recommendation_and_the_origin() {
+        let mut app = app();
+        team_at_work(&mut app);
+        app.on_event(&inquiry(
+            "q",
+            Some("tests"),
+            &[
+                ("Cover the 45 minute zones?", "Zones", false),
+                ("Check the CLI flag?", "Flag", false),
+            ],
+        ));
+        app.settle_dialog();
+
+        let screen = screen(&mut app, 110, 45);
+
+        assert!(
+            screen.contains("←   ☐ Zones   ☐ Flag   ✔ Submit   →"),
+            "{screen}"
+        );
+        assert!(
+            screen
+                .contains("Asked by ● tests (subagent) · while adding zone cases · ctrl+o context"),
+            "{screen}"
+        );
+        assert!(screen.contains("❯ 1. Yes  recommended"), "{screen}");
+        assert!(!screen.contains("(Recommended)"), "{screen}");
+        assert!(screen.contains("     about No"), "{screen}");
+        assert!(screen.contains("› Type something."), "{screen}");
+        assert!(
+            screen
+                .contains("tab to add a note · a to accept the 2 recommendations · Esc to cancel"),
+            "{screen}"
+        );
+        assert!(screen.contains("tests    adding zone cases"), "{screen}");
+        assert_eq!(
+            row_of(&mut app, "☐ Zones").map(|(_, colour)| colour),
+            Some(app.theme().selection)
+        );
+
+        app.apply(Action::Insert('2'));
+        let answered = super::tests::screen(&mut app, 110, 30);
+        assert!(answered.contains("☒ Zones"), "{answered}");
+        app.apply(Action::Insert('1'));
+        let review = super::tests::screen(&mut app, 110, 30);
+        assert!(review.contains("Review your answers"), "{review}");
+        assert!(review.contains("● Cover the 45 minute zones?"), "{review}");
+        assert!(review.contains("  → No"), "{review}");
+        assert!(review.contains("❯ 1. Submit answers"), "{review}");
+    }
+
+    #[test]
+    fn a_preview_stands_beside_the_list_from_120_columns_and_under_it_below() {
+        let mut app = asking_with(inquiry("q", None, &[("Which shape?", "Shape", true)]));
+
+        let wide = screen(&mut app, 130, 30);
+        let narrow = screen(&mut app, 100, 30);
+
+        let row = wide.lines().find(|line| line.contains("❯ 1. Yes")).unwrap();
+        assert!(row.ends_with("fn yes() {}"), "{wide}");
+        assert!(
+            !narrow
+                .lines()
+                .any(|line| line.contains("❯ 1. Yes") && line.contains("fn yes"))
+        );
+        assert!(narrow.contains("─\n  fn yes() {}"), "{narrow}");
+        app.apply(Action::Down);
+        assert!(screen(&mut app, 100, 30).contains("fn no() {}"));
+        assert!(
+            narrow.contains("Asked by the session · ctrl+o context"),
+            "{narrow}"
+        );
+    }
+
+    fn asking_with(event: Event) -> App {
+        let mut app = app();
+        app.send("go".into());
+        app.on_event(&event);
+        app.settle_dialog();
+        app
+    }
+
+    #[test]
+    fn a_question_that_comes_while_the_user_types_is_announced_over_the_input() {
+        let mut app = app();
+        team_at_work(&mut app);
+        "also check".chars().for_each(|ch| {
+            app.apply(Action::Insert(ch));
+        });
+        app.on_event(&inquiry(
+            "q",
+            Some("tests"),
+            &[("A?", "A", false), ("B?", "B", false)],
+        ));
+
+        let screen = screen(&mut app, 100, 45);
+        assert!(
+            screen.contains("● tests asks 2 questions · enter on an empty input to answer"),
+            "{screen}"
+        );
+        assert!(screen.contains("› also check"), "{screen}");
+        assert!(screen.contains("tests    adding zone cases"), "{screen}");
+
+        app.apply(Action::Insert('!'));
+        assert_eq!(app.composer().text(), "also check!", "the typing goes on");
+        app.apply(Action::OpenQuestions);
+        assert!(app.dialog().form().is_some());
+        assert_eq!(app.composer().text(), "also check!", "the draft stays");
+        assert!(super::tests::screen(&mut app, 100, 30).contains("☐ A"));
+    }
+
+    #[test]
+    fn a_note_goes_with_the_answer_and_one_send_answers_every_agent() {
+        let mut app = app();
+        app.send("go".into());
+        app.on_event(&inquiry("t", Some("tests"), &[("A?", "A", false)]));
+        app.on_event(&inquiry("e", Some("explore"), &[("B?", "B", false)]));
+        app.settle_dialog();
+        let screen_text = screen(&mut app, 100, 30);
+        assert!(screen_text.contains("☐ tests: A"), "{screen_text}");
+        assert!(screen_text.contains("☐ explore: B"), "{screen_text}");
+
+        app.apply(Action::Complete);
+        "only here".chars().for_each(|ch| {
+            app.apply(Action::Insert(ch));
+        });
+        assert!(screen(&mut app, 100, 30).contains("✎ only here"));
+        app.apply(Action::Submit);
+        app.apply(Action::Insert('2'));
+        let commands = app.commands(Action::Submit);
+
+        let [
+            Command::Permission {
+                id,
+                answer: Answer::Replied { replies, notes },
+            },
+            rest @ ..,
+        ] = commands.as_slice()
+        else {
+            panic!("{commands:?}");
+        };
+        assert_eq!(id, "t");
+        assert_eq!(
+            replies["A?"],
+            tmrw_core::Reply::Picked(vec!["Yes (Recommended)".into()])
+        );
+        assert_eq!(notes["A?"], "only here");
+        assert!(matches!(
+            rest,
+            [Command::Permission { id, answer: Answer::Replied { .. } }] if id == "e"
+        ));
+        assert!(!app.dialog().is_open());
+    }
+
+    #[test]
+    fn ctrl_o_shows_the_story_behind_a_question_and_escape_comes_back_to_it() {
+        let mut app = asking_with(inquiry("q", None, &[("A?", "A", false)]));
+        app.apply(Action::Transcript);
+        assert!(app.shows_transcript());
+        app.apply(Action::Down);
+        assert!(app.dialog().form().is_some(), "the keys went to the story");
+        app.apply(Action::Interrupt);
+        assert!(!app.shows_transcript());
+        assert!(app.dialog().form().is_some());
     }
 }

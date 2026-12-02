@@ -20,13 +20,14 @@ use crate::conversation::{Conversation, Level};
 use crate::files::FileIndex;
 use crate::host::{SessionHost, Switch};
 use crate::images::{self, Attachments};
+use crate::inquiry::{Input, Sent};
 use crate::keymap::Keymap;
 use crate::login::Login;
 use crate::mcp::McpServers;
 use crate::mentions;
 use crate::pager::Pager;
 use crate::permission::{
-    CallChoice, Choice, Decision, Dialog, EnterChoice, InquiryChoice, PermissionControl, PlanChoice,
+    CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
 };
 use crate::picker::{Choice as Picked, Picker};
 use crate::resume_point::ResumePoint;
@@ -53,6 +54,9 @@ pub enum Action {
     PasteImage,
     Newline,
     Submit,
+    /// Ctrl+Enter: opens the questions of the agents announced over the input; else sends, as
+    /// Enter does.
+    OpenQuestions,
     /// Ctrl+Q: the input waits in the queue for the end of the turn instead of steering it.
     QueueAfterTurn,
     /// Ctrl+T: the whole team and the detailed plan over the conversation, or back.
@@ -83,6 +87,22 @@ pub enum Action {
     ScrollDown(usize),
     PageUp,
     PageDown,
+}
+
+/// The keys a question of the core leaves to the screen: quitting, the mode, the story and the
+/// scroll.
+fn passes_dialog(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Quit
+            | Action::EndOfInput
+            | Action::Transcript
+            | Action::CycleMode
+            | Action::ScrollUp(_)
+            | Action::ScrollDown(_)
+            | Action::PageUp
+            | Action::PageDown
+    )
 }
 
 /// A message under the input that the next action clears.
@@ -1097,7 +1117,8 @@ impl App {
                 self.dialog.clear();
             }
             Event::PermissionRequest { id, question, .. } => {
-                self.dialog.push(id.clone(), question.clone())
+                let typing = !self.composer.is_empty();
+                self.dialog.push(id.clone(), question.clone(), typing);
             }
             // A tool may have changed the mode: `EnterPlanMode`, an approved plan.
             Event::ToolResult { .. } => {
@@ -1134,8 +1155,27 @@ impl App {
         }
     }
 
-    /// Does what the user asked. Returns the command for the core, if the action needs one.
-    pub fn apply(&mut self, action: Action) -> Option<Command> {
+    /// Does what the user asked. Returns the commands for the core: none or one, but one per
+    /// agent answered when the form of their questions sends.
+    pub fn commands(&mut self, action: Action) -> Vec<Command> {
+        if self.dialog.form().is_some() && !self.shows_transcript() && !passes_dialog(&action) {
+            self.hint = None;
+            return self.fill(action);
+        }
+        self.step(action).into_iter().collect()
+    }
+
+    /// [`App::commands`] for an action that gives at most one command.
+    #[cfg(test)]
+    pub(crate) fn apply(&mut self, action: Action) -> Option<Command> {
+        let mut commands = self.commands(action);
+        assert!(commands.len() <= 1, "{commands:?}: use `commands`");
+        commands.pop()
+    }
+
+    /// Does what the user asked outside the form of the questions. Returns the command for the
+    /// core, if the action needs one.
+    fn step(&mut self, action: Action) -> Option<Command> {
         let hint = self.hint.take();
         // A plan to approve scrolls with the page keys, the conversation does not.
         if self.reads_plan() {
@@ -1151,19 +1191,12 @@ impl App {
                 _ => {}
             }
         }
+        // Ctrl+O shows the story behind a question too; it takes the keys until it closes.
+        if self.dialog.is_open() && self.read_transcript(&action) {
+            return None;
+        }
         // A question of the core comes before everything else the user could be doing.
-        if self.dialog.is_open()
-            && !matches!(
-                action,
-                Action::Quit
-                    | Action::EndOfInput
-                    | Action::CycleMode
-                    | Action::ScrollUp(_)
-                    | Action::ScrollDown(_)
-                    | Action::PageUp
-                    | Action::PageDown
-            )
-        {
+        if self.dialog.is_open() && !passes_dialog(&action) {
             return self.answer(action);
         }
         if self.greet(&action)
@@ -1198,7 +1231,13 @@ impl App {
             Action::Paste(text) => self.paste(&text),
             Action::PasteImage => self.paste_clipboard_image(),
             Action::Newline => self.composer.newline(),
-            Action::Submit => return self.submit(false),
+            Action::Submit | Action::OpenQuestions
+                if self.composer.is_empty() && self.dialog.announced().is_some() =>
+            {
+                self.dialog.open_form();
+            }
+            Action::OpenQuestions if self.dialog.announced().is_some() => self.dialog.open_form(),
+            Action::Submit | Action::OpenQuestions => return self.submit(false),
             // With no turn running, Ctrl+Q sends as Enter does.
             Action::QueueAfterTurn => return self.submit(true),
             Action::Details => self.details = !self.details,
@@ -1384,6 +1423,33 @@ impl App {
         decision.and_then(|decision| self.resolve(decision))
     }
 
+    /// What the user does in the form of the agents' questions. One send answers every agent
+    /// that asked.
+    fn fill(&mut self, action: Action) -> Vec<Command> {
+        // A key meant for the input the question just took the place of answers nothing.
+        if !self.dialog.settled(Instant::now()) {
+            return Vec::new();
+        }
+        let input = match action {
+            Action::Insert(ch) => Input::Key(ch),
+            Action::Paste(text) => Input::Paste(text),
+            Action::Backspace => Input::Backspace,
+            Action::Up => Input::Up,
+            Action::Down => Input::Down,
+            Action::Left => Input::Previous,
+            Action::Right => Input::Next,
+            Action::Complete => Input::Note,
+            Action::Submit | Action::OpenQuestions => Input::Confirm,
+            Action::Interrupt => Input::Refuse,
+            _ => return Vec::new(),
+        };
+        self.dialog
+            .answer_form(input)
+            .into_iter()
+            .map(|Sent { id, answer }| Command::Permission { id, answer })
+            .collect()
+    }
+
     /// Turns what the user decided into the answer for the core.
     fn resolve(&mut self, decision: Decision) -> Option<Command> {
         let Decision {
@@ -1392,7 +1458,6 @@ impl App {
             rule,
             scope,
             instruction,
-            replies,
         } = decision;
         let answer = match choice {
             Choice::Call(CallChoice::Yes) | Choice::EnterPlan(EnterChoice::Enter) => Answer::Allow,
@@ -1410,9 +1475,6 @@ impl App {
             Choice::ExitPlan(PlanChoice::Manual) => Answer::AllowIn {
                 mode: ApprovedMode::Default,
             },
-            // Escape: Claude Code's refusal, the questions unanswered.
-            Choice::Inquiry(InquiryChoice::Dismiss) => Answer::Deny { instruction: None },
-            Choice::Inquiry(_) => Answer::Replied { replies },
         };
         Some(Command::Permission { id, answer })
     }

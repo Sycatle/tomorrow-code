@@ -15,6 +15,7 @@ use crate::app::Action;
 /// The names of the actions. Those Claude Code has keep its name.
 const ACTIONS: &[(&str, Action)] = &[
     ("chat:submit", Action::Submit),
+    ("chat:openQuestions", Action::OpenQuestions),
     ("chat:queueAfterTurn", Action::QueueAfterTurn),
     ("app:toggleTodos", Action::Details),
     ("app:toggleTranscript", Action::Transcript),
@@ -41,7 +42,7 @@ const ACTIONS: &[(&str, Action)] = &[
 /// The keys of the screen before anyone changes them.
 const DEFAULTS: &[(&str, &str)] = &[
     ("enter", "chat:submit"),
-    ("ctrl+enter", "chat:submit"),
+    ("ctrl+enter", "chat:openQuestions"),
     ("ctrl+q", "chat:queueAfterTurn"),
     ("ctrl+t", "app:toggleTodos"),
     ("ctrl+o", "app:toggleTranscript"),
@@ -324,7 +325,10 @@ mod tests {
         let ctrl = KeyModifiers::CONTROL;
         let none = KeyModifiers::NONE;
         assert_eq!(press(&map, KeyCode::Enter, none), Some(Action::Submit));
-        assert_eq!(press(&map, KeyCode::Enter, ctrl), Some(Action::Submit));
+        assert_eq!(
+            press(&map, KeyCode::Enter, ctrl),
+            Some(Action::OpenQuestions)
+        );
         assert_eq!(
             press(&map, KeyCode::Enter, KeyModifiers::SHIFT),
             Some(Action::Newline)

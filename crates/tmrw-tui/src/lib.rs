@@ -15,6 +15,7 @@ mod files;
 mod fuzzy;
 mod host;
 mod images;
+mod inquiry;
 mod keymap;
 mod login;
 mod mcp;
@@ -44,11 +45,12 @@ pub use app::{Action, App, Header, Hint, Update};
 pub use conversation::Level;
 pub use files::FileIndex;
 pub use host::{Opened, SessionEntry, SessionHost, Switch};
+pub use inquiry::{Form, Input, Page, Reviewed, Sent, TabLabel};
 pub use keymap::Keymap;
 pub use login::Login;
 pub use mcp::McpServers;
 pub use permission::{
-    CallChoice, Choice, Decision, Dialog, EnterChoice, InquiryChoice, PermissionControl, PlanChoice,
+    CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
 };
 pub use run::run;
 pub use shell::{Shell, ShellOutput};

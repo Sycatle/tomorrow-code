@@ -114,7 +114,7 @@ async fn ask(
         topic: Topic::Inquiry(inquiry),
     };
     match asker.ask(question).await {
-        Answer::Replied { replies } => Some(replies),
+        Answer::Replied { replies, .. } => Some(replies),
         _ => None,
     }
 }

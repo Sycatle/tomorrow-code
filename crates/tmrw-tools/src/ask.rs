@@ -112,7 +112,7 @@ impl Tool for AskUserQuestion {
                      you know, and say what you assumed."
                         .into(),
                 ),
-                Some(Answer::Replied { replies }) => Ok(result(&inquiry, &replies)),
+                Some(Answer::Replied { replies, notes }) => Ok(result(&inquiry, &replies, &notes)),
                 // A mode to work in does not answer questions: a refusal, as the host makes it.
                 Some(Answer::Deny { .. } | Answer::AllowIn { .. }) => Err(REFUSED.into()),
                 Some(Answer::Allow) => Ok("The user did not answer the questions.".into()),
@@ -121,9 +121,14 @@ impl Tool for AskUserQuestion {
     }
 }
 
-/// What the model reads, in Claude Code's words: the answers as `"question"="answer"`, and
-/// whether each one is an option offered or something the person wrote.
-fn result(inquiry: &Inquiry, replies: &BTreeMap<String, Reply>) -> String {
+/// What the model reads, in Claude Code's words: the answers as `"question"="answer"`, each
+/// followed by the preview of the option picked and the notes of the person, and whether each one
+/// is an option offered or something the person wrote.
+fn result(
+    inquiry: &Inquiry,
+    replies: &BTreeMap<String, Reply>,
+    notes: &BTreeMap<String, String>,
+) -> String {
     let answered = inquiry
         .questions()
         .iter()
@@ -139,7 +144,17 @@ fn result(inquiry: &Inquiry, replies: &BTreeMap<String, Reply>) -> String {
                 Reply::Picked(labels) => labels.join(", "),
                 Reply::Wrote(text) => text.clone(),
             };
-            format!("\"{}\"=\"{text}\"", question.question)
+            let mut parts = vec![format!("\"{}\"=\"{text}\"", question.question)];
+            if let Some(preview) = preview(question, reply) {
+                parts.push(format!("selected preview:\n{preview}"));
+            }
+            if let Some(notes) = notes
+                .get(&question.question)
+                .filter(|notes| !notes.trim().is_empty())
+            {
+                parts.push(format!("user notes: {notes}"));
+            }
+            parts.join(" ")
         })
         .collect::<Vec<_>>()
         .join(", ");
@@ -157,6 +172,23 @@ fn result(inquiry: &Inquiry, replies: &BTreeMap<String, Reply>) -> String {
              actually say."
         ),
     }
+}
+
+/// The preview of the one option picked, when it has one: Claude Code's
+/// `annotations[question].preview`.
+fn preview<'a>(question: &'a crate::approval::InquiryQuestion, reply: &Reply) -> Option<&'a str> {
+    let Reply::Picked(labels) = reply else {
+        return None;
+    };
+    let [label] = labels.as_slice() else {
+        return None;
+    };
+    question
+        .options
+        .iter()
+        .find(|option| &option.label == label)?
+        .preview
+        .as_deref()
 }
 
 #[cfg(test)]
@@ -187,7 +219,7 @@ mod tests {
             {
                 "question": "Which library?", "header": "Library", "multiSelect": false,
                 "options": [
-                    { "label": "chrono (Recommended)", "description": "Mature" },
+                    { "label": "chrono (Recommended)", "description": "Mature", "preview": "chrono::DateTime" },
                     { "label": "time", "description": "Smaller" }
                 ]
             },
@@ -219,6 +251,7 @@ mod tests {
                 .iter()
                 .map(|(question, reply)| ((*question).to_owned(), reply.clone()))
                 .collect(),
+            notes: BTreeMap::new(),
         }
     }
 
@@ -244,6 +277,24 @@ mod tests {
         assert_eq!(inquiry.questions().len(), 2);
         assert!(inquiry.questions()[1].multi_select);
         assert_eq!(asked[0].tool, "AskUserQuestion");
+    }
+
+    #[tokio::test]
+    async fn the_notes_and_the_preview_picked_go_with_the_answer_in_claude_codes_words() {
+        let Answer::Replied { replies, .. } = replies(&[
+            ("Which library?", picked(&["chrono (Recommended)"])),
+            ("Which targets?", picked(&["Linux"])),
+        ]) else {
+            unreachable!()
+        };
+        let notes = BTreeMap::from([("Which targets?".to_owned(), "and the CI".to_owned())]);
+        let (result, _) = ask(Answer::Replied { replies, notes }).await;
+        assert_eq!(
+            result.unwrap(),
+            "Your questions have been answered: \"Which library?\"=\"chrono (Recommended)\" \
+             selected preview:\nchrono::DateTime, \"Which targets?\"=\"Linux\" user notes: and the \
+             CI. You can now continue with these answers in mind."
+        );
     }
 
     #[tokio::test]

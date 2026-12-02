@@ -232,6 +232,10 @@ pub enum Answer {
     /// answered. Only [`Topic::Inquiry`] takes it.
     Replied {
         replies: BTreeMap<String, Reply>,
+        /// What the person added to an answer, by the text of the question: Claude Code's
+        /// `annotations[question].notes`.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        notes: BTreeMap<String, String>,
     },
 }
 
@@ -341,6 +345,7 @@ mod tests {
     fn an_inquiry_takes_only_replies_and_only_an_inquiry_takes_them() {
         let replied = Answer::Replied {
             replies: BTreeMap::from([("Which?".to_owned(), Reply::Picked(vec!["a".into()]))]),
+            notes: BTreeMap::new(),
         };
         let asked = question(inquiry());
         assert!(asked.accepts(&replied));

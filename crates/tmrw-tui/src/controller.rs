@@ -27,9 +27,11 @@ pub fn action(keymap: &Keymap, event: &Event) -> Option<Action> {
 }
 
 /// Lets `app` act on `event` and returns the command for the core, if there is one.
-pub fn handle(app: &mut App, event: &Event) -> Option<Command> {
-    let action = action(app.keymap(), event)?;
-    app.apply(action)
+pub fn handle(app: &mut App, event: &Event) -> Vec<Command> {
+    let Some(action) = action(app.keymap(), event) else {
+        return Vec::new();
+    };
+    app.commands(action)
 }
 
 #[cfg(test)]
@@ -91,10 +93,10 @@ mod tests {
 
         assert_eq!(
             command,
-            Some(Command::Prompt {
+            [Command::Prompt {
                 text: "hi".into(),
                 images: Vec::new(),
-            })
+            }]
         );
     }
 
@@ -103,12 +105,12 @@ mod tests {
         let mut app = app();
         type_text(&mut app, "a");
         for modifiers in [KeyModifiers::SHIFT, KeyModifiers::ALT] {
-            assert_eq!(handle(&mut app, &key(KeyCode::Enter, modifiers)), None);
+            assert_eq!(handle(&mut app, &key(KeyCode::Enter, modifiers)), []);
             type_text(&mut app, "b");
         }
         assert_eq!(
             handle(&mut app, &key(KeyCode::Char('j'), KeyModifiers::CONTROL)),
-            None
+            []
         );
         type_text(&mut app, "c");
 
@@ -121,7 +123,7 @@ mod tests {
         let mut app = app();
         type_text(&mut app, "a\\");
 
-        assert_eq!(handle(&mut app, &plain(KeyCode::Enter)), None);
+        assert_eq!(handle(&mut app, &plain(KeyCode::Enter)), []);
 
         assert_eq!(app.composer().lines(), ["a", ""]);
     }
@@ -132,10 +134,7 @@ mod tests {
         type_text(&mut app, "go");
         handle(&mut app, &plain(KeyCode::Enter));
 
-        assert_eq!(
-            handle(&mut app, &plain(KeyCode::Esc)),
-            Some(Command::Interrupt)
-        );
+        assert_eq!(handle(&mut app, &plain(KeyCode::Esc)), [Command::Interrupt]);
     }
 
     #[test]
@@ -158,7 +157,7 @@ mod tests {
 
         let command = handle(&mut app, &Event::Paste("one\ntwo\n".into()));
 
-        assert_eq!(command, None);
+        assert_eq!(command, []);
         assert_eq!(app.composer().lines(), ["one", "two", ""]);
     }
 
@@ -197,16 +196,16 @@ mod tests {
         let mut app = app().with_keymap(keymap);
         type_text(&mut app, "hi");
 
-        assert_eq!(handle(&mut app, &plain(KeyCode::Enter)), None);
+        assert_eq!(handle(&mut app, &plain(KeyCode::Enter)), []);
         type_text(&mut app, "x");
         let command = handle(&mut app, &key(KeyCode::Char('s'), KeyModifiers::CONTROL));
 
         assert_eq!(
             command,
-            Some(Command::Prompt {
+            [Command::Prompt {
                 text: "hi\nx".into(),
                 images: Vec::new(),
-            })
+            }]
         );
     }
 

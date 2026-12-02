@@ -2,15 +2,19 @@
 //!
 //! The dialog holds the queue and the state of the question in front: which choice is selected, or
 //! the instruction being typed. It knows neither the keyboard nor the terminal. [`App`] feeds it
-//! what the user does and turns the [`Decision`] it returns into the answer for the core.
+//! what the user does and turns the [`Decision`] it returns into the answer for the core. The
+//! questions of the agents (`AskUserQuestion`) gather in one [`Form`] instead, which comes in
+//! front in its turn of arrival, and waits announced while the user types.
 //!
 //! [`App`]: crate::App
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use tmrw_core::{InquiryQuestion, Question, Reply, RuleScope, Topic};
+use tmrw_core::{Question, RuleScope, Topic};
+
+use crate::inquiry::{Form, Input, Sent};
 
 /// What the host does with the permissions of the session, outside the core's events.
 pub trait PermissionControl: Send + Sync {
@@ -44,7 +48,6 @@ pub enum Choice {
     Call(CallChoice),
     EnterPlan(EnterChoice),
     ExitPlan(PlanChoice),
-    Inquiry(InquiryChoice),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,19 +78,6 @@ pub enum PlanChoice {
     KeepPlanning,
 }
 
-/// The choices of a question of an inquiry, the one shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InquiryChoice {
-    /// The option at this place: picked, or checked or unchecked when several may be.
-    Pick(usize),
-    /// Write an answer of one's own.
-    Other,
-    /// Send the options checked, when several may be.
-    Done,
-    /// Escape: the questions go unanswered. It is not shown.
-    Dismiss,
-}
-
 impl Choice {
     /// The choices of `topic`, in the order shown. `remembers`: the host can save a rule.
     fn of(topic: &Topic, remembers: bool) -> Vec<Self> {
@@ -109,30 +99,18 @@ impl Choice {
                 Self::ExitPlan(PlanChoice::Manual),
                 Self::ExitPlan(PlanChoice::KeepPlanning),
             ],
-            // The choices of the question shown come from the dialog, which knows which it is.
+            // The form takes them.
             Topic::Inquiry(_) => Vec::new(),
         }
     }
 
-    /// The choices of `question`, the one of an inquiry shown.
-    fn of_inquiry(question: &InquiryQuestion) -> Vec<Self> {
-        let mut choices = (0..question.options.len())
-            .map(|at| Self::Inquiry(InquiryChoice::Pick(at)))
-            .collect::<Vec<_>>();
-        choices.push(Self::Inquiry(InquiryChoice::Other));
-        if question.multi_select {
-            choices.push(Self::Inquiry(InquiryChoice::Done));
-        }
-        choices
-    }
-
-    /// The no of `topic`, which Escape picks without a word.
-    fn refusal(topic: &Topic) -> Self {
+    /// The no of `topic`, which Escape picks without a word; the form refuses an inquiry.
+    fn refusal(topic: &Topic) -> Option<Self> {
         match topic {
-            Topic::Call { .. } => Self::Call(CallChoice::No),
-            Topic::EnterPlan => Self::EnterPlan(EnterChoice::Decline),
-            Topic::ExitPlan { .. } => Self::ExitPlan(PlanChoice::KeepPlanning),
-            Topic::Inquiry(_) => Self::Inquiry(InquiryChoice::Dismiss),
+            Topic::Call { .. } => Some(Self::Call(CallChoice::No)),
+            Topic::EnterPlan => Some(Self::EnterPlan(EnterChoice::Decline)),
+            Topic::ExitPlan { .. } => Some(Self::ExitPlan(PlanChoice::KeepPlanning)),
+            Topic::Inquiry(_) => None,
         }
     }
 
@@ -157,24 +135,14 @@ pub struct Decision {
     pub scope: RuleScope,
     /// What the user typed for the model, for a choice that says something.
     pub instruction: Option<String>,
-    /// The answers to an inquiry, by the text of each question answered; empty otherwise.
-    pub replies: BTreeMap<String, Reply>,
-}
-
-/// How far the user is in the questions of an inquiry.
-#[derive(Debug, Default)]
-struct Answering {
-    /// The question shown.
-    index: usize,
-    /// The options checked of that question, when several may be.
-    checked: BTreeSet<usize>,
-    replies: BTreeMap<String, Reply>,
 }
 
 #[derive(Debug)]
 struct Pending {
     id: String,
     question: Question,
+    /// Its turn of arrival.
+    since: u64,
 }
 
 #[derive(Debug, Default)]
@@ -183,10 +151,16 @@ pub struct Dialog {
     remembers: bool,
     queue: VecDeque<Pending>,
     selected: usize,
-    /// What the user types after choosing to say what to do instead, or their own answer to the
-    /// question of an inquiry.
+    /// What the user types after choosing to say what to do instead.
     instruction: Option<String>,
-    answering: Answering,
+    /// The questions of the agents, all in one form.
+    form: Form,
+    /// The turn of arrival of the first question of the form.
+    form_since: u64,
+    /// The form waits, announced, for the user to open it: it came while they typed.
+    held: bool,
+    /// How many questions came, to keep their order.
+    arrivals: u64,
     /// When the question in front came up.
     shown: Option<Instant>,
     /// How far the plan in front is scrolled, in rows.
@@ -205,15 +179,79 @@ impl Dialog {
         }
     }
 
-    pub fn push(&mut self, id: String, question: Question) {
-        if self.queue.is_empty() {
+    /// A question of the core. One of an agent that comes while the user `typing` waits,
+    /// announced, until they open it ([`Dialog::open_form`]).
+    pub fn push(&mut self, id: String, question: Question, typing: bool) {
+        let was_open = self.is_open();
+        self.arrivals += 1;
+        if let Topic::Inquiry(inquiry) = &question.topic {
+            if self.form.is_empty() {
+                self.form_since = self.arrivals;
+                self.held = typing;
+            }
+            self.form.push(id, question.agent.clone(), inquiry);
+        } else {
+            self.queue.push_back(Pending {
+                id,
+                question,
+                since: self.arrivals,
+            });
+        }
+        if !was_open && self.is_open() {
             self.shown = Some(Instant::now());
         }
-        self.queue.push_back(Pending { id, question });
     }
 
     pub fn is_open(&self) -> bool {
-        !self.queue.is_empty()
+        self.form_in_front() || !self.queue.is_empty()
+    }
+
+    /// The form of the agents' questions, when it is in front.
+    pub fn form(&self) -> Option<&Form> {
+        self.form_in_front().then_some(&self.form)
+    }
+
+    /// The form of the agents' questions while it waits, announced, for the user to open it.
+    pub fn announced(&self) -> Option<&Form> {
+        (self.held && !self.form.is_empty()).then_some(&self.form)
+    }
+
+    /// Opens the form announced: the user asked for it, so it takes the keys at once.
+    pub fn open_form(&mut self) {
+        if self.announced().is_some() {
+            self.held = false;
+            self.shown = None;
+        }
+    }
+
+    /// What the user does in the form in front; returns the answers it sends, if any.
+    pub fn answer_form(&mut self, input: Input) -> Vec<Sent> {
+        if !self.form_in_front() {
+            return Vec::new();
+        }
+        let sent = self.form.apply(input);
+        if !sent.is_empty() {
+            self.shown = self.is_open().then(Instant::now);
+        }
+        sent
+    }
+
+    /// The agent that asks the question in front; `None` for the session itself.
+    pub fn asker(&self) -> Option<&str> {
+        match self.form() {
+            Some(form) => form.asker(),
+            None => self.question()?.agent.as_deref(),
+        }
+    }
+
+    /// The form comes in front once opened, unless a question that came before it waits.
+    fn form_in_front(&self) -> bool {
+        !self.form.is_empty()
+            && !self.held
+            && self
+                .queue
+                .front()
+                .is_none_or(|pending| self.form_since < pending.since)
     }
 
     /// Whether the question in front has been up for [`SETTLE`] by `now`: until then the keys go
@@ -229,37 +267,21 @@ impl Dialog {
         self.shown = None;
     }
 
-    /// The question in front.
+    /// The question in front, unless the form is.
     pub fn question(&self) -> Option<&Question> {
-        self.queue.front().map(|pending| &pending.question)
+        match self.form_in_front() {
+            true => None,
+            false => self.queue.front().map(|pending| &pending.question),
+        }
     }
 
     /// The place of the question in front among the ones waiting: `(1, 3)` is "1 of 3".
     pub fn position(&self) -> (usize, usize) {
-        (usize::from(self.is_open()), self.queue.len())
-    }
-
-    /// The question of the inquiry in front that is shown, its place and the count; `None`
-    /// when the question in front is not an inquiry.
-    pub fn inquiry(&self) -> Option<(&InquiryQuestion, usize, usize)> {
-        let Topic::Inquiry(inquiry) = &self.question()?.topic else {
-            return None;
-        };
-        let questions = inquiry.questions();
-        let index = self.answering.index;
-        Some((questions.get(index)?, index + 1, questions.len()))
-    }
-
-    /// Whether option `at` of the question shown is checked.
-    pub fn is_checked(&self, at: usize) -> bool {
-        self.answering.checked.contains(&at)
+        (usize::from(self.question().is_some()), self.queue.len())
     }
 
     /// What the user can choose for the question in front, in the order shown.
     pub fn choices(&self) -> Vec<Choice> {
-        if let Some((question, _, _)) = self.inquiry() {
-            return Choice::of_inquiry(question);
-        }
         self.question()
             .map(|question| Choice::of(&question.topic, self.remembers))
             .unwrap_or_default()
@@ -324,9 +346,6 @@ impl Dialog {
             return self.resolve(Choice::Call(CallChoice::Always), None);
         }
         let choice = *self.choices().get(self.selected)?;
-        if let Choice::Inquiry(choice) = choice {
-            return self.answer(choice);
-        }
         match (choice.says(), self.instruction.take()) {
             (true, None) => {
                 self.instruction = Some(String::new());
@@ -342,9 +361,7 @@ impl Dialog {
         if self.draft.take().is_some() {
             return None;
         }
-        let choice = Choice::refusal(&self.question()?.topic);
-        // The answers given so far go with the refusal.
-        self.answering = Answering::default();
+        let choice = Choice::refusal(&self.question()?.topic)?;
         self.resolve(choice, None)
     }
 
@@ -410,77 +427,18 @@ impl Dialog {
         self.scope = RuleScope::default();
         self.scroll = 0;
         self.shown = None;
-        self.answering = Answering::default();
-    }
-
-    /// `choice` on the question of an inquiry shown: a single option answers it; with several
-    /// allowed, an option is checked or unchecked and `Done` answers with the ones checked; `Other`
-    /// opens the text, and confirming the text answers with it. The last answer decides.
-    fn answer(&mut self, choice: InquiryChoice) -> Option<Decision> {
-        let (question, _, _) = self.inquiry()?;
-        let text = question.question.clone();
-        let multi_select = question.multi_select;
-        let labels = question
-            .options
-            .iter()
-            .map(|option| option.label.clone())
-            .collect::<Vec<_>>();
-        let reply = match choice {
-            InquiryChoice::Pick(at) if multi_select => {
-                if !self.answering.checked.remove(&at) {
-                    self.answering.checked.insert(at);
-                }
-                return None;
-            }
-            InquiryChoice::Pick(at) => Some(Reply::Picked(vec![labels[at].clone()])),
-            InquiryChoice::Done => {
-                let picked = self
-                    .answering
-                    .checked
-                    .iter()
-                    .map(|&at| labels[at].clone())
-                    .collect::<Vec<_>>();
-                // Nothing checked: the question stays, it is not skipped.
-                if picked.is_empty() {
-                    return None;
-                }
-                Some(Reply::Picked(picked))
-            }
-            InquiryChoice::Other => match self.instruction.take() {
-                None => {
-                    self.instruction = Some(String::new());
-                    return None;
-                }
-                Some(written) => {
-                    let written = written.trim().to_owned();
-                    (!written.is_empty()).then_some(Reply::Wrote(written))
-                }
-            },
-            // Not shown: Escape refuses without the dialog.
-            InquiryChoice::Dismiss => return self.refuse(),
-        };
-        if let Some(reply) = reply {
-            self.answering.replies.insert(text, reply);
-        }
-        self.answering.index += 1;
-        self.answering.checked.clear();
-        self.selected = 0;
-        self.instruction = None;
-        if self.inquiry().is_some() {
-            return None;
-        }
-        self.resolve(Choice::Inquiry(choice), None)
+        self.form.clear();
+        self.held = false;
     }
 
     fn resolve(&mut self, choice: Choice, instruction: Option<String>) -> Option<Decision> {
         let draft = self.draft.take().map(|draft| draft.trim().to_owned());
         let scope = std::mem::take(&mut self.scope);
-        let Pending { id, question } = self.queue.pop_front()?;
+        let Pending { id, question, .. } = self.queue.pop_front()?;
         self.selected = 0;
         self.instruction = None;
         self.scroll = 0;
-        self.shown = (!self.queue.is_empty()).then(Instant::now);
-        let replies = std::mem::take(&mut self.answering).replies;
+        self.shown = self.is_open().then(Instant::now);
         let rule = match question.topic {
             Topic::Call { rule, .. } => draft.or(rule),
             _ => None,
@@ -491,13 +449,14 @@ impl Dialog {
             rule,
             scope,
             instruction: instruction.filter(|text| !text.trim().is_empty()),
-            replies,
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use tmrw_core::InquiryQuestion;
+
     use super::*;
 
     fn question(tool: &str, rule: Option<&str>) -> Question {
@@ -514,14 +473,14 @@ mod tests {
 
     fn dialog(remembers: bool) -> Dialog {
         let mut dialog = Dialog::new(remembers);
-        dialog.push("a".into(), question("Bash", Some("Bash(ls:*)")));
+        dialog.push("a".into(), question("Bash", Some("Bash(ls:*)")), false);
         dialog
     }
 
     #[test]
     fn yes_resolves_the_question_in_front_and_the_next_one_comes_up() {
         let mut dialog = dialog(true);
-        dialog.push("b".into(), question("Edit", None));
+        dialog.push("b".into(), question("Edit", None), false);
         assert_eq!(dialog.position(), (1, 2));
 
         let decision = dialog.confirm().unwrap();
@@ -548,7 +507,7 @@ mod tests {
             [Choice::Call(CallChoice::Yes), Choice::Call(CallChoice::No)]
         );
         let mut no_rule = Dialog::new(true);
-        no_rule.push("a".into(), question("Bash", None));
+        no_rule.push("a".into(), question("Bash", None), false);
         assert_eq!(
             no_rule.choices(),
             [Choice::Call(CallChoice::Yes), Choice::Call(CallChoice::No)]
@@ -708,7 +667,7 @@ mod tests {
             file: None,
         };
         for _ in 0..3 {
-            dialog.push("p".into(), plan_question(plan.clone()));
+            dialog.push("p".into(), plan_question(plan.clone()), false);
         }
         dialog
     }
@@ -764,7 +723,7 @@ mod tests {
     #[test]
     fn declining_plan_mode_starts_now_with_nothing_to_say() {
         let mut dialog = Dialog::new(true);
-        dialog.push("e".into(), plan_question(Topic::EnterPlan));
+        dialog.push("e".into(), plan_question(Topic::EnterPlan), false);
         assert_eq!(
             dialog.choices(),
             [
@@ -830,75 +789,48 @@ mod tests {
     }
 
     #[test]
-    fn an_inquiry_is_answered_question_by_question_with_picks_checks_and_text() {
+    fn the_form_comes_in_its_turn_of_arrival() {
         let mut dialog = Dialog::new(true);
-        dialog.push("q".into(), inquiry());
-        let pick = |at| Choice::Inquiry(InquiryChoice::Pick(at));
-        assert_eq!(
-            dialog.choices(),
-            [pick(0), pick(1), Choice::Inquiry(InquiryChoice::Other)]
-        );
-        assert_eq!(dialog.pick(2), None, "one answer of three");
-        assert_eq!(dialog.inquiry().unwrap().1, 2);
+        dialog.push("a".into(), question("Bash", None), false);
+        dialog.push("q".into(), inquiry(), false);
+        assert!(dialog.form().is_none(), "the call came first");
+        assert_eq!(dialog.question().unwrap().tool, "Bash");
+        dialog.confirm();
+        assert!(dialog.form().is_some());
+        assert_eq!(dialog.question(), None);
 
-        assert_eq!(
-            dialog.choices(),
-            [
-                pick(0),
-                pick(1),
-                pick(2),
-                Choice::Inquiry(InquiryChoice::Other),
-                Choice::Inquiry(InquiryChoice::Done)
-            ]
+        dialog.push("b".into(), question("Edit", None), false);
+        assert!(
+            dialog.form().is_some(),
+            "a call after the form waits for it"
         );
-        dialog.pick(3);
-        dialog.pick(1);
-        dialog.pick(3);
-        dialog.pick(2);
-        assert!(dialog.is_checked(1) && !dialog.is_checked(2));
-        assert_eq!(dialog.pick(5), None);
-
-        dialog.pick(3);
-        assert_eq!(dialog.instruction(), Some(""));
-        dialog.insert("keep the API stable");
-        let decision = dialog.confirm().unwrap();
-
-        assert_eq!(decision.choice, Choice::Inquiry(InquiryChoice::Other));
-        let replies = decision.replies;
-        assert_eq!(
-            replies["Which library?"],
-            Reply::Picked(vec!["time".into()])
+        let sent = dialog.answer_form(Input::Refuse);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(dialog.question().unwrap().tool, "Edit");
+        assert!(
+            !dialog.settled(Instant::now()),
+            "the next question settles anew"
         );
-        assert_eq!(
-            replies["Which targets?"],
-            Reply::Picked(vec!["Linux".into(), "macOS".into()])
-        );
-        assert_eq!(
-            replies["Anything else?"],
-            Reply::Wrote("keep the API stable".into())
-        );
-        assert!(!dialog.is_open());
     }
 
     #[test]
-    fn escape_leaves_an_inquiry_unanswered() {
+    fn a_form_that_comes_while_the_user_types_waits_announced() {
         let mut dialog = Dialog::new(true);
-        dialog.push("q".into(), inquiry());
-        assert!(
-            !dialog.settled(Instant::now()),
-            "questions with choices wait too"
-        );
-        dialog.pick(1);
-        let decision = dialog.refuse().unwrap();
-        assert_eq!(decision.choice, Choice::Inquiry(InquiryChoice::Dismiss));
-        assert!(decision.replies.is_empty());
-        assert_eq!(dialog.inquiry(), None);
+        dialog.push("q".into(), inquiry(), true);
+        assert!(!dialog.is_open());
+        assert!(dialog.announced().is_some());
+        assert!(dialog.answer_form(Input::Refuse).is_empty());
+
+        dialog.open_form();
+        assert!(dialog.is_open() && dialog.form().is_some());
+        assert!(dialog.settled(Instant::now()), "the user asked for it");
+        assert!(dialog.announced().is_none());
     }
 
     #[test]
     fn clearing_drops_every_waiting_question() {
         let mut dialog = dialog(true);
-        dialog.push("b".into(), question("Edit", None));
+        dialog.push("b".into(), question("Edit", None), false);
         dialog.down();
 
         dialog.clear();

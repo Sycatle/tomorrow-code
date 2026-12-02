@@ -94,10 +94,10 @@ async fn drive<W: Write>(
         if app.should_quit() {
             return Ok(());
         }
-        let mut command = None;
+        let mut commands = Vec::new();
         tokio::select! {
             key = input.next() => match key {
-                Some(Ok(event)) => command = controller::handle(app, &event),
+                Some(Ok(event)) => commands = controller::handle(app, &event),
                 Some(Err(error)) => return Err(error),
                 None => return Ok(()),
             },
@@ -125,8 +125,8 @@ async fn drive<W: Write>(
                     app.finish_shell(output);
                 }
                 Finished::Status(text) => app.finish_status(text),
-                Finished::Mentions(text) => command = app.finish_mentions(text),
-                Finished::Expanded(expanded) => command = app.finish_expansion(expanded),
+                Finished::Mentions(text) => commands.extend(app.finish_mentions(text)),
+                Finished::Expanded(expanded) => commands.extend(app.finish_expansion(expanded)),
             },
             Some((switch, result)) = arrivals.recv() => {
                 opening = false;
@@ -158,9 +158,10 @@ async fn drive<W: Write>(
             _ = hangup.recv() => return Ok(()),
             _ = ticks.tick(), if app.is_running() => app.tick(),
         }
-        if let Some(command) = command
-            && agent_open
-        {
+        for command in commands {
+            if !agent_open {
+                break;
+            }
             if opening {
                 held.push(command);
             } else {

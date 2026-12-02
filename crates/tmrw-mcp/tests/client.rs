@@ -1094,7 +1094,10 @@ impl tmrw_tools::Approver for Person {
                     .iter()
                     .filter_map(|asked| Some((asked.question.clone(), (self.answer)(asked)?)))
                     .collect();
-                tmrw_tools::Answer::Replied { replies }
+                tmrw_tools::Answer::Replied {
+                    replies,
+                    notes: Default::default(),
+                }
             }
             _ => tmrw_tools::Answer::Deny { instruction: None },
         };

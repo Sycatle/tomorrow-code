@@ -171,6 +171,7 @@ mod tests {
         );
         let replied = Answer::Replied {
             replies: [("Which?".to_owned(), tmrw_tools::Reply::Wrote("c".into()))].into(),
+            notes: [("Which?".to_owned(), "only on Linux".to_owned())].into(),
         };
         assert_eq!(answered(inquiry.clone(), replied.clone()).await, replied);
         assert_eq!(answered(inquiry.clone(), Answer::Allow).await, refused());
