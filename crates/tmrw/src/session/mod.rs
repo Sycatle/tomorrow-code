@@ -384,6 +384,10 @@ impl Harness {
         let bash_length = env.vars.get("BASH_MAX_OUTPUT_LENGTH").cloned();
         let edit_diff = env.vars.get("CLAUDE_CODE_BASH_EDIT_DIFF").cloned();
         let memory_limit = env.vars.get("CLAUDE_CODE_TOOL_MEMORY_LIMIT").cloned();
+        let reap_disabled = env
+            .vars
+            .get("CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP")
+            .is_some_and(|value| truthy(value));
         let tasks = subagents::TaskTools::from_vars(&env.vars);
         let subagent_defaults = subagents::SubagentDefaults::from_vars(&env.vars);
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
@@ -392,8 +396,12 @@ impl Harness {
         settings.roots = permissions.mcp_roots();
         settings.connect_on_use = true;
         settings.plugins = plugins.mcp_servers(warnings);
-        let (services, mcp_warnings) =
+        let (mut services, mcp_warnings) =
             Services::start(settings, &guard, startup, subagents).await?;
+        // Not in `-p`, which ends with its commands.
+        if audience == Audience::Terminal && !reap_disabled {
+            services.reap_under_pressure();
+        }
         warnings.extend(mcp_warnings);
         // Only a client without a person at the screen hands the questions to a tool.
         if let Some(name) = &cli.permission_prompt_tool

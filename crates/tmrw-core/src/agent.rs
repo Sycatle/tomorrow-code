@@ -10,8 +10,8 @@ use tmrw_provider::{
     ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, ToolSpecs, Usage,
 };
 use tmrw_tools::{
-    APPROVER, Approver, CALLER, Caller, Failure, Finished, OutputLimit, SHELF, SkillTurns,
-    ToolRegistry,
+    APPROVER, Approver, Background, CALLER, Caller, Failure, Finished, OutputLimit, SHELF,
+    SkillTurns, ToolRegistry, Working,
 };
 use tokio::sync::mpsc;
 
@@ -481,6 +481,18 @@ async fn idle_or_woken(
 /// A monitor reported to a session between its turns.
 struct Reported;
 
+/// [`idle_or_woken`], the session not at work meanwhile.
+async fn rest(
+    session: &mut Session,
+    commands: &mut mpsc::Receiver<Command>,
+    working: &mut Option<Working>,
+) -> Result<Waited, Reported> {
+    drop(working.take());
+    let waited = idle_or_woken(session, commands).await;
+    *working = session.tools.background().map(Background::working);
+    waited
+}
+
 async fn run_session(
     mut session: Session,
     mut commands: mpsc::Receiver<Command>,
@@ -490,6 +502,9 @@ async fn run_session(
     let mut queued = VecDeque::new();
     let mut commands_open = true;
     let prompts = session.prompts.clone();
+    // At work but while it waits for a prompt: the background reaped under memory pressure only
+    // once every session of the tree has been idle long enough.
+    let mut working = session.tools.background().map(Background::working);
     // Before the first prompt, which waits in the queue; an interrupt cancels the hooks.
     if let Some(start) = start {
         let model = session.model.clone();
@@ -514,7 +529,7 @@ async fn run_session(
         let next = match queued.pop_front() {
             Some(next) => next,
             None if !commands_open => return,
-            None => match idle_or_woken(&mut session, &mut commands).await {
+            None => match rest(&mut session, &mut commands, &mut working).await {
                 Err(Reported) => Queued::Reported,
                 Ok(Waited::Woken) => Queued::Woken,
                 Ok(Waited::Command(None)) => return,

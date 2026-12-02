@@ -6,7 +6,6 @@
 //! that prints faster than the session can read is held back, then stopped.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
@@ -295,7 +294,7 @@ impl Watch {
             }
         };
         let end = match end {
-            End::Exited(_) | End::Expired if stopped.load(Ordering::Relaxed) => End::Stopped,
+            End::Exited(_) | End::Expired if stopped.requested() => End::Stopped,
             end => end,
         };
         // Whatever the script left running goes with it.

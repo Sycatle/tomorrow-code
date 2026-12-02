@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -24,6 +24,14 @@ use crate::{Tool, parse_input};
 /// What the model asked for in `timeout` is capped here; without one, a command gets the default.
 pub(crate) const DEFAULT_LIMIT: Duration = Duration::from_secs(30 * 60);
 pub(crate) const MAX_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
+/// A background command is reaped only once the session tree has been idle this long.
+const IDLE_BEFORE_REAP: Duration = Duration::from_secs(30 * 60);
+/// How often the memory is looked at.
+const REAP_CHECK: Duration = Duration::from_secs(60);
+/// Memory is critically low under this share of the total (one in twenty).
+const CRITICAL_SHARE: u64 = 20;
+/// Why a command reaped under memory pressure ended, as Claude Code says it.
+pub(crate) const MEMORY_PRESSURE: &str = "stopped because the system is running low on memory";
 
 /// The background commands of a session tree. Clones of the `Arc` share them; whatever still runs
 /// when the last one is dropped is killed.
@@ -39,11 +47,39 @@ pub struct Shells {
 struct Running {
     pid: u32,
     command: String,
-    /// Set by `TaskStop`, so that the output file says who ended the command.
-    stopped: Arc<AtomicBool>,
+    /// Set by `TaskStop` or the memory pressure, so that the output file says who ended the
+    /// command.
+    stopped: Arc<Stop>,
     /// The session that started it.
     session: String,
     streams: Streams,
+}
+
+/// Who ended a task from outside, if anyone did.
+#[derive(Default)]
+pub(crate) struct Stop(AtomicU8);
+
+impl Stop {
+    const ASKED: u8 = 1;
+    const MEMORY_PRESSURE: u8 = 2;
+
+    /// `TaskStop`, `/clear` or the end of the session.
+    fn ask(&self) {
+        self.0.store(Self::ASKED, Ordering::Relaxed);
+    }
+
+    /// The system ran low on memory while the session was idle.
+    fn reap(&self) {
+        self.0.store(Self::MEMORY_PRESSURE, Ordering::Relaxed);
+    }
+
+    pub(crate) fn requested(&self) -> bool {
+        self.0.load(Ordering::Relaxed) != 0
+    }
+
+    fn reaped(&self) -> bool {
+        self.0.load(Ordering::Relaxed) == Self::MEMORY_PRESSURE
+    }
 }
 
 /// A command that was started: where its output goes.
@@ -69,8 +105,8 @@ pub(crate) struct Spawned {
     pub(crate) child: tokio::process::Child,
     /// The process group of the command, which [`kill_group`] ends.
     pub(crate) pid: u32,
-    /// Set by `TaskStop`.
-    pub(crate) stopped: Arc<AtomicBool>,
+    /// Set by `TaskStop` or the memory pressure.
+    pub(crate) stopped: Arc<Stop>,
     /// The session the command reports to, when the shells announce their commands.
     pub(crate) announce: Option<Announce>,
     pub(crate) listed: Listed,
@@ -170,7 +206,7 @@ impl Shells {
                     .map_err(|err| format!("Failed to start bash: {err}"))
             })?;
         let pid = child.id().unwrap_or_default();
-        let stopped = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::new(Stop::default());
         let session = CALLER
             .try_with(|caller| caller.session.to_string())
             .unwrap_or_default();
@@ -258,9 +294,18 @@ impl Shells {
                     Err(cap.cut(&path).await)
                 }
             };
+            if stopped.reaped() {
+                let note = after().map(|note| format!("\n{note}")).unwrap_or_default();
+                append(&path, &format!("{note}\n[Command {MEMORY_PRESSURE}]\n"));
+                drop(listed);
+                if let Some(announce) = announce {
+                    announce.finish(Finished::reaped(id, label, &path));
+                }
+                return;
+            }
             let (end, success) = match status {
                 Err(end) => (end, false),
-                Ok(_) if stopped.load(Ordering::Relaxed) => ("[Command stopped]".into(), false),
+                Ok(_) if stopped.requested() => ("[Command stopped]".into(), false),
                 Ok(Ok(status)) => match status.code() {
                     Some(code) => (format!("[Command exited with code {code}]"), code == 0),
                     None => ("[Command terminated by a signal]".into(), false),
@@ -292,7 +337,7 @@ impl Shells {
                 ),
             });
         };
-        task.stopped.store(true, Ordering::Relaxed);
+        task.stopped.ask();
         kill_group(task.pid);
         Ok(format!(
             "Successfully stopped task: {id} ({})",
@@ -305,7 +350,7 @@ impl Shells {
     pub fn stop_monitors(&self, session: &str) {
         for task in self.lock().values() {
             if task.session == session && task.streams == Streams::Piped {
-                task.stopped.store(true, Ordering::Relaxed);
+                task.stopped.ask();
                 kill_group(task.pid);
             }
         }
@@ -314,9 +359,61 @@ impl Shells {
     /// Kills every command that still runs: the end of a `-p` session.
     pub fn kill_all(&self) {
         for task in self.lock().values() {
-            task.stopped.store(true, Ordering::Relaxed);
+            task.stopped.ask();
             kill_group(task.pid);
         }
+    }
+
+    /// Kills the background commands, as Claude Code does, when the system is critically low on
+    /// memory and the session tree has been idle for 30 minutes, with no turn and no subagent
+    /// running; until the shells are dropped. Monitors run on.
+    pub fn reap_under_pressure(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let shells = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(REAP_CHECK);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                let Some(shells) = shells.upgrade() else {
+                    return;
+                };
+                shells.reap_if_idle(IDLE_BEFORE_REAP, memory_critical);
+            }
+        })
+    }
+
+    /// Reaps once the tree has been idle for `idle` and `critical` says memory is short; it is
+    /// asked only then, and when a command runs in the background. Returns how many.
+    fn reap_if_idle(&self, idle: Duration, critical: impl FnOnce() -> bool) -> usize {
+        let Some(background) = &self.background else {
+            return 0;
+        };
+        if background.idle_for().is_none_or(|rested| rested < idle)
+            || !self
+                .lock()
+                .values()
+                .any(|task| task.streams == Streams::File)
+            || !critical()
+        {
+            return 0;
+        }
+        self.reap()
+    }
+
+    /// Kills the commands that run in the background, not the monitors. Each one tells its
+    /// session why. Returns how many.
+    fn reap(&self) -> usize {
+        let running = self.lock();
+        let reaped = running
+            .values()
+            .filter(|task| task.streams == Streams::File && !task.stopped.requested());
+        let mut count = 0;
+        for task in reaped {
+            task.stopped.reap();
+            kill_group(task.pid);
+            count += 1;
+        }
+        count
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Running>> {
@@ -339,6 +436,32 @@ pub(crate) fn kill_group(pid: u32) {
             nix::unistd::Pid::from_raw(pid),
             nix::sys::signal::Signal::SIGKILL,
         );
+    }
+}
+
+/// Whether the system is critically low on memory: on Linux, less than one twentieth of it
+/// available. Never elsewhere.
+fn memory_critical() -> bool {
+    std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .is_some_and(|info| critical_in(&info))
+}
+
+/// Reads `MemTotal` and `MemAvailable` in `/proc/meminfo`.
+fn critical_in(meminfo: &str) -> bool {
+    let field = |name: &str| {
+        meminfo.lines().find_map(|line| {
+            line.strip_prefix(name)?
+                .trim()
+                .strip_suffix("kB")?
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+    };
+    match (field("MemTotal:"), field("MemAvailable:")) {
+        (Some(total), Some(available)) => available.saturating_mul(CRITICAL_SHARE) < total,
+        _ => false,
     }
 }
 
@@ -465,6 +588,53 @@ mod tests {
         assert!(text.contains("note"), "{text}");
         assert!(text.contains("[Command exited with code 3]"), "{text}");
         assert!(shells.stop("b1").is_err());
+    }
+
+    #[tokio::test]
+    async fn an_idle_session_short_of_memory_has_its_background_commands_reaped() {
+        let dir = tempfile::tempdir().unwrap();
+        let background = Background::new();
+        let shells = Shells::announced(dir.path().join("tasks"), background.clone());
+        let working = background.working();
+        let started = shells
+            .start(bash("sleep 30"), "sleep 30", DEFAULT_LIMIT, || None)
+            .unwrap();
+
+        assert_eq!(shells.reap_if_idle(Duration::ZERO, || true), 0, "at work");
+        drop(working);
+        assert_eq!(
+            shells.reap_if_idle(IDLE_BEFORE_REAP, || true),
+            0,
+            "not idle long enough"
+        );
+        assert_eq!(shells.reap_if_idle(Duration::ZERO, || false), 0, "memory");
+        assert_eq!(shells.reap_if_idle(Duration::ZERO, || true), 1);
+
+        let finished = background.wait("", true).await;
+        let notification = finished[0].notification();
+        for part in [
+            "<status>killed</status>",
+            "<summary>Background command \"sleep 30\" was stopped because the system is running \
+             low on memory</summary>\n<note>This is not a failure of the command.",
+        ] {
+            assert!(notification.contains(part), "{notification}");
+        }
+        let output = std::fs::read_to_string(&started.output).unwrap();
+        assert!(
+            output.ends_with("[Command stopped because the system is running low on memory]\n"),
+            "{output}"
+        );
+        assert_eq!(shells.reap_if_idle(Duration::ZERO, || true), 0, "none left");
+    }
+
+    #[test]
+    fn memory_is_critical_under_a_twentieth_available() {
+        let info = |available: u64| {
+            format!("MemTotal:       16000000 kB\nMemFree: 1 kB\nMemAvailable:   {available} kB\n")
+        };
+        assert!(critical_in(&info(700_000)));
+        assert!(!critical_in(&info(900_000)));
+        assert!(!critical_in("MemTotal: 1 kB\n"), "unreadable");
     }
 
     #[tokio::test]

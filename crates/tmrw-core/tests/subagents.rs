@@ -527,6 +527,42 @@ fn task_input(agent: &str, prompt: &str) -> Value {
 }
 
 #[tokio::test]
+async fn the_session_tree_is_idle_only_while_its_sessions_wait_for_a_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let background = Background::new();
+    let busy = Arc::new(Mutex::new(Vec::new()));
+    let router = Router::new({
+        let (background, busy) = (background.clone(), busy.clone());
+        move |_| {
+            busy.lock().unwrap().push(background.idle_for().is_none());
+            Some(text("done"))
+        }
+    });
+    let mut core = Core::build(
+        router,
+        dir.path(),
+        Project::Subagents(None),
+        false,
+        PARENT_MODEL,
+        background.clone(),
+        None,
+    );
+    let idle = async {
+        while background.idle_for().is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), idle)
+        .await
+        .expect("the session waits for a prompt");
+
+    core.prompt("go").await;
+    core.turn().await;
+
+    assert_eq!(*busy.lock().unwrap(), [true], "not idle during the turn");
+}
+
+#[tokio::test]
 async fn a_subagent_runs_in_a_context_of_its_own_and_only_its_report_comes_back() {
     let dir = tempfile::tempdir().unwrap();
     let router = Router::new(|request| {

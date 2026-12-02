@@ -74,6 +74,8 @@ pub struct Services {
     deferred: DeferredTools,
     pump: JoinHandle<()>,
     progress: watch::Receiver<Progress>,
+    /// Kills the background commands under memory pressure while the session is idle.
+    reaper: Option<JoinHandle<()>>,
 }
 
 impl Services {
@@ -130,8 +132,15 @@ impl Services {
             deferred,
             pump,
             progress,
+            reaper: None,
         };
         Ok((services, warnings))
+    }
+
+    /// The background commands are killed when the system is critically low on memory while the
+    /// session is idle, as in Claude Code's interactive sessions.
+    pub fn reap_under_pressure(&mut self) {
+        self.reaper = Some(self.shells.reap_under_pressure());
     }
 
     pub fn shells(&self) -> Arc<Shells> {
@@ -197,6 +206,9 @@ impl Services {
     /// them; tmrw does not) and the MCP servers, those still connecting too.
     pub async fn shutdown(self) {
         self.pump.abort();
+        if let Some(reaper) = self.reaper {
+            reaper.abort();
+        }
         self.shells.kill_all();
         self.mcp.shutdown().await;
     }
