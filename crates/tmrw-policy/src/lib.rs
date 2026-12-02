@@ -72,6 +72,8 @@ pub struct Policy {
     /// The skills whose frontmatter grants tools or adds hooks: the model loads one only once a
     /// rule allows it, or a person does, as in Claude Code.
     gated_skills: HashSet<String>,
+    /// `permissions.defaultMode` of the most specific settings that set one, and their source.
+    default_mode: Option<(Source, &'static str)>,
 }
 
 /// The auto memory folder, as named and with its symbolic links resolved: a call reaches a note
@@ -110,6 +112,7 @@ impl Policy {
             plan_files: HashMap::new(),
             memory: None,
             gated_skills: HashSet::new(),
+            default_mode: None,
         }
     }
 
@@ -194,6 +197,13 @@ impl Policy {
                 && !requested.is_symlink())
     }
 
+    /// The mode the settings start a session in (`permissions.defaultMode`), by Claude Code's
+    /// name for it: the most specific file that names one wins. A project's files never start
+    /// it in `auto` nor in `bypassPermissions`.
+    pub fn default_mode(&self) -> Option<&'static str> {
+        self.default_mode.map(|(_, mode)| mode)
+    }
+
     /// Changes what a call may do when no rule decides, from the next check on.
     pub fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
@@ -255,6 +265,15 @@ impl Policy {
             self.sandbox.replace_settings(sandbox);
         }
         self.rules.extend(settings.rules);
+        // The files are not read from the least specific to the most (`~/.config/tmrw` comes
+        // last): the source decides.
+        if let Some(mode) = settings.default_mode
+            && self
+                .default_mode
+                .is_none_or(|(set_by, _)| source.specificity() >= set_by.specificity())
+        {
+            self.default_mode = Some((source, mode));
+        }
         for directory in settings.directories {
             self.workspace.add_directory(&directory);
         }

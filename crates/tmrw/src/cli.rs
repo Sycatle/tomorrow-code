@@ -88,8 +88,10 @@ pub struct Cli {
     #[arg(long, num_args = 1.., value_name = "TOOLS")]
     pub tools: Option<Vec<String>>,
 
-    #[arg(long, value_enum, default_value_t)]
-    pub permission_mode: PermissionMode,
+    /// The mode to start in; without it, `permissions.defaultMode` of the settings, else
+    /// `default`
+    #[arg(long, value_enum)]
+    pub permission_mode: Option<PermissionMode>,
 
     /// Same as `--permission-mode bypassPermissions`. Never lifts the sandbox nor the
     /// `sandbox_escape` permission
@@ -420,25 +422,25 @@ impl Cli {
         Ok(models)
     }
 
-    /// The permission mode of the session: a bypass flag, else `--enable-auto-mode`, else Codex's
-    /// `--sandbox` and `--ask-for-approval`, else `--permission-mode`. In Codex `-s` confines the
-    /// files and `-a` sets the approvals: `danger-full-access` lifts the approvals only without
-    /// `-a`.
-    pub fn mode(&self) -> PermissionMode {
+    /// The permission mode the command line asks for: a bypass flag, else `--enable-auto-mode`,
+    /// else Codex's `--sandbox` and `--ask-for-approval`, else `--permission-mode`. In Codex `-s`
+    /// confines the files and `-a` sets the approvals: `danger-full-access` lifts the approvals
+    /// only without `-a`. `None` when no flag names one: the settings decide.
+    pub fn mode(&self) -> Option<PermissionMode> {
         if self.dangerously_skip_permissions {
-            return PermissionMode::BypassPermissions;
+            return Some(PermissionMode::BypassPermissions);
         }
         if self.enable_auto_mode {
-            return PermissionMode::Auto;
+            return Some(PermissionMode::Auto);
         }
-        match (self.sandbox, self.ask_for_approval) {
+        Some(match (self.sandbox, self.ask_for_approval) {
             (Some(SandboxMode::ReadOnly), _) => PermissionMode::Plan,
             (Some(SandboxMode::WorkspaceWrite), _) => PermissionMode::AcceptEdits,
             (Some(SandboxMode::DangerFullAccess), None) => PermissionMode::BypassPermissions,
             (_, Some(ApprovalPolicy::Never)) => PermissionMode::DontAsk,
             (_, Some(_)) => PermissionMode::Default,
-            (None, None) => self.permission_mode,
-        }
+            (None, None) => return self.permission_mode,
+        })
     }
 
     /// The run `tmrw exec [resume]` stands for: `-p`, with `-r` or `-c` to resume.
@@ -940,7 +942,7 @@ mod tests {
         ] {
             assert_eq!(
                 parse(&[flag]).mode(),
-                PermissionMode::BypassPermissions,
+                Some(PermissionMode::BypassPermissions),
                 "{flag}"
             );
             for other in [
@@ -953,12 +955,15 @@ mod tests {
             }
         }
         // Claude Code's flag makes `auto` available: it never bypasses.
-        assert_eq!(parse(&["--enable-auto-mode"]).mode(), PermissionMode::Auto);
+        assert_eq!(
+            parse(&["--enable-auto-mode"]).mode(),
+            Some(PermissionMode::Auto)
+        );
         // No source for it in Claude Code, Codex or the fork.
         assert!(Cli::try_parse_from(["tmrw", "--approve-for-me"]).is_err());
         let offered = parse(&["--allow-dangerously-skip-permissions"]);
         assert!(offered.allow_dangerously_skip_permissions);
-        assert_eq!(offered.mode(), PermissionMode::Default);
+        assert_eq!(offered.mode(), None, "the settings decide");
     }
 
     #[test]
@@ -994,7 +999,7 @@ mod tests {
             ),
         ];
         for (args, mode) in cases {
-            assert_eq!(parse(&args).mode(), mode, "{args:?}");
+            assert_eq!(parse(&args).mode(), Some(mode), "{args:?}");
         }
         assert!(
             Cli::try_parse_from(["tmrw", "--permission-mode", "plan", "-s", "read-only"]).is_err()

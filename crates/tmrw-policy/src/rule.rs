@@ -30,6 +30,17 @@ pub enum Source {
 impl Source {
     pub(crate) const ALL: [Source; 4] = [Source::Cli, Source::Local, Source::Project, Source::User];
 
+    /// How specific the settings of this source are: a more specific one wins (local, then
+    /// project, then user). The command line has its own flags and comes first of all.
+    pub(crate) fn specificity(self) -> u8 {
+        match self {
+            Self::User => 0,
+            Self::Project => 1,
+            Self::Local => 2,
+            Self::Cli => 3,
+        }
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Cli => "the command line",

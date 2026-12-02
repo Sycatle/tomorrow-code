@@ -1806,3 +1806,45 @@ fn a_read_only_command_does_not_follow_a_link_out_of_the_working_directories() {
     guarded.add_rules(Behavior::Deny, &["Read(./src/.env)".to_owned()]);
     assert!(is_ask(&bash(&guarded, "cat src/*")));
 }
+
+// --- defaultMode ----------------------------------------------------------------------------------
+
+#[test]
+fn the_most_specific_settings_name_the_default_mode_and_a_project_cannot_bypass() {
+    let settings = |mode: &str| json!({ "permissions": { "defaultMode": mode } }).to_string();
+    let read = |files: &[(Source, &str)]| {
+        let mut policy = make(Mode::Default, Rules::default());
+        for (source, mode) in files {
+            policy
+                .add_settings(*source, Path::new(CWD), &settings(mode))
+                .unwrap();
+        }
+        policy.default_mode()
+    };
+    assert_eq!(read(&[]), None);
+    assert_eq!(read(&[(Source::User, "acceptEdits")]), Some("acceptEdits"));
+    assert_eq!(
+        read(&[(Source::User, "acceptEdits"), (Source::Local, "plan")]),
+        Some("plan")
+    );
+    assert_eq!(
+        read(&[(Source::Local, "plan"), (Source::User, "acceptEdits")]),
+        Some("plan"),
+        "a user file read after the local one does not win"
+    );
+    assert_eq!(read(&[(Source::User, "manual")]), Some("default"));
+    assert_eq!(
+        read(&[(Source::User, "bypassPermissions")]),
+        Some("bypassPermissions")
+    );
+    for source in [Source::Project, Source::Local] {
+        for mode in ["bypassPermissions", "auto"] {
+            assert_eq!(
+                read(&[(Source::User, "plan"), (source, mode)]),
+                Some("plan"),
+                "{source:?} {mode}"
+            );
+        }
+    }
+    assert_eq!(read(&[(Source::User, "yolo")]), None);
+}

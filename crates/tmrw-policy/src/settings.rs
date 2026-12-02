@@ -15,6 +15,31 @@ pub(crate) struct Settings {
     pub(crate) sandbox: Option<SandboxSettings>,
     pub(crate) rules: Vec<Rule>,
     pub(crate) directories: Vec<PathBuf>,
+    /// `permissions.defaultMode`, by Claude Code's name for it.
+    pub(crate) default_mode: Option<&'static str>,
+}
+
+/// The modes `permissions.defaultMode` may name.
+const MODE_NAMES: [&str; 6] = [
+    "default",
+    "acceptEdits",
+    "plan",
+    "auto",
+    "dontAsk",
+    "bypassPermissions",
+];
+
+/// The mode a settings file of `source` sets as the default, by its name: `manual` stands for
+/// `default`, as in Claude Code. A file of the project, which a cloned repository brings,
+/// cannot start a session in `auto` nor in `bypassPermissions`; an unknown name sets nothing.
+fn default_mode(source: Source, value: &Value) -> Option<&'static str> {
+    let name = match value.as_str()? {
+        "manual" => "default",
+        name => name,
+    };
+    let name = MODE_NAMES.into_iter().find(|known| *known == name)?;
+    let from_project = matches!(source, Source::Project | Source::Local);
+    (!(from_project && matches!(name, "auto" | "bypassPermissions"))).then_some(name)
 }
 
 impl Settings {
@@ -37,6 +62,7 @@ impl Settings {
             sandbox,
             rules: Vec::new(),
             directories: Vec::new(),
+            default_mode: None,
         };
         let Some(permissions) = settings.get("permissions") else {
             return Ok(parsed);
@@ -62,6 +88,9 @@ impl Settings {
                 .filter_map(|text| Rule::parse(behavior, source, anchor.to_path_buf(), text));
             parsed.rules.extend(rules);
         }
+        parsed.default_mode = permissions
+            .get("defaultMode")
+            .and_then(|value| default_mode(source, value));
         parsed.directories = strings("additionalDirectories")?
             .into_iter()
             .map(PathBuf::from)

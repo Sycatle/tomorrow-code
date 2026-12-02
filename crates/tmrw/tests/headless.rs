@@ -879,6 +879,50 @@ async fn a_compound_command_is_refused_when_one_part_is_not_allowed() {
 // --- max turns --------------------------------------------------------------------------------
 
 #[tokio::test]
+async fn the_settings_name_the_mode_to_start_in_unless_a_flag_does() {
+    let sandbox = Sandbox::new();
+    let write = |path: std::path::PathBuf, mode: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            path,
+            json!({ "permissions": { "defaultMode": mode } }).to_string(),
+        )
+        .unwrap();
+    };
+    write(
+        sandbox.dir.path().join("home/.claude/settings.json"),
+        "plan",
+    );
+    write(
+        sandbox.dir.path().join("home/.config/tmrw/tmrw.jsonc"),
+        "dontAsk",
+    );
+    // The local settings are the most specific, though read before tmrw's user file.
+    write(
+        sandbox.work().join(".claude/settings.local.json"),
+        "acceptEdits",
+    );
+    // A cloned repository cannot start the session in bypass.
+    write(
+        sandbox.work().join(".claude/settings.json"),
+        "bypassPermissions",
+    );
+    let provider = Scripted::new(vec![text_reply("a"), text_reply("b")]);
+    let stream = ["hi", "--output-format", "stream-json", "--verbose"];
+
+    let from_settings = sandbox.run(&stream, &provider).await;
+    let from_flag = sandbox
+        .run(
+            &[&stream[..], &["--permission-mode", "plan"]].concat(),
+            &provider,
+        )
+        .await;
+
+    assert_eq!(from_settings.lines()[0]["permissionMode"], "acceptEdits");
+    assert_eq!(from_flag.lines()[0]["permissionMode"], "plan");
+}
+
+#[tokio::test]
 async fn max_turns_stops_after_the_tools_ran_with_exit_one() {
     let sandbox = Sandbox::new();
     let provider = Scripted::new(vec![

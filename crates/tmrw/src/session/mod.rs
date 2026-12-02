@@ -203,15 +203,15 @@ impl Harness {
         let provider_name = cli
             .provider
             .map_or_else(|| tmrw_provider::route(&model), |chosen| chosen.name());
-        let mode = cli.mode();
         let permissions = Permissions::new(
-            mode,
+            cli.mode(),
             &cli.allowed_tools,
             &cli.disallowed_tools,
             &env.cwd,
             &env.vars,
             audience,
         );
+        let mode = permissions.mode();
         if cli.allow_dangerously_skip_permissions {
             permissions.offer_bypass();
         }

@@ -139,8 +139,11 @@ impl Permissions {
     /// Reads the settings files of Claude Code: the user one from `$CLAUDE_CONFIG_DIR` or
     /// `~/.claude`, the others from `cwd`. Both variables come from the run's `vars`, not the
     /// process's, so that a test never reads the settings of the person who runs it.
+    ///
+    /// The permissions of a session in `mode`, the one the command line names, else the
+    /// `permissions.defaultMode` of the settings, else `default`.
     pub fn new(
-        mode: PermissionMode,
+        mode: Option<PermissionMode>,
         allowed: &[String],
         disallowed: &[String],
         cwd: &Path,
@@ -153,7 +156,7 @@ impl Permissions {
                 .map(PathBuf::from)
         };
         let home = var("HOME");
-        let mut policy = Policy::new(policy_mode(mode), cwd, home.as_deref());
+        let mut policy = Policy::new(Mode::Default, cwd, home.as_deref());
         let config_dir =
             var("CLAUDE_CONFIG_DIR").or_else(|| home.as_ref().map(|home| home.join(".claude")));
         if let Some(config_dir) = &config_dir {
@@ -165,6 +168,13 @@ impl Permissions {
         }
         // The output files of background commands: the model reads them with `Read`.
         policy.add_read_directory(&tmrw_tools::scratch_dir());
+        let mode = mode
+            .or_else(|| {
+                let name = policy.default_mode()?;
+                PermissionMode::from_str(name, false).ok()
+            })
+            .unwrap_or_default();
+        policy.set_mode(policy_mode(mode));
         let mut permissions = Self::with_flags(policy, mode, allowed, disallowed, audience, cwd);
         permissions.start_sandbox(cwd, home.as_deref(), config_dir.as_deref());
         permissions
