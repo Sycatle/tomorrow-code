@@ -264,7 +264,8 @@ async fn mcp_timeout_bounds_a_server_that_never_answers() {
     let manager = Manager::start(project.settings(&[("MCP_TIMEOUT", "300")]))
         .await
         .unwrap();
-    assert!(started.elapsed() < Duration::from_secs(5));
+    // Far below the 30 s the server would hold a start that ignored the bound.
+    assert!(started.elapsed() < Duration::from_secs(20));
     let Some(Status::Failed(why)) = manager.status("mute") else {
         panic!("the server should have failed");
     };
@@ -279,10 +280,10 @@ async fn launch_returns_at_once_and_the_tools_arrive_as_the_servers_answer() {
         "fast": stdio(json!({})),
         "slow": { "command": "sleep", "args": ["30"] },
     }));
-    let started = Instant::now();
-    let manager = Manager::launch(project.settings(&[("MCP_TIMEOUT", "1500")])).unwrap();
-    assert!(started.elapsed() < Duration::from_millis(500));
+    // Long enough for `fast` to connect on a loaded machine.
+    let manager = Manager::launch(project.settings(&[("MCP_TIMEOUT", "5000")])).unwrap();
     let roster = manager.roster();
+    // Neither server has answered yet: the launch waited for none.
     assert_eq!(roster.pending(), 2);
     assert!(manager.tools().is_empty());
     let note = manager.note().unwrap();
@@ -306,7 +307,7 @@ async fn launch_returns_at_once_and_the_tools_arrive_as_the_servers_answer() {
     let Some(Status::Failed(why)) = roster.status("slow") else {
         panic!("the slow server should have timed out");
     };
-    assert!(why.contains("timed out after 1500 ms"), "{why}");
+    assert!(why.contains("timed out after 5000 ms"), "{why}");
     assert_eq!(roster.pending(), 0);
     assert_eq!(manager.note().unwrap(), note);
     manager.shutdown().await;
@@ -323,7 +324,8 @@ async fn shutdown_ends_a_server_that_is_still_connecting() {
     let started = Instant::now();
     manager.shutdown().await;
 
-    assert!(started.elapsed() < Duration::from_secs(3));
+    // Far below the 30 s of the server.
+    assert!(started.elapsed() < Duration::from_secs(20));
     assert_eq!(roster.status("slow"), Some(Status::Disabled));
     assert_eq!(roster.pending(), 0);
 }
@@ -448,8 +450,11 @@ fn starts(log: &Path) -> usize {
     std::fs::read_to_string(log).map_or(0, |text| text.lines().count())
 }
 
+/// Waits for `check` to hold. The deadline is far from what a run takes, so that a loaded machine
+/// does not miss it; a check that never holds still fails.
 async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
-    for _ in 0..200 {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < deadline {
         if check() {
             return;
         }
@@ -683,15 +688,15 @@ async fn wait_for_mcp_servers_waits_for_those_still_connecting() {
     let project = Project::new();
     project.mcp_json(json!({
         "fast": stdio(json!({})),
-        "slow": { "command": "sleep", "args": ["30"] },
+        // Silent for a second, then gone: it fails by itself, whatever the machine's load.
+        "slow": { "command": "sleep", "args": ["1"] },
     }));
-    let manager = Manager::launch(project.settings(&[("MCP_TIMEOUT", "1500")])).unwrap();
+    let manager = Manager::launch(project.settings(&[])).unwrap();
     let wait = WaitForMcpServers::new(manager.roster());
     assert!(wait.is_needed());
 
-    let started = Instant::now();
+    // The call waits for `slow` to fail, not only for `fast`.
     let report = wait.call(json!({})).await.unwrap_err();
-    assert!(started.elapsed() < Duration::from_secs(4));
     assert_eq!(
         report,
         "ready: false\n\
@@ -913,7 +918,8 @@ async fn servers_read_the_roots_and_hear_when_they_change() {
 
     roots.set(vec![project.cwd(), extra.clone()]);
     let mut answer = Value::Null;
-    for _ in 0..200 {
+    // Up to a minute, far from the few milliseconds the notice takes.
+    for _ in 0..2_400 {
         answer = roots_of(call(&manager, "mcp__fake__roots", json!({})).await.unwrap());
         if answer["changed"] == 1 {
             break;

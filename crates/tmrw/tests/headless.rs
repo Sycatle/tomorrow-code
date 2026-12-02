@@ -2849,37 +2849,59 @@ const STREAM_IO: [&str; 5] = [
     "--verbose",
 ];
 
+/// A client that gives its second message only once the model has been called: a read before
+/// that finds stdin closed, and the client remembers it.
+struct TurnByTurn {
+    provider: Arc<Scripted>,
+    lines: VecDeque<String>,
+    pending: VecDeque<u8>,
+    read_early: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl tokio::io::AsyncRead for TurnByTurn {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        if self.pending.is_empty() {
+            let second = self.lines.len() == 1;
+            if second && self.provider.requests().is_empty() {
+                self.read_early
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                self.lines.clear();
+            }
+            if let Some(line) = self.lines.pop_front() {
+                self.pending.extend(line.into_bytes());
+            }
+        }
+        let n = buf.remaining().min(self.pending.len());
+        let bytes = self.pending.drain(..n).collect::<Vec<_>>();
+        buf.put_slice(&bytes);
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
 #[tokio::test]
 async fn a_stream_json_message_is_read_once_the_previous_turn_has_ended() {
     let sandbox = Sandbox::new();
     let provider = Scripted::new(vec![text_reply("first"), text_reply("second")]);
-    let (mut client, stdin) = tokio::io::duplex(4096);
-    let watched = provider.clone();
-    // The client writes its second message only once the model has answered the first one: a
-    // run that read stdin to its end before the first turn would wait for ever.
-    let writer = tokio::spawn(async move {
-        use tokio::io::AsyncWriteExt;
-        client
-            .write_all(user_line(json!("one")).as_bytes())
-            .await
-            .unwrap();
-        while watched.requests().is_empty() {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        client
-            .write_all(user_line(json!("two")).as_bytes())
-            .await
-            .unwrap();
-    });
+    let read_early = Arc::default();
+    let stdin = TurnByTurn {
+        provider: provider.clone(),
+        lines: VecDeque::from([user_line(json!("one")), user_line(json!("two"))]),
+        pending: VecDeque::new(),
+        read_early: Arc::clone(&read_early),
+    };
 
-    let outcome = tokio::time::timeout(
-        std::time::Duration::from_secs(20),
-        sandbox.run_piped(&STREAM_IO, Some(Stdin::new(stdin)), &provider),
-    )
-    .await
-    .expect("the first turn runs before stdin is closed");
+    let outcome = sandbox
+        .run_piped(&STREAM_IO, Some(Stdin::new(stdin)), &provider)
+        .await;
 
-    writer.await.unwrap();
+    assert!(
+        !read_early.load(std::sync::atomic::Ordering::SeqCst),
+        "stdin was read past the first message before the first turn"
+    );
     assert_eq!(outcome.code, 0, "{}", outcome.err);
     assert_eq!(provider.requests().len(), 2);
     let results = outcome

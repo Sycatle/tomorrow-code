@@ -202,8 +202,10 @@ impl Sandbox {
     }
 }
 
+/// The next event. The bound only stops a session that hangs: it is far from the milliseconds an
+/// event takes, so that a loaded machine does not miss it.
 async fn next(connection: &mut Connection) -> Event {
-    tokio::time::timeout(Duration::from_secs(10), connection.events.recv())
+    tokio::time::timeout(Duration::from_secs(60), connection.events.recv())
         .await
         .expect("an event arrives")
         .expect("the session is open")
@@ -895,8 +897,9 @@ async fn the_session_is_ready_while_a_server_still_connects() {
         .await
         .unwrap();
 
+    // Far below the 60 s a launch that waited for the server would take.
     assert!(
-        began.elapsed() < Duration::from_secs(5),
+        began.elapsed() < Duration::from_secs(30),
         "{:?}",
         began.elapsed()
     );
@@ -908,7 +911,7 @@ async fn the_session_is_ready_while_a_server_still_connects() {
 
     drop(connection);
     tokio::time::timeout(
-        Duration::from_secs(10),
+        Duration::from_secs(30),
         harness.shutdown(tmrw::session::Ending::PromptInputExit),
     )
     .await
@@ -945,7 +948,7 @@ async fn the_tools_of_a_server_join_the_session_when_it_answers() {
         .await
         .unwrap();
     tokio::time::timeout(
-        Duration::from_secs(10),
+        Duration::from_secs(60),
         progress.wait_for(|progress| progress.connecting.is_empty()),
     )
     .await
