@@ -519,12 +519,12 @@ fn dialog_rows(
     for (at, choice) in dialog.choices().into_iter().enumerate() {
         let label = match choice {
             Choice::Call(CallChoice::Yes) => "Yes".to_owned(),
-            Choice::Call(CallChoice::Always) => format!(
-                "Yes, and don't ask again for {}",
+            Choice::Call(CallChoice::Always) => always_label(
                 match topic {
-                    Topic::Call { rule, .. } => clean(rule.as_deref().unwrap_or_default()),
-                    _ => String::new(),
-                }
+                    Topic::Call { rule, .. } => rule.as_deref().unwrap_or_default(),
+                    _ => "",
+                },
+                &app.header().cwd,
             ),
             Choice::Call(CallChoice::No) => "No, and tell tmrw what to do differently".to_owned(),
             Choice::EnterPlan(EnterChoice::Enter) => "Yes, enter plan mode".to_owned(),
@@ -860,6 +860,40 @@ fn notice_style(level: Level, theme: Theme) -> Style {
     }
 }
 
+/// The choice that saves `rule` in the local settings, worded as Claude Code: a Bash prefix rule
+/// names its commands and the folder it holds for, any other rule is shown as written.
+fn always_label(rule: &str, cwd: &str) -> String {
+    let prefix = rule
+        .strip_prefix("Bash(")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .and_then(|content| {
+            content
+                .strip_suffix(":*")
+                .or_else(|| content.strip_suffix(" *"))
+        })
+        .filter(|prefix| !prefix.trim().is_empty() && !prefix.contains('*'));
+    match prefix {
+        Some(prefix) => format!(
+            "Yes, and don't ask again for {} commands in {}",
+            clean(prefix),
+            clean(&home_relative(cwd))
+        ),
+        None => format!("Yes, and don't ask again for {}", clean(rule)),
+    }
+}
+
+/// `cwd` with the home folder written `~`, as Claude Code shows it.
+fn home_relative(cwd: &str) -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let home = home.trim_end_matches('/');
+    match cwd.strip_prefix(home) {
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
+            format!("~{rest}")
+        }
+        _ => cwd.to_owned(),
+    }
+}
+
 /// Text from the model or a tool may hold escape sequences: drawn as they are they would move the
 /// cursor or recolour the screen. A tab becomes spaces for the same reason as in the input.
 fn clean(line: &str) -> String {
@@ -949,6 +983,26 @@ mod tests {
             is_error: true,
             denied: true,
         }
+    }
+
+    #[test]
+    fn the_choice_to_keep_a_rule_is_worded_as_in_claude_code() {
+        assert_eq!(
+            always_label("Bash(npm run:*)", "/srv/app"),
+            "Yes, and don't ask again for npm run commands in /srv/app"
+        );
+        assert_eq!(
+            always_label("Bash(git push *)", "/srv/app"),
+            "Yes, and don't ask again for git push commands in /srv/app"
+        );
+        assert_eq!(
+            always_label("WebFetch(domain:docs.rs)", "/srv/app"),
+            "Yes, and don't ask again for WebFetch(domain:docs.rs)"
+        );
+        assert_eq!(
+            always_label("Bash(npm run build)", "/srv/app"),
+            "Yes, and don't ask again for Bash(npm run build)"
+        );
     }
 
     #[test]
@@ -1376,7 +1430,7 @@ mod tests {
         assert!(screen.contains("Bash commands need approval"), "{screen}");
         assert!(screen.contains("❯ 1. Yes"), "{screen}");
         assert!(
-            screen.contains("  2. Yes, and don't ask again for Bash(cargo test:*)"),
+            screen.contains("  2. Yes, and don't ask again for cargo test commands in /work"),
             "{screen}"
         );
         assert!(
