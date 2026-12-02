@@ -20,6 +20,8 @@ pub struct Surroundings {
     pub cwd: String,
     /// Where the `HEAD` of the repository that holds `cwd` points; `None` out of one.
     pub git: Option<GitHead>,
+    /// The working directories beside `cwd`: `permissions.additionalDirectories`, then `--add-dir`.
+    pub additional: Vec<String>,
     /// `linux`, `darwin` or `win32`: Node's names, which Claude Code gives.
     pub platform: String,
     /// The name of the user's shell; `None` when no variable names one.
@@ -44,6 +46,7 @@ impl Surroundings {
         Self {
             cwd: cwd.display().to_string(),
             git: GitHead::of(cwd),
+            additional: Vec::new(),
             platform: match std::env::consts::OS {
                 "macos" => "darwin",
                 "windows" => "win32",
@@ -131,6 +134,17 @@ impl Environment {
             Some(GitHead::Detached) => lines.push("Current branch: HEAD (detached)".to_owned()),
             None => {}
         }
+        // Claude Code nests the directories under their line.
+        if !surroundings.additional.is_empty() {
+            let nested = surroundings
+                .additional
+                .iter()
+                .map(|dir| format!("\n  - {dir}"));
+            lines.push(format!(
+                "Additional working directories:{}",
+                nested.collect::<String>()
+            ));
+        }
         lines.push(format!("Platform: {}", surroundings.platform));
         lines.extend(
             surroundings
@@ -179,6 +193,7 @@ mod tests {
         Surroundings {
             cwd: "/work/project".into(),
             git: Some(GitHead::Branch("main".into())),
+            additional: Vec::new(),
             platform: "linux".into(),
             shell: Some("bash".into()),
             os_version: Some("Linux 6.8.0".into()),
@@ -203,6 +218,18 @@ mod tests {
         ));
         assert!(!Environment::is_environment("fix the bug"));
         assert!(!crate::Instructions::is_context(environment.render()));
+    }
+
+    #[test]
+    fn the_added_directories_are_nested_under_their_line_after_the_branch() {
+        let added = Environment::new(&Surroundings {
+            additional: vec!["/work/shared".into(), "/work/docs".into()],
+            ..surroundings()
+        });
+        assert!(added.render().contains(
+            " - Current branch: main\n - Additional working directories:\n  - /work/shared\n  \
+             - /work/docs\n - Platform: linux\n"
+        ));
     }
 
     #[test]

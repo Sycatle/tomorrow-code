@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -206,6 +206,17 @@ impl Sandbox {
         stdin: Option<Stdin>,
         provider: &Arc<Scripted>,
     ) -> Outcome {
+        self.run_vars(args, stdin, &[], provider).await
+    }
+
+    /// A run with `vars` beside `HOME`.
+    async fn run_vars(
+        &self,
+        args: &[&str],
+        stdin: Option<Stdin>,
+        vars: &[(&str, &str)],
+        provider: &Arc<Scripted>,
+    ) -> Outcome {
         let cli = Cli::try_parse_from(["tmrw", "-p"].into_iter().chain(args.iter().copied()))
             .expect("the test arguments parse");
         let mut out = Vec::new();
@@ -217,10 +228,14 @@ impl Sandbox {
                 journal: self.dir.path().join("data").join("journal.db"),
                 stdin,
                 // No `~/.claude.json` of the developer leaks into the run.
-                vars: HashMap::from([(
-                    "HOME".to_string(),
-                    self.dir.path().join("home").display().to_string(),
-                )]),
+                vars: vars
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), value.to_string()))
+                    .chain([(
+                        "HOME".to_string(),
+                        self.dir.path().join("home").display().to_string(),
+                    )])
+                    .collect(),
                 account: None,
                 local: false,
             },
@@ -1210,6 +1225,76 @@ async fn a_session_journaled_before_the_environment_block_keeps_its_prefix() {
             .content_json()
             .contains("# Environment")
     );
+}
+
+/// `--add-dir` opens a folder to the tools, names it in the environment and brings its skills; its
+/// instruction files only with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, as in Claude Code.
+#[tokio::test]
+async fn an_added_directory_is_named_in_the_environment_and_brings_its_skills() {
+    let sandbox = Sandbox::new();
+    let shared = sandbox.dir.path().join("shared");
+    let skill = shared.join(".claude/skills/deploy");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\ndescription: Deploys the app\n---\nDeploy.\n",
+    )
+    .unwrap();
+    std::fs::write(shared.join("CLAUDE.md"), "Shared rules.").unwrap();
+    let dir = shared.display().to_string();
+    let reply = || {
+        vec![
+            tool_reply(
+                "toolu_1",
+                "Write",
+                json!({ "file_path": shared.join("out.txt"), "content": "x" }),
+            ),
+            text_reply("done"),
+        ]
+    };
+
+    let provider = Scripted::new(reply());
+    let outcome = sandbox
+        .run(
+            &["go", "--permission-mode", "acceptEdits", "--add-dir", &dir],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    let opening = requests[0].messages.first().unwrap().content_json();
+    assert!(
+        opening.contains(&format!(
+            "Additional working directories:\\n  - {dir}\\n - Platform:"
+        )),
+        "{opening}"
+    );
+    assert!(!opening.contains("Shared rules."), "{opening}");
+    let skill = requests[0]
+        .tools
+        .iter()
+        .find(|t| t.name == "Skill")
+        .unwrap();
+    assert!(skill.description.contains("deploy: Deploys the app"));
+    assert_eq!(
+        std::fs::read_to_string(shared.join("out.txt")).unwrap(),
+        "x"
+    );
+
+    let provider = Scripted::new(vec![text_reply("ok")]);
+    let outcome = sandbox
+        .run_vars(
+            &["go", "--add-dir", &dir],
+            None,
+            &[("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "1")],
+            &provider,
+        )
+        .await;
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    let opening = requests[0].messages.first().unwrap().content_json();
+    assert!(opening.contains("Shared rules."), "{opening}");
 }
 
 /// A journal message that cannot be read stops the resume: no silent loss of part of the history.

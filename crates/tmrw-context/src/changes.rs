@@ -24,6 +24,7 @@ pub struct Changes {
     user_dirs: Vec<PathBuf>,
     home: Option<PathBuf>,
     cwd: PathBuf,
+    additional: Vec<PathBuf>,
     excludes: Vec<String>,
     known: Vec<InstructionFile>,
     /// The files known and the directories a new file would appear in, with their [`Stamp`] when
@@ -51,6 +52,11 @@ impl Changes {
                 .collect(),
             home: sources.home.map(Path::to_path_buf),
             cwd: sources.cwd.to_path_buf(),
+            additional: sources
+                .additional
+                .iter()
+                .map(|dir| dir.to_path_buf())
+                .collect(),
             excludes: sources.excludes.to_vec(),
             known: instructions
                 .files()
@@ -84,6 +90,9 @@ impl Changes {
                 dir.join(".claude/rules"),
             ]);
         }
+        for dir in &self.additional {
+            paths.extend([dir.clone(), dir.join(".claude"), dir.join(".claude/rules")]);
+        }
         for dir in &self.user_dirs {
             paths.extend([dir.clone(), dir.join("rules")]);
         }
@@ -111,11 +120,17 @@ impl Changes {
             .iter()
             .map(PathBuf::as_path)
             .collect::<Vec<_>>();
+        let additional = self
+            .additional
+            .iter()
+            .map(PathBuf::as_path)
+            .collect::<Vec<_>>();
         let now = Instructions::load(&Sources {
             managed: self.managed.as_deref(),
             user_dirs: &user_dirs,
             home: self.home.as_deref(),
             cwd: &self.cwd,
+            additional: &additional,
             excludes: &self.excludes,
             memory: None,
         })
@@ -185,6 +200,7 @@ mod tests {
             user_dirs: &[],
             home: None,
             cwd: root,
+            additional: &[],
             excludes: &[],
             memory: None,
         };

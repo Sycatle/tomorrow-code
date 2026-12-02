@@ -247,6 +247,18 @@ impl Policy {
         self.workspace.add_directory(directory);
     }
 
+    /// Adds a directory of `--add-dir`. One that does not exist, or that the working directories
+    /// hold already, is left out; a file is refused with the warning of Claude Code.
+    pub fn add_cli_directory(&mut self, directory: &Path) -> Result<(), String> {
+        self.workspace.add_cli_directory(directory)
+    }
+
+    /// The working directories beside the working directory, in the order they came: those of
+    /// `permissions.additionalDirectories`, then those of `--add-dir`.
+    pub fn additional_directories(&self) -> &[PathBuf] {
+        self.workspace.added()
+    }
+
     /// Lets `Read`, `Grep` and `Glob` open files under `directory` with no approval. A deny rule
     /// still applies.
     pub fn add_read_directory(&mut self, directory: &Path) {

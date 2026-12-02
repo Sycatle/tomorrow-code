@@ -150,6 +150,43 @@ fn on_a_clash_tmrw_wins_over_agents_which_wins_over_claude_and_the_project_over_
 }
 
 #[test]
+fn an_added_directory_gives_its_claude_skills_and_the_first_of_a_name_wins() {
+    let tree = tempfile::tempdir().unwrap();
+    let skill = |root: &Path, name: &str, description: &str| {
+        write(
+            root,
+            &format!("skills/{name}"),
+            &format!("---\ndescription: {description}\n---\nbody\n"),
+        );
+    };
+    let (project, user, a, b) = (
+        tree.path().join("project"),
+        tree.path().join("user"),
+        tree.path().join("a"),
+        tree.path().join("b"),
+    );
+    skill(&project.join(".claude"), "shared", "project");
+    skill(&user, "mine", "user");
+    skill(&a.join(".claude"), "shared", "a");
+    skill(&a.join(".claude"), "mine", "a");
+    skill(&a.join(".claude"), "both", "a");
+    skill(&b.join(".claude"), "both", "b");
+    skill(&b.join(".claude"), "only-b", "b");
+    skill(&b.join(".agents"), "not-read", "b");
+    command(&b.join(".claude"), "commands/not-read.md", "Hello.");
+
+    let roots = ExtensionRoots::new(&project, std::slice::from_ref(&user)).with_added(&[a, b]);
+    let skills = Skills::load(&roots);
+
+    let description = |name: &str| skills.find(name).map(|def| def.description().to_owned());
+    assert_eq!(description("shared").as_deref(), Some("project"));
+    assert_eq!(description("mine").as_deref(), Some("user"));
+    assert_eq!(description("both").as_deref(), Some("a"));
+    assert_eq!(description("only-b").as_deref(), Some("b"));
+    assert_eq!(description("not-read"), None);
+}
+
+#[test]
 fn commands_are_named_by_their_path_and_a_skill_wins_over_a_command_of_its_name() {
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();

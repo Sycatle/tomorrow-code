@@ -216,6 +216,10 @@ pub struct Cli {
     /// child (repeatable: --plugin-dir A --plugin-dir B)
     #[arg(long, value_name = "PATH")]
     pub plugin_dir: Vec<PathBuf>,
+
+    /// More directories the model can access, beside the working directory
+    #[arg(long, value_name = "DIRECTORIES", num_args = 1..)]
+    pub add_dir: Vec<PathBuf>,
 }
 
 /// A budget is a number of dollars above 0, as Claude Code requires.

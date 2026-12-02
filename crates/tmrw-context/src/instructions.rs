@@ -8,7 +8,9 @@
 //! 3. for each directory from the git root down to the working directory, `AGENTS.md`,
 //!    `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md` then `CLAUDE.local.md`. Outside a git
 //!    repository, the working directory only;
-//! 4. the index of the auto memory, `MEMORY.md` ([`AutoMemory`]).
+//! 4. with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, for each directory of `--add-dir`,
+//!    `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md` then `CLAUDE.local.md`;
+//! 5. the index of the auto memory, `MEMORY.md` ([`AutoMemory`]).
 //!
 //! A rule whose frontmatter has `paths:` is left for when a matching file is read; the others
 //! load with the files. A rules directory is read recursively, by name. `claudeMdExcludes`
@@ -24,7 +26,8 @@
 //! text, not an import. HTML block comments and a YAML frontmatter are dropped, as Claude Code
 //! does. The imports of a project or local file stay within the project (the git root, else the
 //! working directory) and the user directories, after symbolic links are resolved; any other is
-//! ignored with a warning.
+//! ignored with a warning; those of a file of an added directory may also lead into the added
+//! directories.
 //!
 //! The `CLAUDE.md` of the subdirectories and the rules with `paths:` come later, with the files
 //! the session reads ([`crate::Nested`]); the files that change, after the next prompt
@@ -137,6 +140,9 @@ pub struct Sources<'a> {
     /// The home directory, that `@~/…` imports start from.
     pub home: Option<&'a Path>,
     pub cwd: &'a Path,
+    /// The directories of `--add-dir` whose instruction files load, as Claude Code's do only with
+    /// `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`.
+    pub additional: &'a [&'a Path],
     /// `claudeMdExcludes`: patterns of the absolute paths of the files to leave out.
     pub excludes: &'a [String],
     /// The auto memory of the project, unless it is turned off.
@@ -181,6 +187,9 @@ impl Instructions {
         }
         for dir in &project_dirs {
             reader.project_level(dir);
+        }
+        for dir in sources.additional {
+            reader.additional_level(dir);
         }
         if let Some(memory) = sources.memory {
             reader.index(&memory.index());
@@ -380,6 +389,7 @@ impl Reader {
     pub(crate) fn new(sources: &Sources<'_>) -> Self {
         let bounds = std::iter::once(project_root(sources.cwd))
             .chain(sources.user_dirs.iter().copied())
+            .chain(sources.additional.iter().copied())
             .filter_map(|dir| dir.canonicalize().ok())
             .collect();
         let mut warnings = Vec::new();
@@ -404,6 +414,14 @@ impl Reader {
     /// rules of `.claude/rules`, then `CLAUDE.local.md`.
     pub(crate) fn project_level(&mut self, dir: &Path) {
         self.read(&dir.join("AGENTS.md"), Scope::Project, 0);
+        self.read(&dir.join("CLAUDE.md"), Scope::Project, 0);
+        self.read(&dir.join(".claude").join("CLAUDE.md"), Scope::Project, 0);
+        self.rules(&dir.join(".claude").join("rules"), Scope::Project);
+        self.read(&dir.join("CLAUDE.local.md"), Scope::Local, 0);
+    }
+
+    /// The files of a directory of `--add-dir`, as Claude Code reads them: no `AGENTS.md`.
+    pub(crate) fn additional_level(&mut self, dir: &Path) {
         self.read(&dir.join("CLAUDE.md"), Scope::Project, 0);
         self.read(&dir.join(".claude").join("CLAUDE.md"), Scope::Project, 0);
         self.rules(&dir.join(".claude").join("rules"), Scope::Project);
@@ -829,6 +847,18 @@ mod tests {
             excludes: &[String],
             memory: Option<&AutoMemory>,
         ) -> Instructions {
+            self.load_added(cwd, &[], excludes, memory)
+        }
+
+        fn load_added(
+            &self,
+            cwd: &str,
+            added: &[&str],
+            excludes: &[String],
+            memory: Option<&AutoMemory>,
+        ) -> Instructions {
+            let added = added.iter().map(|dir| self.path(dir)).collect::<Vec<_>>();
+            let additional = added.iter().map(PathBuf::as_path).collect::<Vec<_>>();
             let managed = self.path("etc/claude-code");
             let user_dirs = [self.path("home/.claude"), self.path("home/.config/tmrw")];
             let user_dirs = user_dirs.iter().map(PathBuf::as_path).collect::<Vec<_>>();
@@ -839,6 +869,7 @@ mod tests {
                 user_dirs: &user_dirs,
                 home: Some(&home),
                 cwd: &cwd,
+                additional: &additional,
                 excludes,
                 memory,
             })
@@ -1252,6 +1283,33 @@ mod tests {
             "Contents of {} (user's private project instructions, not checked in):\n\nlocal",
             tree.path("repo/CLAUDE.local.md").display()
         )));
+    }
+
+    #[test]
+    fn an_added_directory_gives_its_files_after_the_project_without_agents_md() {
+        let tree = Tree::new();
+        tree.repo("project");
+        tree.file("project/CLAUDE.md", "project");
+        tree.file("shared/AGENTS.md", "not read");
+        tree.file("shared/CLAUDE.md", "shared @notes.md");
+        tree.file("shared/notes.md", "imported");
+        tree.file("shared/.claude/CLAUDE.md", "dot claude");
+        tree.file("shared/.claude/rules/style.md", "rule");
+        tree.file("shared/CLAUDE.local.md", "local");
+        let instructions = tree.load_added("project", &["shared"], &[], None);
+        assert_eq!(
+            contents(&instructions),
+            [
+                "project",
+                "shared @notes.md",
+                "imported",
+                "dot claude",
+                "rule",
+                "local"
+            ]
+        );
+        assert!(instructions.warnings().is_empty());
+        assert_eq!(contents(&tree.load("project")), ["project"]);
     }
 
     #[test]

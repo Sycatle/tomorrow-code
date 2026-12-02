@@ -209,6 +209,7 @@ impl Harness {
             &cli.allowed_tools,
             &cli.disallowed_tools,
             &env.cwd,
+            &cli.add_dir,
             &env.vars,
             audience,
         );
@@ -216,7 +217,7 @@ impl Harness {
         if cli.allow_dangerously_skip_permissions {
             permissions.offer_bypass();
         }
-        warnings.extend(permissions.sandbox_warnings().iter().cloned());
+        warnings.extend(permissions.warnings().iter().cloned());
         let bash = permissions.bash(env.cwd.clone(), warnings)?;
         // Read from the run's variables, not the process's, so that a test has its own skills.
         let home = env
@@ -253,7 +254,17 @@ impl Harness {
             audience,
             warnings,
         );
-        let roots = ExtensionRoots::new(&env.cwd, &user_dirs).with_plugins(plugins.parts(warnings));
+        // The folders of `--add-dir` that exist: their skills load, and their instruction files
+        // with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, as in Claude Code.
+        let added = cli
+            .add_dir
+            .iter()
+            .map(|dir| env.cwd.join(dir))
+            .filter(|dir| dir.is_dir())
+            .collect::<Vec<_>>();
+        let roots = ExtensionRoots::new(&env.cwd, &user_dirs)
+            .with_added(&added)
+            .with_plugins(plugins.parts(warnings));
         let mut extensions = subagents::Extensions::load(&roots);
         if let Some(agents) = &cli.agents {
             warnings.extend(extensions.add_cli_agents(agents, &env.cwd, cli.print));
@@ -270,8 +281,16 @@ impl Harness {
             let user_dirs = user_dirs.iter().rev().cloned().collect::<Vec<_>>();
             let (home, cwd, root) = (home.clone(), env.cwd.clone(), project_root.clone());
             let (config_dir, vars) = (config_dir.clone(), env.vars.clone());
+            let added = match vars
+                .get("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD")
+                .is_some_and(|value| truthy(value))
+            {
+                true => added.clone(),
+                false => Vec::new(),
+            };
             tokio::task::spawn_blocking(move || {
                 let user_dirs = user_dirs.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+                let additional = added.iter().map(PathBuf::as_path).collect::<Vec<_>>();
                 let settings = memory::MemorySettings::read(&root, config_dir.as_deref());
                 let auto_memory =
                     settings.auto_memory(&vars, config_dir.as_deref(), home.as_deref(), &cwd);
@@ -280,6 +299,7 @@ impl Harness {
                     user_dirs: &user_dirs,
                     home: home.as_deref(),
                     cwd: &cwd,
+                    additional: &additional,
                     excludes: settings.excludes(),
                     memory: auto_memory.as_ref(),
                 };
@@ -343,10 +363,14 @@ impl Harness {
         );
         let cache_ttl = cache_ttl::read(&project_root, config_dir.as_deref(), &env.vars);
         // Read once, at the start: the journal keeps the block and a resume sends it as it was.
-        let environment = Environment::new(&Surroundings::probe(
-            &env.cwd,
-            env.vars.get("SHELL").map(String::as_str),
-        ));
+        let environment = Environment::new(&Surroundings {
+            additional: permissions
+                .additional_directories()
+                .iter()
+                .map(|dir| dir.display().to_string())
+                .collect(),
+            ..Surroundings::probe(&env.cwd, env.vars.get("SHELL").map(String::as_str))
+        });
         // Made absolute once, so that no `cd` changes which file it is, and sealed: no call may
         // write what the shell runs before each command.
         let env_file = env
@@ -894,6 +918,14 @@ pub(crate) fn uuid() -> String {
 struct Followed {
     nested: Nested,
     changes: Changes,
+}
+
+/// Whether a variable holds a true value, as Claude Code reads its switches.
+fn truthy(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
 }
 
 /// The `skillOverrides` of the settings of the project `root` and of the user's `config_dir`,

@@ -164,6 +164,7 @@ mod tests {
             user_dirs: &[],
             home: None,
             cwd: root,
+            additional: &[],
             excludes: &[],
             memory: None,
         };

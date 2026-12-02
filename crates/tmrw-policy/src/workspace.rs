@@ -36,6 +36,8 @@ pub(crate) struct Workspace {
     home: Option<PathBuf>,
     /// The working directory and the additional directories.
     working: DirectorySet,
+    /// The directories added beside the working directory, absolute, in the order they came.
+    added: Vec<PathBuf>,
     /// Directories whose files may be read, never edited, without asking: what tmrw itself writes
     /// for the model to read.
     read: DirectorySet,
@@ -71,10 +73,11 @@ impl Workspace {
             root,
             home: home.map(Path::to_path_buf),
             working: DirectorySet::default(),
+            added: Vec::new(),
             read: DirectorySet::default(),
             protected,
         };
-        workspace.add_directory(cwd);
+        workspace.admit(cwd);
         workspace
     }
 
@@ -114,8 +117,43 @@ impl Workspace {
     }
 
     pub(crate) fn add_directory(&mut self, directory: &Path) {
+        let directory = self.admit(directory);
+        if let Some(directory) = directory {
+            self.added.push(directory);
+        }
+    }
+
+    /// Adds a directory of `--add-dir`, checked as Claude Code checks it: one that does not exist,
+    /// or that the working directories already hold, is left out in silence; a file is refused
+    /// with Claude Code's words.
+    pub(crate) fn add_cli_directory(&mut self, directory: &Path) -> Result<(), String> {
+        let absolute = self.absolute(&directory.to_string_lossy());
+        match std::fs::metadata(&absolute) {
+            Err(_) => Ok(()),
+            Ok(meta) if !meta.is_dir() => Err(format!(
+                "{} is not a directory. Did you mean to add the parent directory {}?",
+                directory.display(),
+                absolute.parent().unwrap_or(&absolute).display()
+            )),
+            Ok(_) => {
+                self.add_directory(&absolute);
+                Ok(())
+            }
+        }
+    }
+
+    /// Makes `directory` a working directory: its absolute path when the working directories did
+    /// not hold it yet.
+    fn admit(&mut self, directory: &Path) -> Option<PathBuf> {
         let directory = self.absolute(&directory.to_string_lossy());
+        let new = !self.working.contains(&directory);
         self.working.add(&directory);
+        new.then_some(directory)
+    }
+
+    /// The directories added beside the working directory, in the order they came.
+    pub(crate) fn added(&self) -> &[PathBuf] {
+        &self.added
     }
 
     pub(crate) fn add_read_directory(&mut self, directory: &Path) {

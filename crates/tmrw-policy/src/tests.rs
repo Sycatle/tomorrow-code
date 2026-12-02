@@ -1205,6 +1205,38 @@ fn the_three_settings_files_are_read_and_anchored() {
 }
 
 #[test]
+fn an_added_directory_is_a_working_directory_after_those_of_the_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let (project, shared, docs) = (
+        dir.path().join("project"),
+        dir.path().join("shared"),
+        dir.path().join("docs"),
+    );
+    for folder in [&project, &shared, &docs, &project.join("sub")] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::fs::write(dir.path().join("notes.md"), "").unwrap();
+    let mut policy = Policy::new(Mode::AcceptEdits, &project, None);
+    policy.add_directory(&shared);
+    assert!(is_ask(&edit(&policy, &docs.join("a").to_string_lossy())));
+
+    assert_eq!(policy.add_cli_directory(Path::new("../docs")), Ok(()));
+    // Missing, or held already: left out in silence, as Claude Code does.
+    assert_eq!(policy.add_cli_directory(Path::new("../gone")), Ok(()));
+    assert_eq!(policy.add_cli_directory(Path::new("sub")), Ok(()));
+    assert_eq!(policy.add_cli_directory(&shared), Ok(()));
+    assert_eq!(
+        policy.add_cli_directory(Path::new("../notes.md")),
+        Err(format!(
+            "../notes.md is not a directory. Did you mean to add the parent directory {}?",
+            dir.path().display()
+        ))
+    );
+    assert!(is_allow(&edit(&policy, &docs.join("a").to_string_lossy())));
+    assert_eq!(policy.additional_directories(), [shared, docs]);
+}
+
+#[test]
 fn the_local_file_of_tmrw_is_read_as_jsonc_beside_the_settings_of_claude_code() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".tmrw")).unwrap();

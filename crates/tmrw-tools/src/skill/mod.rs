@@ -298,6 +298,8 @@ pub struct ExtensionRoots {
     roots: Vec<PathBuf>,
     /// The enabled plugins, whose definitions are named `plugin:name`.
     plugins: Vec<PluginParts>,
+    /// The `.claude/skills` of the directories of `--add-dir`, the one that wins first.
+    added: Vec<PathBuf>,
 }
 
 impl ExtensionRoots {
@@ -312,6 +314,21 @@ impl ExtensionRoots {
                 .cloned()
                 .collect(),
             plugins: Vec::new(),
+            added: Vec::new(),
+        }
+    }
+
+    /// The same roots, with the skills of `dirs`, the directories of `--add-dir`: Claude Code
+    /// reads their `.claude/skills` only, and keeps the first skill of a name, so that one of them
+    /// never replaces a skill or a command of the user, the project or another earlier directory.
+    pub fn with_added(self, dirs: &[PathBuf]) -> Self {
+        Self {
+            added: dirs
+                .iter()
+                .rev()
+                .map(|dir| dir.join(".claude").join("skills"))
+                .collect(),
+            ..self
         }
     }
 
@@ -348,10 +365,11 @@ impl Skills {
     /// The skills and commands of each root. One that a more specific root holds replaces the
     /// other of the same name, and a skill replaces a command of its name, as in Claude Code.
     pub fn load(roots: &ExtensionRoots) -> Self {
+        let added = roots.added.iter().flat_map(|dir| read_skills(dir));
         let commands = roots.dirs("commands").flat_map(|dir| read_commands(&dir));
         let skills = roots.dirs("skills").flat_map(|dir| read_skills(&dir));
         let plugins = roots.plugins().iter().flat_map(plugin::read);
-        Self::from_defs(commands.chain(skills).chain(plugins).collect())
+        Self::from_defs(added.chain(commands).chain(skills).chain(plugins).collect())
     }
 
     /// `defs` in the order in which a later one replaces an earlier one of the same name.

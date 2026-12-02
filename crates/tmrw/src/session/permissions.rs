@@ -85,8 +85,9 @@ impl Live {
 pub struct Permissions {
     live: Arc<RwLock<Live>>,
     sandbox: SandboxState,
-    /// The sandbox rules the sandbox does not apply, one warning each.
-    ignored_rules: Vec<String>,
+    /// What the person is told at the start: the directories of `--add-dir` refused, then the
+    /// sandbox rules the sandbox does not apply, one warning each.
+    warnings: Vec<String>,
     audience: Audience,
     /// The MCP tool that answers in place of a person, once the servers have brought it.
     prompter: Arc<OnceLock<PromptTool>>,
@@ -141,7 +142,8 @@ impl Gate for PolicyGate {
 impl Permissions {
     /// Reads the settings files of Claude Code: the user one from `$CLAUDE_CONFIG_DIR` or
     /// `~/.claude`, the others from `cwd`. Both variables come from the run's `vars`, not the
-    /// process's, so that a test never reads the settings of the person who runs it.
+    /// process's, so that a test never reads the settings of the person who runs it. `added`, the
+    /// directories of `--add-dir`, join the working directories after those of the settings.
     ///
     /// The permissions of a session in `mode`, the one the command line names, else the
     /// `permissions.defaultMode` of the settings, else `default`.
@@ -150,6 +152,7 @@ impl Permissions {
         allowed: &[String],
         disallowed: &[String],
         cwd: &Path,
+        added: &[PathBuf],
         vars: &HashMap<String, String>,
         audience: Audience,
     ) -> Self {
@@ -178,7 +181,12 @@ impl Permissions {
             })
             .unwrap_or_default();
         policy.set_mode(policy_mode(mode));
+        let refused = added
+            .iter()
+            .filter_map(|dir| policy.add_cli_directory(dir).err())
+            .collect();
         let mut permissions = Self::with_flags(policy, mode, allowed, disallowed, audience, cwd);
+        permissions.warnings = refused;
         permissions.start_sandbox(cwd, home.as_deref(), config_dir.as_deref());
         permissions
     }
@@ -205,7 +213,7 @@ impl Permissions {
                 planning: planning.clone(),
             })),
             sandbox: SandboxState::Off,
-            ignored_rules: Vec::new(),
+            warnings: Vec::new(),
             audience,
             prompter: Arc::default(),
             cwd: cwd.to_path_buf(),
@@ -348,7 +356,7 @@ impl Permissions {
         }
         let built = match self.sandbox_config(cwd, home, config_dir) {
             Ok((config, ignored)) => {
-                self.ignored_rules = ignored.into_warnings();
+                self.warnings.extend(ignored.into_warnings());
                 Sandbox::new(config)
             }
             Err(error) => Err(Unavailable(format!("invalid sandbox rule: {error}"))),
@@ -371,8 +379,14 @@ impl Permissions {
         matches!(self.sandbox, SandboxState::On(_))
     }
 
-    pub fn sandbox_warnings(&self) -> &[String] {
-        &self.ignored_rules
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// The working directories beside the working directory, in the order they came: those of
+    /// `permissions.additionalDirectories`, then those of `--add-dir`.
+    pub fn additional_directories(&self) -> Vec<PathBuf> {
+        self.read().policy.additional_directories().to_vec()
     }
 
     /// The configuration of the sandbox, with the rules it leaves out. Only the working
@@ -1298,7 +1312,7 @@ mod tests {
     fn each_relative_sandbox_rule_is_told_by_name_and_the_absolute_ones_are_not() {
         let mut p = with_relative_rules();
         p.start_sandbox(Path::new(CWD), None, None);
-        let warnings = p.sandbox_warnings();
+        let warnings = p.warnings();
         let rules = warnings.iter().map(String::as_str).collect::<Vec<_>>();
         assert_eq!(rules.len(), 4, "{warnings:?}");
         for (setting, path) in [
@@ -1347,7 +1361,7 @@ mod tests {
         );
         p.start_sandbox(Path::new(CWD), None, None);
 
-        let warnings = p.sandbox_warnings();
+        let warnings = p.warnings();
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert!(warnings[0].contains("denyRead `**/.env`"), "{warnings:?}");
         assert!(warnings[1].contains("denyRead `~/.ssh`"), "{warnings:?}");
