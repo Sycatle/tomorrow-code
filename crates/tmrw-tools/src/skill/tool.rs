@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tmrw_provider::{ResultBlock, ToolContent, ToolSpec};
 
-use super::{Injector, SkillTurns, Skills};
+use super::{Injector, SkillTurns, Skills, Steering};
 use crate::task::{CALLER, Forker};
 use crate::{Failure, Tool, parse_input};
 
@@ -99,9 +99,13 @@ impl Skill {
         }
     }
 
-    /// The instructions of `name` with `args`, and the agent they run in for a `context: fork`
-    /// skill, or why they cannot be had.
-    async fn load(&self, name: &str, args: &str) -> Result<(String, Option<String>), String> {
+    /// The instructions of `name` with `args`, and for a `context: fork` skill the agent they
+    /// run in with the effort and the model it asks for, or why they cannot be had.
+    async fn load(
+        &self,
+        name: &str,
+        args: &str,
+    ) -> Result<(String, Option<(String, Steering)>), String> {
         let def = self.skills.find(name).ok_or_else(|| {
             let known = self
                 .skills
@@ -131,8 +135,10 @@ impl Skill {
             .try_with(|caller| caller.session.to_string())
             .unwrap_or_default();
         let instructions = def.load(args, &session, self.shell.as_ref()).await?;
-        let fork = def.fork_agent().map(str::to_owned);
         // A forked skill steers its agent, not the turn of the conversation.
+        let fork = def
+            .fork_agent()
+            .map(|agent| (agent.to_owned(), def.steering()));
         if fork.is_none() {
             self.turns.invoked(&session, def.for_the_turn());
         }
@@ -199,8 +205,8 @@ impl Tool for Skill {
             let args = input.args.as_deref().unwrap_or_default();
             let (instructions, fork) = self.load(name, args).await?;
             let forker = self.forker.as_ref().and_then(Weak::upgrade);
-            if let (Some(agent), Some(forker)) = (fork, forker) {
-                let report = forker.fork(&agent, name, instructions).await?;
+            if let (Some((agent, steering)), Some(forker)) = (fork, forker) {
+                let report = forker.fork(&agent, name, instructions, steering).await?;
                 return Ok(ToolContent::Text(format!(
                     "Skill \"{name}\" completed (forked execution).\nResult:\n{report}"
                 )));

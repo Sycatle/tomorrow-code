@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use tmrw_context::{AgentRole, ContextPolicy};
 use tmrw_provider::{ANTHROPIC, CacheMode, ClaudeModel, Effort, ErrorKind, Provider, Usage, route};
 use tmrw_tools::{
-    Background, OnBehalfOf, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry,
+    Background, OnBehalfOf, SkillTurns, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry,
     current_approver,
 };
 use tokio::sync::mpsc;
@@ -137,6 +137,8 @@ pub struct Subagents {
     /// The model calls a subagent may make, the parent's limit: a `SubagentStop` hook that
     /// always sends it back cannot run it without end.
     max_turns: Option<u32>,
+    /// Where a skill a subagent loads asks for an effort or a model for the rest of its turn.
+    skill_turns: Option<SkillTurns>,
 }
 
 /// What subagents take from the sessions that launch them, beyond their host.
@@ -149,6 +151,9 @@ pub struct Inherited {
     pub max_turns: Option<u32>,
     /// The hooks of the settings, which subagents fire too.
     pub hooks: tmrw_hooks::Hooks,
+    /// [`crate::Core::with_skill_turns`]: a skill a subagent loads steers its turn as it would
+    /// the main conversation's.
+    pub skill_turns: Option<SkillTurns>,
 }
 
 impl Subagents {
@@ -167,6 +172,7 @@ impl Subagents {
             allowed_tools,
             max_turns,
             hooks,
+            skill_turns,
         } = inherited;
         Arc::new(Self {
             host,
@@ -182,6 +188,7 @@ impl Subagents {
             task: OnceLock::new(),
             hooks,
             max_turns,
+            skill_turns,
         })
     }
 
@@ -309,7 +316,7 @@ impl SubagentRunner for Subagents {
             reads_images: capabilities.images,
             relay: Relay::new(&self.context.relay),
             warmer: None,
-            steering: TurnSteering::default(),
+            steering: TurnSteering::new(self.skill_turns.clone()),
             caller,
             reported: 0,
         };
@@ -331,6 +338,8 @@ impl SubagentRunner for Subagents {
             session.hooks.subagent_start().await;
             session.record_prompt(prompt, Vec::new()).await;
             let outcome = session.run_turn().await;
+            // Its one turn is over: what the skills it loaded asked for ends with it.
+            session.steering.prompted(&session.id.0);
             let text = session.history.last_text();
             match outcome {
                 Ok(Event::TurnEnd { .. }) => Ok(text),

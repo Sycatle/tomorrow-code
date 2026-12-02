@@ -257,6 +257,7 @@ pub fn registry(
             allowed_tools: None,
             max_turns: Some(HOOK_AGENT_TURNS),
             hooks: tmrw_hooks::Hooks::default(),
+            skill_turns: None,
         },
     ));
     if target.tasks == TaskTools::Board {
@@ -290,6 +291,7 @@ pub fn registry(
             allowed_tools: None,
             max_turns: target.max_turns,
             hooks: guard.hooks().clone(),
+            skill_turns: Some(guard.permissions().skill_turns()),
         },
     );
     let agents = extensions.agents;

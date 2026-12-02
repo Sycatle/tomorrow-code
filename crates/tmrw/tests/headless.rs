@@ -2966,7 +2966,8 @@ async fn a_skill_in_context_fork_runs_in_its_agent_and_gives_its_report() {
     std::fs::create_dir_all(&skill).unwrap();
     std::fs::write(
         skill.join("SKILL.md"),
-        "---\nname: survey\ndescription: Surveys the code\ncontext: fork\nagent: Explore\n---\nSurvey $ARGUMENTS.\n",
+        "---\nname: survey\ndescription: Surveys the code\ncontext: fork\nagent: Explore\n\
+         model: opus\neffort: low\n---\nSurvey $ARGUMENTS.\n",
     )
     .unwrap();
     let provider = Scripted::new(vec![
@@ -2995,10 +2996,48 @@ async fn a_skill_in_context_fork_runs_in_its_agent_and_gives_its_report() {
         "Explore, read-only: {:?}",
         tool_names(child)
     );
+    // The skill's model and effort run its agent, as a call of `Task` naming them would.
+    assert_eq!(child.model, "claude-opus-5-5");
+    assert_eq!(child.effort, Some(Effort::Low));
+    assert_ne!(
+        requests[2].model, "claude-opus-5-5",
+        "the conversation keeps its own"
+    );
     assert_eq!(
         last_tool_result(&requests[2]),
         "Skill \"survey\" completed (forked execution).\nResult:\nThree modules."
     );
+}
+
+#[tokio::test]
+async fn a_skill_a_subagent_loads_steers_the_rest_of_its_turn() {
+    let sandbox = Sandbox::new();
+    let skill = sandbox.dir.path().join("home/.claude/skills/quick");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: quick\ndescription: Answers fast\nmodel: opus\neffort: low\n---\nBe brief.\n",
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![
+        task_call("toolu_1", "general-purpose", "look"),
+        tool_reply("toolu_2", "Skill", json!({ "skill": "quick" })),
+        text_reply("Looked."),
+        text_reply("done"),
+    ]);
+
+    let outcome = sandbox.run(&["go"], &provider).await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 4);
+    let (before, after) = (&requests[1], &requests[2]);
+    assert_ne!(before.model, "claude-opus-5-5");
+    assert_eq!(after.model, "claude-opus-5-5");
+    assert_eq!(after.effort, Some(Effort::Low));
+    // The main conversation is not steered by its subagent's skill.
+    assert_eq!(requests[3].model, requests[0].model);
+    assert_eq!(requests[3].effort, requests[0].effort);
 }
 
 #[tokio::test]

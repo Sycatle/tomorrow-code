@@ -19,7 +19,7 @@ use tokio::sync::Notify;
 use crate::plugin::PluginParts;
 use crate::shell::MEMORY_PRESSURE;
 use crate::skill::ExtensionRoots;
-use crate::{Tool, parse_input};
+use crate::{Steering, Tool, parse_input};
 
 /// Subagent layers below the main conversation, as in Claude Code 2.1.330: the agents of the
 /// third layer launch none.
@@ -1399,12 +1399,15 @@ impl Task {
 
 /// Runs a skill whose frontmatter says `context: fork` in a subagent, and waits for its report.
 pub trait Forker: Send + Sync {
-    /// The report of `agent` given `prompt`, or why it could not run or finish.
+    /// The report of `agent` given `prompt`, or why it could not run or finish. The effort and
+    /// the model of `steering` come before those of the agent's definition, as the ones a call
+    /// names, as in Claude Code.
     fn fork(
         &self,
         agent: &str,
         description: &str,
         prompt: String,
+        steering: Steering,
     ) -> BoxFuture<'_, Result<String, String>>;
 }
 
@@ -1414,13 +1417,14 @@ impl Forker for Task {
         agent: &str,
         description: &str,
         prompt: String,
+        steering: Steering,
     ) -> BoxFuture<'_, Result<String, String>> {
         let input = Input {
             description: description.to_owned(),
             prompt,
             subagent_type: Some(agent.to_owned()),
-            model: None,
-            effort: None,
+            model: steering.model,
+            effort: steering.effort,
             run_in_background: Some(false),
         };
         Box::pin(self.launch(input))

@@ -217,11 +217,17 @@ impl SkillDef {
         TurnGrants::new(
             self.allowed_tools.clone(),
             self.disallowed_tools.clone(),
-            Steering {
-                effort: self.effort,
-                model: self.model.clone(),
-            },
+            self.steering(),
         )
+    }
+
+    /// The effort and the model it asks for: those of the rest of the turn, or of the agent a
+    /// `context: fork` skill runs in.
+    pub(crate) fn steering(&self) -> Steering {
+        Steering {
+            effort: self.effort,
+            model: self.model.clone(),
+        }
     }
 
     /// Claude Code asks before the model loads a skill that grants tools or adds hooks: what it
