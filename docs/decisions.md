@@ -987,7 +987,7 @@ Planche : `web/mockups/tui-questions.html` (réponse `1A 2B 3C 4B 5B 6B 7B 8B 9B
 ### Autres cas du TUI (2026-12-02)
 
 Planche : `web/mockups/tui-cas.html` (réponse `1B 2B 3B 4B 5B 6B 7B 8B 9B 10C 11B` ; les questions 12 et 13 sur le
-rythme des fenêtres de quota restent ouvertes).
+rythme des fenêtres de quota, tranchées ensuite : `12C 13B`).
 
 - **Sous-agent :** ↑ depuis une saisie vide monte dans l'équipe ; Entrée ouvre le récit de l'agent en plein écran,
   avec la même mise en page, et on peut lui écrire ; Échap revient, Ctrl-X l'arrête.
@@ -1008,3 +1008,9 @@ rythme des fenêtres de quota restent ouvertes).
   « ● waits · <session> » tant que rien n'est réglé.
 - **Quitter :** bilan de session (tours, temps, coût, fichiers, tests, commit), ce qui reste ouvert (étapes, agents
   en fond), puis la commande de reprise.
+- **Rythme des fenêtres 5 h et 7 j :** le core calcule, pour chaque fenêtre, le consommé, le rythme attendu (part
+  du temps écoulé depuis son ouverture) et la projection de l'heure où la limite sera atteinte au rythme actuel.
+  L'affichage montre une barre avec le repère attendu ; ambre si la projection tombe avant la remise à zéro, avec
+  l'heure prévue (« at this pace: limit at 16:40, 50m before the reset »).
+- **Quand le pied montre le quota :** aux seuils fixes (70, 85, 95 %), ou dès que la projection atteint la limite
+  avant la remise à zéro, en ambre avec l'heure prévue.
