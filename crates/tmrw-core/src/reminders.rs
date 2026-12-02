@@ -23,6 +23,14 @@ pub trait Reminders: Send + Sync {
     /// What to tell the model after `step`, if anything. Called once per step, in order: an
     /// implementation counts the prompts and keeps what it said.
     fn after(&mut self, step: Step<'_>) -> Option<String>;
+
+    /// The model calls `tool` with `input`, as the call `id`, before the call runs: what the
+    /// calls touch may give something to say after their results.
+    fn called(&mut self, _id: &str, _tool: &str, _input: &serde_json::Value) {}
+
+    /// The results of the calls of the last message, before the session records them: a
+    /// call whose result is an error touched nothing.
+    fn answered(&mut self, _results: &[tmrw_provider::ContentBlock]) {}
 }
 
 /// What a conversation that opens holds of its past, in order, for its reminders to take up

@@ -26,8 +26,9 @@
 //! working directory) and the user directories, after symbolic links are resolved; any other is
 //! ignored with a warning.
 //!
-//! Not read yet: the `CLAUDE.md` of the subdirectories and the rules with `paths:`, which Claude
-//! Code reads when a file under them is read.
+//! The `CLAUDE.md` of the subdirectories and the rules with `paths:` come later, with the files
+//! the session reads ([`crate::Nested`]); the files that change, after the next prompt
+//! ([`crate::Changes`]).
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -61,9 +62,20 @@ const PREAMBLE: &str = "Codebase and user instructions are shown below. Be sure 
 these instructions. IMPORTANT: These instructions OVERRIDE any default behavior and you MUST \
 follow them exactly as written.";
 
+/// Renders one file as the context message and the reminders show it.
+pub(crate) fn render_file(text: &mut String, file: &InstructionFile) {
+    let _ = write!(
+        text,
+        "Contents of {} ({}):\n\n{}",
+        file.path.display(),
+        file.scope.description(),
+        file.content
+    );
+}
+
 /// Whose instructions a file holds: it decides the description Claude Code gives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Scope {
+pub(crate) enum Scope {
     Managed,
     User,
     Project,
@@ -72,7 +84,7 @@ enum Scope {
 }
 
 impl Scope {
-    fn description(self) -> &'static str {
+    pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Managed => "organization-managed policy instructions",
             Self::User => "user's private global instructions for all projects",
@@ -95,12 +107,12 @@ impl Scope {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct InstructionFile {
-    path: PathBuf,
-    scope: Scope,
-    content: String,
+pub(crate) struct InstructionFile {
+    pub(crate) path: PathBuf,
+    pub(crate) scope: Scope,
+    pub(crate) content: String,
     /// The file that imports it, for an import.
-    parent: Option<PathBuf>,
+    pub(crate) parent: Option<PathBuf>,
 }
 
 /// An instruction file the session read.
@@ -144,6 +156,7 @@ pub fn managed_dir() -> &'static Path {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Instructions {
     files: Vec<InstructionFile>,
+    conditional: Vec<ConditionalRule>,
     /// What the model is told of the auto memory folder, after the files.
     memory: Option<String>,
     warnings: Vec<String>,
@@ -156,16 +169,7 @@ impl Instructions {
     /// symbolic links resolved: any other is left out, with a warning.
     pub fn load(sources: &Sources<'_>) -> Self {
         let project_dirs = project_dirs(sources.cwd);
-        let bounds = project_dirs
-            .first()
-            .into_iter()
-            .copied()
-            .chain(sources.user_dirs.iter().copied())
-            .filter_map(|dir| dir.canonicalize().ok())
-            .collect();
-        let mut warnings = Vec::new();
-        let excludes = Excludes::new(sources.excludes, &mut warnings);
-        let mut reader = Reader::new(sources.home, bounds, excludes, warnings);
+        let mut reader = Reader::new(sources);
         if let Some(managed) = sources.managed {
             reader.read(&managed.join("CLAUDE.md"), Scope::Managed, 0);
             reader.rules(&managed.join(".claude").join("rules"), Scope::Managed);
@@ -175,21 +179,33 @@ impl Instructions {
             reader.read(&dir.join("CLAUDE.md"), Scope::User, 0);
             reader.rules(&dir.join("rules"), Scope::User);
         }
-        for dir in project_dirs {
-            reader.read(&dir.join("AGENTS.md"), Scope::Project, 0);
-            reader.read(&dir.join("CLAUDE.md"), Scope::Project, 0);
-            reader.read(&dir.join(".claude").join("CLAUDE.md"), Scope::Project, 0);
-            reader.rules(&dir.join(".claude").join("rules"), Scope::Project);
-            reader.read(&dir.join("CLAUDE.local.md"), Scope::Local, 0);
+        for dir in &project_dirs {
+            reader.project_level(dir);
         }
         if let Some(memory) = sources.memory {
             reader.index(&memory.index());
         }
         Self {
-            files: reader.files.into_iter().flatten().collect(),
+            files: reader.take_files(),
+            conditional: reader.take_conditional(),
             memory: sources.memory.map(AutoMemory::guidance),
             warnings: reader.warnings,
         }
+    }
+
+    /// The files read, with their content.
+    pub(crate) fn files(&self) -> &[InstructionFile] {
+        &self.files
+    }
+
+    /// The files read, in order.
+    pub(crate) fn into_files(self) -> Vec<InstructionFile> {
+        self.files
+    }
+
+    /// The rules with `paths:` found, that no file of the context message holds.
+    pub(crate) fn conditional(&self) -> &[ConditionalRule] {
+        &self.conditional
     }
 
     /// What the person should know about the files read: the imports that were left out, the
@@ -238,13 +254,8 @@ impl Instructions {
         if !self.files.is_empty() {
             text.push_str(PREAMBLE);
             for file in &self.files {
-                let _ = write!(
-                    text,
-                    "\n\nContents of {} ({}):\n\n{}",
-                    file.path.display(),
-                    file.scope.description(),
-                    file.content
-                );
+                text.push_str("\n\n");
+                render_file(&mut text, file);
             }
         }
         if let Some(memory) = &self.memory {
@@ -268,7 +279,7 @@ impl Instructions {
 
 /// `claudeMdExcludes`: Claude Code matches each pattern against the absolute path of a file with
 /// picomatch, where `*` stays within a directory and `**` crosses them.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct Excludes(Option<GlobSet>);
 
 impl Excludes {
@@ -315,8 +326,15 @@ fn read_bounded(path: &Path) -> Option<String> {
     })
 }
 
+/// The git root of `cwd`, else `cwd`.
+pub(crate) fn project_root(cwd: &Path) -> &Path {
+    cwd.ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(cwd)
+}
+
 /// From the git root down to `cwd`; `cwd` alone outside a repository.
-fn project_dirs(cwd: &Path) -> Vec<&Path> {
+pub(crate) fn project_dirs(cwd: &Path) -> Vec<&Path> {
     let mut dirs = Vec::new();
     for dir in cwd.ancestors() {
         dirs.push(dir);
@@ -330,46 +348,95 @@ fn project_dirs(cwd: &Path) -> Vec<&Path> {
 
 /// Reads files and the imports they name. The slots keep an importing file ahead of its imports
 /// while the recursion fills them in.
-struct Reader {
+#[derive(Debug, Clone)]
+pub(crate) struct Reader {
     home: Option<PathBuf>,
+    /// What the rules of the user and of the managed policy match their paths from.
+    cwd: PathBuf,
     /// Where the imports of a project file may lead, symbolic links resolved.
     bounds: Vec<PathBuf>,
     excludes: Excludes,
     seen: HashSet<PathBuf>,
     files: Vec<Option<InstructionFile>>,
+    /// The rules with `paths:` found so far, left for when a file they match is read.
+    conditional: Vec<ConditionalRule>,
     warnings: Vec<String>,
 }
 
+/// A rule whose frontmatter has `paths:`: it loads when a file it matches is read. Its globs
+/// read with the syntax of `.gitignore`, relative to `base`: the directory that holds the
+/// `.claude` of a project rule, the working directory for one of the user or the managed policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConditionalRule {
+    pub(crate) path: PathBuf,
+    pub(crate) scope: Scope,
+    pub(crate) base: PathBuf,
+    pub(crate) globs: Vec<String>,
+}
+
 impl Reader {
-    fn new(
-        home: Option<&Path>,
-        bounds: Vec<PathBuf>,
-        excludes: Excludes,
-        warnings: Vec<String>,
-    ) -> Self {
+    /// A reader of the files of `sources`. An import of a project or local file stays within the
+    /// project and the user directories, symbolic links resolved.
+    pub(crate) fn new(sources: &Sources<'_>) -> Self {
+        let bounds = std::iter::once(project_root(sources.cwd))
+            .chain(sources.user_dirs.iter().copied())
+            .filter_map(|dir| dir.canonicalize().ok())
+            .collect();
+        let mut warnings = Vec::new();
+        let excludes = Excludes::new(sources.excludes, &mut warnings);
         Self {
-            home: home.map(Path::to_path_buf),
+            home: sources.home.map(Path::to_path_buf),
+            cwd: sources.cwd.to_path_buf(),
             bounds,
             excludes,
             seen: HashSet::new(),
             files: Vec::new(),
+            conditional: Vec::new(),
             warnings,
         }
     }
 
-    fn read(&mut self, path: &Path, scope: Scope, depth: usize) {
-        self.read_file(path, scope, depth, false, None);
+    pub(crate) fn read(&mut self, path: &Path, scope: Scope, depth: usize) {
+        self.read_file(path, scope, depth, None, None);
     }
 
-    /// Reads `path` and its imports; a rule (`is_rule`) with `paths:` in its frontmatter is
-    /// left for later.
-    /// `parent` imports it.
+    /// The files of one level of the project: `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`, the
+    /// rules of `.claude/rules`, then `CLAUDE.local.md`.
+    pub(crate) fn project_level(&mut self, dir: &Path) {
+        self.read(&dir.join("AGENTS.md"), Scope::Project, 0);
+        self.read(&dir.join("CLAUDE.md"), Scope::Project, 0);
+        self.read(&dir.join(".claude").join("CLAUDE.md"), Scope::Project, 0);
+        self.rules(&dir.join(".claude").join("rules"), Scope::Project);
+        self.read(&dir.join("CLAUDE.local.md"), Scope::Local, 0);
+    }
+
+    /// The files read since the last call, in order.
+    pub(crate) fn take_files(&mut self) -> Vec<InstructionFile> {
+        std::mem::take(&mut self.files)
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// The rules with `paths:` found since the last call.
+    pub(crate) fn take_conditional(&mut self) -> Vec<ConditionalRule> {
+        std::mem::take(&mut self.conditional)
+    }
+
+    /// Counts `path` as delivered: it is not read again.
+    pub(crate) fn mark(&mut self, path: &Path) {
+        self.seen
+            .insert(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
+    }
+
+    /// Reads `path` and its imports. A rule (`rule_base` is the directory its globs start from)
+    /// with `paths:` in its frontmatter is left for later. `parent` imports it.
     fn read_file(
         &mut self,
         path: &Path,
         scope: Scope,
         depth: usize,
-        is_rule: bool,
+        rule_base: Option<&Path>,
         parent: Option<&Path>,
     ) {
         if !path.is_file() || (scope.excludable() && self.excludes.excludes(path)) {
@@ -385,7 +452,15 @@ impl Reader {
             return;
         };
         let (header, body) = frontmatter(&raw);
-        if is_rule && header.is_some_and(|header| conditional_paths(header).is_some()) {
+        if let Some(base) = rule_base
+            && let Some(globs) = header.and_then(conditional_paths)
+        {
+            self.conditional.push(ConditionalRule {
+                path: path.to_path_buf(),
+                scope,
+                base: base.to_path_buf(),
+                globs,
+            });
             return;
         }
         self.seen.insert(key);
@@ -410,18 +485,32 @@ impl Reader {
             if scope.bounded() && !self.within_bounds(&target, &import, path) {
                 continue;
             }
-            self.read_file(&target, scope, depth + 1, false, Some(path));
+            self.read_file(&target, scope, depth + 1, None, Some(path));
         }
     }
 
     /// The `.md` files of a rules directory and of its subdirectories, by name, that hold no
     /// `paths:`.
     fn rules(&mut self, dir: &Path, scope: Scope) {
+        let base = match scope {
+            Scope::Project => dir
+                .parent()
+                .and_then(Path::parent)
+                .map_or_else(|| self.cwd.clone(), Path::to_path_buf),
+            _ => self.cwd.clone(),
+        };
         let mut visited = HashSet::new();
-        self.rules_in(dir, scope, 0, &mut visited);
+        self.rules_in(dir, scope, &base, 0, &mut visited);
     }
 
-    fn rules_in(&mut self, dir: &Path, scope: Scope, depth: usize, visited: &mut HashSet<PathBuf>) {
+    fn rules_in(
+        &mut self,
+        dir: &Path,
+        scope: Scope,
+        base: &Path,
+        depth: usize,
+        visited: &mut HashSet<PathBuf>,
+    ) {
         let Ok(real) = dir.canonicalize() else {
             return;
         };
@@ -438,9 +527,9 @@ impl Reader {
         paths.sort();
         for path in paths {
             if path.is_dir() {
-                self.rules_in(&path, scope, depth + 1, visited);
+                self.rules_in(&path, scope, base, depth + 1, visited);
             } else if path.extension().is_some_and(|ext| ext == "md") {
-                self.read_file(&path, scope, 0, true, None);
+                self.read_file(&path, scope, 0, Some(base), None);
             }
         }
     }

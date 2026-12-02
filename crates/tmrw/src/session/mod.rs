@@ -18,6 +18,7 @@ mod plan;
 mod planning;
 mod plugins;
 mod prompt_tool;
+mod reminders;
 mod rules;
 mod selection;
 mod services;
@@ -33,7 +34,8 @@ use std::time::Duration;
 
 use tmrw_config::AutocompactSetting;
 use tmrw_context::{
-    Autocompact, Environment, Instructions, PriceOverride, RelayPolicy, Sources, managed_dir,
+    Autocompact, Changes, Environment, Instructions, Nested, PriceOverride, RelayPolicy, Sources,
+    managed_dir,
 };
 use tmrw_core::{
     Command, ContextPolicy, Event, Recalled, ReminderFactory, SessionId, ToolOutputBudget,
@@ -251,20 +253,25 @@ impl Harness {
                 let settings = memory::MemorySettings::read(&root, config_dir.as_deref());
                 let auto_memory =
                     settings.auto_memory(&vars, config_dir.as_deref(), home.as_deref(), &cwd);
-                let instructions = Instructions::load(&Sources {
+                let sources = Sources {
                     managed: Some(managed_dir()),
                     user_dirs: &user_dirs,
                     home: home.as_deref(),
                     cwd: &cwd,
                     excludes: settings.excludes(),
                     memory: auto_memory.as_ref(),
-                });
-                (instructions, auto_memory)
+                };
+                let instructions = Instructions::load(&sources);
+                let followed = Followed {
+                    nested: Nested::new(&sources, &instructions),
+                    changes: Changes::new(&sources, &instructions),
+                };
+                (instructions, auto_memory, followed)
             })
             .await
             .map_err(|error| format!("cannot read the instructions: {error}"))?
         };
-        let (instructions, auto_memory) = instructions;
+        let (instructions, auto_memory, followed) = instructions;
         if let Some(memory) = &auto_memory {
             permissions.open_memory(memory.dir());
         }
@@ -405,11 +412,18 @@ impl Harness {
             Audience::Headless => vec![planning::ENTER, planning::EXIT],
         };
         let reminders: ReminderFactory = Arc::new(move |id: &SessionId, past: &[Recalled]| {
-            Box::new(planning::PlanReminders::new(
-                plans.clone(),
-                id.0.clone(),
-                past,
-            )) as Box<dyn tmrw_core::Reminders>
+            Box::new(reminders::Chained(vec![
+                Box::new(planning::PlanReminders::new(
+                    plans.clone(),
+                    id.0.clone(),
+                    past,
+                )),
+                Box::new(reminders::InstructionReminders::new(
+                    followed.nested.clone(),
+                    followed.changes.clone(),
+                    past,
+                )),
+            ])) as Box<dyn tmrw_core::Reminders>
         });
         let framing = Arc::new(Framing {
             profiles,
@@ -775,4 +789,10 @@ pub(crate) fn uuid() -> String {
         &hex[16..20],
         &hex[20..]
     )
+}
+
+/// What follows the instruction files of the context message as the session runs.
+struct Followed {
+    nested: Nested,
+    changes: Changes,
 }

@@ -3446,8 +3446,10 @@ name = "tmrw-context"
 version = "0.0.0"
 dependencies = [
  "globset",
+ "ignore",
  "serde",
  "serde_json",
+ "similar",
  "tempfile",
  "tmrw-provider",
 ]

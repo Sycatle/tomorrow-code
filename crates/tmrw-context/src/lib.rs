@@ -11,11 +11,13 @@
 //! weighs them ([`CostModel`]) and the budget of a tool result ([`ToolOutputBudget`]) live here;
 //! the session that applies them is in `tmrw-core`.
 
+mod changes;
 mod compaction;
 mod cost;
 mod environment;
 mod instructions;
 mod memory;
+mod nested;
 mod policy;
 mod prices;
 mod relay;
@@ -24,9 +26,11 @@ mod role;
 mod tool_output;
 mod window;
 
+pub use changes::Changes;
 pub use environment::Environment;
 pub use instructions::{Instructions, Loaded, MAX_IMPORT_DEPTH, Sources, managed_dir};
 pub use memory::AutoMemory;
+pub use nested::Nested;
 use tmrw_provider::{ANTHROPIC, Effort, GEMINI, OPENAI, is_local_endpoint, route, split_endpoint};
 
 /// The small model `WebFetch` reads a page with on Anthropic.

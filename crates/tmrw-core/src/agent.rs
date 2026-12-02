@@ -803,6 +803,11 @@ impl Session {
                     .collect::<Vec<_>>(),
                 false => Vec::new(),
             };
+            if let Some(reminders) = self.reminders.as_mut() {
+                for (id, name, input) in &tool_uses {
+                    reminders.called(id, name, input);
+                }
+            }
             let room = self.output_room();
             let mut results = self.run_tools(tool_uses, room).await?;
             let asked_to_end = results.iter().any(|block| {
@@ -812,6 +817,9 @@ impl Session {
             let failed = results
                 .iter()
                 .any(|block| matches!(block, ContentBlock::ToolResult { is_error: true, .. }));
+            if let Some(reminders) = self.reminders.as_mut() {
+                reminders.answered(&results);
+            }
             let mut stops = false;
             if let Some(calls) = batch {
                 let (reminders, stop) = self.hooks.post_tool_batch(&calls, &results).await;

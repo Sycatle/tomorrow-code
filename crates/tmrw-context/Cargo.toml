@@ -13,7 +13,9 @@ workspace = true
 
 [dependencies]
 globset.workspace = true
+ignore.workspace = true
 serde.workspace = true
+similar.workspace = true
 tmrw-provider.workspace = true
 
 [dev-dependencies]
