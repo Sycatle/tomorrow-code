@@ -579,6 +579,9 @@ l'ADR 0010.
 - **Posture par défaut :** sandbox actif. Une commande qui tourne dedans (dossier de travail, réseau
   filtré par domaine) passe sans question. On demande seulement pour sortir du sandbox, pour
   l'irréversible (push, suppression hors du dépôt, déploiement) et pour un domaine inconnu.
+  Amendé le 2026-12-02 (#68) : le sandbox reste actif par défaut, mais Bash demande comme dans Claude Code ;
+  passer sans question dans le sandbox demande d'activer soi-même `sandbox.autoAllowBashIfSandboxed`. tmrw n'est
+  jamais plus permissif que Claude Code par défaut.
 - **Juge en zone grise :** en autonome, ce que règles et sandbox ne tranchent pas (commande hors
   règles, action après un contenu non fiable) passe par un juge au lieu de remonter à l'humain.
   - Backend enfichable : un petit modèle rapide, ou Jev (TypeSafe, classifieur structuré déjà
