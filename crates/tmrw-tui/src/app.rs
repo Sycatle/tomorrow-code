@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use tmrw_config::{Lang, Report, SettingsStore};
 use tmrw_core::{
-    Answer, ApprovedMode, Command, Delivery, Event, Gauge, QueuedPrompt, RuleScope, Topic,
-    WindowPace,
+    Answer, ApprovedMode, Checkout, Command, Delivery, Event, Gauge, QueuedPrompt, RuleScope,
+    Topic, WindowPace,
 };
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
@@ -129,6 +129,8 @@ pub struct App {
     queue: Vec<QueuedPrompt>,
     /// Where the windows of the subscription stand, as the last call reported them.
     quota: Vec<WindowPace>,
+    /// The worktree and the branch the session works in, as the core last told them.
+    checkout: Option<Checkout>,
     totals: Usage,
     cost: Option<f64>,
     hint: Option<Hint>,
@@ -238,6 +240,7 @@ impl App {
             turn_started: None,
             queue: Vec::new(),
             quota: Vec::new(),
+            checkout: None,
             totals: Usage::default(),
             cost: Some(0.0),
             hint: None,
@@ -738,6 +741,11 @@ impl App {
         &self.quota
     }
 
+    /// The worktree and the branch the session works in, out of a repository `None`.
+    pub fn checkout(&self) -> Option<&Checkout> {
+        self.checkout.as_ref()
+    }
+
     /// How full the context window is, when the host knows its size.
     pub fn context_gauge(&self) -> Option<Gauge> {
         Gauge::share(self.context.used(), self.context.window()?)
@@ -996,6 +1004,7 @@ impl App {
             }
             Event::Queue { prompts, .. } => prompts.clone_into(&mut self.queue),
             Event::Quota { windows, .. } => windows.clone_into(&mut self.quota),
+            Event::Checkout { checkout, .. } => self.checkout = Some(checkout.clone()),
             // A queued prompt opens a turn of its own, as a prompt sent now would.
             Event::Delivered {
                 delivery: Delivery::Turn,

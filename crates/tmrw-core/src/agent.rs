@@ -16,6 +16,7 @@ use tmrw_tools::{
 use tokio::sync::mpsc;
 
 use crate::allowed::AllowedTools;
+use crate::checkout::{CheckoutWatch, Repository};
 use crate::context::{CachedTail, ContextBudget};
 use crate::desk::Desk;
 use crate::effort::EffortState;
@@ -88,6 +89,8 @@ pub struct Core {
     /// The version of the system prompt, which the journal records for each session this opens.
     prompt_version: Option<Arc<str>>,
     reminders: Option<ReminderFactory>,
+    /// What reads the working copy of the sessions this opens.
+    repository: Option<Arc<dyn Repository>>,
     /// Where the skills invoked in a turn of the sessions this opens ask for an effort or a
     /// model until the next prompt.
     skill_turns: Option<SkillTurns>,
@@ -109,8 +112,16 @@ impl Core {
             hooks: tmrw_hooks::Hooks::default(),
             start: None,
             reminders: None,
+            repository: None,
             skill_turns: None,
         }
+    }
+
+    /// What reads the working copy: each session this opens tells where it stands
+    /// ([`Event::Checkout`]) when it opens and after each turn. Subagents tell nothing.
+    pub fn with_repository(mut self, repository: Arc<dyn Repository>) -> Self {
+        self.repository = Some(repository);
+        self
     }
 
     /// Where the skills invoked in a turn of each session this opens ask for an effort or a
@@ -262,7 +273,16 @@ impl Core {
             tokio::spawn(journal.prompt_version(&session.id, version));
         }
         let spending = Spending::new(session.id.clone(), session.events.clone());
-        tokio::spawn(spending.around(run_session(session, command_rx, desk, self.start.clone())));
+        let checkout = self.repository.clone().map(|repository| {
+            CheckoutWatch::new(repository, session.id.clone(), session.events.clone())
+        });
+        tokio::spawn(spending.around(run_session(
+            session,
+            command_rx,
+            desk,
+            self.start.clone(),
+            checkout,
+        )));
         (command_tx, event_rx)
     }
 }
@@ -512,7 +532,11 @@ async fn run_session(
     mut commands: mpsc::Receiver<Command>,
     desk: Desk,
     start: Option<Opening>,
+    checkout: Option<CheckoutWatch>,
 ) {
+    if let Some(checkout) = &checkout {
+        checkout.refresh();
+    }
     let mut queued = VecDeque::new();
     let mut commands_open = true;
     let prompts = session.prompts.clone();
@@ -718,6 +742,10 @@ async fn run_session(
 
         if turn {
             session.turn_ended();
+            // The turn may have changed files, committed or switched branches.
+            if let Some(checkout) = &checkout {
+                checkout.refresh();
+            }
         }
         let sent = match outcome {
             Some(Ok(event)) => session.emit(event).await.is_ok(),

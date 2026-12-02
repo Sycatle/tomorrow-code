@@ -1217,7 +1217,16 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
     // While the agent works, the key that holds a message for the end of the turn.
     let keys = (hint.is_none() && app.is_running() && !app.dialog().is_open())
         .then(|| narration::queue_key(app.lang()));
-    let right = gauges(app);
+    let mut right = gauges(app);
+    if let Some(checkout) = app.checkout() {
+        if !right.is_empty() {
+            right.push(Span::styled(" · ", Style::new().fg(theme.dim)));
+        }
+        right.push(Span::styled(
+            checkout_label(checkout),
+            Style::new().fg(theme.dim),
+        ));
+    }
     let right_width: usize = right.iter().map(|span| span.content.width()).sum();
     let budget = width.saturating_sub(right_width + 1);
     let left: Vec<Span<'static>> = match (app.elapsed(), hint, app.status_text()) {
@@ -1279,6 +1288,23 @@ fn gauges(app: &App) -> Vec<Span<'static>> {
         push(text, pace.severity());
     }
     spans
+}
+
+/// `slot-1 · parity/tool-search ↑2 ~3`: the worktree, the branch, the commits ahead of the
+/// upstream and the files changed.
+fn checkout_label(checkout: &tmrw_core::Checkout) -> String {
+    let mut label = format!(
+        "{} · {}",
+        clean(checkout.worktree()),
+        clean(checkout.branch().unwrap_or("HEAD"))
+    );
+    if checkout.ahead() > 0 {
+        label.push_str(&format!(" ↑{}", checkout.ahead()));
+    }
+    if checkout.changed() > 0 {
+        label.push_str(&format!(" ~{}", checkout.changed()));
+    }
+    label
 }
 
 fn dim(text: impl Into<String>, theme: Theme) -> Line<'static> {
@@ -2548,6 +2574,39 @@ mod tests {
             status_colour(&mut app, "5h 60%"),
             Some(Theme::default().warn)
         );
+    }
+
+    #[test]
+    fn usage_shows_the_bar_of_a_window_with_where_the_pace_would_be() {
+        let mut app = app();
+        // Two hours gone of five (40 %), 60 % used.
+        quota(&mut app, 0.6, 3 * 3600);
+        for ch in "/usage".chars() {
+            app.apply(Action::Insert(ch));
+        }
+        app.apply(Action::Submit);
+
+        let screen = screen(&mut app, 120, 12);
+
+        assert!(
+            screen.contains("5h ▓▓▓▓│▓▓░░░░░ 60% · expected 40% · resets "),
+            "{screen}"
+        );
+        assert!(screen.contains("at this pace: limit at "), "{screen}");
+    }
+
+    #[test]
+    fn the_footer_names_the_worktree_and_the_branch() {
+        let mut app = app();
+        app.on_event(&Event::Checkout {
+            session_id: session(),
+            checkout: tmrw_core::Checkout::new("slot-1".into(), Some("parity/x".into()), 2, 3),
+        });
+
+        let screen = screen(&mut app, 100, 8);
+
+        let last = screen.lines().last().unwrap_or_default();
+        assert!(last.ends_with("slot-1 · parity/x ↑2 ~3"), "{screen}");
     }
 
     #[test]

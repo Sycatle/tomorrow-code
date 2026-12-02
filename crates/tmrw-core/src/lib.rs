@@ -6,6 +6,7 @@ mod agent;
 mod allowed;
 mod ansi;
 mod chapter;
+mod checkout;
 mod clock;
 mod context;
 mod desk;
@@ -38,6 +39,7 @@ pub use tmrw_tools::{
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use chapter::chapter_text;
+pub use checkout::{Checkout, Repository};
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use gauge::{Gauge, QuotaWindow, Severity, WindowPace};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
@@ -414,6 +416,12 @@ pub enum Event {
     Quota {
         session_id: SessionId,
         windows: Vec<WindowPace>,
+    },
+    /// Where the working copy of the session stands, as the host's [`Repository`] reads it:
+    /// when the session opens and after each turn.
+    Checkout {
+        session_id: SessionId,
+        checkout: Checkout,
     },
     /// The prompts that wait in the queue ([`Command::Enqueue`]), in order, each time it changes.
     Queue {

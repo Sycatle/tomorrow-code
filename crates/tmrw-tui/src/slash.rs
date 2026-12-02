@@ -32,6 +32,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Effort,
     &Resume,
     &Cost,
+    &Usage,
     &Status,
     &Config,
     &Context,
@@ -539,6 +540,39 @@ impl SlashCommand for Cost {
                 usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens
             ),
         );
+    }
+}
+
+/// `/usage` shows each window of the subscription against the pace that would last it.
+struct Usage;
+
+impl SlashCommand for Usage {
+    fn name(&self) -> &'static str {
+        "usage"
+    }
+
+    fn summary(&self) -> &'static str {
+        "the windows of the subscription and their pace"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let lang = app.lang();
+        if app.quota().is_empty() {
+            app.notice(Level::Info, crate::narration::no_quota(lang));
+            return;
+        }
+        let late = app
+            .quota()
+            .iter()
+            .any(|pace| pace.limit_before_reset().is_some());
+        let text = app
+            .quota()
+            .iter()
+            .map(|pace| crate::narration::window(lang, pace))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let level = if late { Level::Warning } else { Level::Info };
+        app.notice(level, text);
     }
 }
 

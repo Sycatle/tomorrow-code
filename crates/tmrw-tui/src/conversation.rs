@@ -590,7 +590,7 @@ impl Conversation {
             // The summary of a turn counts the calls of the conversation, not of its subagents.
             Event::SubagentUsage { .. } => {}
             // The queue stands over the input, the quota in the status row.
-            Event::Queue { .. } | Event::Quota { .. } => {}
+            Event::Queue { .. } | Event::Quota { .. } | Event::Checkout { .. } => {}
             // The dialog shows it, not the conversation.
             Event::PermissionRequest { .. } => {}
             // Not shown yet: the conversation draws the result of the command.

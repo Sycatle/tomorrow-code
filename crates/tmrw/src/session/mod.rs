@@ -8,6 +8,7 @@
 //! [`Harness`] assembles the core from them.
 
 mod cache_ttl;
+mod checkout;
 mod commands;
 mod file_watch;
 mod hooks;
@@ -613,6 +614,7 @@ impl Harness {
                 reminders,
                 hooks: guard.hooks().clone(),
                 skill_turns: permissions.skill_turns(),
+                repository: Arc::new(checkout::GitCheckout::new(PathBuf::from(&cwd))),
             },
             journal: env.journal.clone(),
             cwd: cwd.clone(),

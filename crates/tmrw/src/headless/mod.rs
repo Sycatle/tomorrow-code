@@ -448,7 +448,10 @@ impl Turns {
                 // The diff is the screen's; `claude -p` prints none, and the hooks have it.
                 Event::BashEditDiff { .. } => {}
                 // `claude -p` has no such event; it queues no prompt either.
-                Event::TurnStarted { .. } | Event::Queue { .. } | Event::Delivered { .. } => {}
+                Event::TurnStarted { .. }
+                | Event::Queue { .. }
+                | Event::Delivered { .. }
+                | Event::Checkout { .. } => {}
                 // The quota goes to the accounts file; `claude -p` prints none.
                 Event::Quota { .. } => {}
                 Event::CacheTurn { turn: cached, .. } => {

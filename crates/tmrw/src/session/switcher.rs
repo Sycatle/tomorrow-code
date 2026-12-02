@@ -229,6 +229,8 @@ pub(super) struct Template {
     pub hooks: tmrw_hooks::Hooks,
     /// What the skills invoked in a turn change until the next prompt.
     pub skill_turns: tmrw_tools::SkillTurns,
+    /// What reads the worktree and the branch the sessions work in.
+    pub repository: Arc<dyn tmrw_core::Repository>,
 }
 
 impl Template {
@@ -250,6 +252,7 @@ impl Template {
         .with_prompt_version(&self.framing.prompt_version(model))
         .with_reminders(self.reminders.clone())
         .with_skill_turns(self.skill_turns.clone())
+        .with_repository(self.repository.clone())
         .with_hooks(self.hooks.clone());
         match opening {
             Opening::Environment => core.with_environment(self.environment.render()),

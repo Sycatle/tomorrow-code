@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use tmrw_config::{Lang, Localized};
-use tmrw_core::{Activity, TurnRecap};
+use tmrw_core::{Activity, QuotaWindow, TurnRecap, WindowPace};
 
 use crate::conversation::Doing;
 
@@ -51,6 +51,14 @@ const PACE: Localized = Localized::new(
     "à ce rythme : limite à {}, {} avant la remise à zéro",
     "at this pace: limit at {}, {} before the reset",
 );
+const EXPECTED: Localized = Localized::new("attendu {}", "expected {}");
+const RESETS: Localized = Localized::new("remise à zéro {}", "resets {}");
+const NO_QUOTA: Localized = Localized::new(
+    "Aucun quota rapporté pour l'instant : il vient avec la réponse d'un abonnement.",
+    "No quota reported yet: it comes with an answer of a subscription.",
+);
+/// The cells of the bar of a window of quota.
+const BAR: usize = 12;
 const MORE_FAILURES: Localized = Localized::new("… {} autres", "… {} more");
 
 fn fill(template: Localized, lang: Lang, value: impl std::fmt::Display) -> String {
@@ -174,6 +182,42 @@ pub fn queued_count(lang: Lang, count: usize) -> String {
     fill(QUEUED_COUNT, lang, count)
 }
 
+/// One window of quota, its bar marked where the use would be at an even pace:
+/// `5h ▓▓▓▓▓▓▓│░░░░ 62% · expected 45% · resets 17:30`, and the hour of the limit when the pace
+/// reaches it before the reset.
+pub fn window(lang: Lang, pace: &WindowPace) -> String {
+    let used = usize::from(pace.used().percent()) * BAR / 100;
+    let expected = (usize::from(pace.expected().percent()) * BAR / 100).min(BAR - 1);
+    let bar: String = (0..BAR)
+        .map(|cell| match cell {
+            _ if cell == expected => '│',
+            _ if cell < used => '▓',
+            _ => '░',
+        })
+        .collect();
+    let reset = match pace.window() {
+        QuotaWindow::FiveHour => clock(pace.reset()),
+        QuotaWindow::SevenDay => day_clock(pace.reset()),
+    };
+    let mut line = format!(
+        "{} {bar} {}% · {} · {}",
+        pace.window().label(),
+        pace.used().percent(),
+        fill(EXPECTED, lang, format!("{}%", pace.expected().percent())),
+        fill(RESETS, lang, reset),
+    );
+    if let Some(limit_at) = pace.limit_before_reset() {
+        line.push_str("\n   ");
+        line.push_str(&self::pace(lang, limit_at, pace.reset()));
+    }
+    line
+}
+
+/// `/usage` before any answer told the quota.
+pub fn no_quota(lang: Lang) -> &'static str {
+    NO_QUOTA.get(lang)
+}
+
 /// `at this pace: limit at 16:40, 50m before the reset`.
 pub fn pace(lang: Lang, limit_at: u64, reset: u64) -> String {
     let before = Duration::from_secs(reset.saturating_sub(limit_at));
@@ -230,14 +274,24 @@ pub fn money(cost: f64) -> String {
     }
 }
 
+/// `Mon 09:00`, in the zone of the system.
+pub fn day_clock(at: u64) -> String {
+    local(at, "%a %H:%M")
+}
+
 /// `14:02`, in the zone of the system.
 pub fn clock(at: u64) -> String {
+    local(at, "%H:%M")
+}
+
+/// `at` (Unix seconds) in the zone of the system, written with `format`.
+fn local(at: u64, format: &str) -> String {
     let Ok(timestamp) = jiff::Timestamp::from_second(i64::try_from(at).unwrap_or(i64::MAX)) else {
         return String::new();
     };
     timestamp
         .to_zoned_datetime(jiff::tz::TimeZone::system())
-        .strftime("%H:%M")
+        .strftime(format)
         .to_string()
 }
 
