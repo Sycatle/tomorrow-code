@@ -24,6 +24,7 @@ use tmrw_tools::{
 
 use super::hooks::{CallHooks, ToolHooks, cwd_changed, replaced_output, with_reminders};
 use super::prompt_tool::PromptTool;
+use super::rule_secret::RuleSecret;
 use super::rules::{RuleFile, rule_for, summarize};
 use crate::cli::PermissionMode;
 
@@ -282,8 +283,9 @@ impl Permissions {
     /// the project or the user's `tmrw.jsonc`.
     ///
     /// # Errors
-    /// A sentence for the person: `rule` is not one rule, and nothing changes; or the file cannot
-    /// be updated, and the session keeps the rule all the same.
+    /// A sentence for the person: `rule` is not one rule, and nothing changes; or it is kept for
+    /// the session only, because it looks like it holds a secret (as in Claude Code) or the file
+    /// cannot be updated.
     pub fn remember(&self, rule: &str, scope: RuleScope) -> Result<(), String> {
         let rule = rule.trim();
         if !Policy::is_rule(rule) {
@@ -299,6 +301,9 @@ impl Permissions {
             RuleScope::LocalSettings => Some(&self.local),
             RuleScope::UserSettings => self.user.as_ref(),
         };
+        if let Some(session_only) = RuleSecret::of(rule).session_only() {
+            return Err(session_only.to_owned());
+        }
         file.ok_or_else(|| "there is no user folder of tmrw".to_owned())
             .and_then(|file| file.allow(rule))
             .map_err(|error| {
@@ -1740,6 +1745,28 @@ mod tests {
         }
         let saved = std::fs::read_to_string(user.path().join("tmrw.jsonc")).unwrap();
         assert!(!saved.contains("Read"), "{saved}");
+    }
+
+    #[tokio::test]
+    async fn a_rule_that_looks_like_it_holds_a_secret_is_kept_for_the_session_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = tempfile::tempdir().unwrap();
+        let mut p = at_terminal(dir.path(), PermissionMode::Default);
+        p.user = Some(RuleFile::user(user.path()));
+        let rule = "Bash(curl -u admin:hunter2 https://example.com)";
+        for scope in [RuleScope::LocalSettings, RuleScope::UserSettings] {
+            let kept = p.remember(rule, scope).unwrap_err();
+            assert_eq!(
+                kept,
+                "Allowed for this session only. The rule looks like it contains a secret, so \
+                 it isn’t saved to settings."
+            );
+        }
+        let call = bash("curl -u admin:hunter2 https://example.com");
+        assert!(p.check("Bash", &call).is_ok());
+        assert!(!dir.path().join(".tmrw").exists());
+        assert!(!user.path().join("tmrw.jsonc").exists());
+        p.remember(rule, RuleScope::Session).unwrap();
     }
 
     #[test]

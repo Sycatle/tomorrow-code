@@ -23,6 +23,7 @@ mod plugins;
 pub use plugins::PluginHome;
 mod prompt_tool;
 mod reminders;
+mod rule_secret;
 mod rules;
 mod selection;
 mod services;

@@ -43,6 +43,8 @@ perf-event2 = "0.7.4"
 # No default features: the calendar widget and the macros are not used.
 # Hook matchers that are regular expressions; already in the tree through `globset` and `grep-regex`.
 regex = "1.13.2"
+# The secret patterns of Claude Code use lookarounds; already in the tree through `jsonschema`.
+fancy-regex = "0.20.2"
 ratatui = { version = "0.30.0", default-features = false, features = ["crossterm", "underline-color"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 rmcp = { version = "3.12.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest", "auth"] }

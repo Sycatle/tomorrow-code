@@ -3411,6 +3411,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "clap_complete",
+ "fancy-regex 0.20.2",
  "futures",
  "getrandom 0.4.3",
  "mimalloc",
