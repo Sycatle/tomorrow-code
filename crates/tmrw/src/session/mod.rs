@@ -7,6 +7,7 @@
 //! core (MCP servers, background commands), in the background when the client asks for it. The
 //! [`Harness`] assembles the core from them.
 
+mod add_dir;
 mod cache_ttl;
 mod checkout;
 mod commands;
@@ -120,6 +121,8 @@ pub struct SessionInfo {
     pub plugins: Vec<serde_json::Value>,
     /// The output style the settings choose at the start.
     pub output_style: String,
+    /// The `additional_directories` of the `system/init` line.
+    pub additional_directories: Vec<String>,
 }
 
 /// A session that started.
@@ -491,6 +494,7 @@ impl Harness {
             bash.clone(),
             &Guard::new(&permissions, ToolHooks::default()),
         ));
+        let skill_source = commands::SkillSource::new(roots, permissions.clone());
         let slash_commands = SessionCommands::new(
             skills.clone(),
             Arc::new(SkillShell::new(bash.clone(), permissions.clone())),
@@ -498,8 +502,16 @@ impl Harness {
             project_root.clone(),
             services.mcp_control().roster(),
             permissions.skill_turns(),
-            commands::SkillSource::new(roots, permissions.clone()),
-        );
+            skill_source.clone(),
+        )
+        .with_adder(add_dir::DirectoryAdder::new(
+            env.cwd.clone(),
+            home.clone(),
+            permissions.clone(),
+            skills.clone(),
+            skill_source,
+            guard.hooks().clone(),
+        ));
         let slash_commands = match audience {
             Audience::Terminal => slash_commands.with_memory(commands::MemoryFiles::new(
                 config_dir.as_ref().map(|dir| dir.join("CLAUDE.md")),
@@ -670,6 +682,11 @@ impl Harness {
             slash_commands: skills.command_names(),
             plugins: plugins.describe(),
             output_style: style.chosen(),
+            additional_directories: add_dir::told_directories(
+                &permissions.additional_directories(),
+                &project_root,
+                config_dir.as_deref(),
+            ),
         };
         let progress = services.progress();
         let watch = file_watch::FileWatch::start(guard.hooks(), switcher.clone());

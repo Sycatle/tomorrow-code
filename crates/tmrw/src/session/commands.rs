@@ -2,7 +2,7 @@
 //! and the prompts of the MCP servers, `/mcp__<server>__<prompt>`.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
 use tmrw_hooks::{HookEvent, Hooks};
@@ -10,6 +10,7 @@ use tmrw_mcp::Roster;
 use tmrw_tools::{Expansion, ExtensionRoots, SkillTurns, Skills, Visibility};
 use tmrw_tui::{Expanded, SlashCommands};
 
+use super::add_dir::DirectoryAdder;
 use super::hooks::PromptExpansion;
 use super::output_style::StyleChoice;
 use super::permissions::Permissions;
@@ -63,6 +64,9 @@ const MEMORY: &str = "memory";
 /// The name of `/output-style`, in the terminal and in `-p` as in Claude Code.
 const OUTPUT_STYLE: &str = "output-style";
 
+/// The name of `/add-dir`, in the terminal and in `-p`.
+const ADD_DIR: &str = "add-dir";
+
 /// The prompt of `/init`.
 const INIT_PROMPT: &str = include_str!("init.md");
 
@@ -70,18 +74,37 @@ const INIT_PROMPT: &str = include_str!("init.md");
 /// that gate those that grant tools or add hooks.
 #[derive(Clone)]
 pub struct SkillSource {
-    roots: ExtensionRoots,
+    /// Shared: a directory `/add-dir` adds stays for the next `/reload-skills`.
+    roots: Arc<Mutex<ExtensionRoots>>,
     permissions: Permissions,
 }
 
 impl SkillSource {
     pub fn new(roots: ExtensionRoots, permissions: Permissions) -> Self {
-        Self { roots, permissions }
+        Self {
+            roots: Arc::new(Mutex::new(roots)),
+            permissions,
+        }
+    }
+
+    /// Reads the skills again into `skills` with those of `dir`, a directory added to the
+    /// session, as Claude Code reads its `.claude/skills`.
+    pub fn add_directory(&self, dir: &std::path::Path, skills: &Skills) {
+        self.roots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .add(dir);
+        self.reload(skills);
     }
 
     /// Reads the skills again into `skills`, and says what changed.
     fn reload(&self, skills: &Skills) -> String {
-        let fresh = Skills::load(&self.roots);
+        let roots = self
+            .roots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let fresh = Skills::load(&roots);
         self.permissions.gate_skills(fresh.gated());
         match skills.reload(fresh) {
             Some(reloaded) => reloaded.message(),
@@ -147,6 +170,8 @@ pub struct SessionCommands {
     memory: Option<MemoryFiles>,
     /// What `/output-style` lists and changes.
     style: Option<StyleChoice>,
+    /// What `/add-dir` adds to.
+    adder: Option<DirectoryAdder>,
 }
 
 impl SessionCommands {
@@ -169,6 +194,15 @@ impl SessionCommands {
             source,
             memory: None,
             style: None,
+            adder: None,
+        }
+    }
+
+    /// The same commands, with `/add-dir` adding through `adder`.
+    pub fn with_adder(self, adder: DirectoryAdder) -> Self {
+        Self {
+            adder: Some(adder),
+            ..self
         }
     }
 
@@ -200,6 +234,11 @@ impl SessionCommands {
             && let Some((OUTPUT_STYLE, args)) = command(prompt)
         {
             return Expansion::Local(style.command(args));
+        }
+        if let Some(adder) = &self.adder
+            && let Some((ADD_DIR, args)) = command(prompt)
+        {
+            return Expansion::Local(adder.add(args, session).await);
         }
         if let Some((own, args)) = Own::invoked(prompt) {
             return match own {
@@ -265,6 +304,7 @@ impl SlashCommands for SessionCommands {
         Own::named(name).is_some()
             || (name == MEMORY && self.memory.is_some())
             || (name == OUTPUT_STYLE && self.style.is_some())
+            || (name == ADD_DIR && self.adder.is_some())
             || self
                 .skills
                 .find(name)

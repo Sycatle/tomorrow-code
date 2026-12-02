@@ -81,6 +81,8 @@ pub struct Outcome {
     updated_input: Option<Value>,
     contexts: Vec<String>,
     successes: Vec<String>,
+    /// The `systemMessage` of each hook, in order.
+    system_messages: Vec<String>,
     request: Option<RequestVerdict>,
     updated_output: Option<Value>,
     /// `continue: false`, with its `stopReason`.
@@ -110,6 +112,7 @@ impl Outcome {
             updated_input: None,
             contexts: Vec::new(),
             successes: Vec::new(),
+            system_messages: Vec::new(),
             request: None,
             updated_output: None,
             stop: None,
@@ -193,9 +196,9 @@ impl Outcome {
     }
 
     fn apply(&mut self, event: HookEvent, command: &str, output: Output, spill: &Spill) {
-        // Shown to nobody yet: tmrw has no channel for hook messages.
         if let Some(message) = &output.system_message {
             tracing::info!("{} hook says: {message}", self.name);
+            self.system_messages.push(message.clone());
         }
         if let Some(reason) = &output.stop {
             self.stop.get_or_insert_with(|| reason.clone());
@@ -468,6 +471,12 @@ impl Outcome {
     /// loop reads it on its own events; the tool events do not stop yet.
     pub fn stop(&self) -> Option<&str> {
         self.stop.as_deref()
+    }
+
+    /// The `systemMessage` of each hook, for the person: shown only where the host has a place
+    /// for them (`DirectoryAdded`).
+    pub fn system_messages(&self) -> &[String] {
+        &self.system_messages
     }
 
     /// The reasons of the blocking errors, one per line.

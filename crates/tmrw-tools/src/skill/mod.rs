@@ -332,6 +332,13 @@ impl ExtensionRoots {
         }
     }
 
+    /// Adds the skills of `dir`, a directory added after the start: stored first, as the last
+    /// directory of [`Self::with_added`] is, so that a skill of an earlier directory keeps its
+    /// name.
+    pub fn add(&mut self, dir: &Path) {
+        self.added.insert(0, dir.join(".claude").join("skills"));
+    }
+
     /// The same roots, with the skills, commands and agents of `plugins`.
     pub fn with_plugins(self, plugins: Vec<PluginParts>) -> Self {
         Self { plugins, ..self }

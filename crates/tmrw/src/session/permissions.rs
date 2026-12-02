@@ -244,6 +244,18 @@ impl Permissions {
         self.read().policy.project_root().to_path_buf()
     }
 
+    /// Makes `directories` working directories, and tells the MCP servers.
+    pub fn add_directories<'a>(&self, directories: impl IntoIterator<Item = &'a Path>) {
+        // Under one lock, so that two updates at once never publish a stale set.
+        let mut live = self.write();
+        for directory in directories {
+            live.policy.add_directory(directory);
+        }
+        if let Some(roots) = self.roots.get() {
+            roots.set(live.policy.working_directories().to_vec());
+        }
+    }
+
     /// No call may change `file`, whatever the mode or the rules: the environment file Bash
     /// sources before each command (`CLAUDE_ENV_FILE`).
     pub fn seal(&self, file: &Path) {
@@ -257,7 +269,8 @@ impl Permissions {
             .clone()
     }
 
-    fn working_directories(&self) -> Vec<PathBuf> {
+    /// The working directories: the one the session started in, then the added ones.
+    pub fn working_directories(&self) -> Vec<PathBuf> {
         self.read().policy.working_directories().to_vec()
     }
 
@@ -787,14 +800,7 @@ impl Permissions {
                     live.policy.set_mode(policy_mode(mode));
                 }
                 PermissionUpdate::AddDirectories(directories) => {
-                    // Under one lock, so that two updates at once never publish a stale set.
-                    let mut live = self.write();
-                    for directory in directories {
-                        live.policy.add_directory(Path::new(directory));
-                    }
-                    if let Some(roots) = self.roots.get() {
-                        roots.set(live.policy.working_directories().to_vec());
-                    }
+                    self.add_directories(directories.iter().map(Path::new));
                 }
             }
         }

@@ -1496,3 +1496,105 @@ async fn instructions_loaded_hooks_hear_of_each_file_read_at_the_start() {
     assert_eq!(inputs[1]["load_reason"], "include");
     assert_eq!(inputs[1]["parent_file_path"], claude_md.as_str());
 }
+
+#[tokio::test]
+async fn add_dir_adds_a_working_directory_then_fires_directory_added() {
+    let project = Project::with_settings(json!({}));
+    let seen = project.dir.path().join("seen.json");
+    let command = format!(
+        "cat > {} && echo '{}'",
+        seen.display(),
+        json!({"systemMessage": "indexed"})
+    );
+    std::fs::write(
+        project.work().join(".claude/settings.json"),
+        hooks("DirectoryAdded", "slash_command", &command).to_string(),
+    )
+    .unwrap();
+    let other = project.dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let provider = Scripted::new(vec![]);
+
+    let (code, out) = project
+        .prompt_output("/add-dir ../other", &["--output-format", "json"], &provider)
+        .await;
+
+    assert_eq!(code, 0);
+    let result: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        result["result"],
+        format!(
+            "Added {} as a working directory for this session\nDirectoryAdded hook: indexed",
+            other.display()
+        )
+    );
+    let input: Value = serde_json::from_str(&std::fs::read_to_string(&seen).unwrap()).unwrap();
+    assert_eq!(input["hook_event_name"], "DirectoryAdded");
+    assert_eq!(input["directory"], other.display().to_string());
+    assert_eq!(input["source"], "slash_command");
+    assert_eq!(provider.calls(), 0);
+
+    for (typed, said) in [
+        (
+            ".",
+            ". is already the current working directory.".to_owned(),
+        ),
+        (
+            "sub",
+            format!(
+                "Path {} was not found.",
+                project.work().join("sub").display()
+            ),
+        ),
+        (
+            ".claude",
+            format!(
+                ".claude is already accessible within the current working directory {}.",
+                project.work().display()
+            ),
+        ),
+    ] {
+        let (_, out) = project
+            .prompt_output(
+                &format!("/add-dir {typed}"),
+                &["--output-format", "json"],
+                &provider,
+            )
+            .await;
+        let result: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(result["result"], said);
+    }
+}
+
+#[tokio::test]
+async fn system_init_names_the_directories_of_add_dir() {
+    let project = Project::with_settings(json!({}));
+    let other = project.dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let provider = Scripted::new(vec![reply(
+        ContentBlock::Text {
+            text: "done".into(),
+        },
+        StopReason::EndTurn,
+    )]);
+
+    let (code, out) = project
+        .run_output(
+            &[
+                "--add-dir",
+                "../other",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(code, 0);
+    let init: Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+    assert_eq!(
+        init["additional_directories"],
+        json!([other.display().to_string()])
+    );
+}

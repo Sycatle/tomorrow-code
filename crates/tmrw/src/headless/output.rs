@@ -23,6 +23,7 @@ pub fn init(info: &SessionInfo) -> Value {
         "apiKeySource": "none",
         "claude_code_version": env!("CARGO_PKG_VERSION"),
         "output_style": info.output_style,
+        "additional_directories": info.additional_directories,
         "agents": [],
         "skills": info.skills,
         "plugins": info.plugins,
