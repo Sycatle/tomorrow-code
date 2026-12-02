@@ -43,12 +43,21 @@ impl Own {
 
     /// The command `prompt` names, and its arguments.
     fn invoked(prompt: &str) -> Option<(Self, &str)> {
-        let rest = prompt.trim_start().strip_prefix('/')?;
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        let (name, args) = rest.split_at(end);
-        Some((Self::named(name)?, args.trim()))
+        let (name, args) = command(prompt)?;
+        Some((Self::named(name)?, args))
     }
 }
+
+/// The name `/name args` invokes, and its arguments.
+fn command(prompt: &str) -> Option<(&str, &str)> {
+    let rest = prompt.trim_start().strip_prefix('/')?;
+    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let (name, args) = rest.split_at(end);
+    Some((name, args.trim()))
+}
+
+/// The name of `/memory`, which the terminal alone has, as in Claude Code.
+const MEMORY: &str = "memory";
 
 /// The prompt of `/init`.
 const INIT_PROMPT: &str = include_str!("init.md");
@@ -130,6 +139,8 @@ pub struct SessionCommands {
     turns: SkillTurns,
     /// Where `/reload-skills` reads them again.
     source: SkillSource,
+    /// What `/memory` lists: `None` in `-p`, where Claude Code does not have the command.
+    memory: Option<MemoryFiles>,
 }
 
 impl SessionCommands {
@@ -150,12 +161,26 @@ impl SessionCommands {
             mcp,
             turns,
             source,
+            memory: None,
+        }
+    }
+
+    /// The same commands, with `/memory` listing `files`.
+    pub fn with_memory(self, files: MemoryFiles) -> Self {
+        Self {
+            memory: Some(files),
+            ..self
         }
     }
 
     /// `prompt` as the model gets it: `/name args` loads the skill or command `name`, unless a
     /// `UserPromptExpansion` hook refuses it; the context of those hooks follows it.
     pub async fn expand(&self, prompt: &str, session: &str) -> Expansion {
+        if let Some(files) = &self.memory
+            && command(prompt).is_some_and(|(name, _)| name == MEMORY)
+        {
+            return Expansion::Local(files.render());
+        }
         if let Some((own, args)) = Own::invoked(prompt) {
             return match own {
                 Own::List => Expansion::Local(listing(&self.skills, &self.root)),
@@ -218,6 +243,7 @@ impl std::fmt::Debug for SessionCommands {
 impl SlashCommands for SessionCommands {
     fn knows(&self, name: &str) -> bool {
         Own::named(name).is_some()
+            || (name == MEMORY && self.memory.is_some())
             || self
                 .skills
                 .find(name)
@@ -233,5 +259,95 @@ impl SlashCommands for SessionCommands {
                 Expansion::Local(text) => Expanded::Local(text),
             }
         })
+    }
+}
+
+/// What `/memory` lists, as Claude Code's dialog does: the user and project `CLAUDE.md`, even
+/// before they exist, every other instruction file the session read, and the auto memory.
+#[derive(Debug, Clone)]
+pub struct MemoryFiles {
+    /// Each file and the scope Claude Code names it by, in the order of the context message.
+    files: Vec<(&'static str, PathBuf)>,
+    /// The auto memory folder, unless the auto memory is off.
+    auto: Option<PathBuf>,
+}
+
+impl MemoryFiles {
+    /// `user` and `project` are where the user and project `CLAUDE.md` are or would be;
+    /// `loaded`, the files the session read, with their scope.
+    pub fn new(
+        user: Option<PathBuf>,
+        project: PathBuf,
+        loaded: impl IntoIterator<Item = (&'static str, PathBuf)>,
+        auto: Option<PathBuf>,
+    ) -> Self {
+        let mut files = user
+            .map(|path| ("User", path))
+            .into_iter()
+            .chain([("Project", project)])
+            .collect::<Vec<_>>();
+        for (scope, path) in loaded {
+            if !files.iter().any(|(_, known)| *known == path) {
+                files.push((scope, path));
+            }
+        }
+        Self { files, auto }
+    }
+
+    fn render(&self) -> String {
+        let mut out = vec!["Memory files".to_owned()];
+        out.extend(self.files.iter().map(|(scope, path)| {
+            let missing = match path.exists() {
+                true => "",
+                false => " (not created yet)",
+            };
+            format!("  {scope} memory · {}{missing}", path.display())
+        }));
+        out.push(match &self.auto {
+            Some(dir) => format!("Auto memory: on · {}", dir.display()),
+            None => "Auto memory: off".to_owned(),
+        });
+        out.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_lists_the_user_and_project_files_even_missing_then_the_others_and_the_auto_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let (user, project, rule) = (
+            dir.path().join("home/CLAUDE.md"),
+            dir.path().join("CLAUDE.md"),
+            dir.path().join(".claude/rules/style.md"),
+        );
+        std::fs::write(&project, "be brief").unwrap();
+        let files = MemoryFiles::new(
+            Some(user.clone()),
+            project.clone(),
+            [("Project", project.clone()), ("Project", rule.clone())],
+            Some(dir.path().join("memory")),
+        );
+        assert_eq!(
+            files.render(),
+            format!(
+                "Memory files\n  User memory · {} (not created yet)\n  Project memory · {}\n  \
+                 Project memory · {} (not created yet)\nAuto memory: on · {}",
+                user.display(),
+                project.display(),
+                rule.display(),
+                dir.path().join("memory").display()
+            )
+        );
+        let off = MemoryFiles::new(None, project, [], None);
+        assert!(off.render().ends_with("\nAuto memory: off"));
+    }
+
+    #[test]
+    fn memory_is_a_command_of_the_terminal_only() {
+        assert_eq!(command("/memory now"), Some((MEMORY, "now")));
+        assert!(Own::named(MEMORY).is_none());
     }
 }

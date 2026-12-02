@@ -432,6 +432,19 @@ impl Harness {
             permissions.skill_turns(),
             commands::SkillSource::new(roots, permissions.clone()),
         );
+        let slash_commands = match audience {
+            Audience::Terminal => slash_commands.with_memory(commands::MemoryFiles::new(
+                config_dir.as_ref().map(|dir| dir.join("CLAUDE.md")),
+                env.cwd.join("CLAUDE.md"),
+                instructions
+                    .loaded()
+                    .map(|file| (file.memory_type, file.path.to_path_buf())),
+                auto_memory
+                    .as_ref()
+                    .map(|memory| memory.dir().to_path_buf()),
+            )),
+            Audience::Headless => slash_commands,
+        };
         // Plan mode: its files beside the user's settings, as Claude Code's are in `~/.claude`.
         let plans_dir = tmrw_dir.as_ref().map(|dir| dir.join("plans"));
         let plans = Arc::new(planning::Plans::new(plans_dir, permissions.clone()));
