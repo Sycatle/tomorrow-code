@@ -488,7 +488,8 @@ et l'ACP en profitent aussi.
   plugins écrits pour Claude Code marchent tels quels dans tmrw (#34 à #37). Validation sur une
   copie du `~/.claude` réel de l'utilisateur, comparée à `claude -p`, en plus des tests sans réseau.
 - **Plugins :** tmrw charge les plugins installés par `claude` ; l'installation et les marketplaces
-  restent faites par `claude plugin`.
+  restent faites par `claude plugin`. Amendé le 2026-12-02 : `tmrw plugin` et `tmrw plugin marketplace` installent
+  aussi, dans les mêmes fichiers que `claude plugin` (#214, #218), pour se passer de `claude`.
 
 ## Providers et comptes (2026-11-28)
 
