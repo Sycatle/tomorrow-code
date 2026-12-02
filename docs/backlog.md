@@ -42,9 +42,9 @@ Règles :
 
 ## Phase 2 : fin de T1, T2 et T3 (en cours)
 
-Matrice : `docs/parity-totals.sh` donne le reste à faire.
-Pistes A à H, chacune en worktree. Ordre : A, B, C d'abord ; D, E, F au fil des places libres ; G dès qu'une place
-se libère ; H en dernier (il lit la config chargée par G).
+Reste à faire : `docs/parity-totals.sh`. Un lot = une section de `docs/parity.md`, lignes T1 à T3, en commençant par
+ce qui sert au quotidien (décision du 2026-12-02 : tout garder, prioriser). 4 lots à la fois, pris dans l'ordre.
+Dans chaque section, les lignes propres à Codex ou au fork, et le cosmétique, attendent le balayage final (P2).
 
 ### Remise à plat
 
@@ -56,80 +56,32 @@ se libère ; H en dernier (il lit la config chargée par G).
   « unchanged » de `Read` ouverte (#187).
 - [ ] Valider les 9 tâches Rust du corpus (`bench/validate.sh --all`) : sur `build-host`, injoignable le 2026-12-02.
 
-### A. CLI, config, headless (`tmrw`, `tmrw-config`, refonte #95)
+### Lots, par priorité
 
-- [ ] A1 Reste T1 : `stream-json` (blocs texte séparés), `--json`, `-o`, `--color`, sous-agents comptés dans
-  `--max-budget-usd`, `run` du fork, installation et MAJ désactivée.
-- [ ] A2 Sessions : `-n/--name`, `--fork-session` et `codex fork`, `--no-session-persistence` et `--ephemeral`.
-- [ ] A3 `--system-prompt*`, `--add-dir`, `-C` et `/cd`, `-i`, `--autocompact`, `--verbose` et `--debug`.
-- [ ] A4 Config : settings sur 3 niveaux et managé, `tmrw.jsonc`, `--settings`, `--setting-sources`, `-c clé=val`,
-  variables d'env, dossiers globaux en lecture seule, proxy et certificats.
-- [ ] A5 Headless : battement de vie 30 s, watchdog de réessai 429/529, erreurs de chargement dans l'init, appel
-  différé par hook repris par `--resume`, protocole `Command`/`Event` en JSON-RPC.
-- [ ] A6 Commandes du fork (`models`, `agent`, `session`, `db`, `debug`), mesure de la requête finale, usage
-  facturé par étape, taille des événements.
+Fait avant ce découpage : #190 (`stream-json`, budget des sous-agents), #189 (préfixe partagé, clé de cache), #191
+(ressources MCP). Les numéros d'issues rattachés restent ouverts jusqu'au lot qui les couvre.
 
-### B. Outils (`tmrw-tools`, refonte #93)
+**P0 : la config Claude Code chargée telle quelle**
+- [ ] 1. Extensions : skills et commandes (#35, #36).
+- [ ] 2. Mémoire et instructions (CLAUDE.md, `@imports`, `rules/`, mémoire auto, #79).
+- [ ] 3. Extensions : MCP (CLI, OAuth, `/mcp`, `@ressources`, prompts, élicitation).
+- [ ] 4. Extensions : plugins (#37).
+- [ ] 5. Extensions : hooks, le reste (#34).
+- [ ] 6. Contexte et cache (#59, #80, #83, #84, #86, TTL).
+- [ ] 7. Sous-agents et orchestration, T2 et T3 (#61, écarts de #45).
+- [ ] 8. Permissions et sandbox, T2 et T3 (#68 à #75).
 
-- [ ] B1 Ressources MCP : `ListMcpResourcesTool`, `ReadMcpResourceTool`, `WaitForMcpServers`.
-- [ ] B2 `ToolSearch` et outils différés : 50 outils MCP hors préfixe.
-- [ ] B3 LSP (définitions, références, diagnostics), diagnostics après édition, plugins LSP par langage.
-- [ ] B4 Bash : diff des fichiers modifiés, limite cgroup, récupération des shells inactifs.
-- [ ] B5 Glob indexé, stub « unchanged » de `Read` (#187), WebSearch.
-- [ ] B6 Code mode et REPL (#85), descriptions compactes, résumé des grosses sorties par petit modèle.
+**P1 : le reste du quotidien**
+- [ ] 9. Outils (`ToolSearch`, LSP, Bash, Glob indexé, code mode #85, #187, #192).
+- [ ] 10. Sessions et historique, T2 et T3.
+- [ ] 11. TUI, T3 (ligne d'intention, palette, i18n, statusline, 100 000 fichiers).
+- [ ] 12. Pilotage et modèles, T2 et T3 (#81, #82).
+- [ ] 13. Entrées et CLI, T1 à T3.
+- [ ] 14. Config, auth et installation ; Headless et SDK ; Observabilité, T1 et T2.
 
-### C. Contexte, cache, prompt (`tmrw-context`, `tmrw-provider`, refonte #99)
-
-- [ ] C1 Reste des messages système (#80), cache-miss au journal avec sa cause, préfixe partagé entre agents (#86), TTL 5 min et 1 h,
-  `prompt_cache_key` OpenAI.
-- [ ] C2 Environnement figé par session, prompt en couches et version au journal, A/B au banc (#83).
-- [ ] C3 CLAUDE.md dans le préfixe et diff en cours de session (#79), skills sur une ligne.
-- [ ] C4 Masquage restaurable, compaction structurée au seuil et aux bons moments, réinjection, petit modèle
-  plafonné, images dans les résultats (#59).
-- [ ] C5 `tmrw doctor prompt` (#84).
-
-### D. Pilotage et modèles
-
-- [ ] D1 Effort par type de pas avec hystérésis (#81), reste de `/effort` et `ultrathink` (#82), thinking et
-  résumés, `/fast` et `service_tier`.
-- [ ] D2 Login ChatGPT et keyring, passerelles LLM, modèles locaux, rejeu `function_call` Responses.
-
-### E. Permissions et sandbox (`tmrw-policy`, `tmrw-sandbox`)
-
-- [ ] E1 Règles complètes, modes et Maj+Tab, profils nommés, confiance par dossier (#71).
-- [ ] E2 `execpolicy`, modes sandbox de Codex, clés de sandbox, écriture limitée au dossier et aux worktrees.
-- [ ] E3 Secrets : `sandbox.credentials`, `shell_environment_policy`, masquage, durcissement (#70).
-- [ ] E4 Entrées tierces comme données et exfiltration (#72), sandbox par défaut (#68), « accepter à l'avenir »
-  (#69), juge en zone grise (#73), audit (#74), friction au banc (#75).
-
-### F. Sous-agents (`tmrw-core`, refonte #61 et #98)
-
-- [ ] F1 `Explore`, `Plan`, `general-purpose` ; fond par défaut (plafond 20), profondeur, plafonds de 200 ;
-  écarts de #45 (sous-agent tué journalisé, `mcp_servers` dans l'init, citations, compte épuisé sauté).
-- [ ] F2 Fork qui hérite, paramètre `effort`, lecture seule sur le worktree du parent, compaction propre.
-
-### G. Extensions (T3)
-
-- [ ] G1 Hooks restants : `once`, `statusMessage`, `/hooks`, `onFailure: block`, sortie bornée, événements
-  manquants, `disableAllHooks` et confiance, contrat testé par fixtures réelles (#34).
-- [ ] G2 Skills complets (#35) et skills livrés.
-- [ ] G3 Commandes personnalisées, agents complets (#36), mémoire par agent, `--agent` et `--agents`.
-- [ ] G4 Plugins (#37) : manifeste, CLI, marketplaces, `/reload-plugins`, dépendances, données, `--plugin-dir`.
-- [ ] G5 MCP : CLI, OAuth, `/mcp`, ressources et prompts, élicitation, tâches, `roots`, démarrage paresseux.
-- [ ] G6 Mémoire : hiérarchie, `@imports`, `rules/`, `CLAUDE.local.md`, `/init`, `/memory`, mémoire auto,
-  output styles, migration d'autres outils.
-
-### H. TUI et sessions (T3, `tmrw-tui`)
-
-- [ ] H1 Ligne d'intention, mode direct, profondeur annoncée et touche de bascule.
-- [ ] H2 Palette Ctrl-K, `/` pour commandes et skills, i18n EN et FR complète.
-- [ ] H3 Sessions : sélecteur, `/rename` et titre auto, `/branch`, `/rewind` depuis le git fantôme et `gc`,
-  `/export`, `/recap`, `/btw`, `/archive`, messages en file, historique des prompts, transcript.
-- [ ] H4 Permissions : confiance du dossier, `PermissionRequest`, demandes empilées et de sous-agents, `/tasks`.
-- [ ] H5 Affichage : raccourcis, Vim, thèmes, statusline, widgets, `/help`, `/status`, `/config`, `/model`,
-  `/compact`, `/context`, `/usage`, rendu, attente expliquée, spinner, suggestion, pins, terminal, accessibilité.
-- [ ] H6 Mémoire bornée sur des milliers de tours ; 100 000 fichiers sans parcours complet.
-- [ ] H7 Import au premier lancement en un écran et login ; `tmrw doctor` ; `--bare`, `-w`, `--no-alt-screen`.
+**P2 : balayage final**
+- [ ] 15. Lignes propres à Codex ou au fork, toutes sections (commandes du fork, `--json`, `-o`, `execpolicy`,
+  modes sandbox de Codex, login ChatGPT), et le cosmétique de la TUI.
 
 Sortie : critères T1 à T3 vérifiés dans le binaire, banc refait, refontes #93, #95, #97, #99 et qualité (#62) bouclées,
 matrice T1-T3 à zéro.
@@ -161,12 +113,12 @@ Ouverture : cadrage et élagage.
 
 ## Phase 5 : tranche 6
 
-Ouverture : élagage du cloud et des extras de l'autonomie.
+Élagage fait le 2026-12-02 : Remote Control, `/ultrareview` cloud, créneaux de quota, attache distante.
 
 - [ ] ACP dans les deux sens (agent pour Zed, Claude Code et Codex comme exécutants).
 - [ ] Canaux : adaptateurs JSON lignes, webhook sortant, `--channels`.
-- [ ] Remote : `remote add` par SSH, `attach`, `teleport`, Remote Control, workers distants.
-- [ ] Routines : `/loop`, cron, wakeup, planificateur local, déclencheurs, surveillance de PR, créneaux de quota.
+- [ ] Remote : `remote add` par SSH, `attach`, `teleport`, workers distants.
+- [ ] Routines : `/loop`, cron, wakeup, planificateur local, déclencheurs, surveillance de PR.
 - [ ] `mcp serve`, `codex apply`.
 
 ## Phase 6 : tranche 7 et bascule
