@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use serde_json::json;
-use tmrw_tools::{APPROVER, Answer, Approver, Bash, Injector, Question, Refusal, Tool};
+use tmrw_tools::{APPROVER, Answer, Approver, Bash, InjectionFailure, Injector, Question, Tool};
 use tmrw_tui::{Shell, ShellOutput};
 
 use super::permissions::Permissions;
@@ -87,15 +87,15 @@ impl Injector for SkillShell {
         &'a self,
         command: &'a str,
         granted: &'a [String],
-    ) -> BoxFuture<'a, Result<String, Refusal>> {
+    ) -> BoxFuture<'a, Result<String, InjectionFailure>> {
         Box::pin(async move {
             let input = json!({ "command": command });
             self.permissions
                 .check_granting("Bash", &input, granted)
-                .map_err(Refusal::Denied)?;
+                .map_err(InjectionFailure::Denied)?;
             match self.bash.call_content(input).await {
                 Ok(content) => Ok(content.text()),
-                Err(failure) => Err(Refusal::Failed(failure.content().text())),
+                Err(failure) => Err(InjectionFailure::Failed(failure.content().text())),
             }
         })
     }

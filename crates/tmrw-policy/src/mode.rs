@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::decision::{Ask, AskKind, Decision};
+use crate::decision::{Ask, AskKind, Decision, Deny, DenyCause};
 use crate::tool::ToolKind;
 use crate::units::{Access, Subject, Unit};
 use crate::workspace::Workspace;
@@ -26,9 +26,10 @@ impl Mode {
     /// The answer to something that needs a human.
     pub(crate) fn resolve_ask(self, reason: String, kind: AskKind) -> Decision {
         match self {
-            Self::DontAsk => {
-                Decision::Deny(format!("{reason}; dontAsk mode denies what would ask"))
-            }
+            Self::DontAsk => Decision::Deny(Deny::new(
+                format!("{reason}; dontAsk mode denies what would ask"),
+                DenyCause::Mode,
+            )),
             _ => Decision::Ask(Ask::new(reason, kind)),
         }
     }
@@ -37,7 +38,10 @@ impl Mode {
     pub(crate) fn resolve_unlisted_host(self, reason: String) -> Decision {
         match self {
             Self::BypassPermissions => Decision::Allow,
-            Self::DontAsk => Decision::Deny(format!("{reason}; dontAsk mode refuses it")),
+            Self::DontAsk => Decision::Deny(Deny::new(
+                format!("{reason}; dontAsk mode refuses it"),
+                DenyCause::Mode,
+            )),
             _ => Decision::Ask(Ask::new(reason, AskKind::Mode)),
         }
     }

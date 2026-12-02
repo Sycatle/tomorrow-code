@@ -1,6 +1,6 @@
 //! What a sandboxed command may do on the network.
 
-use crate::decision::Decision;
+use crate::decision::{Decision, Deny, DenyCause};
 use crate::matching::RuleSet;
 use crate::mode::Mode;
 use crate::rule::Behavior;
@@ -46,14 +46,20 @@ impl NetworkPolicy {
         let listed =
             |entries: &[DomainEntry]| entries.iter().any(|entry| entry.matches(&host, port));
         if listed(&self.denied) {
-            return Decision::Deny(format!("{host} is denied by the sandbox network rules"));
+            return Decision::Deny(Deny::new(
+                format!("{host} is denied by the sandbox network rules"),
+                DenyCause::Sandbox,
+            ));
         }
         if listed(&self.allowed) {
             return Decision::Allow;
         }
         let reason = format!("{host}:{port} is not in sandbox.network.allowedDomains");
         match self.strict_allowlist {
-            true => Decision::Deny(format!("{reason} and strictAllowlist is on")),
+            true => Decision::Deny(Deny::new(
+                format!("{reason} and strictAllowlist is on"),
+                DenyCause::Sandbox,
+            )),
             false => self.mode.resolve_unlisted_host(reason),
         }
     }

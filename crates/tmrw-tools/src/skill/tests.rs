@@ -27,7 +27,7 @@ impl Injector for Echo {
         &'a self,
         command: &'a str,
         _: &'a [String],
-    ) -> BoxFuture<'a, Result<String, Refusal>> {
+    ) -> BoxFuture<'a, Result<String, InjectionFailure>> {
         Box::pin(async move { Ok(format!("ran {command}")) })
     }
 }

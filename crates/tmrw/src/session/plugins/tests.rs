@@ -195,7 +195,7 @@ async fn a_plugin_skill_has_the_plugin_variables_in_its_body() {
             &'a self,
             _: &'a str,
             _: &'a [String],
-        ) -> futures::future::BoxFuture<'a, Result<String, tmrw_tools::Refusal>> {
+        ) -> futures::future::BoxFuture<'a, Result<String, tmrw_tools::InjectionFailure>> {
             Box::pin(async { Ok(String::new()) })
         }
     }

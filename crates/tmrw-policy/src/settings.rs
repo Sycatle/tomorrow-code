@@ -48,9 +48,11 @@ impl Settings {
     /// Reads `permissions` and `sandbox` from the content of a settings file. `anchor` is what a
     /// leading `/` in a path rule is relative to: the project directory, or `~/.claude` for the
     /// user settings. `current` is what the policy holds, which the `sandbox` block adds to.
+    /// `file`, when the content was read from one, is where its rules say they come from.
     pub(crate) fn parse(
         source: Source,
         anchor: &Path,
+        file: Option<&Path>,
         home: Option<&Path>,
         current: &SandboxSettings,
         json: &str,
@@ -88,7 +90,8 @@ impl Settings {
         ] {
             let rules = strings(key)?
                 .into_iter()
-                .filter_map(|text| Rule::parse(behavior, source, anchor.to_path_buf(), text));
+                .filter_map(|text| Rule::parse(behavior, source, anchor.to_path_buf(), text))
+                .map(|rule| rule.held_in(file));
             parsed.rules.extend(rules);
         }
         parsed.boundary = Boundary::parse(permissions)?;

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use crate::{AskKind, Behavior, Decision, Mode, Policy, Source};
+use crate::{AskKind, Behavior, Decision, DenyCause, Mode, Policy, Source};
 
 const CWD: &str = "/work/app";
 const HOME: &str = "/home/me";
@@ -1051,7 +1051,7 @@ fn an_agent_rule_names_the_agent_type_and_task_is_the_same_tool() {
         assert!(is_allow(&policy.check(tool, &json!({}))), "{tool}");
     }
     let reason = match policy.check("Task", &json!({ "subagent_type": "Explore" })) {
-        Decision::Deny(reason) => reason,
+        Decision::Deny(deny) => deny.reason().to_owned(),
         other => panic!("{other:?}"),
     };
     assert!(reason.contains("Agent(Explore)"), "{reason}");
@@ -1254,9 +1254,10 @@ fn the_local_file_of_tmrw_is_read_as_jsonc_beside_the_settings_of_claude_code() 
     std::fs::write(dir.path().join(".tmrw/tmrw.local.jsonc"), "{ nope").unwrap();
     let mut broken = Policy::new(Mode::BypassPermissions, dir.path(), None);
     broken.load_settings(&dir.path().join("nothing"));
-    let Decision::Deny(reason) = read(&broken, "a") else {
+    let Decision::Deny(deny) = read(&broken, "a") else {
         panic!("a broken file blocks");
     };
+    let reason = deny.reason();
     assert!(reason.contains("tmrw.local.jsonc"), "{reason}");
 }
 
@@ -1293,12 +1294,21 @@ fn the_user_file_of_tmrw_is_read_as_user_settings_and_merged_with_the_others() {
     assert!(is_ask(&bash(&policy, "git push")));
     assert!(is_ask(&bash(&policy, "make")));
     // A deny of the user file wins over an allow of the Claude Code settings.
-    let Decision::Deny(reason) = bash(&policy, "rm x") else {
+    let Decision::Deny(deny) = bash(&policy, "rm x") else {
         panic!("the deny rule applies");
     };
+    let reason = deny.reason();
     assert!(
         reason.contains("Bash(rm:*)") && reason.contains("user settings"),
         "{reason}"
+    );
+    // The refusal names the rule and the file that holds it.
+    assert_eq!(
+        deny.cause(),
+        &DenyCause::Rule {
+            rule: "Bash(rm:*)".into(),
+            file: Some(user.join("tmrw.jsonc")),
+        }
     );
     // `/notes/**` is relative to the directory of tmrw.
     assert!(is_allow(&read(
@@ -1311,9 +1321,10 @@ fn the_user_file_of_tmrw_is_read_as_user_settings_and_merged_with_the_others() {
     )));
 
     std::fs::write(user.join("tmrw.jsonc"), "{ nope").unwrap();
-    let Decision::Deny(reason) = read(&load(), "a") else {
+    let Decision::Deny(deny) = read(&load(), "a") else {
         panic!("a broken file blocks");
     };
+    let reason = deny.reason();
     assert!(reason.contains("tmrw.jsonc"), "{reason}");
 
     let mut absent = Policy::new(Mode::Default, &project, None);
@@ -1353,9 +1364,10 @@ fn the_shared_file_of_tmrw_is_read_and_merged_with_the_local_one_as_claude_code_
     assert!(is_deny(&bash(&policy, "make all")));
 
     std::fs::write(dir.path().join(".tmrw/tmrw.jsonc"), "{ nope").unwrap();
-    let Decision::Deny(reason) = read(&load(), "a") else {
+    let Decision::Deny(deny) = read(&load(), "a") else {
         panic!("a broken file blocks");
     };
+    let reason = deny.reason();
     assert!(reason.contains("tmrw.jsonc"), "{reason}");
 }
 
@@ -1421,9 +1433,10 @@ fn a_settings_file_that_cannot_be_used_blocks_every_call() {
         std::fs::write(dir.path().join(".claude/settings.json"), content).unwrap();
         let mut policy = Policy::new(Mode::BypassPermissions, dir.path(), None);
         policy.load_settings(&dir.path().join("config"));
-        let Decision::Deny(reason) = read(&policy, "a") else {
+        let Decision::Deny(deny) = read(&policy, "a") else {
             panic!("{content} should block");
         };
+        let reason = deny.reason();
         assert!(reason.contains("settings.json"), "{reason}");
         assert!(is_deny(&bash(&policy, "ls")));
     }
@@ -1451,12 +1464,21 @@ fn reasons_name_the_rule_and_where_it_comes_from() {
             ..Rules::default()
         },
     );
-    let Decision::Deny(reason) = bash(&policy, "rm x") else {
+    let Decision::Deny(deny) = bash(&policy, "rm x") else {
         panic!()
     };
+    let reason = deny.reason();
     assert!(
         reason.contains("Bash(rm:*)") && reason.contains("the command line"),
         "{reason}"
+    );
+    // A rule of the command line has no file.
+    assert_eq!(
+        deny.cause(),
+        &DenyCause::Rule {
+            rule: "Bash(rm:*)".into(),
+            file: None,
+        }
     );
     let Decision::Ask(ask) = bash(&policy, "git push") else {
         panic!()
@@ -1766,9 +1788,10 @@ fn the_rules_of_a_skill_of_the_turn_allow_what_the_mode_asks_and_deny_but_settin
         json!({ "file_path": "/work/app/a.rs" })
     )));
     assert!(is_ask(&check("Bash", json!({ "command": "git push" }))));
-    let Decision::Deny(reason) = check("WebFetch", json!({ "url": "https://a.dev" })) else {
+    let Decision::Deny(deny) = check("WebFetch", json!({ "url": "https://a.dev" })) else {
         panic!("WebFetch is denied for the turn");
     };
+    let reason = deny.reason();
     assert!(
         reason.contains("the skill invoked in this turn"),
         "{reason}"
@@ -1954,9 +1977,10 @@ fn the_wall_refuses_file_tools_outside_in_every_mode_whatever_the_rules() {
         ] {
             assert!(is_deny(&decision), "{decision:?} {mode:?}");
         }
-        let Decision::Deny(reason) = edit(&policy, "/tmp/x") else {
+        let Decision::Deny(deny) = edit(&policy, "/tmp/x") else {
             panic!()
         };
+        let reason = deny.reason();
         assert!(reason.starts_with("Writes outside the working directories are blocked"));
         // Settings files are refused inside the working directories too.
         assert!(

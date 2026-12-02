@@ -470,10 +470,10 @@ async fn say_and_reply(connection: &mut Connection, text: &str, reply: &Answer) 
             Event::ToolResult {
                 content,
                 is_error,
-                denied,
+                refusal,
                 ..
             } => {
-                result.get_or_insert((content.text(), is_error, denied));
+                result.get_or_insert((content.text(), is_error, refusal.is_some()));
             }
             Event::TurnEnd { .. } | Event::Interrupted { .. } => break,
             _ => {}
@@ -618,9 +618,9 @@ async fn a_call_that_would_ask_is_refused_in_plain_view_when_nobody_can_answer()
             Event::ToolResult {
                 content,
                 is_error,
-                denied,
+                refusal,
                 ..
-            } => Some((content.text(), *is_error, *denied)),
+            } => Some((content.text(), *is_error, refusal.is_some())),
             _ => None,
         })
         .expect("the call has a result");
@@ -983,8 +983,8 @@ async fn the_tools_of_a_server_join_the_session_when_it_answers() {
         .iter()
         .filter_map(|event| match event {
             Event::ToolResult {
-                is_error, denied, ..
-            } => Some((*is_error, *denied)),
+                is_error, refusal, ..
+            } => Some((*is_error, refusal.is_some())),
             _ => None,
         })
         .collect();

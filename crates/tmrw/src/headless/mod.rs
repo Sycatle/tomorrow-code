@@ -535,10 +535,10 @@ impl Turns {
                     id,
                     content,
                     is_error,
-                    denied,
+                    refusal,
                     ..
                 } => {
-                    if turn.tool_result(&id, &content, is_error, denied) {
+                    if turn.tool_result(&id, &content, is_error, refusal) {
                         limit = Some(Subtype::ErrorMaxStructuredOutputRetries);
                     }
                     if stream {

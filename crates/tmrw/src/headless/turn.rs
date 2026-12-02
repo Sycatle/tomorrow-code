@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use serde_json::{Value, json};
-use tmrw_core::MAX_TURNS;
+use tmrw_core::{MAX_TURNS, Refusal};
 use tmrw_provider::{ContentBlock, ErrorKind, Message, StopReason, ToolContent, Usage};
 use tmrw_tools::StructuredOutput;
 
@@ -74,7 +74,7 @@ impl Turn {
         id: &str,
         content: &ToolContent,
         is_error: bool,
-        denied: bool,
+        refusal: Option<Refusal>,
     ) -> bool {
         let (name, input) = self.tool_calls.get(id).cloned().unwrap_or_default();
         let mut exhausted = false;
@@ -84,11 +84,13 @@ impl Turn {
             exhausted = structured.attempt(input.clone(), is_error.then(|| content.text()));
             self.answered = !is_error;
         }
-        if denied {
+        // `refusal` is tmrw's: what refused the call (decision of 2026-12-02).
+        if let Some(refusal) = refusal {
             self.denials.push(json!({
                 "tool_name": name,
                 "tool_use_id": id,
                 "tool_input": input,
+                "refusal": refusal,
             }));
         }
         exhausted

@@ -13,13 +13,14 @@ use futures::future::BoxFuture;
 use serde_json::{Value, json};
 use tmrw_hooks::{HookEvent, PermissionUpdate, RequestVerdict, RuleBehavior, ToolVerdict};
 use tmrw_policy::{
-    Ask, AskKind, Behavior, Confinement, DENIED_PREFIX, Decision, Mode, NetworkPolicy, Policy,
+    Ask, AskKind, Behavior, Confinement, DENIED_PREFIX, Decision, Deny, DenyCause, Mode,
+    NetworkPolicy, Policy,
 };
 use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::{Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
 use tmrw_tools::{
     Answer, ApprovedMode, Bash, BashEditDiff, CALLER, Caller, Failure, OutputLimit, Question,
-    Reported, ReportedCall, RuleScope, SkillTurns, Tool, Topic, WorkingDirs, ask_user,
+    Refusal, Reported, ReportedCall, RuleScope, SkillTurns, Tool, Topic, WorkingDirs, ask_user,
 };
 
 use super::hooks::{CallHooks, ToolHooks, cwd_changed, replaced_output, with_reminders};
@@ -134,7 +135,7 @@ impl Gate for PolicyGate {
     fn check(&self, host: &str, port: u16) -> Verdict {
         match self.0.check(host, port) {
             Decision::Allow => Verdict::Allow,
-            Decision::Deny(reason) => Verdict::Deny(reason),
+            Decision::Deny(deny) => Verdict::Deny(deny.reason().to_owned()),
             Decision::Ask(ask) => {
                 Verdict::Deny(format!("{ask}, and {} for it", self.1.cannot_ask()))
             }
@@ -506,9 +507,16 @@ impl Permissions {
     /// `Ok` lets the call run; `Err` is the content of the refusing `tool_result`. What would ask
     /// is refused here: [`Permissions::admit`] is the one that puts it to a person.
     pub fn check(&self, tool: &str, input: &Value) -> Result<(), String> {
-        match self.read().policy.check(tool, input) {
+        self.decide(tool, input)
+            .map_err(|failure| failure.into_content().text())
+    }
+
+    /// [`Self::check`], with what refused the call.
+    fn decide(&self, tool: &str, input: &Value) -> Result<(), Failure> {
+        let decision = self.read().policy.check(tool, input);
+        match decision {
             Decision::Allow => Ok(()),
-            Decision::Deny(reason) => Err(format!("{DENIED_PREFIX} {reason}.")),
+            Decision::Deny(deny) => Err(denied(&deny)),
             Decision::Ask(ask) => Err(self.unanswered(&ask)),
         }
     }
@@ -525,13 +533,13 @@ impl Permissions {
         let live = self.read();
         match live.policy.check(tool, input) {
             Decision::Allow => Ok(()),
-            Decision::Deny(reason) => Err(format!("{DENIED_PREFIX} {reason}.")),
+            Decision::Deny(deny) => Err(denied(&deny).into_content().text()),
             Decision::Ask(ask)
                 if ask.kind() == AskKind::Mode && live.policy.allowed_by(granted, tool, input) =>
             {
                 Ok(())
             }
-            Decision::Ask(ask) => Err(self.unanswered(&ask)),
+            Decision::Ask(ask) => Err(self.unanswered_text(&ask)),
         }
     }
 
@@ -554,8 +562,17 @@ impl Permissions {
         }
     }
 
-    /// The refusal of a call that would ask and has nobody to ask.
-    fn unanswered(&self, ask: &Ask) -> String {
+    /// The refusal of a call that would ask and has nobody to ask: plan mode's own, which no
+    /// answer settles, or the want of an answer.
+    fn unanswered(&self, ask: &Ask) -> Failure {
+        let refusal = match ask.kind() {
+            AskKind::Plan => Refusal::Mode,
+            _ => Refusal::Unanswered,
+        };
+        Failure::denied(self.unanswered_text(ask), refusal)
+    }
+
+    fn unanswered_text(&self, ask: &Ask) -> String {
         let cannot_ask = self.audience.cannot_ask();
         if ask.kind() == AskKind::SandboxEscape {
             format!(
@@ -594,7 +611,7 @@ impl Permissions {
         mut input: Value,
         verdict: &ToolVerdict,
         hooks: &CallHooks<'_>,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, Failure> {
         let session = CALLER
             .try_with(|caller| caller.session.clone())
             .unwrap_or_default();
@@ -613,7 +630,7 @@ impl Permissions {
             }
         };
         match (decision, verdict) {
-            (Decision::Deny(reason), _) => return Err(format!("{DENIED_PREFIX} {reason}.")),
+            (Decision::Deny(deny), _) => return Err(denied(&deny)),
             (Decision::Ask(ask), ToolVerdict::Allow) if ask.kind() == AskKind::Mode => {}
             (Decision::Ask(ask), _) => {
                 input = self.consult(tool, input, &ask, hooks, &current).await?;
@@ -645,7 +662,7 @@ impl Permissions {
         ask: &Ask,
         hooks: &CallHooks<'_>,
         current: &Path,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, Failure> {
         if ask.kind() == AskKind::SandboxEscape {
             return match self.audience.can_ask() {
                 true => self.ask_person(tool, input, ask, None).await,
@@ -672,12 +689,13 @@ impl Permissions {
                     return self.recheck_hook(tool, updated, ask, current);
                 }
                 Some(RequestVerdict::Deny { message, .. }) => {
-                    return Err(match message.trim() {
+                    let text = match message.trim() {
                         "" => format!(
                             "{DENIED_PREFIX} a PermissionRequest hook denied this {tool} call."
                         ),
                         message => format!("{DENIED_PREFIX} {message}"),
-                    });
+                    };
+                    return Err(Failure::denied(text, Refusal::Hook));
                 }
                 None => {}
             }
@@ -686,7 +704,10 @@ impl Permissions {
             // No answer of the prompt tool settles a protected path, nor a change in plan mode.
             return match self.prompter.get() {
                 Some(prompter) if !matches!(ask.kind(), AskKind::Protected | AskKind::Plan) => {
-                    let updated = prompter.ask(tool, input.clone()).await?;
+                    let updated = prompter
+                        .ask(tool, input.clone())
+                        .await
+                        .map_err(|text| Failure::denied(text, Refusal::PromptTool))?;
                     self.recheck(tool, &input, updated)
                 }
                 _ => Err(self.unanswered(ask)),
@@ -704,7 +725,7 @@ impl Permissions {
         input: Value,
         ask: &Ask,
         rule: Option<String>,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, Failure> {
         let question = Question {
             tool: tool.to_owned(),
             agent: None,
@@ -735,7 +756,7 @@ impl Permissions {
         updated: Value,
         asked: &Ask,
         current: &Path,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, Failure> {
         let session = CALLER
             .try_with(|caller| caller.session.clone())
             .unwrap_or_default();
@@ -744,7 +765,7 @@ impl Permissions {
             .policy
             .check_for(&session, tool, &updated, current);
         match decision {
-            Decision::Deny(reason) => Err(format!("{DENIED_PREFIX} {reason}.")),
+            Decision::Deny(deny) => Err(denied(&deny)),
             // In plan mode a hook's input is held like any other change: the hook answered for
             // the call, not for another write.
             Decision::Ask(ask)
@@ -752,9 +773,12 @@ impl Permissions {
                     || ask.kind() == AskKind::Plan
                     || (ask.kind() == AskKind::Protected && asked.kind() != AskKind::Protected) =>
             {
-                Err(format!(
-                    "{DENIED_PREFIX} the input a PermissionRequest hook gave this {tool} call \
-                     needs more than the hook was asked: {ask}."
+                Err(Failure::denied(
+                    format!(
+                        "{DENIED_PREFIX} the input a PermissionRequest hook gave this {tool} \
+                         call needs more than the hook was asked: {ask}."
+                    ),
+                    Refusal::Hook,
                 ))
             }
             _ => Ok(updated),
@@ -810,17 +834,31 @@ impl Permissions {
 impl Permissions {
     /// An input the prompt tool changed is checked again: it runs only if the policy allows it as
     /// it is now, so that an `updatedInput` cannot carry a call the rules refuse (ADR 0010).
-    fn recheck(&self, tool: &str, asked: &Value, updated: Value) -> Result<Value, String> {
+    fn recheck(&self, tool: &str, asked: &Value, updated: Value) -> Result<Value, Failure> {
         if updated == *asked {
             return Ok(updated);
         }
-        self.check(tool, &updated).map(|()| updated)
+        self.decide(tool, &updated).map(|()| updated)
     }
 }
 
+/// The refusal of a call the policy denied, with what denied it.
+fn denied(deny: &Deny) -> Failure {
+    let refusal = match deny.cause() {
+        DenyCause::Rule { rule, file } => Refusal::Rule {
+            rule: rule.clone(),
+            file: file.clone(),
+        },
+        DenyCause::Mode => Refusal::Mode,
+        DenyCause::Sandbox => Refusal::Sandbox,
+        DenyCause::Policy => Refusal::Policy,
+    };
+    Failure::denied(format!("{DENIED_PREFIX} {deny}."), refusal)
+}
+
 /// What the model reads when the person says no.
-fn declined(tool: &str, instruction: Option<&str>) -> String {
-    match instruction.map(str::trim).filter(|text| !text.is_empty()) {
+fn declined(tool: &str, instruction: Option<&str>) -> Failure {
+    let text = match instruction.map(str::trim).filter(|text| !text.is_empty()) {
         Some(text) => format!(
             "{DENIED_PREFIX} the user declined this {tool} call and said what to do instead: {text}"
         ),
@@ -828,7 +866,8 @@ fn declined(tool: &str, instruction: Option<&str>) -> String {
             "{DENIED_PREFIX} the user declined this {tool} call. Do not repeat it as it is: \
              try another approach or ask the user what to do."
         ),
-    }
+    };
+    Failure::denied(text, Refusal::Person)
 }
 
 #[cfg(test)]
@@ -848,8 +887,8 @@ impl Permissions {
             .check_for(session, tool, input, &self.cwd)
         {
             Decision::Allow => Ok(()),
-            Decision::Deny(reason) => Err(format!("{DENIED_PREFIX} {reason}.")),
-            Decision::Ask(ask) => Err(self.unanswered(&ask)),
+            Decision::Deny(deny) => Err(denied(&deny).into_content().text()),
+            Decision::Ask(ask) => Err(self.unanswered_text(&ask)),
         }
     }
 }
@@ -929,7 +968,7 @@ impl Guarded {
         }
         let outcome = hooks.pre_tool_use(name, &input).await;
         match outcome.tool_verdict() {
-            ToolVerdict::Deny(message) => Err(Failure::denied(message)),
+            ToolVerdict::Deny(message) => Err(Failure::denied(message, Refusal::Hook)),
             // tmrw cannot hand a call over to resume it later: the call goes through the
             // permission flow, as Claude Code does when it cannot defer.
             ToolVerdict::Defer => Ok((ToolVerdict::None, input, outcome.reminders())),
@@ -1045,7 +1084,7 @@ impl Tool for Guarded {
             let asked_escape = input.get(SANDBOX_FLAG).cloned();
             let input = match permissions.admit(&name, input, &verdict, &hooks).await {
                 Ok(input) => input,
-                Err(refusal) => return Reported::new(Err(Failure::denied(refusal))),
+                Err(refusal) => return Reported::new(Err(refusal)),
             };
             // The input is kept for the hooks that read it after the call, only when there are.
             let kept = [HookEvent::PostToolUse, HookEvent::PostToolUseFailure]
@@ -1074,10 +1113,10 @@ impl Tool for Guarded {
                             .text()
                             .contains(tmrw_sandbox::NETWORK_REFUSED) =>
                 {
-                    Err(Failure::denied(format!(
-                        "{DENIED_PREFIX} {}",
-                        failure.content().text()
-                    )))
+                    Err(Failure::denied(
+                        format!("{DENIED_PREFIX} {}", failure.content().text()),
+                        Refusal::Sandbox,
+                    ))
                 }
                 other => other,
             };
@@ -1450,6 +1489,7 @@ mod tests {
                 &ToolHooks::default().for_call(Default::default(), None),
             )
             .await
+            .map_err(|failure| failure.into_content().text())
     }
 
     async fn admit_with(
@@ -1793,7 +1833,9 @@ mod tests {
         let hook = json!({ "file_path": ".git/hooks/pre-commit", "content": "x" });
         let refusal = p
             .recheck_hook("Write", hook, &mode_ask, dir.path())
-            .unwrap_err();
+            .unwrap_err()
+            .into_content()
+            .text();
         assert!(refusal.contains("protected"), "{refusal}");
 
         let mut policy = Policy::new(Mode::Default, dir.path(), None);
@@ -1813,7 +1855,9 @@ mod tests {
         let escape = json!({ "command": "curl example.com", "dangerouslyDisableSandbox": true });
         let refusal = sandboxed
             .recheck_hook("Bash", escape, &asked, dir.path())
-            .unwrap_err();
+            .unwrap_err()
+            .into_content()
+            .text();
         assert!(refusal.contains("sandbox_escape"), "{refusal}");
     }
 
@@ -1829,11 +1873,15 @@ mod tests {
         let write = json!({ "file_path": "a.rs", "content": "x" });
         let refusal = p
             .recheck_hook("Write", write, &asked, dir.path())
-            .unwrap_err();
+            .unwrap_err()
+            .into_content()
+            .text();
         assert!(refusal.contains("while in plan mode"), "{refusal}");
         let redirect = p
             .recheck_hook("Bash", bash("echo x > a.rs"), &asked, dir.path())
-            .unwrap_err();
+            .unwrap_err()
+            .into_content()
+            .text();
         assert!(redirect.contains("while in plan mode"), "{redirect}");
         assert_eq!(
             p.recheck_hook("Bash", bash("npm run lint"), &asked, dir.path()),

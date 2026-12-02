@@ -1372,11 +1372,11 @@ impl Session {
                 let (result, edits) = reported.into_parts();
                 // One place for every tool, the MCP ones included: escape sequences never reach
                 // the model's context nor the events, and no result goes over its budget.
-                let (content, is_error, denied) = match result {
-                    Ok(content) => (ansi::strip_content(content), false, false),
+                let (content, is_error, refusal) = match result {
+                    Ok(content) => (ansi::strip_content(content), false, None),
                     Err(failure) => {
-                        let denied = failure.is_denied();
-                        (ansi::strip_content(failure.into_content()), true, denied)
+                        let (content, refusal) = failure.into_parts();
+                        (ansi::strip_content(content), true, refusal)
                     }
                 };
                 let content = self.outputs.bound(&name, content, shared.of(limit)).await;
@@ -1387,7 +1387,7 @@ impl Session {
                     id: id.to_string(),
                     content: content.clone(),
                     is_error,
-                    denied,
+                    refusal,
                 })
                 .await?;
                 if let Some(diff) = edits {

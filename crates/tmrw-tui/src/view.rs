@@ -1593,7 +1593,7 @@ mod tests {
 
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use tmrw_core::{Event, Question, SessionId};
+    use tmrw_core::{Event, Question, Refusal, SessionId};
     use tmrw_provider::{ContentBlock, Message, Role, StopReason, ToolContent, Usage};
 
     use super::*;
@@ -1652,7 +1652,7 @@ mod tests {
             id: id.into(),
             content: ToolContent::Text(output.into()),
             is_error,
-            denied: false,
+            refusal: None,
         }
     }
 
@@ -1662,7 +1662,7 @@ mod tests {
             id: id.into(),
             content: ToolContent::Text(reason.into()),
             is_error: true,
-            denied: true,
+            refusal: Some(Refusal::Person),
         }
     }
 

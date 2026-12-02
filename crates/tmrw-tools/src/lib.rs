@@ -25,6 +25,7 @@ mod output_cap;
 mod outputs;
 mod plugin;
 mod read;
+mod refusal;
 mod shadow;
 mod shell;
 mod skill;
@@ -72,11 +73,12 @@ pub use notebook::NotebookEdit;
 pub use outputs::{OutputArchive, OutputShelf, SHELF};
 pub use plugin::{PluginFolders, PluginParts, PluginVars};
 pub use read::Read;
+pub use refusal::Refusal;
 pub use shadow::{ShadowError, ShadowRepo, ShadowTree};
 pub use shell::{Shells, TaskStop};
 pub use skill::{
-    Expansion, ExtensionRoots, Form, Injector, LoadedSkill, Refusal, Reloaded, Skill, SkillDef,
-    SkillOverrides, SkillTurns, Skills, Steering, TurnGrants, Visibility,
+    Expansion, ExtensionRoots, Form, InjectionFailure, Injector, LoadedSkill, Reloaded, Skill,
+    SkillDef, SkillOverrides, SkillTurns, Skills, Steering, TurnGrants, Visibility,
 };
 pub use structured_output::StructuredOutput;
 pub use task::{
@@ -136,12 +138,12 @@ fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
-/// Why a call failed: the content of the `tool_result` with `is_error`, and whether a permission
-/// rule refused the call, which a client reports apart from an error of the tool itself.
+/// Why a call failed: the content of the `tool_result` with `is_error`, and, when the call was
+/// refused, what refused it, which a client reports apart from an error of the tool itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Failure {
     content: ToolContent,
-    denied: bool,
+    refusal: Option<Refusal>,
 }
 
 impl Failure {
@@ -149,20 +151,24 @@ impl Failure {
     pub fn error(content: impl Into<ToolContent>) -> Self {
         Self {
             content: content.into(),
-            denied: false,
+            refusal: None,
         }
     }
 
-    /// The call was refused before it ran, or stopped by a rule of the sandbox.
-    pub fn denied(content: impl Into<ToolContent>) -> Self {
+    /// The call was refused before it ran, or stopped by a rule of the sandbox, by `refusal`.
+    pub fn denied(content: impl Into<ToolContent>, refusal: Refusal) -> Self {
         Self {
             content: content.into(),
-            denied: true,
+            refusal: Some(refusal),
         }
     }
 
     pub fn is_denied(&self) -> bool {
-        self.denied
+        self.refusal.is_some()
+    }
+
+    pub fn refusal(&self) -> Option<&Refusal> {
+        self.refusal.as_ref()
     }
 
     pub fn content(&self) -> &ToolContent {
@@ -171,6 +177,10 @@ impl Failure {
 
     pub fn into_content(self) -> ToolContent {
         self.content
+    }
+
+    pub fn into_parts(self) -> (ToolContent, Option<Refusal>) {
+        (self.content, self.refusal)
     }
 }
 

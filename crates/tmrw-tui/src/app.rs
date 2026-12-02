@@ -2219,7 +2219,7 @@ mod tests {
             id: "t".into(),
             content: "Entered plan mode.".into(),
             is_error: false,
-            denied: false,
+            refusal: None,
         };
         app.on_event(&result);
         assert_eq!(

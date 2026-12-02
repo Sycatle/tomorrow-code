@@ -1,6 +1,6 @@
 //! One permission rule: `Tool` or `Tool(specifier)`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -68,6 +68,8 @@ pub(crate) struct Rule {
     /// Without the whitespace around it.
     pub(crate) specifier: Option<String>,
     pub(crate) text: String,
+    /// The settings file that holds the rule: none for the command line, a hook or a skill.
+    pub(crate) file: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,7 +127,16 @@ impl Rule {
             tool: tool.to_string(),
             specifier,
             text: text.to_string(),
+            file: None,
         })
+    }
+
+    /// The rule as read from the settings file `file`.
+    pub(crate) fn held_in(self, file: Option<&Path>) -> Self {
+        Self {
+            file: file.map(Path::to_path_buf),
+            ..self
+        }
     }
 
     /// Written as a settings file holds a rule: a tool name (`Bash`, `mcp__server__tool`, `mcp__*`)

@@ -470,7 +470,7 @@ async fn tool_call_runs_and_the_turn_continues_with_the_result() {
                 id: "toolu_1".into(),
                 content: result.into(),
                 is_error: false,
-                denied: false
+                refusal: None
             },
             Event::TextDelta {
                 session_id: sid(),

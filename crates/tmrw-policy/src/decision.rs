@@ -1,14 +1,67 @@
 //! What the policy answers for a call.
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
     Allow,
     /// Needs a human; a headless run cannot ask and refuses.
     Ask(Ask),
-    /// Holds the reason.
-    Deny(String),
+    Deny(Deny),
+}
+
+/// A refusal: why, and what refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deny {
+    reason: String,
+    cause: DenyCause,
+}
+
+/// What refused a call, so that a consumer does not read it from the wording of the reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DenyCause {
+    /// A deny rule: its text and the settings file that holds it, none for a rule of the command
+    /// line, of a hook or of a skill.
+    Rule { rule: String, file: Option<PathBuf> },
+    /// The permission mode refuses what would ask: `dontAsk`.
+    Mode,
+    /// The network rules of the sandbox refuse the host.
+    Sandbox,
+    /// The rest of the policy: settings it cannot read, a file no call may change, the working
+    /// directories as a wall.
+    Policy,
+}
+
+impl Deny {
+    pub(crate) fn new(reason: String, cause: DenyCause) -> Self {
+        Self { reason, cause }
+    }
+
+    /// A refusal by the deny rule `rule`, held in `file`.
+    pub(crate) fn by_rule(reason: String, rule: &str, file: Option<&Path>) -> Self {
+        Self::new(
+            reason,
+            DenyCause::Rule {
+                rule: rule.to_owned(),
+                file: file.map(Path::to_path_buf),
+            },
+        )
+    }
+
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+
+    pub fn cause(&self) -> &DenyCause {
+        &self.cause
+    }
+}
+
+impl fmt::Display for Deny {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.reason)
+    }
 }
 
 /// A question for a human: why, and what kind of question.

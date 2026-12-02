@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 pub use confinement::{Confinement, SandboxPolicy};
-pub use decision::{Ask, AskKind, Decision};
+pub use decision::{Ask, AskKind, Decision, Deny, DenyCause};
 pub use mode::Mode;
 pub use network::NetworkPolicy;
 pub use rule::{Behavior, Source, split_entries};
@@ -300,9 +300,21 @@ impl Policy {
         anchor: &Path,
         json: &str,
     ) -> Result<(), String> {
+        self.add_settings_of(source, anchor, None, json)
+    }
+
+    /// [`Self::add_settings`] for the content of `file`, which its deny rules name in a refusal.
+    fn add_settings_of(
+        &mut self,
+        source: Source,
+        anchor: &Path,
+        file: Option<&Path>,
+        json: &str,
+    ) -> Result<(), String> {
         let settings = Settings::parse(
             source,
             anchor,
+            file,
             self.workspace.home(),
             self.sandbox.settings(),
             json,
@@ -356,7 +368,9 @@ impl Policy {
             self.broken = Some(unreadable);
         }
         for file in found.files {
-            if let Err(error) = self.add_settings(file.source, &file.anchor, &file.json) {
+            if let Err(error) =
+                self.add_settings_of(file.source, &file.anchor, Some(&file.path), &file.json)
+            {
                 self.broken = Some(format!("cannot use {}: {error}", file.path.display()));
             }
         }
@@ -586,14 +600,22 @@ impl Policy {
     ) -> Option<Decision> {
         let shell = tool::ToolKind::of(tool) == tool::ToolKind::Bash;
         if let Some(Held::Refused(reason)) = self.boundary.holds_raw(tool, input) {
-            return Some(Decision::Deny(reason.to_owned()));
+            return Some(Decision::Deny(Deny::new(
+                reason.to_owned(),
+                DenyCause::Policy,
+            )));
         }
         for unit in &call.units {
             if Self::is_plan_file(unit, input, plan) || self.is_memory_file(unit, input) {
                 continue;
             }
             let asked = match self.boundary.holds(workspace, tool, unit) {
-                Some(Held::Refused(reason)) => return Some(Decision::Deny(reason.to_owned())),
+                Some(Held::Refused(reason)) => {
+                    return Some(Decision::Deny(Deny::new(
+                        reason.to_owned(),
+                        DenyCause::Policy,
+                    )));
+                }
                 Some(Held::Asked) => !self.rules.allowed_by_rule(unit, input, workspace),
                 // A read-only command reads its operands: outside, it no longer passes freely.
                 None => {
@@ -623,7 +645,10 @@ impl Policy {
         turn: Option<&RuleSet>,
     ) -> Decision {
         if let Some(broken) = &self.broken {
-            return Decision::Deny(format!("{tool} is blocked: {broken}"));
+            return Decision::Deny(Deny::new(
+                format!("{tool} is blocked: {broken}"),
+                DenyCause::Policy,
+            ));
         }
         let call = Cutter::new(workspace).cut(tool, input);
         for unit in &call.units {
@@ -634,9 +659,12 @@ impl Policy {
             } = &unit.subject
                 && (self.sealed.contains(requested) || self.sealed.contains(resolved))
             {
-                return Decision::Deny(format!(
-                    "{tool} may not change {}: the shell sources it before each command",
-                    requested.display()
+                return Decision::Deny(Deny::new(
+                    format!(
+                        "{tool} may not change {}: the shell sources it before each command",
+                        requested.display()
+                    ),
+                    DenyCause::Policy,
                 ));
             }
         }
@@ -670,7 +698,9 @@ impl Policy {
                     },
                 );
                 return match behavior {
-                    Behavior::Deny => Decision::Deny(reason),
+                    Behavior::Deny => {
+                        Decision::Deny(Deny::by_rule(reason, &rule.text, rule.file.as_deref()))
+                    }
                     _ => self.mode.resolve_ask(reason, AskKind::Rule),
                 };
             }

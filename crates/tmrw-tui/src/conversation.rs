@@ -545,9 +545,9 @@ impl Conversation {
                 id,
                 content,
                 is_error,
-                denied,
+                refusal,
                 ..
-            } => self.finish_tool(id, content, *is_error, *denied),
+            } => self.finish_tool(id, content, *is_error, refusal.is_some()),
             Event::Delivered { text, delivery, .. } => match delivery {
                 Delivery::Steered => self.push(Entry::User(text.clone())),
                 Delivery::Turn => self.say(text.clone()),
@@ -861,7 +861,7 @@ fn first_line(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use tmrw_core::SessionId;
+    use tmrw_core::{Refusal, SessionId};
     use tmrw_provider::{ErrorKind, StopReason};
 
     use super::*;
@@ -892,7 +892,7 @@ mod tests {
             id: id.into(),
             content: content.into(),
             is_error,
-            denied: false,
+            refusal: None,
         }
     }
 
@@ -902,7 +902,7 @@ mod tests {
             id: id.into(),
             content: content.into(),
             is_error: true,
-            denied: true,
+            refusal: Some(Refusal::Person),
         }
     }
 

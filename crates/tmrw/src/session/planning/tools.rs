@@ -7,7 +7,7 @@ use std::sync::Arc;
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
 use tmrw_provider::{ToolContent, ToolSpec};
-use tmrw_tools::{Answer, CALLER, Failure, Question, Tool, Topic, ask_user};
+use tmrw_tools::{Answer, CALLER, Failure, Question, Refusal, Tool, Topic, ask_user};
 
 use super::{Plans, read_plan};
 use crate::cli::PermissionMode;
@@ -44,10 +44,11 @@ fn rejected(answer: Option<Answer>) -> Failure {
         Some(Answer::Deny { instruction }) => instruction,
         _ => None,
     };
-    Failure::denied(match instruction.filter(|text| !text.trim().is_empty()) {
+    let text = match instruction.filter(|text| !text.trim().is_empty()) {
         Some(text) => format!("{REJECTED_SAYING}{text}"),
         None => REJECTED.to_owned(),
-    })
+    };
+    Failure::denied(text, Refusal::Person)
 }
 
 /// Whether the call comes from a subagent rather than the main conversation.

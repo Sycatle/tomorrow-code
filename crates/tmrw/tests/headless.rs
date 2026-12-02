@@ -284,6 +284,10 @@ fn kind(value: &Value) -> &'static str {
 /// Object contents that depend on the call, not on the format.
 const OPAQUE: [&str; 2] = ["message.content[].input", "permission_denials[].tool_input"];
 
+/// The fields tmrw adds, which the clients of Claude Code ignore: what refused a call (decision
+/// of 2026-12-02).
+const EXTENSIONS: [&str; 1] = ["permission_denials[].refusal"];
+
 /// Every key of `actual` must exist in the recorded `expected` with the same JSON type (`null`
 /// stands for "absent value" on either side), at any depth.
 fn check_shape(actual: &Value, expected: &Value, path: &str, problems: &mut Vec<String>) {
@@ -314,6 +318,7 @@ fn check_shape(actual: &Value, expected: &Value, path: &str, problems: &mut Vec<
                 };
                 match expected.get(key) {
                     Some(expected) => check_shape(value, expected, &at, problems),
+                    None if EXTENSIONS.contains(&at.as_str()) => {}
                     None => problems.push(format!("{at}: not a Claude Code field")),
                 }
             }
@@ -652,11 +657,13 @@ async fn a_tool_that_needs_approval_is_refused_in_default_mode_with_exit_zero() 
         denials[0]["tool_input"]["command"],
         format!("touch {}", marker.display())
     );
+    // tmrw says what refused it: nobody could answer.
+    assert_eq!(denials[0]["refusal"], json!({ "source": "unanswered" }));
     let recorded = fixture_lines("stream_json_denied.jsonl");
-    assert_same_shape(
-        &denials[0],
-        &recorded.last().unwrap()["permission_denials"][0],
-    );
+    // Claude Code's fields have its shape; `refusal` is tmrw's own.
+    let mut theirs = denials[0].clone();
+    theirs.as_object_mut().unwrap().remove("refusal");
+    assert_same_shape(&theirs, &recorded.last().unwrap()["permission_denials"][0]);
 }
 
 /// The text of the system messages of `request`, in order.
@@ -764,6 +771,10 @@ async fn plan_mode_tells_the_model_its_rules_after_the_prompt_and_refuses_file_c
     }
     let result: Value = serde_json::from_str(outcome.out.trim()).unwrap();
     assert_eq!(result["permission_denials"][0]["tool_name"], "Write");
+    assert_eq!(
+        result["permission_denials"][0]["refusal"],
+        json!({ "source": "mode" })
+    );
 }
 
 #[tokio::test]
@@ -858,13 +869,26 @@ async fn project_settings_allow_and_deny_rules_apply() {
 
     let outcome = sandbox
         .run(
-            &["touch it", "--permission-mode", "bypassPermissions"],
+            &[
+                "touch it",
+                "--permission-mode",
+                "bypassPermissions",
+                "--output-format",
+                "json",
+            ],
             &provider,
         )
         .await;
 
     assert_eq!(outcome.code, 0);
     assert!(!marker.exists());
+    // The refusal names the rule and the file that holds it.
+    let result = &outcome.lines()[0];
+    let refusal = &result["permission_denials"][0]["refusal"];
+    assert_eq!(refusal["source"], "rule");
+    assert_eq!(refusal["rule"], "Bash(touch:*)");
+    let file = refusal["file"].as_str().unwrap();
+    assert!(file.ends_with(".claude/settings.local.json"), "{file}");
 }
 
 #[tokio::test]
@@ -2313,6 +2337,10 @@ async fn a_deny_rule_on_an_agent_type_stops_that_agent_only() {
     let result = &outcome.lines()[0];
     assert_eq!(result["permission_denials"][0]["tool_name"], "Task");
     assert_eq!(result["permission_denials"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        result["permission_denials"][0]["refusal"],
+        json!({ "source": "rule", "rule": "Agent(Explore)" })
+    );
     assert_eq!(last_tool_result(&requests[3]), "Plan: nothing to do.");
 }
 
@@ -4362,6 +4390,10 @@ async fn the_permission_prompt_tool_denies_a_call_with_its_message() {
     assert_eq!(result["subtype"], "success");
     assert_eq!(result["permission_denials"][0]["tool_name"], "Bash");
     assert_eq!(result["permission_denials"][0]["tool_use_id"], "toolu_1");
+    assert_eq!(
+        result["permission_denials"][0]["refusal"],
+        json!({ "source": "prompt_tool" })
+    );
 }
 
 #[tokio::test]

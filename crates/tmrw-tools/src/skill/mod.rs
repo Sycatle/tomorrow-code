@@ -22,7 +22,7 @@ use crate::plugin::{PluginParts, PluginVars};
 use crate::task::{Field, parse_header, split_top_level};
 
 pub use arrivals::{Arrived, Reloaded};
-pub use body::{Injector, Refusal};
+pub use body::{InjectionFailure, Injector};
 pub use overrides::{SkillOverrides, Visibility};
 pub use slash::Expansion;
 pub use tool::{LoadedSkill, Skill};

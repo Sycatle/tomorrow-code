@@ -35,7 +35,7 @@ use tmrw_provider::{
 };
 pub use tmrw_tools::{
     Answer, ApprovedMode, BashEditDiff, FileDiff, Hunk, Inquiry, InquiryOption, InquiryQuestion,
-    Question, Reply, RuleScope, Topic,
+    Question, Refusal, Reply, RuleScope, Topic,
 };
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
@@ -294,9 +294,9 @@ pub enum Event {
         id: String,
         content: ToolContent,
         is_error: bool,
-        /// A permission rule refused the call: an error that is the policy's, not the tool's.
-        /// Only an `is_error` result is denied.
-        denied: bool,
+        /// What refused the call: an error that is the policy's, not the tool's. Only an
+        /// `is_error` result is refused.
+        refusal: Option<Refusal>,
     },
     /// The files the Bash command of call `id` changed, sent after its `ToolResult` when
     /// `bashEditDiffEnabled` is on: for the host to show, never for the model.

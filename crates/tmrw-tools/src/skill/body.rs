@@ -14,12 +14,12 @@ pub trait Injector: Send + Sync {
         &'a self,
         command: &'a str,
         granted: &'a [String],
-    ) -> BoxFuture<'a, Result<String, Refusal>>;
+    ) -> BoxFuture<'a, Result<String, InjectionFailure>>;
 }
 
 /// Why a command of a body gave no output.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Refusal {
+pub enum InjectionFailure {
     /// The permissions refused it; the reason.
     Denied(String),
     /// It ran and failed; what it said.
@@ -112,12 +112,12 @@ impl Body {
             let pattern = &self.text[found.start..found.end];
             match shell.run(&found.command, granted).await {
                 Ok(output) => out.push_str(output.trim_end()),
-                Err(Refusal::Denied(reason)) => {
+                Err(InjectionFailure::Denied(reason)) => {
                     return Err(format!(
                         "Shell command permission check failed for pattern \"{pattern}\": {reason}"
                     ));
                 }
-                Err(Refusal::Failed(output)) => {
+                Err(InjectionFailure::Failed(output)) => {
                     return Err(format!(
                         "Shell command failed for pattern \"{pattern}\": {}",
                         output.trim()
@@ -338,15 +338,15 @@ mod tests {
             &'a self,
             command: &'a str,
             granted: &'a [String],
-        ) -> BoxFuture<'a, Result<String, Refusal>> {
+        ) -> BoxFuture<'a, Result<String, InjectionFailure>> {
             Box::pin(async move {
                 self.ran
                     .lock()
                     .unwrap()
                     .push((command.to_owned(), granted.to_vec()));
                 match command {
-                    "rm x" => Err(Refusal::Denied("rm needs approval".into())),
-                    "false" => Err(Refusal::Failed("Exit code 1\n".into())),
+                    "rm x" => Err(InjectionFailure::Denied("rm needs approval".into())),
+                    "false" => Err(InjectionFailure::Failed("Exit code 1\n".into())),
                     _ => Ok(format!("{}\n", command.to_uppercase())),
                 }
             })
