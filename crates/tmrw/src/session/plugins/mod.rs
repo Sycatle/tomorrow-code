@@ -156,6 +156,14 @@ impl Plugins {
             .collect()
     }
 
+    /// The places of their output styles.
+    pub fn output_styles(&self) -> Vec<tmrw_context::PluginStyles> {
+        self.loaded
+            .iter()
+            .filter_map(LoadedPlugin::output_styles)
+            .collect()
+    }
+
     /// Their `bin` folders, which Bash adds to `PATH`.
     pub fn bin_dirs(&self) -> Vec<PathBuf> {
         self.loaded

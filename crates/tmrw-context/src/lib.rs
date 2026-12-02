@@ -18,6 +18,7 @@ mod environment;
 mod instructions;
 mod memory;
 mod nested;
+mod output_style;
 mod policy;
 mod prices;
 mod relay;
@@ -31,6 +32,9 @@ pub use environment::{Environment, GitHead, Surroundings};
 pub use instructions::{Instructions, Loaded, MAX_IMPORT_DEPTH, Sources, managed_dir};
 pub use memory::AutoMemory;
 pub use nested::Nested;
+pub use output_style::{
+    DEFAULT_STYLE, OutputStyle, OutputStyles, PluginStyles, StyleFolders, StyleTeller,
+};
 use tmrw_provider::{ANTHROPIC, Effort, GEMINI, OPENAI, is_local_endpoint, route, split_endpoint};
 
 /// The small model `WebFetch` reads a page with on Anthropic.

@@ -688,7 +688,7 @@ impl Reader {
 
 /// The YAML frontmatter of `text`, between a first line `---` and the next `---`, and what follows
 /// it; no frontmatter leaves the text whole.
-fn frontmatter(text: &str) -> (Option<&str>, &str) {
+pub(crate) fn frontmatter(text: &str) -> (Option<&str>, &str) {
     let Some(rest) = text
         .strip_prefix("---\n")
         .or_else(|| text.strip_prefix("---\r\n"))
@@ -741,7 +741,7 @@ fn conditional_paths(header: &str) -> Option<Vec<String>> {
     (!globs.iter().all(|glob| glob == "**")).then_some(globs)
 }
 
-fn unquote(text: &str) -> &str {
+pub(crate) fn unquote(text: &str) -> &str {
     let quoted = |quote| {
         text.strip_prefix(quote)
             .and_then(|rest| rest.strip_suffix(quote))

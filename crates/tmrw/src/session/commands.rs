@@ -11,6 +11,7 @@ use tmrw_tools::{Expansion, ExtensionRoots, SkillTurns, Skills, Visibility};
 use tmrw_tui::{Expanded, SlashCommands};
 
 use super::hooks::PromptExpansion;
+use super::output_style::StyleChoice;
 use super::permissions::Permissions;
 use super::shell::SkillShell;
 
@@ -58,6 +59,9 @@ fn command(prompt: &str) -> Option<(&str, &str)> {
 
 /// The name of `/memory`, which the terminal alone has, as in Claude Code.
 const MEMORY: &str = "memory";
+
+/// The name of `/output-style`, in the terminal and in `-p` as in Claude Code.
+const OUTPUT_STYLE: &str = "output-style";
 
 /// The prompt of `/init`.
 const INIT_PROMPT: &str = include_str!("init.md");
@@ -141,6 +145,8 @@ pub struct SessionCommands {
     source: SkillSource,
     /// What `/memory` lists: `None` in `-p`, where Claude Code does not have the command.
     memory: Option<MemoryFiles>,
+    /// What `/output-style` lists and changes.
+    style: Option<StyleChoice>,
 }
 
 impl SessionCommands {
@@ -162,6 +168,15 @@ impl SessionCommands {
             turns,
             source,
             memory: None,
+            style: None,
+        }
+    }
+
+    /// The same commands, with `/output-style` acting on `style`.
+    pub fn with_style(self, style: StyleChoice) -> Self {
+        Self {
+            style: Some(style),
+            ..self
         }
     }
 
@@ -180,6 +195,11 @@ impl SessionCommands {
             && command(prompt).is_some_and(|(name, _)| name == MEMORY)
         {
             return Expansion::Local(files.render());
+        }
+        if let Some(style) = &self.style
+            && let Some((OUTPUT_STYLE, args)) = command(prompt)
+        {
+            return Expansion::Local(style.command(args));
         }
         if let Some((own, args)) = Own::invoked(prompt) {
             return match own {
@@ -244,6 +264,7 @@ impl SlashCommands for SessionCommands {
     fn knows(&self, name: &str) -> bool {
         Own::named(name).is_some()
             || (name == MEMORY && self.memory.is_some())
+            || (name == OUTPUT_STYLE && self.style.is_some())
             || self
                 .skills
                 .find(name)

@@ -4622,3 +4622,101 @@ async fn init_asks_the_model_for_a_claude_md_in_claude_code_s_words() {
          working with code in this repository.\n```"
     ));
 }
+
+#[tokio::test]
+async fn an_output_style_is_told_after_the_prompt_and_each_step_and_never_in_the_system_prompt() {
+    let capabilities = Capabilities {
+        system_messages: true,
+        ..Capabilities::default()
+    };
+    let script = |sandbox: &Sandbox| {
+        let file = sandbox.work().join("a.txt");
+        std::fs::write(&file, "x").unwrap();
+        vec![
+            tool_reply("toolu_1", "Read", json!({ "file_path": file })),
+            text_reply("done"),
+        ]
+    };
+    let plain = Sandbox::new();
+    let unstyled = Scripted::declaring(script(&plain), capabilities);
+    let outcome = plain.run(&["read it"], &unstyled).await;
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let sandbox = Sandbox::new();
+    write_project_settings(&sandbox, "settings.json", r#"{"outputStyle": "Concise"}"#);
+    let provider = Scripted::declaring(script(&sandbox), capabilities);
+
+    let outcome = sandbox
+        .run(
+            &["read it", "--output-format", "stream-json", "--verbose"],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert_eq!(outcome.lines()[0]["output_style"], "Concise");
+    let requests = provider.requests();
+    let active = "Concise output style is active. Be concise: lead with the result, skip preamble \
+                  and narration, keep only what the user needs.";
+    let first = system_texts(&requests[0]);
+    assert_eq!(first.len(), 1);
+    assert!(
+        first[0].contains(
+            "\n\n# Output Style: Concise\nYou are an interactive CLI tool that helps users with \
+             software engineering tasks. Keep your responses short and direct"
+        ),
+        "{}",
+        first[0]
+    );
+    assert!(first[0].ends_with(&format!("these rules win.\n\n{active}")));
+    assert_eq!(
+        system_texts(&requests[1]),
+        [first[0].clone(), active.to_owned()]
+    );
+    // The prefix of the cache is the one of a session without a style.
+    for request in &requests {
+        assert_eq!(request.system, unstyled.requests()[0].system);
+    }
+}
+
+#[tokio::test]
+async fn output_style_lists_the_styles_and_saves_the_chosen_one_in_the_local_settings() {
+    let sandbox = Sandbox::new();
+    let styles = sandbox.dir.path().join("home/.claude/output-styles");
+    std::fs::create_dir_all(&styles).unwrap();
+    std::fs::write(
+        styles.join("pirate.md"),
+        "---\ndescription: Arr\n---\nTalk like a pirate.\n",
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![]);
+    let result = |outcome: &Outcome| {
+        assert_eq!(outcome.code, 0, "{}", outcome.err);
+        serde_json::from_str::<Value>(&outcome.out).unwrap()["result"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    let listed = sandbox
+        .run(&["/output-style", "--output-format", "json"], &provider)
+        .await;
+    assert!(
+        result(&listed).ends_with(
+            "- Learning: Claude pauses and asks you to write small pieces of code for hands-on \
+             practice\n- pirate: Arr\n\nUsage: /output-style <style>"
+        ),
+        "{}",
+        result(&listed)
+    );
+    let set = sandbox
+        .run(
+            &["/output-style PIRATE", "--output-format", "json"],
+            &provider,
+        )
+        .await;
+    assert_eq!(result(&set), "Output style set to pirate");
+    let saved =
+        std::fs::read_to_string(sandbox.work().join(".claude/settings.local.json")).unwrap();
+    assert!(saved.contains("\"outputStyle\": \"pirate\""), "{saved}");
+    assert!(provider.requests().is_empty());
+}

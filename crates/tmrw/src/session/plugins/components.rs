@@ -61,6 +61,26 @@ impl LoadedPlugin {
         folders
     }
 
+    /// Its output styles: the `output-styles` folder, then the folders and `.md` files the
+    /// `outputStyles` of its manifest names, each below the plugin's root.
+    pub(super) fn output_styles(&self) -> Option<tmrw_context::PluginStyles> {
+        let standard = self.root().join("output-styles");
+        let named = match &self.manifest["outputStyles"] {
+            Value::String(path) => vec![path.as_str()],
+            Value::Array(paths) => paths.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        };
+        let paths = std::iter::once(standard)
+            .chain(
+                named
+                    .into_iter()
+                    .filter_map(|path| self.hooks_plugin().inside(path)),
+            )
+            .filter(|path| path.exists())
+            .collect();
+        tmrw_context::PluginStyles::new(self.name(), paths)
+    }
+
     /// `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_DATA}`.
     pub(super) fn vars(&self) -> PluginVars {
         PluginVars::new(self.root(), self.hooks_plugin().data())

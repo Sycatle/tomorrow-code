@@ -15,6 +15,7 @@ mod hooks;
 mod interface;
 mod judge;
 mod memory;
+mod output_style;
 mod permissions;
 mod plan;
 mod planning;
@@ -116,6 +117,8 @@ pub struct SessionInfo {
     pub slash_commands: Vec<String>,
     /// The plugins loaded, as the `system/init` line lists them.
     pub plugins: Vec<serde_json::Value>,
+    /// The output style the settings choose at the start.
+    pub output_style: String,
 }
 
 /// A session that started.
@@ -254,6 +257,16 @@ impl Harness {
             },
             audience,
             warnings,
+        );
+        let style = output_style::StyleChoice::read(
+            tmrw_context::OutputStyles::load(&tmrw_context::StyleFolders::new(
+                config_dir.as_deref(),
+                &project_root,
+                &env.cwd,
+                plugins.output_styles(),
+            )),
+            &project_root,
+            config_dir.as_deref(),
         );
         // The folders of `--add-dir` that exist: their skills load, and their instruction files
         // with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, as in Claude Code.
@@ -497,7 +510,8 @@ impl Harness {
                     .map(|memory| memory.dir().to_path_buf()),
             )),
             Audience::Headless => slash_commands,
-        };
+        }
+        .with_style(style.clone());
         // Plan mode: its files beside the user's settings, as Claude Code's are in `~/.claude`.
         let plans_dir = tmrw_dir.as_ref().map(|dir| dir.join("plans"));
         let plans = Arc::new(planning::Plans::new(plans_dir, permissions.clone()));
@@ -521,8 +535,12 @@ impl Harness {
             }
             Audience::Headless => vec![planning::ENTER, planning::EXIT],
         };
-        let (reminded_skills, reminded_cwd, reminded_permissions) =
-            (skills.clone(), env.cwd.clone(), permissions.clone());
+        let (reminded_skills, reminded_cwd, reminded_permissions, reminded_style) = (
+            skills.clone(),
+            env.cwd.clone(),
+            permissions.clone(),
+            style.clone(),
+        );
         let selection = ToolSelection::new(cli.tools.as_deref(), &cli.disallowed_tools);
         let deferred = services.deferred();
         let offered = selection.clone();
@@ -551,6 +569,8 @@ impl Harness {
                     },
                     past,
                 )),
+                // Last: what it told is read back from the end of the message on a resume.
+                Box::new(reminded_style.reminders(past)),
             ])) as Box<dyn tmrw_core::Reminders>
         });
         let framing = Arc::new(Framing {
@@ -646,6 +666,7 @@ impl Harness {
             skills: skills.skill_names(),
             slash_commands: skills.command_names(),
             plugins: plugins.describe(),
+            output_style: style.chosen(),
         };
         let progress = services.progress();
         let watch = file_watch::FileWatch::start(guard.hooks(), switcher.clone());

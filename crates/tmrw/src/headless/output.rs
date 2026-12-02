@@ -22,7 +22,7 @@ pub fn init(info: &SessionInfo) -> Value {
         "slash_commands": info.slash_commands,
         "apiKeySource": "none",
         "claude_code_version": env!("CARGO_PKG_VERSION"),
-        "output_style": "default",
+        "output_style": info.output_style,
         "agents": [],
         "skills": info.skills,
         "plugins": info.plugins,
