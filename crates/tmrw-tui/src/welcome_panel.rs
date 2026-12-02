@@ -114,7 +114,7 @@ mod tests {
         let text: Vec<&str> = screen.lines.iter().map(|(line, _)| line.as_str()).collect();
         assert_eq!(text[0], "Detected machine");
         assert!(text.contains(&"  CPU: 8 cores"));
-        assert!(text.contains(&"  Concurrent subagents: 4"));
+        assert!(text.contains(&"  Concurrent subagents: 7"));
         let problems = text.iter().position(|line| *line == "Problems").unwrap();
         assert!(text[problems + 1].starts_with("  bwrap is not installed"));
         assert_eq!(screen.lines[problems].1, Emphasis::Error);

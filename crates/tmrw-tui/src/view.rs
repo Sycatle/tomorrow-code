@@ -1145,7 +1145,7 @@ mod tests {
         let shown = screen(&mut accepted, 100, 24);
         assert!(shown.contains("Welcome to tmrw"), "{shown}");
         assert!(shown.contains("CPU: 8 cores"), "{shown}");
-        assert!(shown.contains("Concurrent subagents: 4"), "{shown}");
+        assert!(shown.contains("Concurrent subagents: 7"), "{shown}");
         assert!(shown.contains("bwrap is not installed"), "{shown}");
         assert!(!shown.contains("the conversation"), "{shown}");
         accepted.apply(Action::Insert('x'));
