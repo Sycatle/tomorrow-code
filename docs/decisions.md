@@ -910,5 +910,41 @@ Renverse « le web est un cockpit de supervision, pas un second client complet �
 - Garantie : toute action est une commande du core ; un test échoue si une commande du TUI n'a pas sa liaison web,
   et une PR qui ajoute une fonction au TUI la livre dans le web dans la même PR.
 - L'écart actuel est rattrapé par un lot « parité TUI/web » dès qu'un worktree se libère.
-- Design du TUI : s'inspirer fortement de Claude Code avec notre pâte. Planche `web/mockups/tui-directions.html`,
-  choix en attente.
+- Design du TUI : voir « Mise en page du TUI » ci-dessous.
+
+### Mise en page du TUI (2026-12-02)
+
+S'inspirer fortement de Claude Code sans le copier : ses touches, ses glyphes (`⏺`, `⎿`, `❯`) et sa mise en page
+restent, pour ne pas dérouter qui en vient ; tout ajout vient en plus et ne reprend jamais une touche de Claude Code.
+Planche : `web/mockups/tui-directions.html` (réponse `1B 2B 3C 4B 5B 6B 7A 8A 9A 10A 11B 12A`). Le web reprend chaque
+fonction (parité ci-dessus), sous sa propre forme.
+
+- **Accueil :** point de reprise. Branche et état git dans l'en-tête, ce qui attend, les dernières sessions du
+  dossier ; Entrée reprend, taper ignore la liste.
+- **Tours :** tous les tours finis sauf le dernier se replient sur une ligne (demande à gauche ; bilan et heure à
+  droite : fichiers, preuves, temps, coût). Un tour en échec reste ouvert. Entrée ou Ctrl-O rouvre.
+- **Récit :** les lectures et recherches d'affilée tiennent en une ligne (« Explored 9 files, 2 searches ») suivie
+  des noms en gris, tronqués à la largeur. Une édition porte son diff chiffré (+4 −1) et le montre en entier
+  jusqu'à 8 lignes, replié au-delà. La sortie des tests est lue : total, échecs listés avec `fichier:ligne`.
+  Chemins cliquables (OSC 8). L'attente dit ce que fait l'agent (« Running the tests of tmrw-config · 1m 12s »).
+- **Au-dessus de la saisie :** file de messages (modifiable avec ↑), plan en une ligne, équipe (une ligne par agent
+  jusqu'à 4, au-delà une synthèse et Ctrl-T ; un agent qui attend reste affiché), attente. Empilé au-delà de 40
+  lignes de terminal, une ligne de synthèse en dessous (seul ce qui attend reste détaillé).
+- **Panneau latéral :** ouvert d'office à partir de 180 colonnes (fichiers modifiés, plan, équipe, contexte et
+  compte), Ctrl-\ l'ouvre ou le ferme ; la pile au-dessus de la saisie disparaît quand il est ouvert.
+- **Pied :** mode à gauche, touches utiles au contexte au milieu, à droite les sessions qui attendent ou, sinon, le
+  worktree et la branche. Quota, contexte et coût n'apparaissent qu'au-delà d'un seuil (ambre à 85 %).
+- **Ctrl-O :** le récit complet avec un curseur, une teinte de fond sur tout l'élément (jamais de barre de
+  couleur). ↑↓ ou j/k, `[` `]` entre tours, `n`/`N` entre échecs, Entrée déplie, `e` ouvre l'éditeur à la ligne,
+  `y` copie, `r` relance, `d` ouvre la revue.
+- **Revue du diff du tour :** deux colonnes (fichiers, blocs), garder ou annuler par bloc, commentaire à l'agent.
+  Ouverte par `d` dans Ctrl-O, Entrée sur un bilan ou `/diff`.
+- **Annuler un tour :** double Échap ouvre un dialogue qui montre ce qui sera restauré et ce qui ne peut pas l'être
+  (commit annulé par un nouveau commit), puis les choix du rewind de Claude Code.
+- **Palette Ctrl-K :** saisie vide seulement (sinon Ctrl-K efface jusqu'à la fin de la ligne). La liste monte depuis
+  la saisie comme les suggestions de `/` et `@` ; ce qui attend vient en premier.
+- **Permissions :** l'irréversible est signalé en rouge ; la règle « toujours » est montrée et modifiable (Tab).
+- **Autres sessions :** une notification bureau quand une session attend.
+- **Identité :** logo Horizon en blocs ; le soleil monte et passe en sarcelle quand un agent travaille, l'indicateur
+  d'attente `◒` aussi. Couleurs de signal du web : vert livré, ambre risque, rouge échec ou irréversible, sarcelle
+  agents au travail.

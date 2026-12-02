@@ -76,7 +76,10 @@ Fait avant ce découpage : #190 (`stream-json`, budget des sous-agents), #189 (p
 **P1 : le reste du quotidien**
 - [ ] 9. Outils (`ToolSearch`, LSP, Bash, Glob indexé, code mode #85, #187, #192).
 - [ ] 10. Sessions et historique, T2 et T3.
-- [ ] 11. TUI, T3 (ligne d'intention, palette, i18n, statusline, 100 000 fichiers).
+- [ ] 11. TUI, T3 (ligne d'intention, palette, i18n, statusline, 100 000 fichiers) et mise en page du 2026-12-02
+  (`docs/decisions.md`, « Mise en page du TUI »).
+- [ ] 11b. Parité TUI → web : chaque fonction du TUI dans le web, test de liaison des commandes du core. Le serveur
+  `tmrw-web` branché sur le core (phase 3) en est la base.
 - [ ] 12. Pilotage et modèles, T2 et T3 (#81, #82).
 - [ ] 13. Entrées et CLI, T1 à T3.
 - [ ] 14. Config, auth et installation ; Headless et SDK ; Observabilité, T1 et T2.

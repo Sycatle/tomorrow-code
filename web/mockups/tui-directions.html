@@ -3,171 +3,167 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TUI : directions</title>
+<title>TUI : choix de mise en page</title>
 <style>
   :root {
-    --page: #111113; --ink: #e4e4e7; --mute: #a1a1aa; --line: #27272a;
-    --term: #1e1e1e; --t-ink: #d4d4d4; --t-dim: #8b8b8b; --t-rule: #3a3a3a;
-    --ok: #4ade80; --err: #f87171; --warn: #fbbf24; --teal: #2dd4bf; --cc: #d77757; --acc: #c4b5fd; --yel: #e5c07b;
+    --page: #111113; --ink: #e4e4e7; --mute: #a1a1aa; --line: #27272a; --pick: #e4e4e7;
+    --term: #1e1e1e; --t-ink: #d4d4d4; --t-dim: #8b8b8b; --t-rule: #3a3a3a; --tint: #2c2c30;
+    --ok: #4ade80; --err: #f87171; --warn: #fbbf24; --teal: #2dd4bf; --acc: #c4b5fd; --yel: #e5c07b;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 Inter, system-ui, sans-serif; }
-  main { max-width: 1560px; margin: 0 auto; padding: 32px 16px 64px; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 Inter, system-ui, sans-serif; padding-bottom: 72px; }
+  main { max-width: 1480px; margin: 0 auto; padding: 32px 16px; }
   h1 { font-size: 22px; margin: 0 0 4px; text-align: center; }
-  .lead { color: var(--mute); text-align: center; margin: 0 auto 28px; max-width: 760px; }
-  h2 { font-size: 16px; margin: 40px 0 12px; text-align: center; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(700px, 1fr)); gap: 20px; }
-  .card h3 { font-size: 14px; margin: 0 0 2px; }
-  .card p { margin: 0 0 8px; color: var(--mute); font-size: 13px; }
+  .lead { color: var(--mute); text-align: center; margin: 0 auto; max-width: 860px; }
+  section { margin-top: 44px; }
+  h2 { font-size: 17px; margin: 0 0 4px; text-align: center; }
+  .why { color: var(--mute); text-align: center; max-width: 860px; margin: 0 auto 14px; font-size: 13.5px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 16px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; cursor: pointer; background: #151517; }
+  .card:hover { border-color: #3f3f46; }
+  .card.on { border-color: var(--pick); background: #1b1b1e; }
+  .card h3 { font-size: 14px; margin: 0 0 2px; display: flex; gap: 8px; align-items: center; }
+  .card p { margin: 0 0 10px; color: var(--mute); font-size: 13px; }
+  .letter { display: inline-flex; width: 22px; height: 22px; border-radius: 11px; align-items: center; justify-content: center; background: #3f3f46; color: #fff; font: 700 12px Inter, sans-serif; }
+  .card.on .letter { background: var(--pick); color: #111; }
+  .rec { color: var(--ok); font-weight: 600; font-size: 12px; }
   .term { background: var(--term); color: var(--t-ink); border: 1px solid var(--line); border-radius: 6px;
-          font: 12.5px/1.55 "JetBrains Mono", ui-monospace, monospace; height: 470px; display: flex; flex-direction: column; padding: 10px 0 6px; overflow: hidden; }
-  .term pre { margin: 0; padding: 0 12px; font: inherit; white-space: pre; }
-  .top { flex: 1; overflow: hidden; }
-  .right { text-align: right; color: var(--t-dim); }
-  .input { border-top: 1px solid var(--t-rule); border-bottom: 1px solid var(--t-rule); padding: 3px 0; margin: 2px 0 4px; }
+          font: 12px/1.6 "JetBrains Mono", ui-monospace, monospace; padding: 8px 0 6px; overflow: hidden; position: relative; }
+  .term .l { white-space: pre; padding: 0 10px; min-height: 1.6em; }
+  .term .row { display: flex; justify-content: space-between; gap: 12px; white-space: pre; padding: 0 10px; min-height: 1.6em; }
+  .term .input { border-top: 1px solid var(--t-rule); border-bottom: 1px solid var(--t-rule); padding: 2px 0; margin: 3px 0 4px; }
+  .term .sel { background: var(--tint); }
+  .split { display: grid; grid-template-columns: 1fr 200px; }
+  .split > .side { border-left: 1px solid var(--t-rule); }
+  .review { display: grid; grid-template-columns: 170px 1fr; border-top: 1px solid var(--t-rule); border-bottom: 1px solid var(--t-rule); margin: 3px 0; }
+  .review > div + div { border-left: 1px solid var(--t-rule); }
+  .overlay { position: absolute; inset: 0; background: rgba(20,20,22,.72); display: flex; justify-content: center; padding-top: 18px; }
+  .box { background: #252528; border: 1px solid #45454a; border-radius: 6px; width: 86%; height: fit-content; padding: 6px 0; }
   .d { color: var(--t-dim); } .b { font-weight: 700; color: #f4f4f5; } .ok { color: var(--ok); } .err { color: var(--err); }
-  .warn { color: var(--warn); } .teal { color: var(--teal); } .cc { color: var(--cc); } .acc { color: var(--acc); } .yel { color: var(--yel); }
+  .warn { color: var(--warn); } .teal { color: var(--teal); } .acc { color: var(--acc); } .yel { color: var(--yel); }
+  .u { text-decoration: underline; text-decoration-color: #6b6b6b; text-underline-offset: 2px; }
   .add { background: rgba(74,222,128,.12); } .del { background: rgba(248,113,113,.12); }
-  .notes { max-width: 980px; margin: 40px auto 0; color: var(--mute); font-size: 13.5px; }
-  .notes li { margin: 4px 0; }
-  .legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; margin-bottom: 8px; }
-  .legend div { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; font-size: 13px; color: var(--mute); }
-  .legend b { color: var(--ink); }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: #18181b; border-top: 1px solid var(--line); padding: 10px 16px; display: flex; justify-content: center; gap: 12px; align-items: center; font-size: 13.5px; }
+  .bar code { font: 13px "JetBrains Mono", monospace; color: var(--ink); }
+  .bar button { background: var(--pick); color: #111; border: 0; border-radius: 6px; padding: 6px 12px; font: 600 13px Inter, sans-serif; cursor: pointer; }
+  .bar .mute { color: var(--mute); }
 </style>
 </head>
 <body>
 <main>
-  <h1>TUI tmrw : trois directions à partir de Claude Code</h1>
-  <p class="lead">Même contenu dans les quatre cadres : l'accueil, une session au travail, une demande de permission. A est Claude Code 2.1.331 tel quel, pour comparer. Le texte de l'interface est en anglais, la langue par défaut du produit.</p>
-
-  <div class="legend">
-    <div><b>A. Claude Code</b><br>La référence, reproduite d'après tes captures.</div>
-    <div><b>B. Fidèle</b><br>La mise en page de Claude Code à l'identique. Notre pâte se limite au logo Horizon (le soleil monte et passe en sarcelle quand un agent travaille), aux couleurs de signal du web et à nos mots.</div>
-    <div><b>C. Équipe</b><br>B plus nos principes : l'équipe de sous-agents visible au-dessus de la saisie, une attente toujours expliquée, un bilan en fin de tour, l'irréversible signalé. Les jauges n'apparaissent qu'au-delà d'un seuil.</div>
-    <div><b>D. Instrument</b><br>C plus la ligne d'état permanente décidée le 28/11 (modèle, compte et fenêtres, contexte, cache, coût) et les autres sessions en attente dès l'accueil.</div>
-  </div>
-
+  <h1>TUI tmrw : choix de mise en page</h1>
+  <p class="lead">Chaque question a des options lettrées. Clique une option par question (la recommandée est marquée), puis copie la réponse en bas, du type <code>1B 2B 3A…</code>. Les 16 améliorations déjà retenues sont dans toutes les options ; seule leur forme change. Le texte de l'interface est en anglais, la langue par défaut.</p>
   <div id="root"></div>
-
-  <div class="notes">
-    <p><b style="color:var(--ink)">Points communs à B, C et D</b></p>
-    <ul>
-      <li>Glyphes et touches de Claude Code : <code>⏺</code>, <code>⎿</code>, <code>❯</code>, shift+tab, Échap, <code>@</code>, <code>/</code>, <code>!</code>, <code>#</code>. Le TUI les a déjà.</li>
-      <li>Pleine largeur, pas de bordure colorée sur le côté, une couleur seulement quand elle informe : vert livré, ambre risque ou quota, rouge échec ou irréversible, sarcelle agents au travail.</li>
-      <li>Les mêmes signaux et le même logo que le web, pour que les deux surfaces se reconnaissent.</li>
-    </ul>
-  </div>
 </main>
+<div class="bar"><span class="mute">Ta réponse :</span><code id="answer">—</code><button id="copy">Copier</button></div>
 <script>
-const LOGO_CC = `<span class="cc"> ▐▛███▜▌</span>\n<span class="cc">▝▜█████▛▘</span>\n<span class="cc">  ▘▘ ▝▝</span>`;
-const horizon = (working) => working
-  ? [`  █  <span class="teal">▄██▄</span>`, `▀▀█▀▀▀▀▀▀▀`, `  ▀▄▄     `]
-  : [`  █   <span class="d">▄▄</span> `, `▀▀█▀▀▀▀▀▀▀`, `  ▀▄▄     `];
-const head = (logo, lines) => logo.map((l, i) => `${l}  ${lines[i] || ''}`).join('\n');
-const ccHead = (l) => LOGO_CC.split('\n').map((x, i) => `${x}${i === 2 ? '    ' : '  '}${l[i] || ''}`).join('\n');
-
-const convo = (who) => `<span class="d">❯</span> fix the date parser, it crashes on time zones
-
-${who.think}
-<span class="ok">⏺</span> Read <span class="b">crates/tmrw-config/src/date.rs</span> <span class="d">(212 lines)</span>
-<span class="ok">⏺</span> Update(<span class="b">crates/tmrw-config/src/date.rs</span>)
-  <span class="d">⎿</span>  Updated with 1 addition and 1 removal
-     <span class="del"> 88 -    let offset = parse_offset(tz)?;          </span>
-     <span class="add"> 88 +    let offset = parse_offset(tz).unwrap_or_default();</span>
-<span class="ok">⏺</span> Bash(cargo test -p tmrw-config)
-  <span class="d">⎿</span>  48 passed
-${who.agents}
-<span class="b">⏺</span> The parser now falls back to UTC on an unknown zone. 3 agents are
-  checking the other callers and adding zone cases.
-${who.bilan}`;
-
-const perm = (who) => `<span class="ok">⏺</span> Bash(cargo test -p tmrw-config)
-  <span class="d">⎿</span>  48 passed
-
-
-<span class="d">────────────────────────────────────────────────────────────────────────────</span>
- <span class="b">Bash command</span>
-
-   cargo publish -p tmrw-config
-   <span class="d">Publish the crate to crates.io</span>
-${who.irrev}
- Do you want to proceed?
- <span class="acc">❯ 1. Yes</span>
-   2. ${who.always}
-   3. No, and tell ${who.name} what to do differently <span class="d">(esc)</span>`;
-
-const V = {
-  A: {
-    title: 'A. Claude Code 2.1.331', note: 'Référence.',
-    welcome: { top: ccHead(['<span class="b">Claude Code</span> <span class="d">v2.1.331</span>', '<span class="d">Opus 5.5 with high effort · Claude Max</span>', '<span class="d">~/Workspace/tomorrow-code</span>']),
-      right: '● high · /effort', input: '<span class="d">Try "create a util logging.py that…"</span>', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle)</span>' },
-    work: { who: { think: '<span class="d">✻ Thought for 12s</span>', agents: '<span class="ok">⏺</span> 3 agents launched <span class="d">(/tasks)</span>', bilan: '' },
-      spin: '<span class="cc">✻</span> <span class="cc">Pondering…</span> <span class="d">(1m 12s · ↓ 3.2k tokens · esc to interrupt)</span>',
-      right: '● high · /effort', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle) · ← 3 agents</span>' },
-    perm: { who: { irrev: '', always: "Yes, and don't ask again for <span class=\"b\">cargo publish</span> commands in this project", name: 'Claude' } },
-  },
-  B: {
-    title: 'B. Fidèle', note: 'Mise en page identique ; logo Horizon, couleurs de signal, nos mots.',
-    welcome: { top: head(horizon(false), ['<span class="b">tmrw</span> <span class="d">v0.9.0</span>', '<span class="d">Opus 5.5 with high effort · Claude Max (perso)</span>', '<span class="d">~/Workspace/tomorrow-code</span>']),
-      right: '● high · /effort', input: '<span class="d">Try "fix the date parser that…"</span>', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle)</span>' },
-    work: { who: { think: '<span class="d">✻ Thought for 12s</span>', agents: '<span class="teal">⏺</span> 3 agents launched <span class="d">(/tasks)</span>', bilan: '' },
-      spin: '<span class="teal">◒</span> <span class="teal">Working…</span> <span class="d">(1m 12s · ↓ 3.2k tokens · esc to interrupt)</span>',
-      right: '● high · /effort', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle) · </span><span class="teal">← 3 agents</span>' },
-    perm: { who: { irrev: '', always: "Yes, and don't ask again for <span class=\"b\">cargo publish</span> commands in this project", name: 'tmrw' } },
-  },
-  C: {
-    title: 'C. Équipe', note: 'B + équipe visible, attente expliquée, bilan de tour, irréversible signalé, jauges sur seuil.',
-    welcome: { top: head(horizon(false), ['<span class="b">tmrw</span> <span class="d">v0.9.0</span>', '<span class="d">Opus 5.5 with high effort · Claude Max (perso)</span>', '<span class="d">~/Workspace/tomorrow-code</span>']),
-      right: '● high · /effort', input: '<span class="d">Try "fix the date parser that…"</span>', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle)</span>' },
-    work: { who: { think: '<span class="d">✻ Thought for 12s</span>', agents: '<span class="teal">⏺</span> 3 agents launched', bilan: '\n  <span class="ok">✓</span> <span class="d">1 file changed · tests green (48) · 2m 10s · $0.42</span>' },
-      team: `<span class="teal">●</span> <span class="b">main</span>      fixing the date parser          <span class="d">working</span>
-<span class="teal">○</span> explore   finding the other callers       <span class="d">2m · read 14 files</span>
-<span class="b">●</span> <span class="b">tests</span>     adding zone cases               <span class="b">waits for you</span>
-<span class="ok">✓</span> review    reviewing the diff              <span class="d">done · no issue</span>`,
-      spin: '<span class="teal">◒</span> Running the tests of tmrw-config <span class="d">· 1m 12s · esc to interrupt</span>',
-      right: '<span class="warn">5h 87%</span> · ● high · /effort', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle) · ctrl+t team</span>' },
-    perm: { who: { irrev: '   <span class="err">Irreversible: publishes to crates.io</span>\n', always: 'Yes, and always allow <span class="b">Bash(cargo publish:*)</span> <span class="d">(tab to edit the rule)</span>', name: 'tmrw' } },
-  },
-  D: {
-    title: 'D. Instrument', note: 'C + ligne d\'état permanente et sessions en attente dès l\'accueil.',
-    welcome: { top: head(horizon(false), ['<span class="b">tmrw</span> <span class="d">v0.9.0</span>', '<span class="d">Opus 5.5 with high effort · Claude Max (perso)</span>', '<span class="d">~/Workspace/tomorrow-code</span>']) + `\n\n<span class="b">●</span> <span class="b">2 sessions wait for you</span> <span class="d">· 4 working · ctrl+k to switch</span>`,
-      right: 'opus 5.5 · high · perso 5h 42% 7d 18% · ctx 0% · $0.00', input: '<span class="d">Try "fix the date parser that…"</span>', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle)</span>' },
-    work: { who: { think: '<span class="d">✻ Thought for 12s</span>', agents: '<span class="teal">⏺</span> 3 agents launched', bilan: '\n  <span class="ok">✓</span> <span class="d">1 file changed · tests green (48) · 2m 10s · $0.42</span>' },
-      team: `<span class="teal">●</span> <span class="b">main</span>      fixing the date parser          <span class="d">working</span>
-<span class="teal">○</span> explore   finding the other callers       <span class="d">2m · read 14 files</span>
-<span class="b">●</span> <span class="b">tests</span>     adding zone cases               <span class="b">waits for you</span>
-<span class="ok">✓</span> review    reviewing the diff              <span class="d">done · no issue</span>`,
-      spin: '<span class="teal">◒</span> Running the tests of tmrw-config <span class="d">· 1m 12s · esc to interrupt</span>',
-      right: 'opus 5.5 · high · perso 5h <span class="warn">87%</span> 7d 31% · ctx 38% · cache 91% · $0.42', footer: '<span class="yel">⏵⏵ auto mode on</span> <span class="d">(shift+tab to cycle) · ctrl+t team · ctrl+k sessions</span>' },
-    perm: { who: { irrev: '   <span class="err">Irreversible: publishes to crates.io</span>\n', always: 'Yes, and always allow <span class="b">Bash(cargo publish:*)</span> <span class="d">(tab to edit the rule)</span>', name: 'tmrw' } },
-  },
+// Petit DSL : une ligne par chaîne ; « ⇥ » sépare la partie gauche de la partie droite ; « ~ » en tête = ligne sélectionnée.
+const d = (x) => `<span class="d">${x}</span>`, b = (x) => `<span class="b">${x}</span>`, ok = (x) => `<span class="ok">${x}</span>`,
+  err = (x) => `<span class="err">${x}</span>`, warn = (x) => `<span class="warn">${x}</span>`, teal = (x) => `<span class="teal">${x}</span>`,
+  acc = (x) => `<span class="acc">${x}</span>`, yel = (x) => `<span class="yel">${x}</span>`, u = (x) => `<span class="u">${x}</span>`,
+  add = (x) => `<span class="add">${x}</span>`, del = (x) => `<span class="del">${x}</span>`;
+const line = (s) => {
+  let cls = '';
+  if (s.startsWith('~')) { cls = ' sel'; s = s.slice(1); }
+  if (s.includes('⇥')) { const [l, r] = s.split('⇥'); return `<div class="row${cls}"><span>${l}</span><span>${r}</span></div>`; }
+  return `<div class="l${cls}">${s || ' '}</div>`;
 };
+const lines = (a) => a.map(line).join('');
+const input = (t = '') => `<div class="input">${line(d('❯ ') + t)}</div>`;
+const term = (html, h) => `<div class="term"${h ? ` style="height:${h}px"` : ''}>${html}</div>`;
 
-const frame = ({ top, right, input, footer, team, spin }) => `
-  <div class="term">
-    <pre class="top">${top}</pre>
-    ${spin ? `<pre>${spin}</pre><pre> </pre>` : ''}
-    ${team ? `<pre>${team}</pre><pre> </pre>` : ''}
-    ${right ? `<pre class="right">${right}</pre>` : ''}
-    ${input !== undefined ? `<div class="input"><pre><span class="d">❯</span> ${input}</pre></div>` : ''}
-    ${footer ? `<pre>${footer}</pre>` : ''}
-  </div>`;
+const LOGO = (rest = true) => [`  █   ${rest ? d('▄▄') : teal('▄██▄')}${rest ? ' ' : ''}`, `▀▀█▀▀▀▀▀▀▀`, `  ▀▄▄     `];
+const head = (l2 = d('~/Workspace/tomorrow-code')) => { const g = LOGO(); return [`${g[0]}   ${b('tmrw')} ${d('v0.9.0')}`, `${g[1]}  ${d('Opus 5.5 with high effort · Claude Max (perso)')}`, `${g[2]}  ${l2}`]; };
+const MODE = `${yel('⏵⏵ auto mode on')} ${d('(shift+tab)')}`;
+const TEAM = [`${teal('●')} ${b('main')}      fixing the date parser        ${d('working')}`, `${teal('○')} explore   finding the other callers     ${d('2m')}`, b('● tests     adding zone cases             waits for you')];
+const WAIT = `${teal('◒')} Running the tests of tmrw-config ${d('· 1m 12s · esc to interrupt')}`;
+const FOLDED = [`${d('▸')} add the --agents flag⇥${d(`${ok('✓')} 3 files · 112 tests ok · 6m · $1.10`)}`, `${d('▸')} make the config parser strict⇥${d(`${ok('✓')} 1 file · 48 tests ok · 4m · $0.60`)}`];
+const FOLDED_T = [`${d('▸')} add the --agents flag⇥${d(`${ok('✓')} 3 files · 112 tests ok · 6m · $1.10   13:41`)}`, `${d('▸')} make the config parser strict⇥${d(`${ok('✓')} 1 file · 48 tests ok · 4m · $0.60   13:52`)}`];
+const ASK = `${b('❯ fix the date parser, it crashes on time zones')}`;
 
-const screens = [
-  ['1. Accueil', (v) => frame(v.welcome)],
-  ['2. Session au travail', (v) => {
-    const logoLines = v === V.A ? ccHead(['<span class="b">Claude Code</span> <span class="d">v2.1.331</span>', '', ''])
-      : head(horizon(true), ['<span class="b">tmrw</span> <span class="d">v0.9.0</span>', '', '']);
-    return frame({ top: logoLines + '\n\n' + convo(v.work.who), spin: v.work.spin, team: v.work.team, right: v.work.right, input: '', footer: v.work.footer });
-  }],
-  ['3. Demande de permission', (v) => frame({ top: perm(v.perm.who) })],
+const Q = [
+  { n: 1, title: 'Accueil', why: "Claude Code ouvre sur un écran vide. On reprend souvent ce qu'on faisait, ou on va voir ce qui attend.", opts: [
+    { t: 'Vide, comme Claude Code', p: 'Logo, version, modèle, dossier.', h: 300, html: () => lines([...head(), '', '', '', '', '', '', '', `⇥${d('● high · /effort')}`]) + input(d('Try "fix the date parser that…"')) + line(MODE) },
+    { t: 'Point de reprise', rec: 1, p: "Branche et état git, ce qui attend, les dernières sessions du dossier. Entrée reprend ; taper ignore la liste.", h: 300, html: () => lines([...head(`${d('~/Workspace/tomorrow-code · ')}main ${d('↑2 · 3 changed')}`), '', `${b('● tests')} waits for you ${d('· 4m ago')}`, '', d('Resume'), `~❯ fix the date parser⇥${d('main · 2h ago')}`, `  add the --agents flag⇥${d('yesterday')}`, `⇥${d('● high · /effort')}`]) + input(d('Try "fix the date parser that…"')) + line(`${MODE}⇥${d('enter resume · ctrl+k all')}`) },
+    { t: 'Reprise automatique', p: "Rouvre la dernière session du dossier si elle a moins de 12 h, avec un bandeau pour en démarrer une nouvelle.", h: 300, html: () => lines([d('Resumed · fix the date parser · 2h ago · ctrl+n new session'), '', ...FOLDED, '', ASK, '', `${b('⏺')} Fixed. Both zone cases pass now.`, `  ${ok('✓')} ${d('2 files · 50 tests ok · 7m · $0.81')}`, '', `⇥${d('● high · /effort')}`]) + input() + line(MODE) },
+  ]},
+  { n: 2, title: 'Tours finis repliés', why: 'Un tour fini se replie sur une ligne. Que montre cette ligne ?', opts: [
+    { t: 'Bilan seul', p: 'Demande à gauche, bilan à droite.', html: () => lines([...FOLDED, '', ASK]) },
+    { t: 'Bilan et heure', rec: 1, p: "L'heure de la demande en plus, pour retrouver « ce que j'ai demandé à 14 h ».", html: () => lines([...FOLDED_T, '', `${ASK}⇥${d('14:02')}`]) },
+    { t: 'Bilan, heure et numéro', p: 'Un numéro de tour en gouttière, repris par Ctrl-O, la revue et l\'annulation (« undo turn 2 »).', html: () => lines([`${d(' 1 ▸')} add the --agents flag⇥${d(`${ok('✓')} 3 files · 6m · $1.10   13:41`)}`, `${d(' 2 ▸')} make the config parser strict⇥${d(`${ok('✓')} 1 file · 4m · $0.60   13:52`)}`, '', `${d(' 3 ')}${ASK}⇥${d('14:02')}`]) },
+  ]},
+  { n: 3, title: 'Lectures et recherches', why: 'Un tour typique lit 10 fichiers avant d\'en modifier un. Claude Code groupe déjà les commandes (« Ran 2 shell commands »).', opts: [
+    { t: 'Une ligne par outil', p: 'Comme Claude Code pour les lectures.', html: () => lines([`${ok('⏺')} Read(${u('crates/tmrw-config/src/date.rs')})`, `  ${d('⎿')}  Read 212 lines`, `${ok('⏺')} Grep("parse_offset")`, `  ${d('⎿')}  Found 4 matches`, `${ok('⏺')} Read(${u('crates/tmrw/src/cli.rs')})`, `  ${d('⎿')}  Read 840 lines`]) },
+    { t: 'Groupées', rec: 1, p: 'Les lectures et recherches d\'affilée tiennent en une ligne ; Ctrl-O les détaille.', html: () => lines([`${ok('⏺')} Explored ${b('9 files')}, 2 searches ${d('(ctrl+o)')}`]) },
+    { t: 'Groupées avec les noms', p: 'Une ligne, plus les fichiers lus en gris, tronqués à la largeur.', html: () => lines([`${ok('⏺')} Explored ${b('9 files')}, 2 searches`, `  ${d('⎿')}  ${d('date.rs, cli.rs, config.rs, tz.rs, +5 · "parse_offset", "Utc"')}`]) },
+  ]},
+  { n: 4, title: 'Diff des éditions', why: 'Claude Code affiche tout le diff de chaque édition dans le récit.', opts: [
+    { t: 'Diff complet', p: 'Comme Claude Code.', html: () => lines([`${ok('⏺')} Update(${u('crates/tmrw-config/src/date.rs')})`, `  ${d('⎿')}  Updated with 4 additions and 1 removal`, `     ${del(' 88 -    let offset = parse_offset(tz)?;    ')}`, `     ${add(' 88 +    let offset = match parse_offset(tz) {')}`, `     ${add(' 89 +        Ok(o) => o,                     ')}`, `     ${add(' 90 +        Err(_) => Utc.fix(),            ')}`, `     ${add(' 91 +    };                                  ')}`]) },
+    { t: 'Chiffré, complet jusqu\'à 8 lignes', rec: 1, p: '+4 −1 sur la ligne d\'outil ; au-delà de 8 lignes, le diff se replie (Ctrl-O ou la revue).', html: () => lines([`${ok('⏺')} Update(${u('crates/tmrw-config/src/date.rs')})  ${ok('+4')} ${err('−1')}`, `  ${d('⎿')}  ${del(' 88 -    let offset = parse_offset(tz)?;    ')}`, `     ${add(' 88 +    let offset = match parse_offset(tz) {')}`, `     ${add(' 89 +        Ok(o) => o,                     ')}`, `     ${add(' 90 +        Err(_) => Utc.fix(),            ')}`, `     ${add(' 91 +    };                                  ')}`]) },
+    { t: 'Chiffré seulement', p: 'Le récit ne montre que +4 −1 ; le diff est dans la revue du tour.', html: () => lines([`${ok('⏺')} Update(${u('crates/tmrw-config/src/date.rs')})  ${ok('+4')} ${err('−1')}`, `${ok('⏺')} Update(${u('crates/tmrw-config/tests/date.rs')})  ${ok('+18')}`]) },
+  ]},
+  { n: 5, title: 'Ce qui s\'empile au-dessus de la saisie', why: 'File, plan, équipe et attente peuvent prendre 7 lignes : un quart d\'un terminal de 30 lignes.', opts: [
+    { t: 'Empilé, toujours', p: 'Une ligne par élément, ordre fixe : file, plan, équipe, attente.', html: () => lines([d('↳ queued: also check the CLI --since flag'), `☐ Plan ${b('2/4')} ${d('·')} Fix half-hour offsets`, ...TEAM, WAIT]) + input() },
+    { t: 'Adaptatif', rec: 1, p: 'Empilé au-delà de 40 lignes de terminal ; en dessous, une ligne de synthèse, et seul ce qui attend reste détaillé.', html: () => lines([`${b('● tests waits for you')} ${d('· enter to answer')}`, `${teal('◒')} Running the tests ${d('· 1m 12s')}  ${d('☐ 2/4')}  ${teal('●')} ${d('3 agents')}  ${d('↳ 1 queued')}`]) + input() },
+    { t: 'Dans le pied', p: 'Rien au-dessus de la saisie sauf l\'attente ; plan, équipe et file passent en compteurs dans le pied.', html: () => lines([WAIT]) + input() + line(`${MODE}⇥${d('☐ 2/4 · ')}${b('● 1 waits')}${d(' · 3 agents · ↳ 1')}`) },
+  ]},
+  { n: 6, title: 'Panneau latéral', why: 'Décidé le 28/11 : un panneau à la demande (fichiers modifiés, plan, équipe, contexte). Quand s\'ouvre-t-il ?', opts: [
+    { t: 'À la demande', p: 'Ctrl-\\ l\'ouvre et le ferme, quelle que soit la largeur.', html: () => lines([...FOLDED, '', ASK, `${ok('⏺')} Explored ${b('9 files')}, 2 searches`, WAIT]) + input() + line(`${MODE}⇥${d('ctrl+\\ panel')}`) },
+    { t: 'Seul à partir de 180 colonnes', rec: 1, p: 'Ouvert d\'office sur un terminal large ; la pile au-dessus de la saisie disparaît alors, le panneau la montre.', html: () => `<div class="split"><div>${lines([...FOLDED.map((x) => x.split('⇥')[0]), '', ASK, `${ok('⏺')} Explored ${b('9 files')}`, WAIT])}${input()}${line(MODE)}</div><div class="side">${lines([`${b('Changes')}`, `  date.rs ${ok('+4')} ${err('−1')}`, `${b('Plan')} ${d('2/4')}`, `  ◻ Fix offsets`, `${b('Team')}`, `  ${b('● tests waits')}`, `${b('Ctx')} ${d('38% · 5h')} ${warn('87%')}`])}</div></div>` },
+  ]},
+  { n: 7, title: 'Dépôt et branche', why: 'Claude Code les montre au lancement seulement. Avec plusieurs worktrees ouverts, on se trompe de terminal.', opts: [
+    { t: 'Dans le pied', rec: 1, p: 'Aucune ligne de plus.', html: () => lines([`${b('⏺')} Both failures are 30-minute zones.`, `⇥${d('● high · /effort')}`]) + input() + line(`${MODE}⇥${d('slot-1 · parity/tool-search ~3')}`) },
+    { t: 'Ligne d\'en-tête fixe', p: 'Toujours visible en haut ; coûte une ligne de récit.', html: () => `<div class="row" style="border-bottom:1px solid var(--t-rule);margin-bottom:3px">${d('slot-1 · parity/tool-search ~3')}<span>${d('Opus 5.5 · high')}</span></div>` + lines([`${b('⏺')} Both failures are 30-minute zones.`]) + input() + line(MODE) },
+    { t: 'Titre du terminal seulement', p: 'Rien dans l\'écran ; le titre de l\'onglet devient « tmrw · slot-1 · parity/tool-search ».', html: () => `<div class="row" style="background:#2a2a2d;margin:-8px 0 6px;padding-top:4px;padding-bottom:4px">${d('▣ tmrw · slot-1 · parity/tool-search')}<span></span></div>` + lines([`${b('⏺')} Both failures are 30-minute zones.`]) + input() + line(MODE) },
+  ]},
+  { n: 8, title: 'Curseur dans Ctrl-O', why: 'Ctrl-O reçoit un curseur (décidé). Comment le montrer, sans barre de couleur ?', opts: [
+    { t: 'Teinte sur tout l\'élément', rec: 1, p: 'Le bloc entier (outil et sortie) prend une teinte de fond ; les actions s\'affichent à droite.', html: () => lines([`${ok('⏺')} Update(${u('date.rs')})  ${ok('+4')} ${err('−1')}`, `~${err('⏺')} Bash(cargo test -p tmrw-config)⇥${d('e · y · r')}`, `~  ${d('⎿')}  46 passed · ${err('2 failed')}`, `~     ${err('✕')} dst_gap  ${u(d('date.rs:141'))}`, `${b('⏺')} Both failures are 30-minute zones.`, '', d('↑↓ move · [ ] turns · n N failures · enter fold · d diff · esc')]) },
+    { t: 'Marqueur en gouttière', p: 'Un ❯ en gouttière devant l\'élément, sans teinte.', html: () => lines([`  ${ok('⏺')} Update(${u('date.rs')})  ${ok('+4')} ${err('−1')}`, `${acc('❯')} ${err('⏺')} Bash(cargo test -p tmrw-config)⇥${d('e · y · r')}`, `    ${d('⎿')}  46 passed · ${err('2 failed')}`, `       ${err('✕')} dst_gap  ${u(d('date.rs:141'))}`, `  ${b('⏺')} Both failures are 30-minute zones.`, '', d('↑↓ move · [ ] turns · n N failures · enter fold · d diff · esc')]) },
+  ]},
+  { n: 9, title: 'Revue du diff du tour', why: 'Ouverte par d dans Ctrl-O, par Entrée sur un bilan, ou par /diff. Garder ou annuler bloc par bloc.', opts: [
+    { t: 'Deux colonnes', rec: 1, p: 'Fichiers à gauche, blocs à droite.', html: () => line(`${b('Turn 3')} ${d('· 2 files')} ${ok('+22')} ${err('−1')}⇥${d('1 undone')}`) + `<div class="review"><div>${lines(['~date.rs ' + ok('+4') + ' ' + err('−1'), 'tests/date.rs ' + ok('+18')])}</div><div>${lines([`${acc('@@ -86 +86 @@')}⇥${ok('kept')}`, del('-  parse_offset(tz)?;'), add('+  parse_offset(tz).unwrap_or(Utc);'), `~${acc('@@ -139 +142 @@')}⇥${err('undone')}`, `~${d('+  if tz.len() == 6 { … }')}`])}</div></div>` + line(d('j k hunk · tab file · u undo · U undo file · c comment · esc')) },
+    { t: 'Une colonne continue', p: 'Les fichiers en titres, tout le diff à la suite, comme un git diff qu\'on parcourt.', html: () => lines([`${b('Turn 3')} ${d('· 2 files')} ${ok('+22')} ${err('−1')}⇥${d('1 undone')}`, b('date.rs') + ' ' + ok('+4') + ' ' + err('−1'), `${acc('@@ -86 +86 @@')}⇥${ok('kept')}`, del('-  parse_offset(tz)?;'), add('+  parse_offset(tz).unwrap_or(Utc);'), `~${acc('@@ -139 +142 @@')}⇥${err('undone')}`, `~${d('+  if tz.len() == 6 { … }')}`, b('tests/date.rs') + ' ' + ok('+18'), d('j k hunk · n file · u undo · U undo file · c comment · esc')]) },
+  ]},
+  { n: 10, title: 'Annuler un tour', why: 'Double Échap, comme Claude Code. Montrer d\'abord ce qui sera défait (décidé) ; reste la forme.', opts: [
+    { t: 'Dialogue avec les choix de Claude Code', rec: 1, p: 'Ce qui sera restauré, ce qui ne peut pas l\'être, puis les trois choix du rewind de Claude Code.', h: 300, html: () => lines([d('──────────────────────────────────────────────'), ` ${b('Undo turn 3')} ${d('· fix the date parser · 14:02')}`, ' Restores 2 files', `   date.rs  ${ok('+4')} ${err('−1')}   tests/date.rs  ${ok('+18')}`, ` ${warn('Cannot undo')}`, `   ${d('commit a1b2c3d → reverted by a new commit')}`, '', ` ${acc('❯ 1. Restore code and conversation')}`, '   2. Restore conversation', '   3. Restore code', `   4. Never mind ${d('(esc)')}`]) },
+    { t: 'Défaire tout de suite, avec un délai', p: 'Comme le web (« annuler plutôt que confirmer ») : le tour est défait aussitôt, un bandeau permet de revenir pendant 10 s. Seul ce qui ne se défait pas demande confirmation.', h: 300, html: () => lines([...FOLDED_T, '', '', '', '', '', '', '', `${ok('✓')} Undid turn 3 ${d('· 2 files restored · commit a1b2c3d reverted')}⇥${b('ctrl+z')} ${d('redo · 9s')}`]) + input() + line(MODE) },
+  ]},
+  { n: 11, title: 'Palette Ctrl-K', why: 'Une recherche sur commandes, skills, sessions, modèles, comptes et fichiers ; ce qui attend en premier.', opts: [
+    { t: 'Superposée, centrée', p: 'Par-dessus l\'écran assombri.', h: 260, html: () => lines([d('⏺ Bash(cargo test -p tmrw-config)'), d('  ⎿  46 passed · 2 failed')]) + `<div class="overlay"><div class="box">${lines([`${d('❯')} dat`, d('Sessions'), `~${b('●')} fix the ${b('dat')}e parser⇥${d('waits')}`, d('Files'), `  src/${b('dat')}e.rs⇥${d('changed')}`, d('Commands'), `  /up${b('dat')}e-config⇥${d('skill')}`])}</div></div>` },
+    { t: 'À la place de la saisie', rec: 1, p: 'La liste monte depuis la saisie, comme les suggestions de / et @ dans Claude Code : même geste, même endroit.', h: 260, html: () => lines([d('⏺ Bash(cargo test -p tmrw-config)'), d('  ⎿  46 passed · 2 failed'), '', d('Sessions'), `~${b('●')} fix the ${b('dat')}e parser⇥${d('waits')}`, d('Files'), `  src/${b('dat')}e.rs⇥${d('changed')}`, d('Commands'), `  /up${b('dat')}e-config⇥${d('skill')}`]) + input('dat') + line(d('↑↓ pick · enter open · tab group · esc close')) },
+  ]},
+  { n: 12, title: 'Identité', why: 'Ce qui distingue tmrw de Claude Code au premier coup d\'œil.', opts: [
+    { t: 'Logo Horizon vivant', rec: 1, p: 'Le soleil monte et passe en sarcelle quand un agent travaille, comme dans le web. Indicateur d\'attente ◒ en sarcelle.', html: () => lines([`  █  ${teal('▄██▄')}  ${b('tmrw')} ${d('v0.9.0')}`, `▀▀█▀▀▀▀▀▀▀  ${d('Opus 5.5 with high effort')}`, `  ▀▄▄       ${d('~/Workspace/tomorrow-code')}`, '', WAIT]) },
+    { t: 'Sobre', p: 'Le mot « tmrw » seul, sans logo ; l\'attente en gris.', html: () => lines([`${b('tmrw')} ${d('v0.9.0 · Opus 5.5 with high effort · ~/Workspace/tomorrow-code')}`, '', '', '', `${d('◒ Running the tests of tmrw-config · 1m 12s · esc to interrupt')}`]) },
+  ]},
 ];
 
-document.getElementById('root').innerHTML = screens.map(([name, render]) => `
-  <h2>${name}</h2>
-  <div class="grid">${Object.values(V).map((v) => `
-    <div class="card"><h3>${v.title}</h3><p>${v.note}</p>${render(v)}</div>`).join('')}
-  </div>`).join('');
+const root = document.getElementById('root');
+root.innerHTML = Q.map((q) => `
+  <section>
+    <h2>${q.n}. ${q.title}</h2>
+    <p class="why">${q.why}</p>
+    <div class="grid">${q.opts.map((o, i) => {
+      const L = String.fromCharCode(65 + i);
+      return `<div class="card" data-q="${q.n}" data-o="${L}"><h3><span class="letter">${L}</span>${o.t}${o.rec ? ' <span class="rec">recommandé</span>' : ''}</h3><p>${o.p}</p>${term(o.html(), o.h)}</div>`;
+    }).join('')}</div>
+  </section>`).join('');
+
+let picks = {};
+try { picks = JSON.parse(localStorage.getItem('tui-picks') || '{}'); } catch {}
+const render = () => {
+  document.querySelectorAll('.card').forEach((c) => c.classList.toggle('on', picks[c.dataset.q] === c.dataset.o));
+  const txt = Q.filter((q) => picks[q.n]).map((q) => `${q.n}${picks[q.n]}`).join(' ');
+  document.getElementById('answer').textContent = txt || '—';
+};
+root.addEventListener('click', (e) => {
+  const c = e.target.closest('.card'); if (!c) return;
+  picks[c.dataset.q] = picks[c.dataset.q] === c.dataset.o ? undefined : c.dataset.o;
+  try { localStorage.setItem('tui-picks', JSON.stringify(picks)); } catch {}
+  render();
+});
+document.getElementById('copy').onclick = () => navigator.clipboard?.writeText(document.getElementById('answer').textContent);
+render();
 </script>
 </body>
 </html>
