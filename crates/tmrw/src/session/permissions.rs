@@ -18,8 +18,8 @@ use tmrw_policy::{
 use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::{Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
 use tmrw_tools::{
-    Answer, ApprovedMode, Bash, CALLER, Caller, Failure, OutputLimit, Question, SkillTurns, Tool,
-    Topic, WorkingDirs, ask_user,
+    Answer, ApprovedMode, Bash, BashEditDiff, CALLER, Caller, Failure, OutputLimit, Question,
+    Reported, ReportedCall, SkillTurns, Tool, Topic, WorkingDirs, ask_user,
 };
 
 use super::hooks::{CallHooks, ToolHooks, cwd_changed, replaced_output, with_reminders};
@@ -892,13 +892,14 @@ impl Guarded {
     }
 
     /// `PostToolUse` or `PostToolUseFailure` hooks on what the tool did: the output a hook
-    /// replaces it with, and their reminders after it. A refusal fires neither.
+    /// replaces it with, and their reminders after it. A refusal fires neither. The hooks read
+    /// the files the call changed in `edits`.
     async fn post_tool_use(
-        &self,
         hooks: &CallHooks<'_>,
         name: &str,
         input: Option<Value>,
         result: Result<ToolContent, Failure>,
+        edits: Option<&BashEditDiff>,
         started: Instant,
         mut reminders: Vec<String>,
     ) -> Result<ToolContent, Failure> {
@@ -908,7 +909,9 @@ impl Guarded {
                 if let Some(input) = &input
                     && hooks.listens(HookEvent::PostToolUse) =>
             {
-                let outcome = hooks.post_tool_use(name, input, &content, duration).await;
+                let outcome = hooks
+                    .post_tool_use(name, input, &content, edits, duration)
+                    .await;
                 let content = outcome
                     .updated_output()
                     .and_then(replaced_output)
@@ -967,9 +970,13 @@ impl Tool for Guarded {
         })
     }
 
-    /// A refusal is a [`Failure::denied`]: the event says so, and nobody reads the text for it.
     fn call_content(&self, input: Value) -> BoxFuture<'_, Result<ToolContent, Failure>> {
-        Box::pin(async move {
+        Box::pin(async move { self.call_reported(input).await.into_result() })
+    }
+
+    /// A refusal is a [`Failure::denied`]: the event says so, and nobody reads the text for it.
+    fn call_reported(&self, input: Value) -> ReportedCall<'_> {
+        ReportedCall::reported(Box::pin(async move {
             let name = self.inner.spec().name;
             let (caller, cwd) = match self.guard.hooks.listens_to_tools() {
                 true => {
@@ -980,13 +987,16 @@ impl Tool for Guarded {
                 false => (Caller::default(), None),
             };
             let hooks = self.guard.hooks.for_call(caller, cwd);
-            let (verdict, input, reminders) = self.pre_tool_use(&hooks, &name, input).await?;
+            let (verdict, input, reminders) = match self.pre_tool_use(&hooks, &name, input).await {
+                Ok(admitted) => admitted,
+                Err(refusal) => return Reported::new(Err(refusal)),
+            };
             let permissions = &self.guard.permissions;
             // What the hooks after the call read: the input before the sandbox flag is set.
             let asked_escape = input.get(SANDBOX_FLAG).cloned();
             let input = match permissions.admit(&name, input, &verdict, &hooks).await {
                 Ok(input) => input,
-                Err(refusal) => return Err(Failure::denied(refusal)),
+                Err(refusal) => return Reported::new(Err(Failure::denied(refusal))),
             };
             // The input is kept for the hooks that read it after the call, only when there are.
             let kept = [HookEvent::PostToolUse, HookEvent::PostToolUseFailure]
@@ -1005,7 +1015,8 @@ impl Tool for Guarded {
                     (session, before)
                 });
             let started = Instant::now();
-            let result = match self.inner.call_content(input).await {
+            let (result, edits) = self.inner.call_reported(input).await.into_parts();
+            let result = match result {
                 // A command the sandbox kept off the network is a refused request.
                 Err(failure)
                     if name == "Bash"
@@ -1027,9 +1038,18 @@ impl Tool for Guarded {
                     cwd_changed(self.guard.hooks.hooks(), &session, &before, &after).await;
                 }
             }
-            self.post_tool_use(&hooks, &name, kept, result, started, reminders)
-                .await
-        })
+            let result = Self::post_tool_use(
+                &hooks,
+                &name,
+                kept,
+                result,
+                edits.as_ref(),
+                started,
+                reminders,
+            )
+            .await;
+            Reported::new(result).with_edits(edits)
+        }))
     }
 }
 

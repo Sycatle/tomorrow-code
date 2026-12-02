@@ -358,6 +358,7 @@ impl Harness {
             permissions.seal(file);
         }
         let bash_length = env.vars.get("BASH_MAX_OUTPUT_LENGTH").cloned();
+        let edit_diff = env.vars.get("CLAUDE_CODE_BASH_EDIT_DIFF").cloned();
         let tasks = subagents::TaskTools::from_vars(&env.vars);
         let subagent_defaults = subagents::SubagentDefaults::from_vars(&env.vars);
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
@@ -404,6 +405,15 @@ impl Harness {
         };
         // The `bin` folders of the plugins, as Claude Code adds them to the commands' `PATH`.
         let bash = bash.with_path(plugins.bin_dirs());
+        // The files a command changes, compared in the shadow git of the snapshots.
+        let edit_diff =
+            crate::settings::bash_edit_diff(&env.cwd, config_dir.as_deref(), edit_diff.as_deref());
+        let bash = match env.journal.parent().filter(|_| edit_diff) {
+            Some(data) => bash.with_edit_diff(
+                ShadowRepo::for_project(&data.join("shadow"), &env.cwd).with_user_global_ignore(),
+            ),
+            None => bash,
+        };
         let bash = match env_file {
             Some(file) => bash.with_env_file(file),
             None => bash,

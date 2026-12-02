@@ -30,7 +30,8 @@ use tmrw_provider::{
     SharedMessage, StopReason, ToolContent, Usage,
 };
 pub use tmrw_tools::{
-    Answer, ApprovedMode, Inquiry, InquiryOption, InquiryQuestion, Question, Reply, Topic,
+    Answer, ApprovedMode, BashEditDiff, FileDiff, Hunk, Inquiry, InquiryOption, InquiryQuestion,
+    Question, Reply, Topic,
 };
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
@@ -263,6 +264,13 @@ pub enum Event {
         /// A permission rule refused the call: an error that is the policy's, not the tool's.
         /// Only an `is_error` result is denied.
         denied: bool,
+    },
+    /// The files the Bash command of call `id` changed, sent after its `ToolResult` when
+    /// `bashEditDiffEnabled` is on: for the host to show, never for the model.
+    BashEditDiff {
+        session_id: SessionId,
+        id: String,
+        diff: BashEditDiff,
     },
     TurnEnd {
         session_id: SessionId,

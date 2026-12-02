@@ -62,6 +62,33 @@ pub fn bash_output_chars(
     (chars > 0).then(|| chars.clamp(tmrw_tools::MIN_OUTPUT_CHARS, tmrw_tools::MAX_OUTPUT_CHARS))
 }
 
+/// Whether Bash reports the files a command changed (`bashEditDiffEnabled`), as Claude Code
+/// decides: `CLAUDE_CODE_BASH_EDIT_DIFF` (`env_value`) first; then `false` in any settings file
+/// turns it off; only the user's file can turn it on; off otherwise.
+pub fn bash_edit_diff(cwd: &Path, config_dir: Option<&Path>, env_value: Option<&str>) -> bool {
+    match env_value
+        .map(|value| value.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("1" | "true" | "yes" | "on") => return true,
+        Some("0" | "false" | "no" | "off") => return false,
+        _ => {}
+    }
+    let set = |file: Option<std::path::PathBuf>| {
+        let text = std::fs::read_to_string(file?).ok()?;
+        let settings: serde_json::Value = serde_json::from_str(&text).ok()?;
+        settings.get("bashEditDiffEnabled")?.as_bool()
+    };
+    let user = set(config_dir.map(|dir| dir.join("settings.json")));
+    let project = [
+        cwd.join(".claude").join("settings.local.json"),
+        cwd.join(".claude").join("settings.json"),
+    ]
+    .into_iter()
+    .any(|file| set(Some(file)) == Some(false));
+    user == Some(true) && !project
+}
+
 /// Runs `command` on the files of `store`; returns the exit code.
 pub fn run(
     command: ConfigCommand,
@@ -372,5 +399,29 @@ mod tests {
 
         assert_eq!(subagent_limit(setup.project.path(), &vars), 3);
         assert!(subagent_limit(setup.project.path(), &std::collections::HashMap::new()) >= 1);
+    }
+
+    #[test]
+    fn the_edit_diff_is_turned_on_by_the_user_or_the_variable_and_off_by_any_file() {
+        let (project, user) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let write = |dir: &Path, value: bool| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(
+                dir.join("settings.json"),
+                format!(r#"{{ "bashEditDiffEnabled": {value} }}"#),
+            )
+            .unwrap();
+        };
+        let on = |var: Option<&str>| bash_edit_diff(project.path(), Some(user.path()), var);
+        assert!(!on(None), "off by default");
+        assert!(on(Some("1")));
+        write(&project.path().join(".claude"), true);
+        assert!(!on(None), "the project's settings cannot turn it on");
+        write(user.path(), true);
+        assert!(on(None));
+        write(&project.path().join(".claude"), false);
+        assert!(!on(None), "a false anywhere turns it off");
+        assert!(on(Some("true")), "the variable comes first");
+        assert!(!on(Some("0")));
     }
 }

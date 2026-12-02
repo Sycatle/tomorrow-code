@@ -18,7 +18,8 @@ use tmrw_policy::{Mode, Policy, SettingsFiles, Source};
 use tmrw_provider::ToolSpec;
 use tmrw_provider::{ResultBlock, ToolContent};
 use tmrw_tools::{
-    CALLER, Caller, CompletionGate, CreationGate, Failure, Skill, Skills, TaskSummary, Tool,
+    BashEditDiff, CALLER, Caller, CompletionGate, CreationGate, Failure, Skill, Skills,
+    TaskSummary, Tool,
 };
 
 use super::permissions::Audience;
@@ -304,11 +305,12 @@ impl CallHooks<'_> {
         tool: &str,
         input: &Value,
         response: &ToolContent,
+        edits: Option<&BashEditDiff>,
         duration: Duration,
     ) -> Outcome {
         let fire = self
             .tool_event(HookEvent::PostToolUse, tool, input)
-            .field("tool_response", tool_response(tool, response))
+            .field("tool_response", tool_response(tool, response, edits))
             .field("duration_ms", millis(duration));
         self.hooks.hooks.fire(fire).await
     }
@@ -366,17 +368,23 @@ fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// What `PostToolUse` hooks read as `tool_response`: the output object of Bash, the text of the
-/// other tools.
-fn tool_response(tool: &str, content: &ToolContent) -> Value {
+/// What `PostToolUse` hooks read as `tool_response`: the output object of Bash, with the files
+/// the command changed when the diff is on (`bashEditDiff`), the text of the other tools.
+fn tool_response(tool: &str, content: &ToolContent, edits: Option<&BashEditDiff>) -> Value {
     match tool {
-        "Bash" => json!({
-            "stdout": content.text(),
-            "stderr": "",
-            "interrupted": false,
-            "isImage": false,
-            "noOutputExpected": false,
-        }),
+        "Bash" => {
+            let mut response = json!({
+                "stdout": content.text(),
+                "stderr": "",
+                "interrupted": false,
+                "isImage": false,
+                "noOutputExpected": false,
+            });
+            if let Some(edits) = edits {
+                response["bashEditDiff"] = json!(edits);
+            }
+            response
+        }
         _ => content.text().into(),
     }
 }

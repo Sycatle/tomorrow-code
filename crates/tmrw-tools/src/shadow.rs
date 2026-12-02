@@ -107,6 +107,10 @@ enum GlobalIgnore {
     Git(OnceLock<Option<PathBuf>>),
 }
 
+/// A tree of the shadow repository: the files of the project at one moment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShadowTree(String);
+
 /// The shadow repository of one project. Nothing is created until the first snapshot.
 #[derive(Debug, Clone)]
 pub struct ShadowRepo {
@@ -189,6 +193,41 @@ impl ShadowRepo {
             let tree = self.current_tree()?;
             self.commit(&tree, reference, message)
         })
+    }
+
+    /// The tree of the files as they are now, the project's `.gitignore` honoured: what
+    /// [`Self::patch`] compares.
+    ///
+    /// # Errors
+    /// Git is missing, or cannot read the project or write its repository.
+    pub fn tree(&self) -> Result<ShadowTree, ShadowError> {
+        self.locked(|| self.current_tree().map(ShadowTree))
+    }
+
+    /// What changed from `from` to `to`, as git's unified diff, without renames.
+    ///
+    /// # Errors
+    /// Git cannot read the repository.
+    pub fn patch(&self, from: &ShadowTree, to: &ShadowTree) -> Result<String, ShadowError> {
+        let patch = self.run(
+            &[
+                "diff-tree",
+                "-r",
+                "-p",
+                "--no-renames",
+                "--no-color",
+                "--no-ext-diff",
+                &from.0,
+                &to.0,
+            ],
+            None,
+        )?;
+        Ok(text(&patch).into_owned())
+    }
+
+    /// The project the snapshots are of.
+    pub fn work_tree(&self) -> &Path {
+        &self.work_tree
     }
 
     /// Records `tree` as a commit under `reference`.

@@ -15,7 +15,9 @@ use tmrw_provider::{
     ImageSource, Message, Provider, ProviderError, Request, Role, SharedMessage, StopReason,
     StreamEvent, ToolSpec, Usage,
 };
-use tmrw_tools::{Answer, Question, Tool, ToolRegistry, ask_user};
+use tmrw_tools::{
+    Answer, BashEditDiff, Question, Reported, ReportedCall, Tool, ToolRegistry, ask_user,
+};
 use tokio::sync::mpsc;
 
 type Script = Vec<Result<StreamEvent, ProviderError>>;
@@ -852,6 +854,74 @@ async fn concurrent_tools_of_a_message_run_together_and_answer_in_order() {
             "call t1", "call t2", "call t3", "t1=1", "t2=2", "t3=3", "call t4", "t4=4"
         ]
     );
+}
+
+/// A command that changed a file behind the model's back.
+struct Editing;
+
+fn edits() -> BashEditDiff {
+    serde_json::from_value(json!({
+        "files": [{"filePath": "/p/a.rs", "hunks": [], "created": true}],
+        "moreFiles": 0,
+        "changedFiles": ["/p/a.rs"],
+    }))
+    .unwrap()
+}
+
+impl Tool for Editing {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            defer_loading: false,
+            name: "Bash".into(),
+            description: String::new(),
+            input_schema: json!({ "type": "object" }),
+        }
+    }
+
+    fn call(&self, _input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async { Ok("done".into()) })
+    }
+
+    fn call_reported(&self, _input: Value) -> ReportedCall<'_> {
+        ReportedCall::reported(Box::pin(async {
+            Reported::new(Ok("done".into())).with_edits(Some(edits()))
+        }))
+    }
+}
+
+#[tokio::test]
+async fn the_files_a_command_changed_follow_its_result_for_the_host_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        tool_reply("t1", "Bash", json!({}), usage(1, 1)),
+        text_reply("done", 1, 1),
+    ]);
+    let mut core = Harness::open(AgentConfig {
+        tools: Arc::new(|| {
+            let mut tools = ToolRegistry::new();
+            tools.register(Editing);
+            tools
+        }),
+        ..config(provider.clone(), dir.path())
+    });
+
+    core.prompt("go").await;
+    let events = core.turn().await;
+
+    let at = events
+        .iter()
+        .position(|event| matches!(event, Event::ToolResult { .. }))
+        .unwrap();
+    assert_eq!(
+        events[at + 1],
+        Event::BashEditDiff {
+            session_id: sid(),
+            id: "t1".into(),
+            diff: edits(),
+        }
+    );
+    let sent = format!("{:?}", provider.requests());
+    assert!(!sent.contains("a.rs"), "the model does not get it");
 }
 
 /// A tool that asks the user before it does anything, as the permission guard of a host does.

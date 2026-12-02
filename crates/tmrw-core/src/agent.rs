@@ -7,8 +7,7 @@ use serde_json::Value;
 use tmrw_context::ContextPolicy;
 use tmrw_provider::{
     AccountSwitch, ClearAt, Compaction, ContentBlock, Effort, ErrorKind, ImageSource, Message,
-    ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, ToolContent, ToolSpecs,
-    Usage,
+    ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, ToolSpecs, Usage,
 };
 use tmrw_tools::{
     APPROVER, Approver, CALLER, Caller, Failure, Finished, OutputLimit, SHELF, SkillTurns,
@@ -1220,7 +1219,8 @@ impl Session {
                     (id, name, limit, result)
                 })
                 .buffered(MAX_PARALLEL_TOOLS);
-            while let Some((id, name, limit, result)) = outcomes.next().await {
+            while let Some((id, name, limit, reported)) = outcomes.next().await {
+                let (result, edits) = reported.into_parts();
                 // One place for every tool, the MCP ones included: escape sequences never reach
                 // the model's context nor the events, and no result goes over its budget.
                 let (content, is_error, denied) = match result {
@@ -1241,6 +1241,14 @@ impl Session {
                     denied,
                 })
                 .await?;
+                if let Some(diff) = edits {
+                    self.emit(Event::BashEditDiff {
+                        session_id: self.id.clone(),
+                        id: id.to_string(),
+                        diff,
+                    })
+                    .await?;
+                }
                 results.push(ContentBlock::ToolResult {
                     tool_use_id: id.to_string(),
                     content,
@@ -1280,14 +1288,9 @@ impl Session {
         Ok(blocks)
     }
 
-    async fn run_tool(
-        &self,
-        id: &Arc<str>,
-        name: &str,
-        input: Value,
-    ) -> Result<ToolContent, Failure> {
+    async fn run_tool(&self, id: &Arc<str>, name: &str, input: Value) -> tmrw_tools::Reported {
         let Some(tool) = self.tools.get(name) else {
-            return Err(Failure::error(self.tools.missing(name)));
+            return tmrw_tools::Reported::new(Err(Failure::error(self.tools.missing(name))));
         };
         let caller = Caller {
             session: self.caller.0.clone(),
@@ -1297,7 +1300,7 @@ impl Session {
             prompt_id: self.hooks.prompt_id().cloned(),
             effort: self.effort.in_force(),
         };
-        let call = CALLER.scope(caller, tool.call_content(input));
+        let call = CALLER.scope(caller, tool.call_reported(input));
         let call = async {
             match &self.approver {
                 Some(approver) => APPROVER.scope(approver.clone(), call).await,

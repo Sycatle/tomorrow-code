@@ -12,6 +12,7 @@ mod bash;
 mod checkpoints;
 mod deferred;
 mod edit;
+mod edit_diff;
 mod files;
 mod glob;
 mod grep;
@@ -37,8 +38,11 @@ mod workdir;
 mod write;
 mod yaml;
 
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll};
 
 use futures::future::BoxFuture;
 use serde::de::DeserializeOwned;
@@ -56,6 +60,7 @@ pub use bash::{Bash, MAX_OUTPUT_CHARS, MIN_OUTPUT_CHARS};
 pub use checkpoints::{Checkpointed, Checkpoints};
 pub use deferred::{DeferredTools, UPFRONT_DESCRIPTION_CHARS};
 pub use edit::Edit;
+pub use edit_diff::{BashEditDiff, FileDiff, Hunk};
 pub use files::FileState;
 pub use glob::Glob;
 pub use grep::Grep;
@@ -64,7 +69,7 @@ pub use notebook::NotebookEdit;
 pub use outputs::{OutputArchive, OutputShelf, SHELF};
 pub use plugin::{PluginFolders, PluginParts, PluginVars};
 pub use read::Read;
-pub use shadow::{ShadowError, ShadowRepo};
+pub use shadow::{ShadowError, ShadowRepo, ShadowTree};
 pub use shell::{Shells, TaskStop};
 pub use skill::{
     Expansion, ExtensionRoots, Form, Injector, LoadedSkill, Refusal, Reloaded, Skill, SkillDef,
@@ -172,6 +177,76 @@ impl From<String> for Failure {
     }
 }
 
+/// What a call gives: its result for the model and, beside it, what only the host and the hooks
+/// read: the files a Bash command changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reported {
+    result: Result<ToolContent, Failure>,
+    edits: Option<BashEditDiff>,
+}
+
+impl Reported {
+    pub fn new(result: Result<ToolContent, Failure>) -> Self {
+        Self {
+            result,
+            edits: None,
+        }
+    }
+
+    /// The call changed the files of the project as `edits` says.
+    #[must_use]
+    pub fn with_edits(self, edits: Option<BashEditDiff>) -> Self {
+        Self { edits, ..self }
+    }
+
+    pub fn result(&self) -> &Result<ToolContent, Failure> {
+        &self.result
+    }
+
+    pub fn edits(&self) -> Option<&BashEditDiff> {
+        self.edits.as_ref()
+    }
+
+    pub fn into_result(self) -> Result<ToolContent, Failure> {
+        self.result
+    }
+
+    pub fn into_parts(self) -> (Result<ToolContent, Failure>, Option<BashEditDiff>) {
+        (self.result, self.edits)
+    }
+}
+
+/// The future of [`Tool::call_reported`]: the result of [`Tool::call_content`] alone, which costs
+/// a call no allocation more, or the report of a tool that has more to say.
+pub struct ReportedCall<'a>(Calling<'a>);
+
+enum Calling<'a> {
+    Plain(BoxFuture<'a, Result<ToolContent, Failure>>),
+    Reported(BoxFuture<'a, Reported>),
+}
+
+impl<'a> ReportedCall<'a> {
+    /// A call that reports nothing beside its result.
+    pub fn plain(call: BoxFuture<'a, Result<ToolContent, Failure>>) -> Self {
+        Self(Calling::Plain(call))
+    }
+
+    pub fn reported(call: BoxFuture<'a, Reported>) -> Self {
+        Self(Calling::Reported(call))
+    }
+}
+
+impl Future for ReportedCall<'_> {
+    type Output = Reported;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Reported> {
+        match &mut self.get_mut().0 {
+            Calling::Plain(call) => call.as_mut().poll(cx).map(Reported::new),
+            Calling::Reported(call) => call.as_mut().poll(cx),
+        }
+    }
+}
+
 /// What bounds a tool result before the model gets it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputLimit {
@@ -212,6 +287,13 @@ pub trait Tool: Send + Sync {
                 .map(ToolContent::from)
                 .map_err(Failure::from)
         })
+    }
+
+    /// The call and what the host reads of it beside the model. A tool that changes files
+    /// behind the model's back (Bash) says which; a wrapper passes the report of the tool it
+    /// wraps on.
+    fn call_reported(&self, input: Value) -> ReportedCall<'_> {
+        ReportedCall::plain(self.call_content(input))
     }
 
     /// Whether a call of this tool that succeeds ends the turn: the model is not called again

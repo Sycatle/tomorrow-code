@@ -9,7 +9,7 @@ use serde_json::Value;
 use tmrw_provider::{ToolContent, ToolSpec};
 
 use crate::shadow::{ShadowError, ShadowRepo};
-use crate::{Failure, OutputLimit, Tool};
+use crate::{Failure, OutputLimit, ReportedCall, Tool};
 
 /// The snapshots of one session, kept in the shadow git of its project under
 /// `refs/tmrw/<session>/<time>`. The commit message names the session and the turn, so that the
@@ -245,6 +245,13 @@ impl<T: Tool> Tool for Checkpointed<T> {
             self.snapshot().await;
             self.inner.call_content(input).await
         })
+    }
+
+    fn call_reported(&self, input: Value) -> ReportedCall<'_> {
+        ReportedCall::reported(Box::pin(async move {
+            self.snapshot().await;
+            self.inner.call_reported(input).await
+        }))
     }
 }
 

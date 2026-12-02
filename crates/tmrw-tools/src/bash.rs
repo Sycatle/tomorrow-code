@@ -7,16 +7,18 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tmrw_provider::ToolSpec;
+use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::Sandbox;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::process::Command;
 
+use crate::edit_diff::EditWatch;
 use crate::output_cap::OutputCap;
+use crate::shadow::ShadowRepo;
 use crate::shell::{DEFAULT_LIMIT, MAX_LIMIT, Shells, kill_group};
 use crate::task::CALLER;
 use crate::workdir::{CwdMarker, WorkingDirs};
-use crate::{Tool, parse_input};
+use crate::{Failure, Reported, ReportedCall, Tool, parse_input};
 
 const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 const MAX_TIMEOUT_MS: u64 = 600_000;
@@ -47,6 +49,8 @@ pub struct Bash {
     max_output_chars: usize,
     /// What an output file may weigh before the command is stopped.
     cap: OutputCap,
+    /// Compares the files before and after a command (`bashEditDiffEnabled`).
+    edits: Option<EditWatch>,
 }
 
 impl Bash {
@@ -60,6 +64,7 @@ impl Bash {
             path: Vec::new(),
             max_output_chars: DEFAULT_OUTPUT_CHARS,
             cap: OutputCap::default(),
+            edits: None,
         }
     }
 
@@ -95,6 +100,15 @@ impl Bash {
     pub fn with_max_file_bytes(self, bytes: u64) -> Self {
         Self {
             cap: OutputCap::new(bytes),
+            ..self
+        }
+    }
+
+    /// Reports which files a command in the foreground changed, compared in `repo`, as Claude
+    /// Code does with `bashEditDiffEnabled`: for the host and the hooks, never for the model.
+    pub fn with_edit_diff(self, repo: ShadowRepo) -> Self {
+        Self {
+            edits: Some(EditWatch::new(repo)),
             ..self
         }
     }
@@ -456,6 +470,26 @@ impl Tool for Bash {
             }
         })
     }
+
+    /// The call, and the files a command in the foreground changed when the diff is on.
+    fn call_reported(&self, input: Value) -> ReportedCall<'_> {
+        if self.edits.is_none() {
+            return ReportedCall::plain(self.call_content(input));
+        }
+        ReportedCall::reported(Box::pin(async move {
+            let background = input.get("run_in_background") == Some(&Value::Bool(true));
+            let watch = match self.edits.as_ref().filter(|_| !background) {
+                Some(watch) => watch.before().await.map(|before| (watch, before)),
+                None => None,
+            };
+            let result = self.call(input).await;
+            let edits = match watch {
+                Some((watch, before)) => watch.since(before).await,
+                None => None,
+            };
+            Reported::new(result.map(ToolContent::from).map_err(Failure::from)).with_edits(edits)
+        }))
+    }
 }
 
 /// The connections the proxy refused while the command ran. The sandbox cleans up after the
@@ -536,6 +570,45 @@ mod tests {
     #[test]
     fn a_path_is_quoted_for_the_shell() {
         assert_eq!(quote(Path::new("/a b/it's")), "'/a b/it'\\''s'");
+    }
+
+    #[tokio::test]
+    async fn with_the_edit_diff_a_command_reports_the_files_it_changed() {
+        let (project, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = project.path().canonicalize().unwrap();
+        std::fs::write(root.join("kept.txt"), "same\n").unwrap();
+        let bash = Bash::new(root.clone())
+            .with_edit_diff(ShadowRepo::new(data.path().join("shadow"), root.clone()));
+
+        let reported = bash
+            .call_reported(json!({ "command": "echo new > made.txt && rm kept.txt" }))
+            .await;
+        assert!(reported.result().is_ok());
+        let edits = reported.edits().expect("the command changed files");
+        let files = edits
+            .files()
+            .iter()
+            .map(|file| (file.path().to_owned(), file.created(), file.deleted()))
+            .collect::<Vec<_>>();
+        let path = |name: &str| root.join(name).display().to_string();
+        assert_eq!(
+            files,
+            [
+                (path("kept.txt"), false, true),
+                (path("made.txt"), true, false)
+            ]
+        );
+
+        let unchanged = bash.call_reported(json!({ "command": "true" })).await;
+        assert!(unchanged.edits().is_none(), "nothing changed");
+        assert!(
+            Bash::new(root.clone())
+                .call_reported(json!({ "command": "echo x > other.txt" }))
+                .await
+                .edits()
+                .is_none(),
+            "off unless asked for"
+        );
     }
 
     #[test]

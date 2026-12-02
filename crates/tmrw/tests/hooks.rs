@@ -336,6 +336,65 @@ async fn a_post_tool_use_hook_reads_the_response_of_the_call() {
 }
 
 #[tokio::test]
+async fn with_the_edit_diff_on_a_post_tool_use_hook_reads_the_files_the_command_changed() {
+    let project = Project::with_settings(json!({}));
+    let input = project.dir.path().join("input.json");
+    std::fs::write(
+        project.work().join(".claude/settings.json"),
+        hooks("PostToolUse", "Bash", &format!("cat > {}", input.display())).to_string(),
+    )
+    .unwrap();
+    // Only the user's settings turn it on.
+    let user = project.dir.path().join("home/.claude");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(
+        user.join("settings.json"),
+        json!({"bashEditDiffEnabled": true}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(project.work().join("notes.txt"), "one\n").unwrap();
+    let provider = Scripted::new(bash_then_done("echo two >> notes.txt"));
+
+    project
+        .run(&["--permission-mode", "bypassPermissions"], &provider)
+        .await;
+
+    let input: Value = serde_json::from_str(&std::fs::read_to_string(input).unwrap()).unwrap();
+    let diff = &input["tool_response"]["bashEditDiff"];
+    let path = project.work().join("notes.txt").display().to_string();
+    assert_eq!(diff["changedFiles"], json!([path]));
+    assert_eq!(diff["moreFiles"], 0);
+    assert_eq!(diff["files"][0]["filePath"], path);
+    assert_eq!(
+        diff["files"][0]["hunks"][0]["lines"],
+        json!([" one", "+two"])
+    );
+    assert!(
+        !provider.tool_result().0.contains("notes.txt"),
+        "the model does not get the diff"
+    );
+}
+
+#[tokio::test]
+async fn without_the_setting_bash_reports_no_diff() {
+    let project = Project::with_settings(json!({}));
+    let input = project.dir.path().join("input.json");
+    std::fs::write(
+        project.work().join(".claude/settings.json"),
+        hooks("PostToolUse", "Bash", &format!("cat > {}", input.display())).to_string(),
+    )
+    .unwrap();
+    let provider = Scripted::new(bash_then_done("echo two > notes.txt"));
+
+    project
+        .run(&["--permission-mode", "bypassPermissions"], &provider)
+        .await;
+
+    let input: Value = serde_json::from_str(&std::fs::read_to_string(input).unwrap()).unwrap();
+    assert!(input["tool_response"].get("bashEditDiff").is_none());
+}
+
+#[tokio::test]
 async fn a_failed_call_fires_post_tool_use_failure_whose_context_joins_the_error() {
     let project = Project::with_settings(json!({}));
     let input = project.dir.path().join("input.json");

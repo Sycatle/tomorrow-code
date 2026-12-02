@@ -587,6 +587,8 @@ impl Conversation {
             Event::SubagentUsage { .. } => {}
             // The dialog shows it, not the conversation.
             Event::PermissionRequest { .. } => {}
+            // Not shown yet: the conversation draws the result of the command.
+            Event::BashEditDiff { .. } => {}
             // `/context` shows them, in a pager.
             Event::CacheTurn { .. } | Event::Context { .. } | Event::ContextDecision { .. } => {}
             Event::ContextChanged { change, .. } => match change {
