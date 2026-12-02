@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 use tmrw_tools::{Todo, TodoStatus};
@@ -86,6 +87,141 @@ impl Activity {
     /// A read or a search: what a run of them in a row tells in one line.
     pub fn explores(&self) -> bool {
         matches!(self, Self::Reading { .. } | Self::Searching { .. })
+    }
+}
+
+/// Where a step of the plan stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    Done,
+    Running,
+    Pending,
+}
+
+/// One step of the plan, as its detailed list (Ctrl+T) shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanStep {
+    /// What the step does; while it runs, in the words of its progress.
+    text: String,
+    state: StepState,
+    /// Unix seconds: when it began, while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    since: Option<u64>,
+    /// Seconds it took, once done, when its start was seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    took: Option<u64>,
+    /// The kind of subagent the step went to, when it was delegated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent: Option<String>,
+}
+
+impl PlanStep {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn state(&self) -> StepState {
+        self.state
+    }
+
+    /// Unix seconds: when the step began, while it runs.
+    pub fn since(&self) -> Option<u64> {
+        self.since
+    }
+
+    /// Seconds the step took, once done.
+    pub fn took(&self) -> Option<u64> {
+        self.took
+    }
+
+    /// The kind of subagent the step went to.
+    pub fn agent(&self) -> Option<&str> {
+        self.agent.as_deref()
+    }
+}
+
+/// Times the steps of the plan of a session and names the subagent each delegated step went to:
+/// a step begins when `TodoWrite` marks it in progress and ends when it marks it completed; a
+/// `Task` call made while a step is in progress delegates it. A step is known by its text: two
+/// steps of the same text share their times, and a step the list no longer holds is forgotten.
+#[derive(Debug, Default)]
+pub(crate) struct PlanClock {
+    todos: Vec<Todo>,
+    /// Unix seconds each step began, by its text.
+    began: BTreeMap<String, u64>,
+    /// Seconds each done step took, by its text.
+    took: BTreeMap<String, u64>,
+    /// The subagent of each delegated step, by its text.
+    agents: BTreeMap<String, String>,
+}
+
+impl PlanClock {
+    /// The steps after the call `name` with `input` at `now` (Unix seconds), when it changes them.
+    pub(crate) fn called(&mut self, name: &str, input: &Value, now: u64) -> Option<Vec<PlanStep>> {
+        match name {
+            "TodoWrite" => {
+                let todos: Vec<Todo> = input
+                    .get("todos")
+                    .and_then(|todos| serde_json::from_value(todos.clone()).ok())?;
+                for todo in &todos {
+                    match todo.status {
+                        TodoStatus::InProgress => {
+                            self.began.entry(todo.content.clone()).or_insert(now);
+                        }
+                        TodoStatus::Completed => {
+                            if let Some(began) = self.began.get(&todo.content) {
+                                self.took
+                                    .entry(todo.content.clone())
+                                    .or_insert(now.saturating_sub(*began));
+                            }
+                        }
+                        TodoStatus::Pending => {}
+                    }
+                }
+                let kept = |text: &String| todos.iter().any(|todo| &todo.content == text);
+                self.began.retain(|text, _| kept(text));
+                self.took.retain(|text, _| kept(text));
+                self.agents.retain(|text, _| kept(text));
+                self.todos = todos;
+            }
+            "Task" | "Agent" => {
+                let Activity::Delegating { agent, .. } = Activity::of(name, input) else {
+                    return None;
+                };
+                let running = self
+                    .todos
+                    .iter()
+                    .find(|todo| todo.status == TodoStatus::InProgress)?;
+                self.agents.insert(running.content.clone(), agent);
+            }
+            _ => return None,
+        }
+        Some(self.steps())
+    }
+
+    fn steps(&self) -> Vec<PlanStep> {
+        self.todos
+            .iter()
+            .map(|todo| {
+                let (state, text) = match todo.status {
+                    TodoStatus::Completed => (StepState::Done, &todo.content),
+                    TodoStatus::InProgress => (StepState::Running, &todo.active_form),
+                    TodoStatus::Pending => (StepState::Pending, &todo.content),
+                };
+                PlanStep {
+                    text: text.clone(),
+                    state,
+                    since: (state == StepState::Running)
+                        .then(|| self.began.get(&todo.content).copied())
+                        .flatten(),
+                    took: (state == StepState::Done)
+                        .then(|| self.took.get(&todo.content).copied())
+                        .flatten(),
+                    agent: self.agents.get(&todo.content).cloned(),
+                }
+            })
+            .collect()
     }
 }
 
@@ -780,5 +916,33 @@ FAIL\texample.com/date\t0.012s
             ))
         );
         assert_eq!(recap.tests(), Some((2, 0)));
+    }
+
+    #[test]
+    fn the_plan_clock_times_the_done_steps_and_names_the_agent_of_a_delegated_one() {
+        let todos = |first: &str, second: &str| {
+            json!({"todos": [
+                {"content": "Find the crash", "activeForm": "Finding the crash", "status": first},
+                {"content": "Fix offsets", "activeForm": "Fixing offsets", "status": second},
+            ]})
+        };
+        let mut clock = PlanClock::default();
+        clock.called("TodoWrite", &todos("in_progress", "pending"), 100);
+        clock.called("TodoWrite", &todos("completed", "in_progress"), 280);
+        let steps = clock
+            .called(
+                "Task",
+                &json!({"subagent_type": "tests", "description": "d"}),
+                300,
+            )
+            .unwrap();
+
+        assert_eq!(steps[0].state(), StepState::Done);
+        assert_eq!(steps[0].took(), Some(180));
+        assert_eq!(
+            (steps[1].text(), steps[1].since(), steps[1].agent()),
+            ("Fixing offsets", Some(280), Some("tests"))
+        );
+        assert_eq!(clock.called("Read", &json!({}), 400), None);
     }
 }

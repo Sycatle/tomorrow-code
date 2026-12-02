@@ -277,6 +277,7 @@ impl SubagentRunner for Subagents {
                 run.parent.prompt_id.clone(),
             ),
             prompts: PromptQueue::new(SessionId(id.clone()), events.clone()),
+            plan: crate::narrative::PlanClock::default(),
             id: SessionId(id.clone()),
             events,
             approver,

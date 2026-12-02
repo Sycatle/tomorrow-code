@@ -45,7 +45,8 @@ pub use gauge::{Gauge, QuotaWindow, Severity, WindowPace};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
 pub use hooked::{ModelSwitch, PromptStop, SessionStart};
 pub use narrative::{
-    Activity, Change, DiffLine, EditDiff, FileChange, Plan, TestFailure, TestReport, TurnRecap,
+    Activity, Change, DiffLine, EditDiff, FileChange, Plan, PlanStep, StepState, TestFailure,
+    TestReport, TurnRecap,
 };
 pub use outputs::BoundedOutputs;
 pub use queue::{Delivery, QueuedPrompt};
@@ -416,6 +417,12 @@ pub enum Event {
     Quota {
         session_id: SessionId,
         windows: Vec<WindowPace>,
+    },
+    /// The steps of the plan, each time a `TodoWrite` rewrites them or a `Task` delegates the
+    /// step in progress: what the detailed plan shows.
+    Plan {
+        session_id: SessionId,
+        steps: Vec<PlanStep>,
     },
     /// Where the working copy of the session stands, as the host's [`Repository`] reads it:
     /// when the session opens and after each turn.

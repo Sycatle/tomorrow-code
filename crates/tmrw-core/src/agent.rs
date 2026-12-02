@@ -24,6 +24,7 @@ use crate::history::History;
 use crate::hooked::{
     ModelSwitch, Opening, SessionHooks, SessionStart, StopVerdict, reminder_block, text_blocks,
 };
+use crate::narrative::PlanClock;
 use crate::outputs::{OutputRoom, ToolOutputs};
 use crate::queue::{PromptQueue, Sent};
 use crate::relay::{Relay, Waited};
@@ -229,6 +230,7 @@ impl Core {
             outputs: ToolOutputs::new(id.clone(), self.tool_output.clone(), config.journal.clone()),
             hooks: SessionHooks::new(self.hooks.clone(), id.0.clone(), None, None),
             prompts: PromptQueue::new(id.clone(), event_tx.clone()),
+            plan: PlanClock::default(),
             id,
             events: event_tx,
             approver: Some(Arc::new(desk.clone())),
@@ -349,6 +351,8 @@ pub(crate) struct Session {
     pub(crate) steering: TurnSteering,
     /// The prompts sent while a turn runs, until they reach the model.
     pub(crate) prompts: PromptQueue,
+    /// Times the steps of the plan, for the host.
+    pub(crate) plan: PlanClock,
 }
 
 /// The turns that reports of monitors may start with no prompt in between; past them the
@@ -973,6 +977,21 @@ impl Session {
             if let Some(reminders) = self.reminders.as_mut() {
                 for (id, name, input) in &tool_uses {
                     reminders.called(id, name, input);
+                }
+            }
+            // The plan of the session; a subagent's own stays its own.
+            if self.depth == 0 {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs());
+                for (_, name, input) in &tool_uses {
+                    if let Some(steps) = self.plan.called(name, input, now) {
+                        self.emit(Event::Plan {
+                            session_id: self.id.clone(),
+                            steps,
+                        })
+                        .await?;
+                    }
                 }
             }
             let room = self.output_room();

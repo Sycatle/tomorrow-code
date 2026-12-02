@@ -1,12 +1,14 @@
 //! Draws an [`App`] on a ratatui frame. Reads the state, changes only the scroll window.
 
+use std::time::Duration;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use tmrw_config::Lang;
-use tmrw_core::{Change, RuleScope, Severity, Topic};
+use tmrw_core::{Change, RuleScope, Severity, StepState, Topic};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Hint};
@@ -60,6 +62,8 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         draw_pager(app, frame, conversation);
     } else if app.picker().is_some() {
         draw_picker(app, frame, conversation);
+    } else if app.shows_details() {
+        draw_details(app, frame, conversation);
     } else {
         draw_conversation(app, frame, conversation);
         draw_suggestions(app, frame, conversation);
@@ -145,6 +149,79 @@ fn draw_pager(app: &mut App, frame: &mut Frame, area: Rect) {
         };
         Line::from(Span::styled(wrap::truncate(&clean(line), width), style))
     }));
+    frame.render_widget(Paragraph::new(rows), area);
+}
+
+/// Ctrl+T over the conversation: the whole team, then the plan step by step: how long each done
+/// step took, the step in progress in bold with who carries it and since when, the subagent a
+/// delegated step went to.
+fn draw_details(app: &App, frame: &mut Frame, area: Rect) {
+    let theme = app.theme();
+    let lang = app.lang();
+    let width = area.width as usize;
+    let dim = Style::new().fg(theme.dim);
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let mut rows = vec![Line::from(vec![
+        Span::styled(narration::plan(lang), bold),
+        Span::styled(format!(" · {}", narration::details_close(lang)), dim),
+    ])];
+    let team: Vec<(&str, &str)> = app.conversation().team().collect();
+    if app.is_running() && !team.is_empty() {
+        rows.push(Line::styled(narration::team(lang), bold));
+        for (agent, task) in team {
+            let left = format!(" {}  {}", clean(agent), clean(task));
+            let state = narration::at_work(lang);
+            let room = width.saturating_sub(state.width() + 4).max(1);
+            let line = Line::from(vec![
+                Span::styled("●", Style::new().fg(theme.working)),
+                Span::raw(wrap::truncate(&left, room)),
+            ]);
+            rows.push(beside(line, state.to_owned(), width, theme));
+        }
+        rows.push(Line::default());
+    }
+    if app.steps().is_empty() {
+        rows.push(Line::styled(narration::no_plan(lang), dim));
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    for step in app.steps() {
+        let text = clean(step.text());
+        let (mark, line, right) = match step.state() {
+            StepState::Done => (
+                Span::styled("✓", Style::new().fg(theme.ok)),
+                Span::styled(text, dim),
+                step.took()
+                    .map(|took| narration::short(Duration::from_secs(took))),
+            ),
+            StepState::Running => {
+                let agent = clean(step.agent().unwrap_or(narration::main_agent(lang)));
+                let right = match step.since() {
+                    Some(since) => format!(
+                        "{agent} · {}",
+                        narration::short(Duration::from_secs(now.saturating_sub(since)))
+                    ),
+                    None => agent,
+                };
+                (
+                    Span::styled("◒", Style::new().fg(theme.working)),
+                    Span::styled(text, bold),
+                    Some(right),
+                )
+            }
+            StepState::Pending => (Span::raw("☐"), Span::raw(text), step.agent().map(clean)),
+        };
+        let right = right.unwrap_or_default();
+        let room = width.saturating_sub(right.width() + 4).max(1);
+        let line = Line::from(vec![
+            mark,
+            Span::raw(" "),
+            Span::styled(wrap::truncate(&line.content, room), line.style),
+        ]);
+        rows.push(beside(line, right, width, theme));
+    }
+    rows.truncate(area.height as usize);
     frame.render_widget(Paragraph::new(rows), area);
 }
 
@@ -2593,6 +2670,43 @@ mod tests {
             "{screen}"
         );
         assert!(screen.contains("at this pace: limit at "), "{screen}");
+    }
+
+    #[test]
+    fn ctrl_t_shows_the_plan_step_by_step_with_times_and_agents() {
+        let mut app = app();
+        team_at_work(&mut app);
+        let steps = serde_json::json!([
+            {"text": "Find the crash", "state": "done", "took": 180},
+            {"text": "Fixing half-hour offsets", "state": "running", "agent": "tests"},
+            {"text": "Check the callers", "state": "pending"},
+        ]);
+        app.on_event(&Event::Plan {
+            session_id: session(),
+            steps: serde_json::from_value(steps).unwrap(),
+        });
+        app.apply(Action::Details);
+
+        let screen = screen(&mut app, 80, 30);
+
+        let row = |start: &str| {
+            screen
+                .lines()
+                .find(|row| row.starts_with(start))
+                .unwrap_or_else(|| panic!("{start}: {screen}"))
+                .trim_end()
+                .to_owned()
+        };
+        row("Plan · ctrl+t closes");
+        assert!(row("✓ Find the crash").ends_with("3m"), "{screen}");
+        assert!(
+            row("◒ Fixing half-hour offsets").ends_with("tests"),
+            "{screen}"
+        );
+        assert_eq!(row("☐ Check the callers"), "☐ Check the callers");
+        assert!(row("● explore  finding the other callers").ends_with("working"));
+        app.apply(Action::Details);
+        assert!(!screen_of(&mut app, 80).contains("ctrl+t closes"));
     }
 
     #[test]

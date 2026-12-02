@@ -16,6 +16,7 @@ use crate::app::Action;
 const ACTIONS: &[(&str, Action)] = &[
     ("chat:submit", Action::Submit),
     ("chat:queueAfterTurn", Action::QueueAfterTurn),
+    ("app:toggleTodos", Action::Details),
     ("chat:newline", Action::Newline),
     ("chat:cycleMode", Action::CycleMode),
     ("chat:imagePaste", Action::PasteImage),
@@ -41,6 +42,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("enter", "chat:submit"),
     ("ctrl+enter", "chat:submit"),
     ("ctrl+q", "chat:queueAfterTurn"),
+    ("ctrl+t", "app:toggleTodos"),
     ("shift+enter", "chat:newline"),
     ("alt+enter", "chat:newline"),
     ("ctrl+j", "chat:newline"),

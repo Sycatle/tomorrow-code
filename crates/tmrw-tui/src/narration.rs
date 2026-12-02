@@ -51,6 +51,10 @@ const PACE: Localized = Localized::new(
     "à ce rythme : limite à {}, {} avant la remise à zéro",
     "at this pace: limit at {}, {} before the reset",
 );
+const MAIN: Localized = Localized::new("principal", "main");
+const TEAM: Localized = Localized::new("Équipe", "Team");
+const DETAILS_CLOSE: Localized = Localized::new("ctrl+t ferme", "ctrl+t closes");
+const NO_PLAN: Localized = Localized::new("Pas de plan pour l'instant.", "No plan yet.");
 const EXPECTED: Localized = Localized::new("attendu {}", "expected {}");
 const RESETS: Localized = Localized::new("remise à zéro {}", "resets {}");
 const NO_QUOTA: Localized = Localized::new(
@@ -211,6 +215,26 @@ pub fn window(lang: Lang, pace: &WindowPace) -> String {
         line.push_str(&self::pace(lang, limit_at, pace.reset()));
     }
     line
+}
+
+/// The title of the detailed plan.
+pub fn team(lang: Lang) -> &'static str {
+    TEAM.get(lang)
+}
+
+/// The agent of the session, beside the step it carries.
+pub fn main_agent(lang: Lang) -> &'static str {
+    MAIN.get(lang)
+}
+
+/// How the detailed plan closes.
+pub fn details_close(lang: Lang) -> &'static str {
+    DETAILS_CLOSE.get(lang)
+}
+
+/// The detailed plan before any `TodoWrite`.
+pub fn no_plan(lang: Lang) -> &'static str {
+    NO_PLAN.get(lang)
 }
 
 /// `/usage` before any answer told the quota.

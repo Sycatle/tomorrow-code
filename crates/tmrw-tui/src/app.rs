@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use tmrw_config::{Lang, Report, SettingsStore};
 use tmrw_core::{
-    Answer, ApprovedMode, Checkout, Command, Delivery, Event, Gauge, QueuedPrompt, RuleScope,
-    Topic, WindowPace,
+    Answer, ApprovedMode, Checkout, Command, Delivery, Event, Gauge, PlanStep, QueuedPrompt,
+    RuleScope, Topic, WindowPace,
 };
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
@@ -53,6 +53,8 @@ pub enum Action {
     Submit,
     /// Ctrl+Q: the input waits in the queue for the end of the turn instead of steering it.
     QueueAfterTurn,
+    /// Ctrl+T: the whole team and the detailed plan over the conversation, or back.
+    Details,
     Backspace,
     Delete,
     Left,
@@ -131,6 +133,10 @@ pub struct App {
     quota: Vec<WindowPace>,
     /// The worktree and the branch the session works in, as the core last told them.
     checkout: Option<Checkout>,
+    /// The steps of the plan, as the core last told them.
+    steps: Vec<PlanStep>,
+    /// The team and the detailed plan stand over the conversation (Ctrl+T).
+    details: bool,
     totals: Usage,
     cost: Option<f64>,
     hint: Option<Hint>,
@@ -241,6 +247,8 @@ impl App {
             queue: Vec::new(),
             quota: Vec::new(),
             checkout: None,
+            steps: Vec::new(),
+            details: false,
             totals: Usage::default(),
             cost: Some(0.0),
             hint: None,
@@ -741,6 +749,16 @@ impl App {
         &self.quota
     }
 
+    /// The steps of the plan, as the core last told them.
+    pub fn steps(&self) -> &[PlanStep] {
+        &self.steps
+    }
+
+    /// Whether the team and the detailed plan stand over the conversation.
+    pub fn shows_details(&self) -> bool {
+        self.details
+    }
+
     /// The worktree and the branch the session works in, out of a repository `None`.
     pub fn checkout(&self) -> Option<&Checkout> {
         self.checkout.as_ref()
@@ -1005,6 +1023,7 @@ impl App {
             Event::Queue { prompts, .. } => prompts.clone_into(&mut self.queue),
             Event::Quota { windows, .. } => windows.clone_into(&mut self.quota),
             Event::Checkout { checkout, .. } => self.checkout = Some(checkout.clone()),
+            Event::Plan { steps, .. } => steps.clone_into(&mut self.steps),
             // A queued prompt opens a turn of its own, as a prompt sent now would.
             Event::Delivered {
                 delivery: Delivery::Turn,
@@ -1121,6 +1140,7 @@ impl App {
             Action::Submit => return self.submit(false),
             // With no turn running, Ctrl+Q sends as Enter does.
             Action::QueueAfterTurn => return self.submit(true),
+            Action::Details => self.details = !self.details,
             Action::Backspace => self.composer.backspace(),
             Action::Delete => self.composer.delete(),
             Action::Left => self.composer.left(),
