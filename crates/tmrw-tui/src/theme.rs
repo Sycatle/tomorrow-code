@@ -18,6 +18,12 @@ pub struct Theme {
     pub accent: Color,
     /// The suggestions under the input.
     pub hint: Color,
+    /// An agent at work: the sign of the wait.
+    pub working: Color,
+    /// The background of a line a diff added.
+    pub added: Color,
+    /// The background of a line a diff removed.
+    pub removed: Color,
 }
 
 impl Default for Theme {
@@ -34,6 +40,9 @@ impl Theme {
         warn: Color::Yellow,
         accent: Color::Cyan,
         hint: Color::Gray,
+        working: Color::Indexed(43),
+        added: Color::Indexed(22),
+        removed: Color::Indexed(52),
     };
 
     const LIGHT: Self = Self {
@@ -44,17 +53,24 @@ impl Theme {
         warn: Color::Indexed(130),
         accent: Color::Blue,
         hint: Color::DarkGray,
+        working: Color::Indexed(30),
+        added: Color::Indexed(194),
+        removed: Color::Indexed(224),
     };
 
     const DARK_DALTONIZED: Self = Self {
         ok: Color::Indexed(39),
         error: Color::Indexed(208),
+        added: Color::Indexed(17),
+        removed: Color::Indexed(94),
         ..Self::DARK
     };
 
     const LIGHT_DALTONIZED: Self = Self {
         ok: Color::Indexed(25),
         error: Color::Indexed(166),
+        added: Color::Indexed(153),
+        removed: Color::Indexed(223),
         ..Self::LIGHT
     };
 

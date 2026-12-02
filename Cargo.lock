@@ -1470,6 +1470,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link",
 ]
 
 [[package]]
@@ -3462,6 +3463,7 @@ dependencies = [
  "getrandom 0.4.3",
  "serde",
  "serde_json",
+ "similar",
  "tempfile",
  "tmrw-context",
  "tmrw-hooks",
@@ -3612,6 +3614,7 @@ dependencies = [
  "crossterm",
  "futures",
  "ignore",
+ "jiff",
  "ratatui",
  "serde_json",
  "tempfile",

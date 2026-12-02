@@ -1,0 +1,222 @@
+//! The words of the story the conversation tells, in English and French: what the agent is
+//! doing, what a turn did, what a group of reads looked at. The view places them; the numbers come
+//! from the conversation and the core.
+
+use std::time::Duration;
+
+use tmrw_config::{Lang, Localized};
+use tmrw_core::{Activity, TurnRecap};
+
+use crate::conversation::Doing;
+
+const RUNNING: Localized = Localized::new("Lance {}", "Running {}");
+const READING: Localized = Localized::new("Lit {}", "Reading {}");
+const SEARCHING: Localized = Localized::new("Cherche {}", "Searching {}");
+const EDITING: Localized = Localized::new("Modifie {}", "Editing {}");
+const FETCHING: Localized = Localized::new("Récupère {}", "Fetching {}");
+const DELEGATING: Localized = Localized::new("Délègue : {}", "Delegating: {}");
+const USING: Localized = Localized::new("Utilise {}", "Using {}");
+const THINKING: Localized = Localized::new("Réfléchit", "Thinking");
+const WRITING: Localized = Localized::new("Écrit", "Writing");
+const WAITING: Localized = Localized::new("Attend le modèle", "Waiting for the model");
+const ASKING: Localized = Localized::new("Attend ta réponse", "Waits for your answer");
+const INTERRUPT: Localized = Localized::new("échap pour interrompre", "esc to interrupt");
+const FILES: Localized = Localized::new("{} fichiers", "{} files");
+const FILE: Localized = Localized::new("1 fichier", "1 file");
+const SEARCHES: Localized = Localized::new("{} recherches", "{} searches");
+const SEARCH: Localized = Localized::new("1 recherche", "1 search");
+const EXPLORED: Localized = Localized::new("Exploré", "Explored");
+const TESTS_OK: Localized = Localized::new("{} tests ok", "{} tests ok");
+const PASSED: Localized = Localized::new("{} réussis", "{} passed");
+const FAILED: Localized = Localized::new("{} en échec", "{} failed");
+const INTERRUPTED: Localized = Localized::new("interrompu", "interrupted");
+const CHANGED_LINES: Localized = Localized::new("{} lignes modifiées", "{} changed lines");
+const MORE_FAILURES: Localized = Localized::new("… {} autres", "… {} more");
+
+fn fill(template: Localized, lang: Lang, value: impl std::fmt::Display) -> String {
+    template.get(lang).replacen("{}", &value.to_string(), 1)
+}
+
+/// What the agent is doing, in a few words: the description the model gave its command, or what
+/// the call or the model does.
+pub fn doing(lang: Lang, doing: Doing<'_>, asking: bool) -> String {
+    if asking {
+        return ASKING.get(lang).to_owned();
+    }
+    match doing {
+        Doing::Tool(activity) => match activity {
+            Activity::Running {
+                intent: Some(intent),
+                ..
+            } => intent.clone(),
+            Activity::Running { command, .. } => fill(RUNNING, lang, command),
+            Activity::Reading { path } => fill(READING, lang, file_name(path)),
+            Activity::Searching { pattern } => fill(SEARCHING, lang, pattern),
+            Activity::Editing { path } => fill(EDITING, lang, file_name(path)),
+            Activity::Fetching { url } => fill(FETCHING, lang, url),
+            Activity::Delegating { task } => fill(DELEGATING, lang, task),
+            Activity::Using { tool } => fill(USING, lang, tool),
+        },
+        Doing::Thinking => THINKING.get(lang).to_owned(),
+        Doing::Writing => WRITING.get(lang).to_owned(),
+        Doing::Waiting => WAITING.get(lang).to_owned(),
+    }
+}
+
+pub fn interrupt(lang: Lang) -> &'static str {
+    INTERRUPT.get(lang)
+}
+
+/// `Explored`, then how many files and searches: `9 files, 2 searches`.
+pub fn explored(lang: Lang, files: usize, searches: usize) -> (&'static str, String) {
+    let files = match files {
+        0 => None,
+        1 => Some(FILE.get(lang).to_owned()),
+        count => Some(fill(FILES, lang, count)),
+    };
+    let searches = match searches {
+        0 => None,
+        1 => Some(SEARCH.get(lang).to_owned()),
+        count => Some(fill(SEARCHES, lang, count)),
+    };
+    let counts = files.into_iter().chain(searches).collect::<Vec<_>>();
+    (EXPLORED.get(lang), counts.join(", "))
+}
+
+/// The parts of the recap of a turn, in order: files changed, tests, time, cost.
+pub fn recap(
+    lang: Lang,
+    recap: &TurnRecap,
+    elapsed: Option<Duration>,
+    cost: Option<f64>,
+) -> Vec<String> {
+    let mut parts = Vec::new();
+    match recap.file_count() {
+        0 => {}
+        1 => parts.push(FILE.get(lang).to_owned()),
+        count => parts.push(fill(FILES, lang, count)),
+    }
+    if let Some((passed, failed)) = recap.tests() {
+        parts.push(match failed {
+            0 => fill(TESTS_OK, lang, passed),
+            failed => fill(FAILED, lang, failed),
+        });
+    }
+    if let Some(elapsed) = elapsed.filter(|elapsed| elapsed.as_secs() > 0) {
+        parts.push(short(elapsed));
+    }
+    if let Some(cost) = cost.filter(|cost| *cost > 0.0) {
+        parts.push(money(cost));
+    }
+    parts
+}
+
+pub fn interrupted(lang: Lang) -> &'static str {
+    INTERRUPTED.get(lang)
+}
+
+/// `46 passed` and `2 failed`, the failed part only when some failed.
+pub fn tests(lang: Lang, passed: u32, failed: u32) -> (String, Option<String>) {
+    (
+        fill(PASSED, lang, passed),
+        (failed > 0).then(|| fill(FAILED, lang, failed)),
+    )
+}
+
+pub fn changed_lines(lang: Lang, count: usize) -> String {
+    fill(CHANGED_LINES, lang, count)
+}
+
+pub fn more_failures(lang: Lang, count: usize) -> String {
+    fill(MORE_FAILURES, lang, count)
+}
+
+/// A time of a turn: `6m`, `45s`, `1h 12m`.
+pub fn short(elapsed: Duration) -> String {
+    let secs = elapsed.as_secs();
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 => format!("{}m", secs / 60),
+        _ => format!("{}h {}m", secs / 3600, secs % 3600 / 60),
+    }
+}
+
+/// A time that runs: `12s`, `1m 12s`, `1h 3m`.
+pub fn precise(elapsed: Duration) -> String {
+    let secs = elapsed.as_secs();
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 => format!("{}m {}s", secs / 60, secs % 60),
+        _ => format!("{}h {}m", secs / 3600, secs % 3600 / 60),
+    }
+}
+
+/// `$1.10`; under a cent, `<$0.01`.
+pub fn money(cost: f64) -> String {
+    match cost < 0.01 {
+        true => "<$0.01".to_owned(),
+        false => format!("${cost:.2}"),
+    }
+}
+
+/// `14:02`, in the zone of the system.
+pub fn clock(at: u64) -> String {
+    let Ok(timestamp) = jiff::Timestamp::from_second(i64::try_from(at).unwrap_or(i64::MAX)) else {
+        return String::new();
+    };
+    timestamp
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .strftime("%H:%M")
+        .to_string()
+}
+
+/// The last part of a path.
+pub fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_read_short_or_precise() {
+        assert_eq!(short(Duration::from_secs(372)), "6m");
+        assert_eq!(precise(Duration::from_secs(72)), "1m 12s");
+        assert_eq!(short(Duration::from_secs(45)), "45s");
+        assert_eq!(precise(Duration::from_secs(3_780)), "1h 3m");
+        assert_eq!(money(1.1), "$1.10");
+        assert_eq!(money(0.004), "<$0.01");
+        assert_eq!(clock(0).len(), 5);
+    }
+
+    #[test]
+    fn the_words_follow_the_language() {
+        assert_eq!(
+            explored(Lang::En, 9, 2),
+            ("Explored", "9 files, 2 searches".to_owned())
+        );
+        assert_eq!(
+            explored(Lang::Fr, 1, 0),
+            ("Exploré", "1 fichier".to_owned())
+        );
+        let read = Activity::Reading {
+            path: "crates/a/src/date.rs".into(),
+        };
+        assert_eq!(
+            doing(Lang::En, Doing::Tool(&read), false),
+            "Reading date.rs"
+        );
+        assert_eq!(doing(Lang::Fr, Doing::Waiting, true), "Attend ta réponse");
+        let intent = Activity::Running {
+            command: "cargo test".into(),
+            intent: Some("Run the tests of tmrw-config".into()),
+        };
+        assert_eq!(
+            doing(Lang::En, Doing::Tool(&intent), false),
+            "Run the tests of tmrw-config"
+        );
+    }
+}

@@ -1,19 +1,18 @@
 //! Draws an [`App`] on a ratatui frame. Reads the state, changes only the scroll window.
 
-use std::time::Duration;
-
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
-use tmrw_core::Topic;
-use tmrw_provider::Usage;
+use tmrw_config::Lang;
+use tmrw_core::{Change, Topic};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Hint};
 use crate::config_panel::{Emphasis, Screen};
-use crate::conversation::{Entry, Level, ToolCall, ToolState, TurnSummary};
+use crate::conversation::{Entry, Level, Outcome, Shown, ToolCall, ToolState, Turn};
+use crate::narration;
 use crate::permission::{CallChoice, Choice, EnterChoice, InquiryChoice, PlanChoice};
 use crate::shell::ShellOutput;
 use crate::theme::Theme;
@@ -46,8 +45,10 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         (rows, Some(cursor), MAX_INPUT_ROWS)
     };
     let input_height = input_lines.len().clamp(1, max_rows) as u16 + 2;
-    let [conversation, input, status] = Layout::vertical([
+    let waits = app.is_running() && !app.dialog().is_open();
+    let [conversation, wait, input, status] = Layout::vertical([
         Constraint::Min(1),
+        Constraint::Length(u16::from(waits)),
         Constraint::Length(input_height),
         Constraint::Length(1),
     ])
@@ -62,6 +63,9 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     } else {
         draw_conversation(app, frame, conversation);
         draw_suggestions(app, frame, conversation);
+    }
+    if waits {
+        frame.render_widget(Paragraph::new(wait_line(app, wait.width as usize)), wait);
     }
     draw_input(frame, input, input_lines, cursor, app.theme());
     frame.render_widget(
@@ -82,13 +86,14 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
     let width = area.width as usize;
     // The theme is fixed for the run: the cached lines never go stale for it.
     let theme = app.theme();
+    let lang = app.lang();
     let (conversation, cache, viewport) = app.render_parts();
     let mut starts = Vec::with_capacity(conversation.entries().len());
     let mut total = 0;
-    for (at, entry) in conversation.entries().iter().enumerate() {
+    for at in 0..conversation.entries().len() {
         starts.push(total);
         total += cache.fit(at, width, conversation.revision(at), || {
-            entry_lines(entry, width, theme)
+            shown_lines(conversation.shown(at), width, theme, lang)
         });
     }
     let first = viewport.fit(total, height);
@@ -304,8 +309,161 @@ fn welcome(app: &App) -> Vec<Line<'static>> {
 /// The most rows of a `!` command's output the conversation shows.
 const COMMAND_ROWS: usize = 30;
 
+/// The rows of one entry as it shows, with the blank row that separates it from the next.
+fn shown_lines(shown: Shown<'_>, width: usize, theme: Theme, lang: Lang) -> Vec<Line<'static>> {
+    match shown {
+        Shown::Hidden => Vec::new(),
+        Shown::Entry(entry) => entry_lines(entry, width, theme, lang),
+        Shown::Prompt(text, turn) => {
+            let mut lines = block(text, width, "› ", Style::new().bold());
+            if let (Some(at), Some(first)) = (turn.at(), lines.first_mut()) {
+                *first = beside(first.clone(), narration::clock(at), width, theme);
+            }
+            lines.push(Line::from(""));
+            lines
+        }
+        Shown::Folded(text, turn) => vec![folded_line(text, turn, width, theme, lang)],
+        Shown::Ended(turn) => {
+            let mut spans = vec![Span::raw("  ")];
+            spans.extend(recap_spans(turn, theme, lang));
+            vec![Line::from(spans), Line::from("")]
+        }
+        Shown::Explored(entries) => explored_lines(entries, width, theme, lang),
+    }
+}
+
+/// `line` with `right` at the right edge, in grey, when both fit.
+fn beside(line: Line<'static>, right: String, width: usize, theme: Theme) -> Line<'static> {
+    let used = line.width();
+    if used + right.width() + 2 > width {
+        return line;
+    }
+    let mut spans = line.spans;
+    spans.push(Span::raw(" ".repeat(width - used - right.width())));
+    spans.push(Span::styled(right, Style::new().fg(theme.dim)));
+    Line::from(spans)
+}
+
+/// The recap of a turn: `✓ 3 files · 112 tests ok · 6m · $1.10`, `interrupted` for a turn cut
+/// short.
+fn recap_spans(turn: &Turn, theme: Theme, lang: Lang) -> Vec<Span<'static>> {
+    let dim = Style::new().fg(theme.dim);
+    let summary = turn.summary();
+    let parts = narration::recap(
+        lang,
+        turn.recap(),
+        summary.and_then(|summary| summary.elapsed),
+        summary.and_then(|summary| summary.cost),
+    );
+    let failed = turn.recap().tests().is_some_and(|(_, failed)| failed > 0);
+    let mut spans = match turn.outcome() {
+        Outcome::Interrupted => vec![Span::styled(narration::interrupted(lang), dim)],
+        _ if failed => vec![Span::styled("✕", Style::new().fg(theme.error))],
+        _ => vec![Span::styled("✓", Style::new().fg(theme.ok))],
+    };
+    for part in parts {
+        let lead = if spans.len() == 1 { " " } else { " · " };
+        spans.push(Span::styled(format!("{lead}{part}"), dim));
+    }
+    spans
+}
+
+/// A finished turn on one line: `▸` and its prompt at the left, its recap and its time at the
+/// right; the prompt gives way.
+fn folded_line(text: &str, turn: &Turn, width: usize, theme: Theme, lang: Lang) -> Line<'static> {
+    let mut right = recap_spans(turn, theme, lang);
+    if let Some(at) = turn.at() {
+        right.push(Span::styled(
+            format!("   {}", narration::clock(at)),
+            Style::new().fg(theme.dim),
+        ));
+    }
+    let right_width: usize = right.iter().map(|span| span.content.width()).sum();
+    let ask = text.lines().map(str::trim).find(|line| !line.is_empty());
+    let room = width.saturating_sub(right_width + 4).max(1);
+    let ask = wrap::truncate(&clean(ask.unwrap_or_default()), room);
+    let gap = width.saturating_sub(ask.width() + 2 + right_width).max(1);
+    let mut spans = vec![
+        Span::styled("▸ ", Style::new().fg(theme.dim)),
+        Span::raw(ask),
+        Span::raw(" ".repeat(gap)),
+    ];
+    spans.extend(right);
+    Line::from(spans)
+}
+
+/// Reads and searches in a row: `⏺ Explored 9 files, 2 searches`, then what they looked at, in
+/// grey, cut to the width.
+fn explored_lines(entries: &[Entry], width: usize, theme: Theme, lang: Lang) -> Vec<Line<'static>> {
+    let mut files: Vec<&str> = Vec::new();
+    let mut searches: Vec<String> = Vec::new();
+    let mut running = false;
+    let mut failed = false;
+    for entry in entries {
+        let Entry::Tool(call) = entry else {
+            continue;
+        };
+        running |= *call.state() == ToolState::Running;
+        failed |= matches!(call.state(), ToolState::Failed(_) | ToolState::Denied(_));
+        match call.activity() {
+            tmrw_core::Activity::Reading { path } => {
+                let name = narration::file_name(path);
+                if !files.contains(&name) {
+                    files.push(name);
+                }
+            }
+            tmrw_core::Activity::Searching { pattern } => {
+                searches.push(format!("\"{}\"", clean(pattern)))
+            }
+            _ => {}
+        }
+    }
+    let color = match (running, failed) {
+        (true, _) => theme.warn,
+        (false, true) => theme.error,
+        (false, false) => theme.ok,
+    };
+    let (verb, counts) = narration::explored(lang, files.len(), searches.len());
+    let mut lines = vec![Line::from(vec![
+        Span::raw("  "),
+        Span::styled("⏺", Style::new().fg(color)),
+        Span::raw(format!(" {verb} ")),
+        Span::styled(counts, Style::new().bold()),
+    ])];
+    let names = fit_names(&files, &searches, width.saturating_sub(7));
+    lines.push(Line::from(vec![
+        Span::styled("    ⎿  ", Style::new().fg(theme.dim)),
+        Span::styled(names, Style::new().fg(theme.dim)),
+    ]));
+    lines
+}
+
+/// The files, then the searches, in `width`: the files that do not fit become `+N`.
+fn fit_names(files: &[&str], searches: &[String], width: usize) -> String {
+    let searched = searches.join(", ");
+    for shown in (0..=files.len()).rev() {
+        let mut text = files[..shown].join(", ");
+        if shown < files.len() {
+            if !text.is_empty() {
+                text.push_str(", ");
+            }
+            text.push_str(&format!("+{}", files.len() - shown));
+        }
+        if !searched.is_empty() {
+            if !text.is_empty() {
+                text.push_str(" · ");
+            }
+            text.push_str(&searched);
+        }
+        if text.width() <= width || shown == 0 {
+            return wrap::truncate(&clean(&text), width.max(1));
+        }
+    }
+    String::new()
+}
+
 /// The rows of one entry, with the blank row that separates it from the next.
-fn entry_lines(entry: &Entry, width: usize, theme: Theme) -> Vec<Line<'static>> {
+fn entry_lines(entry: &Entry, width: usize, theme: Theme, lang: Lang) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     match entry {
         Entry::User(text) => lines.extend(block(text, width, "› ", Style::new().bold())),
@@ -313,11 +471,12 @@ fn entry_lines(entry: &Entry, width: usize, theme: Theme) -> Vec<Line<'static>> 
         Entry::Thinking { chars } => {
             lines.push(dim(format!("  ✻ thinking ({chars} characters)"), theme));
         }
-        Entry::Tool(call) => lines.extend(tool_lines(call, width, theme)),
+        Entry::Tool(call) => lines.extend(tool_lines(call, width, theme, lang)),
         Entry::Notice { level, text } => {
             lines.extend(block(text, width, "  ", notice_style(*level, theme)));
         }
-        Entry::TurnEnd(summary) => lines.push(dim(turn_summary(summary), theme)),
+        // Drawn from its turn.
+        Entry::TurnEnd(_) => {}
         Entry::Chapter {
             chapter,
             tokens_before,
@@ -396,52 +555,161 @@ fn block(text: &str, width: usize, lead: &str, style: Style) -> Vec<Line<'static
         .collect()
 }
 
-fn tool_lines(call: &ToolCall, width: usize, theme: Theme) -> Vec<Line<'static>> {
+/// The most lines of a diff the conversation shows; a longer one folds.
+const DIFF_ROWS: usize = 8;
+/// The most failed tests listed under a test run.
+const FAILURE_ROWS: usize = 5;
+
+fn tool_lines(call: &ToolCall, width: usize, theme: Theme, lang: Lang) -> Vec<Line<'static>> {
     let (mark, color) = match call.state() {
         ToolState::Running => ("⏺", theme.warn),
         ToolState::Done(_) => ("⏺", theme.ok),
         ToolState::Failed(_) | ToolState::Denied(_) => ("⏺", theme.error),
         ToolState::Cancelled => ("⏺", theme.dim),
     };
-    let head = format!("{}({})", call.name(), clean(call.summary()));
+    // Claude Code's word for an edit.
+    let name = match call.name() {
+        "Edit" | "MultiEdit" => "Update",
+        name => name,
+    };
+    let head = format!("{name}({})", clean(call.summary()));
+    let diff = call.diff();
+    let tests = call.tests();
     let tail = match call.state() {
+        ToolState::Done(_) if diff.is_some() || tests.is_some() => String::new(),
         ToolState::Running => String::new(),
         ToolState::Done(text) => format!(" — {text}"),
         ToolState::Failed(text) => format!(" — error: {text}"),
         ToolState::Denied(_) => " — denied".to_owned(),
         ToolState::Cancelled => " — cancelled".to_owned(),
     };
-    let text = wrap::truncate(&format!("{head}{tail}"), width.saturating_sub(4));
-    let mut lines = vec![Line::from(vec![
+    let counts = diff.map(|diff| {
+        let mut counts = vec![Span::raw("  ")];
+        if diff.added() > 0 {
+            counts.push(Span::styled(
+                format!("+{}", diff.added()),
+                Style::new().fg(theme.ok),
+            ));
+        }
+        if diff.removed() > 0 {
+            let lead = if diff.added() > 0 { " " } else { "" };
+            counts.push(Span::styled(
+                format!("{lead}−{}", diff.removed()),
+                Style::new().fg(theme.error),
+            ));
+        }
+        counts
+    });
+    let counts_width: usize = counts
+        .iter()
+        .flatten()
+        .map(|span| span.content.width())
+        .sum();
+    let text = wrap::truncate(
+        &format!("{head}{tail}"),
+        width.saturating_sub(4 + counts_width),
+    );
+    let mut first = vec![
         Span::raw("  "),
         Span::styled(mark, Style::new().fg(color)),
         Span::raw(format!(" {text}")),
-    ])];
+    ];
+    first.extend(counts.into_iter().flatten());
+    let mut lines = vec![Line::from(first)];
     if let ToolState::Denied(reason) = call.state() {
         let style = Style::new().fg(theme.error);
         lines.extend(block(&clean(reason), width, "    ⎿ ", style));
     }
+    if let Some(diff) = diff {
+        lines.extend(diff_lines(diff.lines(), width, theme, lang));
+    }
+    if let Some(tests) = tests {
+        lines.extend(test_lines(tests, width, theme, lang));
+    }
     lines
 }
 
-fn turn_summary(summary: &TurnSummary) -> String {
-    let Usage {
-        input_tokens,
-        output_tokens,
-        ..
-    } = summary.usage;
-    let mut text = format!(
-        "  ── {} in · {} out",
-        tokens(input_tokens),
-        tokens(output_tokens)
-    );
-    if let Some(cost) = summary.cost {
-        text.push_str(&format!(" · ${cost:.4}"));
+/// The lines of an edit under its call, each on its tint, up to [`DIFF_ROWS`]; a longer diff
+/// folds into a count.
+fn diff_lines(
+    changed: &[tmrw_core::DiffLine],
+    width: usize,
+    theme: Theme,
+    lang: Lang,
+) -> Vec<Line<'static>> {
+    if changed.is_empty() {
+        return Vec::new();
     }
-    if let Some(elapsed) = summary.elapsed.filter(|d| *d >= Duration::from_secs(1)) {
-        text.push_str(&format!(" · {}s", elapsed.as_secs()));
+    if changed.len() > DIFF_ROWS {
+        return vec![dim(
+            format!("    ⎿  {}", narration::changed_lines(lang, changed.len())),
+            theme,
+        )];
     }
-    text
+    let inner = width.saturating_sub(7).max(1);
+    changed
+        .iter()
+        .enumerate()
+        .map(|(row, line)| {
+            let lead = if row == 0 { "    ⎿  " } else { "       " };
+            let (sign, tint) = match line.change {
+                Change::Added => ('+', theme.added),
+                Change::Removed => ('-', theme.removed),
+            };
+            let text = wrap::truncate(&format!("{sign} {}", clean(&line.text)), inner);
+            let pad = " ".repeat(inner.saturating_sub(text.width()));
+            Line::from(vec![
+                Span::styled(lead, Style::new().fg(theme.dim)),
+                Span::styled(format!("{text}{pad}"), Style::new().bg(tint)),
+            ])
+        })
+        .collect()
+}
+
+/// What a test run proved: `46 passed · 2 failed`, then the failures with their `file:line`.
+fn test_lines(
+    tests: &tmrw_core::TestReport,
+    width: usize,
+    theme: Theme,
+    lang: Lang,
+) -> Vec<Line<'static>> {
+    let (passed, failed) = narration::tests(lang, tests.passed(), tests.failed());
+    let mut head = vec![
+        Span::styled("    ⎿  ", Style::new().fg(theme.dim)),
+        Span::raw(passed),
+    ];
+    if let Some(failed) = failed {
+        head.push(Span::styled(" · ", Style::new().fg(theme.dim)));
+        head.push(Span::styled(failed, Style::new().fg(theme.error)));
+    }
+    let mut lines = vec![Line::from(head)];
+    for failure in tests.failures().iter().take(FAILURE_ROWS) {
+        let name = wrap::truncate(&clean(&failure.name), width.saturating_sub(9).max(1));
+        let mut spans = vec![
+            Span::raw("       "),
+            Span::styled("✕", Style::new().fg(theme.error)),
+            Span::raw(format!(" {name}")),
+        ];
+        if let Some(location) = &failure.location {
+            spans.push(Span::styled(
+                format!("  {}", clean(location)),
+                Style::new()
+                    .fg(theme.dim)
+                    .add_modifier(Modifier::UNDERLINED),
+            ));
+        }
+        lines.push(Line::from(spans));
+    }
+    if tests.failures().len() > FAILURE_ROWS {
+        lines.push(dim(
+            format!(
+                "       {}",
+                narration::more_failures(lang, tests.failures().len() - FAILURE_ROWS)
+            ),
+            theme,
+        ));
+    }
+    lines
 }
 
 fn tokens(count: u64) -> String {
@@ -761,6 +1029,28 @@ fn draw_input(
     }
 }
 
+/// The sign of the wait, turning.
+const WAITING: [&str; 4] = ["◐", "◓", "◑", "◒"];
+
+/// What the agent is doing while the turn runs: `◒ Running the tests · 1m 12s · esc to
+/// interrupt`.
+fn wait_line(app: &App, width: usize) -> Line<'static> {
+    let theme = app.theme();
+    let lang = app.lang();
+    let doing = narration::doing(lang, app.conversation().doing(), app.dialog().is_open());
+    let elapsed = app.elapsed().map(narration::precise).unwrap_or_default();
+    let tail = format!(" · {elapsed} · {}", narration::interrupt(lang));
+    let room = width.saturating_sub(tail.width() + 2).max(1);
+    Line::from(vec![
+        Span::styled(
+            WAITING[app.frame() % WAITING.len()],
+            Style::new().fg(theme.working),
+        ),
+        Span::raw(format!(" {}", wrap::truncate(&clean(&doing), room))),
+        Span::styled(tail, Style::new().fg(theme.dim)),
+    ])
+}
+
 fn status_line(app: &App, width: usize) -> Line<'static> {
     let theme = app.theme();
     let header = app.header();
@@ -774,17 +1064,12 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         header.permission_mode,
         header.session_id.chars().take(8).collect::<String>()
     );
-    if let Some(elapsed) = app.elapsed() {
+    if app.is_running() && app.dialog().is_open() {
         let spinner = SPINNER[app.frame() % SPINNER.len()];
         let mode = &header.permission_mode;
-        left = if app.dialog().is_open() {
-            format!("{spinner} waiting for your answer · Esc says no · {mode}")
-        } else {
-            format!(
-                "{spinner} working {}s · Esc to interrupt · {mode}",
-                elapsed.as_secs()
-            )
-        };
+        left = format!("{spinner} waiting for your answer · Esc says no · {mode}");
+    } else if app.is_running() {
+        // The line over the input says what the agent does.
     } else if let Some(status) = app.status() {
         left = format!("{left} · {status}");
     }
@@ -913,7 +1198,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use tmrw_core::{Event, Question, SessionId};
-    use tmrw_provider::{ContentBlock, Message, Role, StopReason, ToolContent};
+    use tmrw_provider::{ContentBlock, Message, Role, StopReason, ToolContent, Usage};
 
     use super::*;
     use crate::app::{Action, Header, Update};
@@ -1042,8 +1327,206 @@ mod tests {
         assert!(screen.contains("› list the files"), "{screen}");
         assert!(screen.contains("I will look."), "{screen}");
         assert!(screen.contains("⏺ Bash(ls -la)"), "{screen}");
-        assert!(screen.contains("── 1.2k in · 345 out"), "{screen}");
-        assert!(!screen.contains("working"), "{screen}");
+        assert!(screen.contains("  ✓ <$0.01"), "{screen}");
+        assert!(!screen.contains("esc to interrupt"), "{screen}");
+    }
+
+    fn started(at: u64) -> Event {
+        Event::TurnStarted {
+            session_id: session(),
+            at,
+        }
+    }
+
+    fn ended() -> Event {
+        Event::TurnEnd {
+            session_id: session(),
+            stop_reason: StopReason::EndTurn,
+            usage: Usage::default(),
+        }
+    }
+
+    /// A turn that edits a file and runs the tests, in full.
+    fn editing_turn(app: &mut App, prompt: &str, at: u64) {
+        app.send(prompt.into());
+        app.on_event(&started(at));
+        app.on_event(&tool_call(
+            "e",
+            "Edit",
+            serde_json::json!({
+                "file_path": "src/date.rs",
+                "old_string": "let offset = parse(tz)?;\n",
+                "new_string": "let offset = match parse(tz) {\n    Ok(o) => o,\n};\n",
+            }),
+        ));
+        app.on_event(&tool_result("e", "The file was updated.", false));
+        app.on_event(&tool_call(
+            "t",
+            "Bash",
+            serde_json::json!({"command": "cargo test", "description": "Run the tests"}),
+        ));
+        app.on_event(&tool_result(
+            "t",
+            "test result: ok. 112 passed; 0 failed; 0 ignored",
+            false,
+        ));
+        app.on_event(&text("Done."));
+        app.on_event(&ended());
+    }
+
+    #[test]
+    fn a_finished_turn_folds_on_its_recap_and_time_once_another_begins() {
+        let mut app = app();
+        editing_turn(&mut app, "add the --agents flag", 1_000);
+        let open = screen(&mut app, 100, 20);
+        assert!(open.contains("⏺ Update(src/date.rs)  +3 −1"), "{open}");
+        assert!(open.contains("  ✓ 1 file · 112 tests ok"), "{open}");
+
+        app.send("fix the date parser".into());
+        app.on_event(&started(2_000));
+
+        let screen = screen(&mut app, 100, 20);
+        let first = screen
+            .lines()
+            .find(|line| line.contains("--agents"))
+            .unwrap();
+        assert!(first.starts_with("▸ add the --agents flag"), "{screen}");
+        assert!(first.contains("✓ 1 file · 112 tests ok"), "{screen}");
+        assert!(first.ends_with(&narration::clock(1_000)), "{screen}");
+        assert!(
+            !screen.contains("Update("),
+            "the folded turn hides its calls: {screen}"
+        );
+        let last = screen
+            .lines()
+            .find(|line| line.contains("date parser"))
+            .unwrap();
+        assert!(last.starts_with("› fix the date parser"), "{screen}");
+        assert!(last.ends_with(&narration::clock(2_000)), "{screen}");
+    }
+
+    #[test]
+    fn a_failed_turn_stays_open() {
+        let mut app = app();
+        app.send("break".into());
+        app.on_event(&text("Trying."));
+        app.on_event(&Event::Error {
+            session_id: session(),
+            kind: tmrw_provider::ErrorKind::Network,
+            message: "boom".into(),
+        });
+        app.send("again".into());
+
+        let screen = screen(&mut app, 80, 16);
+
+        assert!(screen.contains("› break"), "{screen}");
+        assert!(screen.contains("Trying."), "{screen}");
+        assert!(!screen.contains("▸"), "{screen}");
+    }
+
+    #[test]
+    fn reads_and_searches_in_a_row_show_as_one_line_with_their_names() {
+        let mut app = app();
+        app.send("look".into());
+        let reads = [
+            ("a", "Read", serde_json::json!({"file_path": "src/date.rs"})),
+            ("b", "Grep", serde_json::json!({"pattern": "parse_offset"})),
+            ("c", "Read", serde_json::json!({"file_path": "src/cli.rs"})),
+            ("d", "Read", serde_json::json!({"file_path": "src/date.rs"})),
+        ];
+        for (id, name, input) in reads {
+            app.on_event(&tool_call(id, name, input));
+            app.on_event(&tool_result(id, "x\ny", false));
+        }
+        app.on_event(&tool_call(
+            "e",
+            "Read",
+            serde_json::json!({"file_path": "a.rs"}),
+        ));
+
+        let screen = screen(&mut app, 80, 16);
+
+        assert!(screen.contains("⏺ Explored 3 files, 1 search"), "{screen}");
+        assert!(
+            screen.contains("⎿  date.rs, cli.rs, a.rs · \"parse_offset\""),
+            "{screen}"
+        );
+        assert!(!screen.contains("Read("), "{screen}");
+        let narrow = screen_of(&mut app, 30);
+        assert!(narrow.contains("+"), "the names give way: {narrow}");
+    }
+
+    fn screen_of(app: &mut App, width: u16) -> String {
+        screen(app, width, 16)
+    }
+
+    #[test]
+    fn a_long_diff_folds_and_a_test_run_lists_its_failures() {
+        let mut app = app();
+        app.send("go".into());
+        let long = (0..12).map(|n| format!("line {n}\n")).collect::<String>();
+        app.on_event(&tool_call(
+            "w",
+            "Write",
+            serde_json::json!({"file_path": "new.rs", "content": long}),
+        ));
+        app.on_event(&tool_result("w", "File created", false));
+        app.on_event(&tool_call(
+            "t",
+            "Bash",
+            serde_json::json!({"command": "cargo test"}),
+        ));
+        app.on_event(&tool_result(
+            "t",
+            "---- date::dst_gap stdout ----\n\
+             thread 'date::dst_gap' panicked at src/date.rs:141:9:\n\
+             test result: FAILED. 46 passed; 2 failed; 0 ignored",
+            true,
+        ));
+
+        let screen = screen(&mut app, 80, 16);
+
+        assert!(screen.contains("⏺ Write(new.rs)  +12"), "{screen}");
+        assert!(screen.contains("⎿  12 changed lines"), "{screen}");
+        assert!(screen.contains("⎿  46 passed · 2 failed"), "{screen}");
+        assert!(
+            screen.contains("✕ date::dst_gap  src/date.rs:141"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn the_wait_says_what_the_agent_does_in_the_words_of_the_language() {
+        let mut english = app();
+        english.send("go".into());
+        english.on_event(&tool_call(
+            "t",
+            "Bash",
+            serde_json::json!({"command": "cargo test -p tmrw-config", "description": "Running the tests of tmrw-config"}),
+        ));
+        let shown = screen(&mut english, 80, 10);
+        assert!(
+            shown.contains("Running the tests of tmrw-config · 0s · esc to interrupt"),
+            "{shown}"
+        );
+
+        let store = tmrw_config::SettingsStore::open(
+            tmrw_config::Schema::builtin(),
+            std::path::Path::new("/nowhere"),
+            std::path::Path::new("/nowhere"),
+        );
+        let mut french = app().with_settings(Arc::new(store), tmrw_config::Lang::Fr);
+        french.send("va".into());
+        french.on_event(&tool_call(
+            "r",
+            "Read",
+            serde_json::json!({"file_path": "src/date.rs"}),
+        ));
+        let shown = screen(&mut french, 80, 10);
+        assert!(
+            shown.contains("Lit date.rs · 0s · échap pour interrompre"),
+            "{shown}"
+        );
     }
 
     #[test]
@@ -1221,7 +1704,10 @@ mod tests {
 
         let screen = screen(&mut app, 80, 10);
 
-        assert!(screen.contains("working 0s · Esc to interrupt"), "{screen}");
+        assert!(
+            screen.contains("◐ Waiting for the model · 0s · esc to interrupt"),
+            "{screen}"
+        );
     }
 
     #[test]
@@ -1485,10 +1971,8 @@ mod tests {
 
         let screen = screen(&mut app, 100, 10);
 
-        assert!(
-            screen.contains("working 0s · Esc to interrupt · plan"),
-            "{screen}"
-        );
+        assert!(screen.contains("claude-sonnet-4-5 · plan"), "{screen}");
+        assert!(screen.contains("esc to interrupt"), "{screen}");
     }
 
     #[test]
@@ -1637,7 +2121,7 @@ mod tests {
         app.apply(Action::Submit);
         let working = screen(&mut app, 80, 8);
         assert!(
-            working.contains("working"),
+            working.contains("claude-sonnet-4-5 · default"),
             "a turn takes the row back: {working}"
         );
         assert!(!working.contains("branch main"), "{working}");

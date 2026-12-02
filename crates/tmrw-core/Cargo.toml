@@ -15,6 +15,7 @@ workspace = true
 getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+similar.workspace = true
 tmrw-context.workspace = true
 tmrw-hooks.workspace = true
 tmrw-provider.workspace = true

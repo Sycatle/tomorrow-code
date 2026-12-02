@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use tmrw_core::{Autocompact, ContextChange, Event};
+use tmrw_core::{Activity, Autocompact, ContextChange, EditDiff, Event, TestReport, TurnRecap};
 use tmrw_provider::{ContentBlock, Message, Role, ToolContent, Usage};
 
 use crate::shell::ShellOutput;
@@ -30,6 +30,11 @@ pub struct ToolCall {
     name: String,
     summary: String,
     state: ToolState,
+    activity: Activity,
+    /// What the call asks to change, for an edit.
+    diff: Option<EditDiff>,
+    /// What its output says of a test run, once it ended.
+    tests: Option<TestReport>,
 }
 
 impl ToolCall {
@@ -39,7 +44,26 @@ impl ToolCall {
             name: name.to_owned(),
             summary: summarize_input(name, input),
             state: ToolState::Running,
+            activity: Activity::of(name, input),
+            diff: EditDiff::of(name, input),
+            tests: None,
         }
+    }
+
+    pub fn activity(&self) -> &Activity {
+        &self.activity
+    }
+
+    /// The lines the edit changed, once it succeeded.
+    pub fn diff(&self) -> Option<&EditDiff> {
+        self.diff
+            .as_ref()
+            .filter(|_| matches!(self.state, ToolState::Done(_)))
+    }
+
+    /// What the test run the call made proved.
+    pub fn tests(&self) -> Option<&TestReport> {
+        self.tests.as_ref()
     }
 
     pub fn name(&self) -> &str {
@@ -56,6 +80,9 @@ impl ToolCall {
     }
 
     fn finish(&mut self, text: &str, is_error: bool, denied: bool) {
+        if matches!(self.activity, Activity::Running { .. }) && !denied {
+            self.tests = TestReport::read(text);
+        }
         self.state = match (is_error, denied) {
             (true, true) => ToolState::Denied(text.trim().to_owned()),
             (true, false) => ToolState::Failed(first_line(text)),
@@ -79,6 +106,116 @@ pub struct TurnSummary {
     pub elapsed: Option<Duration>,
 }
 
+/// How a turn ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Running,
+    Done,
+    Interrupted,
+    /// An error or a stopped prompt: the turn stays open, to be read.
+    Failed,
+}
+
+/// A prompt and what answered it, up to the entry that closed it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Turn {
+    /// The entry of the prompt; `None` for a turn nobody prompted (a report of the background).
+    head: Option<usize>,
+    /// One past the entry that closed it, once closed.
+    end: Option<usize>,
+    /// When it began, in Unix seconds, as the core told.
+    at: Option<u64>,
+    recap: TurnRecap,
+    outcome: Outcome,
+    summary: Option<TurnSummary>,
+}
+
+impl Turn {
+    fn new(head: Option<usize>) -> Self {
+        Self {
+            head,
+            end: None,
+            at: None,
+            recap: TurnRecap::default(),
+            outcome: Outcome::Running,
+            summary: None,
+        }
+    }
+
+    /// It began at `at`, in Unix seconds.
+    fn begin(&mut self, at: u64) {
+        self.at = Some(at);
+    }
+
+    /// It ended as `outcome`, its closing entry before `end`.
+    fn close(&mut self, end: usize, outcome: Outcome) {
+        self.end = Some(end);
+        self.outcome = outcome;
+    }
+
+    /// It ended well, having used what `summary` says.
+    fn finish(&mut self, end: usize, summary: TurnSummary) {
+        self.close(end, Outcome::Done);
+        self.summary = Some(summary);
+    }
+
+    pub fn at(&self) -> Option<u64> {
+        self.at
+    }
+
+    pub fn recap(&self) -> &TurnRecap {
+        &self.recap
+    }
+
+    pub fn outcome(&self) -> Outcome {
+        self.outcome
+    }
+
+    /// What it used, once it ended with its summary.
+    pub fn summary(&self) -> Option<&TurnSummary> {
+        self.summary.as_ref()
+    }
+}
+
+/// How an entry shows, as the turns fold and the reads group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Own,
+    /// The prompt of turn `.0`, open.
+    Heads(usize),
+    /// The prompt of turn `.0`, folded: one line for the whole turn.
+    Folds(usize),
+    /// Leads the reads and searches in a row that go on to entry `.0`.
+    Explores(usize),
+    /// Inside a group of reads or a folded turn: nothing of its own.
+    Inside,
+}
+
+/// What the view draws for an entry.
+#[derive(Debug, Clone, Copy)]
+pub enum Shown<'a> {
+    Entry(&'a Entry),
+    /// The prompt of a turn that shows whole.
+    Prompt(&'a str, &'a Turn),
+    /// A finished turn on one line: its prompt and its recap.
+    Folded(&'a str, &'a Turn),
+    /// Reads and searches in a row, the calls between `Thinking` entries.
+    Explored(&'a [Entry]),
+    /// The end of a turn that shows whole.
+    Ended(&'a Turn),
+    Hidden,
+}
+
+/// What the agent is doing, for the line that explains the wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Doing<'a> {
+    Tool(&'a Activity),
+    Thinking,
+    Writing,
+    /// Waits for the model to answer.
+    Waiting,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry {
     User(String),
@@ -92,7 +229,8 @@ pub enum Entry {
         level: Level,
         text: String,
     },
-    TurnEnd(TurnSummary),
+    /// Closes turn `.0`, which holds its summary.
+    TurnEnd(usize),
     /// The conversation goes on from a summary prepared while the person was away (ADR 0018):
     /// chapter `chapter` begins. `opaque`: the provider wrote it, and nobody can read it.
     Chapter {
@@ -122,6 +260,13 @@ pub struct Conversation {
     entries: Vec<Entry>,
     /// One per entry: how many times it changed, so a view can tell what it drew is stale.
     revisions: Vec<u64>,
+    /// One per entry: how it shows.
+    places: Vec<Place>,
+    turns: Vec<Turn>,
+    /// The turns before this one are folded, or stay open for good.
+    folded: usize,
+    /// The first and the last call of the reads and searches in a row so far.
+    exploring: Option<(usize, usize)>,
     open: Open,
     /// The message being received came as deltas: its complete form adds nothing.
     streamed: bool,
@@ -134,8 +279,39 @@ impl Conversation {
             model: model.to_owned(),
             entries: Vec::new(),
             revisions: Vec::new(),
+            places: Vec::new(),
+            turns: Vec::new(),
+            folded: 0,
+            exploring: None,
             open: Open::Nothing,
             streamed: false,
+        }
+    }
+
+    /// What the entry `at` shows as.
+    pub fn shown(&self, at: usize) -> Shown<'_> {
+        let entry = &self.entries[at];
+        match (self.places[at], entry) {
+            (Place::Inside, _) => Shown::Hidden,
+            (Place::Explores(last), _) => Shown::Explored(&self.entries[at..=last]),
+            (Place::Heads(turn), Entry::User(text)) => Shown::Prompt(text, &self.turns[turn]),
+            (Place::Folds(turn), Entry::User(text)) => Shown::Folded(text, &self.turns[turn]),
+            (_, Entry::TurnEnd(turn)) => Shown::Ended(&self.turns[*turn]),
+            _ => Shown::Entry(entry),
+        }
+    }
+
+    /// What the agent is doing now: the call that runs last, else what the model streams.
+    pub fn doing(&self) -> Doing<'_> {
+        let running = self.entries.iter().rev().find_map(|entry| match entry {
+            Entry::Tool(call) if call.state == ToolState::Running => Some(call.activity()),
+            _ => None,
+        });
+        match (running, self.open) {
+            (Some(activity), _) => Doing::Tool(activity),
+            (None, Open::Thinking) => Doing::Thinking,
+            (None, Open::Text) => Doing::Writing,
+            (None, Open::Nothing) => Doing::Waiting,
         }
     }
 
@@ -157,9 +333,54 @@ impl Conversation {
         self.entries.is_empty()
     }
 
-    /// What the user typed.
+    /// What the user typed: a turn begins, and the turns before it that ended fold.
     pub fn say(&mut self, text: String) {
+        if let Some(turn) = self.turns.last_mut()
+            && turn.end.is_none()
+        {
+            // A replayed turn has no end: the next prompt closes it.
+            turn.close(self.entries.len(), Outcome::Done);
+        }
+        self.fold();
+        let at = self.entries.len();
+        self.turns.push(Turn::new(Some(at)));
         self.push(Entry::User(text));
+        self.places[at] = Place::Heads(self.turns.len() - 1);
+    }
+
+    /// Folds the turns that ended, but for one that failed.
+    fn fold(&mut self) {
+        while let Some(turn) = self.turns.get(self.folded) {
+            let (Some(head), Some(end)) = (turn.head, turn.end) else {
+                if turn.end.is_none() {
+                    return;
+                }
+                self.folded += 1;
+                continue;
+            };
+            if turn.outcome != Outcome::Failed {
+                self.places[head] = Place::Folds(self.folded);
+                self.revisions[head] += 1;
+                for at in head + 1..end {
+                    self.places[at] = Place::Inside;
+                    self.revisions[at] += 1;
+                }
+            }
+            self.folded += 1;
+        }
+    }
+
+    /// The turn that runs, if one does.
+    fn running(&mut self) -> Option<&mut Turn> {
+        self.turns.last_mut().filter(|turn| turn.end.is_none())
+    }
+
+    /// Ends the turn that runs as `outcome`, after its closing entry.
+    fn end_turn(&mut self, outcome: Outcome) {
+        let end = self.entries.len();
+        if let Some(turn) = self.running() {
+            turn.close(end, outcome);
+        }
     }
 
     pub fn notice(&mut self, level: Level, text: impl Into<String>) {
@@ -247,13 +468,33 @@ impl Conversation {
                 denied,
                 ..
             } => self.finish_tool(id, content, *is_error, *denied),
+            Event::TurnStarted { at, .. } => {
+                if self.running().is_none() {
+                    // A turn nobody prompted: a report of the background.
+                    self.turns.push(Turn::new(None));
+                }
+                if let Some(turn) = self.running() {
+                    turn.begin(*at);
+                    if let Some(head) = turn.head {
+                        self.touch(head);
+                    }
+                }
+            }
             Event::TurnEnd { usage, .. } => {
                 self.close_turn();
-                self.push(Entry::TurnEnd(TurnSummary {
+                let summary = TurnSummary {
                     usage: *usage,
                     cost: usage.cost_usd(&self.model),
                     elapsed,
-                }));
+                };
+                match self.turns.len().checked_sub(1) {
+                    Some(turn) if self.turns[turn].end.is_none() => {
+                        self.push(Entry::TurnEnd(turn));
+                        let end = self.entries.len();
+                        self.turns[turn].finish(end, summary);
+                    }
+                    _ => {}
+                }
             }
             Event::BackgroundResult {
                 content, is_error, ..
@@ -343,24 +584,48 @@ impl Conversation {
             Event::Interrupted { .. } => {
                 self.close_turn();
                 self.notice(Level::Info, "Interrupted");
+                self.end_turn(Outcome::Interrupted);
             }
             // The prompt never reached the model: it ends like an error.
             Event::PromptStopped { message, .. } => {
                 self.close_turn();
                 self.notice(Level::Error, message.clone());
+                self.end_turn(Outcome::Failed);
             }
             Event::HookWarning { message, .. } => self.notice(Level::Warning, message.clone()),
             Event::Error { kind, message, .. } => {
                 self.close_turn();
                 self.notice(Level::Error, format!("{kind:?}: {message}"));
+                self.end_turn(Outcome::Failed);
             }
         }
     }
 
     fn push(&mut self, entry: Entry) {
         self.open = Open::Nothing;
+        let at = self.entries.len();
+        let explores = matches!(&entry, Entry::Tool(call) if call.activity.explores());
+        let thinks = matches!(entry, Entry::Thinking { .. });
         self.entries.push(entry);
         self.revisions.push(0);
+        self.places.push(Place::Own);
+        match (explores, self.exploring) {
+            (true, Some((first, _))) => {
+                self.places[first] = Place::Explores(at);
+                self.revisions[first] += 1;
+                for inside in first + 1..=at {
+                    if self.places[inside] != Place::Inside {
+                        self.places[inside] = Place::Inside;
+                        self.revisions[inside] += 1;
+                    }
+                }
+                self.exploring = Some((first, at));
+            }
+            (true, None) => self.exploring = Some((at, at)),
+            // A thought between two reads is part of the exploring.
+            (false, _) if thinks => {}
+            (false, _) => self.exploring = None,
+        }
     }
 
     fn touch(&mut self, at: usize) {
@@ -417,9 +682,28 @@ impl Conversation {
                 Entry::Tool(call) if call.id == id => Some((at, call)),
                 _ => None,
             });
-        if let Some((at, call)) = found {
-            call.finish(&content.text(), is_error, denied);
-            self.touch(at);
+        let Some((at, call)) = found else {
+            return;
+        };
+        call.finish(&content.text(), is_error, denied);
+        let diff = call.diff().cloned();
+        let tests = call.tests().cloned();
+        self.touch(at);
+        // The leader of a group of reads draws its members.
+        if let Some(first) = self.places[..at]
+            .iter()
+            .rposition(|place| *place != Place::Inside)
+            && matches!(self.places[first], Place::Explores(last) if last >= at)
+        {
+            self.touch(first);
+        }
+        if let Some(turn) = self.turns.last_mut() {
+            if let Some(diff) = &diff {
+                turn.recap.edited(diff);
+            }
+            if let Some(tests) = &tests {
+                turn.recap.tested(tests);
+            }
         }
     }
 
@@ -662,6 +946,7 @@ mod tests {
     #[test]
     fn the_end_of_a_turn_carries_the_usage_and_the_cost() {
         let mut conversation = Conversation::new("claude-sonnet-4-5");
+        conversation.say("go".into());
         let usage = Usage {
             input_tokens: 1_000_000,
             output_tokens: 0,
@@ -676,9 +961,10 @@ mod tests {
             Some(Duration::from_secs(3)),
         );
 
-        let Entry::TurnEnd(summary) = &conversation.entries()[0] else {
+        let Shown::Ended(turn) = conversation.shown(1) else {
             panic!("no summary")
         };
+        let summary = turn.summary().unwrap();
         assert_eq!(summary.usage, usage);
         assert!(summary.cost.is_some_and(|cost| cost > 0.0));
         assert_eq!(summary.elapsed, Some(Duration::from_secs(3)));
@@ -736,6 +1022,26 @@ mod tests {
             "a new entry after the call"
         );
         assert_eq!(conversation.revision(2), 0);
+    }
+
+    #[test]
+    fn a_replayed_session_folds_every_turn_but_the_last() {
+        let user = |text: &str| Message {
+            role: Role::User,
+            content: vec![ContentBlock::Text { text: text.into() }],
+        };
+        let answer = Message {
+            role: Role::Assistant,
+            content: vec![ContentBlock::Text { text: "ok".into() }],
+        };
+        let mut conversation = Conversation::new("m");
+
+        conversation.replay(&[user("one"), answer.clone(), user("two"), answer]);
+
+        assert!(matches!(conversation.shown(0), Shown::Folded("one", _)));
+        assert!(matches!(conversation.shown(1), Shown::Hidden));
+        assert!(matches!(conversation.shown(2), Shown::Prompt("two", _)));
+        assert!(matches!(conversation.shown(3), Shown::Entry(_)));
     }
 
     #[test]

@@ -245,11 +245,11 @@ impl Harness {
         }
     }
 
-    /// The next event, cache turns skipped.
+    /// The next event, cache turns and the start of a turn skipped.
     async fn next_raw(&mut self) -> Event {
         loop {
             let event = self.next_any().await;
-            if !matches!(event, Event::CacheTurn { .. }) {
+            if !matches!(event, Event::CacheTurn { .. } | Event::TurnStarted { .. }) {
                 return event;
             }
         }
@@ -277,6 +277,24 @@ impl Harness {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn a_turn_starts_with_its_time() {
+    let provider = ScriptedProvider::new(vec![text_reply("Hello!", 10, 3)]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Harness::start(provider, dir.path(), None);
+
+    core.prompt("hi").await;
+
+    let Event::TurnStarted { at, .. } = core.next_any().await else {
+        panic!("the turn starts first");
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert!(now.abs_diff(at) < 60, "{at} is now");
 }
 
 #[tokio::test]

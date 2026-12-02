@@ -162,6 +162,8 @@ pub struct App {
     /// The command a slash command asks of the core, taken by the submission that ran it.
     asked: Option<Command>,
     theme: Theme,
+    /// The language of the words of the screen.
+    lang: Lang,
     keymap: Keymap,
     /// What runs the commands typed after `!`, when the host has one.
     shell: Option<Arc<dyn Shell>>,
@@ -232,6 +234,7 @@ impl App {
             switch: None,
             asked: None,
             theme: Theme::default(),
+            lang: Lang::En,
             keymap: Keymap::default(),
             shell: None,
             commands: None,
@@ -255,6 +258,11 @@ impl App {
     pub fn with_theme(mut self, theme: Theme) -> Self {
         self.theme = theme;
         self
+    }
+
+    /// The language of the words of the screen.
+    pub fn lang(&self) -> Lang {
+        self.lang
     }
 
     pub fn theme(&self) -> Theme {
@@ -383,6 +391,7 @@ impl App {
     /// Gives `/config` the settings files to work on, and the language of their labels.
     #[must_use]
     pub fn with_settings(mut self, settings: Arc<SettingsStore>, lang: Lang) -> Self {
+        self.lang = lang;
         self.settings = Some((settings, lang));
         self
     }

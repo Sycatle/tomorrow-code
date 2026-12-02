@@ -445,6 +445,8 @@ impl Turns {
                 // The headless run has no one to ask: the permissions refuse, or put the call to
                 // the `--permission-prompt-tool`, before they would.
                 Event::PermissionRequest { .. } => {}
+                // `claude -p` has no such event.
+                Event::TurnStarted { .. } => {}
                 Event::CacheTurn { turn: cached, .. } => {
                     if stream {
                         emit(out, &output::cache_turn(&self.session_id, &cached))?;

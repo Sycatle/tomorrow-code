@@ -663,6 +663,14 @@ impl Session {
     /// Runs provider calls and tools until the model stops asking for tools. Returns the event
     /// that closes the turn: `TurnEnd` or `Error`.
     pub(crate) async fn run_turn(&mut self) -> Result<Event, Closed> {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        self.emit(Event::TurnStarted {
+            session_id: self.id.clone(),
+            at,
+        })
+        .await?;
         let mut usage = Usage::default();
         // The model called tools since a `Stop` hook last sent it back.
         let mut tools_since_stop = false;

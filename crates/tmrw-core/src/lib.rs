@@ -13,6 +13,7 @@ mod edit;
 mod effort;
 mod history;
 mod hooked;
+mod narrative;
 mod outputs;
 mod relay;
 mod reminders;
@@ -37,6 +38,9 @@ pub use chapter::chapter_text;
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
 pub use hooked::{ModelSwitch, PromptStop, SessionStart};
+pub use narrative::{
+    Activity, Change, DiffLine, EditDiff, FileChange, TestFailure, TestReport, TurnRecap,
+};
 pub use outputs::BoundedOutputs;
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
 pub use subagent::{Child, Inherited, SubagentHost, Subagents};
@@ -217,6 +221,11 @@ pub enum Event {
     ThinkingDelta {
         session_id: SessionId,
         text: String,
+    },
+    /// A turn begins, at `at` (Unix time in seconds): the time a host shows beside its prompt.
+    TurnStarted {
+        session_id: SessionId,
+        at: u64,
     },
     /// The provider began to answer a call: what it reads from the cache and writes to it is in
     /// `usage`, the output not yet. A provider that cannot tell sends none.
