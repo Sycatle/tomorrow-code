@@ -1014,3 +1014,8 @@ rythme des fenêtres de quota, tranchées ensuite : `12C 13B`).
   l'heure prévue (« at this pace: limit at 16:40, 50m before the reset »).
 - **Quand le pied montre le quota :** aux seuils fixes (70, 85, 95 %), ou dès que la projection atteint la limite
   avant la remise à zéro, en ambre avec l'heure prévue.
+- **File stricte** (2026-12-02) : un message tapé pendant un tour réoriente l'agent au prochain point sûr ; Ctrl-Q le
+  met plutôt en file stricte, envoyé après la fin du tour (le pied l'indique pendant que l'agent travaille).
+  Les messages restés en file à la fin d'un tour partent ensemble, fusionnés en un seul, comme dans Claude Code.
+- **Coût dans le pied :** pas avant les budgets de la phase 3 ; d'ici là, le coût est dans le bilan de chaque tour,
+  le bilan de session et `/cost`.
