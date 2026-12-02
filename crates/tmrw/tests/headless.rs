@@ -2251,6 +2251,60 @@ async fn the_agents_of_the_command_line_replace_those_of_the_project() {
 }
 
 #[tokio::test]
+async fn the_main_conversation_runs_as_the_agent_of_dash_dash_agent() {
+    let sandbox = Sandbox::new();
+    std::fs::create_dir_all(sandbox.work().join(".claude/agents")).unwrap();
+    std::fs::write(
+        sandbox.work().join(".claude/agents/reviewer.md"),
+        "---\nname: reviewer\ndescription: Reviews\ntools: Read, Grep\nmodel: haiku\n---\nYou are the reviewer.\n",
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![text_reply("Done.")]);
+
+    let outcome = sandbox
+        .run(
+            &[
+                "review it",
+                "--model",
+                "claude-opus-5-5",
+                "--agent",
+                "reviewer",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let request = &provider.requests()[0];
+    assert_eq!(request.model, "claude-opus-5-5", "--model wins");
+    assert!(
+        request.system.starts_with("You are the reviewer."),
+        "{}",
+        request.system
+    );
+    assert_eq!(tool_names(request), ["Read", "Grep"]);
+
+    let provider = Scripted::new(vec![text_reply("Done.")]);
+    sandbox
+        .run(&["review it", "--agent", "reviewer"], &provider)
+        .await;
+    assert_eq!(provider.requests()[0].model, "claude-haiku-5-5");
+
+    let provider = Scripted::new(vec![text_reply("Done.")]);
+    let outcome = sandbox
+        .run(&["review it", "--agent", "nobody"], &provider)
+        .await;
+    assert_ne!(outcome.code, 0);
+    assert!(
+        outcome
+            .err
+            .contains("--agent 'nobody' not found. Available agents: "),
+        "{}",
+        outcome.err
+    );
+}
+
+#[tokio::test]
 async fn an_agent_stops_at_its_max_turns_and_one_marked_background_never_waits() {
     let sandbox = Sandbox::new();
     std::fs::create_dir_all(sandbox.work().join(".claude/agents")).unwrap();

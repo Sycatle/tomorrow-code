@@ -23,6 +23,7 @@ use tmrw_tools::{
 };
 
 use super::hooks::{ScopedSkill, TaskEvents, ToolHooks};
+use super::main_agent::MainAgent;
 use super::permissions::{Guard, Guarded};
 use super::selection::ToolSelection;
 use super::services::Services;
@@ -49,6 +50,8 @@ pub struct Target {
     pub environment: Environment,
     /// Takes out, for the main conversation and the subagents, the tools the model is not shown.
     pub selection: ToolSelection,
+    /// The agent of `--agent`: the main conversation keeps only its tools.
+    pub main_agent: Option<MainAgent>,
     /// `--max-turns`: the model calls of the main conversation, and of each subagent.
     pub max_turns: Option<u32>,
     /// What judges the `agent` hooks: it runs them as subagents of the session.
@@ -315,6 +318,7 @@ pub fn registry(
     // `ToolSearch`), not only their names, which are all `adopt_specs` checks.
     let specs: Mutex<HashMap<String, ToolSpecs>> = Mutex::default();
     let output = target.output;
+    let main_agent = target.main_agent;
     let factory: ToolFactory = Arc::new(move || {
         // The factory lives as long as the session: it keeps the forker its skills reach.
         let _ = &forker;
@@ -325,6 +329,9 @@ pub fn registry(
         }
         if active.profile.tools() == ToolSet::Full {
             tools.register_shared(task.clone());
+        }
+        if let Some(agent) = &main_agent {
+            agent.restrict(&mut tools);
         }
         let capabilities = host.provider.capabilities(&active.model);
         tools.enable_tool_search(capabilities.deferred_tools);

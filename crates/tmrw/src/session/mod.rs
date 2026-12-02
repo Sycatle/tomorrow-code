@@ -16,6 +16,7 @@ mod hooks;
 mod hosts;
 mod interface;
 mod judge;
+mod main_agent;
 mod memory;
 mod output_style;
 mod permissions;
@@ -289,6 +290,16 @@ impl Harness {
         if let Some(agents) = &cli.agents {
             warnings.extend(extensions.add_cli_agents(agents, &env.cwd, cli.print));
         }
+        let main_agent = cli
+            .agent
+            .as_deref()
+            .map(|name| main_agent::MainAgent::pick(&extensions.agents, name))
+            .transpose()?;
+        // The agent's model, unless `--model` names one.
+        let model = match (&cli.model, &main_agent) {
+            (None, Some(agent)) => agent.model(&model).unwrap_or(model),
+            _ => model,
+        };
         // `--disable-slash-commands` turns every skill and command off, as in Claude Code.
         if cli.disable_slash_commands {
             extensions.skills = Skills::default();
@@ -592,7 +603,10 @@ impl Harness {
         let framing = Arc::new(Framing {
             profiles,
             system: SystemPrompt::new(
-                cli.system_prompt.clone(),
+                cli.system_prompt.clone().or_else(|| {
+                    let agent = main_agent.as_ref()?;
+                    Some(agent.prompt(config_dir.as_deref(), &env.cwd))
+                }),
                 &cwd,
                 [cli.append_system_prompt.clone(), services.note()]
                     .into_iter()
@@ -619,6 +633,7 @@ impl Harness {
                 context: context.clone(),
                 environment: environment.clone(),
                 selection,
+                main_agent,
                 max_turns: cli.max_turns,
                 judge,
                 output,

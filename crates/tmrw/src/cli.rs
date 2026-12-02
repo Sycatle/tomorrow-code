@@ -207,6 +207,10 @@ pub struct Cli {
     #[arg(long)]
     pub disable_slash_commands: bool,
 
+    /// Agent for the current session: its prompt, tools and model
+    #[arg(long, value_name = "AGENT")]
+    pub agent: Option<String>,
+
     /// JSON object defining custom agents, or with --print the path to a file that holds one
     /// (e.g. '{"reviewer": {"description": "Reviews code", "prompt": "You are a code reviewer"}}')
     #[arg(long, value_name = "JSON-OR-FILE")]
