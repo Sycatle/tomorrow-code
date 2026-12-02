@@ -5,10 +5,12 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tmrw_core::{
-    Activity, Autocompact, ContextChange, Delivery, EditDiff, Event, Plan, TestReport, TurnRecap,
+    Activity, Autocompact, Change, ContextChange, Delivery, EditDiff, Event, Plan, TestReport,
+    TurnRecap,
 };
 use tmrw_provider::{ContentBlock, Message, Role, ToolContent, Usage};
 
+use crate::editor::Place as EditorPlace;
 use crate::shell::ShellOutput;
 
 /// How a tool call stands. A call the turn left behind (interrupted, failed) is `Cancelled`, never
@@ -465,6 +467,50 @@ impl Conversation {
             (Entry::Notice { level, .. }, _) => *level == Level::Error,
             (Entry::Command { output, .. }, _) => output.as_ref().is_some_and(|output| !output.ok),
             _ => false,
+        }
+    }
+
+    /// The file of entry `at` and its line, for the editor: where its tests first failed, the
+    /// line an edit wrote, the file a call read or edited; `None` for an entry with no file.
+    pub(crate) fn place(&self, at: usize) -> Option<EditorPlace> {
+        let Entry::Tool(call) = self.entries.get(at)? else {
+            return None;
+        };
+        let failed = call.tests.iter().flat_map(TestReport::failures);
+        if let Some(place) = failed
+            .filter_map(|failure| failure.location.as_deref())
+            .find_map(EditorPlace::located)
+        {
+            return Some(place);
+        }
+        if let Some(diff) = &call.diff {
+            let written = diff
+                .lines()
+                .iter()
+                .find(|line| line.change == Change::Added && !line.text.trim().is_empty());
+            return Some(match written {
+                Some(line) => EditorPlace::holding(diff.path(), &line.text),
+                None => EditorPlace::file(diff.path()),
+            });
+        }
+        match &call.activity {
+            Activity::Reading { path } | Activity::Editing { path } => {
+                Some(EditorPlace::file(path))
+            }
+            _ => None,
+        }
+    }
+
+    /// The prompt of the turn entry `at` belongs to, as it was typed; `None` before the first
+    /// prompt, and for a turn nobody prompted.
+    pub(crate) fn prompt_of(&self, at: usize) -> Option<&str> {
+        let head = self.turns.iter().rev().find_map(|turn| {
+            let head = turn.head.filter(|head| *head <= at)?;
+            turn.end.is_none_or(|end| at < end).then_some(head)
+        })?;
+        match &self.entries[head] {
+            Entry::User(text) => Some(text),
+            _ => None,
         }
     }
 

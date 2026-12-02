@@ -55,8 +55,12 @@ const RESUME_KEYS: Localized = Localized::new(
     "enter resume · ↑↓ choose · /resume all",
 );
 const TRANSCRIPT_KEYS: Localized = Localized::new(
-    "↑↓ j/k élément · [ ] tours · n/N échecs · entrée replie · y copie · ctrl+o ferme",
-    "↑↓ j/k item · [ ] turns · n/N failures · enter folds · y copies · ctrl+o closes",
+    "↑↓ j/k élément · [ ] tours · n/N échecs · entrée replie · e édite · y copie · r relance · ctrl+o ferme",
+    "↑↓ j/k item · [ ] turns · n/N failures · enter folds · e edits · y copies · r reruns · ctrl+o closes",
+);
+const EDITOR_FAILED: Localized = Localized::new(
+    "L'éditeur n'a pas fini normalement : {}",
+    "The editor did not end well: {}",
 );
 const JUST_NOW: Localized = Localized::new("à l'instant", "just now");
 const MINUTES_AGO: Localized = Localized::new("il y a {} min", "{} min ago");
@@ -260,6 +264,11 @@ pub fn resume(lang: Lang) -> &'static str {
 /// The keys of the last sessions under the welcome.
 pub fn resume_keys(lang: Lang) -> &'static str {
     RESUME_KEYS.get(lang)
+}
+
+/// The user's editor could not start, or ended with an error.
+pub fn editor_failed(lang: Lang, error: &str) -> String {
+    fill(EDITOR_FAILED, lang, error)
 }
 
 /// The keys of Ctrl+O, while it is open.

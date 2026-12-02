@@ -2,11 +2,15 @@
 
 use ratatui::text::Line;
 
+use crate::links::Link;
+
 #[derive(Debug)]
 struct Slot {
     width: usize,
     revision: u64,
     lines: Vec<Line<'static>>,
+    /// The paths the lines show.
+    links: Vec<Link>,
 }
 
 /// One slot per entry. A slot is rebuilt only when the width or the revision of its entry no
@@ -18,13 +22,13 @@ pub struct LineCache {
 
 impl LineCache {
     /// Makes the slot of entry `at` current, building it with `build` if it is stale, and returns
-    /// how many lines it holds.
+    /// how many lines it holds. `build` notes the paths of its lines in the list it is given.
     pub fn fit(
         &mut self,
         at: usize,
         width: usize,
         revision: u64,
-        build: impl FnOnce() -> Vec<Line<'static>>,
+        build: impl FnOnce(&mut Vec<Link>) -> Vec<Line<'static>>,
     ) -> usize {
         if self.slots.len() <= at {
             self.slots.resize_with(at + 1, || None);
@@ -33,12 +37,14 @@ impl LineCache {
         match slot {
             Some(slot) if slot.width == width && slot.revision == revision => slot.lines.len(),
             _ => {
-                let lines = build();
+                let mut links = Vec::new();
+                let lines = build(&mut links);
                 let len = lines.len();
                 *slot = Some(Slot {
                     width,
                     revision,
                     lines,
+                    links,
                 });
                 len
             }
@@ -62,6 +68,14 @@ impl LineCache {
             .and_then(Option::as_ref)
             .map_or(&[], |slot| &slot.lines)
     }
+
+    /// The paths the lines of entry `at` show, as of the last [`fit`](Self::fit).
+    pub(crate) fn links(&self, at: usize) -> &[Link] {
+        self.slots
+            .get(at)
+            .and_then(Option::as_ref)
+            .map_or(&[], |slot| &slot.links)
+    }
 }
 
 #[cfg(test)]
@@ -78,7 +92,7 @@ mod tests {
     fn a_slot_is_built_once_while_nothing_changes() {
         let mut cache = LineCache::default();
         let builds = Cell::new(0);
-        let build = || {
+        let build = |_: &mut Vec<Link>| {
             builds.set(builds.get() + 1);
             lines(2)
         };
@@ -98,17 +112,17 @@ mod tests {
             builds.set(builds.get() + 1);
             lines(count)
         };
-        cache.fit(0, 80, 0, || build(1));
-        cache.fit(1, 80, 0, || build(1));
+        cache.fit(0, 80, 0, |_| build(1));
+        cache.fit(1, 80, 0, |_| build(1));
         assert_eq!(builds.get(), 2);
 
-        cache.fit(0, 80, 0, || build(1));
-        cache.fit(1, 80, 1, || build(3));
+        cache.fit(0, 80, 0, |_| build(1));
+        cache.fit(1, 80, 1, |_| build(3));
         assert_eq!(builds.get(), 3, "the revision of entry 1 changed");
         assert_eq!(cache.lines(1).len(), 3);
 
-        cache.fit(0, 40, 0, || build(1));
-        cache.fit(1, 40, 1, || build(3));
+        cache.fit(0, 40, 0, |_| build(1));
+        cache.fit(1, 40, 1, |_| build(3));
         assert_eq!(builds.get(), 5, "a new width rebuilds every slot");
     }
 

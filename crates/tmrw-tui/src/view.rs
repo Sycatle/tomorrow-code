@@ -8,13 +8,14 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use tmrw_config::Lang;
-use tmrw_core::{Change, RuleScope, Severity, StepState, Topic};
+use tmrw_core::{Activity, Change, RuleScope, Severity, StepState, Topic};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Hint};
 use crate::config_panel::{Emphasis, Screen};
 use crate::conversation::{Entry, Level, Outcome, Shown, ToolCall, ToolState, Turn};
 use crate::inquiry::{self, Form, Page};
+use crate::links::Link;
 use crate::mode::ModeBadge;
 use crate::narration;
 use crate::permission::{CallChoice, Choice, EnterChoice, PlanChoice};
@@ -37,6 +38,7 @@ const ENTER_PLAN: [&str; 7] = [
 ];
 
 pub fn render(app: &mut App, frame: &mut Frame) {
+    app.begin_frame();
     let area = frame.area();
     let width = area.width.saturating_sub(2) as usize;
     let (input_lines, cursor, max_rows) = if app.dialog().is_open() {
@@ -78,7 +80,9 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         draw_details(app, frame, conversation);
     } else {
         draw_conversation(app, frame, conversation);
-        draw_suggestions(app, frame, conversation);
+        if let Some(list) = draw_suggestions(app, frame, conversation) {
+            app.cover(list);
+        }
     }
     frame.render_widget(Paragraph::new(stack), wait);
     draw_input(frame, input, input_lines, cursor, app.theme());
@@ -86,6 +90,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         Paragraph::new(status_line(app, status.width as usize)),
         status,
     );
+    app.drawn(frame.buffer_mut());
 }
 
 fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
@@ -102,13 +107,13 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
     let theme = app.theme();
     let lang = app.lang();
     let cursor = app.transcript_cursor();
-    let (conversation, cache, viewport) = app.render_parts();
+    let (conversation, cache, viewport, links) = app.render_parts();
     let mut starts = Vec::with_capacity(conversation.entries().len());
     let mut total = 0;
     for at in 0..conversation.entries().len() {
         starts.push(total);
-        total += cache.fit(at, width, conversation.revision(at), || {
-            shown_lines(conversation.shown(at), width, theme, lang)
+        total += cache.fit(at, width, conversation.revision(at), |links| {
+            shown_lines(conversation.shown(at), width, theme, lang, links)
         });
     }
     if let Some((at, true)) = cursor {
@@ -127,6 +132,12 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
         }
         let from = first.saturating_sub(*start);
         let to = lines.len().min(end - start);
+        for link in cache.links(at) {
+            if (from..to).contains(&link.row()) {
+                let y = area.y + (start + link.row() - first) as u16;
+                links.mark(area.x, y, area.right(), link);
+            }
+        }
         match cursor {
             // The element under the cursor of Ctrl+O is tinted whole, its blank row aside.
             Some((cursor, _)) if cursor == at => {
@@ -310,14 +321,13 @@ fn draw_picker(app: &mut App, frame: &mut Frame, area: Rect) {
 }
 
 /// The suggestions over the bottom of the conversation, right above the input.
-fn draw_suggestions(app: &App, frame: &mut Frame, area: Rect) {
-    let Some(suggestions) = app.suggestions() else {
-        return;
-    };
+/// Returns where the list is, over the conversation.
+fn draw_suggestions(app: &App, frame: &mut Frame, area: Rect) -> Option<Rect> {
+    let suggestions = app.suggestions()?;
     let items = suggestions.items();
     let height = (items.len() as u16).min(area.height);
     if height == 0 {
-        return;
+        return None;
     }
     let theme = app.theme();
     let list = Rect::new(area.x, area.bottom() - height, area.width, height);
@@ -348,6 +358,7 @@ fn draw_suggestions(app: &App, frame: &mut Frame, area: Rect) {
         .collect();
     frame.render_widget(Clear, list);
     frame.render_widget(Paragraph::new(rows), list);
+    Some(list)
 }
 
 /// The screen of the first launch or the settings, over the conversation.
@@ -479,10 +490,17 @@ fn welcome(app: &App, width: usize) -> Vec<Line<'static>> {
 const COMMAND_ROWS: usize = 30;
 
 /// The rows of one entry as it shows, with the blank row that separates it from the next.
-fn shown_lines(shown: Shown<'_>, width: usize, theme: Theme, lang: Lang) -> Vec<Line<'static>> {
+/// The lines of an entry as it shows; the paths they show go to `links`.
+fn shown_lines(
+    shown: Shown<'_>,
+    width: usize,
+    theme: Theme,
+    lang: Lang,
+    links: &mut Vec<Link>,
+) -> Vec<Line<'static>> {
     match shown {
         Shown::Hidden => Vec::new(),
-        Shown::Entry(entry) => entry_lines(entry, width, theme, lang),
+        Shown::Entry(entry) => entry_lines(entry, width, theme, lang, links),
         Shown::Prompt(text, turn) => {
             let mut lines = block(text, width, "› ", Style::new().bold());
             if let (Some(at), Some(first)) = (turn.at(), lines.first_mut()) {
@@ -632,7 +650,13 @@ fn fit_names(files: &[&str], searches: &[String], width: usize) -> String {
 }
 
 /// The rows of one entry, with the blank row that separates it from the next.
-fn entry_lines(entry: &Entry, width: usize, theme: Theme, lang: Lang) -> Vec<Line<'static>> {
+fn entry_lines(
+    entry: &Entry,
+    width: usize,
+    theme: Theme,
+    lang: Lang,
+    links: &mut Vec<Link>,
+) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     match entry {
         Entry::User(text) => lines.extend(block(text, width, "› ", Style::new().bold())),
@@ -640,7 +664,7 @@ fn entry_lines(entry: &Entry, width: usize, theme: Theme, lang: Lang) -> Vec<Lin
         Entry::Thinking { chars } => {
             lines.push(dim(format!("  ✻ thinking ({chars} characters)"), theme));
         }
-        Entry::Tool(call) => lines.extend(tool_lines(call, width, theme, lang)),
+        Entry::Tool(call) => lines.extend(tool_lines(call, width, theme, lang, links)),
         Entry::Notice { level, text } => {
             lines.extend(block(text, width, "  ", notice_style(*level, theme)));
         }
@@ -729,7 +753,13 @@ const DIFF_ROWS: usize = 8;
 /// The most failed tests listed under a test run.
 const FAILURE_ROWS: usize = 5;
 
-fn tool_lines(call: &ToolCall, width: usize, theme: Theme, lang: Lang) -> Vec<Line<'static>> {
+fn tool_lines(
+    call: &ToolCall,
+    width: usize,
+    theme: Theme,
+    lang: Lang,
+    links: &mut Vec<Link>,
+) -> Vec<Line<'static>> {
     let (mark, color) = match call.state() {
         ToolState::Running => ("⏺", theme.warn),
         ToolState::Done(_) => ("⏺", theme.ok),
@@ -783,6 +813,15 @@ fn tool_lines(call: &ToolCall, width: usize, theme: Theme, lang: Lang) -> Vec<Li
         Span::styled(mark, Style::new().fg(color)),
         Span::raw(format!(" {text}")),
     ];
+    // The path of a read or an edit, when it shows whole, after ` Update(` in the last span.
+    let opening = format!(" {name}(");
+    if let Activity::Reading { path } | Activity::Editing { path } = call.activity()
+        && clean(call.summary()) == *path
+        && first[2].content.starts_with(&format!("{opening}{path})"))
+    {
+        let column = spans_width(&first[..2]) + opening.width();
+        links.extend(Link::new(0, column, path.width(), path));
+    }
     first.extend(counts.into_iter().flatten());
     let mut lines = vec![Line::from(first)];
     if let ToolState::Denied(reason) = call.state() {
@@ -793,9 +832,15 @@ fn tool_lines(call: &ToolCall, width: usize, theme: Theme, lang: Lang) -> Vec<Li
         lines.extend(diff_lines(diff.lines(), width, theme, lang));
     }
     if let Some(tests) = tests {
-        lines.extend(test_lines(tests, width, theme, lang));
+        let first = lines.len();
+        lines.extend(test_lines(tests, width, theme, lang, first, links));
     }
     lines
+}
+
+/// How many columns `spans` take.
+fn spans_width(spans: &[Span<'_>]) -> usize {
+    spans.iter().map(|span| span.content.width()).sum()
 }
 
 /// The lines of an edit under its call, each on its tint, up to [`DIFF_ROWS`]; a longer diff
@@ -836,11 +881,14 @@ fn diff_lines(
 }
 
 /// What a test run proved: `46 passed · 2 failed`, then the failures with their `file:line`.
+/// The lines start at row `first` of their entry; the files of the failures go to `links`.
 fn test_lines(
     tests: &tmrw_core::TestReport,
     width: usize,
     theme: Theme,
     lang: Lang,
+    first: usize,
+    links: &mut Vec<Link>,
 ) -> Vec<Line<'static>> {
     let (passed, failed) = narration::tests(lang, tests.passed(), tests.failed());
     let mut head = vec![
@@ -860,6 +908,17 @@ fn test_lines(
             Span::raw(format!(" {name}")),
         ];
         if let Some(location) = &failure.location {
+            let file = location.split(':').next().unwrap_or_default();
+            // After the spans so far and the two blanks that lead the location.
+            let column = spans_width(&spans) + 2;
+            if column + location.width() <= width && clean(location) == *location {
+                links.extend(Link::new(
+                    first + lines.len(),
+                    column,
+                    location.width(),
+                    file,
+                ));
+            }
             spans.push(Span::styled(
                 format!("  {}", clean(location)),
                 Style::new()
@@ -2167,6 +2226,128 @@ mod tests {
         assert!(
             row.starts_with("▸ add the --agents flag"),
             "the turn folds again: {row}"
+        );
+    }
+
+    const FAILED_RUN: &str = "\
+test date::dst_gap ... FAILED
+
+failures:
+
+---- date::dst_gap stdout ----
+
+thread 'date::dst_gap' panicked at crates/tmrw-config/src/date.rs:141:9:
+assertion failed
+test result: FAILED. 46 passed; 1 failed; 0 ignored
+";
+
+    /// A turn whose tests fail in `crates/tmrw-config/src/date.rs:141`.
+    fn failing_turn(app: &mut App, prompt: &str) {
+        app.send(prompt.into());
+        app.on_event(&started(2_000));
+        app.on_event(&tool_call(
+            "f",
+            "Bash",
+            serde_json::json!({"command": "cargo test", "description": "Run the tests"}),
+        ));
+        app.on_event(&tool_result("f", FAILED_RUN, false));
+        app.on_event(&ended());
+    }
+
+    #[test]
+    fn ctrl_o_e_opens_the_file_of_the_element_at_its_line() {
+        let mut app = app();
+        editing_turn(&mut app, "add the --agents flag", 1_000);
+        failing_turn(&mut app, "fix the date parser");
+        app.apply(Action::Transcript);
+        let keys = screen(&mut app, 140, 30);
+        assert!(keys.contains("e edits · y copies · r reruns"), "{keys}");
+
+        app.apply(Action::Insert('N'));
+        app.apply(Action::Insert('e'));
+        assert_eq!(
+            app.take_editor(),
+            crate::editor::Place::located("crates/tmrw-config/src/date.rs:141")
+        );
+        assert_eq!(app.take_editor(), None, "once");
+
+        app.apply(Action::Insert('['));
+        app.apply(Action::Insert('['));
+        app.apply(Action::Insert('j'));
+        app.apply(Action::Insert('e'));
+        assert_eq!(
+            app.take_editor(),
+            Some(crate::editor::Place::holding(
+                "src/date.rs",
+                "let offset = match parse(tz) {"
+            )),
+            "an edit opens where it wrote"
+        );
+
+        app.apply(Action::Insert('['));
+        app.apply(Action::Insert('e'));
+        assert_eq!(app.take_editor(), None, "a prompt has no file");
+        assert!(app.shows_transcript());
+    }
+
+    #[test]
+    fn ctrl_o_r_sends_the_prompt_of_the_turn_again_once_none_runs() {
+        let mut app = app();
+        editing_turn(&mut app, "add the --agents flag", 1_000);
+        failing_turn(&mut app, "fix the date parser");
+        app.apply(Action::Transcript);
+        app.apply(Action::Insert('['));
+        app.apply(Action::Insert('['));
+        app.apply(Action::Insert('j'));
+
+        let command = app.apply(Action::Insert('r'));
+
+        assert_eq!(
+            command,
+            Some(Command::Prompt {
+                text: "add the --agents flag".into(),
+                images: Vec::new(),
+            })
+        );
+        assert!(!app.shows_transcript());
+        assert!(app.is_running());
+
+        app.apply(Action::Transcript);
+        assert_eq!(app.apply(Action::Insert('r')), None, "a turn runs");
+        assert_eq!(app.hint(), Some(Hint::TurnRunning));
+    }
+
+    #[test]
+    fn the_paths_of_the_story_are_noted_where_they_show_for_links() {
+        let mut app = app();
+        editing_turn(&mut app, "add the --agents flag", 1_000);
+        failing_turn(&mut app, "fix the date parser");
+        app.apply(Action::Transcript);
+
+        let screen = screen(&mut app, 100, 40);
+
+        let rows: Vec<&str> = screen.lines().collect();
+        let paths = app.links().paths();
+        assert_eq!(paths.len(), 2, "{paths:?}\n{screen}");
+        let (x, y, path) = paths[0];
+        assert_eq!(path, "src/date.rs");
+        assert!(rows[y as usize][..].contains("Update(src/date.rs)"));
+        assert_eq!(
+            rows[y as usize]
+                .chars()
+                .skip(x as usize)
+                .take(11)
+                .collect::<String>(),
+            "src/date.rs"
+        );
+        let (x, y, path) = paths[1];
+        assert_eq!(path, "crates/tmrw-config/src/date.rs");
+        assert_eq!(
+            rows[y as usize]
+                .chars()
+                .skip(x as usize)
+                .collect::<String>(),
+            "crates/tmrw-config/src/date.rs:141"
         );
     }
 

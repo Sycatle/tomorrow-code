@@ -1,6 +1,7 @@
 //! The loop that joins the terminal, the app and the core: keys in, commands out, events drawn.
 
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use tokio::task::{AbortHandle, JoinHandle};
 
 use crate::app::{App, Update};
 use crate::conversation::Level;
+use crate::editor::{Editor, Place};
 use crate::host::{Opened, SessionHost, Switch};
 use crate::mentions;
 use crate::shell::{Shell, ShellOutput};
@@ -47,7 +49,7 @@ pub async fn run(
     let result = terminal::owned(drive(
         &mut app,
         guard.terminal(),
-        EventStream::new(),
+        TerminalKeys(Some(EventStream::new())),
         &commands,
         &mut events,
         &mut updates,
@@ -61,7 +63,7 @@ pub async fn run(
 async fn drive<W: Write>(
     app: &mut App,
     terminal: &mut Terminal<CrosstermBackend<W>>,
-    mut input: impl Stream<Item = io::Result<Input>> + Unpin,
+    mut input: impl Keys,
     commands: &Sender<Command>,
     events: &mut Receiver<Event>,
     updates: &mut UnboundedReceiver<Update>,
@@ -91,6 +93,8 @@ async fn drive<W: Write>(
     }
     loop {
         terminal.draw(|frame| view::render(app, frame))?;
+        app.links()
+            .write(terminal.backend_mut(), &app.header().cwd)?;
         if app.should_quit() {
             return Ok(());
         }
@@ -191,6 +195,12 @@ async fn drive<W: Write>(
         if let Some(text) = app.take_clipboard() {
             copy(terminal.backend_mut(), &text)?;
         }
+        if let Some(place) = app.take_editor() {
+            let cwd = PathBuf::from(&app.header().cwd);
+            let opened = edit(place, cwd, &mut input).await;
+            terminal.clear()?;
+            app.edited(opened?);
+        }
         if !opening
             && let Some(switch) = app.take_switch()
             && let Some(host) = app.host()
@@ -199,6 +209,60 @@ async fn drive<W: Write>(
             open(switch, host.as_ref(), opened.clone());
         }
     }
+}
+
+/// Where the keys come from. While a program of the user's has the terminal, nothing may read it.
+trait Keys: Stream<Item = io::Result<Input>> + Unpin {
+    /// Stops reading the terminal, until [`Keys::resume`].
+    fn pause(&mut self);
+    fn resume(&mut self);
+}
+
+/// The keys of the terminal, which a thread of crossterm reads while the stream lives: it ends
+/// with the stream.
+struct TerminalKeys(Option<EventStream>);
+
+impl Stream for TerminalKeys {
+    type Item = io::Result<Input>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        match &mut self.0 {
+            Some(stream) => stream.poll_next_unpin(cx),
+            None => std::task::Poll::Pending,
+        }
+    }
+}
+
+impl Keys for TerminalKeys {
+    fn pause(&mut self) {
+        self.0 = None;
+    }
+
+    fn resume(&mut self) {
+        self.0 = Some(EventStream::new());
+    }
+}
+
+/// Lends the terminal to the user's editor on `place`, away from the screen's thread, and takes
+/// it back once the editor ends. The outer error is the terminal's, which the screen cannot go
+/// on without; the inner one says why the editor did not run well.
+async fn edit(place: Place, cwd: PathBuf, input: &mut impl Keys) -> io::Result<Result<(), String>> {
+    input.pause();
+    terminal::suspend();
+    let editor = Editor::from_env(|var| std::env::var(var).ok());
+    let ran = tokio::task::spawn_blocking(move || editor.open(&place, &cwd)).await;
+    let resumed = terminal::resume();
+    input.resume();
+    resumed?;
+    Ok(match ran {
+        Ok(Ok(status)) if status.success() => Ok(()),
+        Ok(Ok(status)) => Err(status.to_string()),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(error) => Err(error.to_string()),
+    })
 }
 
 /// Hands `text` to the clipboard of the terminal (OSC 52), which works over SSH and tmux too.
@@ -335,6 +399,17 @@ mod tests {
     use crate::app::Header;
     use crate::conversation::Entry;
     use crate::host::{Opened, SessionHost, Switch};
+
+    /// The keys of a test read no terminal: there is nothing to stop.
+    impl Keys for stream::Pending<io::Result<Input>> {
+        fn pause(&mut self) {}
+        fn resume(&mut self) {}
+    }
+
+    impl Keys for futures::channel::mpsc::UnboundedReceiver<io::Result<Input>> {
+        fn pause(&mut self) {}
+        fn resume(&mut self) {}
+    }
 
     /// The signals and the panic hook belong to the whole process: one loop at a time.
     static ONE_LOOP: Mutex<()> = Mutex::const_new(());

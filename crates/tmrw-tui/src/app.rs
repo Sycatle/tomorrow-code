@@ -17,11 +17,16 @@ use crate::composer::Composer;
 use crate::config_panel::{ConfigPanel, Outcome};
 use crate::context_page::ContextPage;
 use crate::conversation::{Conversation, Level};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+
+use crate::editor::Place;
 use crate::files::FileIndex;
 use crate::host::{SessionHost, Switch};
 use crate::images::{self, Attachments};
 use crate::inquiry::{Input, Sent};
 use crate::keymap::Keymap;
+use crate::links::Hyperlinks;
 use crate::login::Login;
 use crate::mcp::McpServers;
 use crate::mentions;
@@ -147,6 +152,8 @@ pub struct App {
     composer: Composer,
     viewport: Viewport,
     lines: LineCache,
+    /// The paths of the last frame.
+    links: Hyperlinks,
     /// What the host reports (the servers that connect); shown while no turn runs.
     status: Option<String>,
     /// When the running turn started.
@@ -169,6 +176,8 @@ pub struct App {
     transcript: Option<Transcript>,
     /// Text the user copied, for the loop of the screen to hand to the terminal.
     clipboard: Option<String>,
+    /// The file the user asked to edit (`e` in Ctrl+O), for the loop of the screen to open.
+    editing: Option<Place>,
     totals: Usage,
     cost: Option<f64>,
     hint: Option<Hint>,
@@ -253,6 +262,14 @@ struct Preparing {
     queued: Option<Queued>,
 }
 
+/// What became of a key that a view over the conversation may take.
+enum Read {
+    /// The view leaves it to the screen.
+    Passed,
+    /// The view took it; what it asks of the core, if anything.
+    Taken(Option<Command>),
+}
+
 /// A prepared prompt bound for the queue.
 #[derive(Debug)]
 struct Queued {
@@ -274,6 +291,7 @@ impl App {
             composer: Composer::default(),
             viewport: Viewport::default(),
             lines: LineCache::default(),
+            links: Hyperlinks::default(),
             status: None,
             turn_started: None,
             queue: Vec::new(),
@@ -285,6 +303,7 @@ impl App {
             details: false,
             transcript: None,
             clipboard: None,
+            editing: None,
             totals: Usage::default(),
             cost: Some(0.0),
             hint: None,
@@ -770,8 +789,40 @@ impl App {
     }
 
     /// What the view reads and updates to draw the conversation.
-    pub fn render_parts(&mut self) -> (&Conversation, &mut LineCache, &mut Viewport) {
-        (&self.conversation, &mut self.lines, &mut self.viewport)
+    pub(crate) fn render_parts(
+        &mut self,
+    ) -> (
+        &Conversation,
+        &mut LineCache,
+        &mut Viewport,
+        &mut Hyperlinks,
+    ) {
+        (
+            &self.conversation,
+            &mut self.lines,
+            &mut self.viewport,
+            &mut self.links,
+        )
+    }
+
+    /// The paths the frame shows, to make clickable once it is drawn.
+    pub(crate) fn links(&self) -> &Hyperlinks {
+        &self.links
+    }
+
+    /// A frame begins: the paths of the last one are gone.
+    pub(crate) fn begin_frame(&mut self) {
+        self.links.begin_frame();
+    }
+
+    /// What `area` shows was drawn over the conversation: no path under it is clickable.
+    pub(crate) fn cover(&mut self, area: Rect) {
+        self.links.hide(area);
+    }
+
+    /// The frame is drawn: the paths it shows take their cells from it.
+    pub(crate) fn drawn(&mut self, frame: &Buffer) {
+        self.links.capture(frame);
     }
 
     pub fn status(&self) -> Option<&str> {
@@ -823,6 +874,21 @@ impl App {
     /// What the user copied, once: the loop of the screen hands it to the terminal.
     pub fn take_clipboard(&mut self) -> Option<String> {
         self.clipboard.take()
+    }
+
+    /// The file to open in the user's editor, once.
+    pub(crate) fn take_editor(&mut self) -> Option<Place> {
+        self.editing.take()
+    }
+
+    /// The editor ended: what went wrong, if anything, shows in the conversation.
+    pub(crate) fn edited(&mut self, outcome: Result<(), String>) {
+        if let Err(error) = outcome {
+            self.notice(
+                Level::Error,
+                crate::narration::editor_failed(self.lang, &error),
+            );
+        }
     }
 
     /// Whether the team and the detailed plan stand over the conversation.
@@ -1192,19 +1258,20 @@ impl App {
             }
         }
         // Ctrl+O shows the story behind a question too; it takes the keys until it closes.
-        if self.dialog.is_open() && self.read_transcript(&action) {
-            return None;
+        if self.dialog.is_open()
+            && let Read::Taken(command) = self.read_transcript(&action)
+        {
+            return command;
         }
         // A question of the core comes before everything else the user could be doing.
         if self.dialog.is_open() && !passes_dialog(&action) {
             return self.answer(action);
         }
-        if self.greet(&action)
-            || self.configure(&action)
-            || self.page(&action)
-            || self.read_transcript(&action)
-        {
+        if self.greet(&action) || self.configure(&action) || self.page(&action) {
             return None;
+        }
+        if let Read::Taken(command) = self.read_transcript(&action) {
+            return command;
         }
         // Choosing in a list can ask something of the core.
         if self.choose(&action) {
@@ -1531,9 +1598,9 @@ impl App {
     }
 
     /// The keys of Ctrl+O, while it is open. Scrolling and quitting stay the screen's.
-    fn read_transcript(&mut self, action: &Action) -> bool {
+    fn read_transcript(&mut self, action: &Action) -> Read {
         let Some(transcript) = self.transcript.as_mut() else {
-            return false;
+            return Read::Passed;
         };
         let conversation = &mut self.conversation;
         // A turn that ended may have folded over the cursor.
@@ -1555,21 +1622,43 @@ impl App {
                 conversation.toggle_turn(transcript.cursor());
             }
             Action::Insert('y') => self.clipboard = Some(self.lines.text(transcript.cursor())),
-            Action::Interrupt | Action::Transcript | Action::Insert('q') => {
-                if let Some(transcript) = self.transcript.take() {
-                    transcript.close(conversation);
+            Action::Insert('e') => self.editing = conversation.place(transcript.cursor()),
+            Action::Insert('r') => {
+                let prompt = conversation
+                    .prompt_of(transcript.cursor())
+                    .map(str::to_owned);
+                if let Some(prompt) = prompt {
+                    self.close_transcript();
+                    return Read::Taken(self.rerun(prompt));
                 }
             }
+            Action::Interrupt | Action::Transcript | Action::Insert('q') => self.close_transcript(),
             Action::Quit
             | Action::EndOfInput
             | Action::CycleMode
             | Action::ScrollUp(_)
             | Action::ScrollDown(_)
             | Action::PageUp
-            | Action::PageDown => return false,
+            | Action::PageDown => return Read::Passed,
             _ => {}
         }
-        true
+        Read::Taken(None)
+    }
+
+    /// Back from Ctrl+O to the story.
+    fn close_transcript(&mut self) {
+        if let Some(transcript) = self.transcript.take() {
+            transcript.close(&mut self.conversation);
+        }
+    }
+
+    /// `r` in Ctrl+O: the prompt of a turn goes again, as typed, once no turn runs.
+    fn rerun(&mut self, prompt: String) -> Option<Command> {
+        if self.is_running() || !self.queue.is_empty() || self.preparing.is_some() {
+            self.hint = Some(Hint::TurnRunning);
+            return None;
+        }
+        self.send(prompt)
     }
 
     /// The keys of the point of resumption, on an empty input: the arrows choose a session and

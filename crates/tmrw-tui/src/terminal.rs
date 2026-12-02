@@ -42,22 +42,7 @@ pub struct TerminalGuard {
 impl TerminalGuard {
     pub fn enter() -> io::Result<Self> {
         install_panic_hook();
-        enable_raw_mode()?;
-        ACTIVE.store(true, Ordering::Release);
-        let mut out = io::stdout();
-        let entered = (|| {
-            execute!(
-                out,
-                EnterAlternateScreen,
-                EnableMouseCapture,
-                EnableBracketedPaste,
-                // Shift+Enter reaches the program only when the terminal reports keys apart. The
-                // terminals that do not know the protocol ignore the sequence, so there is no
-                // need to ask them first: the answer takes up to two seconds to give up.
-                PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-            )?;
-            Terminal::new(CrosstermBackend::new(out))
-        })();
+        let entered = take().and_then(|()| Terminal::new(CrosstermBackend::new(io::stdout())));
         match entered {
             Ok(terminal) => Ok(Self {
                 terminal,
@@ -86,6 +71,38 @@ impl Drop for TerminalGuard {
     fn drop(&mut self) {
         self.restore();
     }
+}
+
+/// Puts the terminal in full-screen mode: raw, on the alternate screen, with the mouse, the
+/// pastes and the keys reported apart.
+fn take() -> io::Result<()> {
+    enable_raw_mode()?;
+    ACTIVE.store(true, Ordering::Release);
+    execute!(
+        io::stdout(),
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        EnableBracketedPaste,
+        // Shift+Enter reaches the program only when the terminal reports keys apart. The
+        // terminals that do not know the protocol ignore the sequence, so there is no need to
+        // ask them first: the answer takes up to two seconds to give up.
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+    )
+}
+
+/// Lends the terminal to another program (the user's editor): it gets the screen as it was
+/// before the program took it, in its usual mode. [`resume`] takes it back.
+pub fn suspend() {
+    restore();
+}
+
+/// Takes the terminal back from the program [`suspend`] lent it to. What the screen showed is
+/// gone: the caller draws it whole again.
+///
+/// # Errors
+/// The terminal cannot be put back in full-screen mode.
+pub fn resume() -> io::Result<()> {
+    take().inspect_err(|_| restore())
 }
 
 /// Undoes everything `enter` did. Each step goes on whatever the others returned.
