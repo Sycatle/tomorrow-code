@@ -2706,6 +2706,29 @@ async fn a_prompt_that_names_a_skill_loads_it_and_init_lists_skills_and_commands
 }
 
 #[tokio::test]
+async fn a_read_only_command_of_a_skill_runs_without_allowed_tools_as_in_claude_code() {
+    let sandbox = Sandbox::new();
+    let skill = sandbox
+        .dir
+        .path()
+        .join("home/.claude/skills/where/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, "---\ndescription: Where\n---\nFiles: !`ls`\n").unwrap();
+    std::fs::write(sandbox.work().join("listed.txt"), "").unwrap();
+    let provider = Scripted::new(vec![text_reply("ok")]);
+
+    let outcome = sandbox.run(&["/where"], &provider).await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert!(
+        prompt_text(&requests[0]).contains("listed.txt"),
+        "{}",
+        outcome.out
+    );
+}
+
+#[tokio::test]
 async fn a_command_the_user_may_not_run_or_that_fails_answers_without_the_model() {
     let sandbox = Sandbox::new();
     skills_and_commands(&sandbox);

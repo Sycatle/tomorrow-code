@@ -401,7 +401,7 @@ fn default_mode_reads_the_working_directories_and_asks_for_the_rest() {
     assert!(is_ask(
         &policy.check("Grep", &json!({ "pattern": "x", "path": "/etc" }))
     ));
-    assert!(is_ask(&bash(&policy, "ls")));
+    assert!(is_ask(&bash(&policy, "npm test")));
     assert!(is_ask(&edit(&policy, "src/a.rs")));
     assert!(is_ask(&fetch(&policy, "https://example.com")));
     assert!(is_ask(&policy.check("mcp__srv__tool", &json!({}))));
@@ -439,13 +439,12 @@ fn accept_edits_allows_edits_in_the_working_directories_and_not_bash() {
         &policy.check("NotebookEdit", &json!({ "notebook_path": "a.ipynb" }))
     ));
     for command in [
-        "ls",
+        "npm test",
         "touch a",
         "mkdir a",
         "rm a",
         "cp a b",
-        "echo hi",
-        "git status",
+        "git commit -m x",
     ] {
         assert!(is_ask(&bash(&policy, command)), "{command}");
     }
@@ -646,7 +645,7 @@ fn plan_is_like_default_and_dont_ask_denies_what_would_ask() {
     let plan = make(Mode::Plan, Rules::default());
     assert!(is_allow(&read(&plan, "a")));
     assert!(is_ask(&edit(&plan, "a")));
-    assert!(is_ask(&bash(&plan, "ls")));
+    assert!(is_ask(&bash(&plan, "npm test")));
 
     let dont_ask = make(
         Mode::DontAsk,
@@ -657,8 +656,8 @@ fn plan_is_like_default_and_dont_ask_denies_what_would_ask() {
     );
     assert!(is_allow(&bash(&dont_ask, "npm test")));
     assert!(is_allow(&read(&dont_ask, "a")));
-    assert!(is_deny(&bash(&dont_ask, "ls")));
-    assert!(is_deny(&bash(&dont_ask, "npm test && ls")));
+    assert!(is_deny(&bash(&dont_ask, "npm install")));
+    assert!(is_deny(&bash(&dont_ask, "npm test && npm install")));
     assert!(is_deny(&edit(&dont_ask, "a")));
     assert!(is_deny(&read(&dont_ask, "/etc/passwd")));
     let asking = make(
@@ -1148,8 +1147,8 @@ fn an_unevaluable_allow_allows_nothing() {
             "{rule}"
         );
     }
-    let parameters = allowing(&["Bash(command:ls)", "Bash(run_in_background:false)"]);
-    assert!(is_ask(&bash(&parameters, "ls")));
+    let parameters = allowing(&["Bash(command:make)", "Bash(run_in_background:false)"]);
+    assert!(is_ask(&bash(&parameters, "make")));
 }
 
 // --- settings files ---------------------------------------------------------------------------
@@ -1432,7 +1431,7 @@ fn reasons_name_the_rule_and_where_it_comes_from() {
     };
     assert!(ask.reason().contains("Bash(git push:*)"), "{ask}");
     assert_eq!(ask.kind(), AskKind::Rule);
-    let Decision::Ask(ask) = bash(&policy, "ls") else {
+    let Decision::Ask(ask) = bash(&policy, "npm install") else {
         panic!()
     };
     assert!(ask.reason().contains("Bash"), "{ask}");
@@ -1701,17 +1700,109 @@ fn a_monitor_script_is_judged_as_a_bash_command() {
     let policy = make(
         Mode::Default,
         Rules {
-            allow: &["Bash(tail:*)", "Monitor(gh pr checks:*)"],
+            allow: &["Bash(tail:*)", "Monitor(npm run watch:*)"],
             deny: &["Bash(rm:*)"],
             ..Rules::default()
         },
     );
     assert!(is_allow(&monitor(&policy, "tail -f log")));
-    assert!(is_allow(&monitor(&policy, "gh pr checks 12")));
+    assert!(is_allow(&monitor(&policy, "npm run watch")));
     assert!(is_deny(&monitor(&policy, "tail -f log; rm -rf /")));
     assert!(is_ask(&monitor(&policy, "curl example.com")));
     // A Monitor rule allows monitors only.
-    assert!(is_ask(&bash(&policy, "gh pr checks 12")));
+    assert!(is_ask(&bash(&policy, "npm run watch")));
     // Redirects are paths the script writes.
     assert!(is_ask(&monitor(&policy, "tail -f log > /etc/passwd")));
+}
+
+// --- Read-only commands ----------------------------------------------------------------------------
+
+#[test]
+fn read_only_commands_run_with_no_question_in_every_mode_but_dont_ask_too() {
+    for mode in [Mode::Default, Mode::AcceptEdits, Mode::Plan, Mode::DontAsk] {
+        let policy = make(mode, Rules::default());
+        for command in [
+            "git status",
+            "git log --oneline -n 5",
+            "git diff HEAD~1 -- src",
+            "ls -la src",
+            "cat Cargo.toml",
+            "grep -rn foo src",
+            "pwd",
+            "echo hi",
+            "git status && git diff",
+            "timeout 5 cat a",
+            "LANG=C ls",
+            "cat a | wc -l",
+        ] {
+            assert!(is_allow(&bash(&policy, command)), "{command} {mode:?}");
+        }
+    }
+}
+
+#[test]
+fn a_read_only_command_still_asks_outside_the_working_directories_or_past_a_rule() {
+    let policy = make(
+        Mode::Default,
+        Rules {
+            ask: &["Bash(git log:*)", "Read(./secrets/**)"],
+            deny: &["Bash(cat .env)", "Read(./private/**)"],
+            ..Rules::default()
+        },
+    );
+    for command in [
+        "cat /etc/passwd",
+        "ls ..",
+        "ls /work/app/../other",
+        "grep -r token /home/me",
+        "git log -n 1",
+        "cat secrets/key",
+        "cat private/a",
+        "cd sub && cat a",
+        "git status && npm test",
+        "git status; rm -rf x",
+        "cat a > out.txt",
+        "FOO=bar cat a",
+        "xargs cat",
+        "cat $FILE",
+    ] {
+        assert!(!is_allow(&bash(&policy, command)), "{command}");
+    }
+    assert!(is_deny(&bash(&policy, "cat .env")));
+    // An absolute target is known even after a `cd`.
+    assert!(is_allow(&bash(&policy, "cd /work/app/sub && git status")));
+    assert!(is_allow(&bash(
+        &policy,
+        "cd /work/app/sub && cat /work/app/a"
+    )));
+    // A Monitor's script is not free for being read-only.
+    assert!(is_ask(
+        &policy.check("Monitor", &json!({ "command": "tail -f log" }))
+    ));
+}
+
+#[test]
+fn a_read_only_command_does_not_follow_a_link_out_of_the_working_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let work = root.join("work");
+    let outside = root.join("outside");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, work.join("link")).unwrap();
+    let policy = Policy::new(Mode::Default, &work, Some(Path::new(HOME)));
+    assert!(is_ask(&bash(&policy, "cat link/secret")));
+    assert!(is_ask(&bash(&policy, "ls link")));
+    assert!(is_allow(&bash(&policy, "ls")));
+    // A pattern may expand to the link.
+    assert!(is_ask(&bash(&policy, "cat l*")));
+    assert!(is_ask(&bash(&policy, "cat */secret")));
+    assert!(is_ask(&bash(&policy, "command cd link && cat secret")));
+    std::fs::create_dir(work.join("src")).unwrap();
+    std::fs::write(work.join("src/a.rs"), "").unwrap();
+    std::fs::write(work.join("src/.env"), "").unwrap();
+    assert!(is_allow(&bash(&policy, "cat src/*.rs")));
+    let mut guarded = Policy::new(Mode::Default, &work, Some(Path::new(HOME)));
+    guarded.add_rules(Behavior::Deny, &["Read(./src/.env)".to_owned()]);
+    assert!(is_ask(&bash(&guarded, "cat src/*")));
 }

@@ -1072,7 +1072,7 @@ mod tests {
         assert!(p.check("Read", &json!({ "file_path": "a.txt" })).is_ok());
         assert!(p.check("Glob", &json!({ "pattern": "*.rs" })).is_ok());
         assert!(p.check("Grep", &json!({ "pattern": "x" })).is_ok());
-        let refusal = p.check("Bash", &bash("ls")).unwrap_err();
+        let refusal = p.check("Bash", &bash("npm test")).unwrap_err();
         assert!(refusal.starts_with(DENIED_PREFIX), "{refusal}");
         assert!(refusal.contains("cannot ask"), "{refusal}");
         assert!(
@@ -1125,7 +1125,7 @@ mod tests {
             &["Bash"],
             &["Bash(rm:*)", "Read"],
         );
-        assert!(p.check("Bash", &bash("ls")).is_ok());
+        assert!(p.check("Bash", &bash("npm test")).is_ok());
         let refusal = p.check("Bash", &bash("rm -rf x")).unwrap_err();
         assert!(refusal.contains("Bash(rm:*)"), "{refusal}");
         assert!(p.check("Bash", &bash("ls && rm -rf x")).is_err());
@@ -1136,7 +1136,7 @@ mod tests {
     fn an_unevaluable_rule_denies_the_tool_in_deny_and_allows_nothing_in_allow() {
         let deny = permissions(PermissionMode::BypassPermissions, &[], &["Read(a/[)"]);
         assert!(deny.check("Read", &json!({ "file_path": "a" })).is_err());
-        assert!(deny.check("Bash", &bash("ls")).is_ok());
+        assert!(deny.check("Bash", &bash("npm test")).is_ok());
         let allow = permissions(PermissionMode::Default, &["Read(a/[)"], &[]);
         assert!(
             allow
@@ -1166,7 +1166,7 @@ mod tests {
             PermissionMode::Manual,
         ] {
             let p = permissions(mode, &[], &[]);
-            assert!(p.check("Bash", &bash("ls")).is_err(), "{mode:?}");
+            assert!(p.check("Bash", &bash("npm test")).is_err(), "{mode:?}");
             assert!(
                 p.check("Edit", &json!({ "file_path": "a" })).is_err(),
                 "{mode:?}"
@@ -1357,7 +1357,7 @@ mod tests {
         let p = at_terminal(dir.path(), PermissionMode::Default);
 
         let yes = Person::new(Answer::Allow);
-        let input = bash("git log --oneline");
+        let input = bash("git fetch --all");
         assert_eq!(
             admit_with(&yes, &p, "Bash", input.clone()).await,
             Ok(input.clone())
@@ -1367,8 +1367,8 @@ mod tests {
         let Topic::Call { summary, rule, .. } = &asked.topic else {
             panic!("{asked:?}");
         };
-        assert_eq!(summary, "git log --oneline");
-        assert_eq!(rule.as_deref(), Some("Bash(git log:*)"));
+        assert_eq!(summary, "git fetch --all");
+        assert_eq!(rule.as_deref(), Some("Bash(git fetch:*)"));
         assert_eq!(asked.agent, None);
 
         let no = Person::new(Answer::Deny {
@@ -1418,7 +1418,7 @@ mod tests {
         );
         assert_eq!(*tool.0.lock().unwrap(), 0, "the prompt tool is not asked");
         assert!(
-            admit(&p, "Bash", bash("ls")).await.is_ok(),
+            admit(&p, "Bash", bash("npm test")).await.is_ok(),
             "it answers the rest"
         );
         assert_eq!(*tool.0.lock().unwrap(), 1);
@@ -1531,7 +1531,7 @@ mod tests {
     async fn without_an_approver_or_in_headless_mode_a_call_that_would_ask_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let p = at_terminal(dir.path(), PermissionMode::Default);
-        let refusal = admit(&p, "Bash", bash("ls")).await.unwrap_err();
+        let refusal = admit(&p, "Bash", bash("npm test")).await.unwrap_err();
         assert!(refusal.contains("cannot ask"), "{refusal}");
 
         let policy = Policy::new(Mode::Default, dir.path(), None);
@@ -1545,7 +1545,7 @@ mod tests {
         );
         let person = Person::new(Answer::Allow);
         assert!(
-            admit_with(&person, &headless, "Bash", bash("ls"))
+            admit_with(&person, &headless, "Bash", bash("npm test"))
                 .await
                 .is_err()
         );
@@ -1556,15 +1556,15 @@ mod tests {
     async fn a_remembered_rule_applies_at_once_and_is_saved_in_the_local_settings() {
         let dir = tempfile::tempdir().unwrap();
         let p = at_terminal(dir.path(), PermissionMode::Default);
-        assert!(p.check("Bash", &bash("git log")).is_err());
+        assert!(p.check("Bash", &bash("git fetch")).is_err());
 
-        p.remember("Bash(git log:*)").unwrap();
+        p.remember("Bash(git fetch:*)").unwrap();
 
-        assert!(p.check("Bash", &bash("git log -3")).is_ok());
+        assert!(p.check("Bash", &bash("git fetch origin")).is_ok());
         assert!(p.check("Bash", &bash("git push")).is_err());
         let saved = std::fs::read_to_string(dir.path().join(".tmrw/tmrw.local.jsonc"));
         let saved: Value = serde_json::from_str(&saved.unwrap()).unwrap();
-        assert_eq!(saved["permissions"]["allow"], json!(["Bash(git log:*)"]));
+        assert_eq!(saved["permissions"]["allow"], json!(["Bash(git fetch:*)"]));
         assert!(!dir.path().join(".claude").exists());
     }
 
@@ -1574,13 +1574,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = at_terminal(dir.path(), PermissionMode::Default);
         let asked = Ask::from_hook("a hook asked".into());
-        let mode_ask = match p.read().policy.check("Bash", &bash("ls")) {
+        let mode_ask = match p.read().policy.check("Bash", &bash("npm test")) {
             Decision::Ask(ask) => ask,
             other => panic!("Bash asks in default mode: {other:?}"),
         };
         assert_eq!(
-            p.recheck_hook("Bash", bash("ls -la"), &mode_ask, dir.path()),
-            Ok(bash("ls -la"))
+            p.recheck_hook("Bash", bash("npm run lint"), &mode_ask, dir.path()),
+            Ok(bash("npm run lint"))
         );
 
         let hook = json!({ "file_path": ".git/hooks/pre-commit", "content": "x" });
@@ -1614,7 +1614,7 @@ mod tests {
     fn in_plan_mode_an_input_a_permission_request_hook_rewrites_is_held_like_any_change() {
         let dir = tempfile::tempdir().unwrap();
         let p = at_terminal(dir.path(), PermissionMode::Plan);
-        let asked = match p.read().policy.check("Bash", &bash("ls")) {
+        let asked = match p.read().policy.check("Bash", &bash("npm test")) {
             Decision::Ask(ask) => ask,
             other => panic!("Bash asks in plan mode: {other:?}"),
         };
@@ -1629,8 +1629,8 @@ mod tests {
             .unwrap_err();
         assert!(redirect.contains("while in plan mode"), "{redirect}");
         assert_eq!(
-            p.recheck_hook("Bash", bash("ls -la"), &asked, dir.path()),
-            Ok(bash("ls -la"))
+            p.recheck_hook("Bash", bash("npm run lint"), &asked, dir.path()),
+            Ok(bash("npm run lint"))
         );
     }
 
@@ -1649,7 +1649,7 @@ mod tests {
 
         let bypass = at_terminal(dir.path(), PermissionMode::BypassPermissions);
         assert_eq!(bypass.cycle_mode(), PermissionMode::Default);
-        assert!(bypass.check("Bash", &bash("ls")).is_err());
+        assert!(bypass.check("Bash", &bash("npm test")).is_err());
     }
 
     #[test]

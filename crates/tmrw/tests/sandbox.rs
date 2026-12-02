@@ -373,7 +373,7 @@ async fn unix_sockets_and_namespaces_are_blocked_by_the_filter() {
 
 #[tokio::test]
 async fn without_auto_allow_a_sandboxed_command_still_needs_approval() {
-    let command = "echo hi";
+    let command = "touch made";
     let Some((_project, outcome)) =
         Project::sandboxed(json!({ "enabled": true }), command, &[]).await
     else {

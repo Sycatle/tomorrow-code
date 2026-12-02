@@ -154,6 +154,24 @@ pub(crate) fn resolve(path: &Path) -> PathBuf {
     }
 }
 
+/// The entries of the directory `dir`, at most `limit`: `Some(empty)` when it does not exist,
+/// `None` when it cannot be read or holds more.
+pub(crate) fn entries(dir: &Path, limit: usize) -> Option<Vec<PathBuf>> {
+    let listing = match std::fs::read_dir(dir) {
+        Ok(listing) => listing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    let mut entries = Vec::new();
+    for entry in listing {
+        if entries.len() == limit {
+            return None;
+        }
+        entries.push(entry.ok()?.path());
+    }
+    Some(entries)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

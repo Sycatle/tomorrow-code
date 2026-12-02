@@ -3,6 +3,7 @@
 
 use tree_sitter::{Node, Parser};
 
+use crate::readonly::ReadOnly;
 use crate::wildcard::{has_wildcard, unescape, wildcard};
 
 /// Longer commands exceed what Claude Code analyzes: they always need approval.
@@ -119,6 +120,15 @@ impl Command {
         self.allow_forms.len() != self.deny_forms.len()
     }
 
+    /// The command as Claude Code runs it with no question, when it only reads: its wrappers and
+    /// safe variables put aside. `xargs` gives it operands nobody sees, so it is never one.
+    pub(crate) fn read_only(&self) -> Option<ReadOnly> {
+        if self.runs("xargs") {
+            return None;
+        }
+        ReadOnly::recognize(self.allow_forms.last()?)
+    }
+
     /// The pattern matches a form an allow rule may see.
     pub(crate) fn matches_allow(&self, pattern: &str) -> bool {
         self.allow_forms.iter().any(|form| matches(pattern, form))
@@ -194,10 +204,10 @@ fn collect(node: Node, source: &str, parsed: &mut Parsed) {
     match node.kind() {
         "command" | "declaration_command" | "unset_command" => {
             let text = without_redirects(node, source);
-            parsed.changes_dir |= tokens(&text)
-                .first()
-                .is_some_and(|(start, end)| &text[*start..*end] == "cd");
-            parsed.commands.push(Command::new(&text));
+            let command = Command::new(&text);
+            // A wrapper (`command cd`, `builtin cd`) changes the directory just the same.
+            parsed.changes_dir |= command.runs_any(&["cd", "pushd", "popd"]);
+            parsed.commands.push(command);
         }
         "file_redirect" => {
             if let Some(redirect) = redirect(node, source) {
@@ -496,6 +506,8 @@ mod tests {
         assert!(parse("cd a && ls").unwrap().changes_dir);
         assert!(!parse("ls a").unwrap().changes_dir);
         assert!(!parse("echo cd").unwrap().changes_dir);
+        assert!(parse("command cd a && ls").unwrap().changes_dir);
+        assert!(parse("builtin pushd a").unwrap().changes_dir);
     }
 
     #[test]

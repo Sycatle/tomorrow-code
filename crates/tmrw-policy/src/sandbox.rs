@@ -426,7 +426,7 @@ mod tests {
             }})
         };
         assert!(matches!(
-            policy(Mode::Default, settings(false)).check("Bash", &call("ls")),
+            policy(Mode::Default, settings(false)).check("Bash", &call("npm test")),
             Decision::Ask(_)
         ));
         let auto = policy(Mode::Default, settings(true));
@@ -453,7 +453,7 @@ mod tests {
             Decision::Ask(_)
         ));
         assert!(matches!(
-            policy(Mode::Plan, settings(true)).check("Bash", &call("ls")),
+            policy(Mode::Plan, settings(true)).check("Bash", &call("npm test")),
             Decision::Ask(_) | Decision::Deny(_)
         ));
         // A deny rule still wins.

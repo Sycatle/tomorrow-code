@@ -17,6 +17,7 @@ mod matching;
 mod mode;
 mod network;
 mod path;
+mod readonly;
 mod rule;
 mod sandbox;
 mod settings;
@@ -40,10 +41,14 @@ pub use sandbox::FilesystemRules;
 pub use settings::{SettingsFile, SettingsFiles};
 
 use matching::RuleSet;
+use readonly::Reach;
 use rule::Rule;
 use settings::Settings;
 use units::{Access, Cutter, Subject};
 use workspace::Workspace;
+
+/// Past this many entries, a directory a pattern lists is not looked through: the command asks.
+const MAX_PATTERN_ENTRIES: usize = 4096;
 
 /// Start of the `tool_result` of a call the policy refused: the hosts recognize a refusal by it.
 pub const DENIED_PREFIX: &str = "Permission denied:";
@@ -393,6 +398,70 @@ impl Policy {
         }
     }
 
+    /// Whether `unit` is a command Claude Code runs with no question because it only reads,
+    /// and what it reads lies in the working directories with no deny or ask rule on it. Once a
+    /// `cd` has run, a relative operand may lead anywhere: only absolute ones are trusted.
+    fn reads_only(
+        &self,
+        unit: &units::Unit,
+        call: &units::Call,
+        input: &Value,
+        workspace: &Workspace,
+    ) -> bool {
+        let Subject::Command(command) = &unit.subject else {
+            return false;
+        };
+        let Some(read_only) = command.read_only() else {
+            return false;
+        };
+        let moved = call.parsed.as_ref().is_some_and(bash::Parsed::changes_dir);
+        read_only.reaches().all(|reach| {
+            let (Reach::Path(raw) | Reach::Entries(raw)) = reach;
+            if moved && !raw.starts_with('/') {
+                return false;
+            }
+            let requested = workspace.absolute(raw);
+            if !self.readable(requested.clone(), input, workspace) {
+                return false;
+            }
+            match reach {
+                Reach::Path(_) => true,
+                // What the shell expands the pattern to is some entry of the directory: each
+                // must be readable, links followed.
+                Reach::Entries(_) => {
+                    path::entries(&requested, MAX_PATTERN_ENTRIES).is_some_and(|entries| {
+                        entries
+                            .into_iter()
+                            .all(|entry| self.readable(entry, input, workspace))
+                    })
+                }
+            }
+        })
+    }
+
+    /// Whether a command may read `requested` with no question: it lies in the working
+    /// directories, as named and through its links, and no deny or ask rule of `Read` covers it.
+    fn readable(&self, requested: PathBuf, input: &Value, workspace: &Workspace) -> bool {
+        let resolved = path::resolve(&requested);
+        let inside = |path: &Path| {
+            workspace.in_working_directories(path) || workspace.in_read_directories(path)
+        };
+        if !(inside(&requested) && inside(&resolved)) {
+            return false;
+        }
+        let read = units::Unit {
+            tool: "Read".to_owned(),
+            subject: Subject::Path {
+                access: Access::Read,
+                requested,
+                resolved,
+            },
+        };
+        [Behavior::Deny, Behavior::Ask]
+            .into_iter()
+            .all(|behavior| self.rules.hit(behavior, &read, input, workspace).is_none())
+    }
+
     fn check_in(
         &self,
         tool: &str,
@@ -478,6 +547,7 @@ impl Policy {
         for unit in units {
             if self.rules.allowed_by_rule(unit, input, workspace)
                 || (auto_allowed && self.sandbox.vouches_for(unit))
+                || (bash && self.reads_only(unit, &call, input, workspace))
             {
                 continue;
             }

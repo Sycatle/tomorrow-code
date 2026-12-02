@@ -381,7 +381,7 @@ async fn a_refused_call_fires_no_post_tool_use_failure() {
         .to_string(),
     )
     .unwrap();
-    let provider = Scripted::new(bash_then_done("ls"));
+    let provider = Scripted::new(bash_then_done("touch made"));
 
     project.run(&[], &provider).await;
 
@@ -462,7 +462,7 @@ async fn a_permission_request_hook_reads_the_suggested_rule_and_the_prompt_id() 
         .to_string(),
     )
     .unwrap();
-    let provider = Scripted::new(bash_then_done("git log --oneline"));
+    let provider = Scripted::new(bash_then_done("git fetch --all"));
 
     project.run(&["--effort", "high"], &provider).await;
 
@@ -471,7 +471,7 @@ async fn a_permission_request_hook_reads_the_suggested_rule_and_the_prompt_id() 
         input["permission_suggestions"],
         json!([{
             "type": "addRules",
-            "rules": [{"toolName": "Bash", "ruleContent": "git log:*"}],
+            "rules": [{"toolName": "Bash", "ruleContent": "git fetch:*"}],
             "behavior": "allow",
             "destination": "localSettings",
         }])
