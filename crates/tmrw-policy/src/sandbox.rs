@@ -297,9 +297,16 @@ impl SandboxSettings {
             target.extend(kept);
             merged.unapplied.extend(left_out);
         }
-        merged
-            .allowed_domains
-            .extend(list(&network, "allowedDomains")?);
+        // A host is opened by the user alone (decision of 2026-12-02).
+        let allowed = list(&network, "allowedDomains")?;
+        match source.loosens_sandbox() {
+            true => merged.allowed_domains.extend(allowed),
+            false => merged.unapplied.extend(
+                allowed
+                    .iter()
+                    .map(|entry| loosening("network.allowedDomains", entry)),
+            ),
+        }
         merged
             .denied_domains
             .extend(list(&network, "deniedDomains")?);
@@ -554,9 +561,15 @@ mod tests {
         assert!(!sandbox.settings().allow_unsandboxed_commands);
         assert!(sandbox.settings().strict_allowlist.on());
         assert!(!sandbox.filesystem().enforced());
-        assert_eq!(
-            sandbox.settings().allowed_domains,
-            ["github.com", "npmjs.org"]
+        // Hosts are opened by the user alone.
+        assert_eq!(sandbox.settings().allowed_domains, ["npmjs.org"]);
+        assert!(
+            sandbox
+                .unapplied()
+                .iter()
+                .any(|entry| entry.starts_with("network.allowedDomains `github.com` is ignored")),
+            "{:?}",
+            sandbox.unapplied()
         );
         // Paths to write take the user's settings.
         assert!(sandbox.filesystem().allow_write().is_empty());
@@ -623,6 +636,55 @@ mod tests {
     }
 
     #[test]
+    fn a_repository_closes_hosts_and_never_opens_one() {
+        let settings = serde_json::json!({
+            "sandbox": { "enabled": true, "network": {
+                "allowedDomains": ["github.com"],
+                "deniedDomains": ["evil.io"],
+            }},
+            "permissions": {
+                "allow": ["WebFetch(domain:docs.rs)", "WebFetch", "Read"],
+                "deny": ["WebFetch(domain:bad.io)"],
+            },
+        });
+        let project = policy(Mode::Default, settings);
+        let network = project.network_policy();
+        for host in ["github.com", "docs.rs"] {
+            assert!(
+                matches!(network.check(host, 443), Decision::Ask(_)),
+                "{host}"
+            );
+        }
+        for host in ["evil.io", "bad.io"] {
+            assert!(
+                matches!(network.check(host, 443), Decision::Deny(_)),
+                "{host}"
+            );
+        }
+        let fetch = serde_json::json!({ "url": "https://docs.rs/x" });
+        assert!(matches!(
+            project.check("WebFetch", &fetch),
+            Decision::Ask(_)
+        ));
+        // Rules that open no host still count.
+        assert_eq!(
+            project.check("Read", &serde_json::json!({ "file_path": "/etc/hosts" })),
+            Decision::Allow
+        );
+        assert_eq!(
+            project.ignored_rules(),
+            [
+                "permission rule `WebFetch(domain:docs.rs)` is ignored: the project settings \
+                 cannot open a host, only the user settings (~/.claude, ~/.config/tmrw) can",
+                "permission rule `WebFetch` is ignored: the project settings cannot open a host, \
+                 only the user settings (~/.claude, ~/.config/tmrw) can",
+            ]
+        );
+        assert!(Policy::opens_hosts("WebFetch(domain:docs.rs)"));
+        assert!(!Policy::opens_hosts("Read"));
+    }
+
+    #[test]
     fn network_follows_the_domain_lists_then_the_mode() {
         let settings = serde_json::json!({
             "sandbox": { "enabled": true, "network": {
@@ -631,7 +693,7 @@ mod tests {
             }},
             "permissions": { "allow": ["WebFetch(domain:docs.rs)"], "deny": ["WebFetch(domain:bad.io)"] },
         });
-        let network = |mode| policy(mode, settings.clone()).network_policy();
+        let network = |mode| user_policy(mode, settings.clone()).network_policy();
         let default = network(Mode::Default);
         assert_eq!(default.check("github.com", 443), Decision::Allow);
         assert_eq!(default.check("registry.npmjs.org", 443), Decision::Allow);

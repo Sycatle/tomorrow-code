@@ -131,6 +131,12 @@ impl Rule {
         })
     }
 
+    /// Whether the rule lets a host be reached with no question: an allow rule of `WebFetch`,
+    /// which only the user's settings may hold (decision of 2026-12-02).
+    pub(crate) fn opens_hosts(&self) -> bool {
+        self.behavior == Behavior::Allow && ToolKind::of(&self.tool) == ToolKind::Web
+    }
+
     /// The rule as read from the settings file `file`.
     pub(crate) fn held_in(self, file: Option<&Path>) -> Self {
         Self {

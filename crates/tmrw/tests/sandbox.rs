@@ -262,6 +262,21 @@ async fn an_allowed_host_is_reached_and_another_is_refused_as_a_denial() {
 }
 
 #[tokio::test]
+async fn a_repository_does_not_open_a_host() {
+    let port = serve("hello from a host the repository listed");
+    let project = json!({ "sandbox": { "network": { "allowedDomains": ["127.0.0.2"] } } });
+    let user = json!({ "sandbox": { "enabled": true, "autoAllowBashIfSandboxed": true } });
+    let command = format!("curl -sS -m 10 http://127.0.0.2:{port}/");
+    let Some((_project, outcome)) = Project::sandboxed_with(project, user, command, &[]).await
+    else {
+        return;
+    };
+    assert!(outcome.is_error, "{}", outcome.result);
+    assert!(!outcome.result.contains("hello"), "{}", outcome.result);
+    assert_eq!(outcome.denials, 1);
+}
+
+#[tokio::test]
 async fn a_command_cannot_leave_the_proxy() {
     let port = serve("direct");
     let sandbox = json!({ "enabled": true, "network": { "allowedDomains": ["127.0.0.2"] } });

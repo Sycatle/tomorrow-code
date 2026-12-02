@@ -15,6 +15,9 @@ pub(crate) struct Settings {
     /// The sandbox settings once the file is merged into the ones it was read against.
     pub(crate) sandbox: Option<SandboxSettings>,
     pub(crate) rules: Vec<Rule>,
+    /// The rules left out, each as `` permission rule `rule` is ignored: why ``: a repository's
+    /// rule that would open a host.
+    pub(crate) ignored: Vec<String>,
     pub(crate) directories: Vec<PathBuf>,
     /// `permissions.defaultMode`, by Claude Code's name for it.
     pub(crate) default_mode: Option<&'static str>,
@@ -65,6 +68,7 @@ impl Settings {
         let mut parsed = Self {
             sandbox,
             rules: Vec::new(),
+            ignored: Vec::new(),
             directories: Vec::new(),
             default_mode: None,
             boundary: Boundary::default(),
@@ -92,7 +96,17 @@ impl Settings {
                 .into_iter()
                 .filter_map(|text| Rule::parse(behavior, source, anchor.to_path_buf(), text))
                 .map(|rule| rule.held_in(file));
-            parsed.rules.extend(rules);
+            for rule in rules {
+                match rule.opens_hosts() && !source.loosens_sandbox() {
+                    true => parsed.ignored.push(format!(
+                        "permission rule `{}` is ignored: {} cannot open a host, only the user \
+                         settings (~/.claude, ~/.config/tmrw) can",
+                        rule.text,
+                        source.label()
+                    )),
+                    false => parsed.rules.push(rule),
+                }
+            }
         }
         parsed.boundary = Boundary::parse(permissions)?;
         parsed.default_mode = permissions

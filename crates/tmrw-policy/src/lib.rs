@@ -78,6 +78,8 @@ pub struct Policy {
     default_mode: Option<(Source, &'static str)>,
     /// `blockWritesOutsideWorkingDirectories` and `blockReadsOutsideWorkingDirectories`.
     boundary: Boundary,
+    /// The rules of the settings left out, each as `` permission rule `rule` is ignored: why ``.
+    ignored_rules: Vec<String>,
 }
 
 /// The rules the skills invoked in a turn add to the policy until the next prompt: their
@@ -133,6 +135,7 @@ impl Policy {
             gated_skills: HashSet::new(),
             default_mode: None,
             boundary: Boundary::default(),
+            ignored_rules: Vec::new(),
         }
     }
 
@@ -279,6 +282,19 @@ impl Policy {
             .is_some_and(|rule| rule.well_formed())
     }
 
+    /// Whether `text` is a rule only the user's settings may hold: an allow rule that opens a
+    /// host. A repository's settings, the local ones included, leave it out.
+    pub fn opens_hosts(text: &str) -> bool {
+        Rule::parse(Behavior::Allow, Source::Cli, PathBuf::from("/"), text)
+            .is_some_and(|rule| rule.opens_hosts())
+    }
+
+    /// The rules of the settings files that were left out, each as `` permission rule `rule` is
+    /// ignored: why ``, for whoever starts the session to tell.
+    pub fn ignored_rules(&self) -> &[String] {
+        &self.ignored_rules
+    }
+
     /// Adds command line rules, e.g. the values of `--allowedTools`: each value may hold several
     /// rules separated by commas or spaces outside parentheses.
     pub fn add_rules(&mut self, behavior: Behavior, values: &[String]) {
@@ -323,6 +339,7 @@ impl Policy {
             self.sandbox.replace_settings(sandbox);
         }
         self.rules.extend(settings.rules);
+        self.ignored_rules.extend(settings.ignored);
         self.boundary.join(settings.boundary);
         // The files are not read from the least specific to the most (`~/.config/tmrw` comes
         // last): the source decides.

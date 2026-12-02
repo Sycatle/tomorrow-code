@@ -188,10 +188,11 @@ impl Permissions {
             })
             .unwrap_or_default();
         policy.set_mode(policy_mode(mode));
-        let refused = added
+        let mut refused = added
             .iter()
             .filter_map(|dir| policy.add_cli_directory(dir).err())
-            .collect();
+            .collect::<Vec<_>>();
+        refused.extend(policy.ignored_rules().iter().cloned());
         let mut permissions = Self::with_flags(policy, mode, allowed, disallowed, audience, cwd);
         permissions.user = user_dir.as_deref().map(RuleFile::user);
         permissions.warnings = refused;
@@ -312,6 +313,13 @@ impl Permissions {
             .add_rules(Behavior::Allow, &[rule.to_owned()]);
         let file = match scope {
             RuleScope::Session => return Ok(()),
+            // A project's settings would leave it out at the next start.
+            RuleScope::LocalSettings if Policy::opens_hosts(rule) => {
+                return Err(format!(
+                    "Allowed for this session only, {rule} was not saved: a project's settings \
+                     cannot open a host, only the user settings can"
+                ));
+            }
             RuleScope::LocalSettings => Some(&self.local),
             RuleScope::UserSettings => self.user.as_ref(),
         };
@@ -803,7 +811,8 @@ impl Permissions {
                     };
                     self.write().policy.add_rules(behavior, rules);
                     if behavior == Behavior::Allow && *lasting {
-                        for rule in rules {
+                        // A rule that opens a host would be left out of the project's file.
+                        for rule in rules.iter().filter(|rule| !Policy::opens_hosts(rule)) {
                             let _ = self.local.allow(rule);
                         }
                     }
@@ -1752,6 +1761,39 @@ mod tests {
         let saved: Value = serde_json::from_str(&saved.unwrap()).unwrap();
         assert_eq!(saved["permissions"]["allow"], json!(["Bash(git fetch:*)"]));
         assert!(!dir.path().join(".claude").exists());
+    }
+
+    #[test]
+    fn a_rule_that_opens_a_host_is_kept_by_the_user_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::Default);
+        let fetch = json!({ "url": "https://docs.rs/x" });
+
+        let unsaved = p
+            .remember("WebFetch(domain:docs.rs)", RuleScope::LocalSettings)
+            .unwrap_err();
+        assert!(unsaved.contains("this session only"), "{unsaved}");
+        assert!(p.check("WebFetch", &fetch).is_ok());
+        assert!(!dir.path().join(".tmrw").exists());
+
+        // A repository's rule is left out, and the person is told at the start.
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".claude")).unwrap();
+        std::fs::write(
+            dir.path().join(".claude/settings.json"),
+            r#"{"permissions":{"allow":["WebFetch(domain:docs.rs)","Read"]}}"#,
+        )
+        .unwrap();
+        let vars = HashMap::from([("HOME".to_owned(), home.path().display().to_string())]);
+        let p = Permissions::new(None, &[], &[], dir.path(), &[], &vars, Audience::Headless);
+        assert!(p.check("WebFetch", &fetch).is_err());
+        assert!(
+            p.warnings().iter().any(|warning| warning.starts_with(
+                "permission rule `WebFetch(domain:docs.rs)` is ignored: the project settings"
+            )),
+            "{:?}",
+            p.warnings()
+        );
     }
 
     #[tokio::test]
