@@ -977,3 +977,9 @@ Planche : `web/mockups/tui-questions.html` (réponse `1A 2B 3C 4B 5B 6B 7B 8B 9B
   tests en échec).
 - **Tâches de fond :** une ligne par tâche dans la pile avec sa durée ; finie, elle montre son résultat quelques
   secondes puis passe dans le récit en une ligne repliée.
+- **Seuils du pied** (précisé le 2026-12-02) : quota 5 h et 7 j et contexte visibles en gris à 70 %, en ambre à
+  85 %, en rouge à 95 % ; le coût seulement si un budget est réglé, dès 50 % du budget.
+- **Tour interrompu :** replié comme un tour fini, « interrupted » en ambre dans son bilan.
+- **Parité TUI → web d'ici le branchement de `tmrw-web` :** chaque PR du TUI expose ses données dans les événements
+  du core et ajoute sa ligne dans la matrice TUI → web (`docs/parity.md`) ; la règle de la même PR s'applique dès
+  que `tmrw-web` est branché sur le core.
