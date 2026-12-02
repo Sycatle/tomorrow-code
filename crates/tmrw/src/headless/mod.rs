@@ -452,6 +452,7 @@ impl Turns {
                 | Event::Queue { .. }
                 | Event::Delivered { .. }
                 | Event::Checkout { .. }
+                | Event::Waiting { .. }
                 | Event::Plan { .. } => {}
                 // The quota goes to the accounts file; `claude -p` prints none.
                 Event::Quota { .. } => {}

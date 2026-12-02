@@ -19,6 +19,7 @@ mod keymap;
 mod login;
 mod mcp;
 mod mentions;
+mod mode;
 mod narration;
 mod pager;
 mod permission;

@@ -14,13 +14,13 @@ use unicode_width::UnicodeWidthStr;
 use crate::app::{App, Hint};
 use crate::config_panel::{Emphasis, Screen};
 use crate::conversation::{Entry, Level, Outcome, Shown, ToolCall, ToolState, Turn};
+use crate::mode::ModeBadge;
 use crate::narration;
 use crate::permission::{CallChoice, Choice, EnterChoice, InquiryChoice, PlanChoice};
 use crate::shell::ShellOutput;
 use crate::theme::Theme;
 use crate::wrap;
 
-const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const PROMPT: &str = "› ";
 /// Rows the input grows to before it scrolls.
 const MAX_INPUT_ROWS: usize = 8;
@@ -47,7 +47,18 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         (rows, Some(cursor), MAX_INPUT_ROWS)
     };
     let input_height = input_lines.len().clamp(1, max_rows) as u16 + 2;
-    let stack = stack_rows(app, width, area.height > STACKED);
+    let tall = area.height > STACKED;
+    let mut stack = stack_rows(app, width, tall);
+    if let Some(effort) = effort_label(app).filter(|_| !app.dialog().is_open()) {
+        // A short terminal puts it beside the one line of the pile, room permitting.
+        match stack.pop() {
+            Some(last) if !tall => stack.push(beside(last, effort, width, app.theme())),
+            last => {
+                stack.extend(last);
+                stack.push(beside(Line::default(), effort, width, app.theme()));
+            }
+        }
+    }
     let [conversation, wait, input, status] = Layout::vertical([
         Constraint::Min(1),
         Constraint::Length(stack.len() as u16),
@@ -1261,79 +1272,101 @@ fn wait_line(app: &App, width: usize) -> Line<'static> {
     ])
 }
 
+/// The footer: the mode at the left in Claude Code's words, then the keys or the news of the
+/// moment; at the right, the gauges past their threshold, then the sessions that wait for the
+/// user or, failing them, the worktree and the branch.
 fn status_line(app: &App, width: usize) -> Line<'static> {
     let theme = app.theme();
-    let header = app.header();
-    let model = match header.effort {
-        Some(effort) => format!("{} · {}", header.model, effort.as_str()),
-        None => header.model.clone(),
+    let lang = app.lang();
+    let dim = Style::new().fg(theme.dim);
+    let mut right = gauges(app);
+    let place = if let Some(waiting) = waiting_label(app) {
+        Some(Span::styled(waiting, Style::new().bold()))
+    } else {
+        app.checkout()
+            .map(|checkout| Span::styled(checkout_label(checkout), dim))
     };
-    let mut left = format!(
-        "{} · {} · {}",
-        model,
-        header.permission_mode,
-        header.session_id.chars().take(8).collect::<String>()
-    );
-    if app.is_running() && app.dialog().is_open() {
-        let spinner = SPINNER[app.frame() % SPINNER.len()];
-        let mode = &header.permission_mode;
-        left = format!("{spinner} waiting for your answer · Esc says no · {mode}");
-    } else if app.is_running() {
-        // The line over the input says what the agent does.
-    } else if let Some(status) = app.status() {
-        left = format!("{left} · {status}");
+    if let Some(place) = place {
+        if !right.is_empty() {
+            right.push(Span::styled(" · ", dim));
+        }
+        right.push(place);
+    }
+    let right_width: usize = right.iter().map(|span| span.content.width()).sum();
+    let budget = width.saturating_sub(right_width + 1);
+
+    let mut left: Vec<Span<'static>> = Vec::new();
+    if let Some(badge) = ModeBadge::of(&app.header().permission_mode) {
+        left.push(Span::styled(
+            badge.label(lang),
+            Style::new().fg(badge.color(theme)),
+        ));
+        left.push(Span::styled(format!(" {}", ModeBadge::cycle(lang)), dim));
     }
     let hint = match app.hint() {
         Some(Hint::QuitArmed) => Some("Press Ctrl+C again to quit"),
         Some(Hint::TurnRunning) => Some("A turn is running: wait for it or press Esc"),
         Some(Hint::FilesBusy) => Some("The files are being read: wait for /undo or /diff"),
         Some(Hint::ShellRunning) => Some("A ! command is running: wait for it or press Esc"),
-        Some(Hint::Preparing) => Some(narration::preparing(app.lang())),
+        Some(Hint::Preparing) => Some(narration::preparing(lang)),
         None => None,
     };
-    // While the agent works, the key that holds a message for the end of the turn.
-    let keys = (hint.is_none() && app.is_running() && !app.dialog().is_open())
-        .then(|| narration::queue_key(app.lang()));
-    let mut right = gauges(app);
-    if let Some(checkout) = app.checkout() {
-        if !right.is_empty() {
-            right.push(Span::styled(" · ", Style::new().fg(theme.dim)));
+    // Claude Code parts the mode from what follows with a grey middle dot.
+    let dot = if left.is_empty() { "" } else { " · " };
+    let used: usize = left.iter().map(|span| span.content.width()).sum();
+    let room = budget.saturating_sub(used + dot.width()).max(1);
+    let middle: Vec<Span<'static>> = if let Some(hint) = hint {
+        vec![Span::styled(
+            wrap::truncate(hint, room),
+            Style::new().fg(theme.warn),
+        )]
+    } else if app.is_running() {
+        // The dialog says its own keys; while the agent works, the key that holds a message
+        // for the end of the turn.
+        match app.dialog().is_open() {
+            true => Vec::new(),
+            false => vec![Span::styled(
+                wrap::truncate(narration::queue_key(lang), room),
+                dim,
+            )],
         }
-        right.push(Span::styled(
-            checkout_label(checkout),
-            Style::new().fg(theme.dim),
-        ));
-    }
-    let right_width: usize = right.iter().map(|span| span.content.width()).sum();
-    let budget = width.saturating_sub(right_width + 1);
-    let left: Vec<Span<'static>> = match (app.elapsed(), hint, app.status_text()) {
-        // What the user's status line printed replaces the session's summary while nothing else
-        // has something to say.
-        (None, None, Some(text)) => text.spans(budget),
-        _ => {
-            let middle = hint
-                .or(keys)
-                .map_or(String::new(), |hint| format!("  {hint}"));
-            let text = format!("{left}{middle}");
-            let text = if text.width() + right_width > width {
-                wrap::truncate(&text, budget)
-            } else {
-                text
-            };
-            let color = if hint.is_some() {
-                theme.warn
-            } else {
-                theme.dim
-            };
-            vec![Span::styled(text, Style::new().fg(color))]
-        }
+    } else if let Some(text) = app.status_text() {
+        // What the user's status line printed, while nothing else has something to say.
+        text.spans(room)
+    } else if let Some(status) = app.status() {
+        vec![Span::styled(wrap::truncate(&clean(status), room), dim)]
+    } else {
+        Vec::new()
     };
+    if !middle.is_empty() && !dot.is_empty() {
+        left.push(Span::styled(dot, dim));
+    }
+    left.extend(middle);
     let used: usize = left.iter().map(|span| span.content.width()).sum();
     let gap = width.saturating_sub(used + right_width);
     let mut spans = left;
     spans.push(Span::raw(" ".repeat(gap)));
     spans.extend(right);
     Line::from(spans)
+}
+
+/// `● fix the date parser waits`, `● 2 sessions wait`: the other sessions that wait for the user.
+fn waiting_label(app: &App) -> Option<String> {
+    let lang = app.lang();
+    match app.waiting() {
+        [] => None,
+        [one] => Some(format!(
+            "● {}",
+            narration::session_waits(lang, &clean(one.title()))
+        )),
+        many => Some(format!("● {}", narration::sessions_wait(lang, many.len()))),
+    }
+}
+
+/// `● high · /effort` at the right over the input, while the model takes an effort.
+fn effort_label(app: &App) -> Option<String> {
+    let effort = app.header().effort?;
+    Some(format!("● {} · /effort", effort.as_str()))
 }
 
 /// The right of the status row: the context and the windows of the subscription, each only once
@@ -1585,7 +1618,8 @@ mod tests {
 
         assert!(screen.contains("tmrw"), "{screen}");
         assert!(screen.contains("claude-sonnet-4-5 · /work"), "{screen}");
-        assert!(screen.contains("default · 01234567"), "{screen}");
+        let footer = screen.split('\n').next_back().unwrap_or_default();
+        assert!(footer.is_empty(), "the default mode says nothing: {screen}");
     }
 
     #[test]
@@ -1845,7 +1879,7 @@ mod tests {
 
         let screen = screen(&mut app, 80, 45);
 
-        let rows: Vec<&str> = screen.lines().collect();
+        let rows: Vec<&str> = screen.split('\n').collect();
         let plan = rows
             .iter()
             .position(|row| row.starts_with("☐ Plan 1/3 · Fixing"))
@@ -1892,7 +1926,7 @@ mod tests {
 
         let screen = screen(&mut app, 80, 45);
 
-        let rows: Vec<&str> = screen.lines().collect();
+        let rows: Vec<&str> = screen.split('\n').collect();
         let at = rows
             .iter()
             .position(|row| row.trim_end() == "↳ queued: also check the CLI --since flag")
@@ -2331,7 +2365,6 @@ mod tests {
             !screen.contains(" of "),
             "one question has no count: {screen}"
         );
-        assert!(screen.contains("waiting for your answer"), "{screen}");
     }
 
     #[test]
@@ -2375,8 +2408,17 @@ mod tests {
 
         let screen = screen(&mut app, 100, 10);
 
-        assert!(screen.contains("claude-sonnet-4-5 · plan"), "{screen}");
+        let footer = screen.split('\n').next_back().unwrap_or_default();
+        assert!(
+            footer.starts_with("⏸ plan mode on (shift+tab to cycle) · ctrl+q queue after the turn"),
+            "{screen}"
+        );
+        assert!(!footer.contains("claude-sonnet-4-5"), "{screen}");
         assert!(screen.contains("esc to interrupt"), "{screen}");
+        assert_eq!(
+            status_colour(&mut app, "⏸ plan mode on"),
+            Some(app.theme().plan_mode)
+        );
     }
 
     #[test]
@@ -2494,38 +2536,66 @@ mod tests {
     }
 
     #[test]
-    fn the_effort_of_the_session_shows_beside_the_model() {
+    fn the_effort_shows_at_the_right_over_the_input() {
         let mut app = app();
-        assert!(screen(&mut app, 80, 8).contains("claude-sonnet-4-5 · default"));
+        assert!(!screen(&mut app, 80, 8).contains("/effort"));
 
         app.set_effort(tmrw_provider::Effort::XHigh);
 
         let screen = screen(&mut app, 80, 8);
-        assert!(
-            screen.contains("claude-sonnet-4-5 · xhigh · default"),
-            "{screen}"
-        );
+        let rows: Vec<&str> = screen.split('\n').collect();
+        let over = rows.len() - 5;
+        assert!(rows[over].ends_with("● xhigh · /effort"), "{screen}");
+        assert!(rows[over + 1].starts_with('─'), "{screen}");
+    }
+
+    #[test]
+    fn the_sessions_that_wait_take_the_place_of_the_branch() {
+        let mut app = app();
+        app.on_event(&Event::Checkout {
+            session_id: session(),
+            checkout: tmrw_core::Checkout::new("slot-1".into(), Some("main".into()), 0, 0),
+        });
+        let waits = |titles: &[&str]| Event::Waiting {
+            session_id: session(),
+            sessions: titles
+                .iter()
+                .map(|title| tmrw_core::WaitingSession::new((*title).into(), 0))
+                .collect(),
+        };
+
+        app.on_event(&waits(&["fix the parser"]));
+        let one = screen(&mut app, 100, 8);
+        assert!(one.ends_with("● fix the parser waits"), "{one}");
+
+        app.on_event(&waits(&["a", "b"]));
+        assert!(screen(&mut app, 100, 8).ends_with("● 2 sessions wait"));
+
+        app.on_event(&waits(&[]));
+        assert!(screen(&mut app, 100, 8).ends_with("slot-1 · main"));
     }
 
     #[test]
     fn what_the_status_command_printed_replaces_the_session_summary_when_idle() {
         let mut app = app().with_status_command(crate::statusline::StatusCommand::new("x"));
         let plain = screen(&mut app, 80, 8);
-        assert!(plain.contains("claude-sonnet-4-5 · default"), "{plain}");
+        assert!(
+            plain.split('\n').next_back().unwrap_or_default().is_empty(),
+            "{plain}"
+        );
 
         app.take_status_request().expect("a first run is due");
         app.finish_status(Some(crate::statusline::Styled::parse("branch main")));
 
         let custom = screen(&mut app, 80, 8);
         assert!(custom.contains("branch main"), "{custom}");
-        assert!(!custom.contains("claude-sonnet-4-5 · default"), "{custom}");
 
         app.update(Update::Status(None));
         app.apply(Action::Insert('a'));
         app.apply(Action::Submit);
         let working = screen(&mut app, 80, 8);
         assert!(
-            working.contains("claude-sonnet-4-5 · default"),
+            working.contains("ctrl+q queue after the turn"),
             "a turn takes the row back: {working}"
         );
         assert!(!working.contains("branch main"), "{working}");
@@ -2719,7 +2789,7 @@ mod tests {
 
         let screen = screen(&mut app, 100, 8);
 
-        let last = screen.lines().last().unwrap_or_default();
+        let last = screen.split('\n').next_back().unwrap_or_default();
         assert!(last.ends_with("slot-1 · parity/x ↑2 ~3"), "{screen}");
     }
 

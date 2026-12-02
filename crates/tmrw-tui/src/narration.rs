@@ -46,6 +46,8 @@ const PREPARING: Localized = Localized::new(
     "Un message se prépare : attends-le",
     "A message is being prepared: wait for it",
 );
+const SESSION_WAITS: Localized = Localized::new("{} t'attend", "{} waits");
+const SESSIONS_WAIT: Localized = Localized::new("{} sessions t'attendent", "{} sessions wait");
 const QUEUED_COUNT: Localized = Localized::new("{} en file", "{} queued");
 const PACE: Localized = Localized::new(
     "à ce rythme : limite à {}, {} avant la remise à zéro",
@@ -179,6 +181,16 @@ pub fn queue_key(lang: Lang) -> &'static str {
 /// A command or a prompt with mentions is still prepared: another one waits for it.
 pub fn preparing(lang: Lang) -> &'static str {
     PREPARING.get(lang)
+}
+
+/// `fix the date parser waits`: another session waits for the user.
+pub fn session_waits(lang: Lang, title: &str) -> String {
+    fill(SESSION_WAITS, lang, title)
+}
+
+/// `2 sessions wait`.
+pub fn sessions_wait(lang: Lang, count: usize) -> String {
+    fill(SESSIONS_WAIT, lang, count)
 }
 
 /// `2 queued`.

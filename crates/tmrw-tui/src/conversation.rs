@@ -593,6 +593,7 @@ impl Conversation {
             Event::Queue { .. }
             | Event::Quota { .. }
             | Event::Checkout { .. }
+            | Event::Waiting { .. }
             | Event::Plan { .. } => {}
             // The dialog shows it, not the conversation.
             Event::PermissionRequest { .. } => {}

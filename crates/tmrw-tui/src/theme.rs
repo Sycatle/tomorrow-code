@@ -24,6 +24,10 @@ pub struct Theme {
     pub added: Color,
     /// The background of a line a diff removed.
     pub removed: Color,
+    /// The mode that accepts the edits, in the footer.
+    pub accept_edits: Color,
+    /// Plan mode, in the footer.
+    pub plan_mode: Color,
 }
 
 impl Default for Theme {
@@ -43,6 +47,8 @@ impl Theme {
         working: Color::Indexed(43),
         added: Color::Indexed(22),
         removed: Color::Indexed(52),
+        accept_edits: Color::Indexed(141),
+        plan_mode: Color::Indexed(66),
     };
 
     const LIGHT: Self = Self {
@@ -56,6 +62,8 @@ impl Theme {
         working: Color::Indexed(30),
         added: Color::Indexed(194),
         removed: Color::Indexed(224),
+        accept_edits: Color::Indexed(93),
+        plan_mode: Color::Indexed(23),
     };
 
     const DARK_DALTONIZED: Self = Self {

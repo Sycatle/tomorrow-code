@@ -24,6 +24,7 @@ mod stagger;
 mod steering;
 mod subagent;
 mod telemetry;
+mod waiting;
 
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,7 @@ pub use tmrw_context::{
     Action, Autocompact, Candidate, ContextPolicy, CostInputs, Decision, Reason, RelayPolicy,
     ToolOutputBudget,
 };
+pub use waiting::WaitingSession;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -429,6 +431,12 @@ pub enum Event {
     Checkout {
         session_id: SessionId,
         checkout: Checkout,
+    },
+    /// The other sessions that wait for the user, each time the list changes. Nothing sends it
+    /// before the daemon, which alone knows the sessions of other processes.
+    Waiting {
+        session_id: SessionId,
+        sessions: Vec<WaitingSession>,
     },
     /// The prompts that wait in the queue ([`Command::Enqueue`]), in order, each time it changes.
     Queue {

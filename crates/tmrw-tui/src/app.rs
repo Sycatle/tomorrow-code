@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use tmrw_config::{Lang, Report, SettingsStore};
 use tmrw_core::{
     Answer, ApprovedMode, Checkout, Command, Delivery, Event, Gauge, PlanStep, QueuedPrompt,
-    RuleScope, Topic, WindowPace,
+    RuleScope, Topic, WaitingSession, WindowPace,
 };
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
@@ -133,6 +133,8 @@ pub struct App {
     quota: Vec<WindowPace>,
     /// The worktree and the branch the session works in, as the core last told them.
     checkout: Option<Checkout>,
+    /// The other sessions that wait for the user, as the core last told them.
+    waiting: Vec<WaitingSession>,
     /// The steps of the plan, as the core last told them.
     steps: Vec<PlanStep>,
     /// The team and the detailed plan stand over the conversation (Ctrl+T).
@@ -247,6 +249,7 @@ impl App {
             queue: Vec::new(),
             quota: Vec::new(),
             checkout: None,
+            waiting: Vec::new(),
             steps: Vec::new(),
             details: false,
             totals: Usage::default(),
@@ -764,6 +767,11 @@ impl App {
         self.checkout.as_ref()
     }
 
+    /// The other sessions that wait for the user.
+    pub fn waiting(&self) -> &[WaitingSession] {
+        &self.waiting
+    }
+
     /// How full the context window is, when the host knows its size.
     pub fn context_gauge(&self) -> Option<Gauge> {
         Gauge::share(self.context.used(), self.context.window()?)
@@ -1023,6 +1031,7 @@ impl App {
             Event::Queue { prompts, .. } => prompts.clone_into(&mut self.queue),
             Event::Quota { windows, .. } => windows.clone_into(&mut self.quota),
             Event::Checkout { checkout, .. } => self.checkout = Some(checkout.clone()),
+            Event::Waiting { sessions, .. } => sessions.clone_into(&mut self.waiting),
             Event::Plan { steps, .. } => steps.clone_into(&mut self.steps),
             // A queued prompt opens a turn of its own, as a prompt sent now would.
             Event::Delivered {
