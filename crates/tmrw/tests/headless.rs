@@ -1865,7 +1865,12 @@ fn task_call(id: &str, agent: &str, prompt: &str) -> Script {
     tool_reply(
         id,
         "Task",
-        json!({ "description": "look around", "prompt": prompt, "subagent_type": agent }),
+        json!({
+            "description": "look around",
+            "prompt": prompt,
+            "subagent_type": agent,
+            "run_in_background": false,
+        }),
     )
 }
 
@@ -1936,7 +1941,7 @@ async fn a_markdown_agent_runs_with_its_tools_and_model_under_the_policy_of_the_
     }
 
     let child = &requests[1];
-    assert_eq!(child.model, "claude-haiku-4-5", "the haiku alias");
+    assert_eq!(child.model, "claude-haiku-5-5", "the haiku alias");
     // The system prompt of the main conversation, so that its prefix is read from the cache; the
     // agent's prompt opens the conversation as its role.
     assert_eq!(child.system, parent.system);
@@ -3524,9 +3529,9 @@ async fn the_calls_of_subagents_count_in_the_usage_of_the_result_model_by_model(
     assert_eq!(result["num_turns"], 2, "the conversation's calls only");
     let models = result["modelUsage"].as_object().unwrap();
     assert_eq!(models.len(), 2, "{models:?}");
-    assert_eq!(models["claude-haiku-4-5"]["inputTokens"], 10);
-    let haiku_cost = usage(10, 4).call_cost_usd("claude-haiku-4-5").unwrap();
-    assert_eq!(models["claude-haiku-4-5"]["costUSD"], haiku_cost);
+    assert_eq!(models["claude-haiku-5-5"]["inputTokens"], 10);
+    let haiku_cost = usage(10, 4).call_cost_usd("claude-haiku-5-5").unwrap();
+    assert_eq!(models["claude-haiku-5-5"]["costUSD"], haiku_cost);
     let total: f64 = models
         .values()
         .map(|model| model["costUSD"].as_f64().unwrap())
@@ -3565,7 +3570,7 @@ async fn the_calls_of_a_background_subagent_count_in_the_turn_that_launched_it()
     let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
     assert_eq!(result["result"], "Done.");
     assert_eq!(result["usage"]["input_tokens"], 20 + 10 + 10 + 10);
-    assert_eq!(result["modelUsage"]["claude-haiku-4-5"]["inputTokens"], 10);
+    assert_eq!(result["modelUsage"]["claude-haiku-5-5"]["inputTokens"], 10);
 }
 
 #[tokio::test]
@@ -3579,7 +3584,7 @@ async fn a_budget_reached_by_a_subagent_stops_the_run() {
     ]);
     // More than the conversation's call costs, less than that and the subagent's.
     let main = usage(20, 6).call_cost_usd("claude-sonnet-4-5").unwrap();
-    let child = usage(10, 4).call_cost_usd("claude-haiku-4-5").unwrap();
+    let child = usage(10, 4).call_cost_usd("claude-haiku-5-5").unwrap();
     let limit = format!("{}", main + child / 2.0);
 
     let outcome = sandbox

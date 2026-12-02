@@ -38,6 +38,8 @@ pub struct Target {
     pub active: ActiveModel,
     /// What `--effort` asked for; subagents without it use the default of their family.
     pub effort: Option<Effort>,
+    /// The model and effort of the subagents that name none (`CLAUDE_CODE_SUBAGENT_*`).
+    pub defaults: SubagentDefaults,
     /// The system prompt of the main conversation, which subagents share in the cache.
     pub framing: Arc<Framing>,
     /// The project context (`CLAUDE.md`) that subagents open with, as the main conversation does.
@@ -61,6 +63,30 @@ pub struct Target {
     pub tasks: TaskTools,
     /// The boards of the task tools, one per conversation, which a resumed session refills.
     pub boards: TaskBoards,
+}
+
+/// What Claude Code's variables give the subagents whose call and definition name no model or
+/// effort: `CLAUDE_CODE_SUBAGENT_MODEL` and `CLAUDE_CODE_SUBAGENT_EFFORT`, where `inherit` (and
+/// `default` for the model) leaves them to the session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SubagentDefaults {
+    model: Option<String>,
+    effort: Option<Effort>,
+}
+
+impl SubagentDefaults {
+    pub fn from_vars(vars: &HashMap<String, String>) -> Self {
+        let set = |key: &str| {
+            vars.get(key)
+                .map(|value| value.trim().to_ascii_lowercase())
+                .filter(|value| !matches!(value.as_str(), "" | "inherit" | "default"))
+        };
+        Self {
+            model: set("CLAUDE_CODE_SUBAGENT_MODEL")
+                .and_then(|_| Some(vars.get("CLAUDE_CODE_SUBAGENT_MODEL")?.trim().to_owned())),
+            effort: set("CLAUDE_CODE_SUBAGENT_EFFORT").and_then(|effort| effort.parse().ok()),
+        }
+    }
 }
 
 /// The skills, commands and agents of the session: those of its extension roots, read once.
@@ -159,6 +185,7 @@ pub fn registry(
         provider: target.provider,
         active: target.active,
         effort: target.effort,
+        defaults: target.defaults,
         framing: Some(target.framing),
         context: target.context,
         environment: target.environment,
@@ -185,6 +212,7 @@ pub fn registry(
     // Nor do they read the project's instructions, and 50 calls bound each, as in Claude Code.
     let quiet = Arc::new(Host {
         guard: Guard::new(guard.permissions(), ToolHooks::default()),
+        defaults: SubagentDefaults::default(),
         context: None,
         framing: None,
         ..(*host).clone()
@@ -277,6 +305,7 @@ struct Host {
     /// The model of the session on the screen, read each time the tools are built.
     active: ActiveModel,
     effort: Option<Effort>,
+    defaults: SubagentDefaults,
     /// The system prompt of the main conversation, `None` for the judges of `agent` hooks: their
     /// instructions stay their system prompt, and their three tools share no prefix anyway.
     framing: Option<Arc<Framing>>,
@@ -412,7 +441,11 @@ impl SubagentHost for Host {
     }
 
     fn effort(&self) -> Option<Effort> {
-        self.effort
+        self.defaults.effort.or(self.effort)
+    }
+
+    fn model(&self) -> Option<String> {
+        self.defaults.model.clone()
     }
 
     fn provider(&self) -> Arc<dyn Provider> {
@@ -440,5 +473,35 @@ impl SubagentHost for Host {
             self.boards.adopt(&id, &parent);
         }
         Ok(Child { id })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_variables_of_claude_code_name_the_default_model_and_effort_of_subagents() {
+        let vars = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<HashMap<_, _>>()
+        };
+        let set = SubagentDefaults::from_vars(&vars(&[
+            ("CLAUDE_CODE_SUBAGENT_MODEL", " claude-sonnet-5-5 "),
+            ("CLAUDE_CODE_SUBAGENT_EFFORT", "LOW"),
+        ]));
+        assert_eq!(set.model.as_deref(), Some("claude-sonnet-5-5"));
+        assert_eq!(set.effort, Some(Effort::Low));
+        let inherit = SubagentDefaults::from_vars(&vars(&[
+            ("CLAUDE_CODE_SUBAGENT_MODEL", "inherit"),
+            ("CLAUDE_CODE_SUBAGENT_EFFORT", "inherit"),
+        ]));
+        assert_eq!(inherit, SubagentDefaults::default());
+        assert_eq!(
+            SubagentDefaults::from_vars(&vars(&[("CLAUDE_CODE_SUBAGENT_MODEL", "default")])),
+            SubagentDefaults::default()
+        );
     }
 }

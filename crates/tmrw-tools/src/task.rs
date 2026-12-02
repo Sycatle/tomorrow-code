@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tmrw_provider::{PromptCacheTtl, ToolSpec};
+use tmrw_provider::{Effort, PromptCacheTtl, ToolSpec};
 use tokio::sync::Notify;
 
 use crate::plugin::PluginParts;
@@ -104,8 +104,11 @@ pub struct AgentDef {
     /// `None` inherits every tool.
     pub tools: Option<Vec<String>>,
     pub disallowed_tools: Vec<String>,
-    /// `None` and `inherit` use the model of the spawner; `haiku`, `sonnet` and `opus` are aliases.
+    /// `None` and `inherit` use the model of the spawner; `haiku`, `sonnet`, `opus` and `fable`
+    /// are aliases.
     pub model: Option<String>,
+    /// The `effort` of the frontmatter, or of the call; `None` leaves it to the session.
+    pub effort: Option<Effort>,
     /// The `hooks` of the frontmatter, as JSON: they run while the agent does.
     pub hooks: Option<Value>,
     /// `experimental.cacheTtl` of the frontmatter: the lifetime of the cache entries of its
@@ -132,10 +135,12 @@ impl AgentDef {
     }
 
     /// The definition `Task` runs: its prompt followed by what Claude Code tells every agent it
-    /// launches.
-    fn briefed(&self) -> Self {
+    /// launches, and the model and effort of the call over its own.
+    fn briefed(&self, model: Option<String>, effort: Option<Effort>) -> Self {
         Self {
             prompt: format!("{}\n\n{BRIEFING}", self.prompt.trim_end()),
+            model: model.or_else(|| self.model.clone()),
+            effort: effort.or(self.effort),
             ..self.clone()
         }
     }
@@ -463,6 +468,9 @@ impl<'a> AgentFile<'a> {
             tools: self.list_of("tools"),
             disallowed_tools: self.list_of("disallowedTools").unwrap_or_default(),
             model: self.text_of("model"),
+            effort: self
+                .text_of("effort")
+                .and_then(|effort| effort.to_ascii_lowercase().parse().ok()),
             hooks: crate::yaml::nested(&self.header, "hooks"),
             cache_ttl: cache_ttl(&self.header),
             prompt: self.prompt,
@@ -1072,6 +1080,55 @@ impl Background {
     }
 }
 
+/// Claude Code 2.1.330's description of `Agent`, without what tmrw does not have (forks,
+/// `SendMessage`, isolation); the agent list sits between the two parts, where Claude Code sends
+/// it in a reminder.
+const DESCRIPTION_HEAD: &str = "Launch a new agent to handle complex, multi-step tasks. Each \
+agent type has specific capabilities and tools available to it.\n\nAvailable agent types and the \
+tools they have access to:\n";
+
+const DESCRIPTION_TAIL: &str = "\n\nWhen using the Task tool, specify a subagent_type to select \
+an agent; omitting it starts a general-purpose agent.\n\n## Usage notes\n\n- Always include a \
+short description summarizing what the agent will do\n- When the agent is done, its final report \
+is not visible to the user. To show the user the result, you should send a text message back to \
+the user with a concise summary of the result.\n- Trust but verify: an agent's summary describes \
+what it intended to do, not necessarily what it did. When an agent writes or edits code, check \
+the actual changes before reporting the work as done.\n- Agents run in the background by default. \
+When an agent runs in the background, you will be automatically notified when it completes \
+\u{2014} do NOT sleep, poll, or proactively check on its progress. Continue with other work or \
+respond to the user instead.\n- **Foreground vs background**: Pass `run_in_background: false` \
+only when your very next action depends on the agent's result and nothing else could usefully \
+happen while it runs \u{2014} e.g., a research agent whose finding gates the edit you're about to \
+make. Otherwise let it run in the background (the default) \u{2014} this includes \
+fire-and-forget work, independent investigations, and anything where the user might hand you \
+something else in the meantime. Wanting the result \"next\" is not enough on its own.\n- **Don't \
+race**: after launching a background agent, you know nothing about its results. Never fabricate \
+or predict them in any format \u{2014} not as prose, summary, or structured output. The \
+completion notification arrives in a later turn; it is never something you write yourself. If \
+the user asks before it lands, say the agent is still running \u{2014} give status, not a \
+guess.\n- A new Task call starts a fresh agent with no memory of prior runs, so the prompt must be \
+self-contained.\n- Each agent type's model, reasoning effort, and tool access are set in its \
+definition (`.claude/agents/*.md` frontmatter); the `model` parameter here overrides the \
+definition for this one call.\n- Clearly tell the agent whether you expect it to write code or \
+just to do research (search, file reads, web fetches, etc.), since a fresh agent is not aware of \
+the user's intent\n- If the agent description mentions that it should be used proactively, then \
+you should try your best to use it without the user having to ask for it first.\n- If the user \
+specifies that they want you to run agents \"in parallel\", you MUST send a single message with \
+multiple Task tool use content blocks. For example, if you need to launch both a build-validator \
+agent and a test-runner agent in parallel, send a single message with both tool calls.\n\n## \
+Writing the prompt\n\nAn agent starts with zero context. Brief the agent like a smart colleague \
+who just walked into the room \u{2014} it hasn't seen this conversation, doesn't know what you've \
+tried, doesn't understand why this task matters.\n- Explain what you're trying to accomplish and \
+why.\n- Describe what you've already learned or ruled out.\n- Give enough context about the \
+surrounding problem that the agent can make judgment calls rather than just following a narrow \
+instruction.\n- If you need a short response, say so (\"report in under 200 words\").\n- Lookups: \
+hand over the exact command. Investigations: hand over the question \u{2014} prescribed steps \
+become dead weight when the premise is wrong.\n\nFor fresh agents, terse command-style prompts \
+produce shallow, generic work.\n\n**Never delegate understanding.** Don't write \"based on your \
+findings, fix the bug\" or \"based on the research, implement it.\" Those phrases push synthesis \
+onto the agent instead of doing it yourself. Write prompts that prove you understood: include \
+file paths, line numbers, what specifically to change.\n";
+
 pub struct Task {
     background: Arc<Background>,
     runner: Arc<dyn SubagentRunner>,
@@ -1105,36 +1162,9 @@ impl Task {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        // The limit stays out of the text: it follows the machine, and the specs are part of the
-        // cached prompt prefix. A launch beyond it is refused with the figure.
-        format!(
-            "Launch a new agent to handle complex, multi-step tasks autonomously.\n\n\
-             Available agent types and the tools they have access to:\n{agents}\n\n\
-             When using the Task tool, specify a subagent_type parameter to select which agent \
-             type to use.\n\n\
-             When NOT to use the Task tool:\n\
-             - To read a specific file path: use Read or Glob instead, to find the match more \
-             quickly\n\
-             - To search for a specific class definition like \"class Foo\": use Glob instead\n\
-             - To search for code within a specific file or set of 2-3 files: use Read instead\n\n\
-             Usage notes:\n\
-             1. Launch multiple agents concurrently whenever possible, to maximize performance; \
-             to do that, use a single message with multiple tool uses.\n\
-             2. When the agent is done, it returns a single message back to you. The result is \
-             not visible to the user: to show it, send a text message back to the user with a \
-             concise summary of the result.\n\
-             3. Set run_in_background to true to launch the agent in the background: the call \
-             returns at once with an agent id, and you are notified with the result when it \
-             completes. The number of agents that run at the same time is limited: a launch \
-             beyond the limit is refused.\n\
-             4. Each agent invocation starts with a fresh context and nothing else: your prompt \
-             is its only input. Brief it like a colleague who has not seen the conversation: say \
-             what to do, what to return, and include the paths and details it needs. Tell it \
-             whether to write code or only to do research.\n\
-             5. The agent's outputs should generally be trusted.\n\
-             6. Clearly tell the agent whether you expect it to write code or just to do \
-             research, since it is not aware of the user's intent."
-        )
+        // The limits stay out of the text: the specs are part of the cached prompt prefix. A
+        // launch beyond them is refused with the figure.
+        format!("{DESCRIPTION_HEAD}{agents}{DESCRIPTION_TAIL}")
     }
 
     async fn run(&self, input: Value) -> Result<String, String> {
@@ -1163,12 +1193,12 @@ impl Task {
         let slot = self.background.acquire()?;
         let session = parent.session.clone();
         let started = self.runner.start(SubagentRun {
-            agent: agent.briefed(),
+            agent: agent.briefed(input.model, input.effort),
             description: input.description.clone(),
             prompt: input.prompt,
             parent,
         })?;
-        if !input.run_in_background {
+        if input.run_in_background == Some(false) {
             return started
                 .report
                 .await
@@ -1191,9 +1221,13 @@ impl Task {
             drop(slot);
         });
         Ok(format!(
-            "Async agent launched successfully.\nagentId: {id}\nThe agent is working in the \
-             background. You will be notified automatically when it completes; do not poll \
-             for it. Continue with other work, or finish your reply."
+            "Async agent launched successfully. (This tool result is internal metadata \u{2014} \
+             never quote or paste any part of it, including the agentId below, into a \
+             user-facing reply.)\nagentId: {id} (internal ID - do not mention to user.)\nThe \
+             agent is working in the background. You will be notified automatically when it \
+             completes. You know nothing about its results until that notification arrives \
+             \u{2014} do not report, assume, or predict them; continue other work or respond to \
+             the user in the meantime."
         ))
     }
 }
@@ -1205,7 +1239,12 @@ struct Input {
     #[serde(default)]
     subagent_type: Option<String>,
     #[serde(default)]
-    run_in_background: bool,
+    model: Option<String>,
+    #[serde(default)]
+    effort: Option<Effort>,
+    /// In the background unless the call says otherwise, as in Claude Code 2.1.330.
+    #[serde(default)]
+    run_in_background: Option<bool>,
 }
 
 impl Tool for Task {
@@ -1219,29 +1258,50 @@ impl Tool for Task {
             name: "Task".into(),
             description: self.description(),
             input_schema: json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",
                 "properties": {
                     "description": {
-                        "type": "string",
-                        "description": "A short (3-5 word) description of the task"
+                        "description": "A short (3-5 word) description of the task",
+                        "type": "string"
                     },
                     "prompt": {
-                        "type": "string",
-                        "description": "The task for the agent to perform"
+                        "description": "The task for the agent to perform",
+                        "type": "string"
                     },
                     "subagent_type": {
+                        "description": "The type of specialized agent to use for this task",
+                        "type": "string"
+                    },
+                    "model": {
+                        "description": "Optional model override for this agent. Takes precedence \
+                            over the agent definition's model frontmatter and the configured \
+                            default subagent model. If omitted, uses the agent definition's \
+                            model, else the default (inherits from the parent unless a default \
+                            subagent model is configured).",
                         "type": "string",
-                        "description": "The type of specialized agent to use for this task"
+                        "enum": ["sonnet", "opus", "haiku", "fable"]
+                    },
+                    "effort": {
+                        "description": "Reasoning effort for this agent. Set this ONLY when the \
+                            user, or instructions such as CLAUDE.md or a skill, explicitly ask \
+                            that this agent or delegated work run at a specific effort level, \
+                            never on your own judgment; otherwise omit it and the agent runs at \
+                            its usual effort.",
+                        "type": "string",
+                        "enum": ["low", "medium", "high", "xhigh", "max"]
                     },
                     "run_in_background": {
-                        "type": "boolean",
-                        "description": "Set to true to run this agent in the background. \
-                            You will be notified when it completes."
+                        "description": "Agents run in the background by default; you will be \
+                            notified when one completes. Set to false only when your very next \
+                            action depends on this agent's result and nothing else could usefully \
+                            happen while it runs \u{2014} otherwise leave it in the background so \
+                            the user can hand you other work.",
+                        "type": "boolean"
                     }
                 },
-                "required": ["description", "prompt", "subagent_type"],
-                "additionalProperties": false,
-                "$schema": "http://json-schema.org/draft-07/schema#"
+                "required": ["description", "prompt"],
+                "additionalProperties": false
             }),
         }
     }
@@ -1507,7 +1567,7 @@ mod tests {
             agents[1].tool_summary(),
             "All tools except Agent, ExitPlanMode, Edit, Write, NotebookEdit, apply_patch"
         );
-        let briefed = general.briefed();
+        let briefed = general.briefed(None, None);
         assert!(briefed.prompt.starts_with(&general.prompt));
         assert!(
             briefed
@@ -1519,6 +1579,26 @@ mod tests {
                 .prompt
                 .contains("\n\nMessages from the agent that launched you")
         );
+    }
+
+    #[test]
+    fn the_call_names_the_model_and_effort_over_the_definition() {
+        let agent =
+            parse_agent("---\nname: a\ndescription: d\nmodel: haiku\neffort: High\n---\nbody")
+                .unwrap();
+        assert_eq!(agent.effort, Some(Effort::High));
+        let kept = agent.briefed(None, None);
+        assert_eq!(
+            (kept.model.as_deref(), kept.effort),
+            (Some("haiku"), Some(Effort::High))
+        );
+        let called = agent.briefed(Some("opus".into()), Some(Effort::Low));
+        assert_eq!(
+            (called.model.as_deref(), called.effort),
+            (Some("opus"), Some(Effort::Low))
+        );
+        let junk = parse_agent("---\nname: a\ndescription: d\neffort: huge\n---\nbody");
+        assert_eq!(junk.unwrap().effort, None);
     }
 
     #[test]

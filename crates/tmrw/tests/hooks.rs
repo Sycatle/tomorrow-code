@@ -1152,6 +1152,7 @@ Check things.
         "subagent_type": "checker",
         "description": "check",
         "prompt": "Check.",
+        "run_in_background": false,
     });
     let provider = Scripted::new(vec![
         call("toolu_1", "Task", task),

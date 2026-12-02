@@ -354,6 +354,7 @@ impl Harness {
         }
         let bash_length = env.vars.get("BASH_MAX_OUTPUT_LENGTH").cloned();
         let tasks = subagents::TaskTools::from_vars(&env.vars);
+        let subagent_defaults = subagents::SubagentDefaults::from_vars(&env.vars);
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         settings.config = cli.mcp_config.clone();
         settings.strict = cli.strict_mcp_config;
@@ -486,6 +487,7 @@ impl Harness {
                 provider: provider.clone(),
                 active: active.clone(),
                 effort: cli.effort,
+                defaults: subagent_defaults,
                 framing: framing.clone(),
                 context: context.clone(),
                 environment: environment.clone(),

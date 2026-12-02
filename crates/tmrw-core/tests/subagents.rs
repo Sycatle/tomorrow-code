@@ -516,8 +516,14 @@ fn results(events: &[Event]) -> Vec<(String, bool)> {
         .collect()
 }
 
+/// A call that waits for the agent's report.
 fn task_input(agent: &str, prompt: &str) -> Value {
-    json!({ "description": "look around", "prompt": prompt, "subagent_type": agent })
+    json!({
+        "description": "look around",
+        "prompt": prompt,
+        "subagent_type": agent,
+        "run_in_background": false,
+    })
 }
 
 #[tokio::test]
@@ -712,6 +718,31 @@ async fn a_subagent_opens_with_the_project_context_ahead_of_its_prompt() {
 }
 
 #[tokio::test]
+async fn the_call_names_the_model_and_the_effort_of_its_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = Router::new(|request| {
+        Some(match &*request.system {
+            "parent system" if request.messages.len() == 1 => {
+                let mut input = task_input("general-purpose", "do it");
+                input["model"] = json!("gpt-5-mini");
+                input["effort"] = json!("low");
+                tool_call("t", "Task", input)
+            }
+            "parent system" => text("done"),
+            _ => text("report"),
+        })
+    });
+    let mut core = Core::start(router.clone(), dir.path());
+
+    core.prompt("go").await;
+    core.turn().await;
+
+    let child = &router.children()[0];
+    assert_eq!(child.model, "gpt-5-mini");
+    assert_eq!(child.effort, Some(tmrw_provider::Effort::Low));
+}
+
+#[tokio::test]
 async fn a_subagent_with_the_same_tools_sends_the_same_tool_prefix() {
     let dir = tempfile::tempdir().unwrap();
     let router = Router::new(|request| {
@@ -885,7 +916,7 @@ async fn with_a_depth_of_two_a_subagent_may_launch_one_more_layer_and_no_further
 }
 
 #[tokio::test]
-async fn a_background_subagent_returns_an_id_and_its_result_reaches_the_parent() {
+async fn a_subagent_runs_in_the_background_by_default_and_its_result_reaches_the_parent() {
     let dir = tempfile::tempdir().unwrap();
     let router = Router::new(|request| {
         if &*request.system != "parent system" {
@@ -897,8 +928,9 @@ async fn a_background_subagent_returns_an_id_and_its_result_reaches_the_parent()
         } else if seen.iter().any(|t| t.contains("agentId: child-0")) {
             text("The agent runs in the background.")
         } else {
+            // In the background by default, as in Claude Code 2.1.330.
             let mut input = task_input("Explore", "dig");
-            input["run_in_background"] = json!(true);
+            input.as_object_mut().unwrap().remove("run_in_background");
             tool_call("t", "Task", input)
         })
     });

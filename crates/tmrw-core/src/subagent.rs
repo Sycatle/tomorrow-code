@@ -8,7 +8,7 @@ use std::future::Future;
 use std::sync::{Arc, OnceLock, Weak};
 
 use tmrw_context::{AgentRole, ContextPolicy};
-use tmrw_provider::{ANTHROPIC, CacheMode, Effort, ErrorKind, Provider, Usage, route};
+use tmrw_provider::{ANTHROPIC, CacheMode, ClaudeModel, Effort, ErrorKind, Provider, Usage, route};
 use tmrw_tools::{
     Background, OnBehalfOf, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry,
     current_approver,
@@ -77,9 +77,15 @@ pub trait SubagentHost: Send + Sync {
     /// What subagents call.
     fn provider(&self) -> Arc<dyn Provider>;
 
-    /// The effort the user asked for; subagents without one use the default of their model's
-    /// family.
+    /// The effort of the subagents whose call and definition name none: the user's, or the
+    /// one set for subagents; without it, the default of their model's family.
     fn effort(&self) -> Option<Effort> {
+        None
+    }
+
+    /// The model of the subagents whose call and definition name none
+    /// (`CLAUDE_CODE_SUBAGENT_MODEL`); `None` inherits the spawner's.
+    fn model(&self) -> Option<String> {
         None
     }
 
@@ -204,7 +210,8 @@ impl SubagentRunner for Subagents {
     fn start(&self, run: SubagentRun) -> Result<Started, String> {
         let child = self.host.open(&run)?;
         let depth = run.parent.depth + 1;
-        let model = resolve_model(run.agent.model.as_deref(), &run.parent.model);
+        let named = run.agent.model.clone().or_else(|| self.host.model());
+        let model = resolve_model(named.as_deref(), &run.parent.model);
         let policy = ContextPolicy {
             cache_ttl: self.context.cache_ttl.of_subagent(run.agent.cache_ttl),
             ..self.context.clone()
@@ -219,9 +226,10 @@ impl SubagentRunner for Subagents {
         // background subagent keeps it after that call is over.
         let approver = current_approver()
             .map(|parent| Arc::new(OnBehalfOf::new(parent, run.agent.name.clone())) as _);
-        let effort = self
-            .host
-            .effort()
+        let effort = run
+            .agent
+            .effort
+            .or_else(|| self.host.effort())
             .or(tmrw_context::Profile::of(&model).effort());
         let caller = (id.as_str().into(), model.as_str().into());
         let context = if run.agent.omit_claude_md {
@@ -355,11 +363,11 @@ fn resolve_model(model: Option<&str>, parent: &str) -> String {
     let claude = route(parent) == ANTHROPIC;
     match model.map(str::trim) {
         None | Some("" | "inherit") => parent.into(),
-        Some("haiku" | "sonnet" | "opus") if !claude => parent.into(),
-        Some("haiku") => "claude-haiku-4-5".into(),
-        Some("sonnet") => "claude-sonnet-4-5".into(),
-        Some("opus") => "claude-opus-4-5".into(),
-        Some(other) => other.into(),
+        Some(named) => match ClaudeModel::alias(named) {
+            Some(_) if !claude => parent.into(),
+            Some(alias) => alias.into(),
+            None => named.into(),
+        },
     }
 }
 
@@ -379,7 +387,11 @@ mod tests {
     fn claude_aliases_resolve_under_claude_and_inherit_under_gpt() {
         assert_eq!(
             resolve_model(Some("haiku"), "claude-opus-4-5"),
-            "claude-haiku-4-5"
+            "claude-haiku-5-5"
+        );
+        assert_eq!(
+            resolve_model(Some("fable"), "claude-opus-5-5"),
+            "claude-fable-5-2"
         );
         assert_eq!(resolve_model(Some("haiku"), "gpt-5.5"), "gpt-5.5");
         assert_eq!(
