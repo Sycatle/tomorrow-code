@@ -4,10 +4,11 @@
 //! for one turn by the same loop as the main conversation, journaled under the session that
 //! launched it.
 
+use std::future::Future;
 use std::sync::{Arc, OnceLock, Weak};
 
 use tmrw_context::{AgentRole, ContextPolicy};
-use tmrw_provider::{ANTHROPIC, CacheMode, Effort, ErrorKind, Provider, route};
+use tmrw_provider::{ANTHROPIC, CacheMode, Effort, ErrorKind, Provider, Usage, route};
 use tmrw_tools::{
     Background, MAX_DEPTH, OnBehalfOf, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry,
     current_approver,
@@ -25,6 +26,45 @@ use crate::relay::Relay;
 use crate::stagger::{PrefixKey, Stagger};
 use crate::telemetry::CacheLedger;
 use crate::{Event, Journal, SessionId, ToolOutputBudget};
+
+tokio::task_local! {
+    static SPENDING: Spending;
+}
+
+/// The session that counts what the subagents started in its task cost: the main conversation,
+/// told through its events, whatever the depth of the subagent.
+#[derive(Clone)]
+pub(crate) struct Spending {
+    session: SessionId,
+    events: mpsc::Sender<Event>,
+}
+
+impl Spending {
+    pub(crate) fn new(session: SessionId, events: mpsc::Sender<Event>) -> Self {
+        Self { session, events }
+    }
+
+    /// Runs `task`, in which the subagents that start report to this session.
+    pub(crate) async fn around<F: Future>(self, task: F) -> F::Output {
+        SPENDING.scope(self, task).await
+    }
+
+    /// Where the subagents that start now report; `None` outside the task of a session.
+    fn current() -> Option<Self> {
+        SPENDING.try_with(Clone::clone).ok()
+    }
+
+    /// Tells the session that a call of a subagent to `model` cost `usage`. A session nobody
+    /// listens to any more has nobody to tell.
+    pub(crate) async fn report(&self, model: &str, usage: Usage) {
+        let event = Event::SubagentUsage {
+            session_id: self.session.clone(),
+            model: model.to_owned(),
+            usage,
+        };
+        let _ = self.events.send(event).await;
+    }
+}
 
 /// What the core needs from its host to run a subagent.
 pub trait SubagentHost: Send + Sync {
@@ -206,9 +246,11 @@ impl SubagentRunner for Subagents {
             id: id.clone(),
             kind: run.agent.name.clone(),
         };
+        let spending = Spending::current();
         let specs = tools.shared_specs();
         let prefix = PrefixKey::of(&model, &system, &specs, context.as_deref());
         let mut session = Session {
+            spending: spending.clone(),
             reminders: None,
             hooks: SessionHooks::new(
                 self.hooks.clone(),
@@ -255,7 +297,7 @@ impl SubagentRunner for Subagents {
         // A prefix that a cache keeps for a known time is written once for the siblings.
         let caches = capabilities.cache != CacheMode::None && session.budget.cache_expires();
         let stagger = caches.then(|| (self.stagger.clone(), prefix));
-        let report = Box::pin(async move {
+        let run = async move {
             let _scoped = scoped;
             // Nobody follows the events of a subagent: the parent only gets the report.
             tokio::spawn(async move { while sink.recv().await.is_some() {} });
@@ -273,6 +315,13 @@ impl SubagentRunner for Subagents {
                 Ok(Event::TurnEnd { .. }) => Ok(text),
                 Ok(Event::Error { kind, message, .. }) => Err(api_error(kind, &message, &text)),
                 _ => Err("The agent stopped before it finished its task.".into()),
+            }
+        };
+        // The subagents it starts report where it does.
+        let report = Box::pin(async move {
+            match spending {
+                Some(spending) => spending.around(run).await,
+                None => run.await,
             }
         });
         Ok(Started { id, report })

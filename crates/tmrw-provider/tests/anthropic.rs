@@ -44,6 +44,19 @@ async fn replays_text_thinking_tool_use_and_usage() {
         "{:?}",
         events[0]
     );
+    let thinking = ContentBlock::Thinking {
+        thinking: "The user wants the weather.".into(),
+        signature: "EqQBCgIYAhIM".into(),
+    };
+    let text = ContentBlock::Text {
+        text: "Let me check the weather.".into(),
+    };
+    let tool_use = ContentBlock::ToolUse {
+        id: "toolu_01Fixture".into(),
+        name: "get_weather".into(),
+        input: json!({"city": "Paris", "days": 3}),
+    };
+    // Each block is given as it completes, then the message holds them all.
     assert_eq!(
         events[1..],
         vec![
@@ -53,29 +66,25 @@ async fn replays_text_thinking_tool_use_and_usage() {
             StreamEvent::ThinkingDelta {
                 text: "the weather.".into()
             },
+            StreamEvent::BlockDone {
+                block: thinking.clone()
+            },
             StreamEvent::TextDelta {
                 text: "Let me check ".into()
             },
             StreamEvent::TextDelta {
                 text: "the weather.".into()
             },
+            StreamEvent::BlockDone {
+                block: text.clone()
+            },
+            StreamEvent::BlockDone {
+                block: tool_use.clone()
+            },
             StreamEvent::MessageDone {
                 message: Message {
                     role: Role::Assistant,
-                    content: vec![
-                        ContentBlock::Thinking {
-                            thinking: "The user wants the weather.".into(),
-                            signature: "EqQBCgIYAhIM".into(),
-                        },
-                        ContentBlock::Text {
-                            text: "Let me check the weather.".into()
-                        },
-                        ContentBlock::ToolUse {
-                            id: "toolu_01Fixture".into(),
-                            name: "get_weather".into(),
-                            input: json!({"city": "Paris", "days": 3}),
-                        },
-                    ],
+                    content: vec![thinking, text, tool_use],
                 },
                 usage: Usage {
                     input_tokens: 25,

@@ -51,18 +51,26 @@
 //!   (or of the failed one). Another type of line or another block ends the run in error (before
 //!   the model is called when it is the first line). `--replay-user-messages` prints each message
 //!   back as it is read, without `timestamp`.
-//! - `--include-partial-messages` rebuilds the API's stream events from the core's deltas: the
-//!   text and thinking blocks come as they stream, a tool call whole (one `input_json_delta`) at
-//!   the end of its message; `message_start` carries a zero `usage` (the real one is in
-//!   `message_delta`), and the `assistant` lines of a message follow its `message_stop`.
+//! - Each `assistant` line follows its block once it is complete, with the usage announced at the
+//!   start of the message, when the provider marks where blocks end (Anthropic); with the others
+//!   the lines of a message follow its end, with its final usage.
+//! - `--include-partial-messages` rebuilds the API's stream events from the core's events: the
+//!   text and thinking blocks come as they stream, a thinking block ends with its
+//!   `signature_delta`, a tool call comes whole (one `input_json_delta`). `message_start` carries
+//!   the usage announced at the start (zero for a provider that announces none). A provider that
+//!   does not mark where blocks end gives the blocks no delta streamed at the end of the message,
+//!   and two texts with only a server tool between them stay one block.
 //! - `--json-schema` (inline, or a file; `--output-schema` in alias) adds the `StructuredOutput`
 //!   tool to the main conversation: a call that matches the schema ends the turn, and `result`
 //!   holds its JSON with its keys sorted (Claude Code keeps the model's order). A turn that ends
 //!   without it is reminded once, as a user message; one that still does not call it succeeds
 //!   with its text. Five failed calls end in `error_max_structured_output_retries`.
-//! - `--max-budget-usd` counts the main conversation's calls at list prices (subagents are not
-//!   counted) and stops the turn after the call that reaches it, in `error_max_budget_usd`. A
-//!   model without a known price never reaches it, with a warning.
+//! - `--max-budget-usd` counts the calls of the conversation and of its subagents, each at the
+//!   list prices of its model, and stops the turn after the call that reaches it, in
+//!   `error_max_budget_usd`. A model without a known price counts for nothing, with a warning.
+//!   A background subagent's calls count in the turn that launched it, which waits for it.
+//!   The `usage` and `modelUsage` of the result count the subagents' calls too, `modelUsage`
+//!   model by model; `num_turns` counts only the conversation's.
 //! - Limits (`error_max_turns`, `error_max_budget_usd`, `error_max_structured_output_retries`)
 //!   exit 1 like every other error, as `claude -p` does; in text, their line goes to stdout with no
 //!   newline, as Claude Code prints it.
@@ -100,7 +108,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 use tmrw_core::{Command, Event};
-use tmrw_provider::{Provider, Usage};
+use tmrw_provider::{ContentBlock, Provider, Usage};
 use tokio::sync::mpsc;
 
 use crate::cli::{Cli, InputFormat, OutputFormat};
@@ -110,7 +118,7 @@ use crate::session::{
 use input::{Prompts, Request};
 use limits::Budget;
 use output::{Outcome, Subtype};
-use partial::{Kind, Partial};
+use partial::{Kind, Partial, Reply};
 use turn::Turn;
 
 pub use crate::session::Env;
@@ -166,7 +174,7 @@ pub async fn run(
         && !budget.priced()
     {
         warnings.push(format!(
-            "--max-budget-usd: tmrw knows no price for {}, so the budget is never reached",
+            "--max-budget-usd: tmrw knows no price for {}, whose calls do not count in the budget",
             info.model
         ));
     }
@@ -288,7 +296,9 @@ struct Turns {
     session_id: String,
     model: String,
     max_turns: Option<u32>,
-    /// `--include-partial-messages`: the message being streamed.
+    /// The message the model is giving.
+    reply: Reply,
+    /// `--include-partial-messages`: the events of that message.
     partial: Option<Partial>,
     /// `--max-budget-usd`, spent over the whole run.
     budget: Option<Budget>,
@@ -303,7 +313,8 @@ impl Turns {
             session_id: info.id.clone(),
             model: info.model.clone(),
             max_turns: cli.max_turns,
-            partial: cli.include_partial_messages.then(Partial::new),
+            reply: Reply::new(),
+            partial: cli.include_partial_messages.then(Partial::default),
             budget: cli
                 .max_budget_usd
                 .map(|limit| Budget::new(limit, &info.model)),
@@ -311,25 +322,63 @@ impl Turns {
         }
     }
 
-    /// Counts what a call cost; true when that reaches the budget.
-    fn spend(&mut self, usage: Usage) -> bool {
+    /// Counts what a call to `model` cost; true when that reaches the budget.
+    fn spend(&mut self, model: &str, usage: Usage) -> bool {
         self.budget
             .as_mut()
-            .is_some_and(|budget| budget.spend(usage))
+            .is_some_and(|budget| budget.spend(model, usage))
     }
 
-    /// Prints the `stream_event` lines of a delta, with `--include-partial-messages`.
-    fn delta(&mut self, kind: Kind, text: &str, out: &mut impl Write) -> io::Result<()> {
+    /// Counts what a call of the session cost; true when that reaches the budget.
+    fn spend_own(&mut self, usage: Usage) -> bool {
+        let Self { budget, model, .. } = self;
+        budget
+            .as_mut()
+            .is_some_and(|budget| budget.spend(model, usage))
+    }
+
+    /// Prints the `stream_event` lines `events` gives of the message being given, with
+    /// `--include-partial-messages`.
+    fn partial(
+        &mut self,
+        out: &mut impl Write,
+        events: impl FnOnce(&mut Partial, &str, &Reply) -> Vec<Value>,
+    ) -> io::Result<()> {
         let Some(partial) = &mut self.partial else {
             return Ok(());
         };
-        for (message_id, event) in partial.delta(&self.model, kind, text) {
+        let events = events(partial, &self.model, &self.reply);
+        self.stream_events(self.reply.id(), events, out)
+    }
+
+    fn stream_events(
+        &self,
+        message_id: &str,
+        events: Vec<Value>,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        for event in events {
             emit(
                 out,
-                &output::stream_event(&self.session_id, &message_id, event),
+                &output::stream_event(&self.session_id, message_id, event),
             )?;
         }
         Ok(())
+    }
+
+    /// Prints the `assistant` line of a block of the message `message_id`, with `stream-json`.
+    fn assistant(
+        &self,
+        message_id: &str,
+        block: &ContentBlock,
+        usage: &Usage,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        if self.format != OutputFormat::StreamJson {
+            return Ok(());
+        }
+        let line = output::assistant(&self.session_id, &self.model, message_id, block, usage);
+        emit(out, &line)
     }
 
     /// Prints the hook runs heard since: only `stream-json` hears them.
@@ -352,18 +401,35 @@ impl Turns {
         err: &mut impl Write,
     ) -> io::Result<Outcome> {
         let stream = self.format == OutputFormat::StreamJson;
-        let mut turn = Turn::new(self.structured);
+        let mut turn = Turn::new(&self.model, self.structured);
         while let Some(event) = events.recv().await {
             // The hook runs heard before this event come before it.
             self.print_hooks(harness, out)?;
             let mut limit = None;
             match event {
+                Event::MessageStart { usage, .. } => {
+                    self.reply.start(usage);
+                    self.partial(out, |partial, model, reply| partial.start(model, reply))?;
+                }
                 Event::TextDelta { text: delta, .. } => {
-                    self.delta(Kind::Text, &delta, out)?;
+                    self.partial(out, |partial, model, reply| {
+                        partial.delta(model, reply, Kind::Text, &delta)
+                    })?;
                     turn.text.push_str(&delta);
                 }
                 Event::ThinkingDelta { text: delta, .. } => {
-                    self.delta(Kind::Thinking, &delta, out)?;
+                    self.partial(out, |partial, model, reply| {
+                        partial.delta(model, reply, Kind::Thinking, &delta)
+                    })?;
+                }
+                // Claude Code prints each block once it is complete, with the usage the provider
+                // announced at the start of the message.
+                Event::BlockDone { block, .. } => {
+                    self.partial(out, |partial, model, reply| {
+                        partial.block(model, reply, &block)
+                    })?;
+                    let usage = self.reply.block_done();
+                    self.assistant(self.reply.id(), &block, &usage, out)?;
                 }
                 // The headless run has no one to ask: the permissions refuse, or put the call to
                 // the `--permission-prompt-tool`, before they would.
@@ -390,41 +456,35 @@ impl Turns {
                     ..
                 } => {
                     turn.called(&message, usage, api_ms, &self.model);
-                    let message_id = match &mut self.partial {
-                        Some(partial) => {
-                            let (id, lines) =
-                                partial.finish(&self.model, &message, &usage, &stop_reason);
-                            for (message_id, event) in lines {
-                                emit(
-                                    out,
-                                    &output::stream_event(&self.session_id, &message_id, event),
-                                )?;
-                            }
-                            id
-                        }
-                        None => partial::message_id(),
-                    };
-                    turn.stats.stop_reason = Some(stop_reason);
-                    if stream {
-                        for block in &message.content {
-                            let line = output::assistant(
-                                &self.session_id,
-                                &self.model,
-                                &message_id,
-                                block,
-                                &usage,
-                            );
-                            emit(out, &line)?;
-                        }
+                    // The blocks no `BlockDone` gave come with the end of the message.
+                    let (ended, rest) = self.reply.finish(&message);
+                    if let Some(partial) = &mut self.partial {
+                        let events =
+                            partial.finish(&self.model, &ended, rest, &usage, &stop_reason);
+                        self.stream_events(ended.id(), events, out)?;
                     }
-                    if self.spend(usage) {
+                    for block in rest {
+                        self.assistant(ended.id(), block, &usage, out)?;
+                    }
+                    turn.stats.stop_reason = Some(stop_reason);
+                    if self.spend_own(usage) {
                         limit = Some(Subtype::ErrorMaxBudgetUsd);
                     }
                 }
                 // The summary request is billed like any call.
                 Event::Compacted { usage, .. } => {
                     turn.billed(usage, &self.model);
-                    if self.spend(usage) {
+                    if self.spend_own(usage) {
+                        limit = Some(Subtype::ErrorMaxBudgetUsd);
+                    }
+                }
+                // The calls of subagents count in the result and in the budget, at the prices of
+                // their own model. Those of a background subagent count in the turn that launched
+                // it: a headless turn waits for its subagents, which tell their calls before they
+                // end, so before its `TurnEnd`.
+                Event::SubagentUsage { model, usage, .. } => {
+                    turn.billed(usage, &model);
+                    if self.spend(&model, usage) {
                         limit = Some(Subtype::ErrorMaxBudgetUsd);
                     }
                 }

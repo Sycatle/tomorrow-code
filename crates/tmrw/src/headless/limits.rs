@@ -4,8 +4,8 @@
 use serde_json::Value;
 use tmrw_provider::Usage;
 
-/// `--max-budget-usd`: what the API calls of the run have cost, at the list prices of its model,
-/// call by call (a price tier is judged on each call).
+/// `--max-budget-usd`: what the API calls of the run have cost, subagents included, at the list
+/// prices of the model of each call (a price tier is judged on each call).
 pub struct Budget {
     limit: f64,
     model: String,
@@ -21,15 +21,16 @@ impl Budget {
         }
     }
 
-    /// Whether the run can tell what it costs; without a price the budget is never reached.
+    /// Whether the run can tell what its model costs; without a price the budget is never
+    /// reached by its calls.
     pub fn priced(&self) -> bool {
         Usage::default().call_cost_usd(&self.model).is_some()
     }
 
-    /// Counts a call; true once the run has cost the limit or more, as Claude Code checks it after
-    /// each call.
-    pub fn spend(&mut self, usage: Usage) -> bool {
-        let Some(cost) = usage.call_cost_usd(&self.model) else {
+    /// Counts a call to `model`; true once the run has cost the limit or more, as Claude Code
+    /// checks it after each call. A model without a known price costs nothing.
+    pub fn spend(&mut self, model: &str, usage: Usage) -> bool {
+        let Some(cost) = usage.call_cost_usd(model) else {
             return false;
         };
         self.spent_usd += cost;
@@ -130,12 +131,14 @@ mod tests {
         };
         let mut budget = Budget::new(0.5, "claude-sonnet-4-5");
         assert!(budget.priced());
-        assert!(budget.spend(usage));
+        assert!(budget.spend("claude-sonnet-4-5", usage));
         assert_eq!(budget.error(), "Reached maximum budget ($0.5)");
         assert_eq!(budget.text(), "Error: Exceeded USD budget (0.5)");
         let mut unpriced = Budget::new(0.5, "local-model");
         assert!(!unpriced.priced());
-        assert!(!unpriced.spend(usage));
+        assert!(!unpriced.spend("local-model", usage));
+        // A subagent's call is priced at its own model.
+        assert!(unpriced.spend("claude-sonnet-4-5", usage));
     }
 
     #[test]

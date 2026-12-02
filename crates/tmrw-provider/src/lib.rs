@@ -1064,6 +1064,12 @@ pub enum StreamEvent {
     ThinkingDelta {
         text: String,
     },
+    /// A block of the message is complete, after its deltas: the blocks come in the order of the
+    /// message, and the `MessageDone` that follows holds them all. An adapter that cannot tell
+    /// where a block ends never sends it.
+    BlockDone {
+        block: ContentBlock,
+    },
     MessageDone {
         message: Message,
         usage: Usage,
@@ -1113,6 +1119,7 @@ impl StreamEvent {
             Self::Started { .. }
                 | Self::TextDelta { .. }
                 | Self::ThinkingDelta { .. }
+                | Self::BlockDone { .. }
                 | Self::MessageDone { .. }
         )
     }

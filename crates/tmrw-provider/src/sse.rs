@@ -352,7 +352,12 @@ impl Decoder {
                     Some(Partial::Done(block)) => Some(block),
                     Some(Partial::Skipped) | None => None,
                 };
-                self.blocks.extend(block);
+                if let Some(block) = block {
+                    out.push(StreamEvent::BlockDone {
+                        block: block.clone(),
+                    });
+                    self.blocks.push(block);
+                }
             }
             Wire::MessageDelta {
                 delta,

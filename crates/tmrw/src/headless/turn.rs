@@ -11,7 +11,7 @@ use tmrw_tools::StructuredOutput;
 
 use super::Turns;
 use super::limits::{Budget, Structured};
-use super::output::{self, Outcome, Subtype};
+use super::output::{self, Outcome, Spent, Subtype};
 
 /// The state of the turn being read.
 pub struct Turn {
@@ -34,10 +34,11 @@ pub struct Turn {
 }
 
 impl Turn {
-    pub fn new(structured: bool) -> Self {
+    /// A turn of a session of `model`.
+    pub fn new(model: &str, structured: bool) -> Self {
         Self {
             text: String::new(),
-            stats: Stats::default(),
+            stats: Stats::new(model),
             tool_calls: HashMap::new(),
             denials: Vec::new(),
             structured: structured.then(Structured::default),
@@ -60,10 +61,10 @@ impl Turn {
         self.answered = false;
     }
 
-    /// Counts what a call cost: a model call, or the summary request of a compaction.
+    /// Counts what a call to `model` cost: a model call, or the summary request of a compaction,
+    /// of the session or of one of its subagents.
     pub fn billed(&mut self, usage: Usage, model: &str) {
-        self.stats.usage = self.stats.usage + usage;
-        self.stats.cost_usd += usage.call_cost_usd(model).unwrap_or(0.0);
+        self.stats.spent.add(model, usage);
     }
 
     /// Notes the result of call `id`. True once `StructuredOutput` has failed as many times as
@@ -164,7 +165,6 @@ impl Turn {
         let extra = subtype == Subtype::ErrorMaxTurns || (self.answered && output.is_some());
         Outcome {
             session_id: turns.session_id.clone(),
-            model: turns.model.clone(),
             subtype,
             result,
             structured_output: output,
@@ -174,25 +174,34 @@ impl Turn {
             num_turns: self.stats.calls + u32::from(extra),
             duration_ms: started.elapsed().as_millis(),
             duration_api_ms: self.stats.api_ms,
-            usage: self.stats.usage,
-            cost_usd: self.stats.cost_usd,
+            spent: self.stats.spent,
             permission_denials: self.denials,
         }
     }
 }
 
-/// What the run cost so far, summed over its model calls.
-#[derive(Default)]
+/// What the turn cost so far, summed over its model calls and those of its subagents.
 pub struct Stats {
+    /// The model calls of the session.
     pub calls: u32,
     pub api_ms: u128,
-    pub usage: Usage,
-    /// List-price cost, call by call: a price tier is judged on each call.
-    pub cost_usd: f64,
+    pub spent: Spent,
     pub stop_reason: Option<StopReason>,
     /// The final text of a run that searched the web, where the streamed text would also hold
     /// what the model said before and between the searches.
     pub answer: Option<String>,
+}
+
+impl Stats {
+    fn new(model: &str) -> Self {
+        Self {
+            calls: 0,
+            api_ms: 0,
+            spent: Spent::new(model),
+            stop_reason: None,
+            answer: None,
+        }
+    }
 }
 
 /// A search is a server tool: no `ToolCall` event separates the model's commentary from its

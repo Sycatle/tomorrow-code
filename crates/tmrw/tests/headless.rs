@@ -2904,6 +2904,148 @@ async fn partial_messages_stream_the_api_events_of_each_message() {
             && line["uuid"].is_string())));
 }
 
+#[tokio::test]
+async fn blocks_marked_complete_come_with_their_assistant_line_and_a_search_splits_the_text() {
+    let sandbox = Sandbox::new();
+    let started = Usage {
+        input_tokens: 5,
+        cache_read_input_tokens: 900,
+        ..Usage::default()
+    };
+    let thinking = ContentBlock::Thinking {
+        thinking: "hm".into(),
+        signature: "sig".into(),
+    };
+    let search = ContentBlock::ServerToolUse {
+        id: "srvtoolu_1".into(),
+        name: "web_search".into(),
+        input: json!({ "query": "paris" }),
+    };
+    let found = ContentBlock::WebSearchToolResult {
+        tool_use_id: "srvtoolu_1".into(),
+        content: json!([]),
+    };
+    let text = |text: &str| ContentBlock::Text { text: text.into() };
+    let done = |block: &ContentBlock| {
+        Ok(StreamEvent::BlockDone {
+            block: block.clone(),
+        })
+    };
+    let delta = |text: &str| Ok(StreamEvent::TextDelta { text: text.into() });
+    let provider = Scripted::new(vec![vec![
+        Ok(StreamEvent::Started { usage: started }),
+        Ok(StreamEvent::ThinkingDelta { text: "hm".into() }),
+        done(&thinking),
+        delta("Searching."),
+        done(&text("Searching.")),
+        done(&search),
+        done(&found),
+        delta("Found."),
+        done(&text("Found.")),
+        Ok(StreamEvent::MessageDone {
+            message: Message {
+                role: Role::Assistant,
+                content: vec![
+                    thinking.clone(),
+                    text("Searching."),
+                    search.clone(),
+                    found.clone(),
+                    text("Found."),
+                ],
+            },
+            usage: usage(10, 4),
+            stop_reason: StopReason::EndTurn,
+        }),
+    ]]);
+
+    let outcome = sandbox
+        .run(
+            &[
+                "search",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let lines = outcome.claude_lines();
+    assert_eq!(outcome.result()["result"], "Found.");
+    // Each `assistant` line follows the stop of its block, with the usage announced at the start.
+    let shown = lines
+        .iter()
+        .filter_map(|line| match line["type"].as_str() {
+            Some("assistant") => Some(format!(
+                "assistant {}",
+                line["message"]["content"][0]["type"].as_str().unwrap()
+            )),
+            Some("stream_event") => {
+                let event = &line["event"];
+                match event["type"].as_str().unwrap() {
+                    "content_block_start" => Some(format!(
+                        "start {} {}",
+                        event["index"],
+                        event["content_block"]["type"].as_str().unwrap()
+                    )),
+                    "content_block_stop" => Some(format!("stop {}", event["index"])),
+                    "content_block_delta" if event["delta"]["type"] == "signature_delta" => {
+                        Some(format!("signature {}", event["index"]))
+                    }
+                    "message_start" | "message_stop" => {
+                        Some(event["type"].as_str().unwrap().to_owned())
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        shown,
+        [
+            "message_start",
+            "start 0 thinking",
+            "signature 0",
+            "stop 0",
+            "assistant thinking",
+            "start 1 text",
+            "stop 1",
+            "assistant text",
+            "start 2 server_tool_use",
+            "stop 2",
+            "assistant server_tool_use",
+            "start 3 web_search_tool_result",
+            "stop 3",
+            "assistant web_search_tool_result",
+            "start 4 text",
+            "stop 4",
+            "assistant text",
+            "message_stop",
+        ]
+    );
+    let start = lines
+        .iter()
+        .find(|line| line["event"]["type"] == "message_start")
+        .unwrap();
+    assert_eq!(
+        start["event"]["message"]["usage"]["cache_read_input_tokens"],
+        900
+    );
+    let assistants = lines
+        .iter()
+        .filter(|line| line["type"] == "assistant")
+        .collect::<Vec<_>>();
+    assert!(
+        assistants.iter().all(
+            |line| line["message"]["usage"]["cache_read_input_tokens"] == 900
+                && line["message"]["id"] == start["event"]["message"]["id"]
+        )
+    );
+}
+
 // --- --json-schema --------------------------------------------------------------------------
 
 const PERSON: &str =
@@ -3154,6 +3296,119 @@ async fn a_json_schema_tmrw_cannot_use_is_refused_before_the_model_is_called() {
 }
 
 // --- --max-budget-usd -------------------------------------------------------------------------
+
+/// A project agent of `model`, which the conversation launches with `Task`.
+fn write_agent(sandbox: &Sandbox, model: &str) {
+    std::fs::create_dir_all(sandbox.work().join(".claude/agents")).unwrap();
+    std::fs::write(
+        sandbox.work().join(".claude/agents/reviewer.md"),
+        format!(
+            "---\nname: reviewer\ndescription: Reviews a change\ntools: Read\nmodel: {model}\n---\nYou review code.\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn the_calls_of_subagents_count_in_the_usage_of_the_result_model_by_model() {
+    let sandbox = Sandbox::new();
+    write_agent(&sandbox, "haiku");
+    let provider = Scripted::new(vec![
+        task_call("toolu_1", "reviewer", "review src"),
+        text_reply("Review: looks fine"),
+        text_reply("Done."),
+    ]);
+
+    let outcome = sandbox
+        .run(&["review it", "--output-format", "json"], &provider)
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    assert_eq!(result["usage"]["input_tokens"], 20 + 10 + 10);
+    assert_eq!(result["usage"]["output_tokens"], 6 + 4 + 4);
+    assert_eq!(result["num_turns"], 2, "the conversation's calls only");
+    let models = result["modelUsage"].as_object().unwrap();
+    assert_eq!(models.len(), 2, "{models:?}");
+    assert_eq!(models["claude-haiku-4-5"]["inputTokens"], 10);
+    let haiku_cost = usage(10, 4).call_cost_usd("claude-haiku-4-5").unwrap();
+    assert_eq!(models["claude-haiku-4-5"]["costUSD"], haiku_cost);
+    let total: f64 = models
+        .values()
+        .map(|model| model["costUSD"].as_f64().unwrap())
+        .sum();
+    assert_eq!(result["total_cost_usd"], total);
+}
+
+#[tokio::test]
+async fn the_calls_of_a_background_subagent_count_in_the_turn_that_launched_it() {
+    let sandbox = Sandbox::new();
+    write_agent(&sandbox, "haiku");
+    // The subagent and the conversation call at once: both get the same answer, whatever their
+    // order; the conversation answers again once the subagent's report is in.
+    let provider = Scripted::new(vec![
+        tool_reply(
+            "toolu_1",
+            "Task",
+            json!({
+                "description": "look around",
+                "prompt": "review src",
+                "subagent_type": "reviewer",
+                "run_in_background": true,
+            }),
+        ),
+        text_reply("Waiting."),
+        text_reply("Waiting."),
+        text_reply("Done."),
+    ]);
+
+    let outcome = sandbox
+        .run(&["review it", "--output-format", "json"], &provider)
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert_eq!(provider.requests().len(), 4);
+    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    assert_eq!(result["result"], "Done.");
+    assert_eq!(result["usage"]["input_tokens"], 20 + 10 + 10 + 10);
+    assert_eq!(result["modelUsage"]["claude-haiku-4-5"]["inputTokens"], 10);
+}
+
+#[tokio::test]
+async fn a_budget_reached_by_a_subagent_stops_the_run() {
+    let sandbox = Sandbox::new();
+    write_agent(&sandbox, "haiku");
+    let provider = Scripted::new(vec![
+        task_call("toolu_1", "reviewer", "review src"),
+        text_reply("Review: looks fine"),
+        text_reply("never asked"),
+    ]);
+    // More than the conversation's call costs, less than that and the subagent's.
+    let main = usage(20, 6).call_cost_usd("claude-sonnet-4-5").unwrap();
+    let child = usage(10, 4).call_cost_usd("claude-haiku-4-5").unwrap();
+    let limit = format!("{}", main + child / 2.0);
+
+    let outcome = sandbox
+        .run(
+            &[
+                "review it",
+                "--model",
+                "claude-sonnet-4-5",
+                "--max-budget-usd",
+                &limit,
+                "--output-format",
+                "json",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 1, "{}", outcome.err);
+    assert_eq!(provider.requests().len(), 2, "no call after the subagent's");
+    let result = serde_json::from_str::<Value>(&outcome.out).unwrap();
+    assert_eq!(result["subtype"], "error_max_budget_usd");
+    assert_eq!(result["total_cost_usd"], main + child);
+}
 
 #[tokio::test]
 async fn max_budget_stops_the_run_before_the_next_call() {

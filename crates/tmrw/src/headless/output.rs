@@ -1,6 +1,6 @@
 //! The JSON objects of `--output-format json` and `stream-json`, with Claude Code's names. Fields
 //! tmrw cannot fill honestly are left out, or neutral. `total_cost_usd` and `costUSD` are list
-//! prices of the main model; a model without a known price reports 0.
+//! prices of the models called, subagents included; a model without a known price reports 0.
 
 use serde_json::{Value, json};
 use tmrw_core::PromptStop;
@@ -265,9 +265,64 @@ impl Subtype {
     }
 }
 
+/// What the calls of a turn cost, model by model: the session's model first, then those of its
+/// subagents in the order they were called.
+pub struct Spent {
+    models: Vec<(String, Usage, f64)>,
+}
+
+impl Spent {
+    pub fn new(model: &str) -> Self {
+        Self {
+            models: vec![(model.to_owned(), Usage::default(), 0.0)],
+        }
+    }
+
+    /// Counts a call to `model` that cost `usage`, at list price, a price tier judged on the call;
+    /// a model whose prices are unknown costs 0.
+    pub fn add(&mut self, model: &str, usage: Usage) {
+        let cost = usage.call_cost_usd(model).unwrap_or(0.0);
+        match self.models.iter_mut().find(|(name, ..)| name == model) {
+            Some((_, total, spent)) => {
+                *total = *total + usage;
+                *spent += cost;
+            }
+            None => self.models.push((model.to_owned(), usage, cost)),
+        }
+    }
+
+    pub fn usage(&self) -> Usage {
+        self.models
+            .iter()
+            .fold(Usage::default(), |sum, (_, usage, _)| sum + *usage)
+    }
+
+    pub fn cost_usd(&self) -> f64 {
+        self.models.iter().map(|(.., cost)| cost).sum()
+    }
+
+    /// `modelUsage`, with Claude Code's names.
+    fn model_usage(&self) -> Value {
+        self.models
+            .iter()
+            .map(|(model, usage, cost)| {
+                let line = json!({
+                    "inputTokens": usage.input_tokens,
+                    "outputTokens": usage.output_tokens,
+                    "cacheReadInputTokens": usage.cache_read_input_tokens,
+                    "cacheCreationInputTokens": usage.cache_creation_input_tokens,
+                    "webSearchRequests": usage.web_search_requests,
+                    "costUSD": cost,
+                });
+                (model.clone(), line)
+            })
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    }
+}
+
 pub struct Outcome {
     pub session_id: String,
-    pub model: String,
     pub subtype: Subtype,
     /// The final assistant text; absent on errors, which carry `errors` instead.
     pub result: Option<String>,
@@ -279,15 +334,12 @@ pub struct Outcome {
     pub num_turns: u32,
     pub duration_ms: u128,
     pub duration_api_ms: u128,
-    pub usage: Usage,
-    /// List-price cost of the calls, summed call by call; 0 for a model whose prices are unknown.
-    pub cost_usd: f64,
+    pub spent: Spent,
     pub permission_denials: Vec<Value>,
 }
 
 pub fn result(outcome: &Outcome) -> Value {
-    // Unknown models report 0, as before a price list existed.
-    let cost = outcome.cost_usd;
+    let usage = outcome.spent.usage();
     let mut value = json!({
         "type": "result",
         "subtype": outcome.subtype.name(),
@@ -297,24 +349,15 @@ pub fn result(outcome: &Outcome) -> Value {
         "num_turns": outcome.num_turns,
         "stop_reason": outcome.stop_reason,
         "session_id": outcome.session_id,
-        "total_cost_usd": cost,
-        "usage": usage_json(&outcome.usage),
-        "modelUsage": {
-            outcome.model.as_str(): {
-                "inputTokens": outcome.usage.input_tokens,
-                "outputTokens": outcome.usage.output_tokens,
-                "cacheReadInputTokens": outcome.usage.cache_read_input_tokens,
-                "cacheCreationInputTokens": outcome.usage.cache_creation_input_tokens,
-                "webSearchRequests": outcome.usage.web_search_requests,
-                "costUSD": cost,
-            },
-        },
+        "total_cost_usd": outcome.spent.cost_usd(),
+        "usage": usage_json(&usage),
+        "modelUsage": outcome.spent.model_usage(),
         "permission_denials": outcome.permission_denials,
         "terminal_reason": outcome.subtype.terminal_reason(),
         "uuid": crate::session::uuid(),
     });
     value["usage"]["server_tool_use"] = json!({
-        "web_search_requests": outcome.usage.web_search_requests,
+        "web_search_requests": usage.web_search_requests,
         "web_fetch_requests": 0,
     });
     // The results of Claude Code that a limit stopped have no such field.

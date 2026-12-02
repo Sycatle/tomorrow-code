@@ -25,6 +25,7 @@ use crate::outputs::{OutputRoom, ToolOutputs};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
 use crate::stagger::{PrefixKey, Warmer};
+use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
 use crate::{
     Autocompact, Command, CompactTrigger, ContextChange, Event, Journal, ResumedHistory, SessionId,
@@ -177,6 +178,7 @@ impl Core {
         )
         .cache_key();
         let session = Session {
+            spending: None,
             reminders: self
                 .reminders
                 .as_ref()
@@ -222,7 +224,8 @@ impl Core {
             caller,
             reported: 0,
         };
-        tokio::spawn(run_session(session, command_rx, desk, self.start));
+        let spending = Spending::new(session.id.clone(), session.events.clone());
+        tokio::spawn(spending.around(run_session(session, command_rx, desk, self.start)));
         (command_tx, event_rx)
     }
 }
@@ -230,6 +233,9 @@ impl Core {
 pub(crate) struct Session {
     pub(crate) id: SessionId,
     pub(crate) events: mpsc::Sender<Event>,
+    /// Where a subagent counts what its calls cost; `None` for the main conversation, whose
+    /// calls are in its own events.
+    pub(crate) spending: Option<Spending>,
     /// Who answers the questions of the tool calls; `None` when the session has nobody to ask.
     pub(crate) approver: Option<Arc<dyn Approver>>,
     /// The conversation the requests send; the journal keeps the messages as they were produced.
@@ -625,7 +631,10 @@ impl Session {
             }
             // The summary a compaction asks for is billed to the turn that needed it.
             match self.make_room().await? {
-                Ok(summary_usage) => usage = usage + summary_usage,
+                Ok(summary_usage) => {
+                    self.spent(summary_usage).await;
+                    usage = usage + summary_usage
+                }
                 Err(error) => return Ok(error),
             }
             self.calls += 1;
@@ -666,7 +675,20 @@ impl Session {
                     Ok(StreamEvent::ModelFallback(fallback)) => self.fell_back(fallback).await?,
                     Ok(StreamEvent::CacheMiss(miss)) => self.cache.diagnosed(miss),
                     Ok(StreamEvent::Declined { feature }) => self.declined(feature),
-                    Ok(StreamEvent::Started { .. }) => {}
+                    Ok(StreamEvent::Started { usage }) => {
+                        self.emit(Event::MessageStart {
+                            session_id: self.id.clone(),
+                            usage,
+                        })
+                        .await?
+                    }
+                    Ok(StreamEvent::BlockDone { block }) => {
+                        self.emit(Event::BlockDone {
+                            session_id: self.id.clone(),
+                            block,
+                        })
+                        .await?
+                    }
                     Ok(StreamEvent::MessageDone {
                         message,
                         usage,
@@ -691,6 +713,7 @@ impl Session {
             };
             let api_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             usage = usage + call_usage;
+            self.spent(call_usage).await;
 
             let tool_uses = message
                 .content
@@ -1240,6 +1263,15 @@ impl Session {
             fallback,
         })
         .await
+    }
+
+    /// A subagent counts a call that cost `usage` with the main conversation.
+    async fn spent(&self, usage: Usage) {
+        if let Some(spending) = &self.spending
+            && usage != Usage::default()
+        {
+            spending.report(&self.model, usage).await;
+        }
     }
 
     pub(crate) async fn emit(&self, event: Event) -> Result<(), Closed> {

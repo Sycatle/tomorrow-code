@@ -24,7 +24,7 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tmrw_provider::{
-    AccountSwitch, CacheTurn, Effort, ErrorKind, ImageSource, Message, ModelFallback,
+    AccountSwitch, CacheTurn, ContentBlock, Effort, ErrorKind, ImageSource, Message, ModelFallback,
     SharedMessage, StopReason, ToolContent, Usage,
 };
 pub use tmrw_tools::{
@@ -211,6 +211,19 @@ pub enum Event {
         session_id: SessionId,
         text: String,
     },
+    /// The provider began to answer a call: what it reads from the cache and writes to it is in
+    /// `usage`, the output not yet. A provider that cannot tell sends none.
+    MessageStart {
+        session_id: SessionId,
+        usage: Usage,
+    },
+    /// A block of the message is complete, after its deltas, in the order of the message: the
+    /// `AssistantMessage` that follows holds them all. A provider that cannot tell where a block
+    /// ends sends none.
+    BlockDone {
+        session_id: SessionId,
+        block: ContentBlock,
+    },
     /// A complete message of the model, before the `ToolCall`s of its `tool_use` blocks.
     AssistantMessage {
         session_id: SessionId,
@@ -337,6 +350,13 @@ pub enum Event {
     HookWarning {
         session_id: SessionId,
         message: String,
+    },
+    /// A subagent of the session, at any depth, made a call to `model`: a model call, or the
+    /// summary request of a compaction. The `TurnEnd` of the session counts only its own calls.
+    SubagentUsage {
+        session_id: SessionId,
+        model: String,
+        usage: Usage,
     },
     /// Closes a turn cut short by `Command::Interrupt`; no `TurnEnd` follows.
     Interrupted {

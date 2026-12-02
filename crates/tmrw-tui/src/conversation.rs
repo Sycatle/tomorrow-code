@@ -312,6 +312,10 @@ impl Conversation {
                     "The conversation could not be compacted, going on with it as it is: {message}"
                 ),
             ),
+            // The deltas show the message as it comes, `AssistantMessage` once it is whole.
+            Event::MessageStart { .. } | Event::BlockDone { .. } => {}
+            // The summary of a turn counts the calls of the conversation, not of its subagents.
+            Event::SubagentUsage { .. } => {}
             // The dialog shows it, not the conversation.
             Event::PermissionRequest { .. } => {}
             // `/context` shows them, in a pager.

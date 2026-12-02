@@ -1,6 +1,8 @@
-//! `--include-partial-messages`: the events of the API's stream, rebuilt from what the core gives
-//! (the text and thinking deltas as they come, then the whole message), as Claude Code prints them
-//! in `stream_event` lines.
+//! The message the model is giving, as `stream-json` prints it: the id its `assistant` lines
+//! share, and with `--include-partial-messages` the events of the API's stream, rebuilt from what
+//! the core gives (the start of the message, the text and thinking deltas as they come, each
+//! block once it is complete, then the whole message), as Claude Code prints them in
+//! `stream_event` lines.
 
 use serde_json::{Value, json};
 use tmrw_provider::{ContentBlock, Message, StopReason, Usage};
@@ -15,6 +17,15 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The kind of a block that deltas stream, if it is one.
+    fn of(block: &ContentBlock) -> Option<Self> {
+        match block {
+            ContentBlock::Text { .. } => Some(Self::Text),
+            ContentBlock::Thinking { .. } => Some(Self::Thinking),
+            _ => None,
+        }
+    }
+
     fn block(self) -> Value {
         match self {
             Self::Text => json!({ "type": "text", "text": "" }),
@@ -30,29 +41,93 @@ impl Kind {
     }
 }
 
-/// The message being streamed: its id, which its `assistant` lines share, and its open block.
+/// The message being given: the id its lines share, the usage the provider announced when it
+/// began, and how many of its blocks are printed already.
+pub struct Reply {
+    id: String,
+    started: Option<Usage>,
+    given: usize,
+}
+
+impl Reply {
+    pub fn new() -> Self {
+        Self {
+            id: message_id(),
+            started: None,
+            given: 0,
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The provider began to answer, having read and written `usage` of the cache.
+    pub fn start(&mut self, usage: Usage) {
+        self.started = Some(usage);
+    }
+
+    /// A block is complete and printed: counts it, and gives the usage of its line, the one the
+    /// provider announced when it began, as Claude Code prints it.
+    pub fn block_done(&mut self) -> Usage {
+        self.given += 1;
+        self.usage()
+    }
+
+    /// The message is over: gives it back with those of its blocks, the whole message, that were
+    /// not printed as they completed, and makes way for the next, which has an id of its own.
+    pub fn finish<'m>(&mut self, message: &'m Message) -> (Self, &'m [ContentBlock]) {
+        let ended = std::mem::replace(self, Self::new());
+        let rest = message.content.get(ended.given..).unwrap_or_default();
+        (ended, rest)
+    }
+
+    /// The usage announced when the message began; zero when the provider announced none.
+    fn usage(&self) -> Usage {
+        self.started.unwrap_or_default()
+    }
+}
+
+/// The `stream_event` lines of the message being given: whether `message_start` is out, the open
+/// block and the index of the next.
+#[derive(Default)]
 pub struct Partial {
-    message_id: Option<String>,
+    started: bool,
     open: Option<Kind>,
     /// The index of the next block.
     next: usize,
-    /// What the deltas streamed, one entry per block they opened, in order.
+    /// What the deltas streamed, one entry per block they opened and that no `BlockDone` ended,
+    /// in order.
     streamed: Vec<(Kind, String)>,
 }
 
 impl Partial {
-    pub fn new() -> Self {
-        Self {
-            message_id: None,
-            open: None,
-            next: 0,
-            streamed: Vec::new(),
+    /// `message_start`, once per message, with the usage the provider announced when it began
+    /// (zero when it announced none; the final one is in `message_delta`).
+    pub fn start(&mut self, model: &str, reply: &Reply) -> Vec<Value> {
+        if self.started {
+            return Vec::new();
         }
+        self.started = true;
+        let usage = reply.usage();
+        vec![json!({
+            "type": "message_start",
+            "message": {
+                "model": model,
+                "id": reply.id(),
+                "type": "message",
+                "role": "assistant",
+                "content": [],
+                "stop_reason": null,
+                "stop_sequence": null,
+                "usage": output::usage_json(&usage),
+            },
+        })]
     }
 
     /// The events of a delta: the start of the message and of the block when they are new.
-    pub fn delta(&mut self, model: &str, kind: Kind, text: &str) -> Vec<(String, Value)> {
-        let mut events = self.start(model);
+    pub fn delta(&mut self, model: &str, reply: &Reply, kind: Kind, text: &str) -> Vec<Value> {
+        let mut events = self.start(model, reply);
         if self.open != Some(kind) {
             events.extend(self.close());
             events.push(json!({
@@ -72,74 +147,58 @@ impl Partial {
             "index": self.next - 1,
             "delta": kind.delta(text),
         }));
-        self.tagged(events)
+        events
     }
 
-    /// The events that end the message, and its id. The blocks of the message are taken in order:
-    /// one the deltas streamed keeps its index; one they did not (tool calls, server tool results,
-    /// a text the provider did not stream) is given whole under the next index, a tool input in one
-    /// `input_json_delta`. The provider's stream does not mark where a block starts: two texts with
-    /// only a server tool between them were streamed as one block, which they stay.
+    /// The events of a block that is complete: the end of the block the deltas opened for it,
+    /// with the signature of a thinking block, or the whole block under the next index.
+    pub fn block(&mut self, model: &str, reply: &Reply, block: &ContentBlock) -> Vec<Value> {
+        let mut events = self.start(model, reply);
+        match self.open {
+            Some(open) if Kind::of(block) == Some(open) => {
+                self.streamed.pop();
+                events.extend(signature(self.next - 1, block));
+                events.extend(self.close());
+            }
+            _ => {
+                events.extend(self.close());
+                events.extend(self.whole(block));
+            }
+        }
+        events
+    }
+
+    /// The events that end the message, of which `rest` are the blocks no `BlockDone` gave. They
+    /// are taken in order: one the deltas streamed keeps its index; one they did not (tool calls,
+    /// server tool results, a text the provider did not stream) is given whole under the next
+    /// index, a tool input in one `input_json_delta`. Without `BlockDone`, nothing marks where a
+    /// streamed block ends: two texts with only a server tool between them were streamed as one
+    /// block, which they stay.
     pub fn finish(
         &mut self,
         model: &str,
-        message: &Message,
+        reply: &Reply,
+        rest: &[ContentBlock],
         usage: &Usage,
         stop_reason: &StopReason,
-    ) -> (String, Vec<(String, Value)>) {
-        let mut events = self.start(model);
+    ) -> Vec<Value> {
+        let mut events = self.start(model, reply);
         events.extend(self.close());
         let mut streamed = std::mem::take(&mut self.streamed).into_iter().peekable();
-        for block in &message.content {
-            let index = self.next;
-            match block {
-                ContentBlock::Text { text } | ContentBlock::Thinking { thinking: text, .. } => {
-                    let kind = match block {
-                        ContentBlock::Text { .. } => Kind::Text,
-                        _ => Kind::Thinking,
-                    };
-                    // The deltas gave it, alone or with the blocks of its kind that follow.
-                    if let Some((open, rest)) = streamed.peek_mut()
-                        && *open == kind
-                        && let Some(after) = rest.strip_prefix(text.as_str())
-                    {
-                        *rest = after.to_owned();
-                        if rest.is_empty() {
-                            streamed.next();
-                        }
-                        continue;
-                    }
-                    events.push(json!({
-                        "type": "content_block_start",
-                        "index": index,
-                        "content_block": kind.block(),
-                    }));
-                    events.push(json!({
-                        "type": "content_block_delta",
-                        "index": index,
-                        "delta": kind.delta(text),
-                    }));
+        for block in rest {
+            // The deltas gave it, alone or with the blocks of its kind that follow.
+            if let (Some(kind), Some((open, streamed_text))) =
+                (Kind::of(block), streamed.peek_mut())
+                && *open == kind
+                && let Some(after) = streamed_text.strip_prefix(block_text(block))
+            {
+                *streamed_text = after.to_owned();
+                if streamed_text.is_empty() {
+                    streamed.next();
                 }
-                ContentBlock::ToolUse { id, name, input } => {
-                    events.push(json!({
-                        "type": "content_block_start",
-                        "index": index,
-                        "content_block": { "type": "tool_use", "id": id, "name": name, "input": {} },
-                    }));
-                    events.push(json!({
-                        "type": "content_block_delta",
-                        "index": index,
-                        "delta": { "type": "input_json_delta", "partial_json": input.to_string() },
-                    }));
-                }
-                other => events.push(json!({
-                    "type": "content_block_start",
-                    "index": index,
-                    "content_block": other,
-                })),
+                continue;
             }
-            events.push(json!({ "type": "content_block_stop", "index": index }));
-            self.next += 1;
+            events.extend(self.whole(block));
         }
         events.push(json!({
             "type": "message_delta",
@@ -147,34 +206,49 @@ impl Partial {
             "usage": output::usage_json(usage),
         }));
         events.push(json!({ "type": "message_stop" }));
-        let events = self.tagged(events);
-        let id = self.message_id.take().unwrap_or_default();
-        self.next = 0;
-        (id, events)
+        *self = Self::default();
+        events
     }
 
-    /// `message_start`, once per message. The usage of the request is not known before the end of
-    /// its stream: it is in `message_delta`.
-    fn start(&mut self, model: &str) -> Vec<Value> {
-        if self.message_id.is_some() {
-            return Vec::new();
+    /// A block no delta gave, under the next index.
+    fn whole(&mut self, block: &ContentBlock) -> Vec<Value> {
+        let index = self.next;
+        self.next += 1;
+        let mut events = Vec::with_capacity(4);
+        match (Kind::of(block), block) {
+            (Some(kind), _) => {
+                events.push(json!({
+                    "type": "content_block_start",
+                    "index": index,
+                    "content_block": kind.block(),
+                }));
+                events.push(json!({
+                    "type": "content_block_delta",
+                    "index": index,
+                    "delta": kind.delta(block_text(block)),
+                }));
+                events.extend(signature(index, block));
+            }
+            (None, ContentBlock::ToolUse { id, name, input }) => {
+                events.push(json!({
+                    "type": "content_block_start",
+                    "index": index,
+                    "content_block": { "type": "tool_use", "id": id, "name": name, "input": {} },
+                }));
+                events.push(json!({
+                    "type": "content_block_delta",
+                    "index": index,
+                    "delta": { "type": "input_json_delta", "partial_json": input.to_string() },
+                }));
+            }
+            (None, other) => events.push(json!({
+                "type": "content_block_start",
+                "index": index,
+                "content_block": other,
+            })),
         }
-        let id = message_id();
-        let start = json!({
-            "type": "message_start",
-            "message": {
-                "model": model,
-                "id": id,
-                "type": "message",
-                "role": "assistant",
-                "content": [],
-                "stop_reason": null,
-                "stop_sequence": null,
-                "usage": output::usage_json(&Usage::default()),
-            },
-        });
-        self.message_id = Some(id);
-        vec![start]
+        events.push(json!({ "type": "content_block_stop", "index": index }));
+        events
     }
 
     fn close(&mut self) -> Option<Value> {
@@ -182,18 +256,30 @@ impl Partial {
             .take()
             .map(|_| json!({ "type": "content_block_stop", "index": self.next - 1 }))
     }
+}
 
-    fn tagged(&self, events: Vec<Value>) -> Vec<(String, Value)> {
-        let id = self.message_id.clone().unwrap_or_default();
-        events
-            .into_iter()
-            .map(|event| (id.clone(), event))
-            .collect()
+/// The text a text or thinking block holds; empty for the others.
+fn block_text(block: &ContentBlock) -> &str {
+    match block {
+        ContentBlock::Text { text } | ContentBlock::Thinking { thinking: text, .. } => text,
+        _ => "",
+    }
+}
+
+/// The `signature_delta` that ends a signed thinking block, as the API sends it.
+fn signature(index: usize, block: &ContentBlock) -> Option<Value> {
+    match block {
+        ContentBlock::Thinking { signature, .. } if !signature.is_empty() => Some(json!({
+            "type": "content_block_delta",
+            "index": index,
+            "delta": { "type": "signature_delta", "signature": signature },
+        })),
+        _ => None,
     }
 }
 
 /// An id in the API's shape.
-pub fn message_id() -> String {
+fn message_id() -> String {
     format!("msg_{}", &crate::session::uuid().replace('-', "")[..24])
 }
 
@@ -203,38 +289,48 @@ mod tests {
 
     use super::*;
 
-    fn types(events: &[(String, Value)]) -> Vec<String> {
+    fn types(events: &[Value]) -> Vec<&str> {
         events
             .iter()
-            .map(|(_, event)| event["type"].as_str().unwrap().to_owned())
+            .map(|event| event["type"].as_str().unwrap())
             .collect()
+    }
+
+    fn message(content: Vec<ContentBlock>) -> Message {
+        Message {
+            role: Role::Assistant,
+            content,
+        }
+    }
+
+    fn text(text: &str) -> ContentBlock {
+        ContentBlock::Text { text: text.into() }
+    }
+
+    fn tool_use() -> ContentBlock {
+        ContentBlock::ToolUse {
+            id: "t1".into(),
+            name: "Read".into(),
+            input: json!({ "file_path": "a" }),
+        }
     }
 
     #[test]
     fn deltas_open_and_close_their_blocks_and_a_tool_call_comes_whole() {
-        let mut partial = Partial::new();
-        let mut events = partial.delta("m", Kind::Thinking, "hm");
-        events.extend(partial.delta("m", Kind::Text, "he"));
-        events.extend(partial.delta("m", Kind::Text, "llo"));
-        let message = Message {
-            role: Role::Assistant,
-            content: vec![
-                ContentBlock::Thinking {
-                    thinking: "hm".into(),
-                    signature: "sig".into(),
-                },
-                ContentBlock::Text {
-                    text: "hello".into(),
-                },
-                ContentBlock::ToolUse {
-                    id: "t1".into(),
-                    name: "Read".into(),
-                    input: json!({ "file_path": "a" }),
-                },
-            ],
-        };
-        let (id, end) = partial.finish("m", &message, &Usage::default(), &StopReason::ToolUse);
-        events.extend(end);
+        let (mut partial, mut reply) = (Partial::default(), Reply::new());
+        let mut events = partial.delta("m", &reply, Kind::Thinking, "hm");
+        events.extend(partial.delta("m", &reply, Kind::Text, "he"));
+        events.extend(partial.delta("m", &reply, Kind::Text, "llo"));
+        let message = message(vec![
+            ContentBlock::Thinking {
+                thinking: "hm".into(),
+                signature: "sig".into(),
+            },
+            text("hello"),
+            tool_use(),
+        ]);
+        let (ended, rest) = reply.finish(&message);
+        events.extend(partial.finish("m", &ended, rest, &Usage::default(), &StopReason::ToolUse));
 
         assert_eq!(
             types(&events),
@@ -254,42 +350,24 @@ mod tests {
                 "message_stop",
             ]
         );
-        assert!(events.iter().all(|(message, _)| *message == id));
-        assert_eq!(events[8].1["index"], 2);
-        assert_eq!(events[9].1["delta"]["partial_json"], r#"{"file_path":"a"}"#);
-        assert_eq!(events[11].1["delta"]["stop_reason"], "tool_use");
+        assert_eq!(events[0]["message"]["id"], ended.id());
+        assert_eq!(events[8]["index"], 2);
+        assert_eq!(events[9]["delta"]["partial_json"], r#"{"file_path":"a"}"#);
+        assert_eq!(events[11]["delta"]["stop_reason"], "tool_use");
     }
 
     #[test]
     fn a_block_the_deltas_did_not_give_takes_the_next_index_in_the_order_of_the_message() {
-        let mut partial = Partial::new();
-        let mut events = partial.delta("m", Kind::Text, "first");
-        let message = Message {
-            role: Role::Assistant,
-            content: vec![
-                ContentBlock::Text {
-                    text: "first".into(),
-                },
-                ContentBlock::ToolUse {
-                    id: "t1".into(),
-                    name: "Read".into(),
-                    input: json!({}),
-                },
-                ContentBlock::Text {
-                    text: "second".into(),
-                },
-            ],
-        };
-        events.extend(
-            partial
-                .finish("m", &message, &Usage::default(), &StopReason::ToolUse)
-                .1,
-        );
+        let (mut partial, mut reply) = (Partial::default(), Reply::new());
+        let mut events = partial.delta("m", &reply, Kind::Text, "first");
+        let message = message(vec![text("first"), tool_use(), text("second")]);
+        let (ended, rest) = reply.finish(&message);
+        events.extend(partial.finish("m", &ended, rest, &Usage::default(), &StopReason::ToolUse));
 
         let starts: Vec<(u64, &str)> = events
             .iter()
-            .filter(|(_, event)| event["type"] == "content_block_start")
-            .map(|(_, event)| {
+            .filter(|event| event["type"] == "content_block_start")
+            .map(|event| {
                 (
                     event["index"].as_u64().unwrap(),
                     event["content_block"]["type"].as_str().unwrap(),
@@ -299,25 +377,113 @@ mod tests {
         assert_eq!(starts, [(0, "text"), (1, "tool_use"), (2, "text")]);
         let texts: Vec<&str> = events
             .iter()
-            .filter_map(|(_, event)| event["delta"]["text"].as_str())
+            .filter_map(|event| event["delta"]["text"].as_str())
             .collect();
         assert_eq!(texts, ["first", "second"]);
     }
 
     #[test]
-    fn each_message_has_its_own_id() {
-        let mut partial = Partial::new();
-        let message = Message {
-            role: Role::Assistant,
-            content: Vec::new(),
+    fn complete_blocks_keep_two_texts_a_search_separates_apart_in_the_order_of_the_message() {
+        let (mut partial, mut reply) = (Partial::default(), Reply::new());
+        reply.start(Usage {
+            cache_read_input_tokens: 7,
+            ..Usage::default()
+        });
+        let search = ContentBlock::WebSearchToolResult {
+            tool_use_id: "s1".into(),
+            content: json!([]),
         };
-        let (first, _) = partial.finish("m", &message, &Usage::default(), &StopReason::EndTurn);
-        let (second, events) =
-            partial.finish("m", &message, &Usage::default(), &StopReason::EndTurn);
-        assert_ne!(first, second);
+        let thinking = ContentBlock::Thinking {
+            thinking: "hm".into(),
+            signature: "sig".into(),
+        };
+        let mut events = partial.start("m", &reply);
+        events.extend(partial.delta("m", &reply, Kind::Thinking, "hm"));
+        events.extend(partial.block("m", &reply, &thinking));
+        reply.block_done();
+        events.extend(partial.delta("m", &reply, Kind::Text, "Searching."));
+        events.extend(partial.block("m", &reply, &text("Searching.")));
+        reply.block_done();
+        events.extend(partial.block("m", &reply, &search));
+        reply.block_done();
+        events.extend(partial.delta("m", &reply, Kind::Text, "Found."));
+        events.extend(partial.block("m", &reply, &text("Found.")));
+        reply.block_done();
+        let message = message(vec![thinking, text("Searching."), search, text("Found.")]);
+        let (ended, rest) = reply.finish(&message);
+        assert!(rest.is_empty());
+        events.extend(partial.finish("m", &ended, rest, &Usage::default(), &StopReason::EndTurn));
+
+        assert_eq!(events[0]["message"]["usage"]["cache_read_input_tokens"], 7);
+        let blocks: Vec<(u64, &str)> = events
+            .iter()
+            .filter(|event| event["type"] == "content_block_start")
+            .map(|event| {
+                (
+                    event["index"].as_u64().unwrap(),
+                    event["content_block"]["type"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            blocks,
+            [
+                (0, "thinking"),
+                (1, "text"),
+                (2, "web_search_tool_result"),
+                (3, "text")
+            ]
+        );
+        // The signature ends the thinking block, before its stop.
+        assert_eq!(events[3]["delta"]["type"], "signature_delta");
+        assert_eq!(events[3]["delta"]["signature"], "sig");
+        assert_eq!(
+            events[4],
+            json!({ "type": "content_block_stop", "index": 0 })
+        );
+        assert_eq!(
+            types(&events[events.len() - 2..]),
+            ["message_delta", "message_stop"]
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event["type"] == "content_block_stop")
+                .count(),
+            4
+        );
+    }
+
+    #[test]
+    fn each_message_has_its_own_id() {
+        let (mut partial, mut reply) = (Partial::default(), Reply::new());
+        let message = message(Vec::new());
+        let (first, rest) = reply.finish(&message);
+        partial.finish("m", &first, rest, &Usage::default(), &StopReason::EndTurn);
+        let (second, rest) = reply.finish(&message);
+        let events = partial.finish("m", &second, rest, &Usage::default(), &StopReason::EndTurn);
+        assert_ne!(first.id(), second.id());
         assert_eq!(
             types(&events),
             ["message_start", "message_delta", "message_stop"]
         );
+    }
+
+    #[test]
+    fn the_blocks_printed_as_they_completed_are_not_given_again_by_the_end_of_their_message() {
+        let mut reply = Reply::new();
+        reply.start(Usage {
+            cache_read_input_tokens: 7,
+            ..Usage::default()
+        });
+        let message = message(vec![text("first"), tool_use()]);
+
+        assert_eq!(reply.block_done().cache_read_input_tokens, 7);
+        let (_, rest) = reply.finish(&message);
+        assert_eq!(rest, &message.content[1..]);
+        // The next message counts its own blocks, from none, without the usage of this one.
+        let (next, rest) = reply.finish(&message);
+        assert_eq!(rest, &message.content[..]);
+        assert_eq!(next.usage(), Usage::default());
     }
 }
