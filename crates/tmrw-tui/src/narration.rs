@@ -38,6 +38,10 @@ const AGENTS: Localized = Localized::new("{} agents", "{} agents");
 const AGENT: Localized = Localized::new("1 agent", "1 agent");
 const QUEUED: Localized = Localized::new("en file : {}", "queued: {}");
 const QUEUED_COUNT: Localized = Localized::new("{} en file", "{} queued");
+const PACE: Localized = Localized::new(
+    "à ce rythme : limite à {}, {} avant la remise à zéro",
+    "at this pace: limit at {}, {} before the reset",
+);
 const MORE_FAILURES: Localized = Localized::new("… {} autres", "… {} more");
 
 fn fill(template: Localized, lang: Lang, value: impl std::fmt::Display) -> String {
@@ -146,6 +150,14 @@ pub fn queued(lang: Lang, text: &str) -> String {
 /// `2 queued`.
 pub fn queued_count(lang: Lang, count: usize) -> String {
     fill(QUEUED_COUNT, lang, count)
+}
+
+/// `at this pace: limit at 16:40, 50m before the reset`.
+pub fn pace(lang: Lang, limit_at: u64, reset: u64) -> String {
+    let before = Duration::from_secs(reset.saturating_sub(limit_at));
+    PACE.get(lang)
+        .replacen("{}", &clock(limit_at), 1)
+        .replacen("{}", &short(before), 1)
 }
 
 pub fn plan(lang: Lang) -> &'static str {

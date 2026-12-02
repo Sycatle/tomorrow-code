@@ -182,15 +182,18 @@ impl Provider for AnthropicProvider {
             let opened = inner.open(&request, &mut switches).await;
             (
                 switches,
-                opened.map(|(response, turn, declined)| (response, turn, declined, inner)),
+                opened.map(|(response, turn, declined, quota)| {
+                    (response, turn, declined, quota, inner)
+                }),
             )
         })
         .flat_map(|(switches, opened)| {
             let rest = match opened {
-                Ok((response, turn, declined, inner)) => stream::iter(
+                Ok((response, turn, declined, quota, inner)) => stream::iter(
                     declined
                         .into_iter()
-                        .map(|feature| Ok(StreamEvent::Declined { feature })),
+                        .map(|feature| Ok(StreamEvent::Declined { feature }))
+                        .chain(quota.map(|quota| Ok(StreamEvent::Quota(quota)))),
                 )
                 .chain(decode(response, turn, inner))
                 .boxed(),
@@ -204,7 +207,7 @@ impl Provider for AnthropicProvider {
 
 /// A request that was served: the response, what the cache diagnostics need of the request, and
 /// the betas the account was refused, so that the request went without them.
-type Opened = (reqwest::Response, Turn, Vec<Feature>);
+type Opened = (reqwest::Response, Turn, Vec<Feature>, Option<Quota>);
 
 /// A failed request: the error to report, and the exhausted window when the response says the
 /// subscription ran out.
@@ -418,7 +421,7 @@ impl Inner {
             .collect();
         loop {
             match self.send_once(request, credential, account, &refused).await {
-                Ok((response, turn)) => return Ok((response, turn, declined)),
+                Ok((response, turn, quota)) => return Ok((response, turn, declined, quota)),
                 Err(Failure {
                     declined: Some(feature),
                     ..
@@ -448,7 +451,7 @@ impl Inner {
         credential: &Credential,
         account: Option<(&AccountPlan, &Account)>,
         refused: &[Feature],
-    ) -> Result<(reqwest::Response, Turn), Failure> {
+    ) -> Result<(reqwest::Response, Turn, Option<Quota>), Failure> {
         let oauth = matches!(credential, Credential::OAuth(_));
         // Assembling the body walks the history, and parses the messages that carry a breakpoint:
         // off the async workers.
@@ -487,7 +490,7 @@ impl Inner {
             tracing::warn!(account = %account.name, "cannot store the quota: {}", error.message);
         }
         if status.is_success() {
-            return Ok((response, prepared.turn));
+            return Ok((response, prepared.turn, quota));
         }
         let text = response
             .text()

@@ -11,6 +11,7 @@ mod context;
 mod desk;
 mod edit;
 mod effort;
+mod gauge;
 mod history;
 mod hooked;
 mod narrative;
@@ -38,6 +39,7 @@ pub use tmrw_tools::{
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use chapter::chapter_text;
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
+pub use gauge::{Gauge, QuotaWindow, Severity, WindowPace};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
 pub use hooked::{ModelSwitch, PromptStop, SessionStart};
 pub use narrative::{
@@ -398,6 +400,11 @@ pub enum Event {
         session_id: SessionId,
         model: String,
         usage: Usage,
+    },
+    /// Where the windows of the subscription that served the last call stand, at their pace.
+    Quota {
+        session_id: SessionId,
+        windows: Vec<WindowPace>,
     },
     /// The prompts that wait in the queue ([`Command::Enqueue`]), in order, each time it changes.
     Queue {

@@ -589,8 +589,8 @@ impl Conversation {
             Event::MessageStart { .. } | Event::BlockDone { .. } => {}
             // The summary of a turn counts the calls of the conversation, not of its subagents.
             Event::SubagentUsage { .. } => {}
-            // The queue stands over the input, out of the conversation.
-            Event::Queue { .. } => {}
+            // The queue stands over the input, the quota in the status row.
+            Event::Queue { .. } | Event::Quota { .. } => {}
             // The dialog shows it, not the conversation.
             Event::PermissionRequest { .. } => {}
             // Not shown yet: the conversation draws the result of the command.

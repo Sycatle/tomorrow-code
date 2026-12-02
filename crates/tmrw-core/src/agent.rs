@@ -33,7 +33,7 @@ use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
 use crate::{
     Autocompact, Command, CompactTrigger, ContextChange, Event, Journal, ResumedHistory, SessionId,
-    ToolOutputBudget, ansi,
+    ToolOutputBudget, WindowPace, ansi,
 };
 
 const CHANNEL_CAPACITY: usize = 256;
@@ -791,6 +791,16 @@ impl Session {
                     Ok(StreamEvent::ModelFallback(fallback)) => self.fell_back(fallback).await?,
                     Ok(StreamEvent::CacheMiss(miss)) => self.cache.diagnosed(miss),
                     Ok(StreamEvent::Declined { feature }) => self.declined(feature),
+                    Ok(StreamEvent::Quota(quota)) => {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |since| since.as_secs());
+                        self.emit(Event::Quota {
+                            session_id: self.id.clone(),
+                            windows: WindowPace::of(&quota, now),
+                        })
+                        .await?
+                    }
                     Ok(StreamEvent::Started { usage }) => {
                         self.emit(Event::MessageStart {
                             session_id: self.id.clone(),

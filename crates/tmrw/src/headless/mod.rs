@@ -449,6 +449,8 @@ impl Turns {
                 Event::BashEditDiff { .. } => {}
                 // `claude -p` has no such event; it queues no prompt either.
                 Event::TurnStarted { .. } | Event::Queue { .. } | Event::Delivered { .. } => {}
+                // The quota goes to the accounts file; `claude -p` prints none.
+                Event::Quota { .. } => {}
                 Event::CacheTurn { turn: cached, .. } => {
                     if stream {
                         emit(out, &output::cache_turn(&self.session_id, &cached))?;

@@ -1122,6 +1122,9 @@ pub enum StreamEvent {
     /// (`--fallback-model`) serves the request: the answer, its usage and its cost are that
     /// model's. Comes before anything else of the answer.
     ModelFallback(ModelFallback),
+    /// What the response said of the windows of the subscription that served it. Comes before
+    /// the answer; an adapter whose responses say nothing never sends it.
+    Quota(Quota),
 }
 
 /// A request served by a fallback model.

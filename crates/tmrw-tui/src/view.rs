@@ -6,7 +6,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use tmrw_config::Lang;
-use tmrw_core::{Change, Topic};
+use tmrw_core::{Change, Severity, Topic};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Hint};
@@ -710,14 +710,6 @@ fn test_lines(
     lines
 }
 
-fn tokens(count: u64) -> String {
-    if count >= 1_000 {
-        format!("{:.1}k", count as f64 / 1_000.0)
-    } else {
-        count.to_string()
-    }
-}
-
 /// The rows of the input, with the prompt, and where the cursor is among them.
 fn input_rows(app: &App, width: usize) -> (Vec<Line<'static>>, (usize, usize)) {
     let lead = PROMPT.width();
@@ -1208,8 +1200,9 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         Some(Hint::ShellRunning) => Some("A ! command is running: wait for it or press Esc"),
         None => None,
     };
-    let right = status_right(app);
-    let budget = width.saturating_sub(right.width() + 1);
+    let right = gauges(app);
+    let right_width: usize = right.iter().map(|span| span.content.width()).sum();
+    let budget = width.saturating_sub(right_width + 1);
     let left: Vec<Span<'static>> = match (app.elapsed(), hint, app.status_text()) {
         // What the user's status line printed replaces the session's summary while nothing else
         // has something to say.
@@ -1217,7 +1210,7 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         _ => {
             let middle = hint.map_or(String::new(), |hint| format!("  {hint}"));
             let text = format!("{left}{middle}");
-            let text = if text.width() + right.width() > width {
+            let text = if text.width() + right_width > width {
                 wrap::truncate(&text, budget)
             } else {
                 text
@@ -1231,34 +1224,42 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         }
     };
     let used: usize = left.iter().map(|span| span.content.width()).sum();
-    let gap = width.saturating_sub(used + right.width());
+    let gap = width.saturating_sub(used + right_width);
     let mut spans = left;
     spans.push(Span::raw(" ".repeat(gap)));
-    spans.push(Span::styled(right, Style::new().fg(theme.dim)));
+    spans.extend(right);
     Line::from(spans)
 }
 
-/// The right of the status row: how full the window is, what the session used, what it cost.
-fn status_right(app: &App) -> String {
-    let (usage, cost) = app.totals();
-    let mut right = format!(
-        "{} in · {} out",
-        tokens(usage.input_tokens),
-        tokens(usage.output_tokens)
-    );
-    if let Some(cost) = cost.filter(|cost| *cost > 0.0) {
-        right.push_str(&format!(" · ${cost:.4}"));
-    }
-    let context = app.context();
-    if context.used() > 0 {
-        let used = tokens(context.used());
-        let share = match (context.window(), context.percent()) {
-            (Some(window), Some(percent)) => format!("ctx {used}/{} ({percent}%)", tokens(window)),
-            _ => format!("ctx {used}"),
+/// The right of the status row: the context and the windows of the subscription, each only once
+/// the core says it is worth showing, in the colour of its severity.
+fn gauges(app: &App) -> Vec<Span<'static>> {
+    let theme = app.theme();
+    let mut spans = Vec::new();
+    let mut push = |text: String, severity: Severity| {
+        let color = match severity {
+            Severity::Quiet => return,
+            Severity::Shown => theme.dim,
+            Severity::Warning => theme.warn,
+            Severity::Critical => theme.error,
         };
-        right = format!("{share} · {right}");
+        if !spans.is_empty() {
+            spans.push(Span::styled(" · ", Style::new().fg(theme.dim)));
+        }
+        spans.push(Span::styled(text, Style::new().fg(color)));
+    };
+    if let Some(context) = app.context_gauge() {
+        push(format!("ctx {}%", context.percent()), context.severity());
     }
-    right
+    for pace in app.quota() {
+        let mut text = format!("{} {}%", pace.window().label(), pace.used().percent());
+        if let Some(limit_at) = pace.limit_before_reset() {
+            text.push_str(" · ");
+            text.push_str(&narration::pace(app.lang(), limit_at, pace.reset()));
+        }
+        push(text, pace.severity());
+    }
+    spans
 }
 
 fn dim(text: impl Into<String>, theme: Theme) -> Line<'static> {
@@ -2351,11 +2352,32 @@ mod tests {
         assert!(!working.contains("branch main"), "{working}");
     }
 
-    #[test]
-    fn the_context_used_shows_in_the_status_with_its_share_of_the_window() {
-        let mut app = app();
-        assert!(!screen(&mut app, 100, 8).contains("ctx"));
+    /// A host whose models hold 10k tokens.
+    #[derive(Debug)]
+    struct SmallWindow;
 
+    impl crate::host::SessionHost for SmallWindow {
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn sessions(&self) -> Result<Vec<crate::host::SessionEntry>, String> {
+            Ok(Vec::new())
+        }
+
+        fn context_window(&self, _model: &str) -> Option<u64> {
+            Some(10_000)
+        }
+
+        fn open(
+            &self,
+            _switch: crate::host::Switch,
+        ) -> futures::future::BoxFuture<'static, Result<crate::host::Opened, String>> {
+            Box::pin(async { Err(String::new()) })
+        }
+    }
+
+    fn answered(app: &mut App, input_tokens: u64) {
         app.on_event(&Event::AssistantMessage {
             session_id: session(),
             message: Message {
@@ -2363,16 +2385,93 @@ mod tests {
                 content: vec![ContentBlock::Text { text: "ok".into() }],
             },
             usage: tmrw_provider::Usage {
-                input_tokens: 2_000,
+                input_tokens,
                 output_tokens: 10,
                 ..tmrw_provider::Usage::default()
             },
             stop_reason: StopReason::EndTurn,
             api_ms: 1,
         });
+    }
 
-        let screen = screen(&mut app, 100, 8);
-        assert!(screen.contains("ctx 2.0k"), "{screen}");
+    /// The colour of the first cell of `text` on the last row.
+    fn status_colour(app: &mut App, text: &str) -> Option<ratatui::style::Color> {
+        let backend = TestBackend::new(120, 8);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render(app, frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let row: String = (0..120).map(|x| buffer[(x, 7)].symbol()).collect();
+        let at = row.find(text)?;
+        let x = row[..at].chars().count() as u16;
+        buffer[(x, 7)].fg.into()
+    }
+
+    #[test]
+    fn the_context_shows_in_the_status_from_70_percent_amber_from_85() {
+        let mut app = app().with_host(Arc::new(SmallWindow));
+        answered(&mut app, 6_900);
+        assert!(!screen(&mut app, 120, 8).contains("ctx"));
+
+        answered(&mut app, 7_000);
+        assert_eq!(
+            status_colour(&mut app, "ctx 70%"),
+            Some(Theme::default().dim)
+        );
+        answered(&mut app, 8_600);
+        assert_eq!(
+            status_colour(&mut app, "ctx 86%"),
+            Some(Theme::default().warn)
+        );
+        answered(&mut app, 9_500);
+        assert_eq!(
+            status_colour(&mut app, "ctx 95%"),
+            Some(Theme::default().error)
+        );
+    }
+
+    fn quota(app: &mut App, utilization: f64, reset_in: u64) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let quota = tmrw_provider::Quota {
+            updated_at: 0,
+            status: "allowed".into(),
+            claim: None,
+            reset: None,
+            five_hour: Some(tmrw_provider::Window {
+                utilization,
+                reset: Some(now + reset_in),
+                status: None,
+            }),
+            seven_day: None,
+            overage_status: None,
+        };
+        app.on_event(&Event::Quota {
+            session_id: session(),
+            windows: tmrw_core::WindowPace::of(&quota, now),
+        });
+    }
+
+    #[test]
+    fn a_window_that_runs_out_before_its_reset_shows_amber_with_the_hour() {
+        let mut app = app();
+        // Half the time gone, 30 % used: on pace, under the thresholds.
+        quota(&mut app, 0.3, 9_000);
+        assert!(!screen(&mut app, 120, 8).contains("5h"));
+
+        // Two hours gone, 60 % used: the limit after 3h20, 1h40 before the reset.
+        quota(&mut app, 0.6, 3 * 3600);
+        let screen = screen(&mut app, 120, 8);
+        assert!(
+            screen.contains("5h 60% · at this pace: limit at ")
+                && screen.contains(", 1h 40m before the reset"),
+            "{screen}"
+        );
+        assert_eq!(
+            status_colour(&mut app, "5h 60%"),
+            Some(Theme::default().warn)
+        );
     }
 
     #[test]

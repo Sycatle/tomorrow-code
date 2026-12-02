@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tmrw_config::{Lang, Report, SettingsStore};
-use tmrw_core::{Answer, ApprovedMode, Command, Delivery, Event, QueuedPrompt, Topic};
+use tmrw_core::{
+    Answer, ApprovedMode, Command, Delivery, Event, Gauge, QueuedPrompt, Topic, WindowPace,
+};
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
 use crate::cache::LineCache;
@@ -120,6 +122,8 @@ pub struct App {
     turn_started: Option<Instant>,
     /// The prompts sent while a turn ran, as the core queues them, until they reach the model.
     queue: Vec<QueuedPrompt>,
+    /// Where the windows of the subscription stand, as the last call reported them.
+    quota: Vec<WindowPace>,
     totals: Usage,
     cost: Option<f64>,
     hint: Option<Hint>,
@@ -213,6 +217,7 @@ impl App {
             status: None,
             turn_started: None,
             queue: Vec::new(),
+            quota: Vec::new(),
             totals: Usage::default(),
             cost: Some(0.0),
             hint: None,
@@ -340,11 +345,6 @@ impl App {
     /// What the user's status line printed last, if there is one.
     pub(crate) fn status_text(&self) -> Option<&Styled> {
         self.status_line.text()
-    }
-
-    /// How much of the window the conversation fills.
-    pub(crate) fn context(&self) -> Context {
-        self.context
     }
 
     /// The status command to start with the session it must describe, once.
@@ -714,6 +714,16 @@ impl App {
         self.turn_started.is_some()
     }
 
+    /// Where the windows of the subscription stand.
+    pub fn quota(&self) -> &[WindowPace] {
+        &self.quota
+    }
+
+    /// How full the context window is, when the host knows its size.
+    pub fn context_gauge(&self) -> Option<Gauge> {
+        Gauge::share(self.context.used(), self.context.window()?)
+    }
+
     /// The prompts that wait for the model, in order.
     pub fn queued(&self) -> &[QueuedPrompt] {
         &self.queue
@@ -912,6 +922,7 @@ impl App {
                 }
             }
             Event::Queue { prompts, .. } => prompts.clone_into(&mut self.queue),
+            Event::Quota { windows, .. } => windows.clone_into(&mut self.quota),
             // A queued prompt opens a turn of its own, as a prompt sent now would.
             Event::Delivered {
                 delivery: Delivery::Turn,
