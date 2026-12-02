@@ -65,6 +65,9 @@ pub struct SkillDef {
     alias: Option<String>,
     /// The variables of the plugin it comes from, which its body uses.
     plugin: Option<Arc<PluginVars>>,
+    /// `context: fork`: the agent its instructions run in, `agent` of the frontmatter, else
+    /// general-purpose.
+    fork: Option<String>,
 }
 
 impl SkillDef {
@@ -123,6 +126,8 @@ impl SkillDef {
             hooks: crate::yaml::nested(&header, "hooks"),
             alias: None,
             plugin: None,
+            fork: (text_of("context").as_deref() == Some("fork"))
+                .then(|| text_of("agent").unwrap_or_else(|| "general-purpose".to_owned())),
         }
     }
 
@@ -186,6 +191,11 @@ impl SkillDef {
     /// changes reaches beyond its instructions.
     pub fn needs_approval(&self) -> bool {
         !self.allowed_tools.is_empty() || self.hooks.is_some()
+    }
+
+    /// The agent a `context: fork` skill runs in; `None` loads it into the conversation.
+    pub fn fork_agent(&self) -> Option<&str> {
+        self.fork.as_deref()
     }
 
     pub fn is_model_invocable(&self) -> bool {

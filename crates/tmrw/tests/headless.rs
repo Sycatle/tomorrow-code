@@ -2800,6 +2800,48 @@ async fn skills_are_listed_in_the_tool_and_loaded_by_name_under_the_test_home() 
 }
 
 #[tokio::test]
+async fn a_skill_in_context_fork_runs_in_its_agent_and_gives_its_report() {
+    let sandbox = Sandbox::new();
+    let skill = sandbox.dir.path().join("home/.claude/skills/survey");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: survey\ndescription: Surveys the code\ncontext: fork\nagent: Explore\n---\nSurvey $ARGUMENTS.\n",
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![
+        tool_reply(
+            "toolu_1",
+            "Skill",
+            json!({ "skill": "survey", "args": "src" }),
+        ),
+        text_reply("Three modules."),
+        text_reply("done"),
+    ]);
+
+    let outcome = sandbox.run(&["go"], &provider).await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 3);
+    let child = &requests[1];
+    assert!(
+        prompt_text(child).contains("\n\nSurvey src."),
+        "{}",
+        prompt_text(child)
+    );
+    assert!(
+        !tool_names(child).contains(&"Edit"),
+        "Explore, read-only: {:?}",
+        tool_names(child)
+    );
+    assert_eq!(
+        last_tool_result(&requests[2]),
+        "Skill \"survey\" completed (forked execution).\nResult:\nThree modules."
+    );
+}
+
+#[tokio::test]
 async fn a_denied_skill_tool_is_not_sent() {
     let sandbox = Sandbox::new();
     let skill = sandbox.dir.path().join("home/.claude/skills/release");

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use serde_json::json;
 use tmrw_context::{EditFormat, Environment, ToolSet};
@@ -16,8 +16,8 @@ use tmrw_mcp::WaitForMcpServers;
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools,
-    Edit, ExtensionRoots, FileState, Glob, Grep, Injector, Monitor, NotebookEdit, Read, Shells,
-    Skill, Skills, SubagentRun, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop,
+    Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Monitor, NotebookEdit, Read,
+    Shells, Skill, Skills, SubagentRun, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop,
     TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, agents_of_json,
     load_agents,
 };
@@ -220,6 +220,7 @@ pub fn registry(
         shells: shells.clone(),
         skills: extensions.skills,
         skill_shell,
+        forker: Arc::default(),
         deferred: services.deferred(),
         waiting: services.waiting(),
         checkpoints: recording.checkpoints,
@@ -289,6 +290,13 @@ pub fn registry(
         },
     );
     let agents = extensions.agents;
+    // The `context: fork` skills run their agent as a call of `Task` would, without its hooks.
+    let forker: Arc<dyn Forker> = Arc::new(Task::new(
+        background.clone(),
+        runner.clone(),
+        agents.clone(),
+    ));
+    let _ = host.forker.set(Arc::downgrade(&forker));
     let task: Arc<dyn Tool> = Arc::new(Guarded::new(
         Task::new(background.clone(), runner.clone(), agents),
         guard,
@@ -300,6 +308,8 @@ pub fn registry(
     let specs: Mutex<HashMap<String, ToolSpecs>> = Mutex::default();
     let output = target.output;
     let factory: ToolFactory = Arc::new(move || {
+        // The factory lives as long as the session: it keeps the forker its skills reach.
+        let _ = &forker;
         let active = host.active.current();
         let mut tools = host.registry(&active);
         if let Some(output) = &output {
@@ -354,6 +364,8 @@ struct Host {
     tasks: TaskTools,
     /// A subagent is put on the board of the conversation that launches it.
     boards: TaskBoards,
+    /// What runs the `context: fork` skills, once `Task` is built; weak, as `Task` holds the host.
+    forker: Arc<OnceLock<Weak<dyn Forker>>>,
 }
 
 impl Host {
@@ -445,11 +457,14 @@ impl Host {
             &self.guard,
         ));
         if self.skills.any_for_model() && self.guard.permissions().offers("Skill") {
-            let skill = Skill::new(
+            let mut skill = Skill::new(
                 self.skills.clone(),
                 self.skill_shell.clone(),
                 self.guard.permissions().skill_turns(),
             );
+            if let Some(forker) = self.forker.get() {
+                skill = skill.with_forker(forker.clone());
+            }
             let skill = ScopedSkill::new(skill, &self.skills, self.guard.hooks());
             tools.register(Guarded::new(skill, &self.guard));
         }

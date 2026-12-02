@@ -1,6 +1,6 @@
 //! The `Skill` tool of Claude Code 2.1.330: the model loads a skill or a command by name.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use futures::future::BoxFuture;
 use serde::Deserialize;
@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tmrw_provider::{ResultBlock, ToolContent, ToolSpec};
 
 use super::{Injector, SkillTurns, Skills};
-use crate::task::CALLER;
+use crate::task::{CALLER, Forker};
 use crate::{Failure, Tool, parse_input};
 
 /// Claude Code 2.1.330's description, word for word; the listing follows it here, where Claude
@@ -33,6 +33,9 @@ present this turn, the skill is loaded \u{2014} follow it directly rather than c
 pub struct Skill {
     skills: Skills,
     shell: Arc<dyn Injector>,
+    /// Runs the `context: fork` skills; held weakly, as the subagents it starts get this tool
+    /// too. Without it they load into the conversation.
+    forker: Option<Weak<dyn Forker>>,
     /// Where a skill loaded grants its tools, its effort and its model for the rest of the turn.
     turns: SkillTurns,
 }
@@ -84,11 +87,21 @@ impl Skill {
             skills,
             shell,
             turns,
+            forker: None,
         }
     }
 
-    /// The instructions of `name` with `args`, or why they cannot be had.
-    async fn load(&self, name: &str, args: &str) -> Result<String, String> {
+    /// The skills that say `context: fork` run in a subagent of `forker`.
+    pub fn with_forker(self, forker: Weak<dyn Forker>) -> Self {
+        Self {
+            forker: Some(forker),
+            ..self
+        }
+    }
+
+    /// The instructions of `name` with `args`, and the agent they run in for a `context: fork`
+    /// skill, or why they cannot be had.
+    async fn load(&self, name: &str, args: &str) -> Result<(String, Option<String>), String> {
         let def = self.skills.find(name).ok_or_else(|| {
             let known = self
                 .skills
@@ -113,8 +126,12 @@ impl Skill {
             .try_with(|caller| caller.session.to_string())
             .unwrap_or_default();
         let instructions = def.load(args, &session, self.shell.as_ref()).await?;
-        self.turns.invoked(&session, def.for_the_turn());
-        Ok(instructions)
+        let fork = def.fork_agent().map(str::to_owned);
+        // A forked skill steers its agent, not the turn of the conversation.
+        if fork.is_none() {
+            self.turns.invoked(&session, def.for_the_turn());
+        }
+        Ok((instructions, fork))
     }
 }
 
@@ -178,7 +195,14 @@ impl Tool for Skill {
             let input = parse_input::<Input>("Skill", input)?;
             let name = input.skill.trim().trim_start_matches('/');
             let args = input.args.as_deref().unwrap_or_default();
-            let instructions = self.load(name, args).await?;
+            let (instructions, fork) = self.load(name, args).await?;
+            let forker = self.forker.as_ref().and_then(Weak::upgrade);
+            if let (Some(agent), Some(forker)) = (fork, forker) {
+                let report = forker.fork(&agent, name, instructions).await?;
+                return Ok(ToolContent::Text(format!(
+                    "Skill \"{name}\" completed (forked execution).\nResult:\n{report}"
+                )));
+            }
             Ok(LoadedSkill {
                 name: name.to_owned(),
                 instructions,

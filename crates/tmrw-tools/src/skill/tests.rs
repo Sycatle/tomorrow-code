@@ -361,6 +361,17 @@ fn hooks_of_a_definition_under_a_folder_are_held_back() {
     assert!(skills.gated().is_empty());
 }
 
+#[test]
+fn a_skill_in_context_fork_names_its_agent_general_purpose_by_default() {
+    let parse = |text: &str| SkillDef::parse(text, "s", PathBuf::from("SKILL.md"), Form::Skill);
+    let explore = parse("---\ndescription: d\ncontext: fork\nagent: Explore\n---\nbody");
+    assert_eq!(explore.fork_agent(), Some("Explore"));
+    let general = parse("---\ndescription: d\ncontext: fork\n---\nbody");
+    assert_eq!(general.fork_agent(), Some("general-purpose"));
+    let inline = parse("---\ndescription: d\nagent: Explore\n---\nbody");
+    assert_eq!(inline.fork_agent(), None, "agent alone does not fork");
+}
+
 #[tokio::test]
 async fn a_loaded_skill_grants_its_tools_effort_and_model_for_the_turn() {
     let project = tempfile::tempdir().unwrap();

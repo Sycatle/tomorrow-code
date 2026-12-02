@@ -1265,7 +1265,10 @@ impl Task {
     }
 
     async fn run(&self, input: Value) -> Result<String, String> {
-        let input = parse_input::<Input>("Task", input)?;
+        self.launch(parse_input::<Input>("Task", input)?).await
+    }
+
+    async fn launch(&self, input: Input) -> Result<String, String> {
         let name = input.subagent_type.as_deref().unwrap_or(GENERAL_PURPOSE);
         let Some(agent) = self.agents.iter().find(|agent| agent.name == name) else {
             return Err(format!(
@@ -1327,6 +1330,36 @@ impl Task {
              \u{2014} do not report, assume, or predict them; continue other work or respond to \
              the user in the meantime."
         ))
+    }
+}
+
+/// Runs a skill whose frontmatter says `context: fork` in a subagent, and waits for its report.
+pub trait Forker: Send + Sync {
+    /// The report of `agent` given `prompt`, or why it could not run or finish.
+    fn fork(
+        &self,
+        agent: &str,
+        description: &str,
+        prompt: String,
+    ) -> BoxFuture<'_, Result<String, String>>;
+}
+
+impl Forker for Task {
+    fn fork(
+        &self,
+        agent: &str,
+        description: &str,
+        prompt: String,
+    ) -> BoxFuture<'_, Result<String, String>> {
+        let input = Input {
+            description: description.to_owned(),
+            prompt,
+            subagent_type: Some(agent.to_owned()),
+            model: None,
+            effort: None,
+            run_in_background: Some(false),
+        };
+        Box::pin(self.launch(input))
     }
 }
 
