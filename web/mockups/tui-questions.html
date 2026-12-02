@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TUI : questions et cas</title>
+<style>
+  :root {
+    --page: #111113; --ink: #e4e4e7; --mute: #a1a1aa; --line: #27272a; --pick: #e4e4e7;
+    --term: #1e1e1e; --t-ink: #d4d4d4; --t-dim: #8b8b8b; --t-rule: #3a3a3a; --tint: #2c2c30;
+    --ok: #4ade80; --err: #f87171; --warn: #fbbf24; --teal: #2dd4bf; --acc: #c4b5fd; --yel: #e5c07b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 Inter, system-ui, sans-serif; padding-bottom: 72px; }
+  main { max-width: 1480px; margin: 0 auto; padding: 32px 16px; }
+  h1 { font-size: 22px; margin: 0 0 4px; text-align: center; }
+  .lead { color: var(--mute); text-align: center; margin: 0 auto; max-width: 860px; }
+  .part { text-align: center; margin: 56px 0 0; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+  section { margin-top: 36px; }
+  h2 { font-size: 17px; margin: 0 0 4px; text-align: center; }
+  .why { color: var(--mute); text-align: center; max-width: 860px; margin: 0 auto 14px; font-size: 13.5px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 16px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; cursor: pointer; background: #151517; }
+  .card:hover { border-color: #3f3f46; }
+  .card.on { border-color: var(--pick); background: #1b1b1e; }
+  .card h3 { font-size: 14px; margin: 0 0 2px; display: flex; gap: 8px; align-items: center; }
+  .card p { margin: 0 0 10px; color: var(--mute); font-size: 13px; }
+  .letter { display: inline-flex; width: 22px; height: 22px; border-radius: 11px; align-items: center; justify-content: center; background: #3f3f46; color: #fff; font: 700 12px Inter, sans-serif; flex: none; }
+  .card.on .letter { background: var(--pick); color: #111; }
+  .rec { color: var(--ok); font-weight: 600; font-size: 12px; }
+  .term { background: var(--term); color: var(--t-ink); border: 1px solid var(--line); border-radius: 6px;
+          font: 12px/1.6 "JetBrains Mono", ui-monospace, monospace; padding: 8px 0 6px; overflow: hidden; position: relative; }
+  .term .l { white-space: pre; padding: 0 10px; min-height: 1.6em; }
+  .term .row { display: flex; justify-content: space-between; gap: 12px; white-space: pre; padding: 0 10px; min-height: 1.6em; }
+  .term .input { border-top: 1px solid var(--t-rule); border-bottom: 1px solid var(--t-rule); padding: 2px 0; margin: 3px 0 4px; }
+  .term .sel { background: var(--tint); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; }
+  .cols > div + div { border-left: 1px solid var(--t-rule); }
+  .d { color: var(--t-dim); } .b { font-weight: 700; color: #f4f4f5; } .ok { color: var(--ok); } .err { color: var(--err); }
+  .warn { color: var(--warn); } .teal { color: var(--teal); } .acc { color: var(--acc); } .yel { color: var(--yel); }
+  .u { text-decoration: underline; text-decoration-color: #6b6b6b; text-underline-offset: 2px; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: #18181b; border-top: 1px solid var(--line); padding: 10px 16px; display: flex; justify-content: center; gap: 12px; align-items: center; font-size: 13.5px; }
+  .bar code { font: 13px "JetBrains Mono", monospace; color: var(--ink); }
+  .bar button { background: var(--pick); color: #111; border: 0; border-radius: 6px; padding: 6px 12px; font: 600 13px Inter, sans-serif; cursor: pointer; }
+  .bar .mute { color: var(--mute); }
+</style>
+</head>
+<body>
+<main>
+  <h1>TUI tmrw : questions et autres cas</h1>
+  <p class="lead">Même principe que la planche de mise en page : une option par question, la réponse se compose en bas (<code>1B 2A…</code>). A est en général Claude Code 2.1.330 tel quel. Les questions d'exemple sont celles de notre cadrage de tout à l'heure ; le contenu d'une question est dans la langue de l'agent, le reste de l'interface en anglais.</p>
+  <div id="root"></div>
+</main>
+<div class="bar"><span class="mute">Ta réponse :</span><code id="answer">—</code><button id="copy">Copier</button></div>
+<script>
+const d = (x) => `<span class="d">${x}</span>`, b = (x) => `<span class="b">${x}</span>`, ok = (x) => `<span class="ok">${x}</span>`,
+  err = (x) => `<span class="err">${x}</span>`, warn = (x) => `<span class="warn">${x}</span>`, teal = (x) => `<span class="teal">${x}</span>`,
+  acc = (x) => `<span class="acc">${x}</span>`, yel = (x) => `<span class="yel">${x}</span>`, u = (x) => `<span class="u">${x}</span>`;
+const line = (s) => {
+  let cls = '';
+  if (s.startsWith('~')) { cls = ' sel'; s = s.slice(1); }
+  if (s.includes('⇥')) { const [l, r] = s.split('⇥'); return `<div class="row${cls}"><span>${l}</span><span>${r}</span></div>`; }
+  return `<div class="l${cls}">${s || ' '}</div>`;
+};
+const lines = (a) => a.map(line).join('');
+const input = (t = '') => `<div class="input">${line(d('❯ ') + t)}</div>`;
+const term = (html, h) => `<div class="term"${h ? ` style="height:${h}px"` : ''}>${html}</div>`;
+const RULE = d('──────────────────────────────────────────────────────────');
+const MODE = `${yel('⏵⏵ auto mode on')} ${d('(shift+tab)')}`;
+const REC = ok('recommended');
+
+const Q = [
+  { part: 'Questions de l\'agent (AskUserQuestion)' },
+  { n: 1, title: 'Plusieurs questions d\'un coup', why: 'L\'agent peut poser jusqu\'à 4 questions en un appel. Claude Code les met en onglets, une à la fois, avec un onglet Submit à la fin.', opts: [
+    { t: 'Onglets, comme Claude Code', p: '←/→ entre les questions, l\'onglet Submit relit tout avant l\'envoi.', h: 330, html: () => lines([RULE, `${d('←')}  ${b('☐ Portée')}   ☐ Support   ☐ Garantie   ${d('✔ Submit')}  ${d('→')}`, '', b('Parité TUI ↔ web : jusqu\'où ?'), '', `${acc('❯ 1. Les deux sens (Recommended)')}`, d('     Tout le TUI dans le web, et l\'inverse.'), '  2. Le web couvre tout le TUI', d('     Le web devient un client complet.'), '  3. Type something.', '', d('Enter to select · Tab/Arrow keys to navigate · Esc to cancel')]) },
+    { t: 'Formulaire en accordéon', rec: 1, p: 'Toutes les questions visibles : les répondues se replient sur leur réponse, la courante est ouverte, les suivantes en titre. On voit l\'avancement et on revient d\'un ↑.', h: 330, html: () => lines([RULE, `${b('3 questions')} ${d('· 1 answered')}`, '', `${ok('✓')} ${d('Portée     ')} Le web couvre tout le TUI`, `${b('▾ Support    Fonctions liées au support : comment les traiter ?')}`, `~   ${acc('❯')} 1. Équivalent natif partout  ${REC}`, `      ${d('La forme suit le support : $EDITOR → CodeMirror.')}`, '    2. Exceptions listées', `${d('○ Garantie    Comment garantir la parité dans le temps ?')}`, '', `${b('Send 3 answers')} ${d('· ctrl+enter')}⇥${d('tab next · ↑ back · esc cancel')}`]) },
+    { t: 'Enchaînées, sans revue', p: 'Une question à la fois, la suivante arrive dès qu\'on répond ; la dernière réponse envoie. ← revient en arrière.', h: 330, html: () => lines([RULE, `${d('2/3')}  ${b('Fonctions liées au support : comment les traiter ?')}`, '', `${acc('❯ 1. Équivalent natif partout (Recommended)')}`, d('     La forme suit le support : $EDITOR → CodeMirror.'), '  2. Exceptions listées', '  3. Type something.', '', '', '', '', d('Enter to answer · ← previous · Esc to cancel')]) },
+  ]},
+  { n: 2, title: 'Recommandation', why: 'L\'agent met sa recommandation en premier avec « (Recommended) ». Souvent on suit toutes les recommandations.', opts: [
+    { t: 'Dans le libellé, comme Claude Code', p: 'Le curseur part sur la première option.', html: () => lines([`${acc('❯ 1. Équivalent natif partout (Recommended)')}`, '  2. Exceptions listées', '  3. Type something.']) },
+    { t: 'Marquée, et tout accepter d\'une touche', rec: 1, p: 'Le libellé perd « (Recommended) » au profit d\'une marque ; « a » accepte toutes les recommandations restantes et envoie.', html: () => lines([`${acc('❯')} 1. Équivalent natif partout  ${REC}`, '  2. Exceptions listées', '', `${d('a accept the 2 remaining recommendations')}`]) },
+  ]},
+  { n: 3, title: 'Réponse libre', why: 'On peut toujours répondre autre chose. Claude Code ajoute une dernière option « Type something. ».', opts: [
+    { t: 'Option « Type something. »', p: 'Comme Claude Code : on descend sur l\'option, puis on tape.', html: () => lines([`${acc('❯ 1. Équivalent natif partout (Recommended)')}`, '  2. Exceptions listées', '  3. Type something.']) },
+    { t: 'Champ toujours présent', p: 'Sous les options, un champ : taper des lettres y écrit directement, les chiffres choisissent une option.', html: () => lines([`${acc('❯')} 1. Équivalent natif partout  ${REC}`, '  2. Exceptions listées']) + input('sauf les notifications, propres au web') },
+    { t: 'Champ, plus une note sur une option', rec: 1, p: 'Comme B, et Tab ajoute une précision à l\'option choisie (« oui, mais… »), envoyée avec elle.', html: () => lines([`~${acc('❯')} 1. Équivalent natif partout  ${REC}`, `      ${acc('✎')} sauf les notifications, propres au web`, '  2. Exceptions listées', '', d('tab add a note · type to answer in your own words')]) },
+  ]},
+  { n: 4, title: 'Options avec aperçu', why: 'Une option peut porter un aperçu (maquette ASCII, extrait de code). Claude Code le met à droite de la liste.', opts: [
+    { t: 'Côte à côte, toujours', p: 'Comme Claude Code.', html: () => `<div class="cols"><div>${lines([`${acc('❯ 1. Onglets')}`, '  2. Accordéon', '  3. Enchaînées'])}</div><div>${lines([d('← ☐ Portée ☐ Support →'), '', d('❯ 1. Les deux sens'), d('  2. Le web couvre…')])}</div></div>` },
+    { t: 'Adaptatif', rec: 1, p: 'Côte à côte à partir de 120 colonnes, en dessous de la liste sinon, pour que l\'aperçu ne soit jamais coupé.', html: () => lines([`${acc('❯ 1. Onglets')}`, '  2. Accordéon', '  3. Enchaînées', d('────────────────────────'), d('← ☐ Portée ☐ Support →'), d('❯ 1. Les deux sens')]) },
+  ]},
+  { n: 5, title: 'D\'où vient la question', why: 'Une question peut venir de la session ou d\'un sous-agent, au milieu d\'un long tour.', opts: [
+    { t: 'Le dialogue seul', p: 'Comme Claude Code : la question doit se suffire à elle-même.', html: () => lines([RULE, b('Les cas de fuseau à 45 minutes sont-ils à couvrir ?'), `${acc('❯ 1. Oui (Recommended)')}`, '  2. Non']) },
+    { t: 'Avec l\'origine', rec: 1, p: 'Une ligne grise dit qui demande et pendant quoi ; Ctrl-O montre où en était cet agent.', html: () => lines([RULE, d(`Asked by ${b('● tests')} (subagent) · while adding zone cases · ctrl+o context`), b('Les cas de fuseau à 45 minutes sont-ils à couvrir ?'), `${acc('❯')} 1. Oui  ${REC}`, '  2. Non']) },
+  ]},
+  { n: 6, title: 'Une question arrive pendant que je tape', why: 'Claude Code ouvre le dialogue aussitôt, à la place de la saisie.', opts: [
+    { t: 'Le dialogue prend la main', p: 'Le brouillon est gardé et revient après la réponse.', html: () => lines([RULE, b('Les cas de fuseau à 45 minutes sont-ils à couvrir ?'), `${acc('❯ 1. Oui (Recommended)')}`, '  2. Non', '', d('your draft is kept')]) },
+    { t: 'Annoncée, sans couper la frappe', rec: 1, p: 'Une ligne dans la pile au-dessus de la saisie ; Entrée sur une saisie vide ou Ctrl-Entrée ouvre la question. Notification bureau si le terminal n\'a pas le focus.', html: () => lines([`${b('● tests asks 1 question')} ${d('· enter on an empty input to answer')}`, `${teal('◒')} Running the tests ${d('· 1m 12s')}`]) + input('also check the CLI --since fl') },
+  ]},
+  { n: 7, title: 'Plusieurs agents demandent', why: 'Avec 4 sous-agents, deux peuvent attendre une réponse en même temps.', opts: [
+    { t: 'Une file, une question à la fois', p: 'Dans l\'ordre d\'arrivée.', html: () => lines([RULE, `${d('1 of 2 waiting')}  ${d('·')} ${b('● tests')}`, b('Les cas à 45 minutes sont-ils à couvrir ?'), `${acc('❯')} 1. Oui  ${REC}`, '  2. Non']) },
+    { t: 'Regroupées dans un formulaire', rec: 1, p: 'Toutes les questions en attente dans le même accordéon, groupées par agent ; une seule réponse les débloque tous.', html: () => lines([RULE, `${b('2 agents wait')} ${d('· 3 questions')}`, `${b('● tests')}`, `  ${b('▾ Les cas à 45 minutes sont-ils à couvrir ?')}`, `~    ${acc('❯')} 1. Oui  ${REC}`, `${b('● explore')}`, `  ${d('○ Faut-il suivre les appels dans tmrw-web ?')}`, `  ${d('○ Ignorer le code généré (gen/) ?')}`]) },
+  ]},
+
+  { part: 'Autres cas' },
+  { n: 8, title: 'Plan à approuver', why: 'En mode plan, l\'agent présente son plan (ExitPlanMode). Le TUI a déjà les choix de Claude Code (#178).', opts: [
+    { t: 'Les choix de Claude Code', p: 'Le plan, puis : oui en acceptant les éditions, oui en approuvant à la main, non et continuer à planifier.', h: 300, html: () => lines([RULE, b('Ready to code?'), '', ' 1. Lire parse_offset et ses appels', ' 2. Accepter les décalages à 30 et 45 minutes', ' 3. Ajouter 6 cas de test', '', `${acc('❯ 1. Yes, and auto-accept edits')}`, '  2. Yes, and manually approve edits', '  3. No, keep planning']) },
+    { t: 'Les mêmes, plus éditer et commenter', rec: 1, p: 'Étapes numérotées ; « e » ouvre le plan dans $EDITOR avant d\'approuver, « c » commente une étape (renvoyé à l\'agent avec « keep planning »).', h: 300, html: () => lines([RULE, `${b('Ready to code?')} ${d('· 3 steps · ~6 files')}`, '', ' 1. Lire parse_offset et ses appels', `~ 2. Accepter les décalages à 30 et 45 minutes   ${acc('✎ et +05:45 ?')}`, ' 3. Ajouter 6 cas de test', '', `${acc('❯ 1. Yes, and auto-accept edits')}`, '  2. Yes, and manually approve edits', '  3. No, keep planning (1 comment)', d('e edit the plan · c comment a step')]) },
+  ]},
+  { n: 9, title: 'Erreur d\'API ou quota atteint', why: 'Surcharge, limite de débit, fenêtre de 5 h épuisée : l\'agent attend.', opts: [
+    { t: 'Comme Claude Code', p: 'Une ligne rouge sous l\'appel, avec le compte à rebours des tentatives.', html: () => lines([`${b('⏺')} Fixing parse_offset.`, `  ${d('⎿')}  ${err('API Error (529 overloaded) · Retrying in 5 seconds… (attempt 2/10)')}`]) },
+    { t: 'Attente expliquée, avec une sortie', rec: 1, p: 'L\'attente dit pourquoi et jusqu\'à quand, en ambre ; une touche bascule sur un autre compte qui a de la marge.', html: () => lines([`${b('⏺')} Fixing parse_offset.`, '', `${warn('◒ Rate limited on perso')} ${d('· retrying in 32s (2/10)')}⇥${b('ctrl+a')} ${d('switch to pro · 5h 12%')}`]) + input() },
+  ]},
+  { n: 10, title: 'Commande longue', why: 'Un build ou une suite de tests qui tourne plusieurs minutes.', opts: [
+    { t: 'Comme Claude Code', p: '« Running… » pendant l\'exécution, la sortie tronquée à la fin.', html: () => lines([`${teal('⏺')} Bash(cargo test --workspace)`, `  ${d('⎿')}  ${d('Running…')}`, '', '', `${d('ctrl+b to run in background')}`]) },
+    { t: 'Les 5 dernières lignes, en direct', rec: 1, p: 'Une fenêtre glissante grise, la durée et le compte des tests qui passent ; à la fin, le résumé lu (total, échecs).', html: () => lines([`${teal('⏺')} Bash(cargo test --workspace) ${d('· 2m 41s · 612 ok · 0 failed')}`, `  ${d('⎿')}  ${d('test history::tests::a_fork_keeps_its_parent ... ok')}`, `     ${d('test history::tests::compaction_keeps_skills ... ok')}`, `     ${d('Running tests/headless.rs (target/debug/deps/headless-1f2…)')}`, `     ${d('test a_stream_json_message_is_read_once ... ok')}`, `${d('ctrl+b to run in background')}`]) },
+  ]},
+  { n: 11, title: 'Compaction du contexte', why: 'Quand le contexte se remplit, la conversation est résumée. Claude Code l\'annonce en une ligne.', opts: [
+    { t: 'Comme Claude Code', p: 'Une ligne, l\'historique complet derrière Ctrl-O.', html: () => lines([`${d('✻ Conversation compacted (ctrl+o for history)')}`]) },
+    { t: 'Un repère qui dit ce qui reste', rec: 1, p: 'Un séparateur dans le récit : l\'heure, le gain, ce qui a été gardé. On sait ce que l\'agent a encore en tête.', html: () => lines([`${d('──── compacted 14:20 · 182k → 24k tokens ────────────────')}`, `${d('kept: plan 2/4 · 3 skills · 5 files read · 2 failing tests')}`]) },
+  ]},
+  { n: 12, title: 'Tâches en arrière-plan', why: 'Un shell passé en fond (Ctrl-B) ou un agent lancé en arrière-plan.', opts: [
+    { t: 'Comme Claude Code', p: 'Un compteur dans le pied ; un message dans le récit quand c\'est fini.', html: () => lines([`${b('⏺')} Fixing parse_offset.`]) + input() + line(`${MODE} ${d('· 2 background tasks')}`) },
+    { t: 'Dans la pile, avec leur résultat', rec: 1, p: 'Une ligne par tâche dans la pile, avec sa durée ; finie, elle affiche son résultat quelques secondes puis passe dans le récit en une ligne repliée.', html: () => lines([`${d('⧗')} cargo build --release ${d('· 2m')}`, `${ok('✓')} ${d('npm run check · done 12s ago · 0 errors')}`]) + input() + line(MODE) },
+  ]},
+];
+
+const root = document.getElementById('root');
+root.innerHTML = Q.map((q) => q.part ? `<p class="part">${q.part}</p>` : `
+  <section>
+    <h2>${q.n}. ${q.title}</h2>
+    <p class="why">${q.why}</p>
+    <div class="grid">${q.opts.map((o, i) => {
+      const L = String.fromCharCode(65 + i);
+      return `<div class="card" data-q="${q.n}" data-o="${L}"><h3><span class="letter">${L}</span>${o.t}${o.rec ? ' <span class="rec">recommandé</span>' : ''}</h3><p>${o.p}</p>${term(o.html(), o.h)}</div>`;
+    }).join('')}</div>
+  </section>`).join('');
+
+const KEY = 'tui-questions-picks';
+let picks = {};
+try { picks = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch {}
+const qs = Q.filter((q) => q.n);
+const render = () => {
+  document.querySelectorAll('.card').forEach((c) => c.classList.toggle('on', picks[c.dataset.q] === c.dataset.o));
+  const txt = qs.filter((q) => picks[q.n]).map((q) => `${q.n}${picks[q.n]}`).join(' ');
+  document.getElementById('answer').textContent = txt || '—';
+};
+root.addEventListener('click', (e) => {
+  const c = e.target.closest('.card'); if (!c) return;
+  picks[c.dataset.q] = picks[c.dataset.q] === c.dataset.o ? undefined : c.dataset.o;
+  try { localStorage.setItem(KEY, JSON.stringify(picks)); } catch {}
+  render();
+});
+document.getElementById('copy').onclick = () => navigator.clipboard?.writeText(document.getElementById('answer').textContent);
+render();
+</script>
+</body>
+</html>

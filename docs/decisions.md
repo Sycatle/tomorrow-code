@@ -948,3 +948,29 @@ fonction (parité ci-dessus), sous sa propre forme.
 - **Identité :** logo Horizon en blocs ; le soleil monte et passe en sarcelle quand un agent travaille, l'indicateur
   d'attente `◒` aussi. Couleurs de signal du web : vert livré, ambre risque, rouge échec ou irréversible, sarcelle
   agents au travail.
+
+### Questions de l'agent et autres cas du TUI (2026-12-02)
+
+Planche : `web/mockups/tui-questions.html` (réponse `1A 2B 3C 4B 5B 6B 7B 8B 9B 10B 11B 12B`).
+
+- **Plusieurs questions :** onglets comme Claude Code (←/→, onglet Submit qui relit tout avant l'envoi).
+- **Recommandation :** marquée à part (le libellé perd « (Recommended) ») ; `a` accepte toutes les recommandations
+  restantes et envoie.
+- **Réponse libre :** un champ toujours présent sous les options (les lettres y écrivent, les chiffres choisissent) ;
+  Tab ajoute une note à l'option choisie, envoyée avec elle (`annotations` de Claude Code).
+- **Aperçus :** côte à côte à partir de 120 colonnes, sous la liste en dessous.
+- **Origine :** une ligne grise dit qui demande (session ou sous-agent) et pendant quoi ; Ctrl-O montre le contexte.
+- **Arrivée pendant la frappe :** la question est annoncée dans la pile au-dessus de la saisie sans couper la
+  frappe ; Entrée sur une saisie vide ou Ctrl-Entrée l'ouvre. Notification bureau si le terminal n'a pas le focus.
+- **Plusieurs agents :** les questions en attente sont regroupées dans le même dialogue à onglets, chaque onglet
+  préfixé par son agent ; un envoi débloque tous les agents.
+- **Plan à approuver :** les choix de Claude Code, avec les étapes numérotées ; `e` ouvre le plan dans `$EDITOR`,
+  `c` commente une étape (renvoyé à l'agent avec « keep planning »).
+- **Erreur d'API ou quota :** l'attente dit pourquoi et jusqu'à quand, en ambre ; Ctrl-A bascule sur un compte qui a
+  de la marge.
+- **Commande longue :** les 5 dernières lignes de sortie en direct, en gris, avec la durée et le compte des tests ;
+  à la fin, le résumé lu.
+- **Compaction :** un repère dans le récit avec l'heure, le gain et ce qui a été gardé (plan, skills, fichiers,
+  tests en échec).
+- **Tâches de fond :** une ligne par tâche dans la pile avec sa durée ; finie, elle montre son résultat quelques
+  secondes puis passe dans le récit en une ligne repliée.
