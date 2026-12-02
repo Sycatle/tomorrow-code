@@ -84,7 +84,7 @@ pub(crate) async fn run(
         limits.startup_timeout.as_millis()
     )?;
     let started = Instant::now();
-    let Connected { client, tools } = match connect(
+    let Connected { client, tools, .. } = match connect(
         name,
         &*transport,
         Handler::probe(settings.roots.clone()),

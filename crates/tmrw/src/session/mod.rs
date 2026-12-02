@@ -412,6 +412,7 @@ impl Harness {
             Arc::new(SkillShell::new(bash.clone(), permissions.clone())),
             guard.hooks().clone(),
             project_root.clone(),
+            services.mcp_control().roster(),
         );
         // Plan mode: its files beside the user's settings, as Claude Code's are in `~/.claude`.
         let plans_dir = tmrw_dir.as_ref().map(|dir| dir.join("plans"));
@@ -645,6 +646,15 @@ impl McpServers for ScreenMcp {
             let answer = control.command(&args, &mut show).await;
             let _ = updates.send(Update::Notice(Level::Info, answer));
         });
+    }
+
+    fn read_resource(
+        &self,
+        server: String,
+        uri: String,
+    ) -> futures::future::BoxFuture<'static, Option<Result<String, String>>> {
+        let control = self.control.clone();
+        Box::pin(async move { control.read_resource(&server, &uri).await })
     }
 }
 

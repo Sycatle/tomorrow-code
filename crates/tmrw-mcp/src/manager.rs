@@ -7,10 +7,11 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::config::{self, Choices, Declared, Paths, Scope};
-use crate::connect::{Connected, Failure, connect};
-use crate::handler::{Handler, Roots, ToolSink};
+use crate::connect::{Failure, connect};
+use crate::handler::{Handler, Roots, Sink};
 use crate::oauth::{Browser, SignIn, SystemBrowser, incomplete, unsupported};
 use crate::output;
+use crate::resources::ReadMcpResource;
 use crate::server::{Changes, Server, Supervisor};
 use crate::tool::{McpTool, normalize};
 use crate::transport::ServerTransport;
@@ -345,6 +346,22 @@ impl Control {
         Ok(self.reconnect(name).await.unwrap_or(Status::Disabled))
     }
 
+    /// The resource `uri` of `server`, as `ReadMcpResourceTool` gives it, for a prompt that
+    /// mentions `@server:uri`. `None` when no server has that name.
+    pub async fn read_resource(&self, server: &str, uri: &str) -> Option<Result<String, String>> {
+        self.inner.roster.server(server)?;
+        Some(
+            ReadMcpResource::new(self.inner.roster.clone())
+                .read_uri(server, uri)
+                .await,
+        )
+    }
+
+    /// The prompts of the servers, which the user runs as commands.
+    pub fn roster(&self) -> Roster {
+        self.inner.roster.clone()
+    }
+
     /// How many tools of the server have arrived.
     pub fn tool_count(&self, name: &str) -> usize {
         self.inner.roster.arrived().count_of(name)
@@ -407,7 +424,7 @@ impl Control {
             None => return,
         };
         let attempt = Attempt {
-            tools: Arc::new(ToolSink::new(
+            tools: Arc::new(Sink::new(
                 inner.roster.clone(),
                 server.clone(),
                 inner.limits,
@@ -638,7 +655,7 @@ impl Drop for Pending {
 /// One connection of one server, then the watch over it.
 struct Attempt {
     roots: Roots,
-    tools: Arc<ToolSink>,
+    tools: Arc<Sink>,
     server: Arc<Server>,
     transport: Arc<dyn ServerTransport>,
     limits: Limits,
@@ -666,14 +683,14 @@ impl Attempt {
             () = server.stopped() => Err(Failure::Failed("the server was cut while it connected".into())),
         };
         match attempt {
-            Ok(Connected { client, tools }) => {
-                if !server.connected(&client) {
+            Ok(connected) => {
+                if !server.connected(&connected.client) {
                     answered();
                     return;
                 }
                 // The tools are in before the server counts as answered: whoever sees the server
                 // answered finds them.
-                sink.admit(&tools);
+                sink.admit(&connected);
                 answered();
                 Supervisor::new(
                     server,
@@ -683,7 +700,7 @@ impl Attempt {
                     roots,
                     sink,
                 )
-                .run(client)
+                .run(connected.client)
                 .await;
             }
             Err(failure) => {

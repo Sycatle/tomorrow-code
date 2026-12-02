@@ -13,6 +13,7 @@ use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ClientHandler, RoleClient};
 use tokio::sync::watch;
 
+use crate::connect::{Connected, list_prompts};
 use crate::manager::{Limits, Roster};
 use crate::server::Server;
 
@@ -68,14 +69,14 @@ impl Roots {
     }
 }
 
-/// Where the tools of a server go when it says they changed.
-pub(crate) struct ToolSink {
+/// Where the tools and the prompts of a server go, when it connects and when it says they changed.
+pub(crate) struct Sink {
     roster: Roster,
     server: Arc<Server>,
     limits: Limits,
 }
 
-impl ToolSink {
+impl Sink {
     pub(crate) fn new(roster: Roster, server: Arc<Server>, limits: Limits) -> Self {
         Self {
             roster,
@@ -84,29 +85,31 @@ impl ToolSink {
         }
     }
 
-    pub(crate) fn admit(&self, tools: &[rmcp::model::Tool]) {
-        self.roster.admit(&self.server, self.limits, tools);
+    pub(crate) fn admit(&self, connected: &Connected) {
+        self.roster
+            .admit(&self.server, self.limits, &connected.tools);
+        self.server.set_prompts(connected.prompts.clone());
     }
 }
 
 /// The client side of one connection.
 pub(crate) struct Handler {
     roots: Roots,
-    tools: Option<Arc<ToolSink>>,
+    sink: Option<Arc<Sink>>,
 }
 
 impl Handler {
     /// A connection of the session: the tools a server adds later join the others.
-    pub(crate) fn session(roots: Roots, tools: Arc<ToolSink>) -> Self {
+    pub(crate) fn session(roots: Roots, tools: Arc<Sink>) -> Self {
         Self {
             roots,
-            tools: Some(tools),
+            sink: Some(tools),
         }
     }
 
     /// A connection that only looks at the server, as `tmrw mcp debug` does.
     pub(crate) fn probe(roots: Roots) -> Self {
-        Self { roots, tools: None }
+        Self { roots, sink: None }
     }
 }
 
@@ -132,11 +135,17 @@ impl ClientHandler for Handler {
     /// The tools are listed again; the new ones join the session. One that is gone stays known,
     /// and the server answers a call to it.
     async fn on_tool_list_changed(&self, context: NotificationContext<RoleClient>) {
-        let Some(sink) = &self.tools else {
+        let Some(sink) = &self.sink else {
             return;
         };
         if let Ok(tools) = context.peer.list_all_tools().await {
-            sink.admit(&tools);
+            sink.roster.admit(&sink.server, sink.limits, &tools);
+        }
+    }
+
+    async fn on_prompt_list_changed(&self, context: NotificationContext<RoleClient>) {
+        if let Some(sink) = &self.sink {
+            sink.server.set_prompts(list_prompts(&context.peer).await);
         }
     }
 }

@@ -2,7 +2,8 @@
 //! `FAKE_MCP_ONCE` makes every start after the first one exit at once, `FAKE_MCP_TOOLS` adds
 //! filler tools. `FAKE_MCP_LIVE` adds `roots`, which asks the client for its roots and answers
 //! them with the count of `notifications/roots/list_changed` received, and `grow`, which adds the
-//! tool `grown` and says so with `notifications/tools/list_changed`.
+//! tool `grown` and the prompt `later` and says so with `notifications/tools/list_changed` and
+//! `notifications/prompts/list_changed`; it also serves the prompt `review <file> [focus]`.
 
 mod handler;
 
@@ -73,10 +74,47 @@ fn main() {
                 (Some("tools/call"), Some("grow")) => {
                     grown = true;
                     send(&mut out, reply(text("grown".into())));
-                    send(
-                        &mut out,
-                        json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" }),
+                    for list in ["tools", "prompts"] {
+                        let method = format!("notifications/{list}/list_changed");
+                        send(&mut out, json!({ "jsonrpc": "2.0", "method": method }));
+                    }
+                    continue;
+                }
+                (Some("initialize"), _) => {
+                    let mut answer = handler::handle(&request, extra).response.unwrap();
+                    answer["result"]["capabilities"]["prompts"] = json!({ "listChanged": true });
+                    send(&mut out, answer);
+                    continue;
+                }
+                (Some("prompts/list"), _) => {
+                    let mut prompts = vec![json!({
+                        "name": "review",
+                        "description": "Review a file",
+                        "arguments": [
+                            { "name": "file", "required": true },
+                            { "name": "focus" },
+                        ],
+                    })];
+                    if grown {
+                        prompts.push(json!({ "name": "later" }));
+                    }
+                    send(&mut out, reply(json!({ "prompts": prompts })));
+                    continue;
+                }
+                (Some("prompts/get"), _) => {
+                    let arguments = &request["params"]["arguments"];
+                    let asked = format!(
+                        "Review {} for {}",
+                        arguments["file"].as_str().unwrap_or("?"),
+                        arguments["focus"].as_str().unwrap_or("anything"),
                     );
+                    let messages = json!([
+                        { "role": "user", "content": { "type": "text", "text": asked } },
+                        { "role": "user", "content": { "type": "resource", "resource": {
+                            "uri": "fake://rules", "mimeType": "text/plain", "text": "the rules",
+                        } } },
+                    ]);
+                    send(&mut out, reply(json!({ "messages": messages })));
                     continue;
                 }
                 (Some("tools/list"), _) => {

@@ -1,10 +1,12 @@
-//! The skills and commands the terminal client invokes with `/name`, loaded as `-p` loads them.
+//! The skills and commands the terminal client invokes with `/name`, loaded as `-p` loads them,
+//! and the prompts of the MCP servers, `/mcp__<server>__<prompt>`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use tmrw_hooks::{HookEvent, Hooks};
+use tmrw_mcp::Roster;
 use tmrw_tools::{Expansion, Skills};
 use tmrw_tui::{Expanded, SlashCommands};
 
@@ -18,21 +20,38 @@ pub struct SessionCommands {
     hooks: Hooks,
     /// The project root: a skill under it is the project's, any other the user's.
     root: PathBuf,
+    /// The servers whose prompts are commands too.
+    mcp: Roster,
 }
 
 impl SessionCommands {
-    pub fn new(skills: Skills, shell: Arc<SkillShell>, hooks: Hooks, root: PathBuf) -> Self {
+    pub fn new(
+        skills: Skills,
+        shell: Arc<SkillShell>,
+        hooks: Hooks,
+        root: PathBuf,
+        mcp: Roster,
+    ) -> Self {
         Self {
             skills,
             shell,
             hooks,
             root,
+            mcp,
         }
     }
 
     /// `prompt` as the model gets it: `/name args` loads the skill or command `name`, unless a
     /// `UserPromptExpansion` hook refuses it; the context of those hooks follows it.
     pub async fn expand(&self, prompt: &str, session: &str) -> Expansion {
+        if self.skills.invoked(prompt).is_none()
+            && let Some(run) = self.mcp.run_prompt(prompt).await
+        {
+            return match run {
+                Ok(text) => Expansion::Prompt(text),
+                Err(why) => Expansion::Local(why),
+            };
+        }
         let mut context = Vec::new();
         if self.hooks.listens(HookEvent::UserPromptExpansion)
             && let Some((def, args)) = self.skills.invoked(prompt)
@@ -79,6 +98,7 @@ impl SlashCommands for SessionCommands {
         self.skills
             .find(name)
             .is_some_and(|def| def.is_user_invocable())
+            || self.mcp.knows_prompt(name)
     }
 
     fn expand(&self, text: &str, session: &str) -> BoxFuture<'static, Expanded> {

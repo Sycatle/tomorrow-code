@@ -201,6 +201,14 @@ impl ReadMcpResource {
         Self { roster }
     }
 
+    pub(crate) async fn read_uri(&self, server: &str, uri: &str) -> Result<String, String> {
+        self.read(ReadInput {
+            server: server.to_owned(),
+            uri: uri.to_owned(),
+        })
+        .await
+    }
+
     async fn read(&self, input: ReadInput) -> Result<String, String> {
         let server = find(&self.roster, &input.server)?;
         let name = server.name();

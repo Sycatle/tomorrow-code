@@ -958,3 +958,59 @@ async fn a_tool_a_server_adds_later_joins_the_session() {
     assert_eq!(manager.control().tool_count("fake"), seen + 1);
     manager.shutdown().await;
 }
+
+#[tokio::test]
+async fn the_prompts_of_a_server_run_as_commands_with_their_arguments_in_order() {
+    let project = Project::new();
+    project.mcp_json(json!({ "my-docs": stdio(json!({ "FAKE_MCP_LIVE": "1" })) }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+    let roster = manager.roster();
+    assert_eq!(
+        roster.prompt_commands(),
+        [tmrw_mcp::PromptCommand {
+            name: "mcp__my-docs__review".into(),
+            description: "Review a file".into(),
+            arguments: vec!["file".into(), "focus".into()],
+        }]
+    );
+    assert!(roster.knows_prompt("mcp__my-docs__review"));
+    assert!(!roster.knows_prompt("mcp__my-docs__nope"));
+
+    let ran = roster
+        .run_prompt("/mcp__my-docs__review src/a.rs speed")
+        .await;
+    assert_eq!(
+        ran,
+        Some(Ok("Review src/a.rs for speed\n\nthe rules".into()))
+    );
+    let missing = roster.run_prompt("/mcp__my-docs__review").await;
+    assert_eq!(
+        missing,
+        Some(Err(
+            "Missing required argument: file. Usage: /mcp__my-docs__review file focus".into()
+        ))
+    );
+    assert_eq!(roster.run_prompt("/other").await, None);
+
+    // A prompt the server adds later becomes a command.
+    call(&manager, "mcp__my-docs__grow", json!({}))
+        .await
+        .unwrap();
+    eventually("the new prompt arrives", || {
+        roster.knows_prompt("mcp__my-docs__later")
+    })
+    .await;
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_mentioned_resource_is_read_from_its_server() {
+    let project = Project::new();
+    project.mcp_json(json!({ "fake": stdio(json!({})) }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+    let control = manager.control();
+    let read = control.read_resource("fake", "fake://notes").await.unwrap();
+    assert!(read.unwrap().contains("the notes"));
+    assert_eq!(control.read_resource("nope", "fake://notes").await, None);
+    manager.shutdown().await;
+}

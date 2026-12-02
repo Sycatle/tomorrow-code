@@ -1,12 +1,14 @@
 //! The files a prompt mentions with `@`: `@src/main.rs`, or `@"a file.rs"` for a name with spaces.
 //! A mentioned file travels with the prompt, its content when it is text of a reasonable size and
-//! a reference otherwise, so that the model need not spend a turn to read it.
+//! a reference otherwise, so that the model need not spend a turn to read it. `@server:uri` names
+//! a resource of an MCP server, which travels the same way.
 
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use crate::mcp::McpServers;
 use crate::permission::PermissionControl;
 
 /// The largest file whose content is attached.
@@ -63,6 +65,7 @@ pub(crate) struct Job {
     root: PathBuf,
     text: String,
     control: Option<Arc<dyn PermissionControl>>,
+    mcp: Option<Arc<dyn McpServers>>,
 }
 
 impl Job {
@@ -77,7 +80,14 @@ impl Job {
             root,
             text,
             control,
+            mcp: None,
         }
+    }
+
+    /// Reads the `@server:uri` mentions from `mcp`. Then [`Self::run`] needs a Tokio runtime.
+    pub(crate) fn with_mcp(mut self, mcp: Option<Arc<dyn McpServers>>) -> Self {
+        self.mcp = mcp;
+        self
     }
 
     /// The prompt as typed, for when the reading fails.
@@ -92,7 +102,12 @@ impl Job {
                 .as_ref()
                 .is_none_or(|control| control.may_attach(path))
         };
-        match attachments(&self.root, &self.text, &allowed) {
+        let resource = |mention: &str| {
+            let (server, uri) = mention.split_once(':')?;
+            let read = self.mcp.as_ref()?.read_resource(server.into(), uri.into());
+            tokio::runtime::Handle::current().block_on(read)
+        };
+        match attachments(&self.root, &self.text, &allowed, &resource) {
             Some(files) => format!("{}\n\n{files}", self.text),
             None => self.text,
         }
@@ -100,16 +115,23 @@ impl Job {
 }
 
 /// The block that goes after the prompt: the files it mentions that exist under `root` and that
-/// `allowed` lets travel. `None` when it mentions none. A mention that is no file (`@alice`), or
-/// that leads out of `root` through a symbolic link, or that the permissions refuse, is left alone.
+/// `allowed` lets travel, and the MCP resources that `resource` reads. `None` when it mentions
+/// none. A mention that is neither (`@alice`), or that leads out of `root` through a symbolic link,
+/// or that the permissions refuse, is left alone.
 pub(crate) fn attachments(
     root: &Path,
     text: &str,
     allowed: &dyn Fn(&Path) -> bool,
+    resource: &dyn Fn(&str) -> Option<Result<String, String>>,
 ) -> Option<String> {
     let mut parts = Vec::new();
     for mention in mentioned(text) {
-        let Some(found) = find(root, &mention, allowed) else {
+        let found = find(root, &mention, allowed).or_else(|| {
+            let read = resource(&mention)?;
+            let (server, uri) = mention.split_once(':')?;
+            Some(Found::resource(server, uri, read))
+        });
+        let Some(found) = found else {
             continue;
         };
         if parts.len() == MAX_FILES {
@@ -129,10 +151,12 @@ pub(crate) fn attachments(
     ))
 }
 
-/// A mentioned file, read.
+/// A mentioned file or MCP resource, read.
 struct Found {
     path: String,
     body: Body,
+    /// The server of a resource; `path` is then its URI.
+    server: Option<String>,
 }
 
 enum Body {
@@ -142,7 +166,33 @@ enum Body {
 }
 
 impl Found {
+    fn file(path: String, body: Body) -> Self {
+        Self {
+            path,
+            body,
+            server: None,
+        }
+    }
+
+    fn resource(server: &str, uri: &str, read: Result<String, String>) -> Self {
+        Self {
+            path: uri.to_owned(),
+            body: match read {
+                Ok(text) => Body::Text(text),
+                Err(why) => Body::Reference(why),
+            },
+            server: Some(server.to_owned()),
+        }
+    }
+
     fn render(&self) -> String {
+        if let Some(server) = &self.server {
+            let open = format!("<mcp-resource server=\"{server}\" uri=\"{}\"", self.path);
+            return match &self.body {
+                Body::Text(text) => format!("{open}>\n{text}\n</mcp-resource>"),
+                Body::Reference(why) => format!("{open} attached=\"no\">{why}</mcp-resource>"),
+            };
+        }
         match &self.body {
             Body::Text(text) => format!(
                 "<file path=\"{}\">\n{}{}</file>",
@@ -187,22 +237,22 @@ fn read(root: &Path, path: &str, allowed: &dyn Fn(&Path) -> bool) -> Option<Foun
     let metadata = fs::metadata(&full).ok()?;
     let path = path.to_owned();
     if metadata.is_dir() {
-        return Some(Found {
+        return Some(Found::file(
             path,
-            body: Body::Reference("a directory: list it with a tool if needed".into()),
-        });
+            Body::Reference("a directory: list it with a tool if needed".into()),
+        ));
     }
     if !metadata.is_file() {
         return None;
     }
     if metadata.len() > MAX_INLINE {
-        return Some(Found {
+        return Some(Found::file(
             path,
-            body: Body::Reference(format!(
+            Body::Reference(format!(
                 "{} KiB, too large to attach: read what you need with the Read tool",
                 metadata.len() / 1024
             )),
-        });
+        ));
     }
     let mut bytes = Vec::new();
     fs::File::open(&full)
@@ -212,7 +262,7 @@ fn read(root: &Path, path: &str, allowed: &dyn Fn(&Path) -> bool) -> Option<Foun
         Ok(text) => Body::Text(text),
         Err(_) => Body::Reference("binary, not attached".into()),
     };
-    Some(Found { path, body })
+    Some(Found::file(path, body))
 }
 
 #[cfg(test)]
@@ -221,6 +271,10 @@ mod tests {
 
     fn everything(_: &Path) -> bool {
         true
+    }
+
+    fn no_resource(_: &str) -> Option<Result<String, String>> {
+        None
     }
 
     #[test]
@@ -248,7 +302,8 @@ mod tests {
         fs::create_dir(dir.path().join("src")).unwrap();
         fs::write(dir.path().join("src/a.rs"), "fn a() {}\n").unwrap();
 
-        let block = attachments(dir.path(), "explain @src/a.rs.", &everything).unwrap();
+        let block =
+            attachments(dir.path(), "explain @src/a.rs.", &everything, &no_resource).unwrap();
 
         assert!(
             block.contains("<file path=\"src/a.rs\">\nfn a() {}\n</file>"),
@@ -267,6 +322,7 @@ mod tests {
             dir.path(),
             "@big.txt @blob.bin @dir @alice @../x @/etc/passwd",
             &everything,
+            &no_resource,
         )
         .unwrap();
 
@@ -284,7 +340,7 @@ mod tests {
         );
         assert!(!block.contains("alice") && !block.contains("passwd") && !block.contains("../x"));
         assert_eq!(
-            attachments(dir.path(), "no mention, @alice", &everything),
+            attachments(dir.path(), "no mention, @alice", &everything, &no_resource),
             None
         );
     }
@@ -301,7 +357,12 @@ mod tests {
         std::os::unix::fs::symlink(dir.path(), project.join("up")).unwrap();
         std::os::unix::fs::symlink("src/a.rs", project.join("alias.rs")).unwrap();
 
-        let block = attachments(&project, "@link.txt @up/secret.txt @alias.rs", &everything);
+        let block = attachments(
+            &project,
+            "@link.txt @up/secret.txt @alias.rs",
+            &everything,
+            &no_resource,
+        );
         let block = block.unwrap();
 
         assert!(!block.contains("private"), "{block}");
@@ -310,7 +371,12 @@ mod tests {
             "a link inside the project is fine: {block}"
         );
         assert_eq!(
-            attachments(&project, "@link.txt @up/secret.txt", &everything),
+            attachments(
+                &project,
+                "@link.txt @up/secret.txt",
+                &everything,
+                &no_resource
+            ),
             None
         );
     }
@@ -323,7 +389,13 @@ mod tests {
         std::os::unix::fs::symlink(".env", dir.path().join("innocent.txt")).unwrap();
         let not_env = |path: &Path| !path.ends_with(".env");
 
-        let block = attachments(dir.path(), "@.env @innocent.txt @notes.md", &not_env).unwrap();
+        let block = attachments(
+            dir.path(),
+            "@.env @innocent.txt @notes.md",
+            &not_env,
+            &no_resource,
+        )
+        .unwrap();
 
         assert!(!block.contains("TOKEN"), "{block}");
         assert!(block.contains("notes"), "{block}");
@@ -371,6 +443,39 @@ mod tests {
     }
 
     #[test]
+    fn a_server_and_uri_mention_attaches_the_resource_or_why_it_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.rs"), "fn a() {}").unwrap();
+        let resource = |mention: &str| match mention.split_once(':')? {
+            ("docs", "fake://notes") => Some(Ok("the notes".to_string())),
+            ("docs", uri) => Some(Err(format!("Resource not found: {uri}"))),
+            _ => None,
+        };
+        let block = attachments(
+            dir.path(),
+            "@docs:fake://notes @docs:fake://gone @a.rs @other:x",
+            &everything,
+            &resource,
+        )
+        .unwrap();
+        assert!(
+            block.contains(
+                "<mcp-resource server=\"docs\" uri=\"fake://notes\">\nthe notes\n</mcp-resource>"
+            ),
+            "{block}"
+        );
+        assert!(
+            block.contains(
+                "<mcp-resource server=\"docs\" uri=\"fake://gone\" attached=\"no\">Resource \
+                 not found: fake://gone</mcp-resource>"
+            ),
+            "{block}"
+        );
+        assert!(block.contains("<file path=\"a.rs\">"), "{block}");
+        assert!(!block.contains("other"), "{block}");
+    }
+
+    #[test]
     fn a_prompt_attaches_a_bounded_number_of_files() {
         let dir = tempfile::tempdir().unwrap();
         let mut prompt = String::new();
@@ -379,7 +484,7 @@ mod tests {
             prompt.push_str(&format!("@f{n} "));
         }
 
-        let block = attachments(dir.path(), &prompt, &everything).unwrap();
+        let block = attachments(dir.path(), &prompt, &everything, &no_resource).unwrap();
 
         assert_eq!(block.matches("<file path").count(), MAX_FILES);
         assert!(block.contains("more than 20 files"));

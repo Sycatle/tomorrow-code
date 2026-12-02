@@ -1,10 +1,20 @@
-//! What `/mcp` acts on: the MCP servers of the host.
+//! What `/mcp` and `@server:resource` act on: the MCP servers of the host.
 
-/// The MCP servers of the host, for `/mcp`.
+use futures::future::BoxFuture;
+
+/// The MCP servers of the host, for `/mcp` and the resources a prompt mentions.
 pub trait McpServers: Send + Sync {
     /// Runs `/mcp <args>`: the list of the servers, or `reconnect`, `enable` or `disable` of one
     /// server or `all`. The host reports the answer as an update.
     fn command(&self, args: String);
+
+    /// The resource `uri` of `server`, or why it cannot be read; `None` when no server has that
+    /// name.
+    fn read_resource(
+        &self,
+        server: String,
+        uri: String,
+    ) -> BoxFuture<'static, Option<Result<String, String>>>;
 }
 
 impl std::fmt::Debug for dyn McpServers {

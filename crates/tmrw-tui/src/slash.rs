@@ -1545,6 +1545,14 @@ mod tests {
         fn command(&self, args: String) {
             self.0.lock().unwrap().push(args);
         }
+
+        fn read_resource(
+            &self,
+            _server: String,
+            _uri: String,
+        ) -> futures::future::BoxFuture<'static, Option<Result<String, String>>> {
+            Box::pin(async { None })
+        }
     }
 
     #[test]

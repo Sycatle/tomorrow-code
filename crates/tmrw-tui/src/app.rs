@@ -778,7 +778,8 @@ impl App {
         // left to the loop, which does it away from the screen's thread.
         if !mentions::mentioned(&text).is_empty() {
             let root = PathBuf::from(&self.header.cwd);
-            self.mentions = Some(mentions::Job::new(root, text, self.control.clone()));
+            let job = mentions::Job::new(root, text, self.control.clone());
+            self.mentions = Some(job.with_mcp(self.mcp.clone()));
             self.mentioning_images = images;
             return None;
         }

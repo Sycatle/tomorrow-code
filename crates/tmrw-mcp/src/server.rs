@@ -4,12 +4,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use rmcp::RoleClient;
+use rmcp::model::Prompt;
 use rmcp::service::{Peer, RunningServiceCancellationToken};
 use tokio::sync::{Notify, watch};
 
 use crate::config::Scope;
 use crate::connect::{Client, Failure, connect};
-use crate::handler::{Handler, Roots, ToolSink};
+use crate::handler::{Handler, Roots, Sink};
 use crate::transport::ServerTransport;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +88,8 @@ pub(crate) struct Server {
     /// Wakes the connection attempt or the supervisor out of its wait when the server is stopped.
     wake: Notify,
     changes: Changes,
+    /// The prompts the server listed when it last connected or said they changed.
+    prompts: Mutex<Vec<Prompt>>,
 }
 
 impl Server {
@@ -117,6 +120,7 @@ impl Server {
             link: Mutex::new(link),
             wake: Notify::new(),
             changes,
+            prompts: Mutex::default(),
         }
     }
 
@@ -152,6 +156,18 @@ impl Server {
             )),
             Link::Disabled => Err(format!("MCP server {} is disabled.", self.name)),
         }
+    }
+
+    pub(crate) fn prompts(&self) -> Vec<Prompt> {
+        self.prompts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn set_prompts(&self, prompts: Vec<Prompt>) {
+        *self.prompts.lock().unwrap_or_else(PoisonError::into_inner) = prompts;
+        self.changes.notify();
     }
 
     /// Whether the server is connected and declared resources when it did.
@@ -272,7 +288,7 @@ pub(crate) struct Supervisor {
     delays: Arc<[Duration]>,
     roots: Roots,
     /// Where the tools of the server go, those it brings back after a restart too.
-    tools: Arc<ToolSink>,
+    tools: Arc<Sink>,
 }
 
 impl Supervisor {
@@ -282,7 +298,7 @@ impl Supervisor {
         startup_timeout: Duration,
         delays: Arc<[Duration]>,
         roots: Roots,
-        tools: Arc<ToolSink>,
+        tools: Arc<Sink>,
     ) -> Self {
         Self {
             server,
@@ -325,7 +341,7 @@ impl Supervisor {
                 .await
                 {
                     Ok(connected) => {
-                        self.tools.admit(&connected.tools);
+                        self.tools.admit(&connected);
                         revived = Some(connected.client);
                         break;
                     }

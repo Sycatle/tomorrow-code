@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use rmcp::model::Tool;
+use rmcp::model::{Prompt, Tool};
 use rmcp::service::{ClientInitializeError, RunningService};
 use rmcp::transport::auth::AuthClient;
 use rmcp::transport::streamable_http_client::{
@@ -27,6 +27,8 @@ pub(crate) type Client = RunningService<RoleClient, Handler>;
 pub(crate) struct Connected {
     pub(crate) client: Client,
     pub(crate) tools: Vec<Tool>,
+    /// Those of a server that declares prompts; one that fails to list them has none.
+    pub(crate) prompts: Vec<Prompt>,
 }
 
 /// Why a server did not connect.
@@ -88,7 +90,12 @@ pub(crate) async fn connect(
             .list_all_tools()
             .await
             .map_err(|error| format!("cannot list the tools: {error}"))?;
-        Ok(Connected { client, tools })
+        let prompts = list_prompts(client.peer()).await;
+        Ok(Connected {
+            client,
+            tools,
+            prompts,
+        })
     })
     .await
     .map_err(|_| {
@@ -97,6 +104,16 @@ pub(crate) async fn connect(
             timeout.as_millis()
         ))
     })?
+}
+
+pub(crate) async fn list_prompts(peer: &rmcp::service::Peer<RoleClient>) -> Vec<Prompt> {
+    let declared = peer
+        .peer_info()
+        .is_some_and(|info| info.capabilities.prompts.is_some());
+    if !declared {
+        return Vec::new();
+    }
+    peer.list_all_prompts().await.unwrap_or_default()
 }
 
 fn http_client() -> Result<reqwest::Client, String> {
