@@ -217,7 +217,7 @@ fn known_market(
 
 /// For a marketplace of a local folder, the plugin's folder in it, which Claude Code reads in
 /// place of its cached copy.
-fn from_folder_market(known: &Value, id: &str) -> Option<PathBuf> {
+pub(super) fn from_folder_market(known: &Value, id: &str) -> Option<PathBuf> {
     let (name, market) = id.split_once('@')?;
     let entry = &known[market];
     if entry["source"]["source"] != "directory" {

@@ -7,6 +7,8 @@
 mod catalog;
 mod choices;
 mod components;
+mod manage;
+mod ordered;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -17,6 +19,7 @@ use tmrw_policy::{SettingsFiles, Source};
 use tmrw_tools::PluginParts;
 
 pub use choices::PluginChoices;
+pub use manage::PluginHome;
 
 use super::permissions::Audience;
 
@@ -197,17 +200,7 @@ impl LoadedPlugin {
                 return None;
             }
         };
-        // `name@marketplace` keeps its data in the folder `name-marketplace`.
-        let folder = id
-            .chars()
-            .map(
-                |c| match c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
-                    true => c,
-                    false => '-',
-                },
-            )
-            .collect::<String>();
-        let plugin = match Plugin::new(id, root, &data_dir.join(folder)) {
+        let plugin = match Plugin::new(id, root, &data_dir.join(data_folder(id))) {
             Ok(plugin) => plugin,
             Err(error) => {
                 warnings.push(format!("plugin {id}: {error}"));
@@ -248,6 +241,18 @@ impl LoadedPlugin {
         }
         line
     }
+}
+
+/// The folder of the data of the plugin `id`: `name@marketplace` keeps it in `name-marketplace`.
+fn data_folder(id: &str) -> String {
+    id.chars()
+        .map(
+            |c| match c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                true => c,
+                false => '-',
+            },
+        )
+        .collect()
 }
 
 /// The JSON of the file at `path`; `None` when there is no such file.

@@ -18,6 +18,7 @@ mod permissions;
 mod plan;
 mod planning;
 mod plugins;
+pub use plugins::PluginHome;
 mod prompt_tool;
 mod reminders;
 mod rules;

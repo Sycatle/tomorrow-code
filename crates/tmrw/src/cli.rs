@@ -240,6 +240,9 @@ pub enum Command {
     /// Configure and inspect MCP servers
     #[command(subcommand)]
     Mcp(McpCommand),
+    /// Manage the Claude Code plugins: list, enable, disable, uninstall, marketplaces
+    #[command(subcommand, visible_alias = "plugins")]
+    Plugin(PluginCommand),
     /// Read and write the settings of `tmrw.jsonc`
     #[command(subcommand)]
     Config(ConfigCommand),
@@ -539,6 +542,101 @@ pub enum AuthCommand {
         #[arg(long)]
         allow_api_key: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PluginCommand {
+    /// List installed plugins
+    List {
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Enable a disabled plugin
+    Enable {
+        plugin: String,
+        /// Installation scope (default: auto-detect)
+        #[arg(short, long, value_enum)]
+        scope: Option<PluginScope>,
+        /// Print one machine-readable result line on stdout instead of the human message (same
+        /// exit codes)
+        #[arg(long)]
+        json: bool,
+    },
+    /// Disable an enabled plugin
+    Disable {
+        plugin: Option<String>,
+        /// Disable all enabled plugins
+        #[arg(short, long)]
+        all: bool,
+        /// Installation scope (default: auto-detect)
+        #[arg(short, long, value_enum)]
+        scope: Option<PluginScope>,
+        /// Print one machine-readable result line on stdout instead of the human message (same
+        /// exit codes)
+        #[arg(long)]
+        json: bool,
+    },
+    /// Uninstall an installed plugin
+    #[command(visible_alias = "remove")]
+    Uninstall {
+        plugin: String,
+        /// Uninstall from scope
+        #[arg(short, long, value_enum, default_value_t = PluginScope::User)]
+        scope: PluginScope,
+        /// Preserve the plugin's persistent data directory (~/.claude/plugins/data/{id}/)
+        #[arg(long)]
+        keep_data: bool,
+        /// Print one machine-readable result line on stdout instead of the human message (same
+        /// exit codes)
+        #[arg(long)]
+        json: bool,
+    },
+    /// Manage Claude Code marketplaces
+    #[command(subcommand)]
+    Marketplace(MarketplaceCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MarketplaceCommand {
+    /// List all configured marketplaces
+    List {
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a configured marketplace, and the plugins installed from it
+    #[command(visible_alias = "rm")]
+    Remove {
+        name: String,
+        /// Print one machine-readable result line on stdout (same exit codes)
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// The settings a plugin is enabled in, and the install it is recorded under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum PluginScope {
+    User,
+    Project,
+    Local,
+}
+
+impl PluginScope {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Project => "project",
+            Self::Local => "local",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::User, Self::Project, Self::Local]
+            .into_iter()
+            .find(|scope| scope.name() == name)
+    }
 }
 
 #[derive(Debug, Subcommand)]

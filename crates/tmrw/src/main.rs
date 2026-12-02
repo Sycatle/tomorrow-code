@@ -122,6 +122,16 @@ async fn run() -> ExitCode {
             .unwrap_or(1);
             ExitCode::from(code as u8)
         }
+        Some(Command::Plugin(command)) => {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let vars = std::env::vars().collect();
+            let Some(home) = tmrw::session::PluginHome::from_env(&cwd, &vars) else {
+                eprintln!("✘ Neither HOME nor CLAUDE_CONFIG_DIR is set");
+                return ExitCode::FAILURE;
+            };
+            let code = home.run(command, &mut io::stdout(), &mut io::stderr());
+            ExitCode::from(code as u8)
+        }
         Some(Command::Config(command)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
