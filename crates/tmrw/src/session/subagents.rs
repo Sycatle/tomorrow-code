@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use serde_json::json;
-use tmrw_context::{EditFormat, Environment, ToolSet};
+use tmrw_context::{AgentMemory, EditFormat, Environment, ToolSet};
 use tmrw_core::{
     Child, ContextPolicy, Inherited, Journal, SubagentHost, Subagents, ToolFactory,
     ToolOutputBudget,
@@ -66,6 +66,8 @@ pub struct Target {
     pub boards: TaskBoards,
     /// The session's `Glob`: the subagents' globs share the folders it keeps.
     pub glob: Glob,
+    /// The user's configuration folder, where an agent of `memory: user` keeps its memory.
+    pub config_dir: Option<PathBuf>,
 }
 
 /// What Claude Code's variables give the subagents whose call and definition name no model or
@@ -231,6 +233,7 @@ pub fn registry(
         tasks: target.tasks,
         boards: target.boards.clone(),
         glob: target.glob,
+        config_dir: target.config_dir,
     });
     // Deferred as in Claude Code: a monitor runs its script as Bash runs a command, in the same
     // sandbox and shells, and changes files as Bash may.
@@ -372,6 +375,8 @@ struct Host {
     glob: Glob,
     /// What runs the `context: fork` skills, once `Task` is built; weak, as `Task` holds the host.
     forker: Arc<OnceLock<Weak<dyn Forker>>>,
+    /// Where an agent of `memory: user` keeps its memory.
+    config_dir: Option<PathBuf>,
 }
 
 impl Host {
@@ -516,6 +521,12 @@ impl SubagentHost for Host {
         // The working directory is in the environment block the child opens with.
         let framing = self.framing.as_ref()?;
         Some(framing.system(model, Opening::Environment))
+    }
+
+    fn memory(&self, agent: &AgentDef) -> Option<String> {
+        let scope = agent.memory?;
+        let dir = scope.dir(&agent.name, self.config_dir.as_deref(), &self.cwd)?;
+        Some(AgentMemory::new(dir, scope.guideline()).prompt())
     }
 
     fn open(&self, _run: &SubagentRun) -> Result<Child, String> {

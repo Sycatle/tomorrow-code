@@ -10,8 +10,8 @@ use std::sync::{Arc, OnceLock, Weak};
 use tmrw_context::{AgentRole, ContextPolicy};
 use tmrw_provider::{ANTHROPIC, CacheMode, ClaudeModel, Effort, ErrorKind, Provider, Usage, route};
 use tmrw_tools::{
-    Background, OnBehalfOf, SkillTurns, Started, SubagentRun, SubagentRunner, Tool, ToolRegistry,
-    current_approver,
+    AgentDef, Background, OnBehalfOf, SkillTurns, Started, SubagentRun, SubagentRunner, Tool,
+    ToolRegistry, current_approver,
 };
 use tokio::sync::mpsc;
 
@@ -109,6 +109,12 @@ pub trait SubagentHost: Send + Sync {
     /// environment, as its role (ADR 0015). `None` by default: the agent's prompt is the system
     /// prompt, as in Claude Code.
     fn system(&self, _model: &str) -> Option<String> {
+        None
+    }
+
+    /// What ends the prompt of `agent`: the memory it keeps from one run to the next
+    /// (`memory:` of its definition), read as it starts; none by default.
+    fn memory(&self, _agent: &AgentDef) -> Option<String> {
         None
     }
 
@@ -246,12 +252,12 @@ impl SubagentRunner for Subagents {
         } else {
             self.host.context()
         };
+        let prompt = run
+            .agent
+            .instructions(self.host.memory(&run.agent).as_deref());
         let (system, role) = match self.host.system(&model) {
-            Some(shared) => (
-                shared,
-                Some(AgentRole::new(&run.agent.prompt).render().into()),
-            ),
-            None => (run.agent.prompt.clone(), None),
+            Some(shared) => (shared, Some(AgentRole::new(&prompt).render().into())),
+            None => (prompt, None),
         };
         // The hooks of the agent's frontmatter run while it does, on its own events.
         let scoped = run.agent.hooks.as_ref().map(|hooks| {

@@ -4,6 +4,7 @@
 //! [`ApplyPatch`], which the GPT family uses in place of Edit and Write, share one [`FileState`]
 //! per session.
 
+mod agent_memory;
 mod announcer;
 mod apply_patch;
 mod approval;
@@ -52,6 +53,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tmrw_provider::{ToolContent, ToolSpec, ToolSpecs};
 
+pub use agent_memory::MemoryScope;
 pub use announcer::DeferredAnnouncer;
 pub use apply_patch::ApplyPatch;
 pub use approval::{

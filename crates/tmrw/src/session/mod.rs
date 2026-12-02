@@ -625,6 +625,7 @@ impl Harness {
                 tasks,
                 boards: boards.clone(),
                 glob,
+                config_dir: config_dir.clone(),
             },
             &guard,
             bash,

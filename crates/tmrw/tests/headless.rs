@@ -4823,3 +4823,66 @@ async fn the_system_message_of_a_directory_added_hook_reaches_the_model_with_its
     let sent = format!("{:?}", messages_of(&requests[0]));
     assert!(sent.contains("DirectoryAdded hook: indexed"), "{sent}");
 }
+
+#[tokio::test]
+async fn an_agent_with_memory_reads_its_index_and_gets_the_tools_to_tend_it() {
+    let sandbox = Sandbox::new();
+    std::fs::create_dir_all(sandbox.work().join(".claude/agents")).unwrap();
+    std::fs::write(
+        sandbox.work().join(".claude/agents/reviewer.md"),
+        "---\nname: reviewer\ndescription: Reviews a change\ntools: Grep\nmemory: project\n---\nYou review code.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sandbox.work().join(".claude/agents/scout.md"),
+        "---\nname: scout\ndescription: Scouts\nmemory: user\n---\nYou scout.\n",
+    )
+    .unwrap();
+    let memory = sandbox.work().join(".claude/agent-memory/reviewer");
+    std::fs::create_dir_all(&memory).unwrap();
+    std::fs::write(memory.join("MEMORY.md"), "- [Style](style.md) — tabs\n").unwrap();
+    let provider = Scripted::new(vec![
+        task_call("toolu_1", "reviewer", "review src"),
+        text_reply("Reviewed."),
+        task_call("toolu_2", "scout", "scout"),
+        text_reply("Scouted."),
+        text_reply("done"),
+    ]);
+
+    let outcome = sandbox.run(&["go"], &provider).await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    let reviewer = format!("{:?}", messages_of(&requests[1]));
+    assert!(
+        reviewer.contains(&format!(
+            "You review code.\\n\\n# Persistent Agent Memory\\n\\nYou have a persistent file-based \
+             memory at `{}/`.",
+            memory.display()
+        )),
+        "{reviewer}"
+    );
+    assert!(
+        reviewer.contains(
+            "- Since this memory is project-scope and shared with your team via version control, \
+             tailor your memories to this project\\n\\n## MEMORY.md\\n\\n- [Style](style.md) — tabs"
+        ),
+        "{reviewer}"
+    );
+    let tools = tool_names(&requests[1]);
+    for tool in ["Grep", "Write", "Edit", "Read"] {
+        assert!(tools.contains(&tool), "{tool}: {tools:?}");
+    }
+    let scout = format!("{:?}", messages_of(&requests[3]));
+    assert!(
+        scout.contains("## MEMORY.md\\n\\nYour MEMORY.md is currently empty."),
+        "{scout}"
+    );
+    assert!(
+        sandbox
+            .dir
+            .path()
+            .join("home/.claude/agent-memory/scout")
+            .is_dir()
+    );
+}

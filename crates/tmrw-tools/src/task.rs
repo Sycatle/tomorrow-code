@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tmrw_provider::{Effort, PromptCacheTtl, ToolSpec};
 use tokio::sync::Notify;
 
+use crate::agent_memory::MemoryScope;
 use crate::plugin::PluginParts;
 use crate::shell::MEMORY_PRESSURE;
 use crate::skill::ExtensionRoots;
@@ -127,9 +128,43 @@ pub struct AgentDef {
     /// `background: true` of the frontmatter: the agent always runs in the background, whatever
     /// the call says.
     pub background: bool,
+    /// `memory:` of the frontmatter: where the agent keeps what it learns from one run to the
+    /// next.
+    pub memory: Option<MemoryScope>,
+    /// Whether `Task` launches it: what Claude Code tells every agent it launches follows its
+    /// prompt ([`Self::instructions`]).
+    pub briefed: bool,
 }
 
 impl AgentDef {
+    /// What the agent is told before its task, as Claude Code orders it: its prompt, the
+    /// `memory` it keeps if any, then, when `Task` launches it, the briefing of every agent.
+    pub fn instructions(&self, memory: Option<&str>) -> String {
+        let mut text = self.prompt.trim_end().to_owned();
+        for part in [memory, self.briefed.then_some(BRIEFING)]
+            .into_iter()
+            .flatten()
+        {
+            text.push_str("\n\n");
+            text.push_str(part);
+        }
+        text
+    }
+
+    /// The agent keeps a memory in `scope`: as in Claude Code, an agent with a list of tools
+    /// gets `Write`, `Edit` and `Read` to tend it.
+    fn remembering(mut self, scope: Option<MemoryScope>) -> Self {
+        if let (Some(_), Some(tools)) = (scope, &mut self.tools) {
+            for tool in ["Write", "Edit", "Read"] {
+                if !tools.iter().any(|name| name == tool) {
+                    tools.push(tool.to_owned());
+                }
+            }
+        }
+        self.memory = scope;
+        self
+    }
+
     /// Whether the agent may use the tool `name`: not disallowed, and listed when `tools` is set.
     pub fn allows(&self, name: &str) -> bool {
         !self
@@ -146,7 +181,7 @@ impl AgentDef {
     /// launches, and the model and effort of the call over its own.
     fn briefed(&self, model: Option<String>, effort: Option<Effort>) -> Self {
         Self {
-            prompt: format!("{}\n\n{BRIEFING}", self.prompt.trim_end()),
+            briefed: true,
             model: model.or_else(|| self.model.clone()),
             effort: effort.or(self.effort),
             ..self.clone()
@@ -496,7 +531,8 @@ fn agent_of_json(name: &str, def: &Value) -> Result<AgentDef, String> {
         background: flag("background"),
         omit_claude_md: flag("omitClaudeMd"),
         ..AgentDef::default()
-    })
+    }
+    .remembering(text("memory").as_deref().and_then(MemoryScope::parse)))
 }
 
 /// The frontmatter and the body of an agent file.
@@ -555,6 +591,10 @@ impl<'a> AgentFile<'a> {
     }
 
     fn into_def(self, name: String, description: String) -> AgentDef {
+        let memory = self
+            .text_of("memory")
+            .as_deref()
+            .and_then(MemoryScope::parse);
         AgentDef {
             name,
             description,
@@ -575,6 +615,7 @@ impl<'a> AgentFile<'a> {
             prompt: self.prompt,
             ..AgentDef::default()
         }
+        .remembering(memory)
     }
 }
 
@@ -1766,18 +1807,11 @@ mod tests {
             agents[1].tool_summary(),
             "All tools except Agent, ExitPlanMode, Edit, Write, NotebookEdit, apply_patch"
         );
-        let briefed = general.briefed(None, None);
-        assert!(briefed.prompt.starts_with(&general.prompt));
-        assert!(
-            briefed
-                .prompt
-                .ends_with("this note is about report files.)")
-        );
-        assert!(
-            briefed
-                .prompt
-                .contains("\n\nMessages from the agent that launched you")
-        );
+        let briefed = general.briefed(None, None).instructions(Some("# Memory"));
+        assert!(briefed.starts_with(&format!("{}\n\n# Memory\n\n", general.prompt)));
+        assert!(briefed.ends_with("this note is about report files.)"));
+        assert!(briefed.contains("\n\nMessages from the agent that launched you"));
+        assert_eq!(general.instructions(None), general.prompt);
     }
 
     #[test]

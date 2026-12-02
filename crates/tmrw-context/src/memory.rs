@@ -78,6 +78,42 @@ impl AutoMemory {
     }
 }
 
+/// The memory a subagent keeps from one run to the next (`memory:` of its definition), as Claude
+/// Code 2.1.330 gives it: its folder, then what is said of the auto memory, the line of its
+/// scope, and its index, read at each run, at the end of the agent's prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentMemory {
+    dir: PathBuf,
+    /// How the memories of its scope are to be written.
+    guideline: &'static str,
+}
+
+impl AgentMemory {
+    pub fn new(dir: PathBuf, guideline: &'static str) -> Self {
+        Self { dir, guideline }
+    }
+
+    /// The section the agent's prompt ends with. The folder is created first, as the model is
+    /// told it exists; the index is read as the auto memory's is.
+    pub fn prompt(&self) -> String {
+        // A folder that cannot be made fails the first write, which says why.
+        let _ = std::fs::create_dir_all(&self.dir);
+        let index = std::fs::read_to_string(self.dir.join(INDEX))
+            .ok()
+            .filter(|text| !text.trim().is_empty())
+            .map_or_else(
+                || format!("Your {INDEX} is currently empty. When you save new memories, they will appear here."),
+                |text| bounded_index(&text),
+            );
+        format!(
+            "# Persistent Agent Memory\n\nYou have a persistent file-based memory at `{}/`. \
+             {GUIDANCE}\n\n{}\n\n## {INDEX}\n\n{index}",
+            self.dir.display().to_string().trim_end_matches('/'),
+            self.guideline
+        )
+    }
+}
+
 const GUIDANCE_OPENING: &str = "# Memory\n\nYou have a persistent file-based memory at ";
 
 const GUIDANCE: &str = "This directory already exists — write to it directly with the Write tool \
