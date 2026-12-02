@@ -1,5 +1,6 @@
-//! Ctrl+O: the whole story with a cursor on one element. The arrows or j/k move it, `[` `]` jump
-//! between turns, `n` `N` between failures, Enter folds or unfolds a turn, `y` copies.
+//! Ctrl+O: the whole story, every turn unfolded, with a cursor on one element. The arrows or j/k
+//! move it, `[` `]` jump between turns, `n` `N` between failures, Enter folds or unfolds a turn,
+//! `y` copies. Leaving folds again the turns it unfolded.
 
 use crate::conversation::{Conversation, Shown};
 
@@ -9,18 +10,26 @@ pub(crate) struct Transcript {
     cursor: usize,
     /// The cursor moved since the window last showed it.
     moved: bool,
+    /// The prompts of the turns that were folded when it opened.
+    unfolded: Vec<usize>,
 }
 
 impl Transcript {
-    /// The cursor on the last element; `None` for an empty conversation.
-    pub(crate) fn open(conversation: &Conversation) -> Option<Self> {
+    /// Every turn unfolded, the cursor on the last element; `None` for an empty conversation.
+    pub(crate) fn open(conversation: &mut Conversation) -> Option<Self> {
         let cursor = (0..conversation.entries().len())
             .rev()
             .find(|at| shows(conversation, *at))?;
         Some(Self {
             cursor,
             moved: true,
+            unfolded: conversation.unfold_all(),
         })
+    }
+
+    /// Back to the story: the turns it unfolded fold again.
+    pub(crate) fn close(self, conversation: &mut Conversation) {
+        conversation.refold(&self.unfolded);
     }
 
     /// Brings the cursor back on an element when the turn it was in folded: on the prompt of

@@ -1985,7 +1985,12 @@ mod tests {
         assert!(screen.contains("tmrw"), "{screen}");
         assert!(screen.contains("claude-sonnet-4-5 · /work"), "{screen}");
         let footer = screen.split('\n').next_back().unwrap_or_default();
-        assert!(footer.is_empty(), "the default mode says nothing: {screen}");
+        assert_eq!(footer, "⏸ manual mode (shift+tab to cycle)", "{screen}");
+        assert_eq!(
+            color_of(&mut app, "⏸ manual mode"),
+            Some(app.theme().dim),
+            "the default mode is grey"
+        );
     }
 
     #[test]
@@ -2106,7 +2111,7 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_o_moves_a_tinted_cursor_and_enter_reopens_a_folded_turn() {
+    fn ctrl_o_opens_every_turn_moves_a_tinted_cursor_and_enter_folds_one() {
         let mut app = app();
         editing_turn(&mut app, "add the --agents flag", 1_000);
         app.send("fix the date parser".into());
@@ -2132,9 +2137,17 @@ mod tests {
 
         app.apply(Action::Insert('['));
         app.apply(Action::Insert('['));
-        let (row, folded) = row_of(&mut app, "add the --agents flag").unwrap();
-        assert!(row.starts_with("▸ add the --agents flag"), "{row}");
-        assert_eq!(folded, tint);
+        let (row, prompt) = row_of(&mut app, "add the --agents flag").unwrap();
+        assert!(!row.starts_with("▸"), "Ctrl+O opens every turn: {row}");
+        assert_eq!(prompt, tint);
+        assert!(screen(&mut app, 100, 30).contains("Update(src/date.rs)"));
+
+        app.apply(Action::Submit);
+        let (row, _) = row_of(&mut app, "add the --agents flag").unwrap();
+        assert!(
+            row.starts_with("▸ add the --agents flag"),
+            "Enter folds: {row}"
+        );
         assert!(!screen(&mut app, 100, 30).contains("Update(src/date.rs)"));
 
         app.apply(Action::Submit);
@@ -2148,11 +2161,13 @@ mod tests {
         let copied = app.take_clipboard().expect("y copies the element");
         assert!(copied.contains("add the --agents flag"), "{copied}");
 
-        app.apply(Action::Submit);
-        assert!(!screen(&mut app, 100, 30).contains("Update(src/date.rs)"));
         app.apply(Action::Interrupt);
-        let (_, closed) = row_of(&mut app, "add the --agents flag").unwrap();
+        let (row, closed) = row_of(&mut app, "add the --agents flag").unwrap();
         assert_ne!(closed, tint, "Esc leaves Ctrl+O");
+        assert!(
+            row.starts_with("▸ add the --agents flag"),
+            "the turn folds again: {row}"
+        );
     }
 
     #[test]
@@ -3021,8 +3036,9 @@ mod tests {
     fn what_the_status_command_printed_replaces_the_session_summary_when_idle() {
         let mut app = app().with_status_command(crate::statusline::StatusCommand::new("x"));
         let plain = screen(&mut app, 80, 8);
-        assert!(
-            plain.split('\n').next_back().unwrap_or_default().is_empty(),
+        assert_eq!(
+            plain.split('\n').next_back().unwrap_or_default(),
+            "⏸ manual mode (shift+tab to cycle)",
             "{plain}"
         );
 

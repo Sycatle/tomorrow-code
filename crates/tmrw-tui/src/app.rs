@@ -1241,7 +1241,7 @@ impl App {
             // With no turn running, Ctrl+Q sends as Enter does.
             Action::QueueAfterTurn => return self.submit(true),
             Action::Details => self.details = !self.details,
-            Action::Transcript => self.transcript = Transcript::open(&self.conversation),
+            Action::Transcript => self.transcript = Transcript::open(&mut self.conversation),
             Action::Backspace => self.composer.backspace(),
             Action::Delete => self.composer.delete(),
             Action::Left => self.composer.left(),
@@ -1555,7 +1555,11 @@ impl App {
                 conversation.toggle_turn(transcript.cursor());
             }
             Action::Insert('y') => self.clipboard = Some(self.lines.text(transcript.cursor())),
-            Action::Interrupt | Action::Transcript | Action::Insert('q') => self.transcript = None,
+            Action::Interrupt | Action::Transcript | Action::Insert('q') => {
+                if let Some(transcript) = self.transcript.take() {
+                    transcript.close(conversation);
+                }
+            }
             Action::Quit
             | Action::EndOfInput
             | Action::CycleMode

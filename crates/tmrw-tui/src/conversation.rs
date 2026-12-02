@@ -425,6 +425,27 @@ impl Conversation {
         true
     }
 
+    /// Unfolds every finished turn, for Ctrl+O; returns the prompts of the turns it unfolded,
+    /// for [`Conversation::refold`].
+    pub fn unfold_all(&mut self) -> Vec<usize> {
+        let folded = (0..self.places.len())
+            .filter(|at| matches!(self.places[*at], Place::Folds(_)))
+            .collect::<Vec<_>>();
+        for &at in &folded {
+            self.toggle_turn(at);
+        }
+        folded
+    }
+
+    /// Folds again the turns of `prompts` that are still open: back from Ctrl+O.
+    pub fn refold(&mut self, prompts: &[usize]) {
+        for &at in prompts {
+            if matches!(self.places.get(at), Some(Place::Heads(_))) {
+                self.toggle_turn(at);
+            }
+        }
+    }
+
     /// Whether entry `at` is the prompt of a turn.
     pub fn heads_turn(&self, at: usize) -> bool {
         matches!(self.places[at], Place::Heads(_) | Place::Folds(_))
