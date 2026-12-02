@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tmrw_hooks::{
-    Fire, HookEnv, HookEvent, HookSet, Hooks, Judge, ModeSource, Origin, Outcome, RequestVerdict,
+    Fire, HookEnv, HookEvent, HookLine, HookObserver, HookSet, Hooks, Judge, ModeSource, Origin,
+    Outcome, RequestVerdict,
 };
 use tmrw_policy::{Mode, Policy, SettingsFiles, Source};
 use tmrw_provider::{ResultBlock, ToolContent};
@@ -29,6 +30,44 @@ pub struct HookSources<'a> {
     pub tmrw_dir: Option<&'a Path>,
     /// `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`, or the default.
     pub stop_continuations: u32,
+    /// What hears each hook run, for `--include-hook-events`.
+    pub observer: Option<Arc<dyn HookObserver>>,
+}
+
+/// The hook runs a headless run in `stream-json` prints, kept until it prints them: all of them
+/// with `--include-hook-events`, else those of `SessionStart` and `Setup`, as `claude -p` does.
+#[derive(Debug, Default)]
+pub struct HookLog {
+    lines: std::sync::Mutex<Vec<HookLine>>,
+    all: bool,
+}
+
+impl HookLog {
+    pub fn new(all: bool) -> Self {
+        Self {
+            lines: std::sync::Mutex::default(),
+            all,
+        }
+    }
+
+    /// The runs heard since, taken.
+    pub fn take(&self) -> Vec<HookLine> {
+        std::mem::take(&mut *self.lines.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+}
+
+impl HookObserver for HookLog {
+    fn observe(&self, line: HookLine) {
+        let event = match &line {
+            HookLine::Started { event, .. } | HookLine::Response { event, .. } => *event,
+        };
+        if self.all || matches!(event, HookEvent::SessionStart | HookEvent::Setup) {
+            self.lines
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(line);
+        }
+    }
 }
 
 /// The tool events of a session's hooks.
@@ -114,6 +153,7 @@ impl ToolHooks {
             mode: Some(mode),
             stop_continuations: sources.stop_continuations,
             judge: Some(judge),
+            observer: sources.observer.clone(),
         };
         let conditions = Policy::new(Mode::Default, sources.cwd, sources.home);
         Self {
@@ -416,6 +456,7 @@ mod tests {
             config_dir: Some(&config),
             tmrw_dir: None,
             stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
+            observer: None,
         };
         let hooks = ToolHooks::load(
             &sources,

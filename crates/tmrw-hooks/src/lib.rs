@@ -14,6 +14,7 @@ mod inbox;
 mod judge;
 mod matcher;
 mod model;
+mod observe;
 mod outcome;
 mod reply;
 mod spill;
@@ -29,6 +30,7 @@ use tmrw_policy::Policy;
 pub use config::{HookSet, Origin, Plugin};
 pub use event::HookEvent;
 pub use judge::{Judge, Judgement};
+pub use observe::{HookLine, HookObserver, RunOutcome};
 pub use outcome::{Outcome, RequestVerdict, ToolVerdict};
 pub use update::{PermissionUpdate, RuleBehavior};
 
@@ -61,6 +63,8 @@ pub struct HookEnv {
     pub stop_continuations: u32,
     /// What evaluates `prompt` and `agent` hooks; without it they fail.
     pub judge: Option<Arc<dyn Judge>>,
+    /// What hears each hook run start and end; nothing is said of them without it.
+    pub observer: Option<Arc<dyn HookObserver>>,
 }
 
 /// The default of [`HookEnv::stop_continuations`], as in Claude Code.
@@ -141,6 +145,7 @@ impl Fire {
 
 struct Engine {
     set: HookSet,
+    observer: Option<Arc<dyn HookObserver>>,
     /// What background hooks answered, for the next turn of their session.
     inbox: Inbox,
     stop_continuations: u32,
@@ -182,6 +187,7 @@ impl Hooks {
         };
         Self(Some(Arc::new(Engine {
             set,
+            observer: env.observer.clone(),
             inbox: Inbox::default(),
             stop_continuations: env.stop_continuations,
             transcript: env
@@ -285,6 +291,19 @@ impl Hooks {
         for hook in background {
             engine.detach(hook, input.clone(), event, &name, &session);
         }
+        let ids = blocking
+            .iter()
+            .map(|_| engine.observer.as_ref().map(|_| observe::run_id()))
+            .collect::<Vec<_>>();
+        if let Some(observer) = &engine.observer {
+            for id in ids.iter().flatten() {
+                observer.observe(HookLine::Started {
+                    id: id.clone(),
+                    name: name.clone(),
+                    event,
+                });
+            }
+        }
         let runs = blocking.iter().map(|hook| {
             let timeout = hook.timeout.unwrap_or(hook.handler.default_timeout(event));
             let call = Call {
@@ -299,7 +318,10 @@ impl Hooks {
             }
         });
         let responses = futures::future::join_all(runs).await;
-        for (hook, response) in blocking.iter().zip(responses) {
+        for ((hook, response), id) in blocking.iter().zip(responses).zip(ids) {
+            if let (Some(observer), Some(id)) = (&engine.observer, id) {
+                observer.observe(observe::response(id, name.clone(), event, &response));
+            }
             let label = hook.handler.label();
             let block_on_failure = hook.block_on_failure && event.honors_on_failure();
             let reply = reply::read(event, response, label, block_on_failure);

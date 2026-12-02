@@ -956,3 +956,91 @@ async fn a_disabled_plugin_runs_no_hook() {
 
     assert!(marker.exists());
 }
+
+// --- Hook lifecycle in stream-json ---------------------------------------------------------------
+
+fn lines_of(out: &str) -> Vec<Value> {
+    out.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn include_hook_events_prints_each_run_started_and_its_response() {
+    let mut settings = hooks("PreToolUse", "Bash", "echo checked; exit 0");
+    settings["hooks"]["SessionStart"] = json!([{"hooks": [{"command": "echo ready"}]}]);
+    let project = Project::with_settings(settings);
+    let provider = Scripted::new(bash_then_done("true"));
+
+    let (_, out) = project
+        .run_output(
+            &[
+                "--permission-mode",
+                "bypassPermissions",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-hook-events",
+            ],
+            &provider,
+        )
+        .await;
+
+    let lines = lines_of(&out);
+    let hooks = lines
+        .iter()
+        .filter(|line| {
+            matches!(
+                line["subtype"].as_str(),
+                Some("hook_started" | "hook_response")
+            )
+        })
+        .collect::<Vec<_>>();
+    let events = hooks
+        .iter()
+        .map(|line| format!("{} {}", line["subtype"], line["hook_name"]))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            "\"hook_started\" \"SessionStart:startup\"",
+            "\"hook_response\" \"SessionStart:startup\"",
+            "\"hook_started\" \"PreToolUse:Bash\"",
+            "\"hook_response\" \"PreToolUse:Bash\"",
+        ]
+    );
+    let response = hooks[3];
+    assert_eq!(response["hook_event"], "PreToolUse");
+    assert_eq!(response["stdout"], "checked\n");
+    assert_eq!(response["exit_code"], 0);
+    assert_eq!(response["outcome"], "success");
+    assert_eq!(response["hook_id"], hooks[2]["hook_id"]);
+}
+
+#[tokio::test]
+async fn without_the_flag_stream_json_prints_only_the_session_start_runs() {
+    let mut settings = hooks("PreToolUse", "Bash", "exit 0");
+    settings["hooks"]["SessionStart"] = json!([{"hooks": [{"command": "echo ready"}]}]);
+    let project = Project::with_settings(settings);
+    let provider = Scripted::new(bash_then_done("true"));
+
+    let (_, out) = project
+        .run_output(
+            &[
+                "--permission-mode",
+                "bypassPermissions",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ],
+            &provider,
+        )
+        .await;
+
+    let names = lines_of(&out)
+        .iter()
+        .filter(|line| line["subtype"] == "hook_started")
+        .map(|line| line["hook_event"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["SessionStart"]);
+}

@@ -45,6 +45,11 @@ pub struct Cli {
     #[arg(long)]
     pub include_partial_messages: bool,
 
+    /// Include all hook lifecycle events in the output stream, as `hook_started` and
+    /// `hook_response` lines (only works with `--output-format stream-json`)
+    #[arg(long)]
+    pub include_hook_events: bool,
+
     /// A JSON Schema, inline or in a file, that the final answer must match: the model gives it
     /// through the `StructuredOutput` tool and the result carries it in `structured_output`
     #[arg(long, alias = "output-schema", value_name = "SCHEMA")]

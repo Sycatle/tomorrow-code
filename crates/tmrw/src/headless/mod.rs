@@ -332,6 +332,14 @@ impl Turns {
         Ok(())
     }
 
+    /// Prints the hook runs heard since: only `stream-json` hears them.
+    fn print_hooks(&self, harness: &Harness, out: &mut impl Write) -> io::Result<()> {
+        for line in harness.take_hook_lines() {
+            emit(out, &output::hook(&self.session_id, &line))?;
+        }
+        Ok(())
+    }
+
     /// Reads the events of one turn up to its end, prints what the output format shows of it as
     /// it goes and returns its outcome. A limit that is reached interrupts the turn.
     async fn turn(
@@ -346,6 +354,8 @@ impl Turns {
         let stream = self.format == OutputFormat::StreamJson;
         let mut turn = Turn::new(self.structured);
         while let Some(event) = events.recv().await {
+            // The hook runs heard before this event come before it.
+            self.print_hooks(harness, out)?;
             let mut limit = None;
             match event {
                 Event::TextDelta { text: delta, .. } => {
@@ -503,6 +513,7 @@ impl Turns {
                 break;
             }
         }
+        self.print_hooks(harness, out)?;
         Ok(turn.outcome(self, started))
     }
 

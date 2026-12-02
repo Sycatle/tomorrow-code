@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 use tmrw_core::PromptStop;
+use tmrw_hooks::HookLine;
 use tmrw_provider::{CacheTurn, ContentBlock, ErrorKind, StopReason, ToolContent, Usage};
 
 pub fn init(
@@ -80,6 +81,49 @@ pub fn informational(session_id: &str, content: &str, stop: Option<&PromptStop>)
         }
     }
     line
+}
+
+/// A `system/hook_started` or `system/hook_response` line, as Claude Code prints the runs of
+/// hooks.
+pub fn hook(session_id: &str, line: &HookLine) -> Value {
+    match line {
+        HookLine::Started { id, name, event } => json!({
+            "type": "system",
+            "subtype": "hook_started",
+            "hook_id": id,
+            "hook_name": name,
+            "hook_event": event.name(),
+            "uuid": crate::session::uuid(),
+            "session_id": session_id,
+        }),
+        HookLine::Response {
+            id,
+            name,
+            event,
+            stdout,
+            stderr,
+            exit_code,
+            outcome,
+        } => {
+            let mut line = json!({
+                "type": "system",
+                "subtype": "hook_response",
+                "hook_id": id,
+                "hook_name": name,
+                "hook_event": event.name(),
+                "output": format!("{stdout}{stderr}"),
+                "stdout": stdout,
+                "stderr": stderr,
+                "outcome": outcome.as_str(),
+                "uuid": crate::session::uuid(),
+                "session_id": session_id,
+            });
+            if let Some(code) = exit_code {
+                line["exit_code"] = (*code).into();
+            }
+            line
+        }
+    }
 }
 
 /// Claude Code prints one `assistant` line per content block, all sharing the message id.

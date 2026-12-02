@@ -41,7 +41,7 @@ use tmrw_tui::{SessionHost, Shell, Workspace};
 use tokio::sync::{mpsc, watch};
 
 use crate::cli::{Cli, LoginProvider, PermissionMode, PermissionPrompts};
-use hooks::{HookSources, ToolHooks};
+use hooks::{HookLog, HookSources, ToolHooks};
 pub use interface::Interface;
 pub use permissions::{Audience, Permissions};
 use permissions::{Guard, Guarded};
@@ -128,6 +128,8 @@ pub struct Harness {
     switcher: Switcher,
     /// Runs the commands the user types after `!`, with the permissions and the sandbox of Bash.
     shell: UserShell,
+    /// The hook runs a headless `stream-json` run prints.
+    hook_log: Option<Arc<HookLog>>,
 }
 
 impl Harness {
@@ -230,6 +232,10 @@ impl Harness {
         };
         warnings.extend(instructions.warnings().iter().cloned());
         let project_root = permissions.project_root();
+        // A headless run in `stream-json` prints hook runs.
+        let hook_log = (audience == Audience::Headless
+            && cli.output_format == crate::cli::OutputFormat::StreamJson)
+            .then(|| Arc::new(HookLog::new(cli.include_hook_events)));
         let judge = judge::HookJudge::new(provider.clone(), model.clone());
         let hooks = ToolHooks::load(
             &HookSources {
@@ -243,6 +249,9 @@ impl Harness {
                     .get("CLAUDE_CODE_STOP_HOOK_BLOCK_CAP")
                     .and_then(|cap| cap.parse().ok())
                     .unwrap_or(tmrw_hooks::STOP_CONTINUATIONS),
+                observer: hook_log
+                    .clone()
+                    .map(|log| log as Arc<dyn tmrw_hooks::HookObserver>),
             },
             audience,
             Some(env.journal.clone()),
@@ -444,6 +453,7 @@ impl Harness {
                 permissions,
                 switcher,
                 shell,
+                hook_log,
             },
             connection: Connection { commands, events },
             info,
@@ -472,6 +482,13 @@ impl Harness {
     /// them: `/undo` takes back what the model did, not what the user did.
     pub fn shell(&self) -> Arc<dyn Shell> {
         Arc::new(self.shell.clone())
+    }
+
+    /// The hook runs heard since the last call, for a run that prints them.
+    pub fn take_hook_lines(&self) -> Vec<tmrw_hooks::HookLine> {
+        self.hook_log
+            .as_ref()
+            .map_or_else(Vec::new, |log| log.take())
     }
 
     /// The error that stopped the journal from recording, once.

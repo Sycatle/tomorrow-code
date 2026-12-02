@@ -1,0 +1,99 @@
+//! The lifecycle of each hook run, for a host that shows it: `--include-hook-events` prints it
+//! as `system/hook_started` and `system/hook_response` lines.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::event::HookEvent;
+use crate::handler::Response;
+
+/// One step of a hook run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HookLine {
+    Started {
+        id: String,
+        /// `PreToolUse:Bash`, `SessionStart:startup`.
+        name: String,
+        event: HookEvent,
+    },
+    Response {
+        id: String,
+        name: String,
+        event: HookEvent,
+        stdout: String,
+        stderr: String,
+        exit_code: Option<i32>,
+        outcome: RunOutcome,
+    },
+}
+
+/// How a hook run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunOutcome {
+    /// It exited 0.
+    Success,
+    /// It exited with another code, or did not start.
+    Error,
+    /// It ran past its timeout.
+    Cancelled,
+}
+
+impl RunOutcome {
+    /// Its name in Claude Code's `hook_response` line.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Error => "error",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// What the host gives the engine to hear of each hook run.
+pub trait HookObserver: Send + Sync {
+    fn observe(&self, line: HookLine);
+}
+
+/// The id of a run: unique in the process.
+pub(crate) fn run_id() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!(
+        "hook-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// The line that ends run `id` with `response`.
+pub(crate) fn response(
+    id: String,
+    name: String,
+    event: HookEvent,
+    response: &Response,
+) -> HookLine {
+    let (stdout, stderr, exit_code, outcome) = match response {
+        Response::Exited {
+            code,
+            stdout,
+            stderr,
+        } => (
+            stdout.clone(),
+            stderr.clone(),
+            *code,
+            match code {
+                Some(0) => RunOutcome::Success,
+                _ => RunOutcome::Error,
+            },
+        ),
+        Response::Failed(error) => (String::new(), error.clone(), None, RunOutcome::Error),
+        Response::TimedOut => (String::new(), String::new(), None, RunOutcome::Cancelled),
+    };
+    HookLine::Response {
+        id,
+        name,
+        event,
+        stdout,
+        stderr,
+        exit_code,
+        outcome,
+    }
+}
