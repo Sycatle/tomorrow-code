@@ -418,8 +418,12 @@ fn a_run_killed_while_the_answer_streams_keeps_its_prompt_and_resumes_cleanly() 
         .map(|block| block["text"].as_str().unwrap())
         .collect::<Vec<_>>();
     assert!(
-        texts[0].starts_with("<system-reminder>"),
+        texts[0].starts_with("<system-reminder>") && texts[0].contains("# Memory"),
         "the context opens it"
     );
-    assert_eq!(texts[1..], ["first question", "are you there"]);
+    assert!(
+        texts[1].contains("Working directory"),
+        "then the environment"
+    );
+    assert_eq!(texts[2..], ["first question", "are you there"]);
 }

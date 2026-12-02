@@ -11,6 +11,7 @@ mod commands;
 mod hooks;
 mod interface;
 mod judge;
+mod memory;
 mod permissions;
 mod plan;
 mod planning;
@@ -30,7 +31,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tmrw_config::AutocompactSetting;
-use tmrw_context::{Autocompact, Environment, Instructions, PriceOverride, RelayPolicy};
+use tmrw_context::{
+    Autocompact, Environment, Instructions, PriceOverride, RelayPolicy, Sources, managed_dir,
+};
 use tmrw_core::{
     Command, ContextPolicy, Event, Recalled, ReminderFactory, SessionId, ToolOutputBudget,
 };
@@ -234,19 +237,35 @@ impl Harness {
         if cli.disable_slash_commands {
             extensions.skills = Skills::default();
         }
+        let project_root = permissions.project_root();
         let instructions = {
             // The instructions read the user's directories from the least specific.
             let user_dirs = user_dirs.iter().rev().cloned().collect::<Vec<_>>();
-            let (home, cwd) = (home.clone(), env.cwd.clone());
+            let (home, cwd, root) = (home.clone(), env.cwd.clone(), project_root.clone());
+            let (config_dir, vars) = (config_dir.clone(), env.vars.clone());
             tokio::task::spawn_blocking(move || {
                 let user_dirs = user_dirs.iter().map(PathBuf::as_path).collect::<Vec<_>>();
-                Instructions::load(&user_dirs, home.as_deref(), &cwd)
+                let settings = memory::MemorySettings::read(&root, config_dir.as_deref());
+                let auto_memory =
+                    settings.auto_memory(&vars, config_dir.as_deref(), home.as_deref(), &cwd);
+                let instructions = Instructions::load(&Sources {
+                    managed: Some(managed_dir()),
+                    user_dirs: &user_dirs,
+                    home: home.as_deref(),
+                    cwd: &cwd,
+                    excludes: settings.excludes(),
+                    memory: auto_memory.as_ref(),
+                });
+                (instructions, auto_memory)
             })
             .await
             .map_err(|error| format!("cannot read the instructions: {error}"))?
         };
+        let (instructions, auto_memory) = instructions;
+        if let Some(memory) = &auto_memory {
+            permissions.open_memory(memory.dir());
+        }
         warnings.extend(instructions.warnings().iter().cloned());
-        let project_root = permissions.project_root();
         // A headless run in `stream-json` prints hook runs.
         let hook_log = (audience == Audience::Headless
             && cli.output_format == crate::cli::OutputFormat::StreamJson)

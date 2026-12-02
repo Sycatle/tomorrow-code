@@ -1,11 +1,19 @@
-//! The `AGENTS.md` and `CLAUDE.md` hierarchy, read once at the start of a session and rendered the
-//! way Claude Code frames it for the model (ADR 0019).
+//! The instruction files of Claude Code 2.1.330 and `AGENTS.md`, read once at the start of a session
+//! and rendered the way Claude Code frames them for the model (ADR 0019).
 //!
 //! Order, from the least to the most specific, so that the last file wins on a conflict:
-//! 1. the user's `AGENTS.md` then `CLAUDE.md`, in each user directory (`~/.claude`, `~/.agents`,
-//!    the config directory of tmrw);
-//! 2. for each directory from the git root down to the working directory, `AGENTS.md`, `CLAUDE.md`
-//!    then `.claude/CLAUDE.md`. Outside a git repository, the working directory only.
+//! 1. the managed policy file (`/etc/claude-code/CLAUDE.md` on Linux) and its `.claude/rules`;
+//! 2. the user's `AGENTS.md`, `CLAUDE.md` and `rules/*.md`, in each user directory (`~/.claude`,
+//!    `~/.agents`, the config directory of tmrw);
+//! 3. for each directory from the git root down to the working directory, `AGENTS.md`,
+//!    `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md` then `CLAUDE.local.md`. Outside a git
+//!    repository, the working directory only;
+//! 4. the index of the auto memory, `MEMORY.md` ([`AutoMemory`]).
+//!
+//! A rule whose frontmatter has `paths:` is left for when a matching file is read; the others
+//! load with the files. A rules directory is read recursively, by name. `claudeMdExcludes`
+//! leaves out the user, project and local files whose absolute path a pattern matches, and their
+//! imports; the managed ones cannot be left out.
 //!
 //! A file is delivered once: one that `@AGENTS.md` imports (or that is a symbolic link to it) is
 //! not repeated, and a `CLAUDE.md` that holds nothing else than that import is left out.
@@ -13,16 +21,22 @@
 //! A line of a file may import another with `@path` (relative to the importing file, `~/` for the
 //! home directory, or absolute). An imported file follows the file that imports it, with its own
 //! heading, up to [`MAX_IMPORT_DEPTH`] levels deep. `@path` inside a code span or a fenced block is
-//! text, not an import. HTML block comments are dropped, as Claude Code does. The imports of a
-//! project file stay within the project (the git root, else the working directory) and the user
-//! directories, after symbolic links are resolved; any other is ignored with a warning.
+//! text, not an import. HTML block comments and a YAML frontmatter are dropped, as Claude Code
+//! does. The imports of a project or local file stay within the project (the git root, else the
+//! working directory) and the user directories, after symbolic links are resolved; any other is
+//! ignored with a warning.
 //!
-//! Not read yet: the managed policy file, `CLAUDE.local.md` and `.claude/rules`.
+//! Not read yet: the `CLAUDE.md` of the subdirectories and the rules with `paths:`, which Claude
+//! Code reads when a file under them is read.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+
+use crate::memory::{AutoMemory, bounded_index};
 
 /// How many levels of `@imports` are followed, as Claude Code.
 pub const MAX_IMPORT_DEPTH: usize = 5;
@@ -31,14 +45,16 @@ pub const MAX_IMPORT_DEPTH: usize = 5;
 /// Claude Code recommends keeping `CLAUDE.md` under.
 pub const MAX_FILE_BYTES: u64 = 256 * 1024;
 
-/// The frame of the rendering, as Claude Code writes it in the first user message (written from
-/// its output; the repository holds no reference copy). Its `# currentDate` part is not here: the
-/// date belongs to the environment message, which differs from one worktree to the next.
-const OPENING: &str = "<system-reminder>\nAs you answer the user's questions, you can use the \
-following context:\n# claudeMd\n";
-const CLOSING: &str = "\n\n      IMPORTANT: this context may or may not be relevant to your tasks. \
-You should not respond to this context unless it is highly relevant to your task.\n\
-</system-reminder>\n";
+/// How deep a rules directory is read.
+const MAX_RULES_DEPTH: usize = 8;
+
+/// The frame of the rendering, as Claude Code 2.1.330 writes it in the first user message.
+const OPENING: &str = "<system-reminder>\n";
+const CLOSING: &str = "\n</system-reminder>";
+
+/// The frame of the versions before, which the journals of older sessions hold.
+const LEGACY_OPENING: &str = "<system-reminder>\nAs you answer the user's questions, you can use \
+the following context:\n# claudeMd\n";
 
 /// Opens the files: the sentence Claude Code puts before them.
 const PREAMBLE: &str = "Codebase and user instructions are shown below. Be sure to adhere to \
@@ -48,16 +64,33 @@ follow them exactly as written.";
 /// Whose instructions a file holds: it decides the description Claude Code gives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scope {
+    Managed,
     User,
     Project,
+    Local,
+    AutoMem,
 }
 
 impl Scope {
     fn description(self) -> &'static str {
         match self {
+            Self::Managed => "organization-managed policy instructions",
             Self::User => "user's private global instructions for all projects",
             Self::Project => "project instructions, checked into the codebase",
+            Self::Local => "user's private project instructions, not checked in",
+            Self::AutoMem => "user's auto-memory, persists across conversations",
         }
+    }
+
+    /// Whether `claudeMdExcludes` may leave a file of this scope out.
+    fn excludable(self) -> bool {
+        matches!(self, Self::User | Self::Project | Self::Local)
+    }
+
+    /// Whether the imports of a file of this scope must stay within the project and the user
+    /// directories: a cloned repository must not make the session read the person's secrets.
+    fn bounded(self) -> bool {
+        matches!(self, Self::Project | Self::Local)
     }
 }
 
@@ -68,52 +101,93 @@ struct InstructionFile {
     content: String,
 }
 
+/// Where the instruction files of a session are.
+#[derive(Debug, Clone, Copy)]
+pub struct Sources<'a> {
+    /// The managed policy directory (`/etc/claude-code` on Linux), if the machine has one.
+    pub managed: Option<&'a Path>,
+    /// The directories that hold the user's files, the least specific first (the Claude config
+    /// directory, `~/.claude` or `$CLAUDE_CONFIG_DIR`, then `~/.agents` and the config directory
+    /// of tmrw).
+    pub user_dirs: &'a [&'a Path],
+    /// The home directory, that `@~/…` imports start from.
+    pub home: Option<&'a Path>,
+    pub cwd: &'a Path,
+    /// `claudeMdExcludes`: patterns of the absolute paths of the files to leave out.
+    pub excludes: &'a [String],
+    /// The auto memory of the project, unless it is turned off.
+    pub memory: Option<&'a AutoMemory>,
+}
+
+/// The managed policy directory of Claude Code on this platform.
+pub fn managed_dir() -> &'static Path {
+    Path::new(if cfg!(target_os = "macos") {
+        "/Library/Application Support/ClaudeCode"
+    } else {
+        "/etc/claude-code"
+    })
+}
+
 /// The instruction files of a session, in the order the model reads them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Instructions {
     files: Vec<InstructionFile>,
+    /// What the model is told of the auto memory folder, after the files.
+    memory: Option<String>,
     warnings: Vec<String>,
 }
 
 impl Instructions {
-    /// Reads the hierarchy. `user_dirs` are the directories that hold the user's files, the least
-    /// specific first (the Claude config directory, `~/.claude` or `$CLAUDE_CONFIG_DIR`, then
-    /// `~/.agents` and the config directory of tmrw), `home` the home directory that `@~/…` imports start from.
+    /// Reads the files of `sources`, in the order of the module.
     ///
-    /// An import of a project file stays within the project and the user directories, symbolic
-    /// links resolved: any other is left out, with a warning.
-    pub fn load(user_dirs: &[&Path], home: Option<&Path>, cwd: &Path) -> Self {
-        let project_dirs = project_dirs(cwd);
+    /// An import of a project or local file stays within the project and the user directories,
+    /// symbolic links resolved: any other is left out, with a warning.
+    pub fn load(sources: &Sources<'_>) -> Self {
+        let project_dirs = project_dirs(sources.cwd);
         let bounds = project_dirs
             .first()
             .into_iter()
             .copied()
-            .chain(user_dirs.iter().copied())
+            .chain(sources.user_dirs.iter().copied())
             .filter_map(|dir| dir.canonicalize().ok())
             .collect();
-        let mut reader = Reader::new(home, bounds);
-        for dir in user_dirs {
+        let mut warnings = Vec::new();
+        let excludes = Excludes::new(sources.excludes, &mut warnings);
+        let mut reader = Reader::new(sources.home, bounds, excludes, warnings);
+        if let Some(managed) = sources.managed {
+            reader.read(&managed.join("CLAUDE.md"), Scope::Managed, 0);
+            reader.rules(&managed.join(".claude").join("rules"), Scope::Managed);
+        }
+        for dir in sources.user_dirs {
             reader.read(&dir.join("AGENTS.md"), Scope::User, 0);
             reader.read(&dir.join("CLAUDE.md"), Scope::User, 0);
+            reader.rules(&dir.join("rules"), Scope::User);
         }
         for dir in project_dirs {
             reader.read(&dir.join("AGENTS.md"), Scope::Project, 0);
             reader.read(&dir.join("CLAUDE.md"), Scope::Project, 0);
             reader.read(&dir.join(".claude").join("CLAUDE.md"), Scope::Project, 0);
+            reader.rules(&dir.join(".claude").join("rules"), Scope::Project);
+            reader.read(&dir.join("CLAUDE.local.md"), Scope::Local, 0);
+        }
+        if let Some(memory) = sources.memory {
+            reader.index(&memory.index());
         }
         Self {
             files: reader.files.into_iter().flatten().collect(),
+            memory: sources.memory.map(AutoMemory::guidance),
             warnings: reader.warnings,
         }
     }
 
-    /// What the person should know about the files read: the imports that were left out.
+    /// What the person should know about the files read: the imports that were left out, the
+    /// patterns that could not be read.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
     }
 
     pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
+        self.files.is_empty() && self.memory.is_none()
     }
 
     /// The files read, in order, imports included.
@@ -121,31 +195,71 @@ impl Instructions {
         self.files.iter().map(|file| file.path.as_path())
     }
 
-    /// The context message of the session (ADR 0015): the files in a `<system-reminder>` block, the
-    /// frame of the first user message of Claude Code, or `None` when no file holds anything.
-    /// The session writes it once, at its start, and the journal keeps its bytes.
+    /// The context message of the session (ADR 0015): the files in a `<system-reminder>` block,
+    /// the frame of the first user message of Claude Code, followed in the same block by what the
+    /// model is told of its memory folder; `None` when there is nothing to say. The session writes
+    /// it once, at its start, and the journal keeps its bytes.
     pub fn render(&self) -> Option<String> {
-        if self.files.is_empty() {
+        if self.files.is_empty() && self.memory.is_none() {
             return None;
         }
-        let mut text = format!("{OPENING}{PREAMBLE}");
-        for file in &self.files {
-            let _ = write!(
-                text,
-                "\n\nContents of {} ({}):\n\n{}",
-                file.path.display(),
-                file.scope.description(),
-                file.content
-            );
+        let mut text = String::from(OPENING);
+        if !self.files.is_empty() {
+            text.push_str(PREAMBLE);
+            for file in &self.files {
+                let _ = write!(
+                    text,
+                    "\n\nContents of {} ({}):\n\n{}",
+                    file.path.display(),
+                    file.scope.description(),
+                    file.content
+                );
+            }
+        }
+        if let Some(memory) = &self.memory {
+            if !self.files.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str(memory);
         }
         text.push_str(CLOSING);
         Some(text)
     }
 
     /// Whether `text` is a context message rendered by [`Instructions::render`], as the journal
-    /// holds it.
+    /// holds it, by this version or an older one.
     pub fn is_context(text: &str) -> bool {
-        text.starts_with(OPENING)
+        text.strip_prefix(OPENING)
+            .is_some_and(|rest| rest.starts_with(PREAMBLE) || AutoMemory::is_guidance(rest))
+            || text.starts_with(LEGACY_OPENING)
+    }
+}
+
+/// `claudeMdExcludes`: Claude Code matches each pattern against the absolute path of a file with
+/// picomatch, where `*` stays within a directory and `**` crosses them.
+#[derive(Debug, Default)]
+struct Excludes(Option<GlobSet>);
+
+impl Excludes {
+    fn new(patterns: &[String], warnings: &mut Vec<String>) -> Self {
+        let mut set = GlobSetBuilder::new();
+        let mut any = false;
+        for pattern in patterns.iter().filter(|pattern| !pattern.is_empty()) {
+            match GlobBuilder::new(pattern).literal_separator(true).build() {
+                Ok(glob) => {
+                    set.add(glob);
+                    any = true;
+                }
+                Err(error) => warnings.push(format!(
+                    "claudeMdExcludes: the pattern {pattern} is ignored: {error}"
+                )),
+            }
+        }
+        Self(any.then(|| set.build().ok()).flatten())
+    }
+
+    fn excludes(&self, path: &Path) -> bool {
+        self.0.as_ref().is_some_and(|set| set.is_match(path))
     }
 }
 
@@ -189,36 +303,54 @@ struct Reader {
     home: Option<PathBuf>,
     /// Where the imports of a project file may lead, symbolic links resolved.
     bounds: Vec<PathBuf>,
+    excludes: Excludes,
     seen: HashSet<PathBuf>,
     files: Vec<Option<InstructionFile>>,
     warnings: Vec<String>,
 }
 
 impl Reader {
-    fn new(home: Option<&Path>, bounds: Vec<PathBuf>) -> Self {
+    fn new(
+        home: Option<&Path>,
+        bounds: Vec<PathBuf>,
+        excludes: Excludes,
+        warnings: Vec<String>,
+    ) -> Self {
         Self {
             home: home.map(Path::to_path_buf),
             bounds,
+            excludes,
             seen: HashSet::new(),
             files: Vec::new(),
-            warnings: Vec::new(),
+            warnings,
         }
     }
 
     fn read(&mut self, path: &Path, scope: Scope, depth: usize) {
-        if !path.is_file() {
+        self.read_file(path, scope, depth, false);
+    }
+
+    /// Reads `path` and its imports; a rule (`is_rule`) with `paths:` in its frontmatter is
+    /// left for later.
+    fn read_file(&mut self, path: &Path, scope: Scope, depth: usize, is_rule: bool) {
+        if !path.is_file() || (scope.excludable() && self.excludes.excludes(path)) {
             return;
         }
         // A file reached twice (an import cycle, `~/.claude/CLAUDE.md` read as a project file when
         // the working directory is the home) is read once.
         let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        if !self.seen.insert(key) {
+        if self.seen.contains(&key) {
             return;
         }
         let Some(raw) = read_bounded(path) else {
             return;
         };
-        let content = without_comments(&raw);
+        let (header, body) = frontmatter(&raw);
+        if is_rule && header.is_some_and(|header| conditional_paths(header).is_some()) {
+            return;
+        }
+        self.seen.insert(key);
+        let content = without_comments(body);
         let content = content.trim();
         let base = path.parent().unwrap_or(Path::new(""));
         // `CLAUDE.md` that holds only `@AGENTS.md` says nothing the model has not read yet.
@@ -235,11 +367,58 @@ impl Reader {
         }
         for import in imports(content) {
             let target = self.resolve(&import, base);
-            if scope == Scope::Project && !self.within_bounds(&target, &import, path) {
+            if scope.bounded() && !self.within_bounds(&target, &import, path) {
                 continue;
             }
             self.read(&target, scope, depth + 1);
         }
+    }
+
+    /// The `.md` files of a rules directory and of its subdirectories, by name, that hold no
+    /// `paths:`.
+    fn rules(&mut self, dir: &Path, scope: Scope) {
+        let mut visited = HashSet::new();
+        self.rules_in(dir, scope, 0, &mut visited);
+    }
+
+    fn rules_in(&mut self, dir: &Path, scope: Scope, depth: usize, visited: &mut HashSet<PathBuf>) {
+        let Ok(real) = dir.canonicalize() else {
+            return;
+        };
+        if depth > MAX_RULES_DEPTH || !visited.insert(real) {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .collect::<Vec<_>>();
+        paths.sort();
+        for path in paths {
+            if path.is_dir() {
+                self.rules_in(&path, scope, depth + 1, visited);
+            } else if path.extension().is_some_and(|ext| ext == "md") {
+                self.read_file(&path, scope, 0, true);
+            }
+        }
+    }
+
+    /// The index of the auto memory: no import, cut as Claude Code cuts it.
+    fn index(&mut self, path: &Path) {
+        let Some(raw) = read_bounded(path) else {
+            return;
+        };
+        let content = without_comments(frontmatter(&raw).1);
+        if content.trim().is_empty() {
+            return;
+        }
+        self.files.push(Some(InstructionFile {
+            path: path.to_path_buf(),
+            scope: Scope::AutoMem,
+            content: bounded_index(&content),
+        }));
     }
 
     /// Whether a project file may import `target`. A target that does not exist is not read, so
@@ -284,6 +463,94 @@ impl Reader {
             _ => base.join(import),
         }
     }
+}
+
+/// The YAML frontmatter of `text`, between a first line `---` and the next `---`, and what follows
+/// it; no frontmatter leaves the text whole.
+fn frontmatter(text: &str) -> (Option<&str>, &str) {
+    let Some(rest) = text
+        .strip_prefix("---\n")
+        .or_else(|| text.strip_prefix("---\r\n"))
+    else {
+        return (None, text);
+    };
+    let mut at = 0;
+    for line in rest.split_inclusive('\n') {
+        if line.trim_end() == "---" {
+            return (Some(&rest[..at]), &rest[at + line.len()..]);
+        }
+        at += line.len();
+    }
+    (None, text)
+}
+
+/// The globs of the `paths:` of a frontmatter, as Claude Code reads them: one string of patterns
+/// separated by commas outside braces, or a list, a trailing `/**` dropped. `None` when there is
+/// none, or when each one matches everything (`**`): the rule then always loads.
+fn conditional_paths(header: &str) -> Option<Vec<String>> {
+    let mut lines = header.lines();
+    let first = lines.find_map(|line| line.strip_prefix("paths:"))?.trim();
+    let mut found = Vec::new();
+    if first.is_empty() {
+        for line in lines {
+            let Some(item) = line.trim_start().strip_prefix('-') else {
+                if line.trim().is_empty() || line.starts_with([' ', '\t']) {
+                    continue;
+                }
+                break;
+            };
+            found.extend(split_patterns(unquote(item.trim())));
+        }
+    } else if let Some(flow) = first
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    {
+        found.extend(
+            flow.split(',')
+                .flat_map(|item| split_patterns(unquote(item.trim()))),
+        );
+    } else {
+        found.extend(split_patterns(unquote(first)));
+    }
+    let globs = found
+        .into_iter()
+        .map(|glob| glob.strip_suffix("/**").map(str::to_owned).unwrap_or(glob))
+        .filter(|glob| !glob.is_empty())
+        .collect::<Vec<_>>();
+    (!globs.iter().all(|glob| glob == "**")).then_some(globs)
+}
+
+fn unquote(text: &str) -> &str {
+    let quoted = |quote| {
+        text.strip_prefix(quote)
+            .and_then(|rest| rest.strip_suffix(quote))
+    };
+    quoted('"').or_else(|| quoted('\'')).unwrap_or(text)
+}
+
+/// `a, {b,c}/d` as `a` and `{b,c}/d`: commas inside braces belong to the pattern.
+fn split_patterns(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0usize;
+    for ch in text.chars() {
+        match ch {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                found.push(std::mem::take(&mut current));
+                continue;
+            }
+            _ => {}
+        }
+        current.push(ch);
+    }
+    found.push(current);
+    found
+        .into_iter()
+        .map(|pattern| pattern.trim().to_owned())
+        .filter(|pattern| !pattern.is_empty())
+        .collect()
 }
 
 /// Drops the HTML comments that start a block (a line beginning with `<!--`), through their
@@ -423,11 +690,28 @@ mod tests {
         }
 
         fn load(&self, cwd: &str) -> Instructions {
-            Instructions::load(
-                &[&self.path("home/.claude"), &self.path("home/.config/tmrw")],
-                Some(&self.path("home")),
-                &self.path(cwd),
-            )
+            self.load_with(cwd, &[], None)
+        }
+
+        fn load_with(
+            &self,
+            cwd: &str,
+            excludes: &[String],
+            memory: Option<&AutoMemory>,
+        ) -> Instructions {
+            let managed = self.path("etc/claude-code");
+            let user_dirs = [self.path("home/.claude"), self.path("home/.config/tmrw")];
+            let user_dirs = user_dirs.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+            let home = self.path("home");
+            let cwd = self.path(cwd);
+            Instructions::load(&Sources {
+                managed: Some(&managed),
+                user_dirs: &user_dirs,
+                home: Some(&home),
+                cwd: &cwd,
+                excludes,
+                memory,
+            })
         }
     }
 
@@ -769,10 +1053,194 @@ mod tests {
                 project.display()
             )
         );
-        assert!(text.starts_with("<system-reminder>\nAs you answer"));
-        assert!(text.ends_with("</system-reminder>\n"));
+        assert!(
+            text.starts_with("<system-reminder>\nCodebase and user instructions are shown below.")
+        );
+        assert!(text.ends_with("use cargo\n</system-reminder>"));
         assert!(Instructions::is_context(&text));
         assert!(!Instructions::is_context("fix the bug"));
         assert_eq!(tree.load("p").render().unwrap(), text, "stable");
+    }
+
+    #[test]
+    fn each_level_reads_like_claude_code_2_1_330() {
+        let tree = Tree::new();
+        tree.repo("repo");
+        tree.file("etc/claude-code/CLAUDE.md", "managed");
+        tree.file("etc/claude-code/.claude/rules/m.md", "managed rule");
+        tree.file("home/.claude/CLAUDE.md", "user");
+        tree.file("home/.claude/rules/b.md", "user rule b");
+        tree.file("home/.claude/rules/a/z.md", "user rule a/z");
+        tree.file("home/.claude/rules/c.txt", "not a rule");
+        tree.file(
+            "home/.claude/rules/cond.md",
+            "---\npaths: src/**/*.rs\n---\nuser conditional",
+        );
+        tree.file("repo/CLAUDE.md", "project");
+        tree.file("repo/CLAUDE.local.md", "local");
+        tree.file("repo/.claude/CLAUDE.md", "dot-claude");
+        tree.file(
+            "repo/.claude/rules/p.md",
+            "---\ndescription: x\n---\nproject rule",
+        );
+        tree.file(
+            "repo/.claude/rules/pc.md",
+            "---\npaths:\n  - \"deep/**\"\n---\nproject conditional",
+        );
+        tree.file("repo/app/CLAUDE.local.md", "app local");
+
+        let loaded = tree.load("repo/app");
+
+        assert_eq!(
+            contents(&loaded),
+            [
+                "managed",
+                "managed rule",
+                "user",
+                "user rule a/z",
+                "user rule b",
+                "project",
+                "dot-claude",
+                "project rule",
+                "local",
+                "app local"
+            ]
+        );
+        let scopes = loaded
+            .files
+            .iter()
+            .map(|file| file.scope)
+            .collect::<Vec<_>>();
+        assert_eq!(scopes[0], Scope::Managed);
+        assert_eq!(scopes[8], Scope::Local);
+        let text = loaded.render().unwrap();
+        assert!(text.contains(&format!(
+            "Contents of {} (organization-managed policy instructions):\n\nmanaged",
+            tree.path("etc/claude-code/CLAUDE.md").display()
+        )));
+        assert!(text.contains(&format!(
+            "Contents of {} (user's private project instructions, not checked in):\n\nlocal",
+            tree.path("repo/CLAUDE.local.md").display()
+        )));
+    }
+
+    #[test]
+    fn a_local_file_imports_within_the_project_only() {
+        let tree = Tree::new();
+        tree.repo("repo");
+        tree.file("outside/x.md", "outside");
+        tree.file("repo/notes.md", "notes");
+        tree.file("repo/CLAUDE.local.md", "@notes.md @../outside/x.md");
+
+        let loaded = tree.load("repo");
+
+        assert_eq!(contents(&loaded), ["@notes.md @../outside/x.md", "notes"]);
+        assert_eq!(loaded.warnings().len(), 1);
+    }
+
+    #[test]
+    fn excluded_files_and_their_imports_are_left_out_but_not_the_managed_ones() {
+        let tree = Tree::new();
+        tree.repo("repo");
+        tree.file("etc/claude-code/CLAUDE.md", "managed");
+        tree.file("home/.claude/CLAUDE.md", "user");
+        tree.file("repo/CLAUDE.md", "project @inc.md");
+        tree.file("repo/inc.md", "imported");
+        tree.file("repo/.claude/rules/r.md", "rule");
+        tree.file("repo/pkg/CLAUDE.md", "pkg");
+        let excludes = [
+            "**/repo/CLAUDE.md".to_owned(),
+            "**/.claude/rules/**".to_owned(),
+            "**/etc/claude-code/CLAUDE.md".to_owned(),
+            "[".to_owned(),
+        ];
+
+        let loaded = tree.load_with("repo/pkg", &excludes, None);
+
+        assert_eq!(contents(&loaded), ["managed", "user", "pkg"]);
+        assert_eq!(loaded.warnings().len(), 1, "{:?}", loaded.warnings());
+        // `*` stays within a directory: nothing is left out.
+        let one = ["*/CLAUDE.md".to_owned()];
+        assert_eq!(tree.load_with("repo/pkg", &one, None).files.len(), 6);
+    }
+
+    #[test]
+    fn the_memory_index_comes_last_and_the_guidance_follows_the_files() {
+        let tree = Tree::new();
+        tree.repo("repo");
+        tree.file("repo/CLAUDE.md", "project");
+        let memory = AutoMemory::open(tree.path("mem")).unwrap();
+        let index = tree.file("mem/MEMORY.md", "<!-- hidden -->\n- [a](a.md) — note\n");
+        tree.file("mem/a.md", "a topic, read on demand");
+
+        let loaded = tree.load_with("repo", &[], Some(&memory));
+
+        assert_eq!(contents(&loaded), ["project", "- [a](a.md) — note"]);
+        let text = loaded.render().unwrap();
+        assert!(text.ends_with(&format!(
+            "Contents of {} (user's auto-memory, persists across conversations):\n\n- [a](a.md) \
+             — note\n\n{}\n</system-reminder>",
+            index.display(),
+            memory.guidance()
+        )));
+        assert!(Instructions::is_context(&text));
+    }
+
+    #[test]
+    fn the_guidance_alone_is_a_context_message() {
+        let tree = Tree::new();
+        let memory = AutoMemory::open(tree.path("mem")).unwrap();
+
+        let loaded = tree.load_with("p", &[], Some(&memory));
+
+        assert!(!loaded.is_empty());
+        let text = loaded.render().unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "<system-reminder>\n{}\n</system-reminder>",
+                memory.guidance()
+            )
+        );
+        assert!(Instructions::is_context(&text));
+        assert!(!Instructions::is_context(&memory.guidance()));
+    }
+
+    #[test]
+    fn the_frame_of_older_versions_is_still_a_context_message() {
+        assert!(Instructions::is_context(
+            "<system-reminder>\nAs you answer the user's questions, you can use the following \
+             context:\n# claudeMd\nrules\n</system-reminder>"
+        ));
+        assert!(!Instructions::is_context(
+            "<system-reminder>\nPlan mode is active"
+        ));
+    }
+
+    #[test]
+    fn paths_read_as_claude_code_reads_them() {
+        let paths = |header: &str| conditional_paths(header);
+        assert_eq!(
+            paths("paths: src/**/*.{ts,tsx}, lib/**"),
+            Some(vec!["src/**/*.{ts,tsx}".to_owned(), "lib".to_owned()])
+        );
+        assert_eq!(
+            paths("name: x\npaths:\n  - \"a/*.rs\"\n  - 'b'\nother: y"),
+            Some(vec!["a/*.rs".to_owned(), "b".to_owned()])
+        );
+        assert_eq!(
+            paths("paths: [\"a\", b]"),
+            Some(vec!["a".to_owned(), "b".to_owned()])
+        );
+        assert_eq!(paths("paths: \"**\""), None);
+        assert_eq!(paths("description: no paths"), None);
+        assert_eq!(
+            frontmatter("---\na: b\n---\nbody"),
+            (Some("a: b\n"), "body")
+        );
+        assert_eq!(
+            frontmatter("---\nnever closed"),
+            (None, "---\nnever closed")
+        );
     }
 }

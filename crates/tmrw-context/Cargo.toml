@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+globset.workspace = true
 serde.workspace = true
 tmrw-provider.workspace = true
 

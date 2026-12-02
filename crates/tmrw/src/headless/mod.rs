@@ -40,9 +40,11 @@
 //!   in Claude Code); `model`, `effort`, `context: fork`, `agent` and `paths` are not supported,
 //!   and `allowed-tools` grants its rules only to the `!` commands of the body.
 //! - `AGENTS.md` and `CLAUDE.md` (the first one first, once if one imports or links to the other,
-//!   ADR 0019) are read once at the start (`tmrw_context::Instructions`: the user's, then each
-//!   directory from the git root to the working directory, `@imports` followed) and sent as Claude
-//!   Code does, in a `<system-reminder>` block at the head of the first user message (ADR 0015),
+//!   ADR 0019) are read once at the start (`tmrw_context::Instructions`: the managed policy file,
+//!   the user's, then each directory from the git root to the working directory with its
+//!   `.claude/rules` and `CLAUDE.local.md`, `@imports` followed, `claudeMdExcludes` left out, and
+//!   the auto memory index `MEMORY.md` with what the model is told of its folder) and sent as
+//!   Claude Code does, in a `<system-reminder>` block at the head of the first user message (ADR 0015),
 //!   so that the system prompt does not depend on the project. It is written to the journal once,
 //!   as a message of its own, which a resume reads back unchanged; the Anthropic adapter puts a 1 h
 //!   cache breakpoint on it. Subagents get it too. The `# currentDate` part is not sent.

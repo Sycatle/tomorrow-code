@@ -696,8 +696,8 @@ async fn both_clients_open_the_conversation_with_the_instructions_and_leave_the_
         assert_eq!(with.tools, without.tools);
         assert!(!with.system.contains("Be terse."));
         // The working directory opens the conversation, with or without instructions; only the
-        // instructions are frozen.
-        assert!(with.frozen_head && !without.frozen_head);
+        // instructions, and what the model is told of its memory folder, are frozen.
+        assert!(with.frozen_head && without.frozen_head);
         let bare_context = without.messages.iter().next().unwrap().content_json();
         assert!(
             bare_context.contains(&format!("Working directory: {}", bare.work().display())),
@@ -727,7 +727,7 @@ async fn both_clients_open_the_conversation_with_the_instructions_and_leave_the_
             "the frozen block is the project's"
         );
         assert!(context.starts_with("<system-reminder>\n"));
-        assert!(context.ends_with("</system-reminder>\n"));
+        assert!(context.ends_with("</system-reminder>"));
         let user = context.find("Be terse.").expect("the user's file");
         let project = context.find("Use tabs.").expect("the project's file");
         assert!(user < project, "{audience:?}: the user's file comes first");

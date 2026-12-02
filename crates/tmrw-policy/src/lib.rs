@@ -62,9 +62,35 @@ pub struct Policy {
     /// The plan file of each session, by session id: that session reads and writes it with no
     /// question, in every mode.
     plan_files: HashMap<String, PathBuf>,
+    /// The auto memory folder of the project.
+    memory: Option<MemoryFolder>,
     /// The skills whose frontmatter grants tools or adds hooks: the model loads one only once a
     /// rule allows it, or a person does, as in Claude Code.
     gated_skills: HashSet<String>,
+}
+
+/// The auto memory folder, as named and with its symbolic links resolved: a call reaches a note
+/// only when both agree.
+#[derive(Debug, Clone)]
+struct MemoryFolder {
+    named: PathBuf,
+    resolved: PathBuf,
+}
+
+impl MemoryFolder {
+    fn new(dir: &Path) -> Self {
+        Self {
+            named: dir.to_path_buf(),
+            resolved: path::resolve(dir),
+        }
+    }
+
+    /// Whether `requested`, which leads to `resolved`, is a note of the folder.
+    fn holds(&self, requested: &Path, resolved: &Path) -> bool {
+        requested.starts_with(&self.named)
+            && requested != self.named
+            && resolved.starts_with(&self.resolved)
+    }
 }
 
 impl Policy {
@@ -77,6 +103,7 @@ impl Policy {
             broken: None,
             sealed: Vec::new(),
             plan_files: HashMap::new(),
+            memory: None,
             gated_skills: HashSet::new(),
         }
     }
@@ -137,6 +164,28 @@ impl Policy {
             if requested == plan
                 && resolved == requested
                 && raw == plan.to_str()
+                && !requested.is_symlink())
+    }
+
+    /// Lets the file tools read and write the notes of `dir`, the auto memory folder of the
+    /// project, with no question in any mode, as Claude Code lets the model keep its memory there.
+    /// A deny or ask rule still applies, and a call reaches a note only by its exact path, with no
+    /// `.`, `..` or symbolic link on the way.
+    pub fn open_memory_directory(&mut self, dir: &Path) {
+        self.memory = Some(MemoryFolder::new(dir));
+    }
+
+    /// Whether `unit` of a call whose input is `input` is a note of the memory folder.
+    fn is_memory_file(&self, unit: &units::Unit, input: &Value) -> bool {
+        let Some(folder) = &self.memory else {
+            return false;
+        };
+        let raw = ["file_path", "notebook_path"]
+            .into_iter()
+            .find_map(|field| input.get(field).and_then(Value::as_str));
+        matches!(&unit.subject, Subject::Path { requested, resolved, .. }
+            if folder.holds(requested, resolved)
+                && raw == requested.to_str()
                 && !requested.is_symlink())
     }
 
@@ -407,11 +456,14 @@ impl Policy {
         let auto_allowed = bash
             && !self.mode.blocks_auto_allow()
             && self.sandbox.auto_allows_bash(input, call.parsed.as_ref());
-        // The plan file is the session's own: no mode asks about it, protected or not.
+        // The plan file is the session's own, and the memory folder the project's: no mode asks
+        // about them, protected or not.
         let units = call
             .units
             .iter()
-            .filter(|unit| !Self::is_plan_file(unit, input, plan))
+            .filter(|unit| {
+                !Self::is_plan_file(unit, input, plan) && !self.is_memory_file(unit, input)
+            })
             .collect::<Vec<_>>();
         for unit in &units {
             if let Some(reason) = self.mode.protected_edit(workspace, tool, unit) {

@@ -15,6 +15,7 @@ mod compaction;
 mod cost;
 mod environment;
 mod instructions;
+mod memory;
 mod policy;
 mod prices;
 mod relay;
@@ -24,7 +25,8 @@ mod tool_output;
 mod window;
 
 pub use environment::Environment;
-pub use instructions::{Instructions, MAX_IMPORT_DEPTH};
+pub use instructions::{Instructions, MAX_IMPORT_DEPTH, Sources, managed_dir};
+pub use memory::AutoMemory;
 use tmrw_provider::{ANTHROPIC, Effort, GEMINI, OPENAI, is_local_endpoint, route, split_endpoint};
 
 /// The small model `WebFetch` reads a page with on Anthropic.

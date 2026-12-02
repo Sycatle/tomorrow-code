@@ -594,6 +594,54 @@ fn the_plan_file_is_reached_by_its_exact_path_only() {
 }
 
 #[test]
+fn the_memory_folder_is_read_and_written_with_no_question_by_its_exact_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let memory = root.join("projects").join("-p").join("memory");
+    std::fs::create_dir_all(&memory).unwrap();
+    let note = memory.join("user-role.md");
+    let link = root.join("link");
+    std::os::unix::fs::symlink(&memory, &link).unwrap();
+    for mode in [Mode::Plan, Mode::Default, Mode::AcceptEdits] {
+        let mut policy = make(mode, Rules::default());
+        policy.workspace.protect(&root);
+        assert!(is_ask(&edit(&policy, note.to_str().unwrap())), "{mode:?}");
+        policy.open_memory_directory(&memory);
+        for tool in ["Edit", "Write", "Read"] {
+            for file in [
+                note.clone(),
+                memory.join("MEMORY.md"),
+                memory.join("a/b.md"),
+            ] {
+                let decision = planned(&policy, "a", tool, file.to_str().unwrap());
+                assert!(is_allow(&decision), "{tool} {mode:?} {decision:?}");
+            }
+        }
+        for path in [
+            link.join("user-role.md"),
+            memory.join("..").join("memory").join("user-role.md"),
+            memory.join("..").join("other.md"),
+            root.join("projects").join("-q").join("memory").join("x.md"),
+        ] {
+            let decision = planned(&policy, "a", "Write", path.to_str().unwrap());
+            assert!(is_ask(&decision), "{}: {decision:?}", path.display());
+        }
+    }
+    let mut denying = make(
+        Mode::Default,
+        Rules {
+            deny: &["Edit"],
+            ..Rules::default()
+        },
+    );
+    denying.open_memory_directory(&memory);
+    assert!(
+        is_deny(&planned(&denying, "a", "Edit", note.to_str().unwrap())),
+        "a deny rule still applies"
+    );
+}
+
+#[test]
 fn plan_is_like_default_and_dont_ask_denies_what_would_ask() {
     let plan = make(Mode::Plan, Rules::default());
     assert!(is_allow(&read(&plan, "a")));

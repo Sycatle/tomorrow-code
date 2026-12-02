@@ -301,6 +301,12 @@ impl Permissions {
         self.write().policy.open_plan_file(session, file);
     }
 
+    /// Lets the file tools read and write the notes of `dir`, the auto memory folder of the
+    /// project, with no question.
+    pub fn open_memory(&self, dir: &Path) {
+        self.write().policy.open_memory_directory(dir);
+    }
+
     /// Builds the sandbox the settings ask for, if this machine can run it.
     fn start_sandbox(&mut self, cwd: &Path, home: Option<&Path>, config_dir: Option<&Path>) {
         if !self.read().policy.sandbox().enabled() {
