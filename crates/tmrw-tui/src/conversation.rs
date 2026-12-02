@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tmrw_core::{
-    Activity, Autocompact, ContextChange, EditDiff, Event, Plan, TestReport, TurnRecap,
+    Activity, Autocompact, ContextChange, Delivery, EditDiff, Event, Plan, TestReport, TurnRecap,
 };
 use tmrw_provider::{ContentBlock, Message, Role, ToolContent, Usage};
 
@@ -496,6 +496,10 @@ impl Conversation {
                 denied,
                 ..
             } => self.finish_tool(id, content, *is_error, *denied),
+            Event::Delivered { text, delivery, .. } => match delivery {
+                Delivery::Steered => self.push(Entry::User(text.clone())),
+                Delivery::Turn => self.say(text.clone()),
+            },
             Event::TurnStarted { at, .. } => {
                 if self.running().is_none() {
                     // A turn nobody prompted: a report of the background.
@@ -585,6 +589,8 @@ impl Conversation {
             Event::MessageStart { .. } | Event::BlockDone { .. } => {}
             // The summary of a turn counts the calls of the conversation, not of its subagents.
             Event::SubagentUsage { .. } => {}
+            // The queue stands over the input, out of the conversation.
+            Event::Queue { .. } => {}
             // The dialog shows it, not the conversation.
             Event::PermissionRequest { .. } => {}
             // Not shown yet: the conversation draws the result of the command.

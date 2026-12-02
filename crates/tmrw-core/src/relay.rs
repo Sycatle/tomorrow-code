@@ -185,7 +185,9 @@ async fn unless_prompted<T>(
             done = &mut work => return Ok(done),
             () = &mut wake => return Err(Waited::Woken),
             command = commands.recv() => match command {
-                Some(Command::Prompt { .. }) | None => return Err(Waited::Command(command)),
+                Some(Command::Prompt { .. } | Command::Enqueue { .. }) | None => {
+                    return Err(Waited::Command(command));
+                }
                 Some(Command::Interrupt) => {}
                 Some(other) => held.push_back(other),
             },

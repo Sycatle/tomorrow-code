@@ -36,6 +36,8 @@ const AT_WORK: Localized = Localized::new("au travail", "working");
 const WAITS: Localized = Localized::new("t'attend", "waits for you");
 const AGENTS: Localized = Localized::new("{} agents", "{} agents");
 const AGENT: Localized = Localized::new("1 agent", "1 agent");
+const QUEUED: Localized = Localized::new("en file : {}", "queued: {}");
+const QUEUED_COUNT: Localized = Localized::new("{} en file", "{} queued");
 const MORE_FAILURES: Localized = Localized::new("… {} autres", "… {} more");
 
 fn fill(template: Localized, lang: Lang, value: impl std::fmt::Display) -> String {
@@ -134,6 +136,16 @@ pub fn changed_lines(lang: Lang, count: usize) -> String {
 
 pub fn more_failures(lang: Lang, count: usize) -> String {
     fill(MORE_FAILURES, lang, count)
+}
+
+/// `queued: also check the CLI`.
+pub fn queued(lang: Lang, text: &str) -> String {
+    fill(QUEUED, lang, text)
+}
+
+/// `2 queued`.
+pub fn queued_count(lang: Lang, count: usize) -> String {
+    fill(QUEUED_COUNT, lang, count)
 }
 
 pub fn plan(lang: Lang) -> &'static str {

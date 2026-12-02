@@ -7,8 +7,8 @@ use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use tmrw_core::{
-    AgentConfig, Command, Core, Event, INTERRUPTED, Journal, JournaledMessage, MAX_TURNS,
-    ResumedHistory, SessionId,
+    AgentConfig, Command, Core, Delivery, Event, INTERRUPTED, Journal, JournaledMessage, MAX_TURNS,
+    QueuedPrompt, ResumedHistory, SessionId,
 };
 use tmrw_provider::{
     AccountSwitch, CacheMiss, CacheMode, CacheTurn, Capabilities, ContentBlock, Effort, ErrorKind,
@@ -656,6 +656,68 @@ async fn interrupt_cancels_the_running_tool_and_keeps_history_valid() {
             }
         ]
     );
+}
+
+#[tokio::test]
+async fn a_prompt_sent_during_a_turn_steers_it_after_the_tools_and_one_sent_idle_opens_a_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        tool_reply(
+            "toolu_1",
+            "Bash",
+            json!({ "command": "sleep 1" }),
+            usage(5, 5),
+        ),
+        text_reply("done, with the CLI too", 1, 1),
+        text_reply("next done", 1, 1),
+    ]);
+    let mut core = Harness::start(provider.clone(), dir.path(), None);
+
+    core.prompt("fix it").await;
+    assert!(matches!(core.next().await, Event::ToolCall { .. }));
+    let enqueue = |text: &str| Command::Enqueue {
+        text: text.into(),
+        images: Vec::new(),
+    };
+    core.commands.send(enqueue("also the CLI")).await.unwrap();
+    let events = core.turn().await;
+
+    let queue = |texts: &[&str]| {
+        let prompts = texts
+            .iter()
+            .map(|text| text.to_string())
+            .collect::<Vec<_>>();
+        events.iter().position(|event| {
+            matches!(event, Event::Queue { prompts: queued, .. }
+            if queued.iter().map(QueuedPrompt::text).eq(prompts.iter().map(String::as_str)))
+        })
+    };
+    let steered = events.iter().position(|event| {
+        *event
+            == Event::Delivered {
+                session_id: sid(),
+                text: "also the CLI".into(),
+                delivery: Delivery::Steered,
+            }
+    });
+    let (queued, steered, emptied) = (queue(&["also the CLI"]), steered, queue(&[]));
+    assert!(
+        queued.unwrap() < steered.unwrap() && steered < emptied,
+        "{events:?}"
+    );
+    let history = sent(&provider.requests()[1]);
+    let ContentBlock::Text { text } = history[2].content.last().unwrap() else {
+        panic!("the steer follows the results: {history:?}");
+    };
+    assert!(text.contains("The user sent the following message:\nalso the CLI"));
+
+    core.commands.send(enqueue("next")).await.unwrap();
+    let events = core.turn().await;
+    assert!(
+        matches!(&events[1], Event::Delivered { text, delivery: Delivery::Turn, .. } if text == "next"),
+        "{events:?}"
+    );
+    assert!(matches!(events.last(), Some(Event::TurnEnd { .. })));
 }
 
 /// What a resume reads back is what was journaled, and the model gets the same conversation as

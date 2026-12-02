@@ -15,6 +15,7 @@ mod history;
 mod hooked;
 mod narrative;
 mod outputs;
+mod queue;
 mod relay;
 mod reminders;
 mod stagger;
@@ -43,6 +44,7 @@ pub use narrative::{
     Activity, Change, DiffLine, EditDiff, FileChange, Plan, TestFailure, TestReport, TurnRecap,
 };
 pub use outputs::BoundedOutputs;
+pub use queue::{Delivery, QueuedPrompt};
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
 pub use subagent::{Child, Inherited, SubagentHost, Subagents};
 pub use telemetry::{CacheSummary, ContextParts, ContextReport, RelaysLost};
@@ -96,6 +98,21 @@ pub enum Command {
         instructions: Option<String>,
     },
     Interrupt,
+    /// A prompt sent while a turn runs: it waits in the queue the host shows
+    /// ([`Event::Queue`]) and steers the turn at its next safe point, between two tool calls; one
+    /// with images, or one the turn ends before, is the prompt of the next turn. Either way
+    /// [`Event::Delivered`] says when it reaches the model. Sent while the session waits, it
+    /// starts a turn at once, told the same way.
+    Enqueue {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ImageSource>,
+    },
+    /// Takes the queued prompt `id` out of the queue unsent (to edit it, or drop it). One that
+    /// already reached the model is ignored.
+    Unqueue {
+        id: u64,
+    },
     /// Sets how far the cost model rewrites the context by itself (`/autocompact`), for this
     /// session: queued like a prompt, answered with [`Event::ContextChanged`].
     Autocompact {
@@ -381,6 +398,17 @@ pub enum Event {
         session_id: SessionId,
         model: String,
         usage: Usage,
+    },
+    /// The prompts that wait in the queue ([`Command::Enqueue`]), in order, each time it changes.
+    Queue {
+        session_id: SessionId,
+        prompts: Vec<QueuedPrompt>,
+    },
+    /// A queued prompt reached the model, before the [`Event::Queue`] without it.
+    Delivered {
+        session_id: SessionId,
+        text: String,
+        delivery: Delivery,
     },
     /// Closes a turn cut short by `Command::Interrupt`; no `TurnEnd` follows.
     Interrupted {

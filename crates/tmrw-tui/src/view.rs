@@ -1032,8 +1032,8 @@ const STACKED: u16 = 40;
 /// The most subagents listed one a line; over it, one line counts them.
 const TEAM_ROWS: usize = 4;
 
-/// What stands over the input: the plan, the team of subagents and the wait, one line each on a
-/// tall terminal, else one line for them all.
+/// What stands over the input: the queued prompts, the plan, the team of subagents and the wait,
+/// one line each on a tall terminal, else one line for them all.
 fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
     let theme = app.theme();
     let lang = app.lang();
@@ -1072,10 +1072,27 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
                 dim,
             ));
         }
+        if !app.queued().is_empty() {
+            extra.push(Span::styled(
+                format!("  ↳ {}", narration::queued_count(lang, app.queued().len())),
+                dim,
+            ));
+        }
         let used: usize = extra.iter().map(|span| span.content.width()).sum();
         let mut line = wait_line(app, width.saturating_sub(used));
         line.spans.extend(extra);
         return vec![line];
+    }
+    for prompt in app.queued() {
+        let first = prompt.text().lines().next().unwrap_or_default();
+        let line = narration::queued(lang, &clean(first));
+        rows.push(Line::styled(
+            format!(
+                "↳ {}",
+                wrap::truncate(&line, width.saturating_sub(2).max(1))
+            ),
+            dim,
+        ));
     }
     if let Some(plan) = conversation.plan() {
         rows.push(plan_line(plan, width, theme, lang));
@@ -1699,6 +1716,41 @@ mod tests {
             .find(|row| row.contains("esc to interrupt"))
             .unwrap();
         assert!(line.contains("  ☐ 1/3  ● 2 agents"), "{screen}");
+    }
+
+    fn queued(app: &mut App, text: &str) {
+        app.on_event(&Event::Queue {
+            session_id: SessionId("s".into()),
+            prompts: serde_json::from_value(serde_json::json!([{"id": 0, "text": text}])).unwrap(),
+        });
+    }
+
+    #[test]
+    fn the_queued_prompts_stand_first_over_the_input() {
+        let mut app = app();
+        team_at_work(&mut app);
+        queued(&mut app, "also check the CLI --since flag\nand the docs");
+
+        let screen = screen(&mut app, 80, 45);
+
+        let rows: Vec<&str> = screen.lines().collect();
+        let at = rows
+            .iter()
+            .position(|row| row.trim_end() == "↳ queued: also check the CLI --since flag")
+            .expect(&screen);
+        assert!(rows[at + 1].starts_with("☐ Plan 1/3"), "{screen}");
+    }
+
+    #[test]
+    fn a_short_terminal_counts_the_queued_prompts() {
+        let mut app = app();
+        team_at_work(&mut app);
+        queued(&mut app, "also check the CLI");
+
+        let screen = screen(&mut app, 100, 20);
+
+        assert!(!screen.contains("queued: also"), "{screen}");
+        assert!(screen.contains("● 2 agents  ↳ 1 queued"), "{screen}");
     }
 
     #[test]

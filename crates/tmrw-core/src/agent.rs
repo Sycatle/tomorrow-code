@@ -24,6 +24,7 @@ use crate::hooked::{
     ModelSwitch, Opening, SessionHooks, SessionStart, StopVerdict, reminder_block, text_blocks,
 };
 use crate::outputs::{OutputRoom, ToolOutputs};
+use crate::queue::PromptQueue;
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
 use crate::stagger::{PrefixKey, Warmer};
@@ -216,6 +217,7 @@ impl Core {
                 .map(|make| make(&id, &history.recalled())),
             outputs: ToolOutputs::new(id.clone(), self.tool_output.clone(), config.journal.clone()),
             hooks: SessionHooks::new(self.hooks.clone(), id.0.clone(), None, None),
+            prompts: PromptQueue::new(id.clone(), event_tx.clone()),
             id,
             events: event_tx,
             approver: Some(Arc::new(desk.clone())),
@@ -325,6 +327,8 @@ pub(crate) struct Session {
     pub(crate) reported: u32,
     /// The effort and the model the skills invoked in the turn ask for.
     pub(crate) steering: TurnSteering,
+    /// The prompts sent while a turn runs, until they reach the model.
+    pub(crate) prompts: PromptQueue,
 }
 
 /// The turns that reports of monitors may start with no prompt in between; past them the
@@ -336,7 +340,7 @@ pub(crate) struct Closed;
 
 /// What a session was told to do and has not started.
 enum Queued {
-    Prompt(String, Vec<ImageSource>),
+    Prompt(Prompt),
     Compact(Option<String>),
     Context,
     Autocompact(Autocompact),
@@ -351,17 +355,54 @@ enum Queued {
 
 impl Queued {
     /// What a command queues. `Interrupt` and `Permission` are the business of the turn in
-    /// progress and queue nothing.
+    /// progress and queue nothing; `Enqueue` and `Unqueue` go to the [`PromptQueue`].
     fn of(command: Command) -> Option<Self> {
         match command {
-            Command::Prompt { text, images } => Some(Queued::Prompt(text, images)),
+            Command::Prompt { text, images } => Some(Queued::Prompt(Prompt::Sent(text, images))),
             Command::Compact { instructions } => Some(Queued::Compact(instructions)),
             Command::Context => Some(Queued::Context),
             Command::Autocompact { setting } => Some(Queued::Autocompact(setting)),
             Command::Pin { text } => Some(Queued::Pin(text)),
             Command::Effort { effort } => Some(Queued::Effort(effort)),
             Command::Full => Some(Queued::Full),
-            Command::Interrupt | Command::Permission { .. } => None,
+            Command::Interrupt
+            | Command::Permission { .. }
+            | Command::Enqueue { .. }
+            | Command::Unqueue { .. } => None,
+        }
+    }
+
+    /// What `command` queues, the prompts it sends to `prompts` included.
+    async fn taking(command: Command, prompts: &PromptQueue) -> Result<Option<Self>, Closed> {
+        match command {
+            Command::Enqueue { text, images } => {
+                let id = prompts.push(text, images).await?;
+                Ok(Some(Queued::Prompt(Prompt::Waiting(id))))
+            }
+            Command::Unqueue { id } => prompts.remove(id).await.map(|()| None),
+            command => Ok(Queued::of(command)),
+        }
+    }
+}
+
+/// The prompt of a turn to come.
+enum Prompt {
+    /// Sent while the session waited, or before its first turn: the host showed it.
+    Sent(String, Vec<ImageSource>),
+    /// The prompt `.0` of the [`PromptQueue`].
+    Waiting(u64),
+}
+
+impl Prompt {
+    /// Its text and images; `None` for a queued one that already steered a turn or was taken
+    /// out.
+    async fn take(
+        self,
+        prompts: &PromptQueue,
+    ) -> Result<Option<(String, Vec<ImageSource>)>, Closed> {
+        match self {
+            Prompt::Sent(text, images) => Ok(Some((text, images))),
+            Prompt::Waiting(id) => prompts.start(id).await,
         }
     }
 }
@@ -375,6 +416,7 @@ async fn until_interrupted<T>(
     queued: &mut VecDeque<Queued>,
     commands_open: &mut bool,
     desk: &Desk,
+    prompts: &PromptQueue,
 ) -> Option<T> {
     tokio::pin!(work);
     loop {
@@ -389,7 +431,10 @@ async fn until_interrupted<T>(
                     break None;
                 }
                 Some(Command::Permission { id, answer }) => desk.answer(&id, answer),
-                Some(command) => queued.extend(Queued::of(command)),
+                Some(command) => match Queued::taking(command, prompts).await {
+                    Ok(next) => queued.extend(next),
+                    Err(Closed) => *commands_open = false,
+                },
                 None => *commands_open = false,
             },
         }
@@ -444,6 +489,7 @@ async fn run_session(
 ) {
     let mut queued = VecDeque::new();
     let mut commands_open = true;
+    let prompts = session.prompts.clone();
     // Before the first prompt, which waits in the queue; an interrupt cancels the hooks.
     if let Some(start) = start {
         let model = session.model.clone();
@@ -460,6 +506,7 @@ async fn run_session(
             &mut queued,
             &mut commands_open,
             &desk,
+            &prompts,
         )
         .await;
     }
@@ -477,9 +524,10 @@ async fn run_session(
                         desk.answer(&id, answer);
                         continue;
                     }
-                    command => match Queued::of(command) {
-                        Some(next) => next,
-                        None => continue,
+                    command => match Queued::taking(command, &prompts).await {
+                        Ok(Some(next)) => next,
+                        Ok(None) => continue,
+                        Err(Closed) => return,
                     },
                 },
             },
@@ -490,44 +538,53 @@ async fn run_session(
         // A turn ends the way it ends (answered, failed, interrupted): the wait starts after it.
         let mut turn = false;
         let outcome = match next {
-            Queued::Prompt(text, images) => match session.check_images(&images) {
-                Err(message) => Some(Ok(session.error(ErrorKind::InvalidRequest, message))),
-                Ok(()) => {
-                    // An interrupt cancels a slow hook, and the prompt with it.
-                    let checked = until_interrupted(
-                        session.hooks.user_prompt_submit(&text),
-                        &mut commands,
-                        &mut queued,
-                        &mut commands_open,
-                        &desk,
-                    )
-                    .await;
-                    match checked {
-                        None => None,
-                        Some(Err((message, stop))) => Some(Ok(Event::PromptStopped {
-                            session_id: session.id.clone(),
-                            message,
-                            stop,
-                        })),
-                        Some(Ok(())) => {
-                            if session.on_prompt().await.is_err() {
-                                return;
+            Queued::Prompt(prompt) => {
+                let (text, images) = match prompt.take(&prompts).await {
+                    Ok(Some(prompt)) => prompt,
+                    Ok(None) => continue,
+                    Err(Closed) => return,
+                };
+                match session.check_images(&images) {
+                    Err(message) => Some(Ok(session.error(ErrorKind::InvalidRequest, message))),
+                    Ok(()) => {
+                        // An interrupt cancels a slow hook, and the prompt with it.
+                        let checked = until_interrupted(
+                            session.hooks.user_prompt_submit(&text),
+                            &mut commands,
+                            &mut queued,
+                            &mut commands_open,
+                            &desk,
+                            &prompts,
+                        )
+                        .await;
+                        match checked {
+                            None => None,
+                            Some(Err((message, stop))) => Some(Ok(Event::PromptStopped {
+                                session_id: session.id.clone(),
+                                message,
+                                stop,
+                            })),
+                            Some(Ok(())) => {
+                                if session.on_prompt().await.is_err() {
+                                    return;
+                                }
+                                turn = true;
+                                session.reported = 0;
+                                session.record_prompt(text, images).await;
+                                until_interrupted(
+                                    session.run_turn(),
+                                    &mut commands,
+                                    &mut queued,
+                                    &mut commands_open,
+                                    &desk,
+                                    &prompts,
+                                )
+                                .await
                             }
-                            turn = true;
-                            session.reported = 0;
-                            session.record_prompt(text, images).await;
-                            until_interrupted(
-                                session.run_turn(),
-                                &mut commands,
-                                &mut queued,
-                                &mut commands_open,
-                                &desk,
-                            )
-                            .await
                         }
                     }
                 }
-            },
+            }
             Queued::Woken => {
                 // A hook that keeps waking the session with nobody prompting is let be.
                 if let Err(warning) = session.hooks.woke() {
@@ -551,6 +608,7 @@ async fn run_session(
                     &mut queued,
                     &mut commands_open,
                     &desk,
+                    &prompts,
                 )
                 .await
             }
@@ -571,6 +629,7 @@ async fn run_session(
                     &mut queued,
                     &mut commands_open,
                     &desk,
+                    &prompts,
                 )
                 .await
             }
@@ -582,6 +641,7 @@ async fn run_session(
                     &mut queued,
                     &mut commands_open,
                     &desk,
+                    &prompts,
                 )
                 .await
             }
@@ -620,6 +680,7 @@ async fn run_session(
                         &mut queued,
                         &mut commands_open,
                         &desk,
+                        &prompts,
                     )
                     .await
                 }
@@ -871,6 +932,8 @@ impl Session {
                 None => Vec::new(),
             };
             results.extend(self.notify(finished).await?);
+            // What the user sent meanwhile steers the turn from here.
+            results.extend(self.prompts.steer().await?);
             if asked_to_end && failed {
                 results.push(ContentBlock::Text {
                     text: NOT_ENDED.into(),

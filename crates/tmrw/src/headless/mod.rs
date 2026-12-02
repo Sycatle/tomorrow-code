@@ -447,8 +447,8 @@ impl Turns {
                 Event::PermissionRequest { .. } => {}
                 // The diff is the screen's; `claude -p` prints none, and the hooks have it.
                 Event::BashEditDiff { .. } => {}
-                // `claude -p` has no such event.
-                Event::TurnStarted { .. } => {}
+                // `claude -p` has no such event; it queues no prompt either.
+                Event::TurnStarted { .. } | Event::Queue { .. } | Event::Delivered { .. } => {}
                 Event::CacheTurn { turn: cached, .. } => {
                     if stream {
                         emit(out, &output::cache_turn(&self.session_id, &cached))?;

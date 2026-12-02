@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tmrw_config::{Lang, Report, SettingsStore};
-use tmrw_core::{Answer, ApprovedMode, Command, Event, Topic};
+use tmrw_core::{Answer, ApprovedMode, Command, Delivery, Event, QueuedPrompt, Topic};
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
 use crate::cache::LineCache;
@@ -118,6 +118,8 @@ pub struct App {
     status: Option<String>,
     /// When the running turn started.
     turn_started: Option<Instant>,
+    /// The prompts sent while a turn ran, as the core queues them, until they reach the model.
+    queue: Vec<QueuedPrompt>,
     totals: Usage,
     cost: Option<f64>,
     hint: Option<Hint>,
@@ -210,6 +212,7 @@ impl App {
             lines: LineCache::default(),
             status: None,
             turn_started: None,
+            queue: Vec::new(),
             totals: Usage::default(),
             cost: Some(0.0),
             hint: None,
@@ -711,6 +714,11 @@ impl App {
         self.turn_started.is_some()
     }
 
+    /// The prompts that wait for the model, in order.
+    pub fn queued(&self) -> &[QueuedPrompt] {
+        &self.queue
+    }
+
     pub fn should_quit(&self) -> bool {
         self.quit
     }
@@ -797,13 +805,50 @@ impl App {
 
     /// The prompt and its images, with the notes that wait for it before it.
     fn prompt(&mut self, text: String, images: Vec<ImageSource>) -> Command {
-        let text = if self.notes.is_empty() {
-            text
-        } else {
-            let notes = self.notes.drain(..).map(|note| format!("[tmrw] {note}"));
-            format!("{}\n\n{text}", notes.collect::<Vec<_>>().join("\n"))
-        };
-        Command::Prompt { text, images }
+        Command::Prompt {
+            text: self.noted(text),
+            images,
+        }
+    }
+
+    /// `text` after the notes that wait for the next prompt.
+    fn noted(&mut self, text: String) -> String {
+        if self.notes.is_empty() {
+            return text;
+        }
+        let notes = self.notes.drain(..).map(|note| format!("[tmrw] {note}"));
+        format!("{}\n\n{text}", notes.collect::<Vec<_>>().join("\n"))
+    }
+
+    /// The input, sent while a turn runs: the core queues it and it steers the turn. A command
+    /// or a prompt that mentions files waits for the turn to end, since the screen prepares it.
+    fn enqueue(&mut self) -> Option<Command> {
+        let typed = self.composer.text();
+        if typed.trim().is_empty() {
+            return None;
+        }
+        if skills::invoked(&typed).is_some_and(|name| self.knows_command(name))
+            || !mentions::mentioned(&typed).is_empty()
+        {
+            self.hint = Some(Hint::TurnRunning);
+            return None;
+        }
+        let text = self.composer.take();
+        let attached = self.attachments.take_in(&text);
+        self.viewport.follow();
+        Some(Command::Enqueue {
+            text: self.noted(text),
+            images: attached.iter().map(images::Image::source).collect(),
+        })
+    }
+
+    /// ↑ on an empty input: the last queued prompt comes back into it, out of the queue, to be
+    /// edited and sent again. One the model took meanwhile stays in the conversation too: the
+    /// core ignores the `Unqueue`.
+    fn recall(&mut self) -> Option<Command> {
+        let prompt = self.queue.pop()?;
+        self.composer.paste(prompt.text());
+        Some(Command::Unqueue { id: prompt.id() })
     }
 
     /// The `/name` prompt to load, once, with what loads it and the session it is for.
@@ -864,6 +909,18 @@ impl App {
                 // The turn may have made or removed files.
                 if let Some(files) = &self.files {
                     files.rescan();
+                }
+            }
+            Event::Queue { prompts, .. } => prompts.clone_into(&mut self.queue),
+            // A queued prompt opens a turn of its own, as a prompt sent now would.
+            Event::Delivered {
+                delivery: Delivery::Turn,
+                ..
+            } => {
+                self.turn_started = Some(Instant::now());
+                self.viewport.follow();
+                if let Some(workspace) = &self.workspace {
+                    workspace.begin_turn();
                 }
             }
             Event::Interrupted { .. } | Event::Error { .. } | Event::PromptStopped { .. } => {
@@ -973,6 +1030,9 @@ impl App {
             Action::Delete => self.composer.delete(),
             Action::Left => self.composer.left(),
             Action::Right => self.composer.right(),
+            Action::Up if self.composer.is_empty() && !self.queue.is_empty() => {
+                return self.recall();
+            }
             Action::Up => self.composer.up(),
             Action::Down => self.composer.down(),
             Action::LineStart => self.composer.line_start(),
@@ -1298,9 +1358,8 @@ impl App {
         if self.stopped {
             return None;
         }
-        if self.is_running() {
-            self.hint = Some(Hint::TurnRunning);
-            return None;
+        if self.is_running() || !self.queue.is_empty() {
+            return self.enqueue();
         }
         if self.busy.is_some() {
             self.hint = Some(Hint::FilesBusy);
@@ -1429,18 +1488,92 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_during_a_turn_stays_in_the_input_and_says_why() {
+    fn a_prompt_during_a_turn_goes_to_the_queue_of_the_core() {
         let mut app = app();
         type_text(&mut app, "one");
         app.apply(Action::Submit);
         type_text(&mut app, "two");
 
+        assert_eq!(
+            app.apply(Action::Submit),
+            Some(Command::Enqueue {
+                text: "two".into(),
+                images: Vec::new()
+            })
+        );
+
+        assert!(app.composer().is_empty());
+        assert_eq!(app.conversation().entries().len(), 1, "the core shows it");
+    }
+
+    /// The queue the core tells of, with the prompts `texts`.
+    fn queue_of(texts: &[&str]) -> Event {
+        let prompts = texts
+            .iter()
+            .enumerate()
+            .map(|(id, text)| serde_json::json!({"id": id, "text": text}))
+            .collect::<Vec<_>>();
+        Event::Queue {
+            session_id: SessionId("s".into()),
+            prompts: serde_json::from_value(serde_json::Value::Array(prompts)).unwrap(),
+        }
+    }
+
+    #[test]
+    fn up_on_an_empty_input_takes_the_last_queued_prompt_back() {
+        let mut app = app();
+        type_text(&mut app, "one");
+        app.apply(Action::Submit);
+        app.on_event(&queue_of(&["two", "three"]));
+
+        assert_eq!(app.apply(Action::Up), Some(Command::Unqueue { id: 1 }));
+
+        assert_eq!(app.composer().text(), "three");
+        assert_eq!(app.queued().len(), 1);
+        assert_eq!(app.apply(Action::Up), None, "the input is not empty");
+    }
+
+    #[test]
+    fn a_prompt_that_mentions_files_waits_for_the_turn_and_says_why() {
+        let mut app = app();
+        type_text(&mut app, "one");
+        app.apply(Action::Submit);
+        type_text(&mut app, "read @src/main.rs");
+
         assert_eq!(app.apply(Action::Submit), None);
 
-        assert_eq!(app.composer().text(), "two");
         assert_eq!(app.hint(), Some(Hint::TurnRunning));
         app.apply(Action::Left);
         assert_eq!(app.hint(), None);
+    }
+
+    #[test]
+    fn a_delivered_prompt_steers_the_turn_or_opens_its_own() {
+        let mut app = app();
+        type_text(&mut app, "one");
+        app.apply(Action::Submit);
+        let delivered = |text: &str, delivery| Event::Delivered {
+            session_id: SessionId("s".into()),
+            text: text.into(),
+            delivery,
+        };
+
+        app.on_event(&delivered("also two", Delivery::Steered));
+        app.on_event(&Event::TurnEnd {
+            session_id: SessionId("s".into()),
+            stop_reason: tmrw_provider::StopReason::EndTurn,
+            usage: Usage::default(),
+        });
+        app.on_event(&delivered("three", Delivery::Turn));
+
+        assert!(app.is_running());
+        let users = app
+            .conversation()
+            .entries()
+            .iter()
+            .filter(|entry| matches!(entry, Entry::User(_)))
+            .count();
+        assert_eq!(users, 3);
     }
 
     #[test]

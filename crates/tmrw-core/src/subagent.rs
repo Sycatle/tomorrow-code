@@ -22,6 +22,7 @@ use crate::effort::EffortState;
 use crate::history::History;
 use crate::hooked::{HookAgent, SessionHooks};
 use crate::outputs::ToolOutputs;
+use crate::queue::PromptQueue;
 use crate::relay::Relay;
 use crate::stagger::{PrefixKey, Stagger};
 use crate::steering::TurnSteering;
@@ -275,6 +276,7 @@ impl SubagentRunner for Subagents {
                 Some(agent),
                 run.parent.prompt_id.clone(),
             ),
+            prompts: PromptQueue::new(SessionId(id.clone()), events.clone()),
             id: SessionId(id.clone()),
             events,
             approver,
