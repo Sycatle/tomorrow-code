@@ -131,6 +131,13 @@ fn validate_specific(specific: &Map<String, Value>, event: HookEvent) -> Result<
             decisions.join(", ")
         ));
     }
+    if let Some(paths) = specific.get("watchPaths")
+        && !paths
+            .as_array()
+            .is_some_and(|paths| paths.iter().all(Value::is_string))
+    {
+        return Err("hookSpecificOutput.watchPaths: expected array of strings".into());
+    }
     if specific
         .get("updatedInput")
         .is_some_and(|input| !input.is_object())

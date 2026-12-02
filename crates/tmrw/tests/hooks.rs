@@ -1269,3 +1269,40 @@ async fn a_cd_of_the_main_conversation_fires_cwd_changed() {
         "one change, the second command stays"
     );
 }
+
+#[tokio::test]
+async fn a_watched_file_that_a_command_changes_fires_file_changed() {
+    let project = Project::with_settings(json!({}));
+    let input = project.dir.path().join("input.json");
+    std::fs::write(project.work().join("data.csv"), "a\r\n").unwrap();
+    std::fs::write(
+        project.work().join(".claude/settings.json"),
+        hooks(
+            "FileChanged",
+            "data.csv",
+            &format!("cat > {}", input.display()),
+        )
+        .to_string(),
+    )
+    .unwrap();
+    let bash = |id: &str, command: &str| call(id, "Bash", json!({ "command": command }));
+    let provider = Scripted::new(vec![
+        bash(
+            "toolu_1",
+            "sleep 0.7; printf 'a\\r\\nb\\r\\n' > data.csv; sleep 1.5",
+        ),
+        says("done"),
+    ]);
+
+    project
+        .run(&["--permission-mode", "bypassPermissions"], &provider)
+        .await;
+
+    let input: Value = serde_json::from_str(&std::fs::read_to_string(input).unwrap()).unwrap();
+    assert_eq!(input["hook_event_name"], "FileChanged");
+    assert_eq!(input["event"], "change");
+    assert_eq!(
+        input["file_path"],
+        project.work().join("data.csv").display().to_string()
+    );
+}

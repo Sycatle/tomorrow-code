@@ -167,6 +167,8 @@ struct Engine {
     transcript: String,
     cwd: String,
     mode: Option<Arc<dyn ModeSource>>,
+    /// The files that hooks asked `FileChanged` to watch with `watchPaths`, the last list given.
+    watched: Mutex<Vec<PathBuf>>,
     /// Evaluates the `if` conditions in the workspace of the session.
     conditions: Policy,
     launch: Launch,
@@ -212,6 +214,7 @@ impl Hooks {
                 .map_or_else(String::new, |path| path.display().to_string()),
             cwd: env.cwd.display().to_string(),
             mode: env.mode,
+            watched: Mutex::default(),
             conditions,
             launch,
             spill: Spill::new(env.spill_dir),
@@ -273,6 +276,36 @@ impl Hooks {
         self.0
             .as_ref()
             .is_some_and(|engine| engine.any_group(|group| group.event == event))
+    }
+
+    /// The files `FileChanged` hooks watch: the names their matchers give, in the session's
+    /// directory, then the absolute paths hooks gave in `watchPaths`. Empty without such hooks.
+    pub fn watched_files(&self) -> Vec<PathBuf> {
+        let Some(engine) = &self.0 else {
+            return Vec::new();
+        };
+        if !self.listens(HookEvent::FileChanged) {
+            return Vec::new();
+        }
+        let named = engine
+            .set
+            .groups()
+            .iter()
+            .filter(|group| group.event == HookEvent::FileChanged)
+            .flat_map(|group| group.matcher.watched())
+            .map(|name| PathBuf::from(&engine.cwd).join(name));
+        let given = engine
+            .watched
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut files = Vec::new();
+        for file in named.chain(given) {
+            if !files.contains(&file) {
+                files.push(file);
+            }
+        }
+        files
     }
 
     /// Adds `set`, the hooks of a skill or an agent, to the conversation `scope`: they run on
@@ -391,6 +424,16 @@ impl Hooks {
             let block_on_failure = hook.block_on_failure && event.honors_on_failure();
             let reply = reply::read(event, response, label, block_on_failure);
             outcome.absorb(label, reply, &engine.spill);
+        }
+        if let Some(paths) = outcome.watch_paths() {
+            *engine
+                .watched
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = paths
+                .iter()
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .collect();
         }
         outcome
     }

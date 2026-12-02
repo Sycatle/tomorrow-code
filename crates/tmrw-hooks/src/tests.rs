@@ -825,3 +825,56 @@ async fn task_hooks_that_refuse_give_one_feedback_each() {
         )
     );
 }
+
+#[tokio::test]
+async fn file_changed_watches_the_names_of_its_matchers_and_the_watch_paths_hooks_give() {
+    let dir = tempfile::tempdir().unwrap();
+    let given = json!({"hookSpecificOutput": {
+        "hookEventName": "SessionStart",
+        "watchPaths": ["/etc/hosts", "relative.txt"],
+    }});
+    let settings = json!({"hooks": {
+        "FileChanged": [
+            {"matcher": ".envrc|.env", "hooks": [{"command": "true"}]},
+            {"matcher": "Makefile", "hooks": [{"command": "true"}]},
+            {"hooks": [{"command": "true"}]},
+        ],
+        "SessionStart": [{"hooks": [{"command": format!("echo '{given}'")}]}],
+    }});
+    let hooks = hooks(dir.path(), &[(Source::User, settings)]);
+    let named = [".envrc", ".env", "Makefile"].map(|name| dir.path().join(name));
+    assert_eq!(hooks.watched_files(), named);
+
+    hooks
+        .fire(Fire::new(HookEvent::SessionStart, "s1").target("startup"))
+        .await;
+    let mut all = named.to_vec();
+    all.push("/etc/hosts".into());
+    assert_eq!(hooks.watched_files(), all, "a relative path is left out");
+
+    // An empty list clears what hooks gave.
+    let cleared = json!({"hookSpecificOutput": {"hookEventName": "CwdChanged", "watchPaths": []}});
+    let settings = json!({"hooks": {
+        "FileChanged": [{"matcher": "Makefile", "hooks": [{"command": "true"}]}],
+        "CwdChanged": [{"hooks": [{"command": format!("echo '{cleared}'")}]}],
+    }});
+    let hooks = self::hooks(dir.path(), &[(Source::User, settings)]);
+    hooks.fire(Fire::new(HookEvent::CwdChanged, "s1")).await;
+    assert_eq!(hooks.watched_files(), [dir.path().join("Makefile")]);
+}
+
+#[tokio::test]
+async fn watch_paths_that_are_not_strings_fail_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let given =
+        json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "watchPaths": "/a"}});
+    let settings = json!({"hooks": {
+        "FileChanged": [{"hooks": [{"command": "true"}]}],
+        "SessionStart": [{"hooks": [{"command": format!("echo '{given}'")}]}],
+    }});
+    let hooks = hooks(dir.path(), &[(Source::User, settings)]);
+    hooks
+        .fire(Fire::new(HookEvent::SessionStart, "s1").target("startup"))
+        .await;
+    assert!(hooks.watched_files().is_empty());
+}

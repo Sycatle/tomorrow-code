@@ -59,6 +59,20 @@ impl Matcher {
         }
     }
 
+    /// The file names a `FileChanged` matcher puts on the watch list: its text split on `|`,
+    /// each a literal name, as Claude Code registers them. `*` and no matcher name none.
+    pub(crate) fn watched(&self) -> Vec<&str> {
+        match self {
+            Self::Names(names) => names.iter().map(String::as_str).collect(),
+            Self::Pattern(regex) => regex
+                .as_str()
+                .split('|')
+                .filter(|name| !name.is_empty())
+                .collect(),
+            Self::All | Self::Nothing => Vec::new(),
+        }
+    }
+
     /// Whether the group runs for `value`, the field of the event the matcher filters (the tool
     /// name, the source...). An event that has no such value is matched by `All` only.
     pub(crate) fn matches(&self, value: Option<&str>) -> bool {

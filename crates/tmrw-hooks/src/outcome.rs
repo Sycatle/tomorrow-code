@@ -87,6 +87,9 @@ pub struct Outcome {
     stop: Option<String>,
     /// The plain stdout of `PreCompact` hooks: instructions for the summary.
     instructions: Vec<String>,
+    /// The `watchPaths` of `SessionStart`, `CwdChanged` and `FileChanged` hooks, together;
+    /// `None` when none gave any.
+    watch_paths: Option<Vec<String>>,
     #[cfg(test)]
     ran: usize,
 }
@@ -111,6 +114,7 @@ impl Outcome {
             updated_output: None,
             stop: None,
             instructions: Vec::new(),
+            watch_paths: None,
             #[cfg(test)]
             ran: 0,
         }
@@ -218,6 +222,13 @@ impl Outcome {
         match event {
             HookEvent::PreToolUse => self.apply_pre_tool_use(command, &output),
             HookEvent::PreModelSwitch => self.apply_permission_decision(command, &output),
+            HookEvent::SessionStart | HookEvent::CwdChanged | HookEvent::FileChanged => {
+                if let Some(paths) = output.specific.get("watchPaths").and_then(Value::as_array) {
+                    self.watch_paths
+                        .get_or_insert_with(Vec::new)
+                        .extend(paths.iter().filter_map(Value::as_str).map(str::to_owned));
+                }
+            }
             HookEvent::PermissionRequest => self.apply_permission_request(&output),
             HookEvent::PostToolUse => {
                 let replaced = output
@@ -426,6 +437,12 @@ impl Outcome {
             feedback.push('\n');
         }
         Some(feedback)
+    }
+
+    /// The files these hooks want `FileChanged` to watch (`watchPaths`), which replace those
+    /// earlier hooks gave; `None` leaves them.
+    pub(crate) fn watch_paths(&self) -> Option<&[String]> {
+        self.watch_paths.as_deref()
     }
 
     /// What `PreCompact` hooks printed: instructions for the summary, one per hook.

@@ -8,6 +8,7 @@
 //! [`Harness`] assembles the core from them.
 
 mod commands;
+mod file_watch;
 mod hooks;
 mod interface;
 mod judge;
@@ -143,6 +144,8 @@ pub struct Harness {
     commands: SessionCommands,
     /// The hook runs a headless `stream-json` run prints.
     hook_log: Option<Arc<HookLog>>,
+    /// The files `FileChanged` hooks watch, until the session ends.
+    _watch: Option<file_watch::FileWatch>,
 }
 
 impl Harness {
@@ -496,6 +499,7 @@ impl Harness {
             slash_commands: skills.command_names(),
         };
         let progress = services.progress();
+        let watch = file_watch::FileWatch::start(guard.hooks(), switcher.clone());
         Ok(Started {
             harness: Self {
                 writer,
@@ -506,6 +510,7 @@ impl Harness {
                 shell,
                 commands: slash_commands,
                 hook_log,
+                _watch: watch,
             },
             connection: Connection { commands, events },
             info,
