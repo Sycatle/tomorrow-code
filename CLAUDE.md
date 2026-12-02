@@ -11,7 +11,10 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --no-fail-fast -- --test-threads=4   # `-p <crate>` pour itérer
 bench/perf.sh                                               # garde de perf, avant fusion
+pnpm -C web/app check && git diff --exit-code web/app/src/gen  # si web/ ou tmrw-web-types change
 ```
+
+Pas de CI GitHub : ces commandes, lancées en local, sont la garde de fusion.
 
 ## Avant fusion : `bench/perf.sh`
 

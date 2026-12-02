@@ -513,7 +513,7 @@ ratatui et crossterm, plein écran alterné, vue virtualisée, mémoire indépen
 | Attente toujours expliquée : compteur de temps écoulé sur la ligne d'outil, heure de fin de tour, `esc to stop` dans la vue d'un sous-agent | CC interactive-mode, changelog 2.1.210, 2.1.246, 2.1.326 | Ligne d'outil réduite avec compteur qui avance (un outil long ne paraît pas figé), ligne de fin de tour avec durée et heure (`✻ … for 23s · done 6:05 PM`), indice `esc to stop` là où Échap arrête le sous-agent affiché ; les lignes d'agents disent ce qu'un agent attend. Livré : le bandeau compte les secondes du tour (`working 12s · Esc to interrupt`) et garde le mode de permission. Reste : le compteur par ligne d'outil, l'heure de fin de tour, l'indice du sous-agent | 3 | à faire |
 | Demandes de permission empilées et mode lisible : « 2 sur 5 », badge ⏸ en mode manuel | CC permission-modes, interactive-mode, changelog 2.1.203, 2.1.286 | Compteur « n sur N » dans le dialogue quand plusieurs demandes s'empilent ; badge gris ⏸ au bandeau en mode manuel pour que le mode actif soit toujours visible. Livré : « n of N » dans le titre du dialogue quand plusieurs demandes s'empilent, mode de permission toujours au bandeau. Reste : le badge ⏸ | 3 | à faire |
 | `/tasks` : modèle et effort de chaque sous-agent, ligne « Plus tôt dans cette session » | CC commands, changelog 2.1.243, 2.1.319 | Vue des tâches avec le modèle et l'effort de chaque sous-agent ; ligne qui liste les sous-agents terminés pour les rouvrir et leur écrire, même après un redémarrage | 3 | à faire |
-| Questions à choix dans la conversation (`AskUserQuestion`) | CC tools-reference; Fork decisions (outil question) | Rendu des questions et des réponses libres | 3 | à faire |
+| Questions à choix dans la conversation (`AskUserQuestion`) | CC tools-reference; Fork decisions (outil question) | Rendu des questions et des réponses libres. Livré (#171) : le dialogue les prend une à une (en-tête, question, options), `[x]` marque les options cochées en choix multiple, « Other » ouvre une ligne de réponse libre, Échap laisse sans réponse, une question de sous-agent le nomme | 3 | fait |
 | `/exit`, `/quit`, `/copy`, `/raw`, `/clear` | CC commands; Codex slash | Doublon de : `/clear`, `/reset`, `/new` et `/export`, `/copy [N]`, `/raw` (décision du 2026-12-01). | 3 | hors périmètre |
 | Terminal : `/terminal-setup`, Shift+Entrée, tmux, SSH, bell, titre de l'onglet, notifications de terminal | CC terminal-config, commands (`/terminal-setup`) | Détection du terminal, Shift+Entrée, OSC 8 pour les liens, bell réglable | 3 | à faire |
 | Protocole d'état de programme (OSC 7501) : le terminal sait si l'agent travaille, attend ou a fini | CC terminal-config, changelog 2.1.295, 2.1.326 | Hors périmètre (décision du 2026-12-01) : protocole de terminal à priorité basse, sans usage pour le terminal de l'utilisateur. | 3 | hors périmètre |
@@ -655,7 +655,7 @@ Fonctionnalités propres à macOS et à Windows (cible : Linux).
 
 Calculés sur les lignes des tables ; une ligne à plusieurs sources compte pour chacune. Hors périmètre exclu
 (les lignes de la section dédiée et les lignes au statut `hors périmètre`). Recalculés le 2026-12-01, après
-l'élagage de la phase 0.
+l'élagage de la phase 0 ; mis à jour le 2026-12-02.
 
 - CC : 277
 - Codex : 151
@@ -663,9 +663,9 @@ l'élagage de la phase 0.
 
 À faire par tranche :
 
-- Tranche 1 : 10
-- Tranche 2 : 92
-- Tranche 3 : 91
+- Tranche 1 : 8
+- Tranche 2 : 89
+- Tranche 3 : 89
 - Tranche 4 : 40
 - Tranche 5 : 23
 - Tranche 6 : 21
@@ -673,8 +673,8 @@ l'élagage de la phase 0.
 
 Par statut :
 
-- à faire : 299
-- fait : 58
+- à faire : 292
+- fait : 65
 - remplacé : 19
 - hors périmètre : 62
 
