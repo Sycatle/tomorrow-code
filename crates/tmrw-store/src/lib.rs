@@ -473,8 +473,10 @@ impl Journal {
     }
 }
 
-/// How long a connection waits for another one to release the journal.
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a connection waits for another one to release the journal. Writes are short, but
+/// on a machine that runs many processes at once a lock can wait its turn for seconds: 5 s let
+/// opens fail with « database is locked » under heavy load (#161), so a run waits rather than dies.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A connection with the schema migrated. WAL with `synchronous = NORMAL`: a commit survives
 /// the process being killed; only a power loss may take the last ones.

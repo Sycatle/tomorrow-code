@@ -880,3 +880,17 @@ CodeMirror et de xterm.js, donc d'un bundler. Le binaire reste unique, le front 
 - Confiance : `tmrw -p` exécute les hooks de tous les fichiers, comme `claude -p`. Au terminal, Claude Code retient les
   hooks jusqu'au dialogue de confiance du dossier ; tant que tmrw ne l'a pas, il exécute ceux de l'utilisateur et
   retient ceux des fichiers du projet (`.claude/settings*.json`, `.tmrw/tmrw*.jsonc`), qu'un dépôt cloné apporte.
+
+### senior-mode v2 : la rigueur dans le plugin, l'autonomie dans tmrw (2026-12-02)
+
+Cadrage croisé avec senior-mode (son ADR 0035). Amende les ADR 0008 et 0009.
+
+- Le plugin garde son nom : `senior-mode`, avec des modules `senior-*` (security, devops, legacy, ui, org).
+  `tomorrow-dev` est abandonné.
+- senior-mode retire toute son autonomie (daemon, supervision, sandbox, inbox, canaux, budgets, routage) :
+  c'est la mécanique de tmrw. Le cadrage reste dans le plugin, qui remplace la méthode intégrée via `tomorrow.*`.
+- Frontière de décision : le plugin déclare ce qui remonte à l'humain (taille L, sécurité haute et critique,
+  zones protégées, irréversible), tmrw l'applique.
+- Preuve : le plugin déclare `senior-mode check` dans `tomorrow.proofs`.
+- Tracker : le plugin ne dépend d'aucun outil (`docs/backlog.md` par défaut, GitHub Projects en option). Le
+  journal tmrw synchronise ce que le plugin écrit, il n'est pas imposé au plugin.
