@@ -113,7 +113,8 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
         .with_files(FileIndex::start(PathBuf::from(&info.cwd)))
         .with_theme(interface.theme)
         .with_keymap(interface.keymap)
-        .with_shell(harness.shell());
+        .with_shell(harness.shell())
+        .with_commands(harness.commands());
     // What the host learns after the start: the servers, the preflight, the outcome of `/login`.
     let (updates, news) = mpsc::unbounded_channel();
     let store = AuthStore::new(AuthStore::default_path());

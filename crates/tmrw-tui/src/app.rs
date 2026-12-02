@@ -27,6 +27,7 @@ use crate::permission::{
 };
 use crate::picker::{Choice as Picked, Picker};
 use crate::shell::{self, Shell, ShellOutput, ShellRun};
+use crate::skills::{self, Expanded, SlashCommands};
 use crate::slash::{self, Dispatch};
 use crate::statusline::{Context, Snapshot, StatusCommand, StatusLine, Styled};
 use crate::suggest::Suggestions;
@@ -164,6 +165,12 @@ pub struct App {
     keymap: Keymap,
     /// What runs the commands typed after `!`, when the host has one.
     shell: Option<Arc<dyn Shell>>,
+    /// The skills and commands of the session, which `/name` invokes.
+    commands: Option<Arc<dyn SlashCommands>>,
+    /// A `/name` prompt sent, which the loop has not started loading.
+    to_expand: Option<String>,
+    /// The images of the `/name` prompt the host loads.
+    expanding: Option<Vec<ImageSource>>,
     /// What `/login` and `/logout` act on, when the host has logins.
     login: Option<Arc<dyn Login>>,
     /// What `/mcp` acts on, when the host has MCP servers.
@@ -227,6 +234,9 @@ impl App {
             theme: Theme::default(),
             keymap: Keymap::default(),
             shell: None,
+            commands: None,
+            to_expand: None,
+            expanding: None,
             login: None,
             mcp: None,
             awaiting_code: false,
@@ -267,6 +277,20 @@ impl App {
     pub fn with_shell(mut self, shell: Arc<dyn Shell>) -> Self {
         self.shell = Some(shell);
         self
+    }
+
+    /// Gives `/name` the skills and commands of the session.
+    #[must_use]
+    pub fn with_commands(mut self, commands: Arc<dyn SlashCommands>) -> Self {
+        self.commands = Some(commands);
+        self
+    }
+
+    /// Whether `name` is a skill or command of the session.
+    pub(crate) fn knows_command(&self, name: &str) -> bool {
+        self.commands
+            .as_ref()
+            .is_some_and(|commands| commands.knows(name))
     }
 
     /// Gives `/login` and `/logout` the logins of the host.
@@ -743,6 +767,13 @@ impl App {
         if let Some(workspace) = &self.workspace {
             workspace.begin_turn();
         }
+        // A skill or command: the host loads it, away from the screen's thread, since its body
+        // may run commands.
+        if skills::invoked(&text).is_some_and(|name| self.knows_command(name)) {
+            self.to_expand = Some(text);
+            self.expanding = Some(images);
+            return None;
+        }
         // The files the prompt mentions go after it, the notes before it. Reading the files is
         // left to the loop, which does it away from the screen's thread.
         if !mentions::mentioned(&text).is_empty() {
@@ -763,6 +794,27 @@ impl App {
             format!("{}\n\n{text}", notes.collect::<Vec<_>>().join("\n"))
         };
         Command::Prompt { text, images }
+    }
+
+    /// The `/name` prompt to load, once, with what loads it and the session it is for.
+    pub(crate) fn take_expansion(&mut self) -> Option<(String, Arc<dyn SlashCommands>, String)> {
+        let commands = self.commands.clone()?;
+        let text = self.to_expand.take()?;
+        Some((text, commands, self.header.session_id.clone()))
+    }
+
+    /// The host loaded the `/name` prompt: what the model gets goes out, or the answer shows and
+    /// the turn ends. `None` when the agent stopped in the meantime, or nothing waited.
+    pub(crate) fn finish_expansion(&mut self, expanded: Expanded) -> Option<Command> {
+        let images = self.expanding.take()?;
+        match expanded {
+            Expanded::Prompt(text) => (!self.stopped).then(|| self.prompt(text, images)),
+            Expanded::Local(text) => {
+                self.notice(Level::Info, text);
+                self.turn_started = None;
+                None
+            }
+        }
     }
 
     /// The reading of mentioned files to start, once.
@@ -1841,6 +1893,58 @@ mod tests {
 
     fn with_shell() -> App {
         app().with_shell(Arc::new(Silent))
+    }
+
+    /// Knows `greet`, and `inner`, which answers without the model.
+    #[derive(Debug)]
+    struct Greeter;
+
+    impl SlashCommands for Greeter {
+        fn knows(&self, name: &str) -> bool {
+            matches!(name, "greet" | "inner")
+        }
+
+        fn expand(
+            &self,
+            text: &str,
+            session: &str,
+        ) -> futures::future::BoxFuture<'static, Expanded> {
+            let expanded = match text {
+                "/inner" => Expanded::Local("model only".into()),
+                _ => Expanded::Prompt(format!("loaded {text} in {session}")),
+            };
+            Box::pin(async move { expanded })
+        }
+    }
+
+    #[test]
+    fn a_skill_the_session_knows_is_loaded_by_the_host_before_it_goes() {
+        let mut screen = app().with_commands(Arc::new(Greeter));
+        type_text(&mut screen, "/greet Bob");
+
+        assert_eq!(
+            screen.apply(Action::Submit),
+            None,
+            "the host loads it first"
+        );
+        let (text, commands, session) = screen.take_expansion().expect("the loop starts it");
+        assert_eq!(text, "/greet Bob");
+        assert!(screen.take_expansion().is_none(), "once");
+        let expanded = futures::executor::block_on(commands.expand(&text, &session));
+        let Some(Command::Prompt { text, .. }) = screen.finish_expansion(expanded) else {
+            panic!("a prompt goes out");
+        };
+        assert_eq!(text, "loaded /greet Bob in 0123456789abcdef");
+
+        let mut inner = app().with_commands(Arc::new(Greeter));
+        type_text(&mut inner, "/inner");
+        inner.apply(Action::Submit);
+        assert!(inner.take_expansion().is_some());
+        assert_eq!(
+            inner.finish_expansion(Expanded::Local("model only".into())),
+            None
+        );
+        assert!(!inner.is_running());
     }
 
     fn output(ok: bool, text: &str) -> ShellOutput {

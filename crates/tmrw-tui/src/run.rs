@@ -18,6 +18,7 @@ use crate::conversation::Level;
 use crate::host::{Opened, SessionHost, Switch};
 use crate::mentions;
 use crate::shell::{Shell, ShellOutput};
+use crate::skills::{Expanded, SlashCommands};
 use crate::statusline::{StatusCommand, Styled};
 use crate::terminal::{self, TerminalGuard};
 use crate::workspace::{Job, JobOutcome, Workspace};
@@ -84,6 +85,9 @@ async fn drive<W: Write>(
     if let Some(job) = app.take_mentions() {
         start_mentions(job, done.clone());
     }
+    if let Some((text, commands, session)) = app.take_expansion() {
+        start_expansion(&text, commands.as_ref(), &session, done.clone());
+    }
     loop {
         terminal.draw(|frame| view::render(app, frame))?;
         if app.should_quit() {
@@ -121,6 +125,7 @@ async fn drive<W: Write>(
                 }
                 Finished::Status(text) => app.finish_status(text),
                 Finished::Mentions(text) => command = app.finish_mentions(text),
+                Finished::Expanded(expanded) => command = app.finish_expansion(expanded),
             },
             Some((switch, result)) = arrivals.recv() => {
                 opening = false;
@@ -167,6 +172,9 @@ async fn drive<W: Write>(
         if let Some(job) = app.take_mentions() {
             start_mentions(job, done.clone());
         }
+        if let Some((text, commands, session)) = app.take_expansion() {
+            start_expansion(&text, commands.as_ref(), &session, done.clone());
+        }
         if app.take_shell_abort()
             && let Some(task) = shell_task.take()
         {
@@ -195,6 +203,21 @@ enum Finished {
     Status(Option<Styled>),
     /// The prompt with the files it mentions.
     Mentions(String),
+    /// The `/name` prompt the host loaded.
+    Expanded(Expanded),
+}
+
+/// Has the host load a `/name` prompt, and sends what it made of it to `done`.
+fn start_expansion(
+    text: &str,
+    commands: &dyn SlashCommands,
+    session: &str,
+    done: UnboundedSender<Finished>,
+) {
+    let expansion = commands.expand(text, session);
+    tokio::spawn(async move {
+        let _ = done.send(Finished::Expanded(expansion.await));
+    });
 }
 
 /// Reads the files a prompt mentions on a blocking thread, so that the disk does not stop the

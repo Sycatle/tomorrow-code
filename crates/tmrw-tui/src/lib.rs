@@ -24,6 +24,7 @@ mod permission;
 mod picker;
 mod run;
 mod shell;
+mod skills;
 mod slash;
 mod statusline;
 mod suggest;
@@ -47,6 +48,7 @@ pub use permission::{
 };
 pub use run::run;
 pub use shell::{Shell, ShellOutput};
+pub use skills::{Expanded, SlashCommands};
 pub use statusline::StatusCommand;
 pub use theme::Theme;
 pub use workspace::{DiffScope, Undo, Workspace};

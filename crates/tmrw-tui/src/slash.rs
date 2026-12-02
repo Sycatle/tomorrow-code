@@ -78,6 +78,8 @@ pub(crate) fn dispatch(app: &mut App, line: &str) -> Dispatch {
             command.run(app, args);
             Dispatch::Ran
         }
+        // A skill or command of the session: it goes as a prompt, which the host loads.
+        None if app.knows_command(name) => Dispatch::Prompt,
         None => {
             let known: Vec<String> = COMMANDS
                 .iter()

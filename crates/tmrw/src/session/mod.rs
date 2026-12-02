@@ -7,6 +7,7 @@
 //! core (MCP servers, background commands), in the background when the client asks for it. The
 //! [`Harness`] assembles the core from them.
 
+mod commands;
 mod hooks;
 mod interface;
 mod judge;
@@ -39,10 +40,11 @@ use tmrw_store::Writer;
 use tmrw_tools::{
     Checkpoints, Expansion, ExtensionRoots, ShadowRepo, Skills, StructuredOutput, TaskBoards, Tool,
 };
-use tmrw_tui::{Level, McpServers, SessionHost, Shell, Update, Workspace};
+use tmrw_tui::{Level, McpServers, SessionHost, Shell, SlashCommands, Update, Workspace};
 use tokio::sync::{mpsc, watch};
 
 use crate::cli::{Cli, LoginProvider, PermissionMode, PermissionPrompts};
+use commands::SessionCommands;
 use hooks::{HookLog, HookSources, ToolHooks};
 pub use interface::Interface;
 pub use permissions::{Audience, Permissions};
@@ -135,9 +137,7 @@ pub struct Harness {
     /// Runs the commands the user types after `!`, with the permissions and the sandbox of Bash.
     shell: UserShell,
     /// The skills and commands the user invokes with `/name`.
-    skills: Skills,
-    /// Runs the `!` commands of their bodies.
-    skill_shell: SkillShell,
+    commands: SessionCommands,
     /// The hook runs a headless `stream-json` run prints.
     hook_log: Option<Arc<HookLog>>,
 }
@@ -353,7 +353,10 @@ impl Harness {
             bash.clone(),
             &Guard::new(&permissions, ToolHooks::default()),
         ));
-        let skill_shell = SkillShell::new(bash.clone(), permissions.clone());
+        let slash_commands = SessionCommands::new(
+            skills.clone(),
+            Arc::new(SkillShell::new(bash.clone(), permissions.clone())),
+        );
         // Plan mode: its files beside the user's settings, as Claude Code's are in `~/.claude`.
         let plans_dir = tmrw_dir.as_ref().map(|dir| dir.join("plans"));
         let plans = Arc::new(planning::Plans::new(plans_dir, permissions.clone()));
@@ -482,8 +485,7 @@ impl Harness {
                 permissions,
                 switcher,
                 shell,
-                skills,
-                skill_shell,
+                commands: slash_commands,
                 hook_log,
             },
             connection: Connection { commands, events },
@@ -533,7 +535,12 @@ impl Harness {
     /// A prompt as the model gets it: `/name args` loads the skill or command `name` of the
     /// session `session`, as Claude Code does.
     pub async fn expand(&self, prompt: &str, session: &str) -> Expansion {
-        self.skills.expand(prompt, session, &self.skill_shell).await
+        self.commands.expand(prompt, session).await
+    }
+
+    /// What loads the skills and commands the terminal client invokes with `/name`.
+    pub fn commands(&self) -> Arc<dyn SlashCommands> {
+        Arc::new(self.commands.clone())
     }
 
     /// The error that stopped the journal from recording, once.
