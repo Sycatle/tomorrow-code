@@ -415,3 +415,69 @@ async fn a_loaded_skill_grants_its_tools_effort_and_model_for_the_turn() {
     assert_eq!(turns.current("s1"), ship);
     assert_eq!(turns.current("s2"), TurnGrants::default());
 }
+
+#[test]
+fn a_skill_with_paths_is_offered_once_the_session_touches_a_file_they_match() {
+    let project = tempfile::tempdir().unwrap();
+    let local = project.path().join(".claude/skills");
+    write(
+        &local,
+        "rust",
+        "---\ndescription: Rust rules\npaths:\n  - src/**/*.rs\n---\nR.\n",
+    );
+    write(&local, "plain", "---\ndescription: P\n---\nP.\n");
+    let skills = Skills::load(&ExtensionRoots::new(project.path(), &[]));
+    assert!(skills.find("rust").is_none());
+    assert_eq!(skills.listing(), "- plain: P");
+
+    let nothing = skills.touched(Path::new("README.md"), project.path());
+    let arrived = skills.touched(&project.path().join("src/lib/a.rs"), project.path());
+    let again = skills.touched(Path::new("src/b.rs"), project.path());
+
+    assert_eq!(nothing.reminder(), None);
+    assert_eq!(
+        arrived.reminder().unwrap(),
+        format!("{}\n- rust: Rust rules", arrivals::ALSO_AVAILABLE)
+    );
+    assert!(skills.find("rust").is_some());
+    assert_eq!(again.reminder(), None);
+    assert_eq!(
+        skills.listing(),
+        "- plain: P",
+        "the listing does not change"
+    );
+}
+
+#[test]
+fn the_skills_of_a_subfolder_arrive_when_a_file_under_it_is_touched_and_come_back_on_resume() {
+    let project = tempfile::tempdir().unwrap();
+    write(
+        &project.path().join("packages/web/.claude/skills"),
+        "deploy",
+        "---\ndescription: Ship the web app\n---\nD.\n",
+    );
+    let skills = Skills::load(&ExtensionRoots::new(project.path(), &[]));
+    assert!(skills.find("packages/web:deploy").is_none());
+
+    let arrived = skills.touched(Path::new("packages/web/src/app.ts"), project.path());
+
+    let notice = arrived.reminder().unwrap();
+    assert_eq!(
+        notice,
+        format!(
+            "New skills discovered in packages/web/.claude/skills, now available via the Skill \
+             tool:\n- packages/web:deploy\n\n{}\n- packages/web:deploy: Ship the web app",
+            arrivals::ALSO_AVAILABLE
+        )
+    );
+    assert!(skills.find("packages/web:deploy").is_some());
+    let resumed = Skills::load(&ExtensionRoots::new(project.path(), &[]));
+    resumed.recall(&notice, project.path());
+    assert!(resumed.find("packages/web:deploy").is_some());
+    let again = resumed.touched(Path::new("packages/web/src/app.ts"), project.path());
+    assert_eq!(
+        again.reminder(),
+        None,
+        "a folder found before is not told again"
+    );
+}

@@ -1,5 +1,6 @@
 //! What the session tells the model after each step: the reminders of plan mode, those of the
-//! instruction files, then the names of the deferred tools that have joined.
+//! instruction files, the skills that join the session, then the names of the deferred tools
+//! that have joined.
 
 use std::path::PathBuf;
 
@@ -7,17 +8,55 @@ use serde_json::Value;
 use tmrw_context::{Changes, Nested};
 use tmrw_core::{Recalled, Reminders, Step};
 use tmrw_provider::ContentBlock;
-use tmrw_tools::DeferredAnnouncer;
+use tmrw_tools::{DeferredAnnouncer, Skills};
+
+use super::permissions::Permissions;
+
+/// The files the calls of the model touch: those it reads or writes, once their call succeeded.
+#[derive(Default)]
+struct Touched {
+    /// The files the calls of the last message touch, by call.
+    calls: Vec<(String, PathBuf)>,
+    /// The files the calls that succeeded touched, not taken yet.
+    files: Vec<PathBuf>,
+}
+
+impl Touched {
+    fn called(&mut self, id: &str, tool: &str, input: &Value) {
+        let key = match tool {
+            "Read" | "Edit" | "Write" | "MultiEdit" => "file_path",
+            "NotebookEdit" => "notebook_path",
+            _ => return,
+        };
+        if let Some(path) = input.get(key).and_then(Value::as_str) {
+            self.calls.push((id.to_owned(), PathBuf::from(path)));
+        }
+    }
+
+    /// A call whose result is an error touched nothing.
+    fn answered(&mut self, results: &[ContentBlock]) {
+        for (id, path) in std::mem::take(&mut self.calls) {
+            let succeeded = results.iter().any(|block| {
+                matches!(block, ContentBlock::ToolResult { tool_use_id, is_error: false, .. }
+                    if **tool_use_id == *id)
+            });
+            if succeeded {
+                self.files.push(path);
+            }
+        }
+    }
+
+    fn take(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.files)
+    }
+}
 
 /// The instruction files the session meets as it runs: those under the files the model reads or
 /// writes, and the changes to those of the context message, told after the next prompt.
 pub struct InstructionReminders {
     nested: Nested,
     changes: Changes,
-    /// The files the calls of the last message touch, by call.
-    calls: Vec<(String, PathBuf)>,
-    /// The files the calls that succeeded touched, not told yet.
-    touched: Vec<PathBuf>,
+    touched: Touched,
 }
 
 impl InstructionReminders {
@@ -32,8 +71,7 @@ impl InstructionReminders {
         Self {
             nested,
             changes,
-            calls: Vec::new(),
-            touched: Vec::new(),
+            touched: Touched::default(),
         }
     }
 }
@@ -44,33 +82,70 @@ impl Reminders for InstructionReminders {
         if let Step::Prompt(_) = step {
             parts.extend(self.changes.check());
         }
-        for file in std::mem::take(&mut self.touched) {
+        for file in self.touched.take() {
             parts.extend(self.nested.read(&file));
         }
         (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
 
     fn called(&mut self, id: &str, tool: &str, input: &Value) {
-        let key = match tool {
-            "Read" | "Edit" | "Write" | "MultiEdit" => "file_path",
-            "NotebookEdit" => "notebook_path",
-            _ => return,
-        };
-        if let Some(path) = input.get(key).and_then(Value::as_str) {
-            self.calls.push((id.to_owned(), PathBuf::from(path)));
-        }
+        self.touched.called(id, tool, input);
     }
 
     fn answered(&mut self, results: &[ContentBlock]) {
-        for (id, path) in std::mem::take(&mut self.calls) {
-            let succeeded = results.iter().any(|block| {
-                matches!(block, ContentBlock::ToolResult { tool_use_id, is_error: false, .. }
-                    if **tool_use_id == *id)
-            });
-            if succeeded {
-                self.touched.push(path);
+        self.touched.answered(results);
+    }
+}
+
+/// The skills that join the session as the model touches files, as in Claude Code: those whose
+/// `paths` match a file, and those of the `skills` folders of the subfolders of the working
+/// directory. Those that grant tools or add hooks need approval, as the others do.
+pub struct SkillReminders {
+    skills: Skills,
+    cwd: PathBuf,
+    permissions: Permissions,
+    touched: Touched,
+}
+
+impl SkillReminders {
+    /// The reminders of a conversation whose past is `past`: the skills it was told of are
+    /// available again.
+    pub fn new(skills: Skills, cwd: PathBuf, permissions: Permissions, past: &[Recalled]) -> Self {
+        for recalled in past {
+            if let Recalled::Notice(text) = recalled {
+                skills.recall(text, &cwd);
             }
         }
+        Self {
+            skills,
+            cwd,
+            permissions,
+            touched: Touched::default(),
+        }
+    }
+}
+
+impl Reminders for SkillReminders {
+    fn after(&mut self, _: Step<'_>) -> Option<String> {
+        let parts = self
+            .touched
+            .take()
+            .into_iter()
+            .filter_map(|file| {
+                let arrived = self.skills.touched(&file, &self.cwd);
+                self.permissions.gate_skills(arrived.gated());
+                arrived.reminder()
+            })
+            .collect::<Vec<_>>();
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
+
+    fn called(&mut self, id: &str, tool: &str, input: &Value) {
+        self.touched.called(id, tool, input);
+    }
+
+    fn answered(&mut self, results: &[ContentBlock]) {
+        self.touched.answered(results);
     }
 }
 

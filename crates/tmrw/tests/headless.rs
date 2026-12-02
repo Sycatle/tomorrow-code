@@ -4270,3 +4270,75 @@ async fn a_permission_prompt_tool_no_server_has_is_refused_like_claude() {
     );
     assert!(provider.requests().is_empty());
 }
+
+#[tokio::test]
+async fn the_skills_of_a_subfolder_join_the_session_once_a_file_under_it_is_read() {
+    let sandbox = Sandbox::new();
+    let package = sandbox.work().join("packages/web");
+    let skill = package.join(".claude/skills/deploy/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(
+        &skill,
+        "---\ndescription: Ship the web app\n---\nDeploy it.\n",
+    )
+    .unwrap();
+    std::fs::write(package.join("app.ts"), "export {}").unwrap();
+    // The session offers the `Skill` tool when it starts with a skill.
+    let review = sandbox.work().join(".claude/skills/review/SKILL.md");
+    std::fs::create_dir_all(review.parent().unwrap()).unwrap();
+    std::fs::write(&review, "---\ndescription: Review\n---\nReview it.\n").unwrap();
+    let provider = Scripted::declaring(
+        vec![
+            tool_reply(
+                "toolu_1",
+                "Read",
+                json!({ "file_path": package.join("app.ts").display().to_string() }),
+            ),
+            tool_reply(
+                "toolu_2",
+                "Skill",
+                json!({ "skill": "packages/web:deploy" }),
+            ),
+            text_reply("done"),
+        ],
+        Capabilities {
+            system_messages: true,
+            ..Capabilities::default()
+        },
+    );
+
+    let outcome = sandbox
+        .run(
+            &["ship", "--output-format", "stream-json", "--verbose"],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert!(
+        !system_texts(&requests[0])
+            .iter()
+            .any(|text| text.contains("packages/web:deploy"))
+    );
+    assert!(
+        system_texts(&requests[1]).iter().any(|text| text.contains(
+            "New skills discovered in packages/web/.claude/skills, now available via the Skill \
+             tool:\n- packages/web:deploy"
+        )),
+        "{:?}",
+        system_texts(&requests[1])
+    );
+    let loaded = outcome
+        .claude_lines()
+        .iter()
+        .flat_map(|line| {
+            line["message"]["content"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .find(|block| block["tool_use_id"] == "toolu_2")
+        .unwrap();
+    assert_ne!(loaded["is_error"], true, "{loaded}");
+}

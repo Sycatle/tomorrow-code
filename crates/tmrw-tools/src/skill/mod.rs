@@ -4,6 +4,7 @@
 //! user. The model loads them with the [`Skill`] tool, the user with `/name args`
 //! ([`Skills::expand`]).
 
+mod arrivals;
 mod body;
 mod plugin;
 mod slash;
@@ -11,7 +12,7 @@ mod tool;
 mod turn;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use serde_json::Value;
 use tmrw_provider::Effort;
@@ -19,6 +20,7 @@ use tmrw_provider::Effort;
 use crate::plugin::{PluginParts, PluginVars};
 use crate::task::{Field, parse_header, split_top_level};
 
+pub use arrivals::Arrived;
 pub use body::{Injector, Refusal};
 pub use slash::Expansion;
 pub use tool::{LoadedSkill, Skill};
@@ -59,6 +61,9 @@ pub struct SkillDef {
     effort: Option<Effort>,
     /// `model`: the model of the rest of the turn; `inherit`, or none, keeps the session's.
     model: Option<String>,
+    /// `paths`: the files, in the syntax of `.gitignore` from the working directory, one of which
+    /// the session must touch before the skill is available.
+    paths: Vec<String>,
     /// The `hooks` of the frontmatter, as JSON: they run once the skill is invoked.
     hooks: Option<Value>,
     /// Another name it answers to: a plugin skill's own `name`, beside the one its folder gives.
@@ -123,6 +128,7 @@ impl SkillDef {
             // An effort Claude Code does not know is dropped; tmrw takes no number of tokens.
             effort: text_of("effort").and_then(|effort| effort.parse().ok()),
             model: text_of("model").filter(|model| !model.eq_ignore_ascii_case("inherit")),
+            paths: conditional_paths(list_of("paths")),
             hooks: crate::yaml::nested(&header, "hooks"),
             alias: None,
             plugin: None,
@@ -149,6 +155,30 @@ impl SkillDef {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The skill of a subfolder `prefix` of the working directory: named `prefix:name`, as
+    /// Claude Code lists it. Its hooks wait, as those of the project's files do.
+    fn scoped(self, prefix: &str) -> Self {
+        Self {
+            name: format!("{prefix}:{}", self.name),
+            alias: None,
+            hooks: None,
+            ..self
+        }
+    }
+
+    /// Its line in a listing of the `Skill` tool.
+    fn listing_line(&self) -> String {
+        match &self.alias {
+            Some(alias) => format!("- {} ({alias}): {}", self.name, self.description),
+            None => format!("- {}: {}", self.name, self.description),
+        }
+    }
+
+    /// Whether it waits for a file its `paths` match.
+    pub(crate) fn is_conditional(&self) -> bool {
+        !self.paths.is_empty()
     }
 
     /// The other name it answers to, if any.
@@ -295,11 +325,14 @@ impl ExtensionRoots {
 }
 
 /// The skills and commands of a session, by name. Cheap to clone: the tools of each conversation
-/// share one list.
+/// share one list, and what joins it later.
 #[derive(Debug, Clone, Default)]
 pub struct Skills {
     /// Sorted by name: the listing is part of the tool description, the same from run to run.
     defs: Arc<Vec<SkillDef>>,
+    /// The skills that join the session as it touches files: none join the empty list of
+    /// `--disable-slash-commands`.
+    later: Option<Arc<RwLock<arrivals::Later>>>,
 }
 
 impl Skills {
@@ -324,22 +357,80 @@ impl Skills {
         kept.sort_by(|a, b| a.name.cmp(&b.name));
         Self {
             defs: Arc::new(kept),
+            later: Some(Arc::default()),
         }
     }
 
+    fn later(&self) -> Option<RwLockReadGuard<'_, arrivals::Later>> {
+        let later = self.later.as_ref()?;
+        Some(
+            later
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
+
+    fn later_mut(&self) -> Option<RwLockWriteGuard<'_, arrivals::Later>> {
+        let later = self.later.as_ref()?;
+        Some(
+            later
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
+
+    /// The skills and commands the session started with, those that wait for a file included.
     pub fn iter(&self) -> impl Iterator<Item = &SkillDef> {
         self.defs.iter()
     }
 
-    /// The definition named `name`, or that answers to it.
-    pub fn find(&self, name: &str) -> Option<&SkillDef> {
-        self.defs
-            .iter()
-            .find(|def| def.name == name)
-            .or_else(|| self.defs.iter().find(|def| def.answers_to(name)))
+    /// Those the session started with that are available from the start: the listing of the
+    /// `Skill` tool and of the `system/init` line.
+    pub(crate) fn at_start(&self) -> impl Iterator<Item = &SkillDef> {
+        self.defs.iter().filter(|def| !def.is_conditional())
     }
 
-    /// Whether the model may load one of them: the session then offers the [`Skill`] tool.
+    /// The listing of the `Skill` tool: those available from the start the model may load.
+    pub(crate) fn listing(&self) -> String {
+        self.at_start()
+            .filter(|def| def.is_model_invocable())
+            .map(SkillDef::listing_line)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The definition named `name`, or that answers to it, when it is available.
+    pub fn find(&self, name: &str) -> Option<SkillDef> {
+        let later = self.later();
+        let available = |def: &&SkillDef| {
+            !def.is_conditional() || later.as_ref().is_some_and(|l| l.is_activated(&def.name))
+        };
+        let found = || later.iter().flat_map(|later| later.found());
+        let all = || self.defs.iter().filter(available).chain(found());
+        all()
+            .find(|def| def.name == name)
+            .or_else(|| all().find(|def| def.answers_to(name)))
+            .cloned()
+    }
+
+    /// What touching `file` brings, `cwd` being the working directory: the skills whose `paths`
+    /// match it, and those of the folders between it and `cwd`. Each arrives once.
+    pub fn touched(&self, file: &Path, cwd: &Path) -> Arrived {
+        self.later_mut()
+            .map(|mut later| later.touch(&self.defs, file, cwd))
+            .unwrap_or_default()
+    }
+
+    /// Takes again the skills that a past `notice` of the conversation made available
+    /// (`--continue`, `--resume`).
+    pub fn recall(&self, notice: &str, cwd: &Path) {
+        if let Some(mut later) = self.later_mut() {
+            later.recall(notice, cwd);
+        }
+    }
+
+    /// Whether the model may load one of them, now or once a file is touched: the session then
+    /// offers the [`Skill`] tool.
     pub fn any_for_model(&self) -> bool {
         self.defs.iter().any(SkillDef::is_model_invocable)
     }
@@ -356,8 +447,7 @@ impl Skills {
     }
 
     fn user_names(&self, keep: impl Fn(&SkillDef) -> bool) -> Vec<String> {
-        self.defs
-            .iter()
+        self.at_start()
             .filter(|def| def.user_invocable && keep(def))
             .map(|def| def.name.clone())
             .collect()
@@ -379,6 +469,20 @@ impl Skills {
             .iter_mut()
             .filter_map(|def| def.hold_back_hooks(dir))
             .collect()
+    }
+}
+
+/// `paths` as Claude Code keeps them: a trailing `/**` dropped, and none at all when they all
+/// match everything.
+fn conditional_paths(paths: Vec<String>) -> Vec<String> {
+    let paths = paths
+        .into_iter()
+        .map(|path| path.strip_suffix("/**").map(str::to_owned).unwrap_or(path))
+        .filter(|path| !path.is_empty())
+        .collect::<Vec<_>>();
+    match paths.iter().all(|path| path == "**") {
+        true => Vec::new(),
+        false => paths,
     }
 }
 

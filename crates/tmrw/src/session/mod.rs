@@ -453,6 +453,8 @@ impl Harness {
             }
             Audience::Headless => vec![planning::ENTER, planning::EXIT],
         };
+        let (reminded_skills, reminded_cwd, reminded_permissions) =
+            (skills.clone(), env.cwd.clone(), permissions.clone());
         let selection = ToolSelection::new(cli.tools.as_deref(), &cli.disallowed_tools);
         let deferred = services.deferred();
         let offered = selection.clone();
@@ -466,6 +468,12 @@ impl Harness {
                 Box::new(reminders::InstructionReminders::new(
                     followed.nested.clone(),
                     followed.changes.clone(),
+                    past,
+                )),
+                Box::new(reminders::SkillReminders::new(
+                    reminded_skills.clone(),
+                    reminded_cwd.clone(),
+                    reminded_permissions.clone(),
                     past,
                 )),
                 Box::new(reminders::DeferredReminders::new(

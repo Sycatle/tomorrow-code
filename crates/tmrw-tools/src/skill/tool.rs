@@ -105,7 +105,7 @@ impl Skill {
         let def = self.skills.find(name).ok_or_else(|| {
             let known = self
                 .skills
-                .iter()
+                .at_start()
                 .filter(|def| def.is_model_invocable())
                 .map(|def| def.name())
                 .collect::<Vec<_>>();
@@ -143,16 +143,7 @@ struct Input {
 
 impl Tool for Skill {
     fn spec(&self) -> ToolSpec {
-        let listing = self
-            .skills
-            .iter()
-            .filter(|def| def.is_model_invocable())
-            .map(|def| match def.alias() {
-                Some(alias) => format!("- {} ({alias}): {}", def.name(), def.description()),
-                None => format!("- {}: {}", def.name(), def.description()),
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let listing = self.skills.listing();
         ToolSpec {
             defer_loading: false,
             name: "Skill".into(),

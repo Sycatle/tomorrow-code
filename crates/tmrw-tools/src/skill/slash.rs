@@ -49,7 +49,7 @@ impl Skills {
 
     /// The skill or command that `text` invokes, when the user may invoke it, and its
     /// arguments.
-    pub fn invoked<'a>(&self, text: &'a str) -> Option<(&SkillDef, &'a str)> {
+    pub fn invoked<'a>(&self, text: &'a str) -> Option<(SkillDef, &'a str)> {
         let (name, args) = parse(text)?;
         let def = self.find(name).filter(|def| def.is_user_invocable())?;
         Some((def, args))
