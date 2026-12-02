@@ -132,6 +132,7 @@ impl Judge for HookJudge {
                 disallowed_tools: Vec::new(),
                 model: judgement.model.as_deref().map(Self::named),
                 hooks: None,
+                cache_ttl: None,
                 file: None,
             },
             description: "hook".into(),

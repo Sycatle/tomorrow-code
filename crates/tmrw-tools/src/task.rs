@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tmrw_provider::ToolSpec;
+use tmrw_provider::{PromptCacheTtl, ToolSpec};
 use tokio::sync::Notify;
 
 use crate::plugin::PluginParts;
@@ -67,6 +67,9 @@ pub struct AgentDef {
     pub model: Option<String>,
     /// The `hooks` of the frontmatter, as JSON: they run while the agent does.
     pub hooks: Option<Value>,
+    /// `experimental.cacheTtl` of the frontmatter: the lifetime of the cache entries of its
+    /// conversation, when the settings of subagents set none.
+    pub cache_ttl: Option<PromptCacheTtl>,
     /// The file the agent comes from; `None` for a built-in one.
     pub file: Option<PathBuf>,
 }
@@ -122,6 +125,7 @@ pub fn builtin_agents() -> Vec<AgentDef> {
         disallowed_tools: NO_EDITS.map(String::from).to_vec(),
         model: None,
         hooks: None,
+        cache_ttl: None,
         file: None,
     };
     vec![
@@ -142,6 +146,7 @@ pub fn builtin_agents() -> Vec<AgentDef> {
             disallowed_tools: Vec::new(),
             model: None,
             hooks: None,
+            cache_ttl: None,
             file: None,
         },
         read_only(
@@ -284,6 +289,7 @@ impl<'a> AgentFile<'a> {
             disallowed_tools: self.list_of("disallowedTools").unwrap_or_default(),
             model: self.text_of("model"),
             hooks: crate::yaml::nested(&self.header, "hooks"),
+            cache_ttl: cache_ttl(&self.header),
             prompt: self.prompt,
             file: None,
         }
@@ -356,6 +362,19 @@ fn plugin_agent(parts: &PluginParts, path: &Path, namespace: &[String]) -> Optio
     def.hooks = None;
     def.file = Some(path.to_path_buf());
     Some(def)
+}
+
+/// `experimental.cacheTtl`, `5m` or `1h`: Claude Code reads the key without its case, dashes or
+/// underscores (`cache_ttl`, `cache-ttl`).
+fn cache_ttl(header: &[&str]) -> Option<PromptCacheTtl> {
+    let experimental = crate::yaml::nested(header, "experimental")?;
+    let (_, value) = experimental.as_object()?.iter().find(|(key, _)| {
+        key.chars()
+            .filter(|c| !matches!(c, '-' | '_'))
+            .map(|c| c.to_ascii_lowercase())
+            .eq("cachettl".chars())
+    })?;
+    PromptCacheTtl::parse(value.as_str()?)
 }
 
 pub(crate) enum Field {
@@ -1114,6 +1133,7 @@ mod tests {
             disallowed_tools: disallowed.iter().map(|s| s.to_string()).collect(),
             model: None,
             hooks: None,
+            cache_ttl: None,
             file: None,
         }
     }
@@ -1142,6 +1162,32 @@ mod tests {
         assert_eq!(agent.tools.unwrap(), ["Read", "Bash"]);
         assert_eq!(agent.disallowed_tools, ["Write", "Edit"]);
         assert_eq!(agent.prompt, "body");
+    }
+
+    #[test]
+    fn the_cache_lifetime_of_an_agent_is_read_from_experimental_whatever_the_case_of_its_key() {
+        let ttl = |experimental: &str| {
+            parse_agent(&format!(
+                "---\nname: a\ndescription: d\nexperimental:\n{experimental}\n---\nbody"
+            ))
+            .unwrap()
+            .cache_ttl
+        };
+        assert_eq!(ttl("  cacheTtl: 1h"), Some(PromptCacheTtl::OneHour));
+        assert_eq!(
+            ttl("  cache_ttl: \"5m\""),
+            Some(PromptCacheTtl::FiveMinutes)
+        );
+        assert_eq!(ttl("  Cache-TTL: 1h"), Some(PromptCacheTtl::OneHour));
+        assert_eq!(ttl("  cacheTtl: 2h"), None);
+        assert_eq!(ttl("  other: 1h"), None);
+        assert_eq!(
+            parse_agent("---\nname: a\ndescription: d\ncacheTtl: 1h\n---\nbody")
+                .unwrap()
+                .cache_ttl,
+            None,
+            "only under experimental"
+        );
     }
 
     #[test]

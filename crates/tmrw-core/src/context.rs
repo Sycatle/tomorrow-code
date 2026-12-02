@@ -260,8 +260,12 @@ impl ContextBudget {
     /// Whether the end of the conversation goes in the long-lived cache entry, for a request over
     /// `history_bytes` bytes at `moment`: the entry holds the conversation, the call writes what
     /// it gained since the last one, and going long writes again the short entries since the
-    /// last long one, unless they expired (ADR 0018).
+    /// last long one, unless they expired (ADR 0018). A lifetime the settings set wins, where the
+    /// cache has a long one.
     pub(crate) fn long_turn(&self, history_bytes: u64, moment: Moment) -> bool {
+        if let Some(ttl) = self.policy.cache_ttl.session() {
+            return ttl.long() && self.cost.prices().write_long().is_some();
+        }
         let unread = match self.tail {
             Some(CachedTail { bytes, long: false }) if !moment.cold => {
                 bytes.saturating_sub(self.long_bytes)
@@ -1226,6 +1230,8 @@ pub(crate) fn json_len(specs: &[ToolSpec]) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use tmrw_provider::PromptCacheTtl;
+
     use super::*;
 
     fn budget() -> ContextBudget {
@@ -1423,6 +1429,32 @@ mod tests {
                 }
             ),
             "a subagent or a command still runs: the session waits on it"
+        );
+    }
+
+    #[test]
+    fn a_lifetime_the_settings_set_wins_over_the_cost_model_where_the_cache_has_a_long_one() {
+        let set = |model: &str, ttl| {
+            let policy = ContextPolicy {
+                cache_ttl: tmrw_context::CacheTtls::new(Some(ttl), None, None),
+                ..ContextPolicy::default()
+            };
+            let mut budget = ContextBudget::new(model, 1_000_000, policy);
+            budget.observe(&usage(100_000), 400_000, long(396_000));
+            budget
+        };
+        let (short_ttl, long_ttl) = (PromptCacheTtl::FiveMinutes, PromptCacheTtl::OneHour);
+        assert!(
+            !set("claude-opus-5-5", short_ttl).long_turn(404_000, Moment::default()),
+            "5m, where the cost model would go long"
+        );
+        assert!(
+            set("claude-opus-5-5", long_ttl).long_turn(44_000_000, Moment::default()),
+            "1h, where the cost model would stay short"
+        );
+        assert!(
+            !set("gpt-5.5", long_ttl).long_turn(404_000, Moment::default()),
+            "no long lifetime to give"
         );
     }
 

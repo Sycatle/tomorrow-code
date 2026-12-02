@@ -376,6 +376,31 @@ pub struct Request {
     pub prewarm: bool,
 }
 
+/// A lifetime the settings give the entries a conversation writes to the cache, in place of the
+/// one the session works out: `5m` or `1h`, as Claude Code's `promptCacheTtl`,
+/// `subagentPromptCacheTtl` and an agent's `experimental.cacheTtl` name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptCacheTtl {
+    FiveMinutes,
+    OneHour,
+}
+
+impl PromptCacheTtl {
+    /// `5m` or `1h`; any other value sets nothing, as in Claude Code.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim() {
+            "5m" => Some(Self::FiveMinutes),
+            "1h" => Some(Self::OneHour),
+            _ => None,
+        }
+    }
+
+    /// Whether the entries take the long lifetime.
+    pub fn long(self) -> bool {
+        self == Self::OneHour
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {

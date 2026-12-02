@@ -729,6 +729,7 @@ mod tests {
                 disallowed_tools: Vec::new(),
                 model: None,
                 hooks: frontmatter,
+                cache_ttl: None,
                 file: Some(config.join("agents/checker.md")),
             }],
         };

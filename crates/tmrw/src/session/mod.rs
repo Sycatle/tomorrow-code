@@ -7,6 +7,7 @@
 //! core (MCP servers, background commands), in the background when the client asks for it. The
 //! [`Harness`] assembles the core from them.
 
+mod cache_ttl;
 mod commands;
 mod file_watch;
 mod hooks;
@@ -331,6 +332,7 @@ impl Harness {
         permissions.gate_skills(extensions.skills.gated());
         let skills = extensions.skills.clone();
         let subagents = crate::settings::subagent_limit(&env.cwd, &env.vars);
+        let cache_ttl = cache_ttl::read(&project_root, config_dir.as_deref(), &env.vars);
         // Made absolute once, so that no `cd` changes which file it is, and sealed: no call may
         // write what the shell runs before each command.
         let env_file = env
@@ -391,12 +393,15 @@ impl Harness {
             None => bash,
         };
         let tool_output = tool_output_budget(&env.cwd, tmrw_dir.as_deref(), bash_chars, warnings);
-        let context_policy = context_policy(
-            &env.cwd,
-            tmrw_dir.as_deref(),
-            audience == Audience::Terminal,
-            warnings,
-        );
+        let context_policy = ContextPolicy {
+            cache_ttl,
+            ..context_policy(
+                &env.cwd,
+                tmrw_dir.as_deref(),
+                audience == Audience::Terminal,
+                warnings,
+            )
+        };
         // The commands the user types are theirs: no hook runs on them.
         let shell = UserShell::new(Guarded::new(
             bash.clone(),
@@ -779,6 +784,7 @@ fn context_policy(
             stagger: settings
                 .stagger_ms
                 .map_or(defaults.stagger, Duration::from_millis),
+            cache_ttl: defaults.cache_ttl,
         },
         Err(error) => {
             warnings.push(format!("{error}: the default context settings apply"));

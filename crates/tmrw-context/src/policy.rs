@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tmrw_provider::PromptCacheTtl;
 
 use crate::{ContextWindow, CostModel, CostParams, PriceOverride, Prices};
 
@@ -50,6 +51,53 @@ impl Default for RelayPolicy {
     }
 }
 
+/// The lifetimes the settings give the cache entries of the end of a conversation, in the order
+/// of Claude Code: `FORCE_PROMPT_CACHING_5M`; then `CLAUDE_CODE_PROMPT_CACHE_TTL` and
+/// `promptCacheTtl` for the main conversation, `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL`,
+/// `subagentPromptCacheTtl` and the agent's own `experimental.cacheTtl` for a subagent; then
+/// `ENABLE_PROMPT_CACHING_1H`. None of them leaves the lifetime to the cost model (ADR 0018); the
+/// shared prefix and the frozen context live an hour either way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CacheTtls {
+    /// What is set for this conversation, before the fallback.
+    own: Option<PromptCacheTtl>,
+    /// What is set for the subagents it launches, before their agent's own.
+    subagents: Option<PromptCacheTtl>,
+    /// `ENABLE_PROMPT_CACHING_1H`, after everything else.
+    fallback: Option<PromptCacheTtl>,
+}
+
+impl CacheTtls {
+    /// The lifetimes of a main conversation: `main` and `subagents` as the variables and the
+    /// settings set them, `fallback` what applies when nothing else does.
+    pub fn new(
+        main: Option<PromptCacheTtl>,
+        subagents: Option<PromptCacheTtl>,
+        fallback: Option<PromptCacheTtl>,
+    ) -> Self {
+        Self {
+            own: main,
+            subagents,
+            fallback,
+        }
+    }
+
+    /// The lifetime of the end of this conversation; `None` lets the cost model choose.
+    pub fn session(&self) -> Option<PromptCacheTtl> {
+        self.own.or(self.fallback)
+    }
+
+    /// The lifetimes of a subagent of this conversation whose agent sets `agent`, which the
+    /// settings of subagents override. Its own subagents follow the same settings.
+    #[must_use]
+    pub fn of_subagent(&self, agent: Option<PromptCacheTtl>) -> Self {
+        Self {
+            own: self.subagents.or(agent),
+            ..*self
+        }
+    }
+}
+
 /// The settings of the context of a session. `None` keeps the default of the model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContextPolicy {
@@ -75,6 +123,8 @@ pub struct ContextPolicy {
     /// How long at most the subagents of a fan-out wait for the request that warms the prefix
     /// they share (`context.fork.stagger_ms`).
     pub stagger: Duration,
+    /// The lifetimes the settings give the cache entries of the conversation's end.
+    pub cache_ttl: CacheTtls,
 }
 
 impl Default for ContextPolicy {
@@ -92,6 +142,7 @@ impl Default for ContextPolicy {
             prices: PriceOverride::default(),
             relay: RelayPolicy::default(),
             stagger: Duration::from_millis(2_000),
+            cache_ttl: CacheTtls::default(),
         }
     }
 }
@@ -132,6 +183,30 @@ impl ContextPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settings_of_subagents_come_before_the_agent_s_own_and_the_fallback_last() {
+        use PromptCacheTtl::{FiveMinutes, OneHour};
+        assert_eq!(CacheTtls::default().session(), None);
+        assert_eq!(CacheTtls::default().of_subagent(None).session(), None);
+
+        let set = CacheTtls::new(Some(FiveMinutes), Some(OneHour), None);
+        assert_eq!(set.session(), Some(FiveMinutes));
+        assert_eq!(set.of_subagent(Some(FiveMinutes)).session(), Some(OneHour));
+        // A subagent's own subagents follow the settings of subagents too.
+        assert_eq!(
+            set.of_subagent(None).of_subagent(None).session(),
+            Some(OneHour)
+        );
+
+        let agent_only = CacheTtls::new(None, None, Some(OneHour));
+        assert_eq!(agent_only.session(), Some(OneHour));
+        assert_eq!(
+            agent_only.of_subagent(Some(FiveMinutes)).session(),
+            Some(FiveMinutes)
+        );
+        assert_eq!(agent_only.of_subagent(None).session(), Some(OneHour));
+    }
 
     #[test]
     fn the_settings_move_the_window_and_the_weights() {

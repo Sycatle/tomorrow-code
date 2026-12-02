@@ -205,6 +205,10 @@ impl SubagentRunner for Subagents {
         let child = self.host.open(&run)?;
         let depth = run.parent.depth + 1;
         let model = resolve_model(run.agent.model.as_deref(), &run.parent.model);
+        let policy = ContextPolicy {
+            cache_ttl: self.context.cache_ttl.of_subagent(run.agent.cache_ttl),
+            ..self.context.clone()
+        };
         let provider = self.host.provider();
         let capabilities = provider.capabilities(&model);
         let id = child.id;
@@ -268,7 +272,7 @@ impl SubagentRunner for Subagents {
             tools,
             provider,
             effort: EffortState::new(effort, None),
-            budget: ContextBudget::new(&model, capabilities.max_context, self.context.clone())
+            budget: ContextBudget::new(&model, capabilities.max_context, policy)
                 .with_provider(&capabilities),
             outputs: ToolOutputs::new(
                 SessionId(id.clone()),
