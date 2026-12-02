@@ -206,13 +206,22 @@ impl RuleFile {
     /// fail the saving of the rule.
     ///
     /// # Errors
-    /// A message for the person: the file cannot be read, understood or written.
+    /// A message for the person: the file cannot be read, understood or written, or it is the
+    /// local file and git tracks it, so that a rule written there would go to the repository.
     pub(super) fn allow(&self, rule: &str) -> Result<(), String> {
         let target = match self.kind {
             RuleFileKind::User => std::fs::canonicalize(&self.path).unwrap_or(self.path.clone()),
             RuleFileKind::Local { .. } => self.path.clone(),
         };
         let shown = self.path.display();
+        if let RuleFileKind::Local { cwd } = &self.kind
+            && tracked(cwd)
+        {
+            return Err(format!(
+                "{shown} is tracked by git, so a rule written there would be shared with the \
+                 repository; untrack it (git rm --cached {IGNORED}) to keep rules in it"
+            ));
+        }
         // A local file that is a link is not read: it is replaced, so that a cloned repository
         // gets neither the content nor the permissions of what it points at copied in.
         let linked = matches!(self.kind, RuleFileKind::Local { .. })
@@ -256,6 +265,20 @@ impl RuleFile {
         }
         Ok(())
     }
+}
+
+/// Whether git tracks the local file of the project in `cwd`. Without git, or outside a
+/// repository, it does not.
+fn tracked(cwd: &Path) -> bool {
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["ls-files", "--error-unmatch", "--", IGNORED])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// Adds the local file to the `.gitignore` of `cwd`, when a git repository holds it and the file
@@ -445,6 +468,35 @@ mod tests {
         );
         assert!(text.find("model") < text.find("permissions"), "{text}");
         assert!(text.contains("/* mine */"), "the comments stay: {text}");
+    }
+
+    #[test]
+    fn a_local_file_that_git_tracks_is_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(args)
+                .output()
+                .is_ok_and(|output| output.status.success())
+        };
+        if !git(&["init", "-q"]) {
+            eprintln!("skipped: git is not installed");
+            return;
+        }
+        let file = dir.path().join(IGNORED);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "{}\n").unwrap();
+        let settings = RuleFile::local(dir.path());
+        // Not tracked yet: the rule is saved.
+        settings.allow("Edit").unwrap();
+        assert!(git(&["add", "-f", IGNORED]));
+
+        let refused = settings.allow("Write").unwrap_err();
+        assert!(refused.contains("is tracked by git"), "{refused}");
+        let kept = std::fs::read_to_string(&file).unwrap();
+        assert!(!kept.contains("Write"), "{kept}");
     }
 
     #[test]
