@@ -8,7 +8,8 @@ Conception : tout le code suit l'ADR 0017 (objet, SOLID, encapsulation) ; un age
 
 ```sh
 cargo fmt --all --check
-nice cargo clippy --workspace --all-targets -- -D warnings
+nice cargo clippy -p <crates du diff> -p tmrw --all-targets -- -D warnings       # avant chaque PR
+nice cargo clippy --workspace --all-targets -- -D warnings                       # une fois par lot de fusions
 nice cargo test -p <crates du diff> -p tmrw --no-fail-fast -- --test-threads=4   # avant chaque PR
 nice cargo test --workspace --no-fail-fast -- --test-threads=4                   # une fois par lot de fusions
 bench/perf.sh                                                                    # une fois par lot de fusions
@@ -17,8 +18,8 @@ pnpm -C web/app check && git diff --exit-code web/app/src/gen  # si web/ ou tmrw
 
 Build : `mold` et `clang` sont requis (`.cargo/config.toml`) ; le profil dev ne garde que les numéros de ligne.
 
-Pas de CI GitHub : la garde de fusion est locale (décision du 2026-12-02). Par PR : fmt, clippy, tests des crates
-touchées et de `tmrw`, relecture ADR 0017 du diff seul. Par lot de fusions : suite complète et `perf.sh`. Les
+Pas de CI GitHub : la garde de fusion est locale (décision du 2026-12-02). Par PR : fmt, clippy et tests des crates
+touchées et de `tmrw`, relecture ADR 0017 du diff seul. Par lot de fusions : clippy du workspace, suite complète et `perf.sh`. Les
 commandes lourdes passent sous `nice`, sans limiter `-j`.
 
 ## Méthode de travail (systématique)
