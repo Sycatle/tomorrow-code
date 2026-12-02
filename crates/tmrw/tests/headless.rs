@@ -175,6 +175,8 @@ struct Sandbox {
 
 impl Sandbox {
     fn new() -> Self {
+        // The sandbox is on by default: the binary is its helper, as in a real run.
+        tmrw_sandbox::set_helper(env!("CARGO_BIN_EXE_tmrw"));
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("work")).unwrap();
         Self { dir }

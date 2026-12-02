@@ -25,11 +25,9 @@ pub(crate) const HTTP_PORT: u16 = 3128;
 pub(crate) const SOCKS_PORT: u16 = 1080;
 const READY: &str = "tmrw-sandbox-relay-ready";
 
-/// To call first in `main`: when the process was started as the helper, runs it and returns its
-/// exit code. `None` means this is a normal start.
-///
-/// The init stage does not return when it succeeds: it becomes the command.
-pub fn run_if_requested() -> Option<u8> {
+/// When the process was started as the helper, runs it and returns its exit code. `None` means
+/// this is a normal start.
+pub(crate) fn run_if_requested() -> Option<u8> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let first = args.first()?.to_str()?;
     match first {

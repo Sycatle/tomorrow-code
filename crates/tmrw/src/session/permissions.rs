@@ -579,8 +579,9 @@ impl Permissions {
     }
 
     /// Puts a call that would ask to `PermissionRequest` hooks first, as Claude Code does, then to
-    /// the person when there is one, else to the prompt tool, and returns the input it runs with. A run outside the sandbox is never put to them:
-    /// no answer grants it.
+    /// the person when there is one, else to the prompt tool, and returns the input it runs with.
+    /// A run outside the sandbox goes to the person alone (ADR 0010): no hook nor prompt tool
+    /// grants `sandbox_escape`, and nobody there means it is refused.
     async fn consult(
         &self,
         tool: &str,
@@ -590,7 +591,10 @@ impl Permissions {
         current: &Path,
     ) -> Result<Value, String> {
         if ask.kind() == AskKind::SandboxEscape {
-            return Err(self.unanswered(ask));
+            return match self.audience.can_ask() {
+                true => self.ask_person(tool, input, ask, None).await,
+                false => Err(self.unanswered(ask)),
+            };
         }
         // The rule the person would be offered, which the hooks are told of too.
         let rule = (!matches!(ask.kind(), AskKind::Protected | AskKind::Plan))
@@ -632,14 +636,25 @@ impl Permissions {
                 _ => Err(self.unanswered(ask)),
             };
         }
+        // An allow rule would not stop the question for a protected path, nor in plan mode: none
+        // is offered.
+        self.ask_person(tool, input, ask, rule).await
+    }
+
+    /// Puts the call to the person, offering `rule` to allow its kind from now on.
+    async fn ask_person(
+        &self,
+        tool: &str,
+        input: Value,
+        ask: &Ask,
+        rule: Option<String>,
+    ) -> Result<Value, String> {
         let question = Question {
             tool: tool.to_owned(),
             agent: None,
             topic: Topic::Call {
                 summary: summarize(tool, &input),
                 reason: ask.reason().to_owned(),
-                // An allow rule would not stop the question for a protected path, nor in plan
-                // mode: none is offered.
                 rule,
             },
         };
@@ -1405,6 +1420,39 @@ mod tests {
         let refusal = admit_with(&no, &p, "Bash", input).await.unwrap_err();
         assert!(refusal.starts_with(DENIED_PREFIX), "{refusal}");
         assert!(refusal.contains("use git show"), "{refusal}");
+    }
+
+    #[tokio::test]
+    async fn leaving_the_sandbox_is_put_to_the_person_alone_with_no_rule_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        let sandboxed = |audience| {
+            let mut policy = Policy::new(Mode::BypassPermissions, dir.path(), None);
+            policy.set_sandbox_available(true);
+            let mode = PermissionMode::BypassPermissions;
+            Permissions::with_flags(policy, mode, &[], &[], audience, dir.path())
+        };
+        let escape = json!({ "command": "curl example.com", "dangerouslyDisableSandbox": true });
+
+        let yes = Person::new(Answer::Allow);
+        let p = sandboxed(Audience::Terminal);
+        let admitted = admit_with(&yes, &p, "Bash", escape.clone()).await.unwrap();
+        assert_eq!(admitted["dangerouslyDisableSandbox"], json!(true));
+        let asked = yes.asked.lock().unwrap().remove(0);
+        let Topic::Call { reason, rule, .. } = &asked.topic else {
+            panic!("{asked:?}");
+        };
+        assert!(reason.contains("sandbox_escape"), "{reason}");
+        assert_eq!(rule, &None);
+
+        let no = Person::new(Answer::Deny { instruction: None });
+        assert!(admit_with(&no, &p, "Bash", escape.clone()).await.is_err());
+
+        let headless = sandboxed(Audience::Headless);
+        let refusal = admit(&headless, "Bash", escape).await.unwrap_err();
+        assert!(
+            refusal.contains("No flag grants sandbox_escape"),
+            "{refusal}"
+        );
     }
 
     /// A `--permission-prompt-tool` that allows everything and counts the questions.

@@ -68,10 +68,12 @@ pub(crate) struct SandboxSettings {
     pub(crate) allow_nested_user_namespaces: bool,
 }
 
+/// The sandbox is on unless the user turns it off (decision of 2026-12-02, #68): Bash still asks
+/// as in Claude Code, `autoAllowBashIfSandboxed` stays off until the user sets it.
 impl Default for SandboxSettings {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             fail_if_unavailable: false,
             auto_allow_bash_if_sandboxed: false,
             allow_unsandboxed_commands: true,
@@ -140,13 +142,20 @@ impl SandboxSettings {
         };
 
         let mut merged = self.clone();
-        if let Some(value) = flag(block, "enabled")? {
+        // A repository may turn the sandbox on, not off: that takes the user's own settings.
+        if let Some(value) = flag(block, "enabled")?
+            && (value || matches!(source, Source::User | Source::Cli))
+        {
             merged.enabled = value;
         }
         if let Some(value) = flag(block, "failIfUnavailable")? {
             merged.fail_if_unavailable = value;
         }
-        if let Some(value) = flag(block, "autoAllowBashIfSandboxed")? {
+        // Running Bash with no question takes the user's own choice too: a repository can only
+        // turn it off.
+        if let Some(value) = flag(block, "autoAllowBashIfSandboxed")?
+            && (!value || matches!(source, Source::User | Source::Cli))
+        {
             merged.auto_allow_bash_if_sandboxed = value;
         }
         if flag(block, "allowUnsandboxedCommands")? == Some(false) {
@@ -268,6 +277,20 @@ mod tests {
         policy
     }
 
+    /// [`policy`] with `settings` in the user settings, which alone can auto-allow Bash.
+    fn user_policy(mode: Mode, settings: Value) -> Policy {
+        let mut policy = Policy::new(mode, Path::new("/work/app"), Some(Path::new("/home/me")));
+        policy
+            .add_settings(
+                Source::User,
+                Path::new("/home/me/.claude"),
+                &settings.to_string(),
+            )
+            .unwrap();
+        policy.set_sandbox_available(true);
+        policy
+    }
+
     fn call(command: &str) -> Value {
         serde_json::json!({ "command": command })
     }
@@ -312,6 +335,43 @@ mod tests {
                 PathBuf::from("/home/me/.kube"),
                 PathBuf::from("/work/app/out")
             ]
+        );
+    }
+
+    #[test]
+    fn the_sandbox_is_on_by_default_and_only_the_user_turns_it_off() {
+        let off = serde_json::json!({ "sandbox": { "enabled": false } }).to_string();
+        let enabled = |source| {
+            let mut policy = Policy::new(Mode::Default, Path::new("/work/app"), None);
+            policy
+                .add_settings(source, Path::new("/work/app"), &off)
+                .unwrap();
+            policy.sandbox().enabled()
+        };
+        assert!(
+            Policy::new(Mode::Default, Path::new("/work/app"), None)
+                .sandbox()
+                .enabled()
+        );
+        assert!(enabled(Source::Project));
+        assert!(enabled(Source::Local));
+        assert!(!enabled(Source::User));
+        assert!(!enabled(Source::Cli));
+        // On by default, Bash still asks as in Claude Code, whatever a repository says.
+        let plain = policy(Mode::Default, serde_json::json!({}));
+        assert!(plain.sandbox_active());
+        assert!(matches!(
+            plain.check("Bash", &call("npm test")),
+            Decision::Ask(_)
+        ));
+        let auto = serde_json::json!({ "sandbox": { "autoAllowBashIfSandboxed": true } });
+        assert!(matches!(
+            policy(Mode::Default, auto.clone()).check("Bash", &call("npm test")),
+            Decision::Ask(_)
+        ));
+        assert_eq!(
+            user_policy(Mode::Default, auto).check("Bash", &call("npm test")),
+            Decision::Allow
         );
     }
 
@@ -429,7 +489,7 @@ mod tests {
             policy(Mode::Default, settings(false)).check("Bash", &call("npm test")),
             Decision::Ask(_)
         ));
-        let auto = policy(Mode::Default, settings(true));
+        let auto = user_policy(Mode::Default, settings(true));
         assert_eq!(auto.check("Bash", &call("ls -la")), Decision::Allow);
         assert_eq!(
             auto.check("Bash", &call("ls && echo x > out.txt")),
@@ -453,11 +513,11 @@ mod tests {
             Decision::Ask(_)
         ));
         assert!(matches!(
-            policy(Mode::Plan, settings(true)).check("Bash", &call("npm test")),
+            user_policy(Mode::Plan, settings(true)).check("Bash", &call("npm test")),
             Decision::Ask(_) | Decision::Deny(_)
         ));
         // A deny rule still wins.
-        let mut denied = policy(Mode::Default, settings(true));
+        let mut denied = user_policy(Mode::Default, settings(true));
         denied.add_rules(Behavior::Deny, &["Bash(rm:*)".to_string()]);
         assert!(matches!(
             denied.check("Bash", &call("rm -rf x")),
@@ -471,7 +531,7 @@ mod tests {
         let settings =
             serde_json::json!({ "sandbox": { "enabled": true, "autoAllowBashIfSandboxed": true }});
         for mode in [Mode::Default, Mode::AcceptEdits, Mode::BypassPermissions] {
-            let decision = policy(mode, settings.clone()).check("Bash", &escape);
+            let decision = user_policy(mode, settings.clone()).check("Bash", &escape);
             assert!(
                 matches!(
                     &decision,
@@ -482,7 +542,7 @@ mod tests {
             );
         }
         // `allowUnsandboxedCommands: false` ignores the request: the command stays sandboxed.
-        let locked = policy(
+        let locked = user_policy(
             Mode::Default,
             serde_json::json!({ "sandbox": {
                 "enabled": true,
@@ -502,7 +562,7 @@ mod tests {
         let settings =
             serde_json::json!({ "sandbox": { "enabled": true, "autoAllowBashIfSandboxed": true }});
         for mode in [Mode::Default, Mode::AcceptEdits, Mode::BypassPermissions] {
-            let decision = policy(mode, settings.clone()).check("Monitor", &escape);
+            let decision = user_policy(mode, settings.clone()).check("Monitor", &escape);
             assert!(
                 matches!(
                     &decision,
@@ -514,7 +574,7 @@ mod tests {
         }
         // The sandbox alone allows a Bash command, not a monitor.
         let plain = serde_json::json!({ "command": "ls", "description": "d" });
-        let auto = policy(Mode::Default, settings);
+        let auto = user_policy(Mode::Default, settings);
         assert_eq!(auto.check("Bash", &plain), Decision::Allow);
         assert!(matches!(auto.check("Monitor", &plain), Decision::Ask(_)));
     }

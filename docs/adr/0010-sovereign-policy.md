@@ -81,8 +81,12 @@ Faits connus :
   avec `CLONE_NEW*` (`clone3` répond ENOSYS).
 - **Disponibilité :** `Sandbox::new` exécute une sonde réelle. Sans bwrap ou sans namespaces, le
   sandbox est indisponible : `failIfUnavailable` arrête, sinon avertissement et Bash sans sandbox.
+- **Par défaut (#68, 2026-12-02) :** le sandbox est actif sans réglage ; seuls les réglages utilisateur
+  (`sandbox.enabled: false`) le coupent. Bash demande comme dans Claude Code tant que l'utilisateur
+  n'active pas `autoAllowBashIfSandboxed` dans ses propres réglages (un dépôt ne le peut pas). Seul un binaire qui appelle `run_helper` lance le sandbox.
 - **Échappement :** `dangerouslyDisableSandbox` n'existe que si le sandbox est actif et passe par la
-  permission `sandbox_escape`, toujours demandée, y compris en `bypassPermissions`.
+  permission `sandbox_escape`, toujours demandée à la personne (ni hook ni outil de prompt), y
+  compris en `bypassPermissions` ; sans personne (`-p`), refusée.
 - **Reste à faire :** conversion du bloc du fork, fusion des règles `Edit` et `Read` dans
   `allowWrite` et `denyRead`, inspection SNI, proxy amont, commande `/sandbox`, génériques dans les
   chemins, macOS.

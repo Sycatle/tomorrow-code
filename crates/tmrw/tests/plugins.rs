@@ -108,6 +108,8 @@ struct Home {
 
 impl Home {
     fn new() -> Self {
+        // The sandbox is on by default: the binary is its helper, as in a real run.
+        tmrw_sandbox::set_helper(env!("CARGO_BIN_EXE_tmrw"));
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("work")).unwrap();
         std::fs::create_dir_all(dir.path().join("home/.claude/plugins")).unwrap();

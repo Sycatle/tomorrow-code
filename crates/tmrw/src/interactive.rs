@@ -3,8 +3,8 @@
 //! The session is wired by the same [`Harness`] as `tmrw -p`; this module only gives the screen
 //! its header and its first lines (the resumed past, the warnings, the instructions loaded) and
 //! hands the channels to `tmrw-tui`. A permission that would ask is put to the user in a dialog;
-//! what the user allows for good goes to the project's `.tmrw/tmrw.local.jsonc`. A call the
-//! sandbox cannot confine is still refused, and the refusal shows in the conversation.
+//! what the user allows for good goes to the project's `.tmrw/tmrw.local.jsonc`. A call that asks
+//! to leave the sandbox is put to the user alone, with no rule to save.
 //!
 //! The screen does not wait for what is slow. The MCP servers connect in the background
 //! ([`Startup::Immediate`]) and the status line says which ones are still connecting; a server

@@ -26,7 +26,6 @@ use tokio::sync::OnceCell;
 use tokio::task::JoinHandle;
 
 pub use config::Config;
-pub use helper::run_if_requested as run_helper;
 pub use protected::ProtectedPaths;
 pub use scope::NotAbsolute;
 
@@ -66,9 +65,25 @@ impl std::fmt::Display for Unavailable {
     }
 }
 
-/// The executable that mounts itself in the sandbox as the helper: the running binary, unless
-/// the program that embeds the sandbox is not one that calls [`run_helper`] (a test, say).
+/// The executable that mounts itself in the sandbox as the helper: a program that calls
+/// [`run_helper`], or the one [`set_helper`] names. Without one, no sandbox starts: any other
+/// program would be run with the helper's arguments (a test binary would take them for filters).
 static HELPER: OnceLock<PathBuf> = OnceLock::new();
+
+/// To call first in `main`: when the process was started as the helper, runs it and returns its
+/// exit code. `None` means this is a normal start, and the running executable becomes the helper
+/// of the sandboxes this process builds.
+///
+/// The init stage does not return when it succeeds: it becomes the command.
+pub fn run_helper() -> Option<u8> {
+    if let Some(code) = helper::run_if_requested() {
+        return Some(code);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        set_helper(exe);
+    }
+    None
+}
 
 /// Names the binary that calls [`run_helper`] when it is not the running one. Only the first
 /// call counts.
@@ -129,8 +144,7 @@ impl Sandbox {
         let helper = HELPER
             .get()
             .cloned()
-            .or_else(|| std::env::current_exe().ok())
-            .ok_or_else(|| Unavailable("cannot find the sandbox helper executable".into()))?;
+            .ok_or_else(|| Unavailable("this program cannot run the sandbox helper".into()))?;
         let runtime = tempfile::Builder::new()
             .prefix("tmrw-sandbox-")
             .tempdir()

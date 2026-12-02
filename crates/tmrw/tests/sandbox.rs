@@ -91,6 +91,13 @@ impl Project {
             settings.to_string(),
         )
         .unwrap();
+        // Only the user can let sandboxed commands run with no question.
+        if let Some(auto) = settings.pointer("/sandbox/autoAllowBashIfSandboxed") {
+            let user = project.dir.path().join("home/.claude");
+            std::fs::create_dir_all(&user).unwrap();
+            let block = serde_json::json!({ "sandbox": { "autoAllowBashIfSandboxed": auto } });
+            std::fs::write(user.join("settings.json"), block.to_string()).unwrap();
+        }
         project
     }
 
