@@ -892,5 +892,8 @@ Cadrage croisé avec senior-mode (son ADR 0035). Amende les ADR 0008 et 0009.
 - Frontière de décision : le plugin déclare ce qui remonte à l'humain (taille L, sécurité haute et critique,
   zones protégées, irréversible), tmrw l'applique.
 - Preuve : le plugin déclare `senior-mode check` dans `tomorrow.proofs`.
+- Champs `tomorrow.*` figés en version 1 (2026-12-02) : `version`, `method` (phase → skill), `proofs`, `boundary`
+  (`sizes`, `commands`, `{base}`) dans plugin.json, `tomorrow.role` (`reviewer`, `security`) dans le frontmatter
+  des agents, verdict `VERDICT: ok` ou `block`. Spec : `docs/specs/3-tomorrow-fields.md`. Code à la tranche 5.
 - Tracker : le plugin ne dépend d'aucun outil (`docs/backlog.md` par défaut, GitHub Projects en option). Le
   journal tmrw synchronise ce que le plugin écrit, il n'est pas imposé au plugin.

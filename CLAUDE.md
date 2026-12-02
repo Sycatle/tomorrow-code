@@ -1,7 +1,7 @@
 # tmrw (Tomorrow Code)
 
 Harnais d'agent de code en Rust, compatible Claude Code. Décisions : `docs/decisions.md` et `docs/adr/`.
-Spec : `docs/specs/1-tomorrow-code.md` ; client web : `docs/specs/2-web.md` (à corriger avec chaque décision web). Parité : `docs/parity.md`.
+Spec : `docs/specs/1-tomorrow-code.md` ; client web : `docs/specs/2-web.md` (à corriger avec chaque décision web). Champs `tomorrow.*` : `docs/specs/3-tomorrow-fields.md` (interface publique). Parité : `docs/parity.md`.
 Conception : tout le code suit l'ADR 0017 (objet, SOLID, encapsulation) ; un agent de revue confronte chaque diff à l'ADR avant la PR.
 
 ## Commandes

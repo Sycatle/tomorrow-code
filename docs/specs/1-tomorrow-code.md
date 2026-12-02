@@ -195,7 +195,7 @@ matrice. La bascule n'a lieu qu'à 100 %.
   merge lui-même quand les preuves sont vertes.
 - Étant donné plusieurs agents qui écrivent, quand ils démarrent, alors chacun reçoit un worktree du
   pool chaud. Un conflit de fichiers entre agents est notifié aux deux.
-- Étant donné un plugin qui déclare sa propre méthode via `tomorrow.*`, quand il est installé, alors
+- Étant donné un plugin qui déclare sa propre méthode via `tomorrow.*` (spec 3), quand il est installé, alors
   la méthode intégrée se désactive et la mécanique du runtime reste disponible.
 
 ### Tranche 6 : exécutants ACP, canaux et remote
