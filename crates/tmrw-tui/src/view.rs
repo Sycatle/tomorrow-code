@@ -90,7 +90,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
 fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
     let height = area.height as usize;
     if app.conversation().is_empty() {
-        let lines = welcome(app);
+        let lines = welcome(app, area.width as usize);
         let first = app.viewport_mut().fit(lines.len(), height);
         let shown: Vec<Line> = lines.into_iter().skip(first).take(height).collect();
         frame.render_widget(Paragraph::new(shown), area);
@@ -366,17 +366,74 @@ fn draw_screen(screen: &Screen, theme: Theme, frame: &mut Frame, area: Rect) {
     frame.render_widget(Paragraph::new(rows), area);
 }
 
-fn welcome(app: &App) -> Vec<Line<'static>> {
+fn welcome(app: &App, width: usize) -> Vec<Line<'static>> {
     let header = app.header();
     let theme = app.theme();
-    vec![
+    let lang = app.lang();
+    let dim_style = Style::new().fg(theme.dim);
+    let mut place = vec![Span::raw(format!("  {} · {}", header.model, header.cwd))];
+    if let Some(checkout) = app.checkout() {
+        place.push(Span::styled(" · ", dim_style));
+        place.push(Span::raw(clean(checkout.branch().unwrap_or("HEAD"))));
+        let mut state = String::new();
+        if checkout.ahead() > 0 {
+            state.push_str(&format!(" ↑{}", checkout.ahead()));
+        }
+        if checkout.changed() > 0 {
+            if !state.is_empty() {
+                state.push_str(" ·");
+            }
+            state.push(' ');
+            state.push_str(&narration::changed_files(lang, checkout.changed()));
+        }
+        place.push(Span::styled(state, dim_style));
+    }
+    let mut lines = vec![
         Line::from(""),
         Line::from(Span::styled(
             "  tmrw",
             Style::new().add_modifier(Modifier::BOLD),
         )),
-        Line::from(format!("  {} · {}", header.model, header.cwd)),
+        Line::from(place),
         Line::from(""),
+    ];
+    let now = narration::now_ms();
+    if !app.waiting().is_empty() {
+        for session in app.waiting() {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!("  ● {}", clean(session.title())),
+                    Style::new().bold(),
+                ),
+                Span::raw(format!(" {}", narration::waits(lang))),
+                Span::styled(
+                    format!(
+                        " · {}",
+                        narration::age(lang, now, session.since() as i64 * 1_000)
+                    ),
+                    dim_style,
+                ),
+            ]));
+        }
+        lines.push(Line::from(""));
+    }
+    if let Some(point) = app.resume_point() {
+        lines.push(dim(format!("  {}", narration::resume(lang)), theme));
+        for (at, session) in point.sessions().iter().enumerate() {
+            let chosen = at == point.selected();
+            let age = narration::age(lang, now, session.last_active_ms);
+            let room = width.saturating_sub(age.width() + 8).max(1);
+            let lead = if chosen { "  ❯ " } else { "    " };
+            let title = format!("{lead}{}", wrap::truncate(&clean(&session.title), room));
+            let line = beside(Line::raw(title), age, width.saturating_sub(2), theme);
+            lines.push(match chosen {
+                true => line.style(Style::new().bg(theme.selection)),
+                false => line,
+            });
+        }
+        lines.push(Line::from(""));
+    }
+    lines.extend([
         dim(
             "  Enter sends · Shift+Enter or Alt+Enter adds a line · Esc interrupts · Ctrl+C twice quits",
             theme,
@@ -389,7 +446,8 @@ fn welcome(app: &App) -> Vec<Line<'static>> {
             "  / commands (/help) · @ mentions a file · ! runs a shell command · Ctrl+V pastes an image",
             theme,
         ),
-    ]
+    ]);
+    lines
 }
 
 /// The most rows of a `!` command's output the conversation shows.
@@ -1330,6 +1388,11 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
                 dim,
             )],
         }
+    } else if app.resume_armed() {
+        vec![Span::styled(
+            wrap::truncate(narration::resume_keys(lang), room),
+            dim,
+        )]
     } else if let Some(text) = app.status_text() {
         // What the user's status line printed, while nothing else has something to say.
         text.spans(room)
@@ -2624,6 +2687,100 @@ mod tests {
         ) -> futures::future::BoxFuture<'static, Result<crate::host::Opened, String>> {
             Box::pin(async { Err(String::new()) })
         }
+    }
+
+    /// A host whose folder has two other sessions.
+    #[derive(Debug)]
+    struct Recent;
+
+    impl crate::host::SessionHost for Recent {
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn sessions(&self) -> Result<Vec<crate::host::SessionEntry>, String> {
+            let now = narration::now_ms();
+            Ok(["fix the date parser", "add the --agents flag"]
+                .iter()
+                .enumerate()
+                .map(|(at, title)| crate::host::SessionEntry {
+                    id: format!("s{at}"),
+                    title: (*title).into(),
+                    last_active_ms: now - (at as i64 + 2) * 3_600_000,
+                })
+                .collect())
+        }
+
+        fn open(
+            &self,
+            _switch: crate::host::Switch,
+        ) -> futures::future::BoxFuture<'static, Result<crate::host::Opened, String>> {
+            Box::pin(async { Err(String::new()) })
+        }
+    }
+
+    #[test]
+    fn the_welcome_is_a_point_of_resumption() {
+        let mut app = app().with_host(Arc::new(Recent));
+        app.on_event(&Event::Checkout {
+            session_id: session(),
+            checkout: tmrw_core::Checkout::new("slot-1".into(), Some("main".into()), 2, 3),
+        });
+        app.on_event(&Event::Waiting {
+            session_id: session(),
+            sessions: vec![tmrw_core::WaitingSession::new("tests".into(), 0)],
+        });
+
+        let shown = screen(&mut app, 80, 20);
+
+        assert!(
+            shown.contains("claude-sonnet-4-5 · /work · main ↑2 · 3 changed"),
+            "{shown}"
+        );
+        assert!(shown.contains("● tests waits for you · "), "{shown}");
+        assert!(shown.contains("  Resume"), "{shown}");
+        let chosen = shown
+            .lines()
+            .find(|row| row.contains("❯ fix the date parser"))
+            .expect("the last session is chosen");
+        assert!(chosen.ends_with("2 h ago"), "{shown}");
+        assert!(shown.contains("    add the --agents flag"), "{shown}");
+        assert!(shown.contains("enter resume · ↑↓ choose"), "{shown}");
+        assert_eq!(
+            background_of(&mut app, "❯ fix the date parser"),
+            Some(app.theme().selection)
+        );
+    }
+
+    #[test]
+    fn enter_resumes_the_chosen_session_and_typing_leaves_the_list_aside() {
+        let mut chosen = app().with_host(Arc::new(Recent));
+        chosen.apply(Action::Down);
+        chosen.apply(Action::Submit);
+        assert_eq!(
+            chosen.take_switch(),
+            Some(crate::host::Switch::Resume("s1".into()))
+        );
+
+        let mut typed = app().with_host(Arc::new(Recent));
+        typed.apply(Action::Insert('a'));
+        assert!(!screen(&mut typed, 80, 20).contains("enter resume"));
+        let sent = typed.apply(Action::Submit);
+        assert!(sent.is_some(), "the input is sent");
+        assert_eq!(typed.take_switch(), None);
+        assert!(!screen(&mut typed, 80, 20).contains("Resume"));
+    }
+
+    fn background_of(app: &mut App, needle: &str) -> Option<ratatui::style::Color> {
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        terminal.draw(|frame| render(app, frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..20).find_map(|y| {
+            let row: String = (0..80).map(|x| buffer[(x, y)].symbol()).collect();
+            let at = row.find(needle)?;
+            let x = row[..at].chars().count() as u16;
+            Some(buffer[(x, y)].bg)
+        })
     }
 
     fn answered(app: &mut App, input_tokens: u64) {

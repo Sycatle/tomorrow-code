@@ -6,9 +6,12 @@
 use tmrw_core::{Autocompact as Setting, Command};
 use tmrw_provider::Effort as Reasoning;
 
+use tmrw_config::Lang;
+
 use crate::app::App;
 use crate::conversation::Level;
 use crate::host::{SessionEntry, Switch};
+use crate::narration;
 use crate::pager::Pager;
 use crate::picker::{Choice, Item, Picker};
 use crate::suggest::CommandInfo;
@@ -472,11 +475,12 @@ pub(crate) fn pick_session(app: &mut App, search: &str) {
     let here = app.header().session_id.clone();
     match host.sessions() {
         Ok(sessions) => {
-            let now = now_ms();
+            let now = narration::now_ms();
+            let lang = app.lang();
             let items: Vec<Item> = sessions
                 .into_iter()
                 .filter(|session| session.id != here)
-                .map(|session| session_item(&session, now))
+                .map(|session| session_item(&session, now, lang))
                 .collect();
             if items.is_empty() {
                 app.notice(Level::Info, "No other session of this project to resume.");
@@ -490,30 +494,16 @@ pub(crate) fn pick_session(app: &mut App, search: &str) {
     }
 }
 
-fn session_item(session: &SessionEntry, now_ms: i64) -> Item {
+fn session_item(session: &SessionEntry, now_ms: i64, lang: Lang) -> Item {
     let short: String = session.id.chars().take(8).collect();
     Item::new(
         Choice::Session(session.id.clone()),
         session.title.clone(),
-        format!("{} · {short}", age(now_ms, session.last_active_ms)),
+        format!(
+            "{} · {short}",
+            narration::age(lang, now_ms, session.last_active_ms)
+        ),
     )
-}
-
-/// How long ago `then_ms` was, for a list: `just now`, `5 min ago`, `3 h ago`, `2 d ago`.
-fn age(now_ms: i64, then_ms: i64) -> String {
-    let seconds = (now_ms - then_ms).max(0) / 1_000;
-    match seconds {
-        0..=59 => "just now".to_owned(),
-        60..=3_599 => format!("{} min ago", seconds / 60),
-        3_600..=86_399 => format!("{} h ago", seconds / 3_600),
-        _ => format!("{} d ago", seconds / 86_400),
-    }
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
 /// `/cost` says what the session used and what it cost.
@@ -1232,7 +1222,7 @@ mod tests {
                 .map(|(id, title)| SessionEntry {
                     id: (*id).to_owned(),
                     title: (*title).to_owned(),
-                    last_active_ms: now_ms() - 2 * 3_600_000,
+                    last_active_ms: narration::now_ms() - 2 * 3_600_000,
                 })
                 .collect(),
         };
@@ -1481,14 +1471,18 @@ mod tests {
             last_active_ms: 0,
         };
 
-        let item = session_item(&entry, 3 * 3_600_000 + 5);
+        let item = session_item(&entry, 3 * 3_600_000 + 5, Lang::En);
 
         assert_eq!(item.label, "fix the build");
         assert_eq!(item.detail, "3 h ago · abcdef01");
-        assert_eq!(age(10_000, 0), "just now");
-        assert_eq!(age(5 * 60_000, 0), "5 min ago");
-        assert_eq!(age(2 * 86_400_000, 0), "2 d ago");
-        assert_eq!(age(0, 5_000), "just now", "a clock that went back");
+        assert_eq!(narration::age(Lang::En, 10_000, 0), "just now");
+        assert_eq!(narration::age(Lang::En, 5 * 60_000, 0), "5 min ago");
+        assert_eq!(narration::age(Lang::En, 2 * 86_400_000, 0), "2 d ago");
+        assert_eq!(
+            narration::age(Lang::En, 0, 5_000),
+            "just now",
+            "a clock that went back"
+        );
     }
 
     #[test]

@@ -48,6 +48,16 @@ const PREPARING: Localized = Localized::new(
 );
 const SESSION_WAITS: Localized = Localized::new("{} t'attend", "{} waits");
 const SESSIONS_WAIT: Localized = Localized::new("{} sessions t'attendent", "{} sessions wait");
+const CHANGED_FILES: Localized = Localized::new("{} modifiés", "{} changed");
+const RESUME: Localized = Localized::new("Reprendre", "Resume");
+const RESUME_KEYS: Localized = Localized::new(
+    "entrée reprend · ↑↓ choisit · /resume toutes",
+    "enter resume · ↑↓ choose · /resume all",
+);
+const JUST_NOW: Localized = Localized::new("à l'instant", "just now");
+const MINUTES_AGO: Localized = Localized::new("il y a {} min", "{} min ago");
+const HOURS_AGO: Localized = Localized::new("il y a {} h", "{} h ago");
+const DAYS_AGO: Localized = Localized::new("il y a {} j", "{} d ago");
 const QUEUED_COUNT: Localized = Localized::new("{} en file", "{} queued");
 const PACE: Localized = Localized::new(
     "à ce rythme : limite à {}, {} avant la remise à zéro",
@@ -191,6 +201,39 @@ pub fn session_waits(lang: Lang, title: &str) -> String {
 /// `2 sessions wait`.
 pub fn sessions_wait(lang: Lang, count: usize) -> String {
     fill(SESSIONS_WAIT, lang, count)
+}
+
+/// `3 changed`: the files changed in the working copy.
+pub fn changed_files(lang: Lang, count: u32) -> String {
+    fill(CHANGED_FILES, lang, count)
+}
+
+/// The title of the last sessions under the welcome.
+pub fn resume(lang: Lang) -> &'static str {
+    RESUME.get(lang)
+}
+
+/// The keys of the last sessions under the welcome.
+pub fn resume_keys(lang: Lang) -> &'static str {
+    RESUME_KEYS.get(lang)
+}
+
+/// How long ago `then_ms` was, for a list: `just now`, `5 min ago`, `3 h ago`, `2 d ago`.
+pub fn age(lang: Lang, now_ms: i64, then_ms: i64) -> String {
+    let seconds = (now_ms - then_ms).max(0) / 1_000;
+    match seconds {
+        0..=59 => JUST_NOW.get(lang).to_owned(),
+        60..=3_599 => fill(MINUTES_AGO, lang, seconds / 60),
+        3_600..=86_399 => fill(HOURS_AGO, lang, seconds / 3_600),
+        _ => fill(DAYS_AGO, lang, seconds / 86_400),
+    }
+}
+
+/// Now, in milliseconds since the epoch.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
 /// `2 queued`.

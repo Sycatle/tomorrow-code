@@ -28,6 +28,8 @@ pub struct Theme {
     pub accept_edits: Color,
     /// Plan mode, in the footer.
     pub plan_mode: Color,
+    /// The background of the element under the cursor of a list: the whole line, never a bar.
+    pub selection: Color,
 }
 
 impl Default for Theme {
@@ -49,6 +51,7 @@ impl Theme {
         removed: Color::Indexed(52),
         accept_edits: Color::Indexed(141),
         plan_mode: Color::Indexed(66),
+        selection: Color::Indexed(236),
     };
 
     const LIGHT: Self = Self {
@@ -64,6 +67,7 @@ impl Theme {
         removed: Color::Indexed(224),
         accept_edits: Color::Indexed(93),
         plan_mode: Color::Indexed(23),
+        selection: Color::Indexed(254),
     };
 
     const DARK_DALTONIZED: Self = Self {

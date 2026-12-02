@@ -24,6 +24,7 @@ mod narration;
 mod pager;
 mod permission;
 mod picker;
+mod resume_point;
 mod run;
 mod shell;
 mod skills;

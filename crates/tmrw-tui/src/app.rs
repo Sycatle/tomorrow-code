@@ -29,6 +29,7 @@ use crate::permission::{
     CallChoice, Choice, Decision, Dialog, EnterChoice, InquiryChoice, PermissionControl, PlanChoice,
 };
 use crate::picker::{Choice as Picked, Picker};
+use crate::resume_point::ResumePoint;
 use crate::shell::{self, Shell, ShellOutput, ShellRun};
 use crate::skills::{self, Expanded, SlashCommands};
 use crate::slash::{self, Dispatch};
@@ -135,6 +136,8 @@ pub struct App {
     checkout: Option<Checkout>,
     /// The other sessions that wait for the user, as the core last told them.
     waiting: Vec<WaitingSession>,
+    /// The last sessions of the folder, under the welcome.
+    resume_point: Option<ResumePoint>,
     /// The steps of the plan, as the core last told them.
     steps: Vec<PlanStep>,
     /// The team and the detailed plan stand over the conversation (Ctrl+T).
@@ -250,6 +253,7 @@ impl App {
             quota: Vec::new(),
             checkout: None,
             waiting: Vec::new(),
+            resume_point: None,
             steps: Vec::new(),
             details: false,
             totals: Usage::default(),
@@ -470,9 +474,27 @@ impl App {
     /// Gives `/clear`, `/model` and `/resume` a host to open sessions with.
     #[must_use]
     pub fn with_host(mut self, host: Arc<dyn SessionHost>) -> Self {
+        // A list the journal cannot give is no reason to stop: the welcome goes without it.
+        self.resume_point = host
+            .sessions()
+            .ok()
+            .and_then(|sessions| ResumePoint::new(sessions, &self.header.session_id));
         self.host = Some(host);
         self.context.set_window(self.window());
         self
+    }
+
+    /// Whether Enter resumes a session of the welcome: the list is there and the input empty.
+    pub(crate) fn resume_armed(&self) -> bool {
+        self.resume_point().is_some() && self.composer.is_empty() && !self.is_running()
+    }
+
+    /// The last sessions of the folder while the welcome shows: Enter on an empty input resumes
+    /// the one chosen.
+    pub(crate) fn resume_point(&self) -> Option<&ResumePoint> {
+        self.resume_point
+            .as_ref()
+            .filter(|_| self.conversation.is_empty())
     }
 
     /// Gives `@` the files of the project to offer.
@@ -1125,7 +1147,7 @@ impl App {
         if self.choose(&action) {
             return self.asked.take();
         }
-        if self.navigate(&action) {
+        if self.navigate(&action) || self.resume(&action) {
             return None;
         }
         let scrolls = matches!(
@@ -1411,6 +1433,27 @@ impl App {
                 }
             }
             _ => {}
+        }
+        true
+    }
+
+    /// The keys of the point of resumption, on an empty input: the arrows choose a session and
+    /// Enter resumes it. Once the user types, the keys are the input's.
+    fn resume(&mut self, action: &Action) -> bool {
+        if !self.resume_armed() {
+            return false;
+        }
+        let Some(point) = self.resume_point.as_mut() else {
+            return false;
+        };
+        match action {
+            Action::Up => point.up(),
+            Action::Down => point.down(),
+            Action::Submit => {
+                let id = point.chosen().to_owned();
+                self.request(Switch::Resume(id));
+            }
+            _ => return false,
         }
         true
     }
