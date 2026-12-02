@@ -242,6 +242,15 @@ impl Hooks {
         })
     }
 
+    /// Keeps `text`, what hooks fired outside a turn said (the `systemMessage` of
+    /// `DirectoryAdded`), for the model of `session`: it reaches it with its next call, as what
+    /// a background hook answered.
+    pub fn hold(&self, session: &str, text: String) {
+        if let Some(engine) = &self.0 {
+            engine.inbox.keep(session, text);
+        }
+    }
+
     /// What the background hooks of `session` answered since the last call, as text for the
     /// model.
     pub fn take_late(&self, session: &str) -> Vec<String> {

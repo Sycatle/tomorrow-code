@@ -89,6 +89,16 @@ impl Inbox {
         self.arrived.notify_waiters();
     }
 
+    /// Keeps `text` for the next call of `session`, as a background hook's answer; it wakes
+    /// nothing.
+    pub(crate) fn keep(&self, session: &str, text: String) {
+        self.lock().push(Late {
+            session: session.to_owned(),
+            text,
+            wakes: false,
+        });
+    }
+
     /// What the background hooks of `session` answered since, taken.
     pub(crate) fn take(&self, session: &str) -> Vec<String> {
         let mut late = self.lock();

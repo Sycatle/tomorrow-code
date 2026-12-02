@@ -4791,3 +4791,35 @@ async fn output_style_lists_the_styles_and_saves_the_chosen_one_in_the_local_set
     assert!(saved.contains("\"outputStyle\": \"pirate\""), "{saved}");
     assert!(provider.requests().is_empty());
 }
+
+#[tokio::test]
+async fn the_system_message_of_a_directory_added_hook_reaches_the_model_with_its_next_call() {
+    let sandbox = Sandbox::new();
+    std::fs::create_dir_all(sandbox.work().join(".claude")).unwrap();
+    std::fs::create_dir_all(sandbox.dir.path().join("other")).unwrap();
+    let hook = format!("echo '{}'", json!({ "systemMessage": "indexed" }));
+    std::fs::write(
+        sandbox.work().join(".claude/settings.json"),
+        json!({ "hooks": { "DirectoryAdded": [
+            { "matcher": "slash_command", "hooks": [{ "type": "command", "command": hook }] }
+        ] } })
+        .to_string(),
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![text_reply("ok")]);
+    let stdin = [
+        user_line(json!("/add-dir ../other")),
+        user_line(json!("go")),
+    ]
+    .concat();
+
+    let outcome = sandbox
+        .run_with_stdin(&STREAM_IO, Some(&stdin), &provider)
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    let sent = format!("{:?}", messages_of(&requests[0]));
+    assert!(sent.contains("DirectoryAdded hook: indexed"), "{sent}");
+}

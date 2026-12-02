@@ -56,15 +56,19 @@ impl DirectoryAdder {
             .field("directory", shown.as_str())
             .field("source", "slash_command");
         let outcome = self.hooks.fire(fire).await;
+        let told = outcome
+            .system_messages()
+            .iter()
+            .map(|message| format!("DirectoryAdded hook: {message}"))
+            .collect::<Vec<_>>();
+        // As in Claude Code, what the hooks say goes to the model too, with its next call.
+        if !told.is_empty() {
+            self.hooks.hold(session, told.join("\n"));
+        }
         std::iter::once(format!(
             "Added {shown} as a working directory for this session"
         ))
-        .chain(
-            outcome
-                .system_messages()
-                .iter()
-                .map(|message| format!("DirectoryAdded hook: {message}")),
-        )
+        .chain(told)
         .collect::<Vec<_>>()
         .join("\n")
     }
