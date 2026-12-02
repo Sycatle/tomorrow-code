@@ -41,6 +41,8 @@ pub struct Bash {
     /// A script sourced before each command (`CLAUDE_ENV_FILE`): what a hook exported for the
     /// session.
     env_file: Option<PathBuf>,
+    /// Folders added at the end of `PATH`: the `bin` folders of the enabled plugins.
+    path: Vec<PathBuf>,
     /// The characters of an output shown whole; past them, a preview and the file.
     max_output_chars: usize,
     /// What an output file may weigh before the command is stopped.
@@ -55,6 +57,7 @@ impl Bash {
             shells: None,
             next: Arc::new(AtomicUsize::new(1)),
             env_file: None,
+            path: Vec::new(),
             max_output_chars: DEFAULT_OUTPUT_CHARS,
             cap: OutputCap::default(),
         }
@@ -71,6 +74,12 @@ impl Bash {
             env_file: Some(path),
             ..self
         }
+    }
+
+    /// Adds `dirs` at the end of the `PATH` of each command, as Claude Code adds the `bin`
+    /// folders of the plugins.
+    pub fn with_path(self, dirs: Vec<PathBuf>) -> Self {
+        Self { path: dirs, ..self }
     }
 
     /// Shows outputs of up to `chars` characters whole (`bashOutputMaxChars`), at most
@@ -121,6 +130,10 @@ impl Bash {
         let mut script = String::from(if merged { "exec 2>&1\n" } else { "" });
         if let Some(marker) = marker {
             script.push_str(&marker.trap());
+        }
+        if !self.path.is_empty() {
+            let dirs = self.path.iter().map(|dir| quote(dir)).collect::<Vec<_>>();
+            script.push_str(&format!("export PATH=\"$PATH\":{}\n", dirs.join(":")));
         }
         if let Some(env_file) = &self.env_file {
             script.push_str(&format!(

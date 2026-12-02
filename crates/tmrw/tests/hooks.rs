@@ -921,6 +921,11 @@ fn install_plugin(project: &Project, name: &str, hooks: &Value, enabled: bool) -
     )
     .unwrap();
     std::fs::write(
+        claude.join("plugins/known_marketplaces.json"),
+        json!({"market": {"source": {"source": "github", "repo": "a/b"}}}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
         claude.join("settings.json"),
         json!({"enabledPlugins": {format!("{name}@market"): enabled}}).to_string(),
     )

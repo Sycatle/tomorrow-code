@@ -110,6 +110,8 @@ pub struct SessionInfo {
     pub skills: Vec<String>,
     /// The skills and commands the user may invoke with `/name`.
     pub slash_commands: Vec<String>,
+    /// The plugins loaded, as the `system/init` line lists them.
+    pub plugins: Vec<serde_json::Value>,
 }
 
 /// A session that started.
@@ -236,8 +238,21 @@ impl Harness {
             .chain(home.as_ref().map(|home| home.join(".agents")))
             .chain(config_dir.clone())
             .collect::<Vec<_>>();
-        let mut extensions =
-            subagents::Extensions::load(&ExtensionRoots::new(&env.cwd, &user_dirs));
+        let project_root = permissions.project_root();
+        let plugins = plugins::Plugins::load(
+            &plugins::PluginSources {
+                config_dir: config_dir.as_deref(),
+                tmrw_dir: tmrw_dir.as_deref(),
+                root: &project_root,
+                cwd: &env.cwd,
+                dirs: &cli.plugin_dir,
+            },
+            audience,
+            warnings,
+        );
+        let mut extensions = subagents::Extensions::load(
+            &ExtensionRoots::new(&env.cwd, &user_dirs).with_plugins(plugins.parts(warnings)),
+        );
         // `--disable-slash-commands` turns every skill and command off, as in Claude Code.
         if cli.disable_slash_commands {
             extensions.skills = Skills::default();
@@ -303,6 +318,7 @@ impl Harness {
                     .clone()
                     .map(|log| log as Arc<dyn tmrw_hooks::HookObserver>),
                 held_back: &held_back,
+                plugins: &plugins.hooks(warnings),
             },
             audience,
             Some(env.journal.clone()),
@@ -330,6 +346,7 @@ impl Harness {
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         settings.config = cli.mcp_config.clone();
         settings.strict = cli.strict_mcp_config;
+        settings.plugins = plugins.mcp_servers(warnings);
         let (services, mcp_warnings) =
             Services::start(settings, &guard, startup, subagents).await?;
         warnings.extend(mcp_warnings);
@@ -366,6 +383,8 @@ impl Harness {
             Some(chars) => bash.with_max_output_chars(chars),
             None => bash,
         };
+        // The `bin` folders of the plugins, as Claude Code adds them to the commands' `PATH`.
+        let bash = bash.with_path(plugins.bin_dirs());
         let bash = match env_file {
             Some(file) => bash.with_env_file(file),
             None => bash,
@@ -513,6 +532,7 @@ impl Harness {
             instructions: instructions.paths().map(PathBuf::from).collect(),
             skills: skills.skill_names(),
             slash_commands: skills.command_names(),
+            plugins: plugins.describe(),
         };
         let progress = services.progress();
         let watch = file_watch::FileWatch::start(guard.hooks(), switcher.clone());

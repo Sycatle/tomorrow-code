@@ -204,6 +204,11 @@ pub struct Cli {
     /// Disable all skills and custom commands
     #[arg(long)]
     pub disable_slash_commands: bool,
+
+    /// Load a plugin from a directory for this session only; a folder of plugins loads each
+    /// child (repeatable: --plugin-dir A --plugin-dir B)
+    #[arg(long, value_name = "PATH")]
+    pub plugin_dir: Vec<PathBuf>,
 }
 
 /// A budget is a number of dollars above 0, as Claude Code requires.

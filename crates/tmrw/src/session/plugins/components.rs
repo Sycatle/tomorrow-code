@@ -1,0 +1,276 @@
+//! What a plugin holds, as Claude Code finds it: the folders of its skills, commands and agents,
+//! its hooks files and its MCP servers, from its standard places and from its manifest.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use serde_json::{Map, Value};
+use tmrw_tools::{PluginFolders, PluginVars};
+
+use super::{LoadedPlugin, read_json};
+
+/// A kind of definition a manifest may point to.
+#[derive(Clone, Copy)]
+enum Kind {
+    Commands,
+    Agents,
+    Skills,
+}
+
+impl Kind {
+    fn field(self) -> &'static str {
+        match self {
+            Self::Commands => "commands",
+            Self::Agents => "agents",
+            Self::Skills => "skills",
+        }
+    }
+
+    /// The word of Claude Code's warnings.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Commands => "Command",
+            Self::Agents => "Agent",
+            Self::Skills => "Skill",
+        }
+    }
+}
+
+impl LoadedPlugin {
+    /// Where its skills, commands and agents are. A manifest that names commands or agents
+    /// replaces the standard folder; skills it names come beside the `skills` folder; a plugin
+    /// with neither and a `SKILL.md` at its root is a skill itself.
+    pub(super) fn folders(&self, warnings: &mut Vec<String>) -> PluginFolders {
+        let mut folders = PluginFolders {
+            commands: self.named_or_standard(Kind::Commands, warnings),
+            agents: self.named_or_standard(Kind::Agents, warnings),
+            skills: Vec::new(),
+        };
+        let standard = self.root().join("skills");
+        if standard.is_dir() {
+            folders.skills.push(standard.clone());
+        }
+        let named = self.named(Kind::Skills, warnings);
+        let named_any = !named.is_empty();
+        folders
+            .skills
+            .extend(named.into_iter().filter(|path| *path != standard));
+        if folders.skills.is_empty() && !named_any && self.root().join("SKILL.md").is_file() {
+            folders.skills.push(self.root().to_path_buf());
+        }
+        folders
+    }
+
+    /// `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_DATA}`.
+    pub(super) fn vars(&self) -> PluginVars {
+        PluginVars::new(self.root(), self.hooks_plugin().data())
+    }
+
+    fn named_or_standard(&self, kind: Kind, warnings: &mut Vec<String>) -> Vec<PathBuf> {
+        if self
+            .manifest
+            .get(kind.field())
+            .is_some_and(|value| !value.is_null())
+        {
+            return self.named(kind, warnings);
+        }
+        let standard = self.root().join(kind.field());
+        match standard.exists() {
+            true => vec![standard],
+            false => Vec::new(),
+        }
+    }
+
+    /// The paths the manifest gives for `kind`: one, a list, or for commands an object whose
+    /// entries have a `source`; each one below the plugin's root and there.
+    fn named(&self, kind: Kind, warnings: &mut Vec<String>) -> Vec<PathBuf> {
+        let paths = match &self.manifest[kind.field()] {
+            Value::String(path) => vec![path.clone()],
+            Value::Array(paths) => paths
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            Value::Object(entries) => entries
+                .values()
+                .filter_map(|entry| entry["source"].as_str())
+                .map(str::to_owned)
+                .collect(),
+            _ => Vec::new(),
+        };
+        let mut found = Vec::new();
+        for path in paths {
+            match self.hooks_plugin().inside(&path) {
+                Some(full) if full.exists() => found.push(full),
+                Some(_) => warnings.push(format!(
+                    "plugin {}: {} path {path} specified in manifest but not found",
+                    self.id(),
+                    kind.label()
+                )),
+                None => warnings.push(format!(
+                    "plugin {}: {} path {path} specified in manifest but escapes plugin directory",
+                    self.id(),
+                    kind.label()
+                )),
+            }
+        }
+        found
+    }
+
+    /// Its hooks files: `hooks/hooks.json`, then the path, the paths or the inline object that
+    /// the `hooks` of its manifest gives; a file read once whatever names it.
+    pub(super) fn hook_files(&self, warnings: &mut Vec<String>) -> Vec<Value> {
+        let mut seen = HashSet::new();
+        let mut files = Vec::new();
+        let mut read = |path: PathBuf, warnings: &mut Vec<String>, named: bool| {
+            let canonical = match path.canonicalize() {
+                Ok(canonical) => canonical,
+                Err(_) if !named => return,
+                Err(error) => {
+                    warnings.push(format!(
+                        "plugin {}: hooks file {} specified in manifest cannot be read: {error}",
+                        self.id(),
+                        path.display()
+                    ));
+                    return;
+                }
+            };
+            if !seen.insert(canonical.clone()) {
+                return;
+            }
+            match read_json(&canonical) {
+                Ok(Some(value)) => files.push(value),
+                Ok(None) => {}
+                Err(error) => warnings.push(format!("plugin {}: {error}", self.id())),
+            }
+        };
+        read(self.root().join("hooks/hooks.json"), warnings, false);
+        let mut inline = None;
+        let named = match &self.manifest["hooks"] {
+            Value::String(path) => vec![path.clone()],
+            Value::Array(paths) => paths
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            // Inline: the events themselves, or a hooks file's object.
+            Value::Object(hooks) => {
+                inline = Some(match hooks.contains_key("hooks") {
+                    true => self.manifest["hooks"].clone(),
+                    false => serde_json::json!({ "hooks": self.manifest["hooks"] }),
+                });
+                Vec::new()
+            }
+            _ => Vec::new(),
+        };
+        for path in named {
+            match self.hooks_plugin().inside(&path) {
+                Some(path) => read(path, warnings, true),
+                None => warnings.push(format!(
+                    "plugin {}: Hooks file {path} specified in manifest but escapes plugin directory",
+                    self.id()
+                )),
+            }
+        }
+        files.extend(inline);
+        files
+    }
+
+    /// Its MCP servers, named `plugin:<plugin>:<server>`: those of its `.mcp.json`, then those
+    /// its manifest's `mcpServers` gives (a file, files, or the servers themselves). The
+    /// plugin's variables are put in their command, arguments, URL, headers and environment,
+    /// and a stdio server gets `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PLUGIN_DATA`, as in Claude Code.
+    pub(super) fn mcp_servers(&self, warnings: &mut Vec<String>) -> Map<String, Value> {
+        let mut servers = Map::new();
+        let mut take = |value: Value| {
+            let list = match value.get("mcpServers") {
+                Some(Value::Object(list)) => list.clone(),
+                _ => value.as_object().cloned().unwrap_or_default(),
+            };
+            servers.extend(list);
+        };
+        let mut read = |path: PathBuf, warnings: &mut Vec<String>| match read_json(&path) {
+            Ok(Some(value)) => take(value),
+            Ok(None) => {}
+            Err(error) => warnings.push(format!("plugin {}: {error}", self.id())),
+        };
+        read(self.root().join(".mcp.json"), warnings);
+        match &self.manifest["mcpServers"] {
+            Value::String(path) => self.read_named(path, &mut read, warnings),
+            Value::Array(paths) => {
+                for path in paths.iter().filter_map(Value::as_str) {
+                    self.read_named(path, &mut read, warnings);
+                }
+            }
+            Value::Object(_) => take(self.manifest["mcpServers"].clone()),
+            _ => {}
+        }
+        let vars = self.vars();
+        servers
+            .into_iter()
+            .map(|(server, entry)| {
+                let name = format!("plugin:{}:{server}", self.name());
+                (name, self.with_vars(entry, &vars))
+            })
+            .collect()
+    }
+
+    fn read_named(
+        &self,
+        path: &str,
+        read: &mut impl FnMut(PathBuf, &mut Vec<String>),
+        warnings: &mut Vec<String>,
+    ) {
+        match self.hooks_plugin().inside(path) {
+            Some(full) => read(full, warnings),
+            None => warnings.push(format!(
+                "plugin {}: MCP servers file {path} specified in manifest but escapes plugin \
+                 directory",
+                self.id()
+            )),
+        }
+    }
+
+    /// A server entry with the plugin's variables in place.
+    fn with_vars(&self, mut entry: Value, vars: &PluginVars) -> Value {
+        let expand = |value: &mut Value| {
+            if let Value::String(text) = value {
+                *text = vars.expand(text);
+            }
+        };
+        for key in ["command", "url"] {
+            if let Some(value) = entry.get_mut(key) {
+                expand(value);
+            }
+        }
+        for key in ["args"] {
+            if let Some(Value::Array(items)) = entry.get_mut(key) {
+                items.iter_mut().for_each(expand);
+            }
+        }
+        if let Some(Value::Object(headers)) = entry.get_mut("headers") {
+            headers.values_mut().for_each(expand);
+        }
+        let stdio = matches!(entry["type"].as_str(), None | Some("stdio"));
+        if stdio && entry.is_object() {
+            let mut env = Map::new();
+            env.insert(
+                "CLAUDE_PLUGIN_ROOT".into(),
+                self.root().display().to_string().into(),
+            );
+            env.insert(
+                "CLAUDE_PLUGIN_DATA".into(),
+                self.hooks_plugin().data().display().to_string().into(),
+            );
+            if let Some(Value::Object(own)) = entry.get("env") {
+                for (key, value) in own {
+                    let mut value = value.clone();
+                    expand(&mut value);
+                    env.insert(key.clone(), value);
+                }
+            }
+            entry["env"] = Value::Object(env);
+        }
+        entry
+    }
+}

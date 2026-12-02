@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
 use tokio::sync::Notify;
 
+use crate::plugin::PluginParts;
 use crate::skill::ExtensionRoots;
 use crate::{Tool, parse_input};
 
@@ -183,6 +184,11 @@ pub fn load_agents(roots: &ExtensionRoots) -> Vec<AgentDef> {
             None => agents.push(def),
         }
     }
+    for def in roots.plugins().iter().flat_map(plugin_agents) {
+        if !agents.iter().any(|known| known.name == def.name) {
+            agents.push(def);
+        }
+    }
     agents
 }
 
@@ -214,47 +220,142 @@ fn read_agents(dir: &Path) -> Vec<AgentDef> {
 /// `disallowedTools` and `model`, then the system prompt. Other fields are ignored, as are files
 /// without a valid header; a `:` in the name is reserved for plugins.
 pub fn parse_agent(text: &str) -> Option<AgentDef> {
-    let mut lines = text.strip_prefix('\u{feff}').unwrap_or(text).lines();
-    if lines.next()?.trim_end() != "---" {
-        return None;
-    }
-    let mut header = Vec::new();
-    let mut closed = false;
-    for line in lines.by_ref() {
-        if line.trim_end() == "---" {
-            closed = true;
-            break;
+    let file = AgentFile::parse(text)?;
+    let name = file.text_of("name").filter(|name| !name.contains(':'))?;
+    let description = file.text_of("description")?;
+    Some(file.into_def(name, description))
+}
+
+/// The frontmatter and the body of an agent file.
+struct AgentFile<'a> {
+    header: Vec<&'a str>,
+    fields: HashMap<String, Field>,
+    prompt: String,
+}
+
+impl<'a> AgentFile<'a> {
+    fn parse(text: &'a str) -> Option<Self> {
+        let mut lines = text.strip_prefix('\u{feff}').unwrap_or(text).lines();
+        if lines.next()?.trim_end() != "---" {
+            return None;
         }
-        header.push(line);
+        let mut header = Vec::new();
+        let mut closed = false;
+        for line in lines.by_ref() {
+            if line.trim_end() == "---" {
+                closed = true;
+                break;
+            }
+            header.push(line);
+        }
+        if !closed {
+            return None;
+        }
+        let prompt = lines.collect::<Vec<_>>().join("\n").trim().to_string();
+        let fields = parse_header(&header);
+        Some(Self {
+            header,
+            fields,
+            prompt,
+        })
     }
-    if !closed {
-        return None;
+
+    fn text_of(&self, key: &str) -> Option<String> {
+        match self.fields.get(key) {
+            Some(Field::Text(text)) if !text.trim().is_empty() => Some(text.trim().to_string()),
+            _ => None,
+        }
     }
-    let prompt = lines.collect::<Vec<_>>().join("\n").trim().to_string();
-    let fields = parse_header(&header);
-    let text_of = |key: &str| match fields.get(key) {
-        Some(Field::Text(text)) if !text.trim().is_empty() => Some(text.trim().to_string()),
-        _ => None,
-    };
-    let list_of = |key: &str| {
-        let list = match fields.get(key) {
+
+    fn list_of(&self, key: &str) -> Option<Vec<String>> {
+        let list = match self.fields.get(key) {
             Some(Field::Text(text)) => split_top_level(text),
             Some(Field::List(items)) => items.clone(),
             None => Vec::new(),
         };
         (!list.is_empty()).then_some(list)
-    };
-    let name = text_of("name").filter(|name| !name.contains(':'))?;
-    Some(AgentDef {
-        name,
-        description: text_of("description")?,
-        prompt,
-        tools: list_of("tools"),
-        disallowed_tools: list_of("disallowedTools").unwrap_or_default(),
-        model: text_of("model"),
-        hooks: crate::yaml::nested(&header, "hooks"),
-        file: None,
-    })
+    }
+
+    fn into_def(self, name: String, description: String) -> AgentDef {
+        AgentDef {
+            name,
+            description,
+            tools: self.list_of("tools"),
+            disallowed_tools: self.list_of("disallowedTools").unwrap_or_default(),
+            model: self.text_of("model"),
+            hooks: crate::yaml::nested(&self.header, "hooks"),
+            prompt: self.prompt,
+            file: None,
+        }
+    }
+}
+
+/// The agents of a plugin's folders and files, named `plugin:name` (`plugin:sub:name` in a
+/// subfolder) as Claude Code names them: by their `name`, else by their file. Their body has the
+/// plugin's variables in place, and their `hooks` are ignored, as Claude Code ignores them.
+fn plugin_agents(parts: &PluginParts) -> Vec<AgentDef> {
+    fn walk(parts: &PluginParts, path: &Path, namespace: &[String], found: &mut Vec<AgentDef>) {
+        if path.is_file() {
+            found.extend(plugin_agent(parts, path, namespace));
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(path) else {
+            return;
+        };
+        let mut paths = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .collect::<Vec<_>>();
+        paths.sort();
+        for path in paths {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if name.starts_with('.') {
+                continue;
+            }
+            match path.is_dir() {
+                true => {
+                    let inner = [namespace, std::slice::from_ref(&name)].concat();
+                    walk(parts, &path, &inner, found);
+                }
+                false => found.extend(plugin_agent(parts, &path, namespace)),
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for path in &parts.folders().agents {
+        walk(parts, path, &[], &mut found);
+    }
+    found
+}
+
+fn plugin_agent(parts: &PluginParts, path: &Path, namespace: &[String]) -> Option<AgentDef> {
+    if path.extension().is_none_or(|ext| ext != "md") {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let file = AgentFile::parse(&text)?;
+    let own = file
+        .text_of("name")
+        .or_else(|| Some(path.file_stem()?.to_string_lossy().into_owned()))?;
+    let name = [parts.name()]
+        .into_iter()
+        .chain(namespace.iter().map(String::as_str))
+        .chain([own.as_str()])
+        .collect::<Vec<_>>()
+        .join(":");
+    let description = file
+        .text_of("description")
+        .or_else(|| file.text_of("when_to_use"))
+        .or_else(|| file.text_of("when-to-use"))
+        .unwrap_or_else(|| format!("Agent from {} plugin", parts.name()));
+    let mut def = file.into_def(name, description);
+    def.prompt = parts.vars().expand(&def.prompt);
+    def.hooks = None;
+    def.file = Some(path.to_path_buf());
+    Some(def)
 }
 
 pub(crate) enum Field {

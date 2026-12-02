@@ -5,6 +5,7 @@
 //! ([`Skills::expand`]).
 
 mod body;
+mod plugin;
 mod slash;
 mod tool;
 
@@ -13,6 +14,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::plugin::{PluginParts, PluginVars};
 use crate::task::{Field, parse_header, split_top_level};
 
 pub use body::{Injector, Refusal};
@@ -49,6 +51,10 @@ pub struct SkillDef {
     allowed_tools: Vec<String>,
     /// The `hooks` of the frontmatter, as JSON: they run once the skill is invoked.
     hooks: Option<Value>,
+    /// Another name it answers to: a plugin skill's own `name`, beside the one its folder gives.
+    alias: Option<String>,
+    /// The variables of the plugin it comes from, which its body uses.
+    plugin: Option<Arc<PluginVars>>,
 }
 
 impl SkillDef {
@@ -98,11 +104,39 @@ impl SkillDef {
             arguments: list_of("arguments"),
             allowed_tools: list_of("allowed-tools"),
             hooks: crate::yaml::nested(&header, "hooks"),
+            alias: None,
+            plugin: None,
+        }
+    }
+
+    /// The definition as a plugin's: named `name`, also answering to `alias`, with the plugin's
+    /// variables in its body and its `allowed-tools`.
+    fn of_plugin(self, name: String, alias: Option<String>, vars: &Arc<PluginVars>) -> Self {
+        Self {
+            alias: alias.filter(|alias| *alias != name),
+            name,
+            allowed_tools: self
+                .allowed_tools
+                .iter()
+                .map(|rule| vars.expand(rule))
+                .collect(),
+            plugin: Some(vars.clone()),
+            ..self
         }
     }
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The other name it answers to, if any.
+    pub fn alias(&self) -> Option<&str> {
+        self.alias.as_deref()
+    }
+
+    /// Whether `name` is its name or its alias.
+    fn answers_to(&self, name: &str) -> bool {
+        self.name == name || self.alias.as_deref() == Some(name)
     }
 
     pub fn description(&self) -> &str {
@@ -167,7 +201,7 @@ impl SkillDef {
         let dir = self.dir().map(|dir| dir.display().to_string());
         let body = body::Body::new(split(&text).1)
             .with_arguments(args, &self.arguments)
-            .with_variables(dir.as_deref(), session)
+            .with_variables(dir.as_deref(), session, self.plugin.as_deref())
             .with_injections(shell, &self.allowed_tools)
             .await?;
         Ok(match dir {
@@ -185,6 +219,8 @@ impl SkillDef {
 pub struct ExtensionRoots {
     /// The least specific first: the order in which a later one replaces an earlier one.
     roots: Vec<PathBuf>,
+    /// The enabled plugins, whose definitions are named `plugin:name`.
+    plugins: Vec<PluginParts>,
 }
 
 impl ExtensionRoots {
@@ -198,7 +234,17 @@ impl ExtensionRoots {
                 .chain(project.iter().rev())
                 .cloned()
                 .collect(),
+            plugins: Vec::new(),
         }
+    }
+
+    /// The same roots, with the skills, commands and agents of `plugins`.
+    pub fn with_plugins(self, plugins: Vec<PluginParts>) -> Self {
+        Self { plugins, ..self }
+    }
+
+    pub(crate) fn plugins(&self) -> &[PluginParts] {
+        &self.plugins
     }
 
     /// The `kind` folder (`skills`, `agents`) of each root, the least specific first.
@@ -222,7 +268,8 @@ impl Skills {
     pub fn load(roots: &ExtensionRoots) -> Self {
         let commands = roots.dirs("commands").flat_map(|dir| read_commands(&dir));
         let skills = roots.dirs("skills").flat_map(|dir| read_skills(&dir));
-        Self::from_defs(commands.chain(skills).collect())
+        let plugins = roots.plugins().iter().flat_map(plugin::read);
+        Self::from_defs(commands.chain(skills).chain(plugins).collect())
     }
 
     /// `defs` in the order in which a later one replaces an earlier one of the same name.
@@ -244,8 +291,12 @@ impl Skills {
         self.defs.iter()
     }
 
+    /// The definition named `name`, or that answers to it.
     pub fn find(&self, name: &str) -> Option<&SkillDef> {
-        self.defs.iter().find(|def| def.name == name)
+        self.defs
+            .iter()
+            .find(|def| def.name == name)
+            .or_else(|| self.defs.iter().find(|def| def.answers_to(name)))
     }
 
     /// Whether the model may load one of them: the session then offers the [`Skill`] tool.

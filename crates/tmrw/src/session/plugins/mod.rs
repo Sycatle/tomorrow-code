@@ -1,0 +1,266 @@
+//! The Claude Code plugins of a session: those of `--plugin-dir`, then the enabled ones that
+//! Claude Code installed (`enabledPlugins` of the settings, `~/.claude/plugins`). Each brings its
+//! skills, commands and agents (`plugin:name`), its hooks, its MCP servers
+//! (`plugin:<plugin>:<server>`) and its `bin` folder, which Bash adds to `PATH`. Its manifest may
+//! hold other fields, `tomorrow.*` among them (spec 3): they are not read here, and say nothing.
+
+mod catalog;
+mod choices;
+mod components;
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+use tmrw_hooks::Plugin;
+use tmrw_policy::{SettingsFiles, Source};
+use tmrw_tools::PluginParts;
+
+pub use choices::PluginChoices;
+
+use super::permissions::Audience;
+
+/// Where the plugins of a session are looked for.
+pub struct PluginSources<'a> {
+    /// `~/.claude`, or `$CLAUDE_CONFIG_DIR`.
+    pub config_dir: Option<&'a Path>,
+    /// `~/.config/tmrw`, whose settings may enable plugins too.
+    pub tmrw_dir: Option<&'a Path>,
+    /// The project root: its own installs win over the user's.
+    pub root: &'a Path,
+    /// What a relative `--plugin-dir` is relative to.
+    pub cwd: &'a Path,
+    /// `--plugin-dir`.
+    pub dirs: &'a [PathBuf],
+}
+
+/// The plugins a session loads, in order: those of `--plugin-dir` first.
+#[derive(Debug, Default)]
+pub struct Plugins {
+    loaded: Vec<LoadedPlugin>,
+}
+
+impl Plugins {
+    /// The plugins of `--plugin-dir`, then the enabled ones installed: at the terminal, those the
+    /// user's settings enable (a project's settings wait for the folder's trust, as its hooks
+    /// do), in `-p` those of every settings file. A plugin of `--plugin-dir` replaces an
+    /// installed one of its name. Their data folder is made.
+    pub fn load(
+        sources: &PluginSources<'_>,
+        audience: Audience,
+        warnings: &mut Vec<String>,
+    ) -> Self {
+        let plugins_dir = sources.config_dir.map_or_else(
+            || std::env::temp_dir().join("tmrw-plugins"),
+            |dir| dir.join("plugins"),
+        );
+        let mut loaded = catalog::inline(
+            sources.dirs,
+            sources.cwd,
+            &plugins_dir.join("data"),
+            warnings,
+        );
+        if sources.config_dir.is_some() {
+            let taken = loaded
+                .iter()
+                .map(|plugin| plugin.name().to_owned())
+                .collect::<HashSet<_>>();
+            let choices = Self::choices(sources, audience, warnings);
+            let installed = catalog::Installed::new(&plugins_dir, sources.root);
+            loaded.extend(installed.load(&choices, &taken, warnings));
+        }
+        for plugin in &loaded {
+            let data = plugin.hooks_plugin().data();
+            if let Err(error) = std::fs::create_dir_all(data) {
+                warnings.push(format!(
+                    "plugin {}: its data folder {} cannot be made: {error}",
+                    plugin.id(),
+                    data.display()
+                ));
+            }
+        }
+        Self { loaded }
+    }
+
+    /// The plugin choices of the settings files the session trusts, the least specific first;
+    /// a file that enables plugins but waits for the folder's trust is named in a warning.
+    fn choices(
+        sources: &PluginSources<'_>,
+        audience: Audience,
+        warnings: &mut Vec<String>,
+    ) -> PluginChoices {
+        let mut found = Vec::new();
+        if let Some(config_dir) = sources.config_dir {
+            found.push(SettingsFiles::read(sources.root, config_dir));
+        }
+        if let Some(tmrw_dir) = sources.tmrw_dir {
+            found.push(SettingsFiles::read_user_tmrw(tmrw_dir));
+        }
+        let (mut files, held): (Vec<_>, Vec<_>) = found
+            .iter()
+            .flat_map(SettingsFiles::files)
+            .partition(|file| audience == Audience::Headless || file.source() == Source::User);
+        let held = held
+            .iter()
+            .filter(|file| {
+                let mut own = PluginChoices::default();
+                own.add(file.json());
+                !own.ids().is_empty()
+            })
+            .map(|file| file.path().display().to_string())
+            .collect::<Vec<_>>();
+        if !held.is_empty() {
+            warnings.push(format!(
+                "the plugins that {} enable are not loaded: tmrw cannot ask yet whether this \
+                 folder is trusted",
+                held.join(", ")
+            ));
+        }
+        files.sort_by_key(|file| match file.source() {
+            Source::User => 0,
+            Source::Project => 1,
+            Source::Local | Source::Cli => 2,
+        });
+        let mut choices = PluginChoices::default();
+        for file in files {
+            choices.add(file.json());
+        }
+        choices
+    }
+
+    /// Their skills, commands and agents.
+    pub fn parts(&self, warnings: &mut Vec<String>) -> Vec<PluginParts> {
+        self.loaded
+            .iter()
+            .map(|plugin| PluginParts::new(plugin.name(), plugin.vars(), plugin.folders(warnings)))
+            .collect()
+    }
+
+    /// Those that have hooks, each with the content of its hooks files.
+    pub fn hooks(&self, warnings: &mut Vec<String>) -> Vec<(Plugin, Vec<Value>)> {
+        self.loaded
+            .iter()
+            .map(|plugin| (plugin.hooks_plugin().clone(), plugin.hook_files(warnings)))
+            .filter(|(_, files)| !files.is_empty())
+            .collect()
+    }
+
+    /// Their MCP servers, named `plugin:<plugin>:<server>`.
+    pub fn mcp_servers(&self, warnings: &mut Vec<String>) -> Map<String, Value> {
+        self.loaded
+            .iter()
+            .flat_map(|plugin| plugin.mcp_servers(warnings))
+            .collect()
+    }
+
+    /// Their `bin` folders, which Bash adds to `PATH`.
+    pub fn bin_dirs(&self) -> Vec<PathBuf> {
+        self.loaded
+            .iter()
+            .map(|plugin| plugin.root().join("bin"))
+            .filter(|dir| dir.is_dir())
+            .collect()
+    }
+
+    /// The `plugins` of the `system/init` line: name, folder, `name@marketplace`, version.
+    pub fn describe(&self) -> Vec<Value> {
+        self.loaded.iter().map(LoadedPlugin::describe).collect()
+    }
+}
+
+/// A plugin the session loads: where it is, its data folder, and its manifest.
+#[derive(Debug)]
+struct LoadedPlugin {
+    /// Its id, root and data folder, as its hooks know them.
+    plugin: Plugin,
+    /// The name its definitions are prefixed with: the id before `@`.
+    name: String,
+    /// `.claude-plugin/plugin.json`, or `null` when it has none.
+    manifest: Value,
+}
+
+impl LoadedPlugin {
+    /// The plugin `id` at `root`, its data in `data_dir`; `None`, with a warning, when its
+    /// manifest cannot be read or its root is not an absolute folder.
+    fn open(id: &str, root: &Path, data_dir: &Path, warnings: &mut Vec<String>) -> Option<Self> {
+        if !root.is_dir() {
+            warnings.push(format!(
+                "plugin {id}: its folder {} is missing",
+                root.display()
+            ));
+            return None;
+        }
+        let manifest = match read_json(&root.join(".claude-plugin/plugin.json")) {
+            Ok(manifest) => manifest.unwrap_or_default(),
+            Err(error) => {
+                warnings.push(format!("plugin {id}: {error}"));
+                return None;
+            }
+        };
+        // `name@marketplace` keeps its data in the folder `name-marketplace`.
+        let folder = id
+            .chars()
+            .map(
+                |c| match c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                    true => c,
+                    false => '-',
+                },
+            )
+            .collect::<String>();
+        let plugin = match Plugin::new(id, root, &data_dir.join(folder)) {
+            Ok(plugin) => plugin,
+            Err(error) => {
+                warnings.push(format!("plugin {id}: {error}"));
+                return None;
+            }
+        };
+        Some(Self {
+            name: id.split('@').next().unwrap_or(id).to_owned(),
+            plugin,
+            manifest,
+        })
+    }
+
+    fn id(&self) -> &str {
+        self.plugin.id()
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn root(&self) -> &Path {
+        self.plugin.root()
+    }
+
+    fn hooks_plugin(&self) -> &Plugin {
+        &self.plugin
+    }
+
+    fn describe(&self) -> Value {
+        let mut line = json!({
+            "name": self.name,
+            "path": self.root().display().to_string(),
+            "source": self.id(),
+        });
+        if let Some(version) = self.manifest["version"].as_str() {
+            line["version"] = version.into();
+        }
+        line
+    }
+}
+
+/// The JSON of the file at `path`; `None` when there is no such file.
+fn read_json(path: &Path) -> Result<Option<Value>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("{} cannot be read: {error}", path.display())),
+    };
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|error| format!("{} is not valid JSON: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests;

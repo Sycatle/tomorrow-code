@@ -82,7 +82,10 @@ impl Tool for Skill {
             .skills
             .iter()
             .filter(|def| def.is_model_invocable())
-            .map(|def| format!("- {}: {}", def.name(), def.description()))
+            .map(|def| match def.alias() {
+                Some(alias) => format!("- {} ({alias}): {}", def.name(), def.description()),
+                None => format!("- {}: {}", def.name(), def.description()),
+            })
             .collect::<Vec<_>>()
             .join("\n");
         ToolSpec {

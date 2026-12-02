@@ -20,6 +20,8 @@ pub enum Scope {
     User,
     /// `--mcp-config`.
     Dynamic,
+    /// The `.mcp.json` or the `mcpServers` of an enabled plugin.
+    Plugin,
 }
 
 impl Scope {
@@ -29,6 +31,7 @@ impl Scope {
             Self::Project => "project",
             Self::User => "user",
             Self::Dynamic => "dynamic",
+            Self::Plugin => "plugin",
         }
     }
 
@@ -39,6 +42,7 @@ impl Scope {
             Self::Project => "Project config (shared via .mcp.json)",
             Self::User => "User config (available in all your projects)",
             Self::Dynamic => "Dynamic config (--mcp-config)",
+            Self::Plugin => "Plugin config (from an enabled plugin)",
         }
     }
 }
@@ -98,7 +102,7 @@ impl Paths {
         match scope {
             Scope::Project => Some(self.cwd.join(".mcp.json")),
             Scope::Local | Scope::User => self.claude_json.clone(),
-            Scope::Dynamic => None,
+            Scope::Dynamic | Scope::Plugin => None,
         }
     }
 }
@@ -123,15 +127,18 @@ pub(crate) struct Config {
 pub(crate) type RawServers = BTreeMap<String, (Scope, Value)>;
 
 /// The servers of every scope, or only those of `--mcp-config` with `strict`, unparsed and merged
-/// by name. An `--mcp-config` that cannot be read is an error: the user named it.
+/// by name; those of the plugins (`plugin:<plugin>:<server>`) come first. An `--mcp-config` that
+/// cannot be read is an error: the user named it.
 pub(crate) fn merged(
     paths: &Paths,
     dynamic: &[String],
     strict: bool,
+    plugins: &Map<String, Value>,
 ) -> Result<(RawServers, Vec<String>), String> {
     let mut warnings = Vec::new();
     let mut layers = Vec::<(Scope, Map<String, Value>)>::new();
     if !strict {
+        layers.push((Scope::Plugin, plugins.clone()));
         let mut layer = |scope: Scope, servers: Result<Map<String, Value>, String>| match servers {
             Ok(servers) => layers.push((scope, servers)),
             Err(warning) => warnings.push(warning),
@@ -162,9 +169,10 @@ pub(crate) fn load(
     paths: &Paths,
     dynamic: &[String],
     strict: bool,
+    plugins: &Map<String, Value>,
     env: &HashMap<String, String>,
 ) -> Result<Config, String> {
-    let (merged, warnings) = merged(paths, dynamic, strict)?;
+    let (merged, warnings) = merged(paths, dynamic, strict, plugins)?;
     Ok(Config {
         servers: merged
             .into_iter()
@@ -188,7 +196,7 @@ pub(crate) fn read_scope(paths: &Paths, scope: Scope) -> Result<Map<String, Valu
         Scope::Local => {
             user_file.map_or(Ok(Map::new()), |file| read_servers(file, Some(&paths.cwd)))
         }
-        Scope::Dynamic => Ok(Map::new()),
+        Scope::Dynamic | Scope::Plugin => Ok(Map::new()),
     }
 }
 

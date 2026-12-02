@@ -27,6 +27,9 @@ pub struct Settings {
     pub config: Vec<String>,
     /// `--strict-mcp-config`: only `config` is used.
     pub strict: bool,
+    /// The servers of the enabled plugins, named `plugin:<plugin>:<server>`, with the plugin's
+    /// variables in place.
+    pub plugins: serde_json::Map<String, serde_json::Value>,
     /// The environment: `${VAR}` in configs, `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS`.
     pub env: HashMap<String, String>,
     /// How long to wait before each attempt to bring back a stdio server that died.
@@ -41,6 +44,7 @@ impl Settings {
             paths: Paths::from_env(cwd, &env),
             config: Vec::new(),
             strict: false,
+            plugins: serde_json::Map::new(),
             env,
             reconnect_delays: vec![
                 Duration::from_secs(2),
@@ -138,6 +142,7 @@ impl Manager {
             &settings.paths,
             &settings.config,
             settings.strict,
+            &settings.plugins,
             &settings.env,
         )?;
         let choices = Choices::load(&settings.paths);

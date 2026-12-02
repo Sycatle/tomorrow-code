@@ -250,10 +250,15 @@ fn remove(settings: &Settings, name: &str, scope: Option<Scope>) -> Result<Strin
 
 /// The entry of a server, bound to its environment, with its scope.
 fn bound(settings: &Settings, name: &str) -> Result<(Scope, Box<dyn ServerTransport>), String> {
-    let (scope, raw) = config::merged(&settings.paths, &settings.config, settings.strict)?
-        .0
-        .remove(name)
-        .ok_or_else(|| format!("No MCP server found with name: {name}"))?;
+    let (scope, raw) = config::merged(
+        &settings.paths,
+        &settings.config,
+        settings.strict,
+        &settings.plugins,
+    )?
+    .0
+    .remove(name)
+    .ok_or_else(|| format!("No MCP server found with name: {name}"))?;
     let transport = transport::parse(&raw)
         .and_then(|transport| transport::expand(transport, &settings.env))
         .map_err(|error| format!("Invalid MCP server configuration: {error}"))?;
@@ -342,7 +347,7 @@ fn modified(settings: &Settings, scope: Scope) -> String {
 
 /// Connects every declared server to report its state, as `claude mcp list`.
 async fn list(settings: Settings, out: &mut impl Write) -> io::Result<i32> {
-    let (declared, _) = match config::merged(&settings.paths, &[], false) {
+    let (declared, _) = match config::merged(&settings.paths, &[], false, &settings.plugins) {
         Ok(merged) => merged,
         Err(message) => {
             writeln!(out, "{message}")?;
@@ -374,7 +379,7 @@ async fn get(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<i32> {
-    let found = config::merged(&settings.paths, &[], false)
+    let found = config::merged(&settings.paths, &[], false, &settings.plugins)
         .map(|(declared, _)| declared)
         .map(|mut declared| declared.remove(name));
     let (scope, raw) = match found {

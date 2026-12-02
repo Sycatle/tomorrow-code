@@ -21,8 +21,13 @@ pub(crate) async fn run(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<i32> {
-    let found = config::merged(&settings.paths, &settings.config, settings.strict)
-        .map(|(mut declared, _)| declared.remove(name));
+    let found = config::merged(
+        &settings.paths,
+        &settings.config,
+        settings.strict,
+        &settings.plugins,
+    )
+    .map(|(mut declared, _)| declared.remove(name));
     let (scope, raw) = match found {
         Ok(Some(found)) => found,
         Ok(None) => {

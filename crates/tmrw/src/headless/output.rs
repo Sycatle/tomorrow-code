@@ -25,7 +25,7 @@ pub fn init(info: &SessionInfo) -> Value {
         "output_style": "default",
         "agents": [],
         "skills": info.skills,
-        "plugins": [],
+        "plugins": info.plugins,
         "uuid": crate::session::uuid(),
     });
     // Not a Claude Code field, so only a run that uses a named account carries it (ADR 0016).

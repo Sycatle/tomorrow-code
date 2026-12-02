@@ -1,0 +1,16 @@
+{
+  "description": "senior-mode guards: refuse --no-verify and a direct push to the default branch before the command runs.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/senior-mode\" guard bash"
+          }
+        ]
+      }
+    ]
+  }
+}

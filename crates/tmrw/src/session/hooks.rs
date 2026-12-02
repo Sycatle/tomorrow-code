@@ -22,7 +22,6 @@ use tmrw_tools::{
 };
 
 use super::permissions::Audience;
-use super::plugins::{EnabledPlugins, PluginCatalog};
 use super::subagents::Extensions;
 
 /// Where the settings files of a session are.
@@ -41,6 +40,8 @@ pub struct HookSources<'a> {
     pub observer: Option<Arc<dyn HookObserver>>,
     /// The skill and agent files whose hooks wait for the folder's trust, for the warning.
     pub held_back: &'a [PathBuf],
+    /// The plugins that have hooks, each with its hooks files: they come after the settings'.
+    pub plugins: &'a [(tmrw_hooks::Plugin, Vec<Value>)],
 }
 
 /// The hook runs a headless run in `stream-json` prints, kept until it prints them: all of them
@@ -125,8 +126,6 @@ impl ToolHooks {
             .iter()
             .map(|file| file.display().to_string())
             .collect::<Vec<_>>();
-        // `enabledPlugins` of the files the session reads, the most specific last.
-        let mut enabled = EnabledPlugins::default();
         for file in files {
             let Ok(settings) = serde_json::from_str::<Value>(file.json()) else {
                 // The policy refuses every call over a file it cannot read, and says so.
@@ -142,15 +141,11 @@ impl ToolHooks {
             for warning in set.add_settings(Origin::Settings(file.source()), &settings) {
                 warnings.push(format!("{}: {warning}", file.path().display()));
             }
-            enabled.add(file.json());
         }
         // The hooks of the enabled plugins come after those of the settings.
-        if let Some(config_dir) = sources.config_dir {
-            let catalog = PluginCatalog::new(config_dir, sources.root);
-            for (plugin, files) in catalog.hooks(&enabled, warnings) {
-                for hooks in files {
-                    warnings.extend(set.add_plugin(&plugin, &hooks));
-                }
+        for (plugin, files) in sources.plugins {
+            for hooks in files {
+                warnings.extend(set.add_plugin(plugin, hooks));
             }
         }
         // The hooks of skills and agents join the conversation that uses them; the harness has
@@ -752,6 +747,7 @@ mod tests {
             stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
             observer: None,
             held_back: &held_back,
+            plugins: &[],
         };
         let hooks = ToolHooks::load(
             &sources,

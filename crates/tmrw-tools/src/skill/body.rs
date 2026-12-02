@@ -4,6 +4,8 @@
 
 use futures::future::BoxFuture;
 
+use crate::plugin::PluginVars;
+
 /// Runs the shell commands of a skill's body, under the session's permissions with the skill's
 /// `allowed-tools` granted. The session implements it over its Bash tool.
 pub trait Injector: Send + Sync {
@@ -77,9 +79,19 @@ impl Body {
         Self { text: out }
     }
 
+    /// `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_DATA}` of the plugin it comes from,
     /// `${CLAUDE_SKILL_DIR}`, the skill's folder (a command has none), and `${CLAUDE_SESSION_ID}`.
-    pub(crate) fn with_variables(self, dir: Option<&str>, session: &str) -> Self {
-        let mut text = self.text.replace("${CLAUDE_SESSION_ID}", session);
+    pub(crate) fn with_variables(
+        self,
+        dir: Option<&str>,
+        session: &str,
+        plugin: Option<&PluginVars>,
+    ) -> Self {
+        let text = match plugin {
+            Some(plugin) => plugin.expand(&self.text),
+            None => self.text,
+        };
+        let mut text = text.replace("${CLAUDE_SESSION_ID}", session);
         if let Some(dir) = dir {
             text = text.replace("${CLAUDE_SKILL_DIR}", dir);
         }
@@ -306,11 +318,11 @@ mod tests {
     fn variables_name_the_folder_of_a_skill_and_the_session() {
         let body = "${CLAUDE_SKILL_DIR}/run.sh in ${CLAUDE_SESSION_ID}";
         assert_eq!(
-            Body::new(body).with_variables(Some("/s"), "id").text,
+            Body::new(body).with_variables(Some("/s"), "id", None).text,
             "/s/run.sh in id"
         );
         assert_eq!(
-            Body::new(body).with_variables(None, "id").text,
+            Body::new(body).with_variables(None, "id", None).text,
             "${CLAUDE_SKILL_DIR}/run.sh in id"
         );
     }

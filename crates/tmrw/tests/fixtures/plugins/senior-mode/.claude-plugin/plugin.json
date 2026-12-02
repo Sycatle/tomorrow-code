@@ -1,0 +1,33 @@
+{
+  "name": "senior-mode",
+  "version": "1.0.0",
+  "description": "The rigor of a senior engineering team: framing, tickets, specs and ADRs, TDD, commits, verification and review.",
+  "author": {
+    "name": "sycatle"
+  },
+  "repository": "https://github.com/Sycatle/senior-mode",
+  "license": "MIT",
+  "network": {
+    "hosts": []
+  },
+  "tomorrow": {
+    "version": 1,
+    "method": {
+      "frame": "frame",
+      "deliver": "tdd",
+      "verify": "verify",
+      "review": "review"
+    },
+    "proofs": [
+      "senior-mode check"
+    ],
+    "boundary": {
+      "sizes": [
+        "L"
+      ],
+      "commands": [
+        "senior-mode protected {base}"
+      ]
+    }
+  }
+}

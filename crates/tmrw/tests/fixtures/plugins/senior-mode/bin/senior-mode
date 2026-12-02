@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands for senior-mode: its guard lets every command through.
+exit 0
