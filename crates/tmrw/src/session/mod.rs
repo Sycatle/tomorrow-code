@@ -46,7 +46,8 @@ use tmrw_mcp::Settings;
 use tmrw_provider::{Effort, Provider};
 use tmrw_store::Writer;
 use tmrw_tools::{
-    Checkpoints, Expansion, ExtensionRoots, ShadowRepo, Skills, StructuredOutput, TaskBoards, Tool,
+    Checkpoints, DeferredAnnouncer, Expansion, ExtensionRoots, ShadowRepo, Skills,
+    StructuredOutput, TaskBoards, Tool,
 };
 use tmrw_tui::{Level, McpServers, SessionHost, Shell, SlashCommands, Update, Workspace};
 use tokio::sync::{mpsc, watch};
@@ -452,6 +453,9 @@ impl Harness {
             }
             Audience::Headless => vec![planning::ENTER, planning::EXIT],
         };
+        let selection = ToolSelection::new(cli.tools.as_deref(), &cli.disallowed_tools);
+        let deferred = services.deferred();
+        let offered = selection.clone();
         let reminders: ReminderFactory = Arc::new(move |id: &SessionId, past: &[Recalled]| {
             Box::new(reminders::Chained(vec![
                 Box::new(planning::PlanReminders::new(
@@ -462,6 +466,13 @@ impl Harness {
                 Box::new(reminders::InstructionReminders::new(
                     followed.nested.clone(),
                     followed.changes.clone(),
+                    past,
+                )),
+                Box::new(reminders::DeferredReminders::new(
+                    {
+                        let offered = offered.clone();
+                        DeferredAnnouncer::new(deferred.clone(), move |name| offered.keeps(name))
+                    },
                     past,
                 )),
             ])) as Box<dyn tmrw_core::Reminders>
@@ -495,7 +506,7 @@ impl Harness {
                 framing: framing.clone(),
                 context: context.clone(),
                 environment: environment.clone(),
-                selection: ToolSelection::new(cli.tools.as_deref(), &cli.disallowed_tools),
+                selection,
                 max_turns: cli.max_turns,
                 judge,
                 output,

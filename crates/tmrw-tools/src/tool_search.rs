@@ -10,6 +10,8 @@ use crate::{DeferredView, Failure, Tool, parse_input};
 /// What the model calls it, and what a registry looks for to know it can load deferred tools.
 pub(crate) const NAME: &str = "ToolSearch";
 const DEFAULT_MAX_RESULTS: usize = 5;
+/// Claude Code's answer when nothing matches.
+const NO_MATCH: &str = "No matching deferred tools found";
 /// The name counts three times against the description: a tool is mostly found by what it is called.
 const NAME_WEIGHT: usize = 3;
 const K1: f64 = 1.2;
@@ -96,7 +98,7 @@ fn search<'a>(entries: &'a [Entry], query: &str, max_results: usize) -> Vec<&'a 
             .take(max_results)
             .collect();
     }
-    // `+term` must appear in the name or the description; the other words only rank.
+    // `+term` must appear in the name, as in Claude Code; the other words only rank.
     let (required, wanted) = query
         .split_whitespace()
         .partition::<Vec<_>, _>(|word| word.starts_with('+') && word.len() > 1);
@@ -112,8 +114,8 @@ fn search<'a>(entries: &'a [Entry], query: &str, max_results: usize) -> Vec<&'a 
     let candidates = entries
         .iter()
         .filter(|entry| {
-            let text = format!("{} {}", entry.spec.name, entry.spec.description).to_lowercase();
-            required.iter().all(|word| text.contains(word.as_str()))
+            let name = entry.spec.name.to_lowercase();
+            required.iter().all(|word| name.contains(word.as_str()))
         })
         .collect::<Vec<_>>();
     let average = candidates
@@ -170,14 +172,19 @@ impl Tool for ToolSearch {
         ToolSpec {
             defer_loading: false,
             name: NAME.into(),
-            description: "Finds deferred tools so they can be called. Deferred tools, such as \
-                those of connected MCP servers, are not shown to you: their names look like \
-                mcp__<server>__<tool>. The result holds a reference to every match, which loads \
-                its complete definition. Once you have it, call the tool by its exact name.\n\nQuery \
-                forms:\n- \"select:mcp__github__get_issue,mcp__github__list_issues\" fetches \
-                exactly those tools.\n- \"slack send message\" searches by keywords and returns \
-                the best matches first.\n- \"+slack send\" requires \"slack\" in the name or the \
-                description and ranks by the other words."
+            description: "Fetches full schema definitions for deferred tools so they can be \
+                called.\n\nDeferred tools appear by name in a message from the system. Until \
+                fetched, only the name is known \u{2014} there is no parameter schema, so the tool \
+                cannot be invoked. This tool takes a query, matches it against the deferred tool \
+                list, and returns the matched tools' complete JSONSchema definitions inside a \
+                <functions> block. Once a tool's schema appears in that result, it is callable \
+                exactly like any tool defined at the top of the prompt.\n\nResult format: each \
+                matched tool appears as one <function>{\"description\": \"...\", \"name\": \
+                \"...\", \"parameters\": {...}}</function> line inside the <functions> block \
+                \u{2014} the same encoding as the tool list at the top of this prompt.\n\nQuery \
+                forms:\n- \"select:Read,Edit,Grep\" \u{2014} fetch these exact tools by name\n- \
+                \"notebook jupyter\" \u{2014} keyword search, up to max_results best matches\n- \
+                \"+slack send\" \u{2014} require \"slack\" in the name, rank by remaining terms"
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -218,12 +225,7 @@ impl Tool for ToolSearch {
                 input.max_results.unwrap_or(DEFAULT_MAX_RESULTS).max(1),
             );
             if found.is_empty() {
-                return Ok(ToolContent::Text(format!(
-                    "No deferred tool matches \"{}\". {} deferred tools exist: try other keywords, or \
-                     \"select:<tool_name>\" with an exact name.",
-                    input.query,
-                    entries.len()
-                )));
+                return Ok(ToolContent::Text(NO_MATCH.into()));
             }
             let described = self.describe.then(|| ResultBlock::Text {
                 text: found
@@ -336,6 +338,10 @@ mod tests {
         assert_eq!(names[0], "mcp__slack__list_channels");
         assert!(names.iter().all(|name| name.contains("slack")));
         assert_eq!(found(&tool, "+github", 5).len(), 2);
+        assert!(
+            found(&tool, "+crash", 5).is_empty(),
+            "a required word is looked for in the name only"
+        );
     }
 
     #[test]
@@ -380,7 +386,7 @@ mod tests {
             ])
         );
         let none = search_tool().call(json!({ "query": "zzz" })).await.unwrap();
-        assert!(none.contains("5 deferred tools"), "{none}");
+        assert_eq!(none, "No matching deferred tools found");
     }
 
     #[tokio::test]

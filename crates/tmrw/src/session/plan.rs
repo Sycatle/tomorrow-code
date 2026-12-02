@@ -3,7 +3,7 @@
 
 use tmrw_context::{Environment, Instructions};
 use tmrw_core::{JournaledEdit, JournaledMessage, ResumedHistory, SessionId};
-use tmrw_provider::{ContentBlock, Message};
+use tmrw_provider::{ContentBlock, Message, Role};
 use tmrw_store::{Journal, Writer};
 
 use tmrw_tools::TaskBoards;
@@ -160,9 +160,10 @@ impl SessionPlan {
         &self.id
     }
 
-    /// The messages of the resumed session without the context message, which the user never
-    /// wrote; empty for a new session. A row that cannot be read stops the resume right after, in
-    /// [`ResumedHistory::replay`], so it is skipped here.
+    /// The messages of the resumed session without the context message and the notices the
+    /// host gave the model, which the user never wrote; empty for a new session. A row that
+    /// cannot be read stops the resume right after, in [`ResumedHistory::replay`], so it is
+    /// skipped here.
     pub fn past(&self) -> Vec<Message> {
         self.rows
             .iter()
@@ -173,7 +174,13 @@ impl SessionPlan {
                     Some(ContentBlock::Text { text })
                         if Instructions::is_context(text) || Environment::is_environment(text)
                 );
-                if context {
+                let notice = row.role == Role::System
+                    || !content.is_empty()
+                        && content.iter().all(|block| {
+                            matches!(block, ContentBlock::Text { text }
+                            if text.starts_with("<system-reminder>"))
+                        });
+                if context || notice {
                     return None;
                 }
                 Some(Message {

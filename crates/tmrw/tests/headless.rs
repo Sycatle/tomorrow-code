@@ -1016,7 +1016,7 @@ async fn resume_keeps_the_session_and_sends_the_journaled_history() {
     );
     assert_eq!(result["session_id"], session.as_str());
     assert_eq!(result["num_turns"], 1);
-    let sent = messages_of(&second.requests()[0]);
+    let sent = told_messages(&second.requests()[0]);
     // The prompts, after the context block that opens the conversation.
     let texts = sent
         .iter()
@@ -1103,6 +1103,23 @@ fn journal_killed_session(sandbox: &Sandbox, id: &str, messages: &[Message]) {
 }
 
 /// The messages of a request, parsed.
+/// The words that open the names of the deferred tools, told after the first prompt.
+const DEFERRED_NOTICE: &str = "deferred tools are now available via ToolSearch";
+
+/// The messages of `request`, the names of the deferred tools left out: a session told them after
+/// its first prompt.
+fn told_messages(request: &Request) -> Vec<Message> {
+    messages_of(request)
+        .into_iter()
+        .filter_map(|mut message| {
+            message.content.retain(|block| {
+                !matches!(block, ContentBlock::Text { text } if text.contains(DEFERRED_NOTICE))
+            });
+            (!message.content.is_empty()).then_some(message)
+        })
+        .collect()
+}
+
 fn messages_of(request: &Request) -> Vec<Message> {
     request
         .messages
@@ -1245,7 +1262,7 @@ async fn continue_after_a_kill_during_a_tool_call_answers_the_orphan_call() {
         .await;
 
     assert_eq!(outcome.code, 0, "{}", outcome.err);
-    let sent = messages_of(&provider.requests()[0]);
+    let sent = told_messages(&provider.requests()[0]);
     assert_eq!(sent.len(), 3);
     assert_eq!(sent[2].role, Role::User);
     assert_eq!(
@@ -1275,12 +1292,13 @@ async fn continue_after_a_kill_during_a_tool_call_answers_the_orphan_call() {
         )
         .await;
     assert_eq!(again.code, 0, "{}", again.err);
-    let resent = messages_of(&provider.requests()[1]);
+    let resent = told_messages(&provider.requests()[1]);
     assert_eq!(resent.len(), 5);
     assert_eq!(resent[..3], sent[..]);
     let journal =
         tmrw_store::Journal::open(sandbox.dir.path().join("data").join("journal.db")).unwrap();
-    assert_eq!(journal.messages(id).unwrap().len(), 6);
+    // The names of the deferred tools, told after "go on", are a message of their own.
+    assert_eq!(journal.messages(id).unwrap().len(), 7);
     // Each opening of the session records the version of its prompt.
     let versions = journal.prompt_versions(id).unwrap();
     assert!(!versions.is_empty());
@@ -1302,7 +1320,7 @@ async fn continue_after_a_kill_while_the_model_was_answering_keeps_the_roles_alt
         .await;
 
     assert_eq!(outcome.code, 0, "{}", outcome.err);
-    let sent = messages_of(&provider.requests()[0]);
+    let sent = told_messages(&provider.requests()[0]);
     assert_eq!(sent.len(), 1);
     assert_eq!(
         sent[0].content,
@@ -1362,7 +1380,7 @@ async fn the_prompt_can_come_from_stdin() {
 
     assert_eq!(outcome.code, 0);
     assert!(matches!(
-        messages_of(&provider.requests()[0])[0].content.last(),
+        told_messages(&provider.requests()[0])[0].content.last(),
         Some(ContentBlock::Text { text }) if text == "from stdin\n"
     ));
 }
@@ -1440,7 +1458,7 @@ async fn a_stream_json_message_may_be_a_plain_text() {
 
     assert_eq!(outcome.code, 0, "{}", outcome.err);
     assert!(matches!(
-        messages_of(&provider.requests()[0])[0].content.last(),
+        told_messages(&provider.requests()[0])[0].content.last(),
         Some(ContentBlock::Text { text }) if text == "just text"
     ));
 }
@@ -2427,6 +2445,74 @@ async fn subagents_inherit_the_deferred_mcp_tools_unless_their_tools_leave_them_
 }
 
 #[tokio::test]
+async fn the_deferred_tools_are_named_once_after_the_prompt_as_in_claude_code() {
+    let server = support::HttpServer::start(50).await;
+    let sandbox = Sandbox::new();
+    declare_http_server(&sandbox, &server.url);
+    let provider = Scripted::new(vec![
+        tool_reply("toolu_1", "Bash", json!({ "command": "true" })),
+        text_reply("done"),
+    ]);
+
+    let outcome = sandbox
+        .run(
+            &[
+                "go",
+                "--disallowedTools",
+                "mcp__fake__echo",
+                "--permission-mode",
+                "bypassPermissions",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    let notices = deferred_notices(&requests[0]);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let notice = notices[0]
+        .strip_prefix("<system-reminder>\n")
+        .and_then(|text| text.strip_suffix("\n</system-reminder>"))
+        .unwrap();
+    let (lead, names) = notice.split_once('\n').unwrap();
+    assert_eq!(
+        lead,
+        "The following deferred tools are now available via ToolSearch. Their schemas are NOT \
+         loaded \u{2014} calling them directly will fail with InputValidationError. Use ToolSearch \
+         with query \"select:<name>[,<name>...]\" to load tool schemas before calling them:"
+    );
+    let names = names.lines().collect::<Vec<_>>();
+    assert!(names.contains(&"mcp__fake__filler_49"), "{names:?}");
+    assert!(
+        !names.contains(&"mcp__fake__echo"),
+        "a withheld tool is not named"
+    );
+    // None of the 50 tools is in the prefix: they go marked `defer_loading`.
+    assert!(
+        requests[0]
+            .tools
+            .iter()
+            .filter(|tool| tool.name.starts_with("mcp__"))
+            .all(|tool| tool.defer_loading)
+    );
+    // Told once: the request after the call names nothing new.
+    assert_eq!(deferred_notices(&requests[1]).len(), 1);
+}
+
+/// The texts of `request` that name the deferred tools.
+fn deferred_notices(request: &Request) -> Vec<String> {
+    messages_of(request)
+        .into_iter()
+        .flat_map(|message| message.content)
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } if text.contains(DEFERRED_NOTICE) => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
 async fn an_mcp_tool_goes_through_the_policy_like_any_other() {
     let server = support::HttpServer::start(0).await;
     let sandbox = Sandbox::new();
@@ -2728,7 +2814,8 @@ async fn a_denied_skill_tool_is_not_sent() {
     assert!(!tool_names(&provider.requests()[0]).contains(&"Skill"));
 }
 
-/// The last text block of `request`: the prompt of a first request, after the reminders.
+/// The last text block of `request` but the names of the deferred tools: the prompt of a first
+/// request, after the reminders that come before it.
 fn prompt_text(request: &Request) -> String {
     messages_of(request)
         .last()
@@ -2737,7 +2824,7 @@ fn prompt_text(request: &Request) -> String {
         .iter()
         .rev()
         .find_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.clone()),
+            ContentBlock::Text { text } if !text.contains(DEFERRED_NOTICE) => Some(text.clone()),
             _ => None,
         })
         .unwrap()
@@ -3921,12 +4008,12 @@ async fn a_budget_reached_by_a_subagent_stops_the_run() {
 async fn max_budget_stops_the_run_before_the_next_call() {
     let sandbox = Sandbox::new();
     let provider = Scripted::new(vec![
-        tool_reply("toolu_1", "Bash", json!({ "command": "sleep 60" })),
+        tool_reply("toolu_1", "Bash", json!({ "command": "sleep 600" })),
         text_reply("never asked"),
     ]);
 
-    // Far from the command's minute, so a loaded machine that is slow to start the run cannot
-    // pass for a command left to finish (#175).
+    // Far from the command's ten minutes, so a loaded machine that is slow to start the run
+    // cannot pass for a command left to finish (#175).
     let started = std::time::Instant::now();
     let outcome = sandbox
         .run(
@@ -3945,7 +4032,7 @@ async fn max_budget_stops_the_run_before_the_next_call() {
 
     assert_eq!(outcome.code, 1);
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(30),
+        started.elapsed() < std::time::Duration::from_secs(300),
         "the command is stopped"
     );
     assert_eq!(provider.requests().len(), 1, "no second model call");

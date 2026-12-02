@@ -1741,7 +1741,7 @@ async fn a_deferred_tool_outside_allowed_tools_is_neither_announced_nor_found() 
         })
         .collect::<Vec<_>>();
     assert!(
-        results[0].contains("No deferred tool matches"),
+        results[0] == "No matching deferred tools found",
         "{results:?}"
     );
     assert!(

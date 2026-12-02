@@ -276,7 +276,11 @@ async fn an_interrupt_ends_the_turn_and_the_journal_keeps_the_prompt_without_a_p
         .shutdown(tmrw::session::Ending::PromptInputExit)
         .await;
     let rows = sandbox.rows(&session_id);
-    assert_eq!(rows.len(), 2, "the context and the prompt: {rows:?}");
+    assert_eq!(
+        rows.len(),
+        3,
+        "the context, the prompt and the names of the deferred tools: {rows:?}"
+    );
     assert_eq!(rows[1].0, Role::User);
     assert!(rows[1].1.contains("say something long"));
 
@@ -709,7 +713,7 @@ async fn both_clients_open_the_conversation_with_the_instructions_and_leave_the_
             "{bare_context}"
         );
 
-        // One user message: the context block, then the prompt.
+        // One user message: the context block, the prompt, then the names of the deferred tools.
         assert_eq!(with.messages.len(), 1);
         assert_eq!(without.messages.len(), 1);
         let first = with.messages.iter().next().unwrap().message();
@@ -718,11 +722,19 @@ async fn both_clients_open_the_conversation_with_the_instructions_and_leave_the_
             ContentBlock::Text { text: context },
             ContentBlock::Text { text: environment },
             ContentBlock::Text { text: prompt },
+            ContentBlock::Text { text: deferred },
         ] = &first.content[..]
         else {
-            panic!("{audience:?}: expected the context, the environment and the prompt: {first:?}");
+            panic!(
+                "{audience:?}: expected the context, the environment, the prompt and the deferred \
+                 tools: {first:?}"
+            );
         };
         assert_eq!(prompt, "hi");
+        assert!(
+            deferred.contains("deferred tools are now available"),
+            "{deferred}"
+        );
         assert!(
             environment.contains(&format!(
                 "Primary working directory: {}",
@@ -747,7 +759,7 @@ async fn both_clients_open_the_conversation_with_the_instructions_and_leave_the_
             .shutdown(tmrw::session::Ending::PromptInputExit)
             .await;
         let rows = sandbox.rows(&session_id);
-        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert_eq!(rows.len(), 4, "{rows:?}");
         assert!(rows[0].1.contains("<system-reminder>"));
         assert!(rows[1].1.contains("hi"));
     }
@@ -851,8 +863,9 @@ async fn a_resume_sends_the_context_it_started_with_even_when_the_files_changed(
         panic!("a text block");
     };
     assert!(text.contains("Use tabs.") && !text.contains("Use spaces."));
-    // The context is not written twice: one message of its own, then the three prompts and answers.
-    assert_eq!(sandbox.rows(&session_id).len(), 5);
+    // The context is not written twice: one message of its own, then the prompts and answers, and
+    // the names of the deferred tools after the first prompt.
+    assert_eq!(sandbox.rows(&session_id).len(), 6);
     // The first message goes out with the bytes of the first request, byte for byte.
     assert_eq!(
         started.messages.iter().next().unwrap().content_json(),

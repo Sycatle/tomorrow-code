@@ -1,5 +1,5 @@
-//! What the session tells the model after each step: the reminders of plan mode, then those of
-//! the instruction files.
+//! What the session tells the model after each step: the reminders of plan mode, those of the
+//! instruction files, then the names of the deferred tools that have joined.
 
 use std::path::PathBuf;
 
@@ -7,6 +7,7 @@ use serde_json::Value;
 use tmrw_context::{Changes, Nested};
 use tmrw_core::{Recalled, Reminders, Step};
 use tmrw_provider::ContentBlock;
+use tmrw_tools::DeferredAnnouncer;
 
 /// The instruction files the session meets as it runs: those under the files the model reads or
 /// writes, and the changes to those of the context message, told after the next prompt.
@@ -70,6 +71,29 @@ impl Reminders for InstructionReminders {
                 self.touched.push(path);
             }
         }
+    }
+}
+
+/// The deferred tools the model can load with `ToolSearch`, named as they join, after a prompt
+/// or the results of a call.
+pub struct DeferredReminders(DeferredAnnouncer);
+
+impl DeferredReminders {
+    /// The reminders of a conversation whose past is `past`: a tool it was told of is not told
+    /// again.
+    pub fn new(mut announcer: DeferredAnnouncer, past: &[Recalled]) -> Self {
+        for recalled in past {
+            if let Recalled::Notice(text) = recalled {
+                announcer.recall(text);
+            }
+        }
+        Self(announcer)
+    }
+}
+
+impl Reminders for DeferredReminders {
+    fn after(&mut self, _step: Step<'_>) -> Option<String> {
+        self.0.news()
     }
 }
 

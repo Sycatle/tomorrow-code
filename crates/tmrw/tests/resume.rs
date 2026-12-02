@@ -307,7 +307,8 @@ fn a_run_killed_during_a_tool_call_resumes_with_an_interrupted_result() {
         env.journal()
             .latest_session(&env.work().to_string_lossy())
             .unwrap()
-            .is_some_and(|session| env.journal().messages(&session).unwrap().len() == 3)
+            // The context, the prompt, the names of the deferred tools and the call.
+            .is_some_and(|session| env.journal().messages(&session).unwrap().len() == 4)
     });
     std::thread::sleep(Duration::from_millis(500));
     kill(child);
@@ -319,11 +320,12 @@ fn a_run_killed_during_a_tool_call_resumes_with_an_interrupted_result() {
 
     let second = &env.server.requests()[1];
     let messages = second["messages"].as_array().unwrap();
-    assert_eq!(roles(messages), ["user", "assistant", "user"]);
-    let tool_use = &messages[1]["content"][0];
+    // The names of the deferred tools follow the first prompt, as a system message.
+    assert_eq!(roles(messages), ["user", "system", "assistant", "user"]);
+    let tool_use = &messages[2]["content"][0];
     assert_eq!(tool_use["type"], "tool_use");
     assert_eq!(tool_use["id"], "toolu_killed");
-    let answer = messages[2]["content"].as_array().unwrap();
+    let answer = messages[3]["content"].as_array().unwrap();
     assert_eq!(answer.len(), 2, "{answer:?}");
     assert_eq!(answer[0]["type"], "tool_result");
     assert_eq!(answer[0]["tool_use_id"], "toolu_killed");
@@ -343,13 +345,13 @@ fn a_run_killed_during_a_tool_call_resumes_with_an_interrupted_result() {
     let third = requests[2]["messages"].as_array().unwrap();
     assert_eq!(
         roles(third),
-        ["user", "assistant", "user", "assistant", "user"]
+        ["user", "system", "assistant", "user", "assistant", "user"]
     );
-    assert_eq!(plain(&third[..3]), plain(messages));
+    assert_eq!(plain(&third[..4]), plain(messages));
 
     // The journal kept what happened, once: no repair rewrote it, no message is doubled.
     let journal = env.journal();
-    assert_eq!(journal.messages(&session).unwrap().len(), 7);
+    assert_eq!(journal.messages(&session).unwrap().len(), 8);
     assert_eq!(
         count(&journal, &session, |block| matches!(
             block,
@@ -399,8 +401,9 @@ fn a_run_killed_while_the_answer_streams_keeps_its_prompt_and_resumes_cleanly() 
     let session = env.session();
     assert_eq!(
         env.journal().messages(&session).unwrap().len(),
-        2,
-        "the context and the prompt; the partial answer is not journaled"
+        3,
+        "the context, the prompt and the names of the deferred tools; the partial answer is not \
+         journaled"
     );
 
     let resumed = env.run(&["are you there", "--continue"]);
@@ -410,7 +413,15 @@ fn a_run_killed_while_the_answer_streams_keeps_its_prompt_and_resumes_cleanly() 
         .as_array()
         .unwrap()
         .clone();
-    assert_eq!(roles(&sent), ["user"]);
+    // The names of the deferred tools follow the first prompt, as a system message.
+    assert_eq!(roles(&sent), ["user", "system", "user"]);
+    assert!(
+        sent[1]
+            .to_string()
+            .contains("deferred tools are now available"),
+        "{}",
+        sent[1]
+    );
     let texts = sent[0]["content"]
         .as_array()
         .unwrap()
@@ -425,5 +436,6 @@ fn a_run_killed_while_the_answer_streams_keeps_its_prompt_and_resumes_cleanly() 
         texts[1].contains("Primary working directory"),
         "then the environment"
     );
-    assert_eq!(texts[2..], ["first question", "are you there"]);
+    assert_eq!(texts[2..], ["first question"]);
+    assert_eq!(sent[2]["content"][0]["text"], "are you there");
 }

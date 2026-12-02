@@ -611,7 +611,12 @@ async fn session_start_and_user_prompt_submit_context_go_with_the_first_prompt()
 
     project.run(&[], &provider).await;
 
-    let texts = provider.texts(0);
+    // The names of the deferred tools, told after the prompt too, are not the hooks' business.
+    let texts = provider
+        .texts(0)
+        .into_iter()
+        .filter(|text| !text.contains("deferred tools are now available"))
+        .collect::<Vec<_>>();
     let prompt = texts.iter().position(|text| text == "go").unwrap();
     assert_eq!(
         texts[prompt + 1..],
