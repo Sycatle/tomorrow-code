@@ -25,8 +25,8 @@ commandes lourdes passent sous `nice`, sans limiter `-j`.
 ## Méthode de travail (systématique)
 
 - **Slots :** 4 lots en parallèle au plus, dans 4 worktrees permanents `~/.cache/tmrw-work/slot-{1..4}`, réutilisés
-  d'un lot à l'autre (`git switch -c <branche> origin/main`), jamais de `cargo clean` : l'incrémental reste chaud.
-  Pas de worktree jetable par lot (build à froid, disque plein).
+  d'un lot à l'autre (`git switch -c <branche> origin/main`) : l'incrémental reste chaud. Il grossit à chaque
+  branche : après une fusion, `cargo clean` si `target` dépasse 20 Go (4 slots à 24 Go ont rempli le disque).
 - **Lot :** une section de `docs/parity.md` ; l'agent du lot code, fait relire son diff contre l'ADR 0017 par un
   sous-agent, corrige, se remet sur `origin/main`, passe la garde de PR et fusionne (squash) lui-même.
 - **Matrice :** une PR ne touche que ses lignes ; les totaux sortent de `docs/parity-totals.sh`.
