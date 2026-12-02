@@ -8,6 +8,7 @@ use tokio::task::JoinHandle;
 
 use crate::config::{self, Choices, Declared, Paths, Scope};
 use crate::connect::{Connected, Failure, connect};
+use crate::handler::{Handler, Roots, ToolSink};
 use crate::oauth::{Browser, SignIn, SystemBrowser, incomplete, unsupported};
 use crate::output;
 use crate::server::{Changes, Server, Supervisor};
@@ -36,12 +37,14 @@ pub struct Settings {
     pub reconnect_delays: Vec<Duration>,
     /// Where a sign-in sends the user to authorize.
     pub browser: Arc<dyn Browser>,
+    /// What the servers read with `roots/list`: the working directory unless set.
+    pub roots: Roots,
 }
 
 impl Settings {
     pub fn new(cwd: PathBuf, env: HashMap<String, String>) -> Self {
         Self {
-            paths: Paths::from_env(cwd, &env),
+            paths: Paths::from_env(cwd.clone(), &env),
             config: Vec::new(),
             strict: false,
             plugins: serde_json::Map::new(),
@@ -51,6 +54,7 @@ impl Settings {
                 Duration::from_secs(10),
                 Duration::from_secs(30),
             ],
+            roots: Roots::new(vec![cwd.clone()]),
             browser: Arc::new(SystemBrowser),
         }
     }
@@ -108,6 +112,8 @@ pub struct Roster {
 pub struct Manager {
     control: Control,
     warnings: Vec<String>,
+    /// Tells the connected servers that the roots changed.
+    roots_watch: JoinHandle<()>,
 }
 
 /// What a server is joined with: its transport, or why its entry cannot be used.
@@ -130,6 +136,7 @@ struct Connections {
     paths: Paths,
     /// Where `/mcp login` sends the user to authorize.
     browser: Arc<dyn Browser>,
+    roots: Roots,
 }
 
 impl Manager {
@@ -206,14 +213,18 @@ impl Manager {
                 delays: settings.reconnect_delays.into(),
                 paths: settings.paths,
                 browser: settings.browser,
+                roots: settings.roots.clone(),
             }),
         };
         for name in control.inner.roster.announced.iter() {
             control.spawn(name, true);
         }
+        let roots_watch =
+            tokio::spawn(announce_roots(settings.roots, control.inner.roster.clone()));
         Ok(Self {
             control,
             warnings: config.warnings,
+            roots_watch,
         })
     }
 
@@ -283,6 +294,25 @@ impl Manager {
         let tasks = std::mem::take(&mut *inner.tasks());
         let tasks = futures::future::join_all(tasks.into_values());
         let _ = tokio::time::timeout(SHUTDOWN_GRACE, tasks).await;
+    }
+}
+
+impl Drop for Manager {
+    fn drop(&mut self) {
+        self.roots_watch.abort();
+    }
+}
+
+/// Sends `notifications/roots/list_changed` to every connected server each time the roots
+/// change. A server that connects later reads them as they are.
+async fn announce_roots(roots: Roots, roster: Roster) {
+    let mut changes = roots.changes();
+    while changes.changed().await.is_ok() {
+        let peers = roster
+            .each()
+            .filter_map(|server| server.peer().ok())
+            .collect::<Vec<_>>();
+        futures::future::join_all(peers.iter().map(|peer| peer.notify_roots_list_changed())).await;
     }
 }
 
@@ -377,7 +407,12 @@ impl Control {
             None => return,
         };
         let attempt = Attempt {
-            roster: inner.roster.clone(),
+            tools: Arc::new(ToolSink::new(
+                inner.roster.clone(),
+                server.clone(),
+                inner.limits,
+            )),
+            roots: inner.roots.clone(),
             server,
             transport,
             limits: inner.limits,
@@ -525,6 +560,13 @@ impl Roster {
         self.changes.notify();
     }
 
+    /// The tools a server lists join the others, then whoever watches hears of it.
+    pub(crate) fn admit(&self, server: &Arc<Server>, limits: Limits, tools: &[rmcp::model::Tool]) {
+        let arrived = tools.iter().map(|tool| McpTool::new(server, limits, tool));
+        self.arrived().admit(arrived);
+        self.changes.notify();
+    }
+
     fn arrived(&self) -> MutexGuard<'_, Arrivals> {
         self.arrived.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -595,7 +637,8 @@ impl Drop for Pending {
 
 /// One connection of one server, then the watch over it.
 struct Attempt {
-    roster: Roster,
+    roots: Roots,
+    tools: Arc<ToolSink>,
     server: Arc<Server>,
     transport: Arc<dyn ServerTransport>,
     limits: Limits,
@@ -608,7 +651,8 @@ impl Attempt {
     /// A server cut meanwhile stops the attempt; its process goes with the dropped future.
     async fn run(self) {
         let Self {
-            roster,
+            roots,
+            tools: sink,
             server,
             transport,
             limits,
@@ -616,8 +660,9 @@ impl Attempt {
             mut pending,
         } = self;
         let mut answered = || pending.answer();
+        let handler = Handler::session(roots.clone(), sink.clone());
         let attempt = tokio::select! {
-            result = connect(server.name(), &*transport, limits.startup_timeout) => result,
+            result = connect(server.name(), &*transport, handler, limits.startup_timeout) => result,
             () = server.stopped() => Err(Failure::Failed("the server was cut while it connected".into())),
         };
         match attempt {
@@ -628,13 +673,18 @@ impl Attempt {
                 }
                 // The tools are in before the server counts as answered: whoever sees the server
                 // answered finds them.
-                let arrived = tools.iter().map(|tool| McpTool::new(&server, limits, tool));
-                roster.arrived().admit(arrived);
+                sink.admit(&tools);
                 answered();
-                roster.changes.notify();
-                Supervisor::new(server, transport, limits.startup_timeout, delays)
-                    .run(client)
-                    .await;
+                Supervisor::new(
+                    server,
+                    transport,
+                    limits.startup_timeout,
+                    delays,
+                    roots,
+                    sink,
+                )
+                .run(client)
+                .await;
             }
             Err(failure) => {
                 server.refused(failure);

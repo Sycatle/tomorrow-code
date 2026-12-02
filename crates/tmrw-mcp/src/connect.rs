@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use rmcp::model::{ClientCapabilities, ClientConfig, Implementation, Tool};
+use rmcp::model::Tool;
 use rmcp::service::{ClientInitializeError, RunningService};
 use rmcp::transport::auth::AuthClient;
 use rmcp::transport::streamable_http_client::{
@@ -17,11 +17,12 @@ use rmcp::{RoleClient, ServiceExt};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::task::JoinHandle;
 
+use crate::handler::Handler;
 use crate::oauth;
 use crate::sse::SseTransport;
 use crate::transport::{Remote, ServerTransport};
 
-pub(crate) type Client = RunningService<RoleClient, ClientConfig>;
+pub(crate) type Client = RunningService<RoleClient, Handler>;
 
 pub(crate) struct Connected {
     pub(crate) client: Client,
@@ -77,10 +78,11 @@ const STDERR_DRAIN: Duration = Duration::from_millis(200);
 pub(crate) async fn connect(
     name: &str,
     transport: &dyn ServerTransport,
+    handler: Handler,
     timeout: Duration,
 ) -> Result<Connected, Failure> {
     tokio::time::timeout(timeout, async {
-        let client = transport.open(name).await?;
+        let client = transport.open(name, handler).await?;
         let tools = client
             .peer()
             .list_all_tools()
@@ -97,13 +99,6 @@ pub(crate) async fn connect(
     })?
 }
 
-fn info() -> ClientConfig {
-    ClientConfig::new(
-        ClientCapabilities::default(),
-        Implementation::new("tmrw", env!("CARGO_PKG_VERSION")),
-    )
-}
-
 fn http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
@@ -115,6 +110,7 @@ pub(crate) async fn stdio(
     command: &str,
     args: &[String],
     env: &BTreeMap<String, String>,
+    handler: Handler,
 ) -> Result<Client, String> {
     let mut process = tokio::process::Command::new(command);
     process.args(args).envs(env).kill_on_drop(true);
@@ -123,14 +119,14 @@ pub(crate) async fn stdio(
         .spawn()
         .map_err(|error| format!("cannot start `{command}`: {error}"))?;
     let tail = StderrTail::follow(stderr);
-    match info().serve(child).await {
+    match handler.serve(child).await {
         Ok(client) => Ok(client),
         Err(error) => Err(tail.explain(error.to_string()).await),
     }
 }
 
 /// Streamable HTTP. A server signed in to has its requests signed, and its tokens refreshed.
-pub(crate) async fn http(name: &str, remote: &Remote) -> Result<Client, Failure> {
+pub(crate) async fn http(name: &str, remote: &Remote, handler: Handler) -> Result<Client, Failure> {
     let http = http_client()?;
     let headers = headers(name, remote).await?;
     let config = StreamableHttpClientTransportConfig::with_uri(remote.url.as_str())
@@ -139,12 +135,12 @@ pub(crate) async fn http(name: &str, remote: &Remote) -> Result<Client, Failure>
     let served = match signed {
         Some(manager) => {
             let client = AuthClient::new(http, manager);
-            info()
+            handler
                 .serve(StreamableHttpClientTransport::with_client(client, config))
                 .await
         }
         None => {
-            info()
+            handler
                 .serve(StreamableHttpClientTransport::with_client(http, config))
                 .await
         }
@@ -154,7 +150,7 @@ pub(crate) async fn http(name: &str, remote: &Remote) -> Result<Client, Failure>
 
 /// Legacy SSE. A server signed in to gets its access token, refreshed when it has expired, in the
 /// `Authorization` header of each request.
-pub(crate) async fn sse(name: &str, remote: &Remote) -> Result<Client, Failure> {
+pub(crate) async fn sse(name: &str, remote: &Remote, handler: Handler) -> Result<Client, Failure> {
     let http = http_client()?;
     let headers = headers(name, remote)
         .await?
@@ -164,7 +160,7 @@ pub(crate) async fn sse(name: &str, remote: &Remote) -> Result<Client, Failure> 
         .await?
         .map(|manager| AuthClient::new((), manager));
     let sse = SseTransport::connect(http, &remote.url, headers, auth).await?;
-    info()
+    handler
         .serve(sse)
         .await
         .map_err(|error| Failure::Failed(error.to_string()))

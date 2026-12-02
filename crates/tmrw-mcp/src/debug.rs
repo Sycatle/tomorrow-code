@@ -7,6 +7,7 @@ use rmcp::model::ServerCapabilities;
 
 use crate::config::{self, Scope};
 use crate::connect::{Connected, Failure, connect};
+use crate::handler::Handler;
 use crate::manager::{Limits, Settings};
 use crate::oauth;
 use crate::transport;
@@ -83,7 +84,13 @@ pub(crate) async fn run(
         limits.startup_timeout.as_millis()
     )?;
     let started = Instant::now();
-    let Connected { client, tools } = match connect(name, &*transport, limits.startup_timeout).await
+    let Connected { client, tools } = match connect(
+        name,
+        &*transport,
+        Handler::probe(settings.roots.clone()),
+        limits.startup_timeout,
+    )
+    .await
     {
         Ok(connected) => connected,
         Err(Failure::NeedsAuth) => {

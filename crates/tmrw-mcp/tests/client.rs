@@ -895,3 +895,66 @@ async fn a_server_that_wants_oauth_needs_a_sign_in_then_connects_with_its_tokens
     );
     next.shutdown().await;
 }
+
+#[tokio::test]
+async fn servers_read_the_roots_and_hear_when_they_change() {
+    let project = Project::new();
+    project.mcp_json(json!({ "fake": stdio(json!({ "FAKE_MCP_LIVE": "1" })) }));
+    let settings = project.settings(&[]);
+    let roots = settings.roots.clone();
+    let extra = project.dir.path().join("lib");
+    let manager = Manager::start(settings).await.unwrap();
+    let uri = |path: &Path| format!("file://{}", path.display());
+    let roots_of = |answer: String| serde_json::from_str::<Value>(&answer).unwrap();
+
+    let first = roots_of(call(&manager, "mcp__fake__roots", json!({})).await.unwrap());
+    assert_eq!(first["roots"], json!([{ "uri": uri(&project.cwd()) }]));
+    assert_eq!(first["changed"], 0);
+
+    roots.set(vec![project.cwd(), extra.clone()]);
+    let mut answer = Value::Null;
+    for _ in 0..200 {
+        answer = roots_of(call(&manager, "mcp__fake__roots", json!({})).await.unwrap());
+        if answer["changed"] == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(answer["changed"], 1, "{answer}");
+    assert_eq!(
+        answer["roots"],
+        json!([{ "uri": uri(&project.cwd()) }, { "uri": uri(&extra) }])
+    );
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_tool_a_server_adds_later_joins_the_session() {
+    let project = Project::new();
+    project.mcp_json(json!({ "fake": stdio(json!({ "FAKE_MCP_LIVE": "1" })) }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+    let roster = manager.roster();
+    let seen = roster.tools().len();
+    let mut changes = roster.changes();
+    changes.mark_unchanged();
+
+    assert_eq!(
+        call(&manager, "mcp__fake__grow", json!({})).await.unwrap(),
+        "grown"
+    );
+    eventually("the new tool arrives", || {
+        manager
+            .tools()
+            .iter()
+            .any(|tool| tool.name() == "mcp__fake__grown")
+    })
+    .await;
+    assert!(changes.has_changed().unwrap());
+    let added = roster.tools_after(seen);
+    assert_eq!(
+        added.iter().map(|tool| tool.name()).collect::<Vec<_>>(),
+        ["mcp__fake__grown"]
+    );
+    assert_eq!(manager.control().tool_count("fake"), seen + 1);
+    manager.shutdown().await;
+}

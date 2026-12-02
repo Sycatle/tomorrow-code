@@ -96,6 +96,8 @@ pub struct Permissions {
     dirs: Arc<WorkingDirs>,
     /// The mode is `plan`: what [`Live`] keeps, for a reader that takes no lock.
     planning: Arc<AtomicBool>,
+    /// What the MCP servers read as the roots of the session, kept to the working directories.
+    roots: Arc<OnceLock<tmrw_mcp::Roots>>,
 }
 
 /// What the `sandbox` settings came to on this machine.
@@ -197,6 +199,7 @@ impl Permissions {
             local,
             dirs: Arc::new(WorkingDirs::new(cwd.to_path_buf())),
             planning,
+            roots: Arc::default(),
         }
     }
 
@@ -209,6 +212,17 @@ impl Permissions {
     /// sources before each command (`CLAUDE_ENV_FILE`).
     pub fn seal(&self, file: &Path) {
         self.write().policy.seal(file);
+    }
+
+    /// The roots the MCP servers read: the working directories, now and as they grow.
+    pub fn mcp_roots(&self) -> tmrw_mcp::Roots {
+        self.roots
+            .get_or_init(|| tmrw_mcp::Roots::new(self.working_directories()))
+            .clone()
+    }
+
+    fn working_directories(&self) -> Vec<PathBuf> {
+        self.read().policy.working_directories().to_vec()
     }
 
     /// Has Shift+Tab go through `bypassPermissions`, after `plan`, for every clone.
@@ -687,8 +701,13 @@ impl Permissions {
                     live.policy.set_mode(policy_mode(mode));
                 }
                 PermissionUpdate::AddDirectories(directories) => {
+                    // Under one lock, so that two updates at once never publish a stale set.
+                    let mut live = self.write();
                     for directory in directories {
-                        self.write().policy.add_directory(Path::new(directory));
+                        live.policy.add_directory(Path::new(directory));
+                    }
+                    if let Some(roots) = self.roots.get() {
+                        roots.set(live.policy.working_directories().to_vec());
                     }
                 }
             }
@@ -1659,5 +1678,19 @@ mod tests {
             guarded.output_limit(&json!({ "file_path": "/a", "allow_large": null })),
             OutputLimit::Unscaled
         );
+    }
+
+    #[test]
+    fn a_directory_added_by_a_hook_becomes_a_root_of_the_mcp_servers() {
+        let permissions = permissions(PermissionMode::Default, &[], &[]);
+        let roots = permissions.mcp_roots();
+        assert_eq!(permissions.working_directories(), [PathBuf::from(CWD)]);
+
+        permissions.apply_updates(&[PermissionUpdate::AddDirectories(vec![
+            "/data/shared".into(),
+        ])]);
+        let expected = [PathBuf::from(CWD), PathBuf::from("/data/shared")];
+        assert_eq!(permissions.working_directories(), expected);
+        assert_eq!(roots.dirs(), expected);
     }
 }

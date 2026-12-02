@@ -8,6 +8,7 @@ use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 use crate::connect::{self, Client, Failure};
+use crate::handler::Handler;
 use crate::oauth::{CredentialFile, OAuthClient};
 
 /// A way to join a server: stdio, streamable HTTP or legacy SSE. [`parse`] is the only place that
@@ -36,9 +37,13 @@ pub(crate) trait ServerTransport: Debug + Send + Sync {
     /// What a remote server is joined at, for its sign-in; `None` for a process of ours.
     fn remote(&self) -> Option<&Remote>;
 
-    /// Starts the connection and runs the MCP handshake. `name` is the server's, for its helpers
-    /// and its credentials.
-    fn open<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Client, Failure>>;
+    /// Starts the connection and runs the MCP handshake; `handler` answers the server. `name` is
+    /// the server's, for its helpers and its credentials.
+    fn open<'a>(
+        &'a self,
+        name: &'a str,
+        handler: Handler,
+    ) -> BoxFuture<'a, Result<Client, Failure>>;
 }
 
 #[derive(Debug)]
@@ -120,8 +125,12 @@ impl ServerTransport for StdioServer {
         None
     }
 
-    fn open<'a>(&'a self, _name: &'a str) -> BoxFuture<'a, Result<Client, Failure>> {
-        Box::pin(async { Ok(connect::stdio(&self.command, &self.args, &self.env).await?) })
+    fn open<'a>(
+        &'a self,
+        _name: &'a str,
+        handler: Handler,
+    ) -> BoxFuture<'a, Result<Client, Failure>> {
+        Box::pin(async { Ok(connect::stdio(&self.command, &self.args, &self.env, handler).await?) })
     }
 }
 
@@ -235,8 +244,12 @@ impl ServerTransport for HttpServer {
         Some(&self.0)
     }
 
-    fn open<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Client, Failure>> {
-        Box::pin(connect::http(name, &self.0))
+    fn open<'a>(
+        &'a self,
+        name: &'a str,
+        handler: Handler,
+    ) -> BoxFuture<'a, Result<Client, Failure>> {
+        Box::pin(connect::http(name, &self.0, handler))
     }
 }
 
@@ -288,8 +301,12 @@ impl ServerTransport for SseServer {
         Some(&self.0)
     }
 
-    fn open<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Client, Failure>> {
-        Box::pin(connect::sse(name, &self.0))
+    fn open<'a>(
+        &'a self,
+        name: &'a str,
+        handler: Handler,
+    ) -> BoxFuture<'a, Result<Client, Failure>> {
+        Box::pin(connect::sse(name, &self.0, handler))
     }
 }
 

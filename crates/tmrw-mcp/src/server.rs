@@ -9,6 +9,7 @@ use tokio::sync::{Notify, watch};
 
 use crate::config::Scope;
 use crate::connect::{Client, Failure, connect};
+use crate::handler::{Handler, Roots, ToolSink};
 use crate::transport::ServerTransport;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -269,6 +270,9 @@ pub(crate) struct Supervisor {
     transport: Arc<dyn ServerTransport>,
     startup_timeout: Duration,
     delays: Arc<[Duration]>,
+    roots: Roots,
+    /// Where the tools of the server go, those it brings back after a restart too.
+    tools: Arc<ToolSink>,
 }
 
 impl Supervisor {
@@ -277,12 +281,16 @@ impl Supervisor {
         transport: Arc<dyn ServerTransport>,
         startup_timeout: Duration,
         delays: Arc<[Duration]>,
+        roots: Roots,
+        tools: Arc<ToolSink>,
     ) -> Self {
         Self {
             server,
             transport,
             startup_timeout,
             delays,
+            roots,
+            tools,
         }
     }
 
@@ -307,8 +315,17 @@ impl Supervisor {
                 if server.is_stopped() {
                     return;
                 }
-                match connect(server.name(), &*self.transport, self.startup_timeout).await {
+                let handler = Handler::session(self.roots.clone(), self.tools.clone());
+                match connect(
+                    server.name(),
+                    &*self.transport,
+                    handler,
+                    self.startup_timeout,
+                )
+                .await
+                {
                     Ok(connected) => {
+                        self.tools.admit(&connected.tools);
                         revived = Some(connected.client);
                         break;
                     }

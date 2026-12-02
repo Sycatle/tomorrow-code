@@ -346,6 +346,7 @@ impl Harness {
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         settings.config = cli.mcp_config.clone();
         settings.strict = cli.strict_mcp_config;
+        settings.roots = permissions.mcp_roots();
         settings.plugins = plugins.mcp_servers(warnings);
         let (services, mcp_warnings) =
             Services::start(settings, &guard, startup, subagents).await?;

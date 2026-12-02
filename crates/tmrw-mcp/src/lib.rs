@@ -6,6 +6,7 @@
 mod config;
 mod connect;
 mod debug;
+mod handler;
 mod manage;
 mod manager;
 mod oauth;
@@ -19,6 +20,7 @@ mod transport;
 mod wait;
 
 pub use config::{Paths, Scope};
+pub use handler::Roots;
 pub use manage::{Command, Kind, run};
 pub use manager::{Control, Manager, Roster, ServerInfo, Settings, Status};
 pub use oauth::{Browser, SystemBrowser};
