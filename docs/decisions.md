@@ -1025,3 +1025,20 @@ rythme des fenêtres de quota, tranchées ensuite : `12C 13B`).
   Les messages restés en file à la fin d'un tour partent ensemble, fusionnés en un seul, comme dans Claude Code.
 - **Coût dans le pied :** pas avant les budgets de la phase 3 ; d'ici là, le coût est dans le bilan de chaque tour,
   le bilan de session et `/cost`.
+
+### Précisions remontées par les lots (2026-12-02)
+
+- **Réseau d'un dépôt :** `sandbox.network.allowedDomains` et les règles allow `WebFetch(domain:…)` d'un dépôt sont
+  ignorés (signalés au démarrage) ; seuls ceux de l'utilisateur ouvrent un hôte sans question. Complète « un dépôt
+  durcit le sandbox, jamais ne le relâche ».
+- **WebSearch :** pas de repli. Sans recherche native du provider, l'outil n'est pas offert, comme dans Claude Code ;
+  un serveur MCP de recherche installé par l'utilisateur reste utilisable tel quel.
+- **`stream-json` :** la raison d'un refus s'ajoute à chaque entrée de `permission_denials` dans un champ `refusal`
+  (source : règle et fichier, hook, sandbox, personne), extension que les clients de Claude Code ignorent.
+- **TUI :** Ctrl-O ouvre le récit complet, tout déplié, puis le curseur replie à la demande. En mode par défaut, le
+  pied montre le libellé de Claude Code 2.1.331 (« ⏸ manual mode » en gris).
+- **Hooks `DirectoryAdded` :** leur `systemMessage` va au modèle, comme dans Claude Code.
+- **Output styles :** `keep-coding-instructions` est lu sans effet, le prompt système de tmrw n'ayant pas de section
+  de consignes de code à retirer ; le préfixe de cache reste intact.
+- **`CLAUDE_CODE_TOOL_MEMORY_LIMIT` :** sans `CLAUDE_CODE_TOOL_MEMORY_CGROUP_EXCLUDE`, seuls les processus lancés par
+  Bash et Monitor sont plafonnés.
