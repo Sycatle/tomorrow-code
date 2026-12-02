@@ -179,6 +179,12 @@ pub trait Journal: Send + Sync {
     }
     /// Records what the prompt cache did on a call to the model (ADR 0018).
     fn cache_turn(&self, session: &SessionId, turn: &CacheTurn) -> BoxFuture<'static, ()>;
+    /// Records the version of the system prompt the session opens with ([`Core::with_prompt_version`]):
+    /// at its start, its resume and each change of model. A journal that keeps none is the
+    /// default.
+    fn prompt_version(&self, _session: &SessionId, _version: &str) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
     /// Resolves once every row queued before the call is committed: the barrier before a read of
     /// the journal that must see what the sessions did. A journal that commits at once is the
     /// default.

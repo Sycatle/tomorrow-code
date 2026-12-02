@@ -36,7 +36,7 @@ use std::time::Duration;
 use tmrw_config::AutocompactSetting;
 use tmrw_context::{
     Autocompact, Changes, Environment, Instructions, Nested, PriceOverride, RelayPolicy, Sources,
-    managed_dir,
+    Surroundings, managed_dir,
 };
 use tmrw_core::{
     Command, ContextPolicy, Event, Recalled, ReminderFactory, SessionId, ToolOutputBudget,
@@ -333,6 +333,11 @@ impl Harness {
         let skills = extensions.skills.clone();
         let subagents = crate::settings::subagent_limit(&env.cwd, &env.vars);
         let cache_ttl = cache_ttl::read(&project_root, config_dir.as_deref(), &env.vars);
+        // Read once, at the start: the journal keeps the block and a resume sends it as it was.
+        let environment = Environment::new(&Surroundings::probe(
+            &env.cwd,
+            env.vars.get("SHELL").map(String::as_str),
+        ));
         // Made absolute once, so that no `cd` changes which file it is, and sealed: no call may
         // write what the shell runs before each command.
         let env_file = env
@@ -478,6 +483,7 @@ impl Harness {
                 effort: cli.effort,
                 framing: framing.clone(),
                 context: context.clone(),
+                environment: environment.clone(),
                 selection: ToolSelection::new(cli.tools.as_deref(), &cli.disallowed_tools),
                 max_turns: cli.max_turns,
                 judge,
@@ -502,7 +508,7 @@ impl Harness {
                 tools,
                 framing,
                 context,
-                environment: Environment::new(&env.cwd),
+                environment,
                 journal: Arc::new(writer.clone()),
                 max_turns: cli.max_turns,
                 tool_output,

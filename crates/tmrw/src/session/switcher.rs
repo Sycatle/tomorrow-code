@@ -155,6 +155,30 @@ impl SystemPrompt {
         }
         system
     }
+
+    /// The version of the prompt of a model of `family`, whose layer is `layer`: a fingerprint
+    /// of the core and one of the layer, `core-1a2b3c4d/gemini-5e6f7a8b`, so that any change of
+    /// either text is a new version. `--system-prompt` replaces both: `custom-<fingerprint>`.
+    /// What is appended (`--append-system-prompt`, the MCP note) is the run's, not the prompt's.
+    pub fn version(&self, family: Family, layer: &str) -> String {
+        match &self.replacement {
+            Some(text) => format!("custom-{}", fingerprint(text)),
+            None => format!(
+                "core-{}/{}-{}",
+                fingerprint(super::DEFAULT_SYSTEM),
+                family.name(),
+                fingerprint(layer)
+            ),
+        }
+    }
+}
+
+/// The 32-bit FNV-1a hash of `text`, in hexadecimal: stable from one build to the next.
+fn fingerprint(text: &str) -> String {
+    let hash = text.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    });
+    format!("{hash:08x}")
 }
 
 /// What a model changes of the framing of a session: the layer of the system prompt and the
@@ -171,6 +195,13 @@ impl Framing {
     pub fn system(&self, model: &str, opening: Opening) -> String {
         self.system
             .render(self.profiles.of(model).system_layer(), opening)
+    }
+
+    /// The version of the system prompt of `model` ([`SystemPrompt::version`]).
+    pub fn prompt_version(&self, model: &str) -> String {
+        let profile = self.profiles.of(model);
+        self.system
+            .version(profile.family(), profile.system_layer())
     }
 
     fn effort(&self, model: &str) -> Option<Effort> {
@@ -214,6 +245,7 @@ impl Template {
         })
         .with_tool_output(self.tool_output.clone())
         .with_context(self.context_policy.clone())
+        .with_prompt_version(&self.framing.prompt_version(model))
         .with_reminders(self.reminders.clone())
         .with_hooks(self.hooks.clone());
         match opening {
@@ -652,6 +684,36 @@ mod tests {
             Some(Effort::High),
             "what the user asked for wins"
         );
+    }
+
+    #[test]
+    fn the_version_of_the_prompt_names_the_core_and_the_layer_of_the_family_not_what_is_appended() {
+        let default = framing(None);
+        let claude = default.prompt_version("claude-sonnet-4-5");
+        let gpt = default.prompt_version("gpt-5.2");
+        assert!(
+            claude.starts_with("core-") && claude.contains("/claude-"),
+            "{claude}"
+        );
+        assert!(gpt.contains("/gpt-"), "{gpt}");
+        assert_eq!(claude.split('/').next(), gpt.split('/').next(), "one core");
+        assert_eq!(claude, default.prompt_version("claude-opus-5-5"));
+        let other_note = Framing {
+            system: SystemPrompt::new(None, "/elsewhere", vec!["other".to_owned()]),
+            ..framing(None)
+        };
+        assert_eq!(other_note.prompt_version("claude-sonnet-4-5"), claude);
+
+        let custom = Framing {
+            system: SystemPrompt::new(Some("Be a pirate.".to_owned()), "/work", Vec::new()),
+            ..framing(None)
+        };
+        assert_eq!(
+            custom.prompt_version("gpt-5.2"),
+            format!("custom-{}", fingerprint("Be a pirate."))
+        );
+        assert_eq!(fingerprint(""), "811c9dc5");
+        assert_eq!(fingerprint("a"), "e40c292c");
     }
 
     #[test]

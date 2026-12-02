@@ -422,7 +422,7 @@ fn a_run_killed_while_the_answer_streams_keeps_its_prompt_and_resumes_cleanly() 
         "the context opens it"
     );
     assert!(
-        texts[1].contains("Working directory"),
+        texts[1].contains("Primary working directory"),
         "then the environment"
     );
     assert_eq!(texts[2..], ["first question", "are you there"]);

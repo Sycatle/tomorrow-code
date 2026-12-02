@@ -42,6 +42,8 @@ pub struct Target {
     pub framing: Arc<Framing>,
     /// The project context (`CLAUDE.md`) that subagents open with, as the main conversation does.
     pub context: Option<String>,
+    /// The environment block of the main conversation, which subagents open with too: read once.
+    pub environment: Environment,
     /// Takes out, for the main conversation and the subagents, the tools the model is not shown.
     pub selection: ToolSelection,
     /// `--max-turns`: the model calls of the main conversation, and of each subagent.
@@ -159,6 +161,7 @@ pub fn registry(
         effort: target.effort,
         framing: Some(target.framing),
         context: target.context,
+        environment: target.environment,
         guard: guard.clone(),
         bash: bash.with_shells(shells.clone()),
         shells: shells.clone(),
@@ -278,6 +281,7 @@ struct Host {
     /// instructions stay their system prompt, and their three tools share no prefix anyway.
     framing: Option<Arc<Framing>>,
     context: Option<String>,
+    environment: Environment,
     /// The permissions and the hooks every call goes through.
     guard: Guard,
     /// Built once from the permissions, so that subagents run in the parent's sandbox.
@@ -420,7 +424,7 @@ impl SubagentHost for Host {
     }
 
     fn environment(&self) -> Option<String> {
-        Some(Environment::new(&self.cwd).render().to_owned())
+        Some(self.environment.render().to_owned())
     }
 
     fn system(&self, model: &str) -> Option<String> {

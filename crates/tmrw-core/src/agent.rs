@@ -83,6 +83,8 @@ pub struct Core {
     tool_output: Arc<ToolOutputBudget>,
     context: Arc<ContextPolicy>,
     environment: Option<Arc<str>>,
+    /// The version of the system prompt, which the journal records for each session this opens.
+    prompt_version: Option<Arc<str>>,
     reminders: Option<ReminderFactory>,
     hooks: tmrw_hooks::Hooks,
     /// How the sessions this opens start, for `SessionStart` or `PostModelSwitch` hooks; `None`
@@ -98,6 +100,7 @@ impl Core {
             tool_output: Arc::default(),
             context: Arc::default(),
             environment: None,
+            prompt_version: None,
             hooks: tmrw_hooks::Hooks::default(),
             start: None,
             reminders: None,
@@ -129,6 +132,13 @@ impl Core {
     /// prompts and turns. Subagents have theirs ([`crate::Subagents::new`]).
     pub fn with_hooks(mut self, hooks: tmrw_hooks::Hooks) -> Self {
         self.hooks = hooks;
+        self
+    }
+
+    /// The version of the system prompt (its core, the layer of its family), which the journal
+    /// records each time this opens a session: what a comparison of two prompts reads.
+    pub fn with_prompt_version(mut self, version: &str) -> Self {
+        self.prompt_version = Some(version.into());
         self
     }
 
@@ -233,6 +243,9 @@ impl Core {
             caller,
             reported: 0,
         };
+        if let (Some(journal), Some(version)) = (&session.journal, &self.prompt_version) {
+            tokio::spawn(journal.prompt_version(&session.id, version));
+        }
         let spending = Spending::new(session.id.clone(), session.events.clone());
         tokio::spawn(spending.around(run_session(session, command_rx, desk, self.start.clone())));
         (command_tx, event_rx)

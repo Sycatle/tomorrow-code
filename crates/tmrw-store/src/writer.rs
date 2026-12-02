@@ -13,7 +13,8 @@ use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{
-    Error, Journal, connect, edit_json, insert_cache_turn, insert_decision, now_ms, role_name,
+    Error, Journal, connect, edit_json, insert_cache_turn, insert_decision, insert_prompt_version,
+    now_ms, role_name,
 };
 
 /// Rows waiting for the thread; a session that finds it full waits for room.
@@ -63,6 +64,10 @@ enum Op {
     CacheTurn {
         session: String,
         turn: CacheTurn,
+    },
+    PromptVersion {
+        session: String,
+        version: String,
     },
     Decision {
         session: String,
@@ -207,6 +212,9 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
                 }
             }
             Op::CacheTurn { session, turn } => insert_cache_turn(&tx, session, turn)?,
+            Op::PromptVersion { session, version } => {
+                insert_prompt_version(&tx, session, version)?;
+            }
             Op::Decision {
                 session,
                 decision,
@@ -336,6 +344,13 @@ impl tmrw_core::Journal for Writer {
         self.send(Op::CacheTurn {
             session: session.0.clone(),
             turn: *turn,
+        })
+    }
+
+    fn prompt_version(&self, session: &SessionId, version: &str) -> BoxFuture<'static, ()> {
+        self.send(Op::PromptVersion {
+            session: session.0.clone(),
+            version: version.to_owned(),
         })
     }
 

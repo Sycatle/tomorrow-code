@@ -568,7 +568,7 @@ fn a_version_3_journal_gains_the_context_edits_and_keeps_its_rows() {
     let version: i64 = rusqlite_connection(&path)
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
     assert_eq!(
         Journal::open(&path).unwrap().output("old", 1).unwrap(),
         None,
@@ -659,6 +659,34 @@ fn cache_turns_round_trip_in_order_and_are_append_only() {
             .is_err()
     );
     assert!(raw.execute("DELETE FROM cache_turns", []).is_err());
+}
+
+#[tokio::test]
+async fn the_prompt_versions_of_a_session_are_kept_in_order_and_append_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    journal.open_session("s1", "/work").unwrap();
+    journal.open_session("s2", "/work").unwrap();
+    journal
+        .record_prompt_version("s1", "core-1/claude-2")
+        .unwrap();
+    let writer = Writer::start(&path).unwrap();
+    writer
+        .prompt_version(&SessionId("s1".into()), "core-1/gemini-3")
+        .await;
+
+    assert_eq!(
+        journal.prompt_versions("s1").unwrap(),
+        ["core-1/claude-2", "core-1/gemini-3"]
+    );
+    assert!(journal.prompt_versions("s2").unwrap().is_empty());
+    let raw = rusqlite_connection(&path);
+    assert!(
+        raw.execute("UPDATE prompt_versions SET version = 'x'", [])
+            .is_err()
+    );
+    assert!(raw.execute("DELETE FROM prompt_versions", []).is_err());
 }
 
 #[tokio::test]

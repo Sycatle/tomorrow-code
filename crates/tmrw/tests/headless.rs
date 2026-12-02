@@ -441,7 +441,7 @@ async fn text_prints_the_answer_and_exits_zero() {
     // other worktrees share in the cache.
     assert!(!request.system.contains("Working directory:"));
     let opening = request.messages.first().unwrap().content_json();
-    assert!(opening.contains("Working directory: "), "{opening}");
+    assert!(opening.contains("Primary working directory: "), "{opening}");
 }
 
 #[tokio::test]
@@ -1129,7 +1129,7 @@ async fn a_session_journaled_before_the_environment_block_keeps_its_prefix() {
         request.system
     );
     let opening = request.messages.first().unwrap().content_json();
-    assert!(!opening.contains("# environment"), "{opening}");
+    assert!(!opening.contains("# Environment"), "{opening}");
     assert!(opening.contains("first question"), "{opening}");
 
     // A new session opens with the block and leaves the system alone.
@@ -1144,7 +1144,7 @@ async fn a_session_journaled_before_the_environment_block_keeps_its_prefix() {
             .first()
             .unwrap()
             .content_json()
-            .contains("# environment")
+            .contains("# Environment")
     );
 }
 
@@ -1237,6 +1237,13 @@ async fn continue_after_a_kill_during_a_tool_call_answers_the_orphan_call() {
     let journal =
         tmrw_store::Journal::open(sandbox.dir.path().join("data").join("journal.db")).unwrap();
     assert_eq!(journal.messages(id).unwrap().len(), 6);
+    // Each opening of the session records the version of its prompt.
+    let versions = journal.prompt_versions(id).unwrap();
+    assert!(!versions.is_empty());
+    assert!(
+        versions.iter().all(|version| version.starts_with("core-")),
+        "{versions:?}"
+    );
 }
 
 #[tokio::test]

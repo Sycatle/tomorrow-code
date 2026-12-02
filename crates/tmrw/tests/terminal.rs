@@ -700,7 +700,10 @@ async fn both_clients_open_the_conversation_with_the_instructions_and_leave_the_
         assert!(with.frozen_head && without.frozen_head);
         let bare_context = without.messages.iter().next().unwrap().content_json();
         assert!(
-            bare_context.contains(&format!("Working directory: {}", bare.work().display())),
+            bare_context.contains(&format!(
+                "Primary working directory: {}",
+                bare.work().display()
+            )),
             "{bare_context}"
         );
 
@@ -719,7 +722,10 @@ async fn both_clients_open_the_conversation_with_the_instructions_and_leave_the_
         };
         assert_eq!(prompt, "hi");
         assert!(
-            environment.contains(&format!("Working directory: {}", sandbox.work().display())),
+            environment.contains(&format!(
+                "Primary working directory: {}",
+                sandbox.work().display()
+            )),
             "{environment}"
         );
         assert!(

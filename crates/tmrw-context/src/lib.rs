@@ -27,7 +27,7 @@ mod tool_output;
 mod window;
 
 pub use changes::Changes;
-pub use environment::Environment;
+pub use environment::{Environment, GitHead, Surroundings};
 pub use instructions::{Instructions, Loaded, MAX_IMPORT_DEPTH, Sources, managed_dir};
 pub use memory::AutoMemory;
 pub use nested::Nested;
@@ -91,6 +91,17 @@ impl Family {
             OPENAI => Self::Gpt,
             GEMINI => Self::Gemini,
             _ => Self::Generic,
+        }
+    }
+
+    /// Its name in the version of a prompt: `claude`, `gpt`, `gemini`, `local`, `generic`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Gpt => "gpt",
+            Self::Gemini => "gemini",
+            Self::Local => "local",
+            Self::Generic => "generic",
         }
     }
 

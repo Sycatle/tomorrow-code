@@ -39,6 +39,8 @@ pub enum Error {
 /// `cache_turns`, what the prompt cache did on each call to the model (ADR 0018). Version 7 adds
 /// `context_decisions`, what the cost model decided about the context and the calculation that led
 /// to it: `seq` is the number in the `own_edit(<seq>)` cause of the cache miss the rewrite made.
+/// Version 8 adds `prompt_versions`, the version of the system prompt a session was opened with,
+/// once per opening (a start, a resume, a change of model).
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -97,6 +99,17 @@ CREATE INDEX IF NOT EXISTS cache_turns_by_session ON cache_turns(session_id, seq
 CREATE TRIGGER IF NOT EXISTS cache_turns_no_update BEFORE UPDATE ON cache_turns
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS cache_turns_no_delete BEFORE DELETE ON cache_turns
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TABLE IF NOT EXISTS prompt_versions (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    version TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS prompt_versions_by_session ON prompt_versions(session_id, seq);
+CREATE TRIGGER IF NOT EXISTS prompt_versions_no_update BEFORE UPDATE ON prompt_versions
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS prompt_versions_no_delete BEFORE DELETE ON prompt_versions
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TABLE IF NOT EXISTS context_decisions (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -332,6 +345,20 @@ impl Journal {
             .optional()?)
     }
 
+    /// Records the version of the system prompt the session was opened with.
+    pub fn record_prompt_version(&self, session_id: &str, version: &str) -> Result<(), Error> {
+        insert_prompt_version(&self.conn, session_id, version)
+    }
+
+    /// The versions of the system prompt a session was opened with, oldest first.
+    pub fn prompt_versions(&self, session_id: &str) -> Result<Vec<String>, Error> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT version FROM prompt_versions WHERE session_id = ?1 ORDER BY seq",
+        )?;
+        let rows = statement.query_map([session_id], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Records what the prompt cache did on a call to the model.
     pub fn record_cache_turn(&self, session_id: &str, turn: &CacheTurn) -> Result<(), Error> {
         insert_cache_turn(&self.conn, session_id, turn)
@@ -552,12 +579,26 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
         // `context_decisions` is created with the schema.
         conn.pragma_update(None, "user_version", 7)?;
     }
+    if version < 8 {
+        // `prompt_versions` is created with the schema.
+        conn.pragma_update(None, "user_version", 8)?;
+    }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(
         "CREATE INDEX IF NOT EXISTS sessions_by_cwd ON sessions(cwd, parent_id)",
         [],
     )?;
     tx.commit()?;
+    Ok(())
+}
+
+/// Inserts a prompt version: what [`Journal::record_prompt_version`] and the writer thread both
+/// do.
+fn insert_prompt_version(conn: &Connection, session_id: &str, version: &str) -> Result<(), Error> {
+    conn.prepare_cached(
+        "INSERT INTO prompt_versions (session_id, version, created_at) VALUES (?1, ?2, ?3)",
+    )?
+    .execute(params![session_id, version, now_ms()])?;
     Ok(())
 }
 
