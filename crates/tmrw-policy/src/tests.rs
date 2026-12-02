@@ -509,7 +509,24 @@ fn plan_mode_asks_before_every_file_change_whatever_an_allow_rule_says() {
 
 /// `tool` on `path` as a call of `session`.
 fn planned(policy: &Policy, session: &str, tool: &str, path: &str) -> Decision {
-    policy.check_for(session, tool, &json!({ "file_path": path }), Path::new(CWD))
+    policy.check_for(
+        session,
+        policy.mode,
+        tool,
+        &json!({ "file_path": path }),
+        Path::new(CWD),
+    )
+}
+
+#[test]
+fn a_conversation_is_checked_in_its_own_mode_not_the_sessions() {
+    let policy = make(Mode::Default, Rules::default());
+    let edit = json!({ "file_path": "/work/app/a.rs" });
+    let check = |mode| policy.check_for("child", mode, "Edit", &edit, Path::new(CWD));
+    assert!(is_ask(&policy.check("Edit", &edit)), "the session asks");
+    assert!(is_allow(&check(Mode::AcceptEdits)));
+    assert!(is_ask(&check(Mode::Plan)));
+    assert!(is_deny(&check(Mode::DontAsk)));
 }
 
 #[test]
@@ -1860,7 +1877,7 @@ fn the_rules_of_a_skill_of_the_turn_allow_what_the_mode_asks_and_deny_but_settin
     );
     let turn = policy.turn_rules(&["Bash(git:*) Edit".into()], &["WebFetch".into()]);
     let check = |tool: &str, input: serde_json::Value| {
-        policy.check_turn("s", tool, &input, Path::new(CWD), &turn)
+        policy.check_turn("s", Mode::Default, tool, &input, Path::new(CWD), &turn)
     };
     assert!(is_allow(&check("Bash", json!({ "command": "git status" }))));
     assert!(is_allow(&check(
@@ -1879,6 +1896,7 @@ fn the_rules_of_a_skill_of_the_turn_allow_what_the_mode_asks_and_deny_but_settin
     let none = policy.turn_rules(&[], &[]);
     assert!(is_ask(&policy.check_turn(
         "s",
+        Mode::Default,
         "Bash",
         &json!({ "command": "git commit -m x" }),
         Path::new(CWD),

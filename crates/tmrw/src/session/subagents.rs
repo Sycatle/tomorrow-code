@@ -529,12 +529,16 @@ impl SubagentHost for Host {
         Some(AgentMemory::new(dir, scope.guideline()).prompt())
     }
 
-    fn open(&self, _run: &SubagentRun) -> Result<Child, String> {
+    fn open(&self, run: &SubagentRun) -> Result<Child, String> {
         let id = super::uuid();
         // Opened within the call of its parent: it shares the parent's task board.
         if let Ok(parent) = CALLER.try_with(|caller| caller.session.clone()) {
             self.boards.adopt(&id, &parent);
         }
+        let declared = run.agent.permission_mode.as_deref();
+        self.guard
+            .permissions()
+            .spawn(&id, &run.parent.session, declared);
         Ok(Child { id })
     }
 }

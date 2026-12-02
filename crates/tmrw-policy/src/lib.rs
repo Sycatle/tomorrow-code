@@ -497,25 +497,34 @@ impl Policy {
     }
 
     pub fn check(&self, tool: &str, input: &Value) -> Decision {
-        self.check_in(tool, input, &self.workspace, None, None)
+        self.check_in(self.mode, tool, input, &self.workspace, None, None)
     }
 
     /// [`Self::check`] for a session whose shell a `cd` moved to `current`: the relative paths
     /// of the call, a redirect target among them, are resolved there.
     pub fn check_at(&self, tool: &str, input: &Value, current: &Path) -> Decision {
-        self.check_planned(tool, input, current, None, None)
+        self.check_planned(self.mode, tool, input, current, None, None)
     }
 
-    /// [`Self::check_at`] for a call of `session`, which may read and write its own plan file.
-    pub fn check_for(&self, session: &str, tool: &str, input: &Value, current: &Path) -> Decision {
+    /// [`Self::check_at`] for a call of the conversation `session`, which may read and write its
+    /// own plan file, in `mode`, its own: a subagent's may not be the session's.
+    pub fn check_for(
+        &self,
+        session: &str,
+        mode: Mode,
+        tool: &str,
+        input: &Value,
+        current: &Path,
+    ) -> Decision {
         let plan = self.plan_files.get(session).map(PathBuf::as_path);
-        self.check_planned(tool, input, current, plan, None)
+        self.check_planned(mode, tool, input, current, plan, None)
     }
 
     /// [`Self::check_for`] with the rules of the skills invoked in the turn of `session`.
     pub fn check_turn(
         &self,
         session: &str,
+        mode: Mode,
         tool: &str,
         input: &Value,
         current: &Path,
@@ -523,11 +532,12 @@ impl Policy {
     ) -> Decision {
         let plan = self.plan_files.get(session).map(PathBuf::as_path);
         let turn = (!turn.is_empty()).then_some(&turn.0);
-        self.check_planned(tool, input, current, plan, turn)
+        self.check_planned(mode, tool, input, current, plan, turn)
     }
 
     fn check_planned(
         &self,
+        mode: Mode,
         tool: &str,
         input: &Value,
         current: &Path,
@@ -535,8 +545,8 @@ impl Policy {
         turn: Option<&RuleSet>,
     ) -> Decision {
         match current == self.workspace.cwd() {
-            true => self.check_in(tool, input, &self.workspace, plan, turn),
-            false => self.check_in(tool, input, &self.workspace.at(current), plan, turn),
+            true => self.check_in(mode, tool, input, &self.workspace, plan, turn),
+            false => self.check_in(mode, tool, input, &self.workspace.at(current), plan, turn),
         }
     }
 
@@ -617,6 +627,7 @@ impl Policy {
     /// stay open.
     fn boundary_holds(
         &self,
+        mode: Mode,
         tool: &str,
         input: &Value,
         call: &units::Call,
@@ -652,10 +663,7 @@ impl Policy {
                 }
             };
             if asked {
-                return Some(
-                    self.mode
-                        .resolve_ask(Boundary::reads_message().to_owned(), AskKind::Mode),
-                );
+                return Some(mode.resolve_ask(Boundary::reads_message().to_owned(), AskKind::Mode));
             }
         }
         None
@@ -663,6 +671,7 @@ impl Policy {
 
     fn check_in(
         &self,
+        mode: Mode,
         tool: &str,
         input: &Value,
         workspace: &Workspace,
@@ -693,7 +702,7 @@ impl Policy {
                 ));
             }
         }
-        if let Some(decision) = self.boundary_holds(tool, input, &call, workspace, plan) {
+        if let Some(decision) = self.boundary_holds(mode, tool, input, &call, workspace, plan) {
             return decision;
         }
         for behavior in [Behavior::Deny, Behavior::Ask] {
@@ -726,7 +735,7 @@ impl Policy {
                     Behavior::Deny => {
                         Decision::Deny(Deny::by_rule(reason, &rule.text, rule.file.as_deref()))
                     }
-                    _ => self.mode.resolve_ask(reason, AskKind::Rule),
+                    _ => mode.resolve_ask(reason, AskKind::Rule),
                 };
             }
         }
@@ -734,7 +743,7 @@ impl Policy {
         // Bash is allowed by the sandbox alone, as in Claude Code.
         if tool::ToolKind::of(tool) == tool::ToolKind::Bash && self.sandbox.escape_requested(input)
         {
-            return self.mode.resolve_ask(
+            return mode.resolve_ask(
                 format!("{tool} needs the sandbox_escape permission to run outside the sandbox"),
                 AskKind::SandboxEscape,
             );
@@ -742,7 +751,7 @@ impl Policy {
         let bash = tool == "Bash";
         // Plan mode keeps asking, and so does a call that runs outside the sandbox.
         let auto_allowed = bash
-            && !self.mode.blocks_auto_allow()
+            && !mode.blocks_auto_allow()
             && self.sandbox.auto_allows_bash(input, call.parsed.as_ref());
         // The plan file is the session's own, and the memory folder the project's: no mode asks
         // about them, protected or not.
@@ -754,15 +763,15 @@ impl Policy {
             })
             .collect::<Vec<_>>();
         for unit in &units {
-            if let Some(reason) = self.mode.protected_edit(workspace, tool, unit) {
-                return self.mode.resolve_ask(reason, AskKind::Protected);
+            if let Some(reason) = mode.protected_edit(workspace, tool, unit) {
+                return mode.resolve_ask(reason, AskKind::Protected);
             }
         }
         for unit in &units {
-            if let Some(path) = self.mode.secret_read(unit)
+            if let Some(path) = mode.secret_read(unit)
                 && !self.rules.names_file(unit, workspace)
             {
-                return self.mode.resolve(Ask::secret(
+                return mode.resolve(Ask::secret(
                     format!(
                         "{tool} needs approval to read {}, which looks like it holds secrets",
                         path.display()
@@ -772,8 +781,8 @@ impl Policy {
             }
         }
         for unit in &units {
-            if let Some(reason) = self.mode.plan_blocks(unit) {
-                return self.mode.resolve_ask(reason, AskKind::Plan);
+            if let Some(reason) = mode.plan_blocks(unit) {
+                return mode.resolve_ask(reason, AskKind::Plan);
             }
         }
         for unit in units {
@@ -784,13 +793,13 @@ impl Policy {
             {
                 continue;
             }
-            if let Some(reason) = self.mode.needs_approval(workspace, tool, unit) {
-                return self.mode.resolve_ask(reason, AskKind::Mode);
+            if let Some(reason) = mode.needs_approval(workspace, tool, unit) {
+                return mode.resolve_ask(reason, AskKind::Mode);
             }
             if let Some(reason) = self.gated_skill(tool, input)
-                && !self.mode.skips_checks()
+                && !mode.skips_checks()
             {
-                return self.mode.resolve_ask(reason, AskKind::Mode);
+                return mode.resolve_ask(reason, AskKind::Mode);
             }
         }
         Decision::Allow

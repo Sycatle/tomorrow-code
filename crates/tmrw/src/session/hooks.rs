@@ -702,7 +702,7 @@ mod tests {
     }
 
     impl ModeSource for Plan {
-        fn permission_mode(&self) -> &'static str {
+        fn permission_mode(&self, _conversation: Option<&str>) -> &'static str {
             "plan"
         }
     }

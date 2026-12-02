@@ -27,6 +27,7 @@ use super::hosts::{HostAnswer, HostQuestions};
 use super::prompt_tool::PromptTool;
 use super::rule_secret::RuleSecret;
 use super::rules::{RuleFile, rule_for, summarize};
+use super::subagent_modes::SubagentModes;
 use crate::cli::PermissionMode;
 
 /// Who a call that would ask can turn to.
@@ -63,9 +64,16 @@ struct Live {
     before_plan: PermissionMode,
     /// Whether the mode is `plan`, read without the lock.
     planning: Arc<AtomicBool>,
+    /// The mode of each subagent, which follows `mode` unless its definition sets one.
+    subagents: SubagentModes,
 }
 
 impl Live {
+    /// The mode of the conversation `session`: the main one's is `mode`.
+    fn mode_of(&self, session: &str) -> PermissionMode {
+        self.subagents.mode_of(session, self.mode)
+    }
+
     /// Changes the mode of every check from now on, and remembers the mode plan mode is entered
     /// from.
     fn switch(&mut self, mode: PermissionMode) {
@@ -245,6 +253,7 @@ impl Permissions {
                 bypass_offered: false,
                 before_plan: PermissionMode::Default,
                 planning: planning.clone(),
+                subagents: SubagentModes::default(),
             })),
             sandbox: SandboxState::Off,
             warnings: Vec::new(),
@@ -383,9 +392,16 @@ impl Permissions {
         next
     }
 
-    /// The mode the checks use now.
+    /// The mode of the main conversation: the one the person sees and switches.
     pub fn mode(&self) -> PermissionMode {
         self.read().mode
+    }
+
+    /// The subagent `child`, launched by the conversation `parent`, runs in the mode its
+    /// definition names (`declared`), within what its parent's mode allows, else in its parent's
+    /// mode, as it is at each call.
+    pub fn spawn(&self, child: &str, parent: &str, declared: Option<&str>) {
+        self.write().subagents.spawn(child, parent, declared);
     }
 
     /// Whether the mode is `plan`: no lock is taken, for a check on every prompt.
@@ -675,12 +691,15 @@ impl Permissions {
         let turn = self.skill_turns.current(&session);
         let decision = {
             let live = self.read();
+            let mode = policy_mode(live.mode_of(&session));
             match turn.allowed().is_empty() && turn.disallowed().is_empty() {
-                true => live.policy.check_for(&session, tool, &input, &current),
+                true => live
+                    .policy
+                    .check_for(&session, mode, tool, &input, &current),
                 false => {
                     let rules = live.policy.turn_rules(turn.allowed(), turn.disallowed());
                     live.policy
-                        .check_turn(&session, tool, &input, &current, &rules)
+                        .check_turn(&session, mode, tool, &input, &current, &rules)
                 }
             }
         };
@@ -818,10 +837,12 @@ impl Permissions {
         let session = CALLER
             .try_with(|caller| caller.session.clone())
             .unwrap_or_default();
-        let decision = self
-            .read()
-            .policy
-            .check_for(&session, tool, &updated, current);
+        let decision = {
+            let live = self.read();
+            let mode = policy_mode(live.mode_of(&session));
+            live.policy
+                .check_for(&session, mode, tool, &updated, current)
+        };
         match decision {
             Decision::Deny(deny) => Err(denied(&deny)),
             // In plan mode a hook's input is held like any other change: the hook answered for
@@ -940,11 +961,9 @@ impl Permissions {
 
     /// What the policy decides for a call of `session`, before any question.
     pub(crate) fn check_as(&self, session: &str, tool: &str, input: &Value) -> Result<(), String> {
-        match self
-            .read()
-            .policy
-            .check_for(session, tool, input, &self.cwd)
-        {
+        let live = self.read();
+        let mode = policy_mode(live.mode_of(session));
+        match live.policy.check_for(session, mode, tool, input, &self.cwd) {
             Decision::Allow => Ok(()),
             Decision::Deny(deny) => Err(denied(&deny).into_content().text()),
             Decision::Ask(ask) => Err(self.unanswered_text(&ask)),
@@ -964,9 +983,11 @@ fn policy_mode(mode: PermissionMode) -> Mode {
 }
 
 impl tmrw_hooks::ModeSource for Permissions {
-    /// The mode as hooks read it: `manual` is `default` there.
-    fn permission_mode(&self) -> &'static str {
-        match self.read().mode {
+    /// The mode of the conversation as hooks read it: `manual` is `default` there.
+    fn permission_mode(&self, conversation: Option<&str>) -> &'static str {
+        let live = self.read();
+        let mode = conversation.map_or(live.mode, |conversation| live.mode_of(conversation));
+        match mode {
             PermissionMode::Manual => PermissionMode::Default.name(),
             mode => mode.name(),
         }
@@ -1277,6 +1298,29 @@ mod tests {
 
     fn bash(command: &str) -> Value {
         json!({ "command": command })
+    }
+
+    #[test]
+    fn a_subagent_checks_its_calls_in_its_own_mode_which_hooks_read_too() {
+        use tmrw_hooks::ModeSource;
+        let p = permissions(PermissionMode::Default, &[], &[]);
+        p.spawn("editor", "main", Some("acceptEdits"));
+        p.spawn("helper", "editor", None);
+        p.spawn("root", "main", Some("bypassPermissions"));
+        let edit = json!({ "file_path": "/work/app/a.rs" });
+        assert!(p.check_as("main", "Edit", &edit).is_err());
+        assert!(p.check_as("editor", "Edit", &edit).is_ok());
+        assert!(p.check_as("helper", "Edit", &edit).is_ok(), "inherited");
+        assert!(p.check_as("root", "Edit", &edit).is_err(), "not granted");
+        assert_eq!(p.permission_mode(Some("editor")), "acceptEdits");
+        assert_eq!(p.permission_mode(None), "default");
+        p.enter_plan();
+        assert!(
+            p.check_as("editor", "Edit", &edit).is_err(),
+            "the parent plans"
+        );
+        assert_eq!(p.permission_mode(Some("helper")), "plan");
+        assert_eq!(p.mode(), PermissionMode::Plan);
     }
 
     #[test]

@@ -40,10 +40,13 @@ use handler::{Call, Launch, Response};
 use inbox::Inbox;
 use spill::Spill;
 
-/// The permission mode of the session when a hook fires: it changes while the session runs.
+/// The permission mode of a conversation when a hook fires: it changes while the session runs,
+/// and a subagent's may not be the main conversation's.
 pub trait ModeSource: Send + Sync {
-    /// `default`, `plan`, `acceptEdits`, `auto`, `dontAsk` or `bypassPermissions`.
-    fn permission_mode(&self) -> &'static str;
+    /// `default`, `plan`, `acceptEdits`, `auto`, `dontAsk` or `bypassPermissions`: the mode of
+    /// `conversation`, the session or one of its subagents, or of the main conversation when the
+    /// hook is fired for none.
+    fn permission_mode(&self, conversation: Option<&str>) -> &'static str;
 }
 
 /// Where the hooks of a session run, and what every hook input says of the session.
@@ -368,10 +371,11 @@ impl Hooks {
         input.insert("transcript_path".into(), engine.transcript.clone().into());
         let cwd = fire.cwd.unwrap_or_else(|| engine.cwd.clone());
         input.insert("cwd".into(), cwd.into());
-        if let Some(mode) = &engine.mode {
-            input.insert("permission_mode".into(), mode.permission_mode().into());
-        }
         let scope = fire.scope;
+        if let Some(mode) = &engine.mode {
+            let mode = mode.permission_mode(scope.as_deref());
+            input.insert("permission_mode".into(), mode.into());
+        }
         let session = input
             .get("session_id")
             .and_then(Value::as_str)

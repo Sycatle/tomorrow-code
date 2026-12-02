@@ -37,7 +37,7 @@ fn pre_tool_use(command: &str) -> Value {
 struct Default;
 
 impl ModeSource for Default {
-    fn permission_mode(&self) -> &'static str {
+    fn permission_mode(&self, _conversation: Option<&str>) -> &'static str {
         "default"
     }
 }

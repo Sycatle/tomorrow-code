@@ -30,6 +30,7 @@ mod rules;
 mod selection;
 mod services;
 mod shell;
+mod subagent_modes;
 mod subagents;
 mod switcher;
 mod workspace;

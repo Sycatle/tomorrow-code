@@ -131,6 +131,9 @@ pub struct AgentDef {
     /// `memory:` of the frontmatter: where the agent keeps what it learns from one run to the
     /// next.
     pub memory: Option<MemoryScope>,
+    /// `permissionMode` of the frontmatter, as written: the host reads it, within what the mode
+    /// of the conversation that launches the agent allows.
+    pub permission_mode: Option<String>,
     /// Whether `Task` launches it: what Claude Code tells every agent it launches follows its
     /// prompt ([`Self::instructions`]).
     pub briefed: bool,
@@ -530,6 +533,7 @@ fn agent_of_json(name: &str, def: &Value) -> Result<AgentDef, String> {
             .filter(|turns| *turns > 0),
         background: flag("background"),
         omit_claude_md: flag("omitClaudeMd"),
+        permission_mode: text("permissionMode"),
         ..AgentDef::default()
     }
     .remembering(text("memory").as_deref().and_then(MemoryScope::parse)))
@@ -612,6 +616,7 @@ impl<'a> AgentFile<'a> {
                 .and_then(|turns| turns.parse().ok())
                 .filter(|turns| *turns > 0),
             background: self.flag("background"),
+            permission_mode: self.text_of("permissionMode"),
             prompt: self.prompt,
             ..AgentDef::default()
         }
@@ -1825,7 +1830,8 @@ mod tests {
                     "model": "haiku",
                     "effort": "low",
                     "maxTurns": 3,
-                    "background": true
+                    "background": true,
+                    "permissionMode": "acceptEdits"
                 },
                 "-bad": { "description": "d", "prompt": "p" },
                 "mute": { "description": "No prompt" }
@@ -1845,6 +1851,7 @@ mod tests {
             (Some("haiku"), Some(Effort::Low), Some(3))
         );
         assert!(reviewer.background && reviewer.file.is_none());
+        assert_eq!(reviewer.permission_mode.as_deref(), Some("acceptEdits"));
         assert_eq!(
             errors,
             [
@@ -1861,12 +1868,13 @@ mod tests {
     }
 
     #[test]
-    fn the_frontmatter_names_turns_background_and_claude_md_as_claude_code_reads_them() {
+    fn the_frontmatter_names_turns_background_claude_md_and_mode_as_claude_code_reads_them() {
         let agent = parse_agent(
-            "---\nname: a\ndescription: d\nmaxTurns: 7\nbackground: true\nomitClaudeMd: true\n---\nbody",
+            "---\nname: a\ndescription: d\nmaxTurns: 7\nbackground: true\nomitClaudeMd: true\npermissionMode: plan\n---\nbody",
         )
         .unwrap();
         assert_eq!(agent.max_turns, Some(7));
+        assert_eq!(agent.permission_mode.as_deref(), Some("plan"));
         assert!(agent.background);
         assert!(agent.omit_claude_md);
         let junk = parse_agent(
