@@ -117,11 +117,13 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
     // What the host learns after the start: the servers, the preflight, the outcome of `/login`.
     let (updates, news) = mpsc::unbounded_channel();
     let store = AuthStore::new(AuthStore::default_path());
-    app = app.with_login(Arc::new(ScreenLogin::new(
-        login_settings,
-        store,
-        updates.clone(),
-    )));
+    app = app
+        .with_login(Arc::new(ScreenLogin::new(
+            login_settings,
+            store,
+            updates.clone(),
+        )))
+        .with_mcp(harness.mcp(updates.clone()));
     if let Some(search) = &search {
         app = app.with_session_picker(search);
     }

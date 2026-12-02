@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use tmrw_mcp::{
-    ListMcpResources, Manager, ReadMcpResource, Roster, Settings, Status, WaitForMcpServers,
+    Control, ListMcpResources, Manager, ReadMcpResource, Roster, Settings, Status,
+    WaitForMcpServers,
 };
 use tmrw_tools::{Background, DeferredTools, Shells, Tool};
 use tokio::sync::watch;
@@ -140,6 +141,11 @@ impl Services {
     /// The tools of the servers, those that have arrived and those to come.
     pub fn deferred(&self) -> DeferredTools {
         self.deferred.clone()
+    }
+
+    /// What `/mcp` reconnects, enables and disables.
+    pub fn mcp_control(&self) -> Control {
+        self.mcp.control()
     }
 
     /// `WaitForMcpServers`, for the registries built while a server is connecting.

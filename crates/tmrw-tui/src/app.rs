@@ -19,6 +19,7 @@ use crate::host::{SessionHost, Switch};
 use crate::images::{self, Attachments};
 use crate::keymap::Keymap;
 use crate::login::Login;
+use crate::mcp::McpServers;
 use crate::mentions;
 use crate::pager::Pager;
 use crate::permission::{
@@ -165,6 +166,8 @@ pub struct App {
     shell: Option<Arc<dyn Shell>>,
     /// What `/login` and `/logout` act on, when the host has logins.
     login: Option<Arc<dyn Login>>,
+    /// What `/mcp` acts on, when the host has MCP servers.
+    mcp: Option<Arc<dyn McpServers>>,
     /// `/login` showed its URL: the next line that is no command is the code.
     awaiting_code: bool,
     shell_run: ShellRun,
@@ -225,6 +228,7 @@ impl App {
             keymap: Keymap::default(),
             shell: None,
             login: None,
+            mcp: None,
             awaiting_code: false,
             shell_run: ShellRun::default(),
             status_line: StatusLine::default(),
@@ -270,6 +274,16 @@ impl App {
     pub fn with_login(mut self, login: Arc<dyn Login>) -> Self {
         self.login = Some(login);
         self
+    }
+
+    /// Gives `/mcp` the MCP servers of the host.
+    pub fn with_mcp(mut self, mcp: Arc<dyn McpServers>) -> Self {
+        self.mcp = Some(mcp);
+        self
+    }
+
+    pub(crate) fn mcp(&self) -> Option<Arc<dyn McpServers>> {
+        self.mcp.clone()
     }
 
     pub(crate) fn login(&self) -> Option<Arc<dyn Login>> {

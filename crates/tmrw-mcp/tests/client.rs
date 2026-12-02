@@ -722,3 +722,98 @@ async fn rejected_project_servers_and_those_disabled_with_mcp_disable_stay_off()
     assert_eq!(starts(&log), 1);
     manager.shutdown().await;
 }
+
+#[tokio::test]
+async fn mcp_reconnects_enables_and_disables_servers_and_keeps_the_choice() {
+    let project = Project::new();
+    project.mcp_json(json!({
+        "fake": stdio(json!({})),
+        "broken": { "command": "/nonexistent/tmrw-server" },
+    }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+    let control = manager.control();
+    let listing = control.command("").await;
+    assert!(
+        listing.starts_with(
+            "2 MCP servers: 1 connected, 1 not connected, 0 disabled. Reply `/mcp reconnect all` \
+             here to retry."
+        ),
+        "{listing}"
+    );
+    assert!(listing.contains("fake "), "{listing}");
+    assert!(listing.contains("stdio · 6 tools"), "{listing}");
+
+    assert_eq!(control.command("disable fake").await, "Disabled \"fake\".");
+    assert_eq!(manager.status("fake"), Some(Status::Disabled));
+    let user = |project: &Project| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(project.home().join(".claude.json")).unwrap())
+            .unwrap()
+    };
+    let key = project.cwd().display().to_string();
+    assert_eq!(
+        user(&project)["projects"][&key]["disabledMcpServers"],
+        json!(["fake"])
+    );
+    assert_eq!(
+        control.command("reconnect fake").await,
+        "\"fake\" is disabled. Run `/mcp enable fake` to bring it back."
+    );
+    assert_eq!(
+        control.command("disable fake").await,
+        "\"fake\" is already disabled."
+    );
+
+    // The choice holds for the next session of the project.
+    let next = Manager::start(project.settings(&[])).await.unwrap();
+    assert_eq!(next.status("fake"), Some(Status::Disabled));
+    next.shutdown().await;
+
+    assert_eq!(control.command("enable fake").await, "Enabled \"fake\".");
+    assert_eq!(manager.status("fake"), Some(Status::Connected));
+    assert_eq!(
+        user(&project)["projects"][&key]["disabledMcpServers"],
+        json!([])
+    );
+    let echo = call(&manager, "mcp__fake__echo", json!({ "text": "hi" })).await;
+    assert_eq!(echo.unwrap(), "echo: hi");
+
+    assert_eq!(
+        control.command("reconnect fake").await,
+        "Reconnected \"fake\"."
+    );
+    let echo = call(&manager, "mcp__fake__echo", json!({ "text": "again" })).await;
+    assert_eq!(echo.unwrap(), "echo: again");
+    assert!(manager.roster().clashes().is_empty());
+    assert_eq!(manager.tools().len(), 6);
+
+    assert_eq!(
+        control.command("reconnect all").await,
+        "Reconnected 0 of 1 MCP server. Run `/mcp` to see status."
+    );
+    assert_eq!(
+        control.command("frob").await,
+        "\"frob\" isn't a recognized /mcp action. Try reconnect, enable, or disable."
+    );
+    assert_eq!(
+        control.command("enable nope").await,
+        "There's no MCP server named \"nope\". Run `/mcp` to see configured servers."
+    );
+    assert_eq!(
+        control.command("enable").await,
+        "All MCP servers are already enabled."
+    );
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_server_disabled_while_it_connects_no_longer_holds_up_the_wait() {
+    let project = Project::new();
+    project.mcp_json(json!({ "slow": { "command": "sleep", "args": ["30"] } }));
+    let manager = Manager::launch(project.settings(&[])).unwrap();
+    assert_eq!(manager.control().disable("slow"), Ok(true));
+    tokio::time::timeout(Duration::from_secs(5), manager.settled())
+        .await
+        .expect("the wait ends once the server is cut");
+    assert_eq!(manager.status("slow"), Some(Status::Disabled));
+    manager.shutdown().await;
+}

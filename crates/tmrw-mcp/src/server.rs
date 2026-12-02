@@ -164,9 +164,42 @@ impl Server {
         self.changes.notify();
     }
 
-    /// Resolves when the server is stopped, if nobody else took the wake-up.
+    /// Starts over: a live connection is closed and the server is connecting again. Returns
+    /// `false`, and changes nothing, when the server is disabled.
+    pub(crate) fn restart(&self) -> bool {
+        let mut link = self.link();
+        if matches!(*link, Link::Disabled) {
+            return false;
+        }
+        if let Link::Connected { cancel, .. } = std::mem::replace(&mut *link, Link::Connecting) {
+            cancel.cancel();
+        }
+        drop(link);
+        self.changes.notify();
+        true
+    }
+
+    /// Brings a disabled server back to connecting. Returns `false` when it was not disabled.
+    pub(crate) fn enable(&self) -> bool {
+        let mut link = self.link();
+        if !matches!(*link, Link::Disabled) {
+            return false;
+        }
+        *link = Link::Connecting;
+        drop(link);
+        self.changes.notify();
+        true
+    }
+
+    /// Resolves when the server is stopped. A wake-up left by an earlier stop, before the server
+    /// was enabled again, does not count.
     pub(crate) async fn stopped(&self) {
-        self.wake.notified().await;
+        loop {
+            self.wake.notified().await;
+            if self.is_stopped() {
+                return;
+            }
+        }
     }
 
     fn is_stopped(&self) -> bool {
@@ -216,7 +249,7 @@ impl Server {
 /// each of the configured delays (2 s, 10 s, 30 s); one that was cut on purpose is not.
 pub(crate) struct Supervisor {
     server: Arc<Server>,
-    transport: Box<dyn ServerTransport>,
+    transport: Arc<dyn ServerTransport>,
     startup_timeout: Duration,
     delays: Arc<[Duration]>,
 }
@@ -224,7 +257,7 @@ pub(crate) struct Supervisor {
 impl Supervisor {
     pub(crate) fn new(
         server: Arc<Server>,
-        transport: Box<dyn ServerTransport>,
+        transport: Arc<dyn ServerTransport>,
         startup_timeout: Duration,
         delays: Arc<[Duration]>,
     ) -> Self {

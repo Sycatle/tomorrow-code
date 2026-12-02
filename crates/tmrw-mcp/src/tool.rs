@@ -51,6 +51,15 @@ impl McpTool {
         &self.spec.name
     }
 
+    /// Whether `other` is this tool, listed again by its server after a reconnection.
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.server, &other.server) && self.original == other.original
+    }
+
+    pub(crate) fn server_name(&self) -> &str {
+        self.server.name()
+    }
+
     /// Where the tool comes from, for a message: `` `a.b` of server `x` ``.
     pub(crate) fn origin(&self) -> String {
         format!("`{}` of server `{}`", self.original, self.server.name())

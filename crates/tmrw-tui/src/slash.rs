@@ -40,6 +40,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Undo,
     &Diff,
     &Full,
+    &Mcp,
     &Login,
     &Logout,
     &Exit,
@@ -382,6 +383,26 @@ impl SlashCommand for Resume {
             return;
         }
         pick_session(app, "");
+    }
+}
+
+/// `/mcp`: the MCP servers and their state, or `reconnect`, `enable` and `disable`.
+struct Mcp;
+
+impl SlashCommand for Mcp {
+    fn name(&self) -> &'static str {
+        "mcp"
+    }
+
+    fn summary(&self) -> &'static str {
+        "MCP servers (/mcp reconnect|enable|disable <server>|all)"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        match app.mcp() {
+            Some(mcp) => mcp.command(args.to_owned()),
+            None => app.notice(Level::Warning, "/mcp is not available in this session."),
+        }
     }
 }
 
@@ -1513,5 +1534,33 @@ mod tests {
         assert!(!app.should_quit());
         submit(&mut app, "/exit");
         assert!(app.should_quit());
+    }
+
+    #[derive(Default)]
+    struct FakeMcp(Mutex<Vec<String>>);
+
+    impl crate::mcp::McpServers for FakeMcp {
+        fn command(&self, args: String) {
+            self.0.lock().unwrap().push(args);
+        }
+    }
+
+    #[test]
+    fn mcp_hands_its_arguments_to_the_host_or_says_it_is_not_there() {
+        let fake = Arc::new(Fake::default());
+        let mut bare = app(&fake);
+        assert_eq!(submit(&mut bare, "/mcp"), None);
+        assert!(
+            bare.conversation()
+                .entries()
+                .iter()
+                .any(|entry| format!("{entry:?}").contains("/mcp is not available")),
+        );
+
+        let mcp = Arc::new(FakeMcp::default());
+        let mut app = app(&fake).with_mcp(mcp.clone());
+        assert_eq!(submit(&mut app, "/mcp"), None);
+        assert_eq!(submit(&mut app, "/mcp reconnect docs"), None);
+        assert_eq!(*mcp.0.lock().unwrap(), ["", "reconnect docs"]);
     }
 }

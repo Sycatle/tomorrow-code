@@ -9,6 +9,7 @@ mod debug;
 mod manage;
 mod manager;
 mod output;
+mod panel;
 mod resources;
 mod server;
 mod sse;
@@ -18,7 +19,7 @@ mod wait;
 
 pub use config::{Paths, Scope};
 pub use manage::{Command, Kind, run};
-pub use manager::{Manager, Roster, ServerInfo, Settings, Status};
+pub use manager::{Control, Manager, Roster, ServerInfo, Settings, Status};
 pub use resources::{ListMcpResources, ReadMcpResource};
 pub use tool::McpTool;
 pub use wait::WaitForMcpServers;

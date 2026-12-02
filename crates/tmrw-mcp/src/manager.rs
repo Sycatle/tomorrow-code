@@ -17,6 +17,8 @@ pub use crate::server::Status;
 
 const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+/// What `/mcp` waits beyond `MCP_TIMEOUT` for a server it connects to answer.
+const SETTLE_MARGIN: Duration = Duration::from_secs(1);
 
 pub struct Settings {
     pub paths: Paths,
@@ -96,9 +98,28 @@ pub struct Roster {
 
 /// The servers of a session. Their tools are exposed as deferred [`McpTool`]s.
 pub struct Manager {
-    roster: Roster,
-    supervisors: Vec<JoinHandle<()>>,
+    control: Control,
     warnings: Vec<String>,
+}
+
+/// What a server is joined with: its transport, or why its entry cannot be used.
+type Entry = Result<Arc<dyn ServerTransport>, String>;
+
+/// Starts, restarts and stops the connections of the servers, as `/mcp` asks: one task per
+/// server, which a new start replaces. Cheap to clone.
+#[derive(Clone)]
+pub struct Control {
+    inner: Arc<Connections>,
+}
+
+struct Connections {
+    roster: Roster,
+    entries: HashMap<String, Entry>,
+    tasks: Mutex<HashMap<String, JoinHandle<()>>>,
+    limits: Limits,
+    delays: Arc<[Duration]>,
+    /// Where `/mcp disable` and `/mcp enable` keep the choice.
+    paths: Paths,
 }
 
 impl Manager {
@@ -114,12 +135,11 @@ impl Manager {
             &settings.env,
         )?;
         let choices = Choices::load(&settings.paths);
-        let limits = Limits::from_env(&settings.env);
-        let delays: Arc<[Duration]> = settings.reconnect_delays.into();
         let changes = Changes::new();
 
         let mut servers = BTreeMap::new();
-        let mut attempts = Vec::new();
+        let mut entries = HashMap::new();
+        let mut first = Vec::new();
         // The prefix `mcp__<server>__` that each server keeps, and the server that holds it. Only
         // a server that can connect holds one: a bad entry evicts nobody and keeps its own error.
         let mut prefixes = HashMap::<String, String>::new();
@@ -129,69 +149,58 @@ impl Manager {
             transport,
         } in config.servers
         {
-            let failed = |why: String| {
-                Arc::new(Server::failed_at_start(
-                    name.clone(),
-                    scope,
-                    changes.clone(),
-                    why,
-                ))
-            };
             let prefix = normalize(&name);
-            let server = match transport {
-                _ if choices.keeps_off(&name, scope) => Arc::new(Server::disabled_at_start(
-                    name.clone(),
-                    scope,
-                    changes.clone(),
-                )),
-                Err(error) => failed(error),
-                Ok(_) if prefix.contains("__") || prefix.ends_with('_') => failed(format!(
+            let entry: Entry = match transport {
+                Err(error) => Err(error),
+                Ok(_) if prefix.contains("__") || prefix.ends_with('_') => Err(format!(
                     "its name becomes `{prefix}` in the names of its tools, where `__` ends the \
                      name of the server: a name with `__` inside or `_` at its end could be \
                      read as another server and tool"
                 )),
-                Ok(_) if prefixes.contains_key(&prefix) => failed(format!(
+                Ok(_) if prefixes.contains_key(&prefix) => Err(format!(
                     "its name becomes `{prefix}` in the names of its tools, like the server \
                      `{}`, which is kept",
                     prefixes[&prefix]
                 )),
                 Ok(transport) => {
                     prefixes.insert(prefix, name.clone());
-                    let server = Arc::new(Server::connecting(name.clone(), scope, changes.clone()));
-                    attempts.push((server.clone(), transport));
-                    server
+                    Ok(Arc::from(transport))
                 }
             };
-            servers.insert(name, server);
+            let server = if choices.keeps_off(&name, scope) {
+                Server::disabled_at_start(name.clone(), scope, changes.clone())
+            } else if let Err(why) = &entry {
+                Server::failed_at_start(name.clone(), scope, changes.clone(), why.clone())
+            } else {
+                first.push(name.clone());
+                Server::connecting(name.clone(), scope, changes.clone())
+            };
+            servers.insert(name.clone(), Arc::new(server));
+            entries.insert(name, entry);
         }
+        first.sort();
         let roster = Roster {
-            announced: attempts
-                .iter()
-                .map(|(server, _)| server.name().to_owned())
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect(),
+            pending: Arc::new(watch::channel(first.len()).0),
+            announced: first.into(),
             servers: Arc::new(servers),
             arrived: Arc::default(),
-            pending: Arc::new(watch::channel(attempts.len()).0),
             changes,
         };
-        let supervisors = attempts
-            .into_iter()
-            .map(|(server, transport)| {
-                let attempt = Attempt {
-                    roster: roster.clone(),
-                    server,
-                    transport,
-                    limits,
-                    delays: delays.clone(),
-                };
-                tokio::spawn(attempt.run())
-            })
-            .collect();
+        let control = Control {
+            inner: Arc::new(Connections {
+                roster,
+                entries,
+                tasks: Mutex::default(),
+                limits: Limits::from_env(&settings.env),
+                delays: settings.reconnect_delays.into(),
+                paths: settings.paths,
+            }),
+        };
+        for name in control.inner.roster.announced.iter() {
+            control.spawn(name, true);
+        }
         Ok(Self {
-            roster,
-            supervisors,
+            control,
             warnings: config.warnings,
         })
     }
@@ -206,17 +215,22 @@ impl Manager {
 
     /// What lets another task watch the servers while the manager stays with its owner.
     pub fn roster(&self) -> Roster {
-        self.roster.clone()
+        self.control.inner.roster.clone()
+    }
+
+    /// What lets `/mcp` reconnect, enable and disable the servers.
+    pub fn control(&self) -> Control {
+        self.control.clone()
     }
 
     /// Waits until no server is connecting any more.
     pub async fn settled(&self) {
-        self.roster.settled().await;
+        self.control.inner.roster.settled().await;
     }
 
     /// The tools of the servers that connected, by name.
     pub fn tools(&self) -> Vec<McpTool> {
-        self.roster.tools()
+        self.control.inner.roster.tools()
     }
 
     /// The configuration files that could not be read: their servers are missing.
@@ -226,21 +240,21 @@ impl Manager {
 
     /// Every declared server with its scope and state, by name.
     pub fn servers(&self) -> Vec<ServerInfo> {
-        self.roster.servers()
+        self.control.inner.roster.servers()
     }
 
     pub fn status(&self, name: &str) -> Option<Status> {
-        self.roster.status(name)
+        self.control.inner.roster.status(name)
     }
 
     /// What the system prompt tells the model about the deferred tools, or `None` without any.
     pub fn note(&self) -> Option<String> {
-        self.roster.note()
+        self.control.inner.roster.note()
     }
 
-    /// Cuts a server on purpose. It is not reconnected.
+    /// Cuts a server for this session only. It is not reconnected.
     pub fn disable(&self, name: &str) {
-        if let Some(server) = self.roster.servers.get(name) {
+        if let Some(server) = self.control.inner.roster.servers.get(name) {
             server.stop();
         }
     }
@@ -248,12 +262,130 @@ impl Manager {
     /// Closes every connection, those still starting too, and waits for the server processes to
     /// exit.
     pub async fn shutdown(self) {
-        self.roster
+        let inner = &self.control.inner;
+        inner
+            .roster
             .servers
             .values()
             .for_each(|server| server.stop());
-        let supervisors = futures::future::join_all(self.supervisors);
-        let _ = tokio::time::timeout(SHUTDOWN_GRACE, supervisors).await;
+        let tasks = std::mem::take(&mut *inner.tasks());
+        let tasks = futures::future::join_all(tasks.into_values());
+        let _ = tokio::time::timeout(SHUTDOWN_GRACE, tasks).await;
+    }
+}
+
+impl Control {
+    /// Every declared server with its scope and state, by name.
+    pub fn servers(&self) -> Vec<ServerInfo> {
+        self.inner.roster.servers()
+    }
+
+    /// How many tools of the server have arrived.
+    pub fn tool_count(&self, name: &str) -> usize {
+        self.inner.roster.arrived().count_of(name)
+    }
+
+    /// The transport of the server, `stdio`, `http` or `sse`, when its entry is usable.
+    pub fn kind(&self, name: &str) -> Option<&'static str> {
+        match self.inner.entries.get(name)? {
+            Ok(transport) => Some(transport.kind()),
+            Err(_) => None,
+        }
+    }
+
+    /// Closes the connection of a server that is not disabled and connects it again; returns how
+    /// that went. `None` for a server that is not declared.
+    pub async fn reconnect(&self, name: &str) -> Option<Status> {
+        let server = self.inner.roster.servers.get(name)?.clone();
+        self.abort(name);
+        if server.restart() {
+            self.spawn(name, false);
+        }
+        Some(self.settle(&server).await)
+    }
+
+    /// Brings a disabled server back and connects it, for this session and the next ones of the
+    /// project. `Err` when the choice cannot be saved.
+    pub async fn enable(&self, name: &str) -> Result<Option<Status>, String> {
+        let Some(server) = self.inner.roster.servers.get(name).cloned() else {
+            return Ok(None);
+        };
+        config::keep_off(&self.inner.paths, name, false)?;
+        if server.enable() {
+            self.spawn(name, false);
+        }
+        Ok(Some(self.settle(&server).await))
+    }
+
+    /// Cuts a server, for this session and the next ones of the project. `Ok(false)` for a
+    /// server that is not declared; `Err` when the choice cannot be saved.
+    pub fn disable(&self, name: &str) -> Result<bool, String> {
+        let Some(server) = self.inner.roster.servers.get(name) else {
+            return Ok(false);
+        };
+        config::keep_off(&self.inner.paths, name, true)?;
+        server.stop();
+        self.abort(name);
+        Ok(true)
+    }
+
+    /// Starts the connection of a server, in place of the one it had. An entry that cannot be
+    /// used fails the server at once.
+    fn spawn(&self, name: &str, first: bool) {
+        let inner = &self.inner;
+        let Some(server) = inner.roster.servers.get(name).cloned() else {
+            return;
+        };
+        let transport = match inner.entries.get(name) {
+            Some(Ok(transport)) => transport.clone(),
+            Some(Err(why)) => return server.failed(why.clone()),
+            None => return,
+        };
+        let attempt = Attempt {
+            roster: inner.roster.clone(),
+            server,
+            transport,
+            limits: inner.limits,
+            delays: inner.delays.clone(),
+            pending: Pending {
+                roster: first.then(|| inner.roster.clone()),
+            },
+        };
+        if let Some(previous) = inner
+            .tasks()
+            .insert(name.to_owned(), tokio::spawn(attempt.run()))
+        {
+            previous.abort();
+        }
+    }
+
+    fn abort(&self, name: &str) {
+        if let Some(task) = self.inner.tasks().remove(name) {
+            task.abort();
+        }
+    }
+
+    /// Waits until the server is no longer connecting, `MCP_TIMEOUT` at most.
+    async fn settle(&self, server: &Server) -> Status {
+        let mut changes = self.inner.roster.changes();
+        let settled = async {
+            loop {
+                let status = server.status();
+                if !matches!(status, Status::Connecting) || changes.changed().await.is_err() {
+                    return status;
+                }
+            }
+        };
+        let limit = self.inner.limits.startup_timeout + SETTLE_MARGIN;
+        tokio::time::timeout(limit, settled)
+            .await
+            .unwrap_or_else(|_| server.status())
+    }
+}
+
+impl Connections {
+    fn tasks(&self) -> MutexGuard<'_, HashMap<String, JoinHandle<()>>> {
+        self.tasks.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -380,6 +512,8 @@ impl Arrivals {
     fn admit(&mut self, tools: impl IntoIterator<Item = McpTool>) {
         for tool in tools {
             match self.tools.iter().find(|kept| kept.name() == tool.name()) {
+                // The same tool, back with its server.
+                Some(kept) if kept.same_as(&tool) => {}
                 Some(kept) => {
                     let clash = format!(
                         "MCP tool {} is left out: it is named {}, like {}, which is kept",
@@ -395,13 +529,44 @@ impl Arrivals {
     }
 }
 
-/// The first connection of one server, then the watch over it.
+impl Arrivals {
+    fn count_of(&self, server: &str) -> usize {
+        self.tools
+            .iter()
+            .filter(|tool| tool.server_name() == server)
+            .count()
+    }
+}
+
+/// The answer a first connection owes to the servers still pending: given once, when the server
+/// has answered, or when the attempt is dropped (a server cut, a task aborted) before it did.
+struct Pending {
+    roster: Option<Roster>,
+}
+
+impl Pending {
+    fn answer(&mut self) {
+        if let Some(roster) = self.roster.take() {
+            roster.answered();
+        }
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.answer();
+    }
+}
+
+/// One connection of one server, then the watch over it.
 struct Attempt {
     roster: Roster,
     server: Arc<Server>,
-    transport: Box<dyn ServerTransport>,
+    transport: Arc<dyn ServerTransport>,
     limits: Limits,
     delays: Arc<[Duration]>,
+    /// What the connection at launch owes to the servers still pending; nothing for a later one.
+    pending: Pending,
 }
 
 impl Attempt {
@@ -413,7 +578,9 @@ impl Attempt {
             transport,
             limits,
             delays,
+            mut pending,
         } = self;
+        let mut answered = || pending.answer();
         let attempt = tokio::select! {
             result = connect(server.name(), &*transport, limits.startup_timeout) => result,
             () = server.stopped() => Err("the server was cut while it connected".into()),
@@ -421,21 +588,22 @@ impl Attempt {
         match attempt {
             Ok(Connected { client, tools }) => {
                 if !server.connected(&client) {
-                    roster.answered();
+                    answered();
                     return;
                 }
                 // The tools are in before the server counts as answered: whoever sees the server
                 // answered finds them.
                 let arrived = tools.iter().map(|tool| McpTool::new(&server, limits, tool));
                 roster.arrived().admit(arrived);
-                roster.answered();
+                answered();
+                roster.changes.notify();
                 Supervisor::new(server, transport, limits.startup_timeout, delays)
                     .run(client)
                     .await;
             }
             Err(error) => {
                 server.failed(error);
-                roster.answered();
+                answered();
             }
         }
     }

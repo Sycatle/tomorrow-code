@@ -37,7 +37,7 @@ use tmrw_mcp::Settings;
 use tmrw_provider::{Effort, Provider};
 use tmrw_store::Writer;
 use tmrw_tools::{Checkpoints, ExtensionRoots, ShadowRepo, StructuredOutput, TaskBoards, Tool};
-use tmrw_tui::{SessionHost, Shell, Workspace};
+use tmrw_tui::{Level, McpServers, SessionHost, Shell, Update, Workspace};
 use tokio::sync::{mpsc, watch};
 
 use crate::cli::{Cli, LoginProvider, PermissionMode, PermissionPrompts};
@@ -488,6 +488,14 @@ impl Harness {
         Arc::new(self.switcher.clone())
     }
 
+    /// What `/mcp` acts on: the MCP servers of the session. Their answers go to `updates`.
+    pub fn mcp(&self, updates: mpsc::UnboundedSender<Update>) -> Arc<dyn McpServers> {
+        Arc::new(ScreenMcp {
+            control: self.services.mcp_control(),
+            updates,
+        })
+    }
+
     /// What runs the commands the user types after `!`. No snapshot of the files is taken for
     /// them: `/undo` takes back what the model did, not what the user did.
     pub fn shell(&self) -> Arc<dyn Shell> {
@@ -516,6 +524,22 @@ impl Harness {
         };
         hooks::session_end(self.switcher.hooks(), &session, reason).await;
         self.services.shutdown().await;
+    }
+}
+
+/// `/mcp` on the screen: the servers answer in a task, and the answer comes back as a notice.
+struct ScreenMcp {
+    control: tmrw_mcp::Control,
+    updates: mpsc::UnboundedSender<Update>,
+}
+
+impl McpServers for ScreenMcp {
+    fn command(&self, args: String) {
+        let (control, updates) = (self.control.clone(), self.updates.clone());
+        tokio::spawn(async move {
+            let answer = control.command(&args).await;
+            let _ = updates.send(Update::Notice(Level::Info, answer));
+        });
     }
 }
 

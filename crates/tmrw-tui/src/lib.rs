@@ -17,6 +17,7 @@ mod host;
 mod images;
 mod keymap;
 mod login;
+mod mcp;
 mod mentions;
 mod pager;
 mod permission;
@@ -40,6 +41,7 @@ pub use files::FileIndex;
 pub use host::{Opened, SessionEntry, SessionHost, Switch};
 pub use keymap::Keymap;
 pub use login::Login;
+pub use mcp::McpServers;
 pub use permission::{
     CallChoice, Choice, Decision, Dialog, EnterChoice, InquiryChoice, PermissionControl, PlanChoice,
 };

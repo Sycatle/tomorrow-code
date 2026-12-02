@@ -416,6 +416,69 @@ pub(crate) fn reset_project_choices(paths: &Paths) -> Result<Vec<String>, String
         .collect())
 }
 
+/// `/mcp disable` and `/mcp enable`: adds the server to `disabledMcpServers` of the project entry
+/// of `~/.claude.json`, or takes it out. Enabling also takes a `.mcp.json` server out of the
+/// `disabledMcpjsonServers` of `.claude/settings.local.json`, where a rejection is kept.
+pub(crate) fn keep_off(paths: &Paths, name: &str, off: bool) -> Result<(), String> {
+    fn without<'a>(list: &'a mut Value, name: &str) -> Option<&'a mut Vec<Value>> {
+        let names = list.as_array_mut()?;
+        names.retain(|listed| listed.as_str() != Some(name));
+        Some(names)
+    }
+    if let Some(file) = &paths.claude_json {
+        let held = project_entry(paths).and_then(|entry| {
+            entry["disabledMcpServers"]
+                .as_array()
+                .map(|names| names.iter().any(|listed| listed.as_str() == Some(name)))
+        });
+        if off || held == Some(true) {
+            let key = project_keys(paths)
+                .into_iter()
+                .find(|key| {
+                    read_json(file)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|root| root["projects"].get(key).is_some())
+                })
+                .unwrap_or_else(|| paths.cwd.to_string_lossy().into_owned());
+            edit(file, 0o600, |root| {
+                let entry = root
+                    .entry("projects")
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .ok_or("\"projects\" is not an object")?
+                    .entry(key)
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .ok_or("the project entry is not an object")?;
+                let list = entry
+                    .entry("disabledMcpServers")
+                    .or_insert_with(|| json!([]));
+                let names = without(list, name).ok_or("\"disabledMcpServers\" is not a list")?;
+                if off {
+                    names.push(json!(name));
+                }
+                Ok(())
+            })?;
+        }
+    }
+    let local = paths.local_settings();
+    let rejected = read_json(&local).ok().flatten().is_some_and(|settings| {
+        settings["disabledMcpjsonServers"]
+            .as_array()
+            .is_some_and(|names| names.iter().any(|listed| listed.as_str() == Some(name)))
+    });
+    if !off && rejected {
+        edit(&local, 0o644, |settings| {
+            if let Some(list) = settings.get_mut("disabledMcpjsonServers") {
+                without(list, name);
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 /// Changes the JSON object of a file (an empty one when it does not exist) and saves it.
 fn edit<T>(
     file: &Path,
