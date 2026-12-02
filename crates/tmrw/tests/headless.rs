@@ -1983,6 +1983,67 @@ async fn a_markdown_agent_runs_with_its_tools_and_model_under_the_policy_of_the_
 }
 
 #[tokio::test]
+async fn the_agents_of_the_command_line_replace_those_of_the_project() {
+    let sandbox = Sandbox::new();
+    std::fs::create_dir_all(sandbox.work().join(".claude/agents")).unwrap();
+    std::fs::write(
+        sandbox.work().join(".claude/agents/reviewer.md"),
+        "---\nname: reviewer\ndescription: From the project\n---\nYou are the project's.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sandbox.work().join("agents.json"),
+        r#"{"reviewer": {"description": "Reviews code", "prompt": "You are a code reviewer", "tools": ["Read"]}}"#,
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![
+        task_call("toolu_1", "reviewer", "review src"),
+        text_reply("Review: fine"),
+        text_reply("Done."),
+    ]);
+
+    let outcome = sandbox
+        .run(&["review it", "--agents", "agents.json"], &provider)
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    let task = requests[0]
+        .tools
+        .iter()
+        .find(|tool| tool.name == "Task")
+        .unwrap();
+    assert!(task.description.contains("reviewer: Reviews code"));
+    assert!(!task.description.contains("From the project"));
+    assert_eq!(tool_names(&requests[1]), ["Read"]);
+    assert!(
+        messages_of(&requests[1])[0]
+            .content
+            .iter()
+            .any(|block| matches!(
+                block,
+                ContentBlock::Text { text } if text.contains("You are a code reviewer")
+            ))
+    );
+
+    let provider = Scripted::new(vec![text_reply("Done.")]);
+    let outcome = sandbox
+        .run(
+            &["go", "--agents", r#"{"x": {"description": "d"}}"#],
+            &provider,
+        )
+        .await;
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert!(
+        outcome
+            .err
+            .contains("Error parsing agent 'x' from JSON: prompt is required"),
+        "{}",
+        outcome.err
+    );
+}
+
+#[tokio::test]
 async fn an_agent_stops_at_its_max_turns_and_one_marked_background_never_waits() {
     let sandbox = Sandbox::new();
     std::fs::create_dir_all(sandbox.work().join(".claude/agents")).unwrap();

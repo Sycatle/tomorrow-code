@@ -18,7 +18,8 @@ use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools,
     Edit, ExtensionRoots, FileState, Glob, Grep, Injector, Monitor, NotebookEdit, Read, Shells,
     Skill, Skills, SubagentRun, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop,
-    TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, load_agents,
+    TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, agents_of_json,
+    load_agents,
 };
 
 use super::hooks::{ScopedSkill, TaskEvents, ToolHooks};
@@ -102,6 +103,31 @@ impl Extensions {
             skills: Skills::load(roots),
             agents: load_agents(roots),
         }
+    }
+
+    /// Adds the agents of `--agents`, which take the place of any of the same name, as in Claude
+    /// Code: the inline JSON, or with `-p` a file that holds it. Returns what could not be read.
+    pub fn add_cli_agents(&mut self, value: &str, cwd: &Path, print: bool) -> Vec<String> {
+        let value = value.trim();
+        let text = match print && !value.starts_with('{') {
+            true => match std::fs::read_to_string(cwd.join(value)) {
+                Ok(text) => text,
+                Err(err) => return vec![format!("Error reading --agents file {value}: {err}")],
+            },
+            false => value.to_owned(),
+        };
+        let (agents, errors) = agents_of_json(&text);
+        for agent in agents {
+            match self
+                .agents
+                .iter_mut()
+                .find(|known| known.name == agent.name)
+            {
+                Some(known) => *known = agent,
+                None => self.agents.push(agent),
+            }
+        }
+        errors
     }
 
     /// Drops the frontmatter hooks of the skills and agents whose file lies under `cwd`: a

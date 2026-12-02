@@ -417,6 +417,86 @@ pub fn parse_agent(text: &str) -> Option<AgentDef> {
     Some(file.into_def(name, description))
 }
 
+/// The agents of `--agents`: a JSON object of definitions by name, as Claude Code 2.1.330 reads
+/// it, with the messages of those it cannot read. A value that is not such an object gives no
+/// agent.
+pub fn agents_of_json(text: &str) -> (Vec<AgentDef>, Vec<String>) {
+    let parsed = serde_json::from_str::<Value>(text)
+        .map_err(|err| err.to_string())
+        .and_then(|value| match value {
+            Value::Object(map) => Ok(map),
+            _ => Err("expected an object of agents by name".to_owned()),
+        });
+    let map = match parsed {
+        Ok(map) => map,
+        Err(err) => {
+            return (
+                Vec::new(),
+                vec![format!("Error parsing agents from JSON: {err}")],
+            );
+        }
+    };
+    let (mut agents, mut errors) = (Vec::new(), Vec::new());
+    for (name, def) in map {
+        match agent_of_json(&name, &def) {
+            Ok(agent) => agents.push(agent),
+            Err(err) => errors.push(err),
+        }
+    }
+    (agents, errors)
+}
+
+/// One definition of `--agents`: `description` and `prompt` are required, the other fields are
+/// those of an agent file.
+fn agent_of_json(name: &str, def: &Value) -> Result<AgentDef, String> {
+    if name.starts_with('-') {
+        return Err(format!(
+            "Agent '{name}' has an invalid name: names must not start with '-'"
+        ));
+    }
+    let failed = |what: &str| format!("Error parsing agent '{name}' from JSON: {what}");
+    let text = |key: &str| def.get(key).and_then(Value::as_str).map(str::to_owned);
+    let list = |key: &str| match def.get(key) {
+        Some(Value::String(text)) => Some(split_top_level(text)),
+        Some(Value::Array(items)) => Some(
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+        ),
+        _ => None,
+    };
+    let flag = |key: &str| {
+        matches!(def.get(key), Some(Value::Bool(true)))
+            || def.get(key).and_then(Value::as_str) == Some("true")
+    };
+    let description = text("description")
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| failed("description is required"))?;
+    let prompt = text("prompt").ok_or_else(|| failed("prompt is required"))?;
+    Ok(AgentDef {
+        name: name.to_owned(),
+        description,
+        prompt,
+        tools: list("tools"),
+        disallowed_tools: list("disallowedTools").unwrap_or_default(),
+        model: text("model")
+            .map(|model| model.trim().to_owned())
+            .filter(|model| !model.is_empty()),
+        effort: text("effort").and_then(|effort| effort.to_ascii_lowercase().parse().ok()),
+        hooks: def.get("hooks").filter(|hooks| hooks.is_object()).cloned(),
+        max_turns: def
+            .get("maxTurns")
+            .and_then(Value::as_u64)
+            .and_then(|turns| u32::try_from(turns).ok())
+            .filter(|turns| *turns > 0),
+        background: flag("background"),
+        omit_claude_md: flag("omitClaudeMd"),
+        ..AgentDef::default()
+    })
+}
+
 /// The frontmatter and the body of an agent file.
 struct AgentFile<'a> {
     header: Vec<&'a str>,
@@ -1596,6 +1676,52 @@ mod tests {
             briefed
                 .prompt
                 .contains("\n\nMessages from the agent that launched you")
+        );
+    }
+
+    #[test]
+    fn the_agents_of_the_command_line_are_read_from_json_as_claude_code_reads_them() {
+        let (agents, errors) = agents_of_json(
+            r#"{
+                "reviewer": {
+                    "description": "Reviews code",
+                    "prompt": "You are a code reviewer",
+                    "tools": ["Read", "Grep"],
+                    "model": "haiku",
+                    "effort": "low",
+                    "maxTurns": 3,
+                    "background": true
+                },
+                "-bad": { "description": "d", "prompt": "p" },
+                "mute": { "description": "No prompt" }
+            }"#,
+        );
+        assert_eq!(agents.len(), 1);
+        let reviewer = &agents[0];
+        assert_eq!(reviewer.name, "reviewer");
+        assert_eq!(reviewer.prompt, "You are a code reviewer");
+        assert_eq!(reviewer.tools, Some(vec!["Read".into(), "Grep".into()]));
+        assert_eq!(
+            (
+                reviewer.model.as_deref(),
+                reviewer.effort,
+                reviewer.max_turns
+            ),
+            (Some("haiku"), Some(Effort::Low), Some(3))
+        );
+        assert!(reviewer.background && reviewer.file.is_none());
+        assert_eq!(
+            errors,
+            [
+                "Agent '-bad' has an invalid name: names must not start with '-'",
+                "Error parsing agent 'mute' from JSON: prompt is required",
+            ]
+        );
+        let (none, errors) = agents_of_json("[1]");
+        assert!(none.is_empty());
+        assert_eq!(
+            errors,
+            ["Error parsing agents from JSON: expected an object of agents by name"]
         );
     }
 

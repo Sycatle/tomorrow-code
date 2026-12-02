@@ -255,6 +255,9 @@ impl Harness {
         let mut extensions = subagents::Extensions::load(
             &ExtensionRoots::new(&env.cwd, &user_dirs).with_plugins(plugins.parts(warnings)),
         );
+        if let Some(agents) = &cli.agents {
+            warnings.extend(extensions.add_cli_agents(agents, &env.cwd, cli.print));
+        }
         // `--disable-slash-commands` turns every skill and command off, as in Claude Code.
         if cli.disable_slash_commands {
             extensions.skills = Skills::default();

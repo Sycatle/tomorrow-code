@@ -205,6 +205,11 @@ pub struct Cli {
     #[arg(long)]
     pub disable_slash_commands: bool,
 
+    /// JSON object defining custom agents, or with --print the path to a file that holds one
+    /// (e.g. '{"reviewer": {"description": "Reviews code", "prompt": "You are a code reviewer"}}')
+    #[arg(long, value_name = "JSON-OR-FILE")]
+    pub agents: Option<String>,
+
     /// Load a plugin from a directory for this session only; a folder of plugins loads each
     /// child (repeatable: --plugin-dir A --plugin-dir B)
     #[arg(long, value_name = "PATH")]

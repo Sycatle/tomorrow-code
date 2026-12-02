@@ -70,7 +70,8 @@ pub use skill::{
 pub use structured_output::StructuredOutput;
 pub use task::{
     AgentDef, Background, CALLER, Caller, Finished, MAX_CONCURRENT, MAX_DEPTH, Slot, Started,
-    SubagentLimits, SubagentRun, SubagentRunner, Task, builtin_agents, load_agents, parse_agent,
+    SubagentLimits, SubagentRun, SubagentRunner, Task, agents_of_json, builtin_agents, load_agents,
+    parse_agent,
 };
 pub use tasks::{
     CompletionGate, CreationGate, TaskBoards, TaskCreate, TaskGet, TaskList, TaskSummary,
