@@ -19,7 +19,7 @@ use crate::task::{Field, parse_header, split_top_level};
 
 pub use body::{Injector, Refusal};
 pub use slash::Expansion;
-pub use tool::Skill;
+pub use tool::{LoadedSkill, Skill};
 
 /// Claude Code cuts the listing of a skill (`description` and `when_to_use`) at this length.
 const MAX_LISTING_CHARS: usize = 1_536;

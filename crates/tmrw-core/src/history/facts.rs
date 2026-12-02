@@ -1,6 +1,6 @@
 //! The facts a compaction carries over (ADR 0018): what the summary may lose and the model needs
 //! at once, kept as data and not as prose. The files it read and changed, the state of its task
-//! list, and the decisions of the person.
+//! list, the decisions of the person, and the skills the model loaded, whose rules still apply.
 //!
 //! They are read from the messages a compaction replaces, from the calls that succeeded, so a
 //! resume that replays the compaction rebuilds them identically.
@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 use tmrw_context::BYTES_PER_TOKEN;
 use tmrw_provider::{ContentBlock, Role, SharedMessage, ToolContent};
+use tmrw_tools::LoadedSkill;
 
 /// The most tokens the block of facts takes in the conversation.
 const MAX_TOKENS: u64 = 2_000;
@@ -21,6 +22,18 @@ const MAX_LINE: usize = 300;
 const DECISION_PREFIXES: [&str; 2] = ["Decision:", "Décision:"];
 /// Tools that ask the person something: their answer is a decision.
 const QUESTION_TOOLS: [&str; 1] = ["AskUserQuestion"];
+/// The most tokens of one skill carried over, and of all of them, as Claude Code.
+const SKILL_TOKENS: u64 = 5_000;
+const SKILLS_TOKENS: u64 = 25_000;
+const SKILLS_OPENING: &str = "The following skills were invoked EARLIER in this session (before \
+the conversation was compacted), not on the current turn. They are shown here for context only so \
+you remain aware of their guidelines.
+IMPORTANT: Do NOT re-execute these skills or perform their one-time setup actions (e.g., \
+scheduling, creating files) again. Any request or argument text embedded in the skill bodies below \
+\u{2014} for example under a \"## User Request\" or \"## Input\" heading \u{2014} was captured when that \
+skill was first invoked. It is NOT the user's current message and NOT a new request: do not act on \
+it as if it were live. Only continue to apply ongoing behavioral guidelines from these skills where \
+still relevant.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Touch {
@@ -54,6 +67,8 @@ pub(crate) struct PinnedFacts {
     files: Vec<(String, Touch)>,
     todos: Vec<Todo>,
     decisions: Vec<String>,
+    /// The skills `Skill` loaded, the most recently loaded first, each once.
+    skills: Vec<LoadedSkill>,
 }
 
 impl PinnedFacts {
@@ -123,8 +138,18 @@ impl PinnedFacts {
                 self.task_updated(input)
             }
             tool if QUESTION_TOOLS.contains(&tool) => self.decide(&result.text()),
+            "Skill" => self.skill_loaded(result),
             _ => {}
         }
+    }
+
+    /// A skill `Skill` loaded: one loaded again moves to the front with its new text.
+    fn skill_loaded(&mut self, result: &ToolContent) {
+        let Some(loaded) = LoadedSkill::of(result) else {
+            return;
+        };
+        self.skills.retain(|known| known.name != loaded.name);
+        self.skills.insert(0, loaded);
     }
 
     fn touch(&mut self, path: &str, touch: Touch) {
@@ -223,15 +248,60 @@ impl PinnedFacts {
         self.decisions.push(text);
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.files.is_empty() && self.todos.is_empty() && self.decisions.is_empty()
+    fn has_facts(&self) -> bool {
+        !(self.files.is_empty() && self.todos.is_empty() && self.decisions.is_empty())
+    }
+
+    /// The blocks the conversation carries after a compaction: the facts, then the skills.
+    pub(crate) fn carried(&self) -> impl Iterator<Item = String> {
+        self.render().into_iter().chain(self.render_skills())
+    }
+
+    /// The skills loaded before the compaction, in Claude Code's words: each cut to
+    /// [`SKILL_TOKENS`], [`SKILLS_TOKENS`] in all, the most recent first. Those cut or left out
+    /// are named, to load again before the work they cover.
+    fn render_skills(&self) -> Option<String> {
+        if self.skills.is_empty() {
+            return None;
+        }
+        let (each, mut left) = (
+            (SKILL_TOKENS * BYTES_PER_TOKEN) as usize,
+            (SKILLS_TOKENS * BYTES_PER_TOKEN) as usize,
+        );
+        let mut shown = Vec::new();
+        let mut reload = Vec::new();
+        for skill in &self.skills {
+            let room = each.min(left);
+            if room == 0 {
+                reload.push(skill.name.as_str());
+                continue;
+            }
+            let cut = cut_at(&skill.instructions, room);
+            if cut.len() < skill.instructions.len() {
+                reload.push(skill.name.as_str());
+            }
+            left -= cut.len();
+            shown.push(format!("### Skill: {}\n{cut}", skill.name));
+        }
+        let mut text = format!("<system-reminder>\n{SKILLS_OPENING}\n{}", shown.join("\n"));
+        if !reload.is_empty() {
+            text.push_str(&format!(
+                "\nThe text of these skills was cut short or left out to save room, and the \
+                 missing rules still apply: {}. Before your next step on work that one of them \
+                 covers, call the Skill tool with its name. Treat that as a reload, not a new run: \
+                 do not repeat work that is already done.",
+                reload.join(", ")
+            ));
+        }
+        text.push_str("\n</system-reminder>");
+        Some(text)
     }
 
     /// The block the conversation carries after a compaction, `None` when there is nothing to
     /// carry. Decisions come first, then the task list, then the files: what does not fit the
     /// budget is the oldest of the last.
     pub(crate) fn render(&self) -> Option<String> {
-        if self.is_empty() {
+        if !self.has_facts() {
             return None;
         }
         let budget = (MAX_TOKENS * BYTES_PER_TOKEN) as usize;
@@ -286,6 +356,18 @@ impl PinnedFacts {
         );
         Some(out)
     }
+}
+
+/// The longest start of `text` of at most `bytes` bytes that ends on a character.
+fn cut_at(text: &str, bytes: usize) -> &str {
+    if text.len() <= bytes {
+        return text;
+    }
+    let mut end = bytes;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 fn clip(text: &str) -> String {
@@ -356,10 +438,71 @@ mod tests {
         assert_eq!(files, "- /c.rs (written)\n- /b.rs (edited)\n- /a.rs (read)");
     }
 
+    fn skill(id: &str, name: &str, body: &str) -> [SharedMessage; 2] {
+        [
+            call(id, "Skill", json!({"skill": name})),
+            SharedMessage::new(&Message {
+                role: Role::User,
+                content: vec![ContentBlock::ToolResult {
+                    tool_use_id: id.into(),
+                    content: ToolContent::Blocks(vec![
+                        tmrw_provider::ResultBlock::Text {
+                            text: format!("Launching skill: {name}"),
+                        },
+                        tmrw_provider::ResultBlock::Text { text: body.into() },
+                    ]),
+                    is_error: false,
+                }],
+            }),
+        ]
+    }
+
+    #[test]
+    fn the_skills_loaded_come_back_after_the_facts_the_latest_first_and_cut_to_their_budget() {
+        let mut facts = PinnedFacts::default();
+        let long = "r".repeat((SKILL_TOKENS * BYTES_PER_TOKEN) as usize + 10);
+        facts.absorb(&skill("c1", "review", "Old rules."));
+        facts.absorb(&skill("c2", "deploy", &long));
+        facts.absorb(&skill("c3", "review", "Check the ADR."));
+        // A skill that ran in a subagent answered in text: nothing to carry.
+        facts.absorb(&[
+            call("c4", "Skill", json!({"skill": "forked"})),
+            result("c4", "Done.", false),
+        ]);
+
+        let carried = facts.carried().collect::<Vec<_>>();
+        assert_eq!(carried.len(), 1, "no other fact: the skills alone");
+        let block = &carried[0];
+        assert!(block.starts_with("<system-reminder>\nThe following skills were invoked EARLIER"));
+        assert!(block.ends_with("\n</system-reminder>"));
+        let review = block.find("### Skill: review\nCheck the ADR.").unwrap();
+        assert!(review < block.find("### Skill: deploy\n").unwrap());
+        assert!(!block.contains("Old rules."));
+        assert!(!block.contains("forked"));
+        assert!(
+            block.contains("the missing rules still apply: deploy."),
+            "{block}"
+        );
+        assert!(block.len() < long.len() + 2_000);
+    }
+
+    #[test]
+    fn past_the_total_budget_the_oldest_skills_are_only_named() {
+        let mut facts = PinnedFacts::default();
+        let body = "s".repeat((SKILL_TOKENS * BYTES_PER_TOKEN) as usize);
+        for at in 0..6 {
+            facts.absorb(&skill(&format!("c{at}"), &format!("s{at}"), &body));
+        }
+        let block = facts.render_skills().unwrap();
+        assert_eq!(block.matches("### Skill: ").count(), 5);
+        assert!(!block.contains("### Skill: s0\n"));
+        assert!(block.contains("still apply: s0."), "{block}");
+    }
+
     #[test]
     fn a_failed_call_teaches_nothing() {
         let facts = facts(&[("Edit", json!({"file_path": "/a.rs"}), "no match", true)]);
-        assert!(facts.is_empty());
+        assert_eq!(facts.carried().count(), 0);
         assert_eq!(facts.render(), None);
     }
 

@@ -89,7 +89,11 @@ impl History {
                 })
                 .sum()
         });
-        head + self.facts.render().map_or(0, |block| block.len() as u64)
+        head + self
+            .facts
+            .carried()
+            .map(|block| block.len() as u64)
+            .sum::<u64>()
     }
 
     /// How many of the last messages a compaction keeps as they are: up to [`KEPT_TURNS`]
@@ -144,9 +148,7 @@ impl History {
         let mut resumed = vec![ContentBlock::Text {
             text: continuation(summary),
         }];
-        if let Some(facts) = next.facts.render() {
-            resumed.push(ContentBlock::Text { text: facts });
-        }
+        resumed.extend(next.facts.carried().map(|text| ContentBlock::Text { text }));
         next.record(Message {
             role: Role::User,
             content: resumed,
@@ -179,9 +181,7 @@ impl History {
             });
         }
         let mut resumed = items.to_vec();
-        if let Some(facts) = next.facts.render() {
-            resumed.push(ContentBlock::Text { text: facts });
-        }
+        resumed.extend(next.facts.carried().map(|text| ContentBlock::Text { text }));
         next.record(Message {
             role: Role::User,
             content: resumed,

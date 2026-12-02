@@ -239,6 +239,10 @@ async fn a_call_returns_the_instructions_with_the_arguments() {
     let unknown = tool.call(json!({ "skill": "nope" })).await.unwrap_err();
     let hidden = tool.call(json!({ "skill": "secret" })).await.unwrap_err();
 
+    let loaded = LoadedSkill::of(&fix).unwrap();
+    assert_eq!(loaded.name, "fix");
+    assert!(loaded.instructions.ends_with("Fix issue 42 now.\n"));
+    assert_eq!(LoadedSkill::of(&ToolContent::Text("Done.".into())), None);
     let ToolContent::Blocks(blocks) = fix else {
         panic!("{fix:?}")
     };

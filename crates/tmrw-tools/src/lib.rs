@@ -64,7 +64,9 @@ pub use plugin::{PluginFolders, PluginParts, PluginVars};
 pub use read::Read;
 pub use shadow::{ShadowError, ShadowRepo};
 pub use shell::{Shells, TaskStop};
-pub use skill::{Expansion, ExtensionRoots, Form, Injector, Refusal, Skill, SkillDef, Skills};
+pub use skill::{
+    Expansion, ExtensionRoots, Form, Injector, LoadedSkill, Refusal, Skill, SkillDef, Skills,
+};
 pub use structured_output::StructuredOutput;
 pub use task::{
     AgentDef, Background, CALLER, Caller, Finished, MAX_CONCURRENT, MAX_DEPTH, Slot, Started,

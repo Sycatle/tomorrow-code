@@ -87,6 +87,8 @@ enum Summaries {
     Hang,
     /// The reply stops at `max_tokens`, inside the tag.
     CutShort,
+    /// Cut short, unless the request asks for a shorter summary.
+    CutShortOnce,
 }
 
 impl Simulated {
@@ -241,7 +243,11 @@ impl Provider for Simulated {
         }
         let (content, stop_reason) = if ordered {
             (item(n), StopReason::EndTurn)
-        } else if asked && summary == Summaries::CutShort {
+        } else if asked
+            && (summary == Summaries::CutShort
+                || (summary == Summaries::CutShortOnce
+                    && !told(&request).contains("previous summary was cut short")))
+        {
             let text = "<analysis>thinking</analysis><summary>1. Primary Request and".to_owned();
             (ContentBlock::Text { text }, StopReason::MaxTokens)
         } else if asked {
@@ -973,6 +979,37 @@ async fn a_failed_summary_below_the_window_does_not_stop_the_session_and_is_not_
     let events = session.turn("again").await;
     assert_eq!(compactions(&events), 1);
     assert!(matches!(events.last(), Some(Event::TurnEnd { .. })));
+    assert_eq!(compaction_edits(&journal), 1);
+}
+
+#[tokio::test]
+async fn a_summary_that_runs_out_of_room_has_a_last_try_asked_shorter_on_the_same_prefix() {
+    let provider = Simulated::new(200_000);
+    let journal = Arc::new(RecordingJournal::default());
+    let mut session = Harness::open(
+        &core(provider.clone(), journal.clone()),
+        ResumedHistory::default(),
+    );
+    session.turn("prompt 1").await;
+    session.turn("prompt 2").await;
+
+    provider.summaries(Summaries::CutShortOnce);
+    let event = session.compact(None).await;
+    assert!(matches!(event, Event::Compacted { .. }), "{event:?}");
+    assert_eq!(provider.summary_requests(), 2);
+    let requests = provider.requests();
+    let (first, last) = (&requests[requests.len() - 2], &requests[requests.len() - 1]);
+    assert!(!told(first).contains("previous summary was cut short"));
+    assert!(told(last).contains("previous summary was cut short"));
+    let (first, last) = (first.messages.messages(), last.messages.messages());
+    assert_eq!(
+        first.len(),
+        last.len(),
+        "the same conversation, asked again"
+    );
+    for at in 0..first.len() - 1 {
+        assert_eq!(first[at].content_json(), last[at].content_json());
+    }
     assert_eq!(compaction_edits(&journal), 1);
 }
 

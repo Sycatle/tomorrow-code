@@ -35,6 +35,46 @@ pub struct Skill {
     shell: Arc<dyn Injector>,
 }
 
+/// The first block of what `Skill` returns, before the skill's name; its instructions follow.
+const LAUNCHING: &str = "Launching skill: ";
+
+/// A skill `Skill` loaded into the conversation, as its result says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedSkill {
+    pub name: String,
+    /// The instructions the model was given, `!` commands run and arguments in place.
+    pub instructions: String,
+}
+
+impl LoadedSkill {
+    /// The skill a result of `Skill` loaded: `None` for a failed call, and for a skill that ran
+    /// in a subagent, which answered in text.
+    pub fn of(result: &ToolContent) -> Option<Self> {
+        let ToolContent::Blocks(blocks) = result else {
+            return None;
+        };
+        let mut texts = blocks.iter().filter_map(|block| match block {
+            ResultBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        });
+        let name = texts.next()?.strip_prefix(LAUNCHING)?.to_owned();
+        let instructions = texts.collect::<Vec<_>>().join("\n");
+        (!instructions.trim().is_empty()).then_some(Self { name, instructions })
+    }
+
+    /// What `Skill` returns for it.
+    fn content(&self) -> ToolContent {
+        ToolContent::Blocks(vec![
+            ResultBlock::Text {
+                text: format!("{LAUNCHING}{}", self.name),
+            },
+            ResultBlock::Text {
+                text: self.instructions.clone(),
+            },
+        ])
+    }
+}
+
 impl Skill {
     /// `shell` runs the `!` commands of the bodies.
     pub fn new(skills: Skills, shell: Arc<dyn Injector>) -> Self {
@@ -130,13 +170,12 @@ impl Tool for Skill {
             let input = parse_input::<Input>("Skill", input)?;
             let name = input.skill.trim().trim_start_matches('/');
             let args = input.args.as_deref().unwrap_or_default();
-            let content = self.load(name, args).await?;
-            Ok(ToolContent::Blocks(vec![
-                ResultBlock::Text {
-                    text: format!("Launching skill: {name}"),
-                },
-                ResultBlock::Text { text: content },
-            ]))
+            let instructions = self.load(name, args).await?;
+            Ok(LoadedSkill {
+                name: name.to_owned(),
+                instructions,
+            }
+            .content())
         })
     }
 }

@@ -44,6 +44,19 @@ pub fn summary_request(instructions: Option<&str>, keeps_recent_turns: bool) -> 
     text
 }
 
+/// What the last try asks besides, when the first summary did not fit the room of an answer.
+const SHORTER: &str = "\n\nYour previous summary was cut short: it did not fit in one answer. \
+Write it again, shorter: keep every section, give each a few lines, and quote code only where it \
+must survive word for word.";
+
+/// [`summary_request`] for the last try, after a summary that ran out of room: the same request,
+/// asking for a shorter summary.
+pub fn shorter_summary_request(instructions: Option<&str>, keeps_recent_turns: bool) -> String {
+    let mut text = summary_request(instructions, keeps_recent_turns);
+    text.push_str(SHORTER);
+    text
+}
+
 /// The summary a model wrote: its text, without the thinking that came with it, never empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary(String);

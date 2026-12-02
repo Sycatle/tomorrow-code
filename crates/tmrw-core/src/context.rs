@@ -18,7 +18,7 @@ use futures::StreamExt;
 use tmrw_context::{
     Action, Autocompact, BYTES_PER_TOKEN, ContextMeter, ContextPolicy, ContextWindow, CostInputs,
     CostModel, Decision, Reason, RelayInputs, RewritePolicy, Summary, TailInputs, Waiting,
-    summary_request,
+    shorter_summary_request, summary_request,
 };
 use tmrw_provider::{
     Capabilities, Compaction, ContentBlock, ErrorKind, Feature, KEPT_TOOL_USES, Message,
@@ -1140,39 +1140,52 @@ impl Session {
         instructions: Option<&str>,
         kept: usize,
     ) -> Result<Result<(Summary, Usage), Event>, Closed> {
-        let asked = Message {
-            role: Role::User,
-            content: vec![ContentBlock::Text {
-                text: summary_request(instructions, kept > 0),
-            }],
-        };
-        let request = self.request(self.history.request_after(asked), Compaction::Off);
-        let (message, usage, stop_reason) = match self.collect(request).await? {
-            Ok(reply) => reply,
-            Err(error) => return Ok(Err(self.error(error.kind, error.message))),
-        };
-        self.cache_call(&usage).await?;
-        let text = message
-            .content
-            .iter()
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let cut_short = matches!(stop_reason, StopReason::MaxTokens | StopReason::ToolUse);
-        Ok(match Summary::from_reply(&text, cut_short) {
-            Some(summary) => Ok((summary, usage)),
-            None => Err(self.error(
-                ErrorKind::InvalidRequest,
-                match cut_short {
-                    true => "the summary the model wrote was cut short",
-                    false => "the model wrote no summary to compact with",
-                }
-                .into(),
-            )),
-        })
+        let mut spent = Usage::default();
+        // A summary that runs out of room has one last try, asked shorter: the request replays
+        // the same conversation, which the first one left warm.
+        let mut last_try = false;
+        loop {
+            let text = match last_try {
+                false => summary_request(instructions, kept > 0),
+                true => shorter_summary_request(instructions, kept > 0),
+            };
+            let asked = Message {
+                role: Role::User,
+                content: vec![ContentBlock::Text { text }],
+            };
+            let request = self.request(self.history.request_after(asked), Compaction::Off);
+            let (message, usage, stop_reason) = match self.collect(request).await? {
+                Ok(reply) => reply,
+                Err(error) => return Ok(Err(self.error(error.kind, error.message))),
+            };
+            self.cache_call(&usage).await?;
+            spent = spent + usage;
+            let text = message
+                .content
+                .iter()
+                .filter_map(|block| match block {
+                    ContentBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let out_of_room = stop_reason == StopReason::MaxTokens;
+            let cut_short = out_of_room || stop_reason == StopReason::ToolUse;
+            if let Some(summary) = Summary::from_reply(&text, cut_short) {
+                return Ok(Ok((summary, spent)));
+            }
+            if !out_of_room || last_try {
+                return Ok(Err(self.error(
+                    ErrorKind::InvalidRequest,
+                    match cut_short {
+                        true => "the summary the model wrote was cut short",
+                        false => "the model wrote no summary to compact with",
+                    }
+                    .into(),
+                )));
+            }
+            last_try = true;
+        }
     }
 
     /// `/pin`: the fact goes to the journal and to the facts a compaction carries over.

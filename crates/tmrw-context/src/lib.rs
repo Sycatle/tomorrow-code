@@ -38,7 +38,9 @@ const CLAUDE_FETCH_MODEL: &str = "claude-haiku-4-5";
 /// The small model `WebFetch` reads a page with on Gemini.
 const GEMINI_FETCH_MODEL: &str = "gemini-2.5-flash";
 
-pub use compaction::{Summary, continuation, masked_output, summary_request};
+pub use compaction::{
+    Summary, continuation, masked_output, shorter_summary_request, summary_request,
+};
 pub use cost::{
     Action, Candidate, CostInputs, CostModel, CostParams, Decision, Reason, TailInputs, Waiting,
 };
