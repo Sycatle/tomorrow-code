@@ -259,52 +259,19 @@ pub struct TestReport {
 }
 
 impl TestReport {
-    /// Reads the output of `cargo test`, of pytest or of Jest; `None` for an output that is not
-    /// one of a test run.
+    /// Reads the output of `cargo test`, `cargo nextest`, pytest, Jest, Vitest or `go test`;
+    /// `None` for an output that is not one of a test run.
     pub fn read(output: &str) -> Option<Self> {
-        let mut report = Self::default();
-        let mut found = false;
-        let mut current: Option<String> = None;
+        let mut reading = Reading::default();
         for line in output.lines() {
-            let line = line.trim();
-            if let Some(rest) = line.strip_prefix("test result: ") {
-                // cargo: one line per test binary.
-                found = true;
-                report.passed += count_before(rest, "passed");
-                report.failed += count_before(rest, "failed");
-            } else if line.starts_with("Tests:") {
-                // Jest.
-                found = true;
-                report.passed += count_before(line, "passed");
-                report.failed += count_before(line, "failed");
-            } else if line.starts_with('=') && line.ends_with('=') && line.contains(" in ") {
-                // pytest's last line: `=== 2 failed, 46 passed in 1.20s ===`.
-                let passed = count_before(line, "passed");
-                let failed = count_before(line, "failed");
-                if passed + failed > 0 {
-                    found = true;
-                    report.passed += passed;
-                    report.failed += failed;
-                }
-            } else if let Some(name) = line
-                .strip_prefix("---- ")
-                .and_then(|rest| rest.strip_suffix(" stdout ----"))
-            {
-                current = Some(name.to_owned());
-                report.fail(name, None);
-            } else if let Some(at) = line.find("panicked at ") {
-                let location = location(&line[at + "panicked at ".len()..]);
-                if let (Some(name), Some(location)) = (&current, location) {
-                    report.locate(name, location);
-                }
-            } else if let Some(rest) = line.strip_prefix("FAILED ") {
-                // pytest: `FAILED tests/test_date.py::test_gap - AssertionError`.
-                let id = rest.split(" - ").next().unwrap_or(rest);
-                let (file, name) = id.split_once("::").unwrap_or((id, id));
-                report.fail(name, Some(file.to_owned()));
-            }
+            reading.line(line.trim());
         }
-        found.then_some(report)
+        reading.found.then_some(reading.report)
+    }
+
+    fn count(&mut self, line: &str) {
+        self.passed += count_before(line, "passed");
+        self.failed += count_before(line, "failed");
     }
 
     fn fail(&mut self, name: &str, location: Option<String>) {
@@ -337,6 +304,171 @@ impl TestReport {
     pub fn failures(&self) -> &[TestFailure] {
         &self.failures
     }
+}
+
+/// A test output read line by line: each runner's lines are told apart by their shape.
+#[derive(Default)]
+struct Reading<'a> {
+    report: TestReport,
+    /// A line counted tests: the output is one of a test run.
+    found: bool,
+    /// The failed test whose output follows (cargo, nextest), whose panic says where.
+    current: Option<&'a str>,
+    /// `go test`: where the test that runs logged last, before its `--- FAIL`.
+    logged: Option<&'a str>,
+}
+
+impl<'a> Reading<'a> {
+    /// The first runner whose shape the line has takes it: cargo's `panicked at` serves nextest
+    /// too, and Go's `--- FAIL: ` goes before pytest's `FAILED `.
+    fn line(&mut self, line: &'a str) {
+        let _ = self.cargo(line)
+            || self.nextest(line)
+            || self.go(line)
+            || self.pytest(line)
+            || self.jest_or_vitest(line);
+    }
+
+    /// `test result: FAILED. 46 passed; 2 failed`, one per test binary, then each failure's
+    /// output (`---- name stdout ----`) with its panic.
+    fn cargo(&mut self, line: &'a str) -> bool {
+        if let Some(rest) = line.strip_prefix("test result: ") {
+            self.found = true;
+            self.report.count(rest);
+        } else if let Some(name) = line
+            .strip_prefix("---- ")
+            .and_then(|rest| rest.strip_suffix(" stdout ----"))
+        {
+            self.current = Some(name);
+            self.report.fail(name, None);
+        } else if let Some(at) = line.find("panicked at ") {
+            let location = location(&line[at + "panicked at ".len()..]);
+            if let (Some(name), Some(location)) = (self.current, location) {
+                self.report.locate(name, location);
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// `Summary [ 0.12s] 48 tests run: 46 passed, 2 failed, 0 skipped`, each failure as
+    /// `FAIL [ 0.00s] crate module::name`, its output under `--- STDERR: crate module::name ---`.
+    fn nextest(&mut self, line: &'a str) -> bool {
+        if line.starts_with("Summary [") && line.contains(" tests run: ") {
+            self.found = true;
+            self.report.count(line);
+        } else if let Some(rest) = line.strip_prefix("FAIL [") {
+            let Some((_, name)) = rest.rsplit_once(' ') else {
+                return false;
+            };
+            self.report.fail(name, None);
+        } else if let Some(rest) = line
+            .strip_prefix("--- STDERR:")
+            .or_else(|| line.strip_prefix("--- STDOUT:"))
+        {
+            let Some((_, name)) = rest.trim_end_matches(" ---").trim().rsplit_once(' ') else {
+                return false;
+            };
+            self.current = Some(name);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// `--- PASS: TestName (0.00s)` and `--- FAIL: TestName (0.00s)`, the log of a test as
+    /// `date_test.go:14: message`, before its result with `-v`, after it without.
+    fn go(&mut self, line: &'a str) -> bool {
+        if line.starts_with("=== RUN") {
+            self.logged = None;
+            self.current = None;
+        } else if let Some(rest) = line.strip_prefix("--- PASS: ") {
+            self.found = true;
+            // A subtest (`TestX/case`) counts in its parent's result.
+            if !subtest(rest) {
+                self.report.passed += 1;
+            }
+            self.current = None;
+        } else if let Some(rest) = line.strip_prefix("--- FAIL: ") {
+            self.found = true;
+            if !subtest(rest) {
+                self.report.failed += 1;
+                let name = rest.split(' ').next().unwrap_or(rest);
+                self.report
+                    .fail(name, self.logged.take().and_then(location));
+                self.current = Some(name);
+            }
+        } else if go_log(line) {
+            match self.current {
+                Some(name) => {
+                    if let Some(at) = location(line) {
+                        self.report.locate(name, at);
+                    }
+                }
+                None => self.logged = Some(line),
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// pytest's last line, `=== 2 failed, 46 passed in 1.20s ===`, and each failure as
+    /// `FAILED tests/test_date.py::test_gap - AssertionError`.
+    fn pytest(&mut self, line: &'a str) -> bool {
+        if line.starts_with('=') && line.ends_with('=') && line.contains(" in ") {
+            let (passed, failed) = (count_before(line, "passed"), count_before(line, "failed"));
+            if passed + failed > 0 {
+                self.found = true;
+                self.report.passed += passed;
+                self.report.failed += failed;
+            }
+        } else if let Some(rest) = line.strip_prefix("FAILED ") {
+            let id = rest.split(" - ").next().unwrap_or(rest);
+            let (file, name) = id.split_once("::").unwrap_or((id, id));
+            self.report.fail(name, Some(file.to_owned()));
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Jest's `Tests:       2 failed, 46 passed, 48 total`, Vitest's
+    /// `Tests  2 failed | 46 passed (48)` and its failures, `FAIL  src/date.test.ts > dates > gap`.
+    fn jest_or_vitest(&mut self, line: &'a str) -> bool {
+        if line.starts_with("Tests:") || line.starts_with("Tests  ") {
+            let (passed, failed) = (count_before(line, "passed"), count_before(line, "failed"));
+            self.found |= passed + failed > 0;
+            self.report.passed += passed;
+            self.report.failed += failed;
+        } else if let Some((file, name)) = line
+            .strip_prefix("FAIL ")
+            .and_then(|rest| rest.trim_start().split_once(" > "))
+        {
+            self.report.fail(name, Some(file.to_owned()));
+        } else {
+            return false;
+        }
+        true
+    }
+}
+
+/// `TestX/case (0.00s)`: a subtest of `go test`.
+fn subtest(result: &str) -> bool {
+    result
+        .split(' ')
+        .next()
+        .is_some_and(|name| name.contains('/'))
+}
+
+/// `date_test.go:14: message`: what a Go test logged, and where.
+fn go_log(line: &str) -> bool {
+    let mut parts = line.splitn(3, ':');
+    parts.next().is_some_and(|file| file.ends_with(".go"))
+        && parts
+            .next()
+            .is_some_and(|line| !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// The number written right before `word` in `text` (`46 passed`), 0 when there is none.
@@ -535,6 +667,89 @@ test result: ok. 3 passed; 0 failed; 0 ignored
         let jest = "Tests:       2 failed, 46 passed, 48 total";
         let report = TestReport::read(jest).unwrap();
         assert_eq!((report.passed(), report.failed()), (46, 2));
+    }
+
+    #[test]
+    fn a_nextest_run_is_counted_and_its_failures_located() {
+        let output = "\
+    Starting 48 tests across 2 binaries
+        PASS [   0.004s] tmrw-config date::ok
+        FAIL [   0.006s] tmrw-config date::dst_gap
+--- STDOUT:              tmrw-config date::dst_gap ---
+
+running 1 test
+--- STDERR:              tmrw-config date::dst_gap ---
+thread 'date::dst_gap' panicked at crates/tmrw-config/src/date.rs:141:9:
+assertion failed
+------------
+     Summary [   0.120s] 48 tests run: 46 passed, 2 failed, 0 skipped
+";
+        let report = TestReport::read(output).unwrap();
+        assert_eq!((report.passed(), report.failed()), (46, 2));
+        assert_eq!(
+            report.failures(),
+            [TestFailure {
+                name: "date::dst_gap".into(),
+                location: Some("crates/tmrw-config/src/date.rs:141".into()),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_vitest_run_is_counted_with_its_failures() {
+        let output = "\
+ FAIL  src/date.test.ts > dates > keeps the gap
+AssertionError: expected 1 to be 2
+ Test Files  1 failed | 3 passed (4)
+      Tests  2 failed | 46 passed (48)
+";
+        let report = TestReport::read(output).unwrap();
+        assert_eq!((report.passed(), report.failed()), (46, 2));
+        assert_eq!(
+            report.failures(),
+            [TestFailure {
+                name: "dates > keeps the gap".into(),
+                location: Some("src/date.test.ts".into()),
+            }]
+        );
+        assert_eq!(
+            TestReport::read("FAIL src/date.test.js\nTests:       1 failed, 1 total")
+                .unwrap()
+                .failures(),
+            [],
+            "a Jest file is not a test"
+        );
+    }
+
+    #[test]
+    fn a_go_run_is_counted_and_located_with_or_without_v() {
+        let verbose = "\
+=== RUN   TestOk
+--- PASS: TestOk (0.00s)
+=== RUN   TestGap
+=== RUN   TestGap/winter
+    date_test.go:14: expected 2, got 1
+    --- FAIL: TestGap/winter (0.00s)
+--- FAIL: TestGap (0.00s)
+FAIL
+FAIL\texample.com/date\t0.012s
+";
+        let report = TestReport::read(verbose).unwrap();
+        assert_eq!((report.passed(), report.failed()), (1, 1));
+        assert_eq!(
+            report.failures(),
+            [TestFailure {
+                name: "TestGap".into(),
+                location: Some("date_test.go:14".into()),
+            }]
+        );
+        let quiet = "--- FAIL: TestGap (0.00s)\n    date_test.go:14: expected 2, got 1\nFAIL\n";
+        let report = TestReport::read(quiet).unwrap();
+        assert_eq!((report.passed(), report.failed()), (0, 1));
+        assert_eq!(
+            report.failures()[0].location.as_deref(),
+            Some("date_test.go:14")
+        );
     }
 
     #[test]
