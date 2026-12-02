@@ -92,7 +92,7 @@ impl ListMcpResources {
         if !server.offers_resources() {
             return Vec::new();
         }
-        let Ok(peer) = server.peer() else {
+        let Ok(peer) = server.peer_on_use().await else {
             return Vec::new();
         };
         let mut listed = peer.list_all_resources().await.unwrap_or_default();
@@ -213,7 +213,8 @@ impl ReadMcpResource {
         let server = find(&self.roster, &input.server)?;
         let name = server.name();
         let peer = server
-            .peer()
+            .peer_on_use()
+            .await
             .map_err(|_| format!("Server \"{name}\" is not connected"))?;
         if !server.offers_resources() {
             return Err(format!("Server \"{name}\" does not support resources"));

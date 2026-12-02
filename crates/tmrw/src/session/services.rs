@@ -50,7 +50,7 @@ impl Progress {
                     name.clone(),
                     format!("needs authentication: run `/mcp login {name}`"),
                 )),
-                Status::Connected | Status::Disabled => {}
+                Status::Connected | Status::Cached | Status::Disabled => {}
             }
         }
         progress

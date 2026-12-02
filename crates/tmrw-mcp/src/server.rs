@@ -15,6 +15,8 @@ use crate::transport::ServerTransport;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
+    /// Known from what it listed last time: it starts on first use.
+    Cached,
     /// Not answered yet: the first connection is under way.
     Connecting,
     Connected,
@@ -50,6 +52,10 @@ impl Changes {
 /// The connection of a server. Only a live one holds its peer and the means to close it, and
 /// `Disabled` is final: no transition leaves it.
 enum Link {
+    /// `resources`: whether it declared resources last time.
+    Cached {
+        resources: bool,
+    },
     Connecting,
     Connected {
         peer: Peer<RoleClient>,
@@ -71,6 +77,7 @@ impl Link {
 
     fn status(&self) -> Status {
         match self {
+            Self::Cached { .. } => Status::Cached,
             Self::Connecting => Status::Connecting,
             Self::Connected { .. } => Status::Connected,
             Self::Reconnecting => Status::Reconnecting,
@@ -87,6 +94,8 @@ pub(crate) struct Server {
     link: Mutex<Link>,
     /// Wakes the connection attempt or the supervisor out of its wait when the server is stopped.
     wake: Notify,
+    /// Wakes the attempt of a cached server when it is first used.
+    wanted: Notify,
     changes: Changes,
     /// The prompts the server listed when it last connected or said they changed.
     prompts: Mutex<Vec<Prompt>>,
@@ -96,6 +105,11 @@ impl Server {
     /// A server whose first attempt to connect is yet to come, or under way.
     pub(crate) fn connecting(name: String, scope: Scope, changes: Changes) -> Self {
         Self::with(name, scope, changes, Link::Connecting)
+    }
+
+    /// A server known from what it listed last time, which starts on first use.
+    pub(crate) fn cached(name: String, scope: Scope, changes: Changes, resources: bool) -> Self {
+        Self::with(name, scope, changes, Link::Cached { resources })
     }
 
     /// A server whose first attempt could not even start.
@@ -119,6 +133,7 @@ impl Server {
             scope,
             link: Mutex::new(link),
             wake: Notify::new(),
+            wanted: Notify::new(),
             changes,
             prompts: Mutex::default(),
         }
@@ -140,6 +155,10 @@ impl Server {
     pub(crate) fn peer(&self) -> Result<Peer<RoleClient>, String> {
         match &*self.link() {
             Link::Connected { peer, .. } => Ok(peer.clone()),
+            Link::Cached { .. } => Err(format!(
+                "MCP server {} starts on first use and is not started yet.",
+                self.name
+            )),
             Link::Connecting => Err(format!(
                 "MCP server {} is still connecting. Try again in a few seconds.",
                 self.name
@@ -170,12 +189,50 @@ impl Server {
         self.changes.notify();
     }
 
-    /// Whether the server is connected and declared resources when it did.
+    /// The peer to call, once the server has started if it was waiting for its first use: what a
+    /// call goes through. The wait ends with the attempt, which `MCP_TIMEOUT` bounds.
+    pub(crate) async fn peer_on_use(&self) -> Result<Peer<RoleClient>, String> {
+        let mut changes = self.changes.subscribe();
+        if self.want() {
+            while matches!(self.status(), Status::Connecting) {
+                if changes.changed().await.is_err() {
+                    break;
+                }
+            }
+        }
+        self.peer()
+    }
+
+    /// A cached server is wanted: its attempt starts. Returns whether it is connecting.
+    fn want(&self) -> bool {
+        let mut link = self.link();
+        match *link {
+            Link::Cached { .. } => *link = Link::Connecting,
+            Link::Connecting => return true,
+            _ => return false,
+        }
+        drop(link);
+        self.wanted.notify_one();
+        self.changes.notify();
+        true
+    }
+
+    /// Resolves when the server is first used. Only a cached server waits for it.
+    pub(crate) async fn wanted(&self) {
+        if !matches!(*self.link(), Link::Cached { .. }) {
+            return;
+        }
+        self.wanted.notified().await;
+    }
+
+    /// Whether the server is connected and declared resources when it did, or waits for its
+    /// first use and declared them last time.
     pub(crate) fn offers_resources(&self) -> bool {
         match &*self.link() {
             Link::Connected { peer, .. } => peer
                 .peer_info()
                 .is_some_and(|info| info.capabilities.resources.is_some()),
+            Link::Cached { resources } => *resources,
             _ => false,
         }
     }

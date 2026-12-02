@@ -34,6 +34,13 @@ pub(crate) trait ServerTransport: Debug + Send + Sync {
     /// Whether a server that died is brought back: only a process of ours can be started again.
     fn reconnectable(&self) -> bool;
 
+    /// For a server that may start on first use, a stable hash of what starts it: what it listed
+    /// is kept under it, and another command, other arguments or another environment make that
+    /// stale. `None` for a server that connects at launch.
+    fn fingerprint(&self) -> Option<String> {
+        None
+    }
+
     /// What a remote server is joined at, for its sign-in; `None` for a process of ours.
     fn remote(&self) -> Option<&Remote>;
 
@@ -119,6 +126,17 @@ impl ServerTransport for StdioServer {
 
     fn reconnectable(&self) -> bool {
         true
+    }
+
+    fn fingerprint(&self) -> Option<String> {
+        let mut hash = Fnv::default();
+        hash.write(&self.command);
+        self.args.iter().for_each(|arg| hash.write(arg));
+        for (key, value) in &self.env {
+            hash.write(key);
+            hash.write(value);
+        }
+        Some(format!("{:016x}", hash.0))
     }
 
     fn remote(&self) -> Option<&Remote> {
@@ -451,6 +469,25 @@ fn expand_text(text: &str, env: &HashMap<String, String>, missing: &mut Vec<Stri
     }
     out.push_str(rest);
     out
+}
+
+/// FNV-1a over 64 bits: the same hash from one build to the next, unlike the standard library's.
+/// Each written part ends with a zero byte, so that `ab` + `c` and `a` + `bc` differ.
+struct Fnv(u64);
+
+impl Default for Fnv {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Fnv {
+    fn write(&mut self, part: &str) {
+        for byte in part.bytes().chain([0]) {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
 }
 
 #[cfg(test)]

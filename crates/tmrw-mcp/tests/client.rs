@@ -1014,3 +1014,58 @@ async fn a_mentioned_resource_is_read_from_its_server() {
     assert_eq!(control.read_resource("nope", "fake://notes").await, None);
     manager.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_stdio_server_known_from_its_last_session_starts_on_first_use() {
+    let project = Project::new();
+    let log = project.dir.path().join("starts.log");
+    project.mcp_json(json!({
+        "fake": stdio(json!({ "FAKE_MCP_LOG": log.display().to_string() })),
+    }));
+    let lazy = || {
+        let mut settings = project.settings(&[]);
+        settings.connect_on_use = true;
+        settings
+    };
+    // Never seen: it connects at launch, and what it lists is kept.
+    let first = Manager::start(lazy()).await.unwrap();
+    assert_eq!(first.status("fake"), Some(Status::Connected));
+    let tools = first.tools().len();
+    first.shutdown().await;
+    assert_eq!(starts(&log), 1);
+
+    // Seen: its tools are there at once, and it starts with the first call.
+    let next = Manager::start(lazy()).await.unwrap();
+    assert_eq!(next.status("fake"), Some(Status::Cached));
+    assert_eq!(next.tools().len(), tools);
+    assert!(next.note().unwrap().contains("fake"));
+    assert!(next.roster().offers_resources());
+    let listing = ask(&next.control(), "").await;
+    assert!(
+        listing.contains("1 connected") && listing.contains("cached (connects on first use)"),
+        "{listing}"
+    );
+    assert_eq!(starts(&log), 1);
+    let echo = call(&next, "mcp__fake__echo", json!({ "text": "hi" })).await;
+    assert_eq!(echo.unwrap(), "echo: hi");
+    assert_eq!(next.status("fake"), Some(Status::Connected));
+    assert_eq!(starts(&log), 2);
+    next.shutdown().await;
+
+    // Another configuration makes what was kept stale: the server connects at launch.
+    project.mcp_json(json!({
+        "fake": stdio(json!({ "FAKE_MCP_LOG": log.display().to_string(), "OTHER": "1" })),
+    }));
+    let changed = Manager::start(lazy()).await.unwrap();
+    assert_eq!(changed.status("fake"), Some(Status::Connected));
+    changed.shutdown().await;
+
+    // A cached server cut before its first use never starts.
+    let cut = Manager::start(lazy()).await.unwrap();
+    assert_eq!(cut.status("fake"), Some(Status::Cached));
+    cut.disable("fake");
+    let refused = call(&cut, "mcp__fake__echo", json!({ "text": "hi" })).await;
+    assert_eq!(refused.unwrap_err(), "MCP server fake is disabled.");
+    cut.shutdown().await;
+    assert_eq!(starts(&log), 3);
+}

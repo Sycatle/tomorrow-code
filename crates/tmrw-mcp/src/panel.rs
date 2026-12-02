@@ -89,7 +89,7 @@ impl Control {
                 .filter(|server| wanted(&server.status))
                 .count()
         };
-        let connected = count(|status| *status == Status::Connected);
+        let connected = count(|status| matches!(status, Status::Connected | Status::Cached));
         let connecting = count(pending);
         let disabled = count(|status| *status == Status::Disabled);
         let other = servers.len() - connected - connecting - disabled;
@@ -321,6 +321,7 @@ fn pending(status: &Status) -> bool {
 fn label(status: &Status) -> &'static str {
     match status {
         Status::Connected => "connected",
+        Status::Cached => "cached (connects on first use)",
         Status::Connecting | Status::Reconnecting => "connecting",
         Status::Failed(_) => "not connected",
         Status::NeedsAuth => "needs authentication",

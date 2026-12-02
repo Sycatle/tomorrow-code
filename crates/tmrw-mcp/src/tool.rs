@@ -86,7 +86,7 @@ impl Tool for McpTool {
 
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
         Box::pin(async move {
-            let peer = self.server.peer()?;
+            let peer = self.server.peer_on_use().await?;
             let mut params = CallToolRequestParams::new(self.original.clone());
             params.arguments = match input {
                 Value::Object(arguments) => Some(arguments),

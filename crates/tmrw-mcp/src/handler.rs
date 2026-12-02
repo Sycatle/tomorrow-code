@@ -13,6 +13,7 @@ use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ClientHandler, RoleClient};
 use tokio::sync::watch;
 
+use crate::cache::Remembered;
 use crate::connect::{Connected, list_prompts};
 use crate::manager::{Limits, Roster};
 use crate::server::Server;
@@ -70,18 +71,26 @@ impl Roots {
 }
 
 /// Where the tools and the prompts of a server go, when it connects and when it says they changed.
+/// What a server that may start on first use lists on connecting is kept for the next sessions.
 pub(crate) struct Sink {
     roster: Roster,
     server: Arc<Server>,
     limits: Limits,
+    remembered: Option<Remembered>,
 }
 
 impl Sink {
-    pub(crate) fn new(roster: Roster, server: Arc<Server>, limits: Limits) -> Self {
+    pub(crate) fn new(
+        roster: Roster,
+        server: Arc<Server>,
+        limits: Limits,
+        remembered: Option<Remembered>,
+    ) -> Self {
         Self {
             roster,
             server,
             limits,
+            remembered,
         }
     }
 
@@ -89,6 +98,18 @@ impl Sink {
         self.roster
             .admit(&self.server, self.limits, &connected.tools);
         self.server.set_prompts(connected.prompts.clone());
+        if let Some(remembered) = &self.remembered {
+            let resources = connected
+                .client
+                .peer_info()
+                .is_some_and(|info| info.capabilities.resources.is_some());
+            remembered.keep(
+                self.server.name(),
+                &connected.tools,
+                &connected.prompts,
+                resources,
+            );
+        }
     }
 }
 

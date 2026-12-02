@@ -6,6 +6,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use crate::cache::{ListingCache, Remembered};
 use crate::config::{self, Choices, Declared, Paths, Scope};
 use crate::connect::{Failure, connect};
 use crate::handler::{Handler, Roots, Sink};
@@ -40,6 +41,9 @@ pub struct Settings {
     pub browser: Arc<dyn Browser>,
     /// What the servers read with `roots/list`: the working directory unless set.
     pub roots: Roots,
+    /// A stdio server whose tools are known from its last connection starts on first use, as in
+    /// a session; off, every server connects at launch, as `mcp list` checks them.
+    pub connect_on_use: bool,
 }
 
 impl Settings {
@@ -56,6 +60,7 @@ impl Settings {
                 Duration::from_secs(30),
             ],
             roots: Roots::new(vec![cwd.clone()]),
+            connect_on_use: false,
             browser: Arc::new(SystemBrowser),
         }
     }
@@ -138,6 +143,8 @@ struct Connections {
     /// Where `/mcp login` sends the user to authorize.
     browser: Arc<dyn Browser>,
     roots: Roots,
+    /// Where what the servers list is kept for the next sessions.
+    listings: Option<ListingCache>,
 }
 
 impl Manager {
@@ -155,6 +162,8 @@ impl Manager {
         )?;
         let choices = Choices::load(&settings.paths);
         let changes = Changes::new();
+        let listings = ListingCache::from_env(&settings.env);
+        let mut cached = Vec::new();
 
         let mut servers = BTreeMap::new();
         let mut entries = HashMap::new();
@@ -190,6 +199,15 @@ impl Manager {
                 Server::disabled_at_start(name.clone(), scope, changes.clone())
             } else if let Err(why) = &entry {
                 Server::failed_at_start(name.clone(), scope, changes.clone(), why.clone())
+            } else if let Some(listing) = entry
+                .as_ref()
+                .ok()
+                .filter(|_| settings.connect_on_use)
+                .and_then(|transport| listings.as_ref()?.get(&name, &transport.fingerprint()?))
+            {
+                let resources = listing.resources;
+                cached.push((name.clone(), listing));
+                Server::cached(name.clone(), scope, changes.clone(), resources)
             } else {
                 first.push(name.clone());
                 Server::connecting(name.clone(), scope, changes.clone())
@@ -197,10 +215,18 @@ impl Manager {
             servers.insert(name.clone(), Arc::new(server));
             entries.insert(name, entry);
         }
-        first.sort();
+        let pending = first.len();
+        // A cached server is announced as the others: the prompt stays the same whether it
+        // starts at launch or on first use.
+        let mut announced = first
+            .iter()
+            .chain(cached.iter().map(|(name, _)| name))
+            .cloned()
+            .collect::<Vec<_>>();
+        announced.sort();
         let roster = Roster {
-            pending: Arc::new(watch::channel(first.len()).0),
-            announced: first.into(),
+            pending: Arc::new(watch::channel(pending).0),
+            announced: announced.into(),
             servers: Arc::new(servers),
             arrived: Arc::default(),
             changes,
@@ -215,9 +241,18 @@ impl Manager {
                 paths: settings.paths,
                 browser: settings.browser,
                 roots: settings.roots.clone(),
+                listings,
             }),
         };
-        for name in control.inner.roster.announced.iter() {
+        let limits = control.inner.limits;
+        for (name, listing) in &cached {
+            if let Some(server) = control.inner.roster.servers.get(name) {
+                control.inner.roster.admit(server, limits, &listing.tools);
+                server.set_prompts(listing.prompts.clone());
+            }
+            control.spawn(name, false);
+        }
+        for name in &first {
             control.spawn(name, true);
         }
         let roots_watch =
@@ -423,11 +458,17 @@ impl Control {
             Some(Err(why)) => return server.failed(why.clone()),
             None => return,
         };
+        let remembered = inner
+            .listings
+            .clone()
+            .zip(transport.fingerprint())
+            .map(|(cache, fingerprint)| Remembered::new(cache, fingerprint));
         let attempt = Attempt {
             tools: Arc::new(Sink::new(
                 inner.roster.clone(),
                 server.clone(),
                 inner.limits,
+                remembered,
             )),
             roots: inner.roots.clone(),
             server,
@@ -677,6 +718,10 @@ impl Attempt {
             mut pending,
         } = self;
         let mut answered = || pending.answer();
+        tokio::select! {
+            () = server.wanted() => {}
+            () = server.stopped() => return,
+        }
         let handler = Handler::session(roots.clone(), sink.clone());
         let attempt = tokio::select! {
             result = connect(server.name(), &*transport, handler, limits.startup_timeout) => result,

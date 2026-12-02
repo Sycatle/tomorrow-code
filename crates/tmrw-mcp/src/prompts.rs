@@ -100,7 +100,8 @@ impl Roster {
         let peer = self
             .server(server)
             .ok_or_else(|| failed("the server is gone".into()))?
-            .peer()
+            .peer_on_use()
+            .await
             .map_err(failed)?;
         let got = peer
             .get_prompt(GetPromptRequestParams::new(&prompt.name).with_arguments(arguments))

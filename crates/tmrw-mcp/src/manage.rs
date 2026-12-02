@@ -431,7 +431,7 @@ async fn statuses(settings: Settings) -> BTreeMap<String, Status> {
 
 fn describe(status: Option<&Status>) -> String {
     match status {
-        Some(Status::Connected) => "✓ Connected".into(),
+        Some(Status::Connected | Status::Cached) => "✓ Connected".into(),
         Some(Status::Failed(why)) => format!("✗ Failed to connect: {why}"),
         Some(Status::NeedsAuth) => "! Needs authentication".into(),
         Some(Status::Connecting | Status::Reconnecting | Status::Disabled) | None => {

@@ -111,7 +111,7 @@ impl Report {
         for server in found {
             let name = server.name.clone();
             match server.status {
-                Status::Connected => report.connected.push(name),
+                Status::Connected | Status::Cached => report.connected.push(name),
                 Status::Failed(_) | Status::NeedsAuth => report.failed.push(name),
                 Status::Connecting | Status::Reconnecting => report.pending.push(name),
                 Status::Disabled => report.disabled.push(name),

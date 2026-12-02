@@ -3,6 +3,7 @@
 //! resources read through `ListMcpResourcesTool` and `ReadMcpResourceTool`, and
 //! `WaitForMcpServers` for the servers still connecting.
 
+mod cache;
 mod config;
 mod connect;
 mod debug;
