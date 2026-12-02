@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+base64.workspace = true
 futures.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true

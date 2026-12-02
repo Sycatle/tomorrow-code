@@ -285,6 +285,36 @@ impl Roster {
         self.servers.get(name).map(|server| server.status())
     }
 
+    /// The server named `name` or, as Claude Code finds one, the server whose name is the same
+    /// once normalized as in the names of its tools.
+    pub(crate) fn server(&self, name: &str) -> Option<&Arc<Server>> {
+        self.servers.get(name).or_else(|| {
+            let wanted = normalize(name);
+            self.servers
+                .values()
+                .find(|server| normalize(server.name()) == wanted)
+        })
+    }
+
+    /// Every declared server, by name.
+    pub(crate) fn each(&self) -> impl Iterator<Item = &Arc<Server>> {
+        self.servers.values()
+    }
+
+    /// Whether a connected server has resources: what makes the resource tools worth offering.
+    pub fn offers_resources(&self) -> bool {
+        self.servers
+            .values()
+            .any(|server| server.offers_resources())
+    }
+
+    /// Whether a server is connecting, for the first time or again.
+    pub fn connecting(&self) -> bool {
+        self.servers
+            .values()
+            .any(|server| matches!(server.status(), Status::Connecting | Status::Reconnecting))
+    }
+
     /// How many servers have not answered yet. Only goes down.
     pub fn pending(&self) -> usize {
         *self.pending.borrow()

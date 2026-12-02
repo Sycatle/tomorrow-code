@@ -12,6 +12,7 @@ use tmrw_core::{
     Child, ContextPolicy, Inherited, Journal, SubagentHost, Subagents, ToolFactory,
     ToolOutputBudget,
 };
+use tmrw_mcp::WaitForMcpServers;
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools,
@@ -163,6 +164,7 @@ pub fn registry(
         shells: shells.clone(),
         skills: extensions.skills,
         deferred: services.deferred(),
+        waiting: services.waiting(),
         checkpoints: recording.checkpoints,
         selection: target.selection,
         disabled: target.disabled,
@@ -272,6 +274,8 @@ struct Host {
     shells: Arc<Shells>,
     skills: Vec<SkillDef>,
     deferred: DeferredTools,
+    /// Offered to the registries built while a server is connecting.
+    waiting: WaitForMcpServers,
     checkpoints: Option<Arc<Checkpoints>>,
     selection: ToolSelection,
     disabled: Vec<&'static str>,
@@ -372,6 +376,11 @@ impl Host {
         if !skill.is_empty() && self.guard.permissions().offers("Skill") {
             let skill = ScopedSkill::new(skill, &self.skills, self.guard.hooks());
             tools.register(Guarded::new(skill, &self.guard));
+        }
+        // Not deferred, as in Claude Code, which offers it while a server is connecting; a
+        // conversation keeps it once its tools are built, so that its cached prefix holds.
+        if self.waiting.is_needed() {
+            tools.register(Guarded::new(self.waiting.clone(), &self.guard));
         }
         tools.share_deferred(&self.deferred);
         tools

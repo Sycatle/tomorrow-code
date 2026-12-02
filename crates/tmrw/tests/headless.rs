@@ -2083,8 +2083,8 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
     assert_eq!(requests.len(), 3);
 
     // The request lists the 11 tools that are not deferred, ToolSearch the last of them, then the
-    // deferred ones by name, all marked `defer_loading`: Monitor, the four task tools and the 50
-    // MCP tools.
+    // deferred ones by name, all marked `defer_loading`: the two resource tools of a server that
+    // has resources, Monitor, the four task tools and the 50 MCP tools.
     let tools = &requests[0].tools;
     let (open, deferred) = tools.split_at(11);
     assert_eq!(
@@ -2092,7 +2092,7 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
         Some("ToolSearch")
     );
     assert!(open.iter().all(|tool| !tool.defer_loading));
-    assert_eq!(deferred.len(), 55);
+    assert_eq!(deferred.len(), 57);
     assert!(
         deferred.iter().all(|tool| tool.defer_loading),
         "{:?}",
@@ -2103,11 +2103,19 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
         .map(|tool| tool.name.as_str())
         .collect::<Vec<_>>();
     assert_eq!(
-        names[..5],
-        ["Monitor", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]
+        names[..7],
+        [
+            "ListMcpResourcesTool",
+            "Monitor",
+            "ReadMcpResourceTool",
+            "TaskCreate",
+            "TaskGet",
+            "TaskList",
+            "TaskUpdate"
+        ]
     );
     assert!(
-        names[5..]
+        names[7..]
             .iter()
             .all(|name| name.starts_with("mcp__fake__"))
     );
@@ -2157,6 +2165,49 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
     assert_eq!(
         tool_results(&requests[2])[1],
         ("echo: hi".to_string(), false)
+    );
+}
+
+#[tokio::test]
+async fn the_resources_of_a_server_are_listed_and_read_without_asking() {
+    let server = support::HttpServer::start(0).await;
+    let sandbox = Sandbox::new();
+    declare_http_server(&sandbox, &server.url);
+    let provider = Scripted::new(vec![
+        tool_reply(
+            "toolu_1",
+            "ToolSearch",
+            json!({ "query": "select:ListMcpResourcesTool,ReadMcpResourceTool" }),
+        ),
+        tool_reply("toolu_2", "ListMcpResourcesTool", json!({})),
+        tool_reply(
+            "toolu_3",
+            "ReadMcpResourceTool",
+            json!({ "server": "fake", "uri": "fake://notes" }),
+        ),
+        text_reply("done"),
+    ]);
+
+    let outcome = sandbox.run(&["go"], &provider).await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert!(!tool_names(&requests[0]).contains(&"WaitForMcpServers"));
+    let results = tool_results(&requests[3]);
+    assert!(
+        results[1]
+            .0
+            .starts_with(r#"[{"uri":"fake://notes","name":"notes""#),
+        "{:?}",
+        results[1]
+    );
+    assert_eq!(
+        results[2],
+        (
+            r#"{"contents":[{"uri":"fake://notes","mimeType":"text/plain","text":"the notes"}]}"#
+                .to_string(),
+            false
+        )
     );
 }
 

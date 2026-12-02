@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use tmrw_mcp::{Manager, Roster, Settings, Status};
+use tmrw_mcp::{
+    ListMcpResources, Manager, ReadMcpResource, Roster, Settings, Status, WaitForMcpServers,
+};
 use tmrw_tools::{Background, DeferredTools, Shells, Tool};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -94,8 +96,14 @@ impl Services {
             upfront.map_or_else(DeferredTools::default, DeferredTools::with_upfront_limit);
         deferred.expect(roster.pending());
         let (sender, progress) = watch::channel(Progress::of(&roster));
+        // Deferred as in Claude Code, once a server that has resources connects.
+        let resources = vec![
+            Arc::new(Guarded::new(ListMcpResources::new(roster.clone()), guard)) as Arc<dyn Tool>,
+            Arc::new(Guarded::new(ReadMcpResource::new(roster.clone()), guard)),
+        ];
         let mut pump = Pump {
             unanswered: roster.pending(),
+            resources: Some(resources),
             roster,
             deferred: deferred.clone(),
             guard: guard.clone(),
@@ -132,6 +140,11 @@ impl Services {
     /// The tools of the servers, those that have arrived and those to come.
     pub fn deferred(&self) -> DeferredTools {
         self.deferred.clone()
+    }
+
+    /// `WaitForMcpServers`, for the registries built while a server is connecting.
+    pub fn waiting(&self) -> WaitForMcpServers {
+        WaitForMcpServers::new(self.mcp.roster())
     }
 
     /// The tool of a connected server named `name` (`mcp__server__tool`), as the server gives it:
@@ -188,6 +201,8 @@ struct Pump {
     seen: usize,
     /// The servers `deferred` still expects an answer from.
     unanswered: usize,
+    /// The resource tools, until a server that has resources connects and they join `deferred`.
+    resources: Option<Vec<Arc<dyn Tool>>>,
     progress: watch::Sender<Progress>,
 }
 
@@ -202,6 +217,11 @@ impl Pump {
                 .into_iter()
                 .map(|tool| Arc::new(Guarded::new(tool, &self.guard)) as Arc<dyn Tool>),
         );
+        if self.roster.offers_resources()
+            && let Some(resources) = self.resources.take()
+        {
+            self.deferred.add(resources);
+        }
         for _ in pending..self.unanswered {
             self.deferred.answered();
         }

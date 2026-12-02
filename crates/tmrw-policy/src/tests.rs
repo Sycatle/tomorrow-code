@@ -409,7 +409,15 @@ fn default_mode_reads_the_working_directories_and_asks_for_the_rest() {
     assert!(is_allow(
         &policy.check("TodoWrite", &json!({ "todos": [] }))
     ));
-    for tool in ["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"] {
+    for tool in [
+        "TaskCreate",
+        "TaskGet",
+        "TaskList",
+        "TaskUpdate",
+        "ListMcpResourcesTool",
+        "ReadMcpResourceTool",
+        "WaitForMcpServers",
+    ] {
         assert!(is_allow(&policy.check(tool, &json!({}))), "{tool}");
     }
 }

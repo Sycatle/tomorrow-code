@@ -9,18 +9,50 @@ pub struct Outcome {
     pub exit: bool,
 }
 
-/// `echo`, `pid`, `crash`, `big`, `fail`, `approve`, then `extra` filler tools.
+/// `echo`, `pid`, `crash`, `big`, `fail`, `approve`, then `extra` filler tools; the resources
+/// `fake://notes` (text) and `fake://logo` (binary) and an MCP Apps interface, unless
+/// `FAKE_MCP_NO_RESOURCES` is set.
 pub fn handle(request: &Value, extra: usize) -> Outcome {
     let id = request["id"].clone();
     let params = &request["params"];
     let mut exit = false;
     let result = match request["method"].as_str() {
-        Some("initialize") => json!({
-            "protocolVersion": params["protocolVersion"],
-            "capabilities": { "tools": {} },
-            "serverInfo": { "name": "fake", "version": "1" },
-        }),
+        Some("initialize") => {
+            let capabilities = match std::env::var_os("FAKE_MCP_NO_RESOURCES") {
+                Some(_) => json!({ "tools": {} }),
+                None => json!({ "tools": {}, "resources": {} }),
+            };
+            json!({
+                "protocolVersion": params["protocolVersion"],
+                "capabilities": capabilities,
+                "serverInfo": { "name": "fake", "version": "1" },
+            })
+        }
         Some("tools/list") => json!({ "tools": tools(extra) }),
+        Some("resources/list") => json!({ "resources": [
+            { "uri": "fake://notes", "name": "notes", "description": "Some notes", "mimeType": "text/plain" },
+            { "uri": "fake://logo", "name": "logo", "mimeType": "image/png" },
+            { "uri": "ui://fake/panel", "name": "panel", "mimeType": "text/html" },
+        ] }),
+        Some("resources/read") => match params["uri"].as_str() {
+            Some("fake://notes") => json!({ "contents": [
+                { "uri": "fake://notes", "mimeType": "text/plain", "text": "the notes" },
+            ] }),
+            // The eight bytes that open a PNG file.
+            Some("fake://logo") => json!({ "contents": [
+                { "uri": "fake://logo", "mimeType": "image/png", "blob": "iVBORw0KGgo=" },
+            ] }),
+            _ => {
+                return Outcome {
+                    response: Some(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": -32002, "message": "Resource not found" },
+                    })),
+                    exit: false,
+                };
+            }
+        },
         Some("tools/call") => {
             let arguments = &params["arguments"];
             match params["name"].as_str() {

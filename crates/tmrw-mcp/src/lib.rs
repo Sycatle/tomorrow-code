@@ -1,17 +1,23 @@
 //! MCP client (ADR 0005, 0007): servers declared as in Claude Code, joined over stdio, streamable
-//! HTTP or legacy SSE, with their tools exposed as deferred `mcp__<server>__<tool>` tools.
+//! HTTP or legacy SSE, with their tools exposed as deferred `mcp__<server>__<tool>` tools, their
+//! resources read through `ListMcpResourcesTool` and `ReadMcpResourceTool`, and
+//! `WaitForMcpServers` for the servers still connecting.
 
 mod config;
 mod connect;
 mod manage;
 mod manager;
 mod output;
+mod resources;
 mod server;
 mod sse;
 mod tool;
 mod transport;
+mod wait;
 
 pub use config::{Paths, Scope};
 pub use manage::{Command, Kind, run};
 pub use manager::{Manager, Roster, ServerInfo, Settings, Status};
+pub use resources::{ListMcpResources, ReadMcpResource};
 pub use tool::McpTool;
+pub use wait::WaitForMcpServers;

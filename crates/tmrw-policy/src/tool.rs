@@ -29,8 +29,10 @@ pub(crate) enum ToolKind {
     /// `Task`, and `Agent` as Claude Code calls it since 2.1.63.
     Agent,
     Skill,
-    /// A tool that only manages the session (`TodoWrite`, the task list, `TaskStop`), or asks
-    /// the person by itself (`EnterPlanMode`, `ExitPlanMode`, `AskUserQuestion`).
+    /// A tool that only manages the session (`TodoWrite`, the task list, `TaskStop`), asks the
+    /// person by itself (`EnterPlanMode`, `ExitPlanMode`, `AskUserQuestion`), or reads what the
+    /// MCP servers offer, as Claude Code allows it without asking (`ListMcpResourcesTool`,
+    /// `ReadMcpResourceTool`, `WaitForMcpServers`).
     Passive,
     Mcp,
     Other,
@@ -51,8 +53,18 @@ impl ToolKind {
             "WebFetch" => Self::Web,
             "Agent" | "Task" => Self::Agent,
             "Skill" => Self::Skill,
-            "TodoWrite" | "TaskCreate" | "TaskGet" | "TaskList" | "TaskUpdate" | "TaskStop"
-            | "EnterPlanMode" | "ExitPlanMode" | "AskUserQuestion" => Self::Passive,
+            "TodoWrite"
+            | "TaskCreate"
+            | "TaskGet"
+            | "TaskList"
+            | "TaskUpdate"
+            | "TaskStop"
+            | "EnterPlanMode"
+            | "ExitPlanMode"
+            | "AskUserQuestion"
+            | "ListMcpResourcesTool"
+            | "ReadMcpResourceTool"
+            | "WaitForMcpServers" => Self::Passive,
             _ if name.starts_with("mcp__") => Self::Mcp,
             _ => Self::Other,
         }

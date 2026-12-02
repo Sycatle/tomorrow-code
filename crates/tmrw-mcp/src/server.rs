@@ -139,6 +139,16 @@ impl Server {
         }
     }
 
+    /// Whether the server is connected and declared resources when it did.
+    pub(crate) fn offers_resources(&self) -> bool {
+        match &*self.link() {
+            Link::Connected { peer, .. } => peer
+                .peer_info()
+                .is_some_and(|info| info.capabilities.resources.is_some()),
+            _ => false,
+        }
+    }
+
     /// Cuts the server on purpose and wakes its supervisor.
     pub(crate) fn stop(&self) {
         let previous = std::mem::replace(&mut *self.link(), Link::Disabled);

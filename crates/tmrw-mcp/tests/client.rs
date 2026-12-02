@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use support::HttpServer;
-use tmrw_mcp::{Manager, Scope, Settings, Status};
+use tmrw_mcp::{
+    ListMcpResources, Manager, ReadMcpResource, Scope, Settings, Status, WaitForMcpServers,
+};
 use tmrw_tools::Tool;
 
 const FAKE: &str = env!("CARGO_BIN_EXE_tmrw-fake-mcp");
@@ -588,6 +590,107 @@ async fn a_server_name_that_could_be_read_as_another_server_and_tool_is_refused(
             .tools()
             .iter()
             .all(|tool| tool.spec().name.starts_with("mcp__a__"))
+    );
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn resources_are_listed_with_their_server_and_read_by_uri() {
+    let project = Project::new();
+    project.mcp_json(json!({
+        "fake": stdio(json!({})),
+        "plain": stdio(json!({ "FAKE_MCP_NO_RESOURCES": "1" })),
+    }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+    let roster = manager.roster();
+    assert!(roster.offers_resources());
+    let list = ListMcpResources::new(roster.clone());
+    let read = ReadMcpResource::new(roster);
+
+    let listed = list.call(json!({})).await.unwrap();
+    assert_eq!(
+        listed,
+        concat!(
+            r#"[{"uri":"fake://notes","name":"notes","description":"Some notes","#,
+            r#""mimeType":"text/plain","server":"fake"},"#,
+            r#"{"uri":"fake://logo","name":"logo","mimeType":"image/png","server":"fake"}]"#
+        ),
+        "the interface of an MCP App is left out"
+    );
+    assert_eq!(
+        list.call(json!({ "server": "plain" })).await.unwrap(),
+        "No resources found. MCP servers may still provide tools even if they have no resources."
+    );
+    assert_eq!(
+        list.call(json!({ "server": "ghost" })).await.unwrap_err(),
+        "Server \"ghost\" not found. Available servers: fake, plain"
+    );
+
+    let notes = json!({ "server": "fake", "uri": "fake://notes" });
+    assert_eq!(
+        read.call(notes).await.unwrap(),
+        r#"{"contents":[{"uri":"fake://notes","mimeType":"text/plain","text":"the notes"}]}"#
+    );
+    let logo = read
+        .call(json!({ "server": "fake", "uri": "fake://logo" }))
+        .await
+        .unwrap();
+    let logo: Value = serde_json::from_str(&logo).unwrap();
+    let saved = logo["contents"][0]["blobSavedTo"].as_str().unwrap();
+    assert!(saved.ends_with(".png"), "{saved}");
+    assert_eq!(std::fs::read(saved).unwrap(), b"\x89PNG\r\n\x1a\n".to_vec());
+    assert_eq!(
+        logo["contents"][0]["text"],
+        format!(
+            "[Resource from fake at fake://logo] Binary content (image/png, 8 bytes) saved to {saved}"
+        )
+    );
+    assert_eq!(
+        read.call(json!({ "server": "fake", "uri": "fake://gone" }))
+            .await
+            .unwrap(),
+        "Resource not found: fake://gone \u{2014} it may have been deleted or the URI is stale. \
+         Re-run ListMcpResourcesTool to refresh."
+    );
+    assert_eq!(
+        read.call(json!({ "server": "plain", "uri": "fake://notes" }))
+            .await
+            .unwrap_err(),
+        "Server \"plain\" does not support resources"
+    );
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn wait_for_mcp_servers_waits_for_those_still_connecting() {
+    let project = Project::new();
+    project.mcp_json(json!({
+        "fast": stdio(json!({})),
+        "slow": { "command": "sleep", "args": ["30"] },
+    }));
+    let manager = Manager::launch(project.settings(&[("MCP_TIMEOUT", "1500")])).unwrap();
+    let wait = WaitForMcpServers::new(manager.roster());
+    assert!(wait.is_needed());
+
+    let started = Instant::now();
+    let report = wait.call(json!({})).await.unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(4));
+    assert_eq!(
+        report,
+        "ready: false\n\
+         Connected (their tools are now available \u{2014} call them directly): fast\n\
+         Failed to connect: slow"
+    );
+    assert!(!wait.is_needed());
+    assert_eq!(
+        wait.call(json!({ "servers": ["fast"] })).await.unwrap(),
+        "ready: true\nConnected (their tools are now available \u{2014} call them directly): fast"
+    );
+    assert_eq!(
+        wait.call(json!({ "servers": ["ghost"] }))
+            .await
+            .unwrap_err(),
+        "ready: false\nUnknown (no MCP server with this name is configured): ghost"
     );
     manager.shutdown().await;
 }
