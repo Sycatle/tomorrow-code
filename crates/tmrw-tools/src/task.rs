@@ -6,7 +6,7 @@
 //! background results and the bounded, scanned report.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
@@ -64,6 +64,10 @@ pub struct AgentDef {
     pub disallowed_tools: Vec<String>,
     /// `None` and `inherit` use the model of the spawner; `haiku`, `sonnet` and `opus` are aliases.
     pub model: Option<String>,
+    /// The `hooks` of the frontmatter, as JSON: they run while the agent does.
+    pub hooks: Option<Value>,
+    /// The file the agent comes from; `None` for a built-in one.
+    pub file: Option<PathBuf>,
 }
 
 impl AgentDef {
@@ -116,6 +120,8 @@ pub fn builtin_agents() -> Vec<AgentDef> {
         tools: None,
         disallowed_tools: NO_EDITS.map(String::from).to_vec(),
         model: None,
+        hooks: None,
+        file: None,
     };
     vec![
         AgentDef {
@@ -134,6 +140,8 @@ pub fn builtin_agents() -> Vec<AgentDef> {
             tools: None,
             disallowed_tools: Vec::new(),
             model: None,
+            hooks: None,
+            file: None,
         },
         read_only(
             "Explore",
@@ -192,7 +200,13 @@ fn read_agents(dir: &Path) -> Vec<AgentDef> {
     files.sort();
     files
         .iter()
-        .filter_map(|path| parse_agent(&std::fs::read_to_string(path).ok()?))
+        .filter_map(|path| {
+            let agent = parse_agent(&std::fs::read_to_string(path).ok()?)?;
+            Some(AgentDef {
+                file: Some(path.clone()),
+                ..agent
+            })
+        })
         .collect()
 }
 
@@ -238,6 +252,8 @@ pub fn parse_agent(text: &str) -> Option<AgentDef> {
         tools: list_of("tools"),
         disallowed_tools: list_of("disallowedTools").unwrap_or_default(),
         model: text_of("model"),
+        hooks: crate::yaml::nested(&header, "hooks"),
+        file: None,
     })
 }
 
@@ -301,7 +317,7 @@ pub(crate) fn parse_header(header: &[&str]) -> HashMap<String, Field> {
     fields
 }
 
-fn unquote(value: &str) -> String {
+pub(crate) fn unquote(value: &str) -> String {
     if let Some(inner) = value
         .strip_prefix('"')
         .and_then(|value| value.strip_suffix('"'))
@@ -996,6 +1012,8 @@ mod tests {
             tools: tools.map(|t| t.iter().map(|s| s.to_string()).collect()),
             disallowed_tools: disallowed.iter().map(|s| s.to_string()).collect(),
             model: None,
+            hooks: None,
+            file: None,
         }
     }
 

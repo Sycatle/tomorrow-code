@@ -659,3 +659,76 @@ async fn a_pre_compact_instruction_over_the_limit_is_cut_and_says_so() {
         &instructions[0][10_000..]
     );
 }
+
+/// Hooks with none of their own, ready for those of skills and agents.
+fn scoped_only(dir: &Path) -> Hooks {
+    let mut set = HookSet::default();
+    set.expect_scoped();
+    let env = HookEnv {
+        cwd: dir.to_path_buf(),
+        project_dir: dir.to_path_buf(),
+        spill_dir: dir.join("spill"),
+        transcript: None,
+        mode: None,
+        stop_continuations: STOP_CONTINUATIONS,
+        judge: None,
+        observer: None,
+    };
+    Hooks::new(set, env, Policy::new(PolicyMode::Default, dir, None))
+}
+
+#[tokio::test]
+async fn a_skill_s_hooks_run_in_its_conversation_only_and_a_once_hook_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let hooks = scoped_only(dir.path());
+    let frontmatter = json!({"PreToolUse": [{"matcher": "Bash", "hooks": [
+        {"command": format!("echo every >> {}", log.display())},
+        {"command": format!("echo once >> {}", log.display()), "once": true},
+    ]}]});
+    let mut set = HookSet::default();
+    assert!(
+        set.add_frontmatter(Origin::Skill("guard".into()), &frontmatter)
+            .is_empty()
+    );
+    assert!(!hooks.listens(HookEvent::PreToolUse));
+    hooks.scope("main", set.clone());
+    // Invoked twice: the hooks are not doubled.
+    hooks.scope("main", set);
+    assert!(hooks.listens(HookEvent::PreToolUse));
+
+    assert_eq!(
+        hooks.fire(bash_call("ls")).await.ran(),
+        0,
+        "no scope, no hook"
+    );
+    assert_eq!(hooks.fire(bash_call("ls").scope("agent-1")).await.ran(), 0);
+    assert_eq!(hooks.fire(bash_call("ls").scope("main")).await.ran(), 2);
+    assert_eq!(hooks.fire(bash_call("ls").scope("main")).await.ran(), 1);
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "every\nonce\nevery\n"
+    );
+}
+
+#[tokio::test]
+async fn an_agent_s_stop_hooks_are_subagent_stop_ones_and_end_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let hooks = scoped_only(dir.path());
+    let frontmatter = json!({"Stop": [{"hooks": [{"command": "true", "once": true}]}]});
+    let mut set = HookSet::default();
+    assert!(
+        set.add_frontmatter(Origin::Agent("checker".into()), &frontmatter)
+            .is_empty()
+    );
+    hooks.scope("agent-1", set);
+    assert!(!hooks.listens(HookEvent::Stop));
+    assert!(hooks.listens(HookEvent::SubagentStop));
+    let stop = || Fire::new(HookEvent::SubagentStop, "s1").scope("agent-1");
+    assert_eq!(hooks.fire(stop()).await.ran(), 1);
+    // `once` is for skills only.
+    assert_eq!(hooks.fire(stop()).await.ran(), 1);
+    hooks.unscope("agent-1");
+    assert!(!hooks.listens(HookEvent::SubagentStop));
+    assert_eq!(hooks.fire(stop()).await.ran(), 0);
+}

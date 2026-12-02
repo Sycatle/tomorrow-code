@@ -33,6 +33,7 @@ mod webfetch;
 mod websearch;
 mod workdir;
 mod write;
+mod yaml;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};

@@ -22,6 +22,10 @@ pub enum Origin {
     Settings(Source),
     /// The `hooks/hooks.json` of an enabled plugin, by its id (`name@marketplace`).
     Plugin(Arc<str>),
+    /// The frontmatter of a skill, by its name: its hooks run once it is invoked.
+    Skill(Arc<str>),
+    /// The frontmatter of an agent, by its name: its hooks run while it does.
+    Agent(Arc<str>),
 }
 
 /// An enabled plugin of Claude Code, as installed: an absolute root, and the files a manifest
@@ -106,6 +110,8 @@ pub(crate) struct Hook {
     pub(crate) block_on_failure: bool,
     pub(crate) mode: Mode,
     pub(crate) origin: Origin,
+    /// `once: true` of a skill's hook: removed after its first run that succeeds.
+    pub(crate) once: bool,
 }
 
 /// A matcher group of one event.
@@ -126,6 +132,9 @@ pub struct HookSet {
     http_urls: Option<Vec<String>>,
     /// `httpHookAllowedEnvVars`, merged over the files; `None` when no file sets it.
     http_env: Option<Vec<String>>,
+    /// Skills or agents of the session declare hooks, which join while it runs
+    /// ([`crate::Hooks::scope`]).
+    scoped: bool,
 }
 
 impl HookSet {
@@ -183,6 +192,49 @@ impl HookSet {
             .into_iter()
             .map(|warning| format!("plugin {}: {warning}", plugin.id))
             .collect()
+    }
+
+    /// Adds the `hooks` of a skill's or an agent's frontmatter, `origin`: the same format as
+    /// the settings'. An agent's `Stop` hooks are `SubagentStop` ones, the event that fires when
+    /// it finishes.
+    pub fn add_frontmatter(&mut self, origin: Origin, hooks: &Value) -> Vec<String> {
+        let name = match &origin {
+            Origin::Skill(name) => format!("skill {name}"),
+            Origin::Agent(name) => format!("agent {name}"),
+            _ => String::new(),
+        };
+        let mut warnings = Vec::new();
+        match hooks {
+            Value::Object(events) => {
+                for (event, groups) in events {
+                    let event = match (&origin, event.as_str()) {
+                        (Origin::Agent(_), "Stop") => "SubagentStop",
+                        (_, event) => event,
+                    };
+                    self.add_event(&origin, event, groups, &[], &mut warnings);
+                }
+            }
+            _ => warnings.push("`hooks` must be a mapping of events".into()),
+        }
+        warnings
+            .into_iter()
+            .map(|warning| format!("{name}: {warning}"))
+            .collect()
+    }
+
+    /// Says that skills or agents of the session declare hooks: the session then keeps a place
+    /// for them, even with no hook of its own.
+    pub fn expect_scoped(&mut self) {
+        self.scoped = true;
+    }
+
+    pub(crate) fn scoped(&self) -> bool {
+        self.scoped
+    }
+
+    /// The groups, taken.
+    pub(crate) fn into_groups(self) -> Vec<Group> {
+        self.groups
     }
 
     fn add_event(
@@ -297,6 +349,8 @@ fn parse_hook(
         "command" if flag("async") => Mode::Async,
         _ => Mode::Blocking,
     };
+    // Only skills honor `once`, as in Claude Code.
+    let once = flag("once") && matches!(origin, Origin::Skill(_));
     Ok(Hook {
         handler,
         condition: hook.get("if").and_then(Value::as_str).map(str::to_owned),
@@ -304,6 +358,7 @@ fn parse_hook(
         block_on_failure,
         mode,
         origin,
+        once,
     })
 }
 

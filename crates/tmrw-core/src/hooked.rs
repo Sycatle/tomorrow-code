@@ -111,7 +111,9 @@ impl SessionHooks {
     }
 
     fn fire(&self, event: HookEvent) -> Fire {
-        let mut fire = Fire::new(event, &self.session);
+        // The hooks of the skills the conversation invoked, or of the agent it is, join.
+        let scope = self.agent.as_ref().map_or(&self.session, |agent| &agent.id);
+        let mut fire = Fire::new(event, &self.session).scope(scope);
         if let Some(prompt) = &self.prompt {
             fire = fire.field("prompt_id", prompt.to_string());
         }

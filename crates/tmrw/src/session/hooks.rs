@@ -6,17 +6,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::future::BoxFuture;
 use serde_json::{Value, json};
 use tmrw_hooks::{
     Fire, HookEnv, HookEvent, HookLine, HookObserver, HookSet, Hooks, Judge, ModeSource, Origin,
     Outcome, RequestVerdict,
 };
 use tmrw_policy::{Mode, Policy, SettingsFiles, Source};
+use tmrw_provider::ToolSpec;
 use tmrw_provider::{ResultBlock, ToolContent};
-use tmrw_tools::Caller;
+use tmrw_tools::{CALLER, Caller, Skill, SkillDef, Tool};
 
 use super::permissions::Audience;
 use super::plugins::{EnabledPlugins, PluginCatalog};
+use super::subagents::Extensions;
 
 /// Where the settings files of a session are.
 pub struct HookSources<'a> {
@@ -32,6 +35,8 @@ pub struct HookSources<'a> {
     pub stop_continuations: u32,
     /// What hears each hook run, for `--include-hook-events`.
     pub observer: Option<Arc<dyn HookObserver>>,
+    /// The skill and agent files whose hooks wait for the folder's trust, for the warning.
+    pub held_back: &'a [PathBuf],
 }
 
 /// The hook runs a headless run in `stream-json` prints, kept until it prints them: all of them
@@ -90,6 +95,7 @@ impl ToolHooks {
         transcript: Option<PathBuf>,
         mode: Arc<dyn ModeSource>,
         judge: Arc<dyn Judge>,
+        extensions: &Extensions,
         warnings: &mut Vec<String>,
     ) -> Self {
         let mut found = Vec::new();
@@ -110,7 +116,11 @@ impl ToolHooks {
             Source::Local | Source::Cli => 2,
         });
         let mut set = HookSet::default();
-        let mut held_back = Vec::new();
+        let mut held_back = sources
+            .held_back
+            .iter()
+            .map(|file| file.display().to_string())
+            .collect::<Vec<_>>();
         // `enabledPlugins` of the files the session reads, the most specific last.
         let mut enabled = EnabledPlugins::default();
         for file in files {
@@ -138,6 +148,36 @@ impl ToolHooks {
                     warnings.extend(set.add_plugin(&plugin, &hooks));
                 }
             }
+        }
+        // The hooks of skills and agents join the conversation that uses them; the harness has
+        // already held back those of the project's files.
+        let mut scoped = false;
+        let mut check = |hooks: Option<&Value>, origin: Origin, file: Option<&Path>| {
+            let Some(value) = hooks else { return };
+            let file = file.map_or_else(String::new, |file| file.display().to_string());
+            let mut found = HookSet::default();
+            warnings.extend(
+                found
+                    .add_frontmatter(origin, value)
+                    .into_iter()
+                    .map(|warning| format!("{file}: {warning}")),
+            );
+            scoped |= !found.is_empty();
+        };
+        for skill in &extensions.skills {
+            let origin = Origin::Skill(skill.name.as_str().into());
+            check(
+                skill.hooks.as_ref(),
+                origin,
+                Some(&skill.dir.join("SKILL.md")),
+            );
+        }
+        for agent in &extensions.agents {
+            let origin = Origin::Agent(agent.name.as_str().into());
+            check(agent.hooks.as_ref(), origin, agent.file.as_deref());
+        }
+        if scoped {
+            set.expect_scoped();
         }
         if !held_back.is_empty() {
             warnings.push(format!(
@@ -210,7 +250,9 @@ impl CallHooks<'_> {
     /// The input of a tool event: the session, the directory of the call, the tool, its input
     /// with absolute file paths, and the id of the call.
     fn tool_event(&self, event: HookEvent, tool: &str, input: &Value) -> Fire {
+        // A subagent's calls carry its id: the hooks of its skills and its agent join.
         let mut fire = Fire::new(event, &self.caller.session)
+            .scope(&self.caller.session)
             .cwd(&self.cwd)
             .tool_call(tool, &self.absolute_paths(input));
         if let Some(prompt) = &self.caller.prompt_id {
@@ -391,6 +433,54 @@ pub fn with_reminders(content: ToolContent, reminders: Vec<String>) -> ToolConte
     }
 }
 
+/// The `Skill` tool, which gives the conversation that invokes a skill the hooks of its
+/// frontmatter, for the rest of that conversation.
+pub struct ScopedSkill {
+    inner: Skill,
+    /// The skills that declare hooks, by name.
+    hooked: Vec<(String, Value)>,
+    hooks: Hooks,
+}
+
+impl ScopedSkill {
+    pub fn new(inner: Skill, skills: &[SkillDef], hooks: &Hooks) -> Self {
+        Self {
+            inner,
+            hooked: skills
+                .iter()
+                .filter_map(|skill| Some((skill.name.clone(), skill.hooks.clone()?)))
+                .collect(),
+            hooks: hooks.clone(),
+        }
+    }
+}
+
+impl Tool for ScopedSkill {
+    fn spec(&self) -> ToolSpec {
+        self.inner.spec()
+    }
+
+    fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move {
+            let name = input
+                .get("skill")
+                .and_then(Value::as_str)
+                .map(|name| name.trim().trim_start_matches('/').to_owned());
+            let text = self.inner.call(input).await?;
+            let hooked = name.and_then(|name| self.hooked.iter().find(|(known, _)| *known == name));
+            if let Some((name, hooks)) = hooked
+                && let Ok(scope) = CALLER.try_with(|caller| caller.session.clone())
+            {
+                let mut set = HookSet::default();
+                // Told when the session read the skill.
+                let _ = set.add_frontmatter(Origin::Skill(name.as_str().into()), hooks);
+                self.hooks.scope(&scope, set);
+            }
+            Ok(text)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,8 +525,9 @@ mod tests {
         }
     }
 
-    /// A user file with a `Stop` hook and a project file with a `PreToolUse` hook.
-    fn load(audience: Audience) -> (ToolHooks, Vec<String>) {
+    /// A user file with a `Stop` hook and a project file with a `PreToolUse` hook; a project
+    /// skill and a user agent that declare hooks.
+    fn load(audience: Audience) -> (ToolHooks, Vec<String>, Extensions) {
         let dir = tempfile::tempdir().unwrap();
         let (config, work) = (dir.path().join("claude"), dir.path().join("work"));
         std::fs::create_dir_all(&config).unwrap();
@@ -448,7 +539,32 @@ mod tests {
             hook("PreToolUse").to_string(),
         )
         .unwrap();
+        let frontmatter = Some(json!({"PreToolUse": [{"hooks": [{"command": "true"}]}]}));
+        let mut extensions = Extensions {
+            skills: vec![SkillDef {
+                name: "guard".into(),
+                description: "Guards".into(),
+                dir: work.join(".claude/skills/guard"),
+                user_only: false,
+                hooks: frontmatter.clone(),
+            }],
+            agents: vec![tmrw_tools::AgentDef {
+                name: "checker".into(),
+                description: "Checks".into(),
+                prompt: String::new(),
+                tools: None,
+                disallowed_tools: Vec::new(),
+                model: None,
+                hooks: frontmatter,
+                file: Some(config.join("agents/checker.md")),
+            }],
+        };
         let mut warnings = Vec::new();
+        let held_back = if audience == Audience::Terminal {
+            extensions.hold_back_project_hooks(&work)
+        } else {
+            Vec::new()
+        };
         let sources = HookSources {
             cwd: &work,
             root: &work,
@@ -457,6 +573,7 @@ mod tests {
             tmrw_dir: None,
             stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
             observer: None,
+            held_back: &held_back,
         };
         let hooks = ToolHooks::load(
             &sources,
@@ -464,24 +581,30 @@ mod tests {
             None,
             Arc::new(Plan),
             Arc::new(Nobody),
+            &extensions,
             &mut warnings,
         );
-        (hooks, warnings)
+        (hooks, warnings, extensions)
     }
 
     #[test]
     fn headless_runs_every_hook_and_the_terminal_holds_back_the_project_ones() {
-        let (headless, warnings) = load(Audience::Headless);
+        let (headless, warnings, extensions) = load(Audience::Headless);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(headless.listens(HookEvent::Stop));
         assert!(headless.listens(HookEvent::PreToolUse));
+        assert!(extensions.skills[0].hooks.is_some());
 
-        let (terminal, warnings) = load(Audience::Terminal);
+        let (terminal, warnings, extensions) = load(Audience::Terminal);
         assert!(terminal.listens(HookEvent::Stop));
         assert!(!terminal.listens(HookEvent::PreToolUse));
+        // The project's skill waits too; the user's agent keeps its hooks.
+        assert!(extensions.skills[0].hooks.is_none());
+        assert!(extensions.agents[0].hooks.is_some());
         assert_eq!(warnings.len(), 1);
         assert!(
-            warnings[0].contains(".claude/settings.json"),
+            warnings[0].contains(".claude/settings.json")
+                && warnings[0].contains(".claude/skills/guard/SKILL.md"),
             "{warnings:?}"
         );
         assert!(warnings[0].contains("trusted"), "{warnings:?}");

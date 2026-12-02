@@ -49,6 +49,16 @@ impl Matcher {
         }
     }
 
+    /// Whether `other` takes the same occurrences, read from the same text.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::All, Self::All) | (Self::Nothing, Self::Nothing) => true,
+            (Self::Names(a), Self::Names(b)) => a == b,
+            (Self::Pattern(a), Self::Pattern(b)) => a.as_str() == b.as_str(),
+            _ => false,
+        }
+    }
+
     /// Whether the group runs for `value`, the field of the event the matcher filters (the tool
     /// name, the source...). An event that has no such value is matched by `All` only.
     pub(crate) fn matches(&self, value: Option<&str>) -> bool {

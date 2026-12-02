@@ -14,13 +14,13 @@ use tmrw_core::{
 };
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
-    ApplyPatch, AskUserQuestion, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools, Edit,
-    ExtensionRoots, FileState, Glob, Grep, Monitor, NotebookEdit, Read, Shells, Skill, SkillDef,
-    SubagentRun, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoList,
-    TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, load_agents, load_skills,
+    AgentDef, ApplyPatch, AskUserQuestion, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools,
+    Edit, ExtensionRoots, FileState, Glob, Grep, Monitor, NotebookEdit, Read, Shells, Skill,
+    SkillDef, SubagentRun, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate,
+    TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, load_agents, load_skills,
 };
 
-use super::hooks::ToolHooks;
+use super::hooks::{ScopedSkill, ToolHooks};
 use super::permissions::{Guard, Guarded};
 use super::selection::ToolSelection;
 use super::services::Services;
@@ -56,6 +56,44 @@ pub struct Target {
     pub tasks: TaskTools,
     /// The boards of the task tools, one per conversation, which a resumed session refills.
     pub boards: TaskBoards,
+}
+
+/// The skills and agents of the session: those of its extension roots, read once.
+#[derive(Debug, Default)]
+pub struct Extensions {
+    pub skills: Vec<SkillDef>,
+    pub agents: Vec<AgentDef>,
+}
+
+impl Extensions {
+    pub fn load(roots: &ExtensionRoots) -> Self {
+        Self {
+            skills: load_skills(roots),
+            agents: load_agents(roots),
+        }
+    }
+
+    /// Drops the frontmatter hooks of the skills and agents whose file lies under `cwd`: a
+    /// cloned repository brings them, so they wait for the folder's trust, as the project's
+    /// settings do. Returns those files, for the warning.
+    pub fn hold_back_project_hooks(&mut self, cwd: &Path) -> Vec<PathBuf> {
+        let skills = self
+            .skills
+            .iter_mut()
+            .map(|skill| (&mut skill.hooks, Some(skill.dir.join("SKILL.md"))));
+        let agents = self
+            .agents
+            .iter_mut()
+            .map(|agent| (&mut agent.hooks, agent.file.clone()));
+        let mut held = Vec::new();
+        for (hooks, file) in skills.chain(agents) {
+            if let Some(file) = file.filter(|file| hooks.is_some() && file.starts_with(cwd)) {
+                *hooks = None;
+                held.push(file);
+            }
+        }
+        held
+    }
 }
 
 /// Which tools hold the session's task list.
@@ -97,12 +135,12 @@ pub struct Recording {
 /// after them. Subagents get the same tools, in the same order, from [`Host::tools`], so that one
 /// with all of them reads the parent's cached prefix; the `mcp` tools they inherit are deferred too,
 /// and read from the same set as the main conversation: one that joins it later is theirs too.
-/// `extensions` says where the skills and agents live. The commands that Bash starts in the background
+/// `extensions` holds the skills and agents. The commands that Bash starts in the background
 /// run in the `services`' shells. The tools that change files take the session's snapshot before
 /// their first call of a turn, the subagents' too: they work within the turn of their parent.
 pub fn registry(
     cwd: &Path,
-    extensions: &ExtensionRoots,
+    extensions: Extensions,
     recording: Recording,
     target: Target,
     guard: &Guard,
@@ -120,7 +158,7 @@ pub fn registry(
         guard: guard.clone(),
         bash: bash.with_shells(shells.clone()),
         shells: shells.clone(),
-        skills: load_skills(extensions),
+        skills: extensions.skills,
         deferred: services.deferred(),
         checkpoints: recording.checkpoints,
         selection: target.selection,
@@ -176,7 +214,7 @@ pub fn registry(
             hooks: guard.hooks().clone(),
         },
     );
-    let agents = load_agents(extensions);
+    let agents = extensions.agents;
     let task: Arc<dyn Tool> = Arc::new(Guarded::new(
         Task::new(background.clone(), runner.clone(), agents),
         guard,
@@ -325,6 +363,7 @@ impl Host {
         ));
         let skill = Skill::new(self.skills.clone());
         if !skill.is_empty() && self.guard.permissions().offers("Skill") {
+            let skill = ScopedSkill::new(skill, &self.skills, self.guard.hooks());
             tools.register(Guarded::new(skill, &self.guard));
         }
         tools.share_deferred(&self.deferred);

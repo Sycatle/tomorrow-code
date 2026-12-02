@@ -172,6 +172,20 @@ impl SubagentRunner for Subagents {
             .effort()
             .or(tmrw_context::Profile::of(&model).effort());
         let caller = (id.as_str().into(), model.as_str().into());
+        // The hooks of the agent's frontmatter run while it does, on its own events.
+        let scoped = run.agent.hooks.as_ref().map(|hooks| {
+            let mut set = tmrw_hooks::HookSet::default();
+            // The host told of what cannot be used when it read the agent.
+            let _ = set.add_frontmatter(
+                tmrw_hooks::Origin::Agent(run.agent.name.as_str().into()),
+                hooks,
+            );
+            self.hooks.scope(&id, set);
+            Scoped {
+                hooks: self.hooks.clone(),
+                scope: id.clone(),
+            }
+        });
         let agent = HookAgent {
             id: id.clone(),
             kind: run.agent.name.clone(),
@@ -230,6 +244,7 @@ impl SubagentRunner for Subagents {
             (self.stagger.clone(), key)
         });
         let report = Box::pin(async move {
+            let _scoped = scoped;
             // Nobody follows the events of a subagent: the parent only gets the report.
             tokio::spawn(async move { while sink.recv().await.is_some() {} });
             if let Some(journal) = &session.journal {
@@ -249,6 +264,18 @@ impl SubagentRunner for Subagents {
             }
         });
         Ok(Started { id, report })
+    }
+}
+
+/// The hooks an agent brought, which end with it, even when its run is dropped.
+struct Scoped {
+    hooks: tmrw_hooks::Hooks,
+    scope: String,
+}
+
+impl Drop for Scoped {
+    fn drop(&mut self) {
+        self.hooks.unscope(&self.scope);
     }
 }
 

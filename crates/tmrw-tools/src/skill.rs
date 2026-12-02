@@ -22,6 +22,8 @@ pub struct SkillDef {
     pub dir: PathBuf,
     /// `disable-model-invocation: true`: only the user runs it.
     pub user_only: bool,
+    /// The `hooks` of the frontmatter, as JSON: they run once the skill is invoked.
+    pub hooks: Option<serde_json::Value>,
 }
 
 /// The directories that hold skills, agents, commands and hooks (ADR 0019): `.tmrw`, `.agents` and
@@ -116,6 +118,7 @@ fn parse_skill(text: &str, folder: &str, dir: PathBuf) -> SkillDef {
         dir,
         user_only: text_of("disable-model-invocation")
             .is_some_and(|value| matches!(value.as_str(), "true" | "yes" | "on" | "1")),
+        hooks: crate::yaml::nested(&header, "hooks"),
     }
 }
 

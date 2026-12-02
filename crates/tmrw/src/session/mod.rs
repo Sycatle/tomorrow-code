@@ -218,7 +218,8 @@ impl Harness {
             .chain(home.as_ref().map(|home| home.join(".agents")))
             .chain(config_dir.clone())
             .collect::<Vec<_>>();
-        let extensions = ExtensionRoots::new(&env.cwd, &user_dirs);
+        let mut extensions =
+            subagents::Extensions::load(&ExtensionRoots::new(&env.cwd, &user_dirs));
         let instructions = {
             // The instructions read the user's directories from the least specific.
             let user_dirs = user_dirs.iter().rev().cloned().collect::<Vec<_>>();
@@ -237,6 +238,12 @@ impl Harness {
             && cli.output_format == crate::cli::OutputFormat::StreamJson)
             .then(|| Arc::new(HookLog::new(cli.include_hook_events)));
         let judge = judge::HookJudge::new(provider.clone(), model.clone());
+        // At the terminal, the hooks a cloned repository brings wait for the folder's trust.
+        let held_back = if audience == Audience::Terminal {
+            extensions.hold_back_project_hooks(&env.cwd)
+        } else {
+            Vec::new()
+        };
         let hooks = ToolHooks::load(
             &HookSources {
                 cwd: &env.cwd,
@@ -252,11 +259,13 @@ impl Harness {
                 observer: hook_log
                     .clone()
                     .map(|log| log as Arc<dyn tmrw_hooks::HookObserver>),
+                held_back: &held_back,
             },
             audience,
             Some(env.journal.clone()),
             Arc::new(permissions.clone()),
             judge.clone(),
+            &extensions,
             warnings,
         );
         let guard = Guard::new(&permissions, hooks);
@@ -360,7 +369,7 @@ impl Harness {
         });
         let tools = subagents::registry(
             &env.cwd,
-            &extensions,
+            extensions,
             Recording {
                 journal: Some(Arc::new(writer.clone())),
                 tool_output: tool_output.clone(),

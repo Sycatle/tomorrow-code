@@ -1044,3 +1044,108 @@ async fn without_the_flag_stream_json_prints_only_the_session_start_runs() {
         .collect::<Vec<_>>();
     assert_eq!(names, ["SessionStart"]);
 }
+
+fn call(id: &str, name: &str, input: Value) -> Script {
+    reply(
+        ContentBlock::ToolUse {
+            id: id.into(),
+            name: name.into(),
+            input,
+        },
+        StopReason::ToolUse,
+    )
+}
+
+fn lines_in(path: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_skill_s_hooks_run_once_it_is_invoked_and_a_once_hook_runs_once() {
+    let project = Project::with_settings(json!({}));
+    let log = project.dir.path().join("log");
+    let skill = project.work().join(".claude/skills/guard");
+    std::fs::create_dir_all(&skill).unwrap();
+    let text = r#"---
+name: guard
+description: Guards the shell
+hooks:
+  PreToolUse:
+    - matcher: Bash
+      hooks:
+        - type: command
+          command: "echo every >> LOG"
+        - type: command
+          command: "echo once >> LOG"
+          once: true
+---
+Guard the shell.
+"#;
+    let text = text.replace("LOG", &log.display().to_string());
+    std::fs::write(skill.join("SKILL.md"), text).unwrap();
+    let bash = |id: &str| call(id, "Bash", json!({ "command": "true" }));
+    let provider = Scripted::new(vec![
+        bash("toolu_1"),
+        call("toolu_2", "Skill", json!({ "skill": "guard" })),
+        bash("toolu_3"),
+        bash("toolu_4"),
+        says("done"),
+    ]);
+
+    let code = project
+        .run(&["--permission-mode", "bypassPermissions"], &provider)
+        .await;
+
+    assert_eq!(code, 0);
+    assert_eq!(lines_in(&log), ["every", "once", "every"]);
+}
+
+#[tokio::test]
+async fn an_agent_s_hooks_run_on_its_own_calls_and_its_stop_hook_when_it_finishes() {
+    let project = Project::with_settings(json!({}));
+    let log = project.dir.path().join("log");
+    let agents = project.work().join(".claude/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    let text = r#"---
+name: checker
+description: Checks
+hooks:
+  PreToolUse:
+    - matcher: Bash
+      hooks:
+        - type: command
+          command: "echo agent >> LOG"
+  Stop:
+    - hooks:
+        - type: command
+          command: "echo stop >> LOG"
+---
+Check things.
+"#;
+    let text = text.replace("LOG", &log.display().to_string());
+    std::fs::write(agents.join("checker.md"), text).unwrap();
+    let bash = |id: &str| call(id, "Bash", json!({ "command": "true" }));
+    let task = json!({
+        "subagent_type": "checker",
+        "description": "check",
+        "prompt": "Check.",
+    });
+    let provider = Scripted::new(vec![
+        call("toolu_1", "Task", task),
+        bash("toolu_2"),
+        says("checked"),
+        bash("toolu_3"),
+        says("done"),
+    ]);
+
+    let code = project
+        .run(&["--permission-mode", "bypassPermissions"], &provider)
+        .await;
+
+    assert_eq!(code, 0);
+    assert_eq!(lines_in(&log), ["agent", "stop"]);
+}

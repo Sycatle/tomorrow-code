@@ -20,9 +20,10 @@ mod reply;
 mod spill;
 mod update;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Map, Value};
 use tmrw_policy::Policy;
@@ -34,7 +35,7 @@ pub use observe::{HookLine, HookObserver, RunOutcome};
 pub use outcome::{Outcome, RequestVerdict, ToolVerdict};
 pub use update::{PermissionUpdate, RuleBehavior};
 
-use config::{Hook, Mode};
+use config::{Group, Hook, Mode};
 use handler::{Call, Launch, Response};
 use inbox::Inbox;
 use spill::Spill;
@@ -79,6 +80,8 @@ pub struct Fire {
     transcript: Option<String>,
     /// The directory of the call, when it is not where the session started.
     cwd: Option<String>,
+    /// The conversation it happens in, whose skills' or agent's hooks join those of the session.
+    scope: Option<String>,
     target: Option<String>,
     call: Option<(String, Value)>,
     input: Map<String, Value>,
@@ -94,6 +97,7 @@ impl Fire {
             event,
             transcript: None,
             cwd: None,
+            scope: None,
             target: None,
             call: None,
             input,
@@ -128,6 +132,13 @@ impl Fire {
         self
     }
 
+    /// The conversation the event happens in: the main one's session id, or a subagent's id.
+    /// The hooks that [`Hooks::scope`] gave it run too.
+    pub fn scope(mut self, scope: &str) -> Self {
+        self.scope = Some(scope.to_owned());
+        self
+    }
+
     /// Adds a field of the event's own input.
     pub fn field(mut self, key: &str, value: impl Into<Value>) -> Self {
         self.input.insert(key.to_owned(), value.into());
@@ -145,6 +156,10 @@ impl Fire {
 
 struct Engine {
     set: HookSet,
+    /// The hooks of the skills a conversation invoked, or of the agent it is, by conversation.
+    scopes: Mutex<HashMap<String, Vec<Group>>>,
+    /// Some conversation has hooks of its own: only then are `scopes` looked at.
+    any_scoped: AtomicBool,
     observer: Option<Arc<dyn HookObserver>>,
     /// What background hooks answered, for the next turn of their session.
     inbox: Inbox,
@@ -172,7 +187,7 @@ impl Hooks {
     /// `conditions` is a policy of the session's workspace: the `if` fields are permission rules.
     /// A set that `disableAllHooks` turns off, or that holds no hook, runs nothing.
     pub fn new(set: HookSet, env: HookEnv, conditions: Policy) -> Self {
-        if set.disabled() || set.is_empty() {
+        if set.disabled() || (set.is_empty() && !set.scoped()) {
             return Self::default();
         }
         let launch = Launch {
@@ -187,6 +202,8 @@ impl Hooks {
         };
         Self(Some(Arc::new(Engine {
             set,
+            scopes: Mutex::default(),
+            any_scoped: AtomicBool::new(false),
             observer: env.observer.clone(),
             inbox: Inbox::default(),
             stop_continuations: env.stop_continuations,
@@ -212,13 +229,13 @@ impl Hooks {
     /// ([`Fire::transcript`]).
     pub fn wants_transcript(&self, event: HookEvent) -> bool {
         self.0.as_ref().is_some_and(|engine| {
-            engine
-                .set
-                .groups()
-                .iter()
-                .filter(|group| group.event == event)
-                .flat_map(|group| group.hooks.iter())
-                .any(|hook| hook.handler.reads_transcript())
+            engine.any_group(|group| {
+                group.event == event
+                    && group
+                        .hooks
+                        .iter()
+                        .any(|hook| hook.handler.reads_transcript())
+            })
         })
     }
 
@@ -233,12 +250,12 @@ impl Hooks {
     /// Whether some hook is an `asyncRewake` one, which may wake an idle session.
     pub fn rewakes(&self) -> bool {
         self.0.as_ref().is_some_and(|engine| {
-            engine
-                .set
-                .groups()
-                .iter()
-                .flat_map(|group| group.hooks.iter())
-                .any(|hook| hook.mode == Mode::AsyncRewake)
+            engine.any_group(|group| {
+                group
+                    .hooks
+                    .iter()
+                    .any(|hook| hook.mode == Mode::AsyncRewake)
+            })
         })
     }
 
@@ -255,7 +272,42 @@ impl Hooks {
     pub fn listens(&self, event: HookEvent) -> bool {
         self.0
             .as_ref()
-            .is_some_and(|engine| engine.set.groups().iter().any(|group| group.event == event))
+            .is_some_and(|engine| engine.any_group(|group| group.event == event))
+    }
+
+    /// Adds `set`, the hooks of a skill or an agent, to the conversation `scope`: they run on
+    /// its events until [`Self::unscope`]. A hook it already has is not added twice. Without
+    /// hooks (`disableAllHooks`), nothing runs.
+    pub fn scope(&self, scope: &str, set: HookSet) {
+        let Some(engine) = &self.0 else {
+            return;
+        };
+        let mut scopes = engine.lock_scopes();
+        let groups = scopes.entry(scope.to_owned()).or_default();
+        for mut group in set.into_groups() {
+            group.hooks.retain(|hook| {
+                !groups.iter().any(|known| {
+                    known.event == group.event
+                        && known.matcher.same(&group.matcher)
+                        && known.hooks.iter().any(|old| {
+                            old.handler.key() == hook.handler.key()
+                                && old.condition == hook.condition
+                                && old.origin == hook.origin
+                        })
+                })
+            });
+            if !group.hooks.is_empty() {
+                groups.push(group);
+            }
+        }
+        engine.any_scoped.store(true, Ordering::Release);
+    }
+
+    /// Ends what [`Self::scope`] gave the conversation `scope`: its agent finished.
+    pub fn unscope(&self, scope: &str) {
+        if let Some(engine) = &self.0 {
+            engine.lock_scopes().remove(scope);
+        }
     }
 
     /// Runs the hooks that `fire` matches, all at once, and reads their answers in the order of
@@ -277,6 +329,7 @@ impl Hooks {
         if let Some(mode) = &engine.mode {
             input.insert("permission_mode".into(), mode.permission_mode().into());
         }
+        let scope = fire.scope;
         let session = input
             .get("session_id")
             .and_then(Value::as_str)
@@ -289,7 +342,13 @@ impl Hooks {
             .into_iter()
             .partition(|hook| hook.mode != Mode::Blocking);
         for hook in background {
-            engine.detach(hook, input.clone(), event, &name, &session);
+            engine.detach(
+                hook,
+                input.clone(),
+                event,
+                &name,
+                (&session, scope.as_deref()),
+            );
         }
         let ids = blocking
             .iter()
@@ -322,6 +381,12 @@ impl Hooks {
             if let (Some(observer), Some(id)) = (&engine.observer, id) {
                 observer.observe(observe::response(id, name.clone(), event, &response));
             }
+            if hook.once
+                && let Some(scope) = &scope
+                && matches!(response, Response::Exited { code: Some(0), .. })
+            {
+                engine.forget(scope, hook);
+            }
             let label = hook.handler.label();
             let block_on_failure = hook.block_on_failure && event.honors_on_failure();
             let reply = reply::read(event, response, label, block_on_failure);
@@ -336,9 +401,16 @@ impl Engine {
     /// A handler that several settings files define runs once.
     fn matching(&self, fire: &Fire) -> Vec<Hook> {
         let mut seen = HashSet::new();
+        let scoped = match &fire.scope {
+            Some(scope) if self.any_scoped.load(Ordering::Acquire) => {
+                self.lock_scopes().get(scope).cloned().unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
         self.set
             .groups()
             .iter()
+            .chain(&scoped)
             .filter(|group| group.event == fire.event)
             .filter(|group| group.matcher.matches(fire.target.as_deref()))
             .flat_map(|group| group.hooks.iter())
@@ -357,7 +429,7 @@ impl Engine {
                     Origin::Settings(_) => {
                         format!("{}\0{:?}", hook.handler.key(), hook.condition)
                     }
-                    Origin::Plugin(id) => {
+                    Origin::Plugin(id) | Origin::Skill(id) | Origin::Agent(id) => {
                         format!("{id}\0{}\0{:?}", hook.handler.key(), hook.condition)
                     }
                 };
@@ -365,6 +437,29 @@ impl Engine {
             })
             .cloned()
             .collect()
+    }
+
+    fn lock_scopes(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<Group>>> {
+        self.scopes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether a group of the session, or of a conversation's skills or agent, passes `test`.
+    fn any_group(&self, test: impl Fn(&Group) -> bool) -> bool {
+        self.set.groups().iter().any(&test)
+            || (self.any_scoped.load(Ordering::Acquire)
+                && self.lock_scopes().values().flatten().any(test))
+    }
+
+    /// Removes `hook`, a `once` one that ran, from the conversation `scope`.
+    fn forget(&self, scope: &str, hook: &Hook) {
+        if let Some(groups) = self.lock_scopes().get_mut(scope) {
+            for group in groups.iter_mut() {
+                group
+                    .hooks
+                    .retain(|kept| !Arc::ptr_eq(&kept.handler, &hook.handler));
+            }
+            groups.retain(|group| !group.hooks.is_empty());
+        }
     }
 
     /// Starts a background hook: nothing waits for it, and its answer decides nothing. What it
@@ -376,11 +471,12 @@ impl Engine {
         input: String,
         event: HookEvent,
         name: &str,
-        session: &str,
+        (session, scope): (&str, Option<&str>),
     ) {
         let engine = self.clone();
         let timeout = hook.timeout.unwrap_or(hook.handler.default_timeout(event));
         let (name, session) = (name.to_owned(), session.to_owned());
+        let scope = scope.filter(|_| hook.once).map(str::to_owned);
         tokio::spawn(async move {
             let call = Call {
                 input: &input,
@@ -388,6 +484,11 @@ impl Engine {
             };
             let run = hook.handler.run(call, &engine.launch);
             if let Ok(response) = tokio::time::timeout(timeout, run).await {
+                if let Some(scope) = &scope
+                    && matches!(response, Response::Exited { code: Some(0), .. })
+                {
+                    engine.forget(scope, &hook);
+                }
                 let rewake = hook.mode == Mode::AsyncRewake;
                 engine
                     .inbox
