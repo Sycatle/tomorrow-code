@@ -100,8 +100,10 @@ impl Config {
 struct Offline;
 
 impl crate::Gate for Offline {
-    fn check(&self, host: &str, port: u16) -> crate::Verdict {
-        crate::Verdict::Deny(format!("{host}:{port}: this command has no network"))
+    fn check<'a>(&'a self, host: &'a str, port: u16) -> crate::Checking<'a> {
+        Box::pin(std::future::ready(crate::Verdict::Deny(format!(
+            "{host}:{port}: this command has no network"
+        ))))
     }
 }
 
@@ -113,8 +115,8 @@ mod tests {
     struct Open;
 
     impl Gate for Open {
-        fn check(&self, _: &str, _: u16) -> Verdict {
-            Verdict::Allow
+        fn check<'a>(&'a self, _: &'a str, _: u16) -> crate::Checking<'a> {
+            Box::pin(std::future::ready(Verdict::Allow))
         }
     }
 

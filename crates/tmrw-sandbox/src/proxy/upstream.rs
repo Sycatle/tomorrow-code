@@ -47,7 +47,7 @@ impl Upstream {
     /// Refuses or connects: the stream is the tunnel when it is `Ok`. A refusal by the gate is
     /// logged.
     pub async fn open(&self, host: &str, port: u16) -> Result<TcpStream, OpenError> {
-        if let Verdict::Deny(reason) = self.gate.check(host, port) {
+        if let Verdict::Deny(reason) = self.gate.check(host, port).await {
             self.blocked.record(Blocked {
                 host: host.to_string(),
                 port,
@@ -115,11 +115,11 @@ mod tests {
     struct Closed;
 
     impl Gate for Closed {
-        fn check(&self, host: &str, _: u16) -> Verdict {
-            match host {
+        fn check<'a>(&'a self, host: &'a str, _: u16) -> crate::Checking<'a> {
+            Box::pin(std::future::ready(match host {
                 "127.0.0.2" => Verdict::Allow,
                 _ => Verdict::Deny("closed".into()),
-            }
+            }))
         }
     }
 

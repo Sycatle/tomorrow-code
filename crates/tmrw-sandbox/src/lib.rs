@@ -42,9 +42,12 @@ pub enum Verdict {
     Deny(String),
 }
 
+/// What [`Gate::check`] gives: a verdict that may wait, for a person's answer for one.
+pub type Checking<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Verdict> + Send + 'a>>;
+
 /// Decides, for each connection the proxy is asked to make, whether it may be made.
 pub trait Gate: Send + Sync {
-    fn check(&self, host: &str, port: u16) -> Verdict;
+    fn check<'a>(&'a self, host: &'a str, port: u16) -> Checking<'a>;
 }
 
 /// A connection the proxy refused.

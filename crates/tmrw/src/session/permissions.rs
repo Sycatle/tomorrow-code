@@ -13,17 +13,17 @@ use futures::future::BoxFuture;
 use serde_json::{Value, json};
 use tmrw_hooks::{HookEvent, PermissionUpdate, RequestVerdict, RuleBehavior, ToolVerdict};
 use tmrw_policy::{
-    Ask, AskKind, Behavior, Confinement, DENIED_PREFIX, Decision, Deny, DenyCause, Mode,
-    NetworkPolicy, Policy,
+    Ask, AskKind, Behavior, Confinement, DENIED_PREFIX, Decision, Deny, DenyCause, Mode, Policy,
 };
 use tmrw_provider::{ToolContent, ToolSpec};
-use tmrw_sandbox::{Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
+use tmrw_sandbox::{Checking, Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
 use tmrw_tools::{
     Answer, ApprovedMode, Bash, BashEditDiff, CALLER, Caller, Failure, OutputLimit, Question,
     Refusal, Reported, ReportedCall, RuleScope, SkillTurns, Tool, Topic, WorkingDirs, ask_user,
 };
 
 use super::hooks::{CallHooks, ToolHooks, cwd_changed, replaced_output, with_reminders};
+use super::hosts::{HostAnswer, HostQuestions};
 use super::prompt_tool::PromptTool;
 use super::rule_secret::RuleSecret;
 use super::rules::{RuleFile, rule_for, summarize};
@@ -106,6 +106,8 @@ pub struct Permissions {
     /// The tools the skills invoked in each conversation's turn allow and deny until its next
     /// prompt.
     skill_turns: SkillTurns,
+    /// Who answers for the hosts the sandboxed commands reach, and what was answered.
+    hosts: Arc<HostQuestions>,
 }
 
 /// What the `sandbox` settings came to on this machine.
@@ -126,20 +128,43 @@ impl std::fmt::Debug for SandboxState {
     }
 }
 
-/// The proxy asks the policy about each host. A host that needs a prompt is refused, whoever is
-/// there: the dialog covers tool calls, not the network yet. The refusal reaches the model with the
+/// The proxy asks the policy about each host, as the policy stands when the connection is made:
+/// a rule kept from a question counts at once. A host the policy would ask about is put to the
+/// person at the screen, once per session; `-p` refuses it. A refusal reaches the model with the
 /// command's output.
-struct PolicyGate(NetworkPolicy, Audience);
+struct PolicyGate {
+    live: Arc<RwLock<Live>>,
+    audience: Audience,
+    hosts: Arc<HostQuestions>,
+}
 
 impl Gate for PolicyGate {
-    fn check(&self, host: &str, port: u16) -> Verdict {
-        match self.0.check(host, port) {
-            Decision::Allow => Verdict::Allow,
-            Decision::Deny(deny) => Verdict::Deny(deny.reason().to_owned()),
-            Decision::Ask(ask) => {
-                Verdict::Deny(format!("{ask}, and {} for it", self.1.cannot_ask()))
+    fn check<'a>(&'a self, host: &'a str, port: u16) -> Checking<'a> {
+        Box::pin(async move {
+            let decision = self
+                .live
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .policy
+                .network_policy()
+                .check(host, port);
+            let ask = match decision {
+                Decision::Allow => return Verdict::Allow,
+                Decision::Deny(deny) => return Verdict::Deny(deny.reason().to_owned()),
+                Decision::Ask(ask) => ask,
+            };
+            let answer = match self.audience.can_ask() {
+                true => self.hosts.allows(host, port, ask.reason()).await,
+                false => HostAnswer::Unasked,
+            };
+            match answer {
+                HostAnswer::Allowed => Verdict::Allow,
+                HostAnswer::Refused => Verdict::Deny(format!("{ask}, and the user refused it")),
+                HostAnswer::Unasked => {
+                    Verdict::Deny(format!("{ask}, and {} for it", self.audience.cannot_ask()))
+                }
             }
-        }
+        })
     }
 }
 
@@ -232,6 +257,7 @@ impl Permissions {
             planning,
             roots: Arc::default(),
             skill_turns: SkillTurns::default(),
+            hosts: Arc::default(),
         }
     }
 
@@ -451,7 +477,11 @@ impl Permissions {
         let live = self.read();
         let settings = live.policy.sandbox();
         let filesystem = settings.filesystem();
-        let gate = Arc::new(PolicyGate(live.policy.network_policy(), self.audience));
+        let gate = Arc::new(PolicyGate {
+            live: self.live.clone(),
+            audience: self.audience,
+            hosts: self.hosts.clone(),
+        });
         let mut ignored = IgnoredRules::of(settings.unapplied());
         let config = tmrw_sandbox::Config::new(cwd.to_path_buf(), gate)?
             .write_roots(&ignored.keep("workingDirectories", live.policy.sandbox_write_roots()))?
@@ -490,6 +520,17 @@ impl Permissions {
                 ));
                 Ok(Bash::new(cwd).with_dirs(self.dirs.clone()))
             }
+        }
+    }
+
+    /// The person who answers the call that runs answers for the hosts its commands reach, at a
+    /// screen: a command is the caller's until the next one runs. The session's subagents ask
+    /// the same person, so a command run beside another still reaches the right screen.
+    fn listen_for_hosts(&self) {
+        if let Some(approver) = tmrw_tools::current_approver()
+            && self.audience.can_ask()
+        {
+            self.hosts.listen(approver);
         }
     }
 
@@ -1095,6 +1136,9 @@ impl Tool for Guarded {
                 Ok(input) => input,
                 Err(refusal) => return Reported::new(Err(refusal)),
             };
+            if matches!(name.as_str(), "Bash" | "Monitor") {
+                permissions.listen_for_hosts();
+            }
             // The input is kept for the hooks that read it after the call, only when there are.
             let kept = [HookEvent::PostToolUse, HookEvent::PostToolUseFailure]
                 .into_iter()
@@ -1761,6 +1805,55 @@ mod tests {
         let saved: Value = serde_json::from_str(&saved.unwrap()).unwrap();
         assert_eq!(saved["permissions"]["allow"], json!(["Bash(git fetch:*)"]));
         assert!(!dir.path().join(".claude").exists());
+    }
+
+    fn gate(p: &Permissions) -> PolicyGate {
+        PolicyGate {
+            live: p.live.clone(),
+            audience: p.audience,
+            hosts: p.hosts.clone(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_host_no_list_names_is_put_to_the_person_at_the_screen() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::Default);
+        let person = Person::new(Answer::Allow);
+        // Before any command, nobody answers for the hosts.
+        assert!(matches!(
+            gate(&p).check("docs.rs", 443).await,
+            Verdict::Deny(reason) if reason.contains("cannot ask")
+        ));
+
+        p.hosts.listen(person.clone());
+        assert_eq!(gate(&p).check("docs.rs", 443).await, Verdict::Allow);
+        assert_eq!(gate(&p).check("docs.rs", 443).await, Verdict::Allow);
+        assert_eq!(person.asked.lock().unwrap().len(), 1);
+
+        // A rule kept from a question counts at once, with no other question.
+        p.remember("WebFetch(domain:crates.io)", RuleScope::Session)
+            .unwrap();
+        assert_eq!(gate(&p).check("crates.io", 443).await, Verdict::Allow);
+        assert_eq!(person.asked.lock().unwrap().len(), 1);
+
+        let no = Person::new(Answer::Deny { instruction: None });
+        p.hosts.listen(no);
+        assert!(matches!(
+            gate(&p).check("evil.io", 443).await,
+            Verdict::Deny(reason) if reason.contains("the user refused it")
+        ));
+    }
+
+    #[tokio::test]
+    async fn headless_refuses_a_host_no_list_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Permissions::bare(dir.path(), PermissionMode::Default, Audience::Headless);
+        p.hosts.listen(Person::new(Answer::Allow));
+        assert!(matches!(
+            gate(&p).check("docs.rs", 443).await,
+            Verdict::Deny(reason) if reason.contains("headless mode cannot ask")
+        ));
     }
 
     #[test]

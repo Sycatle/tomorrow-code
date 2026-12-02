@@ -13,6 +13,7 @@ mod checkout;
 mod commands;
 mod file_watch;
 mod hooks;
+mod hosts;
 mod interface;
 mod judge;
 mod memory;

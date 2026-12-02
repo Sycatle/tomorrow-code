@@ -81,11 +81,11 @@ mod tests {
     struct Local;
 
     impl Gate for Local {
-        fn check(&self, host: &str, port: u16) -> Verdict {
-            match host {
+        fn check<'a>(&'a self, host: &'a str, port: u16) -> crate::Checking<'a> {
+            Box::pin(std::future::ready(match host {
                 "127.0.0.2" => Verdict::Allow,
                 _ => Verdict::Deny(format!("{host}:{port} is not allowed")),
-            }
+            }))
         }
     }
 
