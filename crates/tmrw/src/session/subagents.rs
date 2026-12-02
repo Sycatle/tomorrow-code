@@ -445,7 +445,11 @@ impl Host {
             &self.guard,
         ));
         if self.skills.any_for_model() && self.guard.permissions().offers("Skill") {
-            let skill = Skill::new(self.skills.clone(), self.skill_shell.clone());
+            let skill = Skill::new(
+                self.skills.clone(),
+                self.skill_shell.clone(),
+                self.guard.permissions().skill_turns(),
+            );
             let skill = ScopedSkill::new(skill, &self.skills, self.guard.hooks());
             tools.register(Guarded::new(skill, &self.guard));
         }

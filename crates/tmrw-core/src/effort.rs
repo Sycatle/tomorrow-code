@@ -15,6 +15,8 @@ pub(crate) struct EffortState {
     /// What the model works at now: `requested`, or what a system message of the history changed
     /// it to.
     in_force: Option<Effort>,
+    /// What the skills invoked in the turn ask for, over `wanted`, until the next prompt.
+    turn: Option<Effort>,
 }
 
 impl EffortState {
@@ -25,6 +27,7 @@ impl EffortState {
             requested: configured,
             wanted: configured,
             in_force: noticed.or(configured),
+            turn: None,
         }
     }
 
@@ -43,21 +46,32 @@ impl EffortState {
         self.wanted = Some(effort);
     }
 
+    /// The skills of the turn ask for `effort` until the next prompt; `None` goes back to the one
+    /// the person asked for.
+    pub(crate) fn for_turn(&mut self, effort: Option<Effort>) {
+        self.turn = effort;
+    }
+
+    /// The effort asked for, by a skill of the turn or else by the person.
+    fn asked(&self) -> Option<Effort> {
+        self.turn.or(self.wanted)
+    }
+
     /// The effort asked for, when the model does not work at it yet.
     pub(crate) fn due(&self) -> Option<Effort> {
-        self.wanted.filter(|wanted| self.in_force != Some(*wanted))
+        self.asked().filter(|asked| self.in_force != Some(*asked))
     }
 
     /// A system message of the conversation put the effort asked for in force: the requests keep
     /// theirs, so that their prefix does not change.
     pub(crate) fn told(&mut self) {
-        self.in_force = self.wanted;
+        self.in_force = self.asked();
     }
 
     /// The requests carry the effort asked for.
     pub(crate) fn carried(&mut self) {
-        self.requested = self.wanted;
-        self.in_force = self.wanted;
+        self.requested = self.asked();
+        self.in_force = self.requested;
     }
 
     /// The API summarized the conversation, or a compaction replaced it: the system messages that
@@ -123,6 +137,17 @@ mod tests {
         // One whose system messages had set Medium: High is due again.
         state.restored(Some(Effort::Medium));
         assert_eq!(state.due(), Some(Effort::High));
+    }
+
+    #[test]
+    fn a_skill_of_the_turn_asks_over_the_person_until_the_next_prompt() {
+        let mut state = EffortState::new(Some(Effort::Low), None);
+        state.for_turn(Some(Effort::Max));
+        assert_eq!(state.due(), Some(Effort::Max));
+        state.told();
+        assert_eq!(state.in_force(), Some(Effort::Max));
+        state.for_turn(None);
+        assert_eq!(state.due(), Some(Effort::Low));
     }
 
     #[test]

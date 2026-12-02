@@ -17,6 +17,7 @@ mod outputs;
 mod relay;
 mod reminders;
 mod stagger;
+mod steering;
 mod subagent;
 mod telemetry;
 

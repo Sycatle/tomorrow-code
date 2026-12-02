@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tmrw_provider::{ResultBlock, ToolContent, ToolSpec};
 
-use super::{Injector, Skills};
+use super::{Injector, SkillTurns, Skills};
 use crate::task::CALLER;
 use crate::{Failure, Tool, parse_input};
 
@@ -33,6 +33,8 @@ present this turn, the skill is loaded \u{2014} follow it directly rather than c
 pub struct Skill {
     skills: Skills,
     shell: Arc<dyn Injector>,
+    /// Where a skill loaded grants its tools, its effort and its model for the rest of the turn.
+    turns: SkillTurns,
 }
 
 /// The first block of what `Skill` returns, before the skill's name; its instructions follow.
@@ -76,9 +78,13 @@ impl LoadedSkill {
 }
 
 impl Skill {
-    /// `shell` runs the `!` commands of the bodies.
-    pub fn new(skills: Skills, shell: Arc<dyn Injector>) -> Self {
-        Self { skills, shell }
+    /// `shell` runs the `!` commands of the bodies; `turns` hears of each skill loaded.
+    pub fn new(skills: Skills, shell: Arc<dyn Injector>, turns: SkillTurns) -> Self {
+        Self {
+            skills,
+            shell,
+            turns,
+        }
     }
 
     /// The instructions of `name` with `args`, or why they cannot be had.
@@ -106,7 +112,9 @@ impl Skill {
         let session = CALLER
             .try_with(|caller| caller.session.to_string())
             .unwrap_or_default();
-        def.load(args, &session, self.shell.as_ref()).await
+        let instructions = def.load(args, &session, self.shell.as_ref()).await?;
+        self.turns.invoked(&session, def.for_the_turn());
+        Ok(instructions)
     }
 }
 

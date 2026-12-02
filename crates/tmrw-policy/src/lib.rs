@@ -76,6 +76,21 @@ pub struct Policy {
     default_mode: Option<(Source, &'static str)>,
 }
 
+/// The rules the skills invoked in a turn add to the policy until the next prompt: their
+/// `allowed-tools` allow what the mode alone would ask, their `disallowed-tools` deny. A deny or
+/// ask rule of the settings still wins over the first, as in Claude Code.
+#[derive(Debug, Clone, Default)]
+pub struct TurnRules(RuleSet);
+
+/// Where a refusal says the rules of [`TurnRules`] come from.
+const TURN_RULES: &str = "the skill invoked in this turn";
+
+impl TurnRules {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 /// The auto memory folder, as named and with its symbolic links resolved: a call reaches a note
 /// only when both agree.
 #[derive(Debug, Clone)]
@@ -388,20 +403,53 @@ impl Policy {
         })
     }
 
+    /// The rules of `allowed` and `disallowed`, the `allowed-tools` and `disallowed-tools` of the
+    /// skills invoked in a turn, for [`Self::check_turn`].
+    pub fn turn_rules(&self, allowed: &[String], disallowed: &[String]) -> TurnRules {
+        let anchor = self.workspace.cwd();
+        let mut rules = RuleSet::default();
+        for (behavior, values) in [(Behavior::Allow, allowed), (Behavior::Deny, disallowed)] {
+            rules.extend(
+                values
+                    .iter()
+                    .flat_map(|value| split_entries(value))
+                    // Read as rules of the command line are: relative to the working directory.
+                    .filter_map(|text| {
+                        Rule::parse(behavior, Source::Cli, anchor.to_path_buf(), &text)
+                    }),
+            );
+        }
+        TurnRules(rules)
+    }
+
     pub fn check(&self, tool: &str, input: &Value) -> Decision {
-        self.check_in(tool, input, &self.workspace, None)
+        self.check_in(tool, input, &self.workspace, None, None)
     }
 
     /// [`Self::check`] for a session whose shell a `cd` moved to `current`: the relative paths
     /// of the call, a redirect target among them, are resolved there.
     pub fn check_at(&self, tool: &str, input: &Value, current: &Path) -> Decision {
-        self.check_planned(tool, input, current, None)
+        self.check_planned(tool, input, current, None, None)
     }
 
     /// [`Self::check_at`] for a call of `session`, which may read and write its own plan file.
     pub fn check_for(&self, session: &str, tool: &str, input: &Value, current: &Path) -> Decision {
         let plan = self.plan_files.get(session).map(PathBuf::as_path);
-        self.check_planned(tool, input, current, plan)
+        self.check_planned(tool, input, current, plan, None)
+    }
+
+    /// [`Self::check_for`] with the rules of the skills invoked in the turn of `session`.
+    pub fn check_turn(
+        &self,
+        session: &str,
+        tool: &str,
+        input: &Value,
+        current: &Path,
+        turn: &TurnRules,
+    ) -> Decision {
+        let plan = self.plan_files.get(session).map(PathBuf::as_path);
+        let turn = (!turn.is_empty()).then_some(&turn.0);
+        self.check_planned(tool, input, current, plan, turn)
     }
 
     fn check_planned(
@@ -410,10 +458,11 @@ impl Policy {
         input: &Value,
         current: &Path,
         plan: Option<&Path>,
+        turn: Option<&RuleSet>,
     ) -> Decision {
         match current == self.workspace.cwd() {
-            true => self.check_in(tool, input, &self.workspace, plan),
-            false => self.check_in(tool, input, &self.workspace.at(current), plan),
+            true => self.check_in(tool, input, &self.workspace, plan, turn),
+            false => self.check_in(tool, input, &self.workspace.at(current), plan, turn),
         }
     }
 
@@ -487,6 +536,7 @@ impl Policy {
         input: &Value,
         workspace: &Workspace,
         plan: Option<&Path>,
+        turn: Option<&RuleSet>,
     ) -> Decision {
         if let Some(broken) = &self.broken {
             return Decision::Deny(format!("{tool} is blocked: {broken}"));
@@ -508,7 +558,15 @@ impl Policy {
         }
         for behavior in [Behavior::Deny, Behavior::Ask] {
             for unit in &call.units {
-                let Some((rule, found)) = self.rules.hit(behavior, unit, input, workspace) else {
+                let hit = self
+                    .rules
+                    .hit(behavior, unit, input, workspace)
+                    .map(|(rule, found)| (rule, found, rule.source.label()))
+                    .or_else(|| {
+                        let (rule, found) = turn?.hit(behavior, unit, input, workspace)?;
+                        Some((rule, found, TURN_RULES))
+                    });
+                let Some((rule, found, from)) = hit else {
                     continue;
                 };
                 let reason = format!(
@@ -518,7 +576,7 @@ impl Policy {
                         _ => "needs approval from",
                     },
                     rule.text,
-                    rule.source.label(),
+                    from,
                     match found {
                         rule::Match::Unevaluable => ", which cannot be evaluated",
                         _ => "",
@@ -565,6 +623,7 @@ impl Policy {
         }
         for unit in units {
             if self.rules.allowed_by_rule(unit, input, workspace)
+                || turn.is_some_and(|turn| turn.allowed_by_rule(unit, input, workspace))
                 || (auto_allowed && self.sandbox.vouches_for(unit))
                 || (bash && self.reads_only(unit, &call, input, workspace))
             {

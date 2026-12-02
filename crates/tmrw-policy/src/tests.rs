@@ -1715,6 +1715,42 @@ fn a_monitor_script_is_judged_as_a_bash_command() {
     assert!(is_ask(&monitor(&policy, "tail -f log > /etc/passwd")));
 }
 
+#[test]
+fn the_rules_of_a_skill_of_the_turn_allow_what_the_mode_asks_and_deny_but_settings_win() {
+    let policy = make(
+        Mode::Default,
+        Rules {
+            ask: &["Bash(git push:*)"],
+            ..Rules::default()
+        },
+    );
+    let turn = policy.turn_rules(&["Bash(git:*) Edit".into()], &["WebFetch".into()]);
+    let check = |tool: &str, input: serde_json::Value| {
+        policy.check_turn("s", tool, &input, Path::new(CWD), &turn)
+    };
+    assert!(is_allow(&check("Bash", json!({ "command": "git status" }))));
+    assert!(is_allow(&check(
+        "Edit",
+        json!({ "file_path": "/work/app/a.rs" })
+    )));
+    assert!(is_ask(&check("Bash", json!({ "command": "git push" }))));
+    let Decision::Deny(reason) = check("WebFetch", json!({ "url": "https://a.dev" })) else {
+        panic!("WebFetch is denied for the turn");
+    };
+    assert!(
+        reason.contains("the skill invoked in this turn"),
+        "{reason}"
+    );
+    let none = policy.turn_rules(&[], &[]);
+    assert!(is_ask(&policy.check_turn(
+        "s",
+        "Bash",
+        &json!({ "command": "git commit -m x" }),
+        Path::new(CWD),
+        &none
+    )));
+}
+
 // --- Read-only commands ----------------------------------------------------------------------------
 
 #[test]

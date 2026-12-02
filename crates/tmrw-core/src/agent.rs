@@ -11,7 +11,8 @@ use tmrw_provider::{
     Usage,
 };
 use tmrw_tools::{
-    APPROVER, Approver, CALLER, Caller, Failure, Finished, OutputLimit, SHELF, ToolRegistry,
+    APPROVER, Approver, CALLER, Caller, Failure, Finished, OutputLimit, SHELF, SkillTurns,
+    ToolRegistry,
 };
 use tokio::sync::mpsc;
 
@@ -27,6 +28,7 @@ use crate::outputs::{OutputRoom, ToolOutputs};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
 use crate::stagger::{PrefixKey, Warmer};
+use crate::steering::TurnSteering;
 use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
 use crate::{
@@ -86,6 +88,9 @@ pub struct Core {
     /// The version of the system prompt, which the journal records for each session this opens.
     prompt_version: Option<Arc<str>>,
     reminders: Option<ReminderFactory>,
+    /// Where the skills invoked in a turn of the sessions this opens ask for an effort or a
+    /// model until the next prompt.
+    skill_turns: Option<SkillTurns>,
     hooks: tmrw_hooks::Hooks,
     /// How the sessions this opens start, for `SessionStart` or `PostModelSwitch` hooks; `None`
     /// fires neither.
@@ -104,7 +109,15 @@ impl Core {
             hooks: tmrw_hooks::Hooks::default(),
             start: None,
             reminders: None,
+            skill_turns: None,
         }
+    }
+
+    /// Where the skills invoked in a turn of each session this opens ask for an effort or a
+    /// model, for the requests of that turn. Subagents keep theirs.
+    pub fn with_skill_turns(mut self, turns: SkillTurns) -> Self {
+        self.skill_turns = Some(turns);
+        self
     }
 
     /// What the host tells the model of each session this opens as its turns go on (plan mode),
@@ -242,6 +255,7 @@ impl Core {
             warmer: None,
             caller,
             reported: 0,
+            steering: TurnSteering::new(self.skill_turns.clone()),
         };
         if let (Some(journal), Some(version)) = (&session.journal, &self.prompt_version) {
             tokio::spawn(journal.prompt_version(&session.id, version));
@@ -310,6 +324,8 @@ pub(crate) struct Session {
     pub(crate) hooks: SessionHooks,
     /// The turns that reports of monitors started since the last prompt.
     pub(crate) reported: u32,
+    /// The effort and the model the skills invoked in the turn ask for.
+    pub(crate) steering: TurnSteering,
 }
 
 /// The turns that reports of monitors may start with no prompt in between; past them the
@@ -674,7 +690,10 @@ impl Session {
                 true => Compaction::Off,
                 false => self.budget.compaction(),
             };
-            let request = self.request(self.history.request(), compaction);
+            let mut request = self.request(self.history.request(), compaction);
+            if let Some(model) = self.steering.model() {
+                model.clone_into(&mut request.model);
+            }
             let sent = CachedTail {
                 bytes: self.history.bytes(),
                 long: request.long_turn,
@@ -866,6 +885,9 @@ impl Session {
             if self.reminders.is_some() && self.provider.capabilities(&self.model).system_messages {
                 self.remind(Step::Results).await;
             }
+            // A skill loaded by these calls asks for its effort from the next call on.
+            self.steer();
+            self.sync_effort().await;
             if asked_to_end
                 && !failed
                 && let Some(end) = self
@@ -998,6 +1020,10 @@ impl Session {
     /// prompt of a new conversation follows the context message, which is written first, once;
     /// the history merges the two into one user message.
     pub(crate) async fn record_prompt(&mut self, text: String, images: Vec<ImageSource>) {
+        // What the skills of the last turn asked for ends, and the skill the prompt invokes
+        // asks for its own.
+        self.steering.prompted(&self.id.0);
+        self.steer();
         // A resumed conversation comes back with the effort its journal ended on, and the
         // session starts from the one it is asked for.
         self.sync_effort().await;
@@ -1045,6 +1071,13 @@ impl Session {
         for context in self.hooks.take_pending() {
             self.notice(SystemNotice::text(context, ClearAt::Never))
                 .await;
+        }
+    }
+
+    /// Reads what the skills of the turn ask for: their effort is due from the next call on.
+    fn steer(&mut self) {
+        if let Some(effort) = self.steering.read(&self.id.0, &self.model) {
+            self.effort.for_turn(effort);
         }
     }
 

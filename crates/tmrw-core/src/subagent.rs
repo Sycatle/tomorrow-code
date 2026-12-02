@@ -24,6 +24,7 @@ use crate::hooked::{HookAgent, SessionHooks};
 use crate::outputs::ToolOutputs;
 use crate::relay::Relay;
 use crate::stagger::{PrefixKey, Stagger};
+use crate::steering::TurnSteering;
 use crate::telemetry::CacheLedger;
 use crate::{Event, Journal, SessionId, ToolOutputBudget};
 
@@ -305,6 +306,7 @@ impl SubagentRunner for Subagents {
             reads_images: capabilities.images,
             relay: Relay::new(&self.context.relay),
             warmer: None,
+            steering: TurnSteering::default(),
             caller,
             reported: 0,
         };

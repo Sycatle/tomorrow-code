@@ -18,8 +18,8 @@ use tmrw_policy::{
 use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::{Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
 use tmrw_tools::{
-    Answer, ApprovedMode, Bash, CALLER, Caller, Failure, OutputLimit, Question, Tool, Topic,
-    WorkingDirs, ask_user,
+    Answer, ApprovedMode, Bash, CALLER, Caller, Failure, OutputLimit, Question, SkillTurns, Tool,
+    Topic, WorkingDirs, ask_user,
 };
 
 use super::hooks::{CallHooks, ToolHooks, cwd_changed, replaced_output, with_reminders};
@@ -98,6 +98,9 @@ pub struct Permissions {
     planning: Arc<AtomicBool>,
     /// What the MCP servers read as the roots of the session, kept to the working directories.
     roots: Arc<OnceLock<tmrw_mcp::Roots>>,
+    /// The tools the skills invoked in each conversation's turn allow and deny until its next
+    /// prompt.
+    skill_turns: SkillTurns,
 }
 
 /// What the `sandbox` settings came to on this machine.
@@ -210,7 +213,14 @@ impl Permissions {
             dirs: Arc::new(WorkingDirs::new(cwd.to_path_buf())),
             planning,
             roots: Arc::default(),
+            skill_turns: SkillTurns::default(),
         }
+    }
+
+    /// Where the skills invoked in a turn grant and deny tools until the next prompt: the `Skill`
+    /// tool, the commands the person types and the core tell it.
+    pub fn skill_turns(&self) -> SkillTurns {
+        self.skill_turns.clone()
     }
 
     /// The root of the project, where its settings files are.
@@ -534,10 +544,18 @@ impl Permissions {
             .unwrap_or_default();
         let current = self.dirs.current(&session);
         // The decision is taken before the wait: the lock is never held across it.
-        let decision = self
-            .read()
-            .policy
-            .check_for(&session, tool, &input, &current);
+        let turn = self.skill_turns.current(&session);
+        let decision = {
+            let live = self.read();
+            match turn.allowed().is_empty() && turn.disallowed().is_empty() {
+                true => live.policy.check_for(&session, tool, &input, &current),
+                false => {
+                    let rules = live.policy.turn_rules(turn.allowed(), turn.disallowed());
+                    live.policy
+                        .check_turn(&session, tool, &input, &current, &rules)
+                }
+            }
+        };
         match (decision, verdict) {
             (Decision::Deny(reason), _) => return Err(format!("{DENIED_PREFIX} {reason}.")),
             (Decision::Ask(ask), ToolVerdict::Allow) if ask.kind() == AskKind::Mode => {}

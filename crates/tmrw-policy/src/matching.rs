@@ -56,6 +56,10 @@ impl RuleSet {
         self.0.extend(rules);
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The `WebFetch(domain:...)` rules of one behavior.
     pub(crate) fn fetch_domains(&self, behavior: Behavior) -> impl Iterator<Item = &str> {
         self.0

@@ -75,7 +75,7 @@ fn skills_come_from_the_user_and_the_project_with_the_project_first_on_a_clash()
     assert_eq!(description("pdf"), "Project PDFs");
     assert_eq!(description("plain"), "# Title");
     assert_eq!(description("zeta"), "Last one When asked");
-    let tool = Skill::new(skills, Arc::new(Echo));
+    let tool = Skill::new(skills, Arc::new(Echo), SkillTurns::default());
     let description = tool.spec().description;
     assert!(
         description.starts_with("Invoke a skill.\n\n"),
@@ -225,7 +225,7 @@ async fn a_call_returns_the_instructions_with_the_arguments() {
         "Status: !`git status`\n",
     );
     let skills = Skills::load(&ExtensionRoots::new(project.path(), &[]));
-    let tool = Skill::new(skills, Arc::new(Echo));
+    let tool = Skill::new(skills, Arc::new(Echo), SkillTurns::default());
 
     let fix = tool
         .call_content(json!({ "skill": "/fix", "args": "42" }))
@@ -359,4 +359,48 @@ fn hooks_of_a_definition_under_a_folder_are_held_back() {
     assert_eq!(held, [local.join("guard/SKILL.md")]);
     assert!(skills.find("guard").unwrap().hooks().is_none());
     assert!(skills.gated().is_empty());
+}
+
+#[tokio::test]
+async fn a_loaded_skill_grants_its_tools_effort_and_model_for_the_turn() {
+    let project = tempfile::tempdir().unwrap();
+    let local = project.path().join(".claude/skills");
+    write(
+        &local,
+        "ship",
+        "---\nallowed-tools: Bash(git push:*) Read\ndisallowed-tools: [Write]\neffort: LOW\n\
+         model: haiku\nshell: powershell\n---\nShip: !`git status`\n",
+    );
+    write(
+        &local,
+        "inherit",
+        "---\ndisallowedTools: Edit\neffort: 31999\nmodel: inherit\n---\nGo.\n",
+    );
+    let skills = Skills::load(&ExtensionRoots::new(project.path(), &[]));
+    let turns = SkillTurns::default();
+    let tool = Skill::new(skills.clone(), Arc::new(Echo), turns.clone());
+
+    let ship = skills.find("ship").unwrap().for_the_turn();
+    assert_eq!(ship.allowed(), ["Bash(git push:*)", "Read"]);
+    assert_eq!(ship.disallowed(), ["Write"]);
+    assert_eq!(ship.steering().effort, Some(tmrw_provider::Effort::Low));
+    assert_eq!(ship.steering().model.as_deref(), Some("haiku"));
+    let inherit = skills.find("inherit").unwrap().for_the_turn();
+    assert_eq!(inherit.disallowed(), ["Edit"]);
+    assert_eq!(inherit.steering(), &Steering::default());
+
+    // `shell: powershell` runs through Bash, as Claude Code does without its PowerShell tool.
+    let text = crate::CALLER
+        .scope(
+            crate::Caller {
+                session: "s1".into(),
+                ..crate::Caller::default()
+            },
+            tool.call(json!({ "skill": "ship" })),
+        )
+        .await
+        .unwrap();
+    assert!(text.ends_with("Ship: ran git status\n"), "{text}");
+    assert_eq!(turns.current("s1"), ship);
+    assert_eq!(turns.current("s2"), TurnGrants::default());
 }

@@ -8,11 +8,13 @@ mod body;
 mod plugin;
 mod slash;
 mod tool;
+mod turn;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
+use tmrw_provider::Effort;
 
 use crate::plugin::{PluginParts, PluginVars};
 use crate::task::{Field, parse_header, split_top_level};
@@ -20,6 +22,7 @@ use crate::task::{Field, parse_header, split_top_level};
 pub use body::{Injector, Refusal};
 pub use slash::Expansion;
 pub use tool::{LoadedSkill, Skill};
+pub use turn::{SkillTurns, Steering, TurnGrants};
 
 /// Claude Code cuts the listing of a skill (`description` and `when_to_use`) at this length.
 const MAX_LISTING_CHARS: usize = 1_536;
@@ -47,8 +50,15 @@ pub struct SkillDef {
     user_invocable: bool,
     /// `arguments`: the names `$name` stands for, in the order of the arguments.
     arguments: Vec<String>,
-    /// `allowed-tools`: the permission rules a call of the skill grants.
+    /// `allowed-tools`: the permission rules a call of the skill grants, its `!` commands and
+    /// the rest of the turn.
     allowed_tools: Vec<String>,
+    /// `disallowed-tools`: the rules that deny tools for the rest of the turn.
+    disallowed_tools: Vec<String>,
+    /// `effort`: the reasoning effort of the rest of the turn.
+    effort: Option<Effort>,
+    /// `model`: the model of the rest of the turn; `inherit`, or none, keeps the session's.
+    model: Option<String>,
     /// The `hooks` of the frontmatter, as JSON: they run once the skill is invoked.
     hooks: Option<Value>,
     /// Another name it answers to: a plugin skill's own `name`, beside the one its folder gives.
@@ -103,6 +113,13 @@ impl SkillDef {
             user_invocable: flag("user-invocable").unwrap_or(true),
             arguments: list_of("arguments"),
             allowed_tools: list_of("allowed-tools"),
+            disallowed_tools: match fields.contains_key("disallowed-tools") {
+                true => list_of("disallowed-tools"),
+                false => list_of("disallowedTools"),
+            },
+            // An effort Claude Code does not know is dropped; tmrw takes no number of tokens.
+            effort: text_of("effort").and_then(|effort| effort.parse().ok()),
+            model: text_of("model").filter(|model| !model.eq_ignore_ascii_case("inherit")),
             hooks: crate::yaml::nested(&header, "hooks"),
             alias: None,
             plugin: None,
@@ -150,6 +167,19 @@ impl SkillDef {
 
     pub fn hooks(&self) -> Option<&Value> {
         self.hooks.as_ref()
+    }
+
+    /// What invoking it changes for the rest of the turn: the tools it allows and denies, its
+    /// effort and its model.
+    pub fn for_the_turn(&self) -> TurnGrants {
+        TurnGrants::new(
+            self.allowed_tools.clone(),
+            self.disallowed_tools.clone(),
+            Steering {
+                effort: self.effort,
+                model: self.model.clone(),
+            },
+        )
     }
 
     /// Claude Code asks before the model loads a skill that grants tools or adds hooks: what it

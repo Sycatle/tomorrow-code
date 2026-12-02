@@ -227,6 +227,8 @@ pub(super) struct Template {
     pub reminders: ReminderFactory,
     /// The hooks of the settings files.
     pub hooks: tmrw_hooks::Hooks,
+    /// What the skills invoked in a turn change until the next prompt.
+    pub skill_turns: tmrw_tools::SkillTurns,
 }
 
 impl Template {
@@ -247,6 +249,7 @@ impl Template {
         .with_context(self.context_policy.clone())
         .with_prompt_version(&self.framing.prompt_version(model))
         .with_reminders(self.reminders.clone())
+        .with_skill_turns(self.skill_turns.clone())
         .with_hooks(self.hooks.clone());
         match opening {
             Opening::Environment => core.with_environment(self.environment.render()),

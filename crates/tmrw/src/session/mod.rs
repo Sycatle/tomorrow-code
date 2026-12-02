@@ -427,6 +427,7 @@ impl Harness {
             guard.hooks().clone(),
             project_root.clone(),
             services.mcp_control().roster(),
+            permissions.skill_turns(),
         );
         // Plan mode: its files beside the user's settings, as Claude Code's are in `~/.claude`.
         let plans_dir = tmrw_dir.as_ref().map(|dir| dir.join("plans"));
@@ -525,6 +526,7 @@ impl Harness {
                 context_policy,
                 reminders,
                 hooks: guard.hooks().clone(),
+                skill_turns: permissions.skill_turns(),
             },
             journal: env.journal.clone(),
             cwd: cwd.clone(),

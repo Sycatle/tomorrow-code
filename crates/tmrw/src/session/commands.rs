@@ -7,7 +7,7 @@ use std::sync::Arc;
 use futures::future::BoxFuture;
 use tmrw_hooks::{HookEvent, Hooks};
 use tmrw_mcp::Roster;
-use tmrw_tools::{Expansion, Skills};
+use tmrw_tools::{Expansion, SkillTurns, Skills};
 use tmrw_tui::{Expanded, SlashCommands};
 
 use super::hooks::PromptExpansion;
@@ -22,6 +22,9 @@ pub struct SessionCommands {
     root: PathBuf,
     /// The servers whose prompts are commands too.
     mcp: Roster,
+    /// Where a skill the person invokes grants its tools, its effort and its model for the turn
+    /// its prompt opens.
+    turns: SkillTurns,
 }
 
 impl SessionCommands {
@@ -31,6 +34,7 @@ impl SessionCommands {
         hooks: Hooks,
         root: PathBuf,
         mcp: Roster,
+        turns: SkillTurns,
     ) -> Self {
         Self {
             skills,
@@ -38,6 +42,7 @@ impl SessionCommands {
             hooks,
             root,
             mcp,
+            turns,
         }
     }
 
@@ -71,11 +76,14 @@ impl SessionCommands {
                 Err(message) => return Expansion::Local(message),
             }
         }
-        match self
+        let expansion = self
             .skills
             .expand(prompt, session, self.shell.as_ref())
-            .await
-        {
+            .await;
+        if let (Expansion::Prompt(_), Some((def, _))) = (&expansion, self.skills.invoked(prompt)) {
+            self.turns.typed(session, def.for_the_turn());
+        }
+        match expansion {
             Expansion::Prompt(text) if !context.is_empty() => Expansion::Prompt(
                 std::iter::once(text)
                     .chain(context)

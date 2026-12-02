@@ -2811,6 +2811,109 @@ async fn a_prompt_that_names_a_skill_loads_it_and_init_lists_skills_and_commands
 }
 
 #[tokio::test]
+async fn a_typed_skill_grants_its_allowed_tools_for_the_turn_it_opens() {
+    let sandbox = Sandbox::new();
+    let skill = sandbox.work().join(".claude/skills/make/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(
+        &skill,
+        "---\ndescription: Makes\nallowed-tools: Bash(touch:*)\n---\nMake the marker.\n",
+    )
+    .unwrap();
+    let marker = sandbox.work().join("created.txt");
+    let provider = Scripted::new(touch_script(&marker));
+
+    let outcome = sandbox.run(&["/make"], &provider).await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert!(
+        marker.exists(),
+        "the skill allowed the command for its turn"
+    );
+}
+
+#[tokio::test]
+async fn a_loaded_skill_allows_denies_and_picks_the_model_for_the_rest_of_the_turn() {
+    let sandbox = Sandbox::new();
+    let skill = sandbox.work().join(".claude/skills/make/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(
+        &skill,
+        "---\ndescription: Makes\nallowed-tools: Bash(touch:*)\ndisallowed-tools: Read\n\
+         model: haiku\n---\nMake the marker.\n",
+    )
+    .unwrap();
+    let marker = sandbox.work().join("created.txt");
+    let read = sandbox.work().join("notes.txt");
+    std::fs::write(&read, "notes").unwrap();
+    let provider = Scripted::new(vec![
+        tool_reply("toolu_1", "Skill", json!({ "skill": "make" })),
+        tool_reply(
+            "toolu_2",
+            "Bash",
+            json!({ "command": format!("touch {}", marker.display()) }),
+        ),
+        tool_reply(
+            "toolu_3",
+            "Read",
+            json!({ "file_path": read.display().to_string() }),
+        ),
+        text_reply("done"),
+    ]);
+
+    let outcome = sandbox
+        .run(
+            &[
+                "make it",
+                "--model",
+                "claude-opus-5-5",
+                "--allowedTools",
+                "Skill(make)",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ],
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert!(marker.exists(), "the skill allowed the command");
+    let requests = provider.requests();
+    let models = requests
+        .iter()
+        .map(|request| request.model.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        models,
+        [
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+            "claude-haiku-5-5",
+            "claude-haiku-5-5"
+        ]
+    );
+    let lines = outcome.claude_lines();
+    let denied = lines
+        .iter()
+        .flat_map(|line| {
+            line["message"]["content"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .find(|block| block["tool_use_id"] == "toolu_3")
+        .unwrap();
+    assert_eq!(denied["is_error"], true);
+    assert!(
+        denied["content"]
+            .to_string()
+            .contains("the skill invoked in this turn"),
+        "{denied}"
+    );
+}
+
+#[tokio::test]
 async fn a_read_only_command_of_a_skill_runs_without_allowed_tools_as_in_claude_code() {
     let sandbox = Sandbox::new();
     let skill = sandbox
