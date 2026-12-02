@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::config::{self, Declared, Paths, Scope};
+use crate::config::{self, Choices, Declared, Paths, Scope};
 use crate::connect::{Connected, connect};
 use crate::output;
 use crate::server::{Changes, Server, Supervisor};
@@ -58,7 +58,7 @@ pub(crate) struct Limits {
 }
 
 impl Limits {
-    fn from_env(env: &HashMap<String, String>) -> Self {
+    pub(crate) fn from_env(env: &HashMap<String, String>) -> Self {
         let number = |key: &str| env.get(key).and_then(|value| value.parse::<u64>().ok());
         Self {
             startup_timeout: number("MCP_TIMEOUT")
@@ -113,6 +113,7 @@ impl Manager {
             settings.strict,
             &settings.env,
         )?;
+        let choices = Choices::load(&settings.paths);
         let limits = Limits::from_env(&settings.env);
         let delays: Arc<[Duration]> = settings.reconnect_delays.into();
         let changes = Changes::new();
@@ -138,6 +139,11 @@ impl Manager {
             };
             let prefix = normalize(&name);
             let server = match transport {
+                _ if choices.keeps_off(&name, scope) => Arc::new(Server::disabled_at_start(
+                    name.clone(),
+                    scope,
+                    changes.clone(),
+                )),
                 Err(error) => failed(error),
                 Ok(_) if prefix.contains("__") || prefix.ends_with('_') => failed(format!(
                     "its name becomes `{prefix}` in the names of its tools, where `__` ends the \

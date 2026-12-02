@@ -1,7 +1,7 @@
 //! Where MCP servers are declared, as Claude Code does: `.mcp.json` of the project, `mcpServers`
 //! of `~/.claude.json` (global, and per project), and `--mcp-config`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
@@ -43,25 +43,54 @@ impl Scope {
     }
 }
 
-/// Where the files live: the project directory and `~/.claude.json`, or `$CLAUDE_CONFIG_DIR/.claude.json`.
+/// Where the files live: the project directory, `~/.claude.json` and `~/.claude/settings.json`, or
+/// both in `$CLAUDE_CONFIG_DIR`.
 #[derive(Debug, Clone)]
 pub struct Paths {
-    pub cwd: PathBuf,
+    pub(crate) cwd: PathBuf,
     /// `None` leaves the user and local scopes empty.
-    pub claude_json: Option<PathBuf>,
+    pub(crate) claude_json: Option<PathBuf>,
+    /// The user's `settings.json` of Claude Code.
+    user_settings: Option<PathBuf>,
 }
 
 impl Paths {
-    /// `$CLAUDE_CONFIG_DIR/.claude.json` when the variable is set, else `~/.claude.json`.
+    /// `$CLAUDE_CONFIG_DIR/.claude.json` and `$CLAUDE_CONFIG_DIR/settings.json` when the variable
+    /// is set, else `~/.claude.json` and `~/.claude/settings.json`.
     pub fn from_env(cwd: PathBuf, env: &HashMap<String, String>) -> Self {
-        let dir = env
-            .get("CLAUDE_CONFIG_DIR")
-            .or_else(|| env.get("HOME"))
-            .filter(|dir| !dir.is_empty());
+        let set = |key: &str| env.get(key).filter(|dir| !dir.is_empty()).map(Path::new);
+        let (claude_json, user_settings) = match (set("CLAUDE_CONFIG_DIR"), set("HOME")) {
+            (Some(dir), _) => (
+                Some(dir.join(".claude.json")),
+                Some(dir.join("settings.json")),
+            ),
+            (None, Some(home)) => (
+                Some(home.join(".claude.json")),
+                Some(home.join(".claude").join("settings.json")),
+            ),
+            (None, None) => (None, None),
+        };
         Self {
             cwd,
-            claude_json: dir.map(|dir| Path::new(dir).join(".claude.json")),
+            claude_json,
+            user_settings,
         }
+    }
+
+    /// The project's `.claude/settings.local.json`, private to the user.
+    fn local_settings(&self) -> PathBuf {
+        self.cwd.join(".claude").join("settings.local.json")
+    }
+
+    /// The settings files of Claude Code, the strongest first: local, project, user.
+    fn settings_files(&self) -> impl Iterator<Item = PathBuf> {
+        [
+            Some(self.local_settings()),
+            Some(self.cwd.join(".claude").join("settings.json")),
+            self.user_settings.clone(),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     /// The file a scope is written to.
@@ -224,42 +253,182 @@ pub(crate) fn write_server(
     let file = paths
         .file(scope)
         .ok_or_else(|| format!("no file for the {} scope", scope.name()))?;
-    let mut root = read_json(&file)?.unwrap_or_else(|| json!({}));
-    let Some(object) = root.as_object_mut() else {
-        return Err(format!("{}: not a JSON object", file.display()));
-    };
-    let holder = if scope == Scope::Local {
-        let project = paths.cwd.to_string_lossy().into_owned();
-        let projects = object
-            .entry("projects")
-            .or_insert_with(|| json!({}))
-            .as_object_mut()
-            .ok_or_else(|| format!("{}: \"projects\" is not an object", file.display()))?;
-        projects
-            .entry(project)
-            .or_insert_with(|| json!({}))
-            .as_object_mut()
-            .ok_or_else(|| format!("{}: the project entry is not an object", file.display()))?
-    } else {
-        object
-    };
-    let servers = holder
-        .entry("mcpServers")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or_else(|| format!("{}: \"mcpServers\" is not an object", file.display()))?;
-    let existed = match entry {
-        Some(entry) => servers.insert(name.to_string(), entry).is_some(),
-        None => servers.remove(name).is_some(),
-    };
     // A shared `.mcp.json` is created readable; `~/.claude.json` holds credentials and is private.
     let new_mode = if scope == Scope::Project {
         0o644
     } else {
         0o600
     };
-    save(&file, &root, new_mode).map_err(|error| format!("{}: {error}", file.display()))?;
-    Ok(existed)
+    edit(&file, new_mode, |object| {
+        let holder = if scope == Scope::Local {
+            let project = paths.cwd.to_string_lossy().into_owned();
+            let projects = object
+                .entry("projects")
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .ok_or("\"projects\" is not an object")?;
+            projects
+                .entry(project)
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .ok_or("the project entry is not an object")?
+        } else {
+            object
+        };
+        let servers = holder
+            .entry("mcpServers")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or("\"mcpServers\" is not an object")?;
+        Ok(match entry {
+            Some(entry) => servers.insert(name.to_string(), entry).is_some(),
+            None => servers.remove(name).is_some(),
+        })
+    })
+}
+
+/// The keys where Claude Code keeps the approvals and rejections of the `.mcp.json` servers.
+const PROJECT_CHOICES: [&str; 3] = [
+    "enabledMcpjsonServers",
+    "disabledMcpjsonServers",
+    "enableAllProjectMcpServers",
+];
+
+/// What the user chose about the servers of this project, where Claude Code stores it: the
+/// `.mcp.json` servers rejected (`disabledMcpjsonServers` of the settings files, or of the project
+/// entry of `~/.claude.json` where older versions kept it), and the servers cut with
+/// `/mcp disable` (`disabledMcpServers` of the project entry). tmrw asks no approval: a project
+/// server connects unless it was rejected.
+#[derive(Debug, Default)]
+pub(crate) struct Choices {
+    rejected: BTreeSet<String>,
+    disabled: BTreeSet<String>,
+}
+
+impl Choices {
+    /// Files that cannot be read count as choosing nothing.
+    pub(crate) fn load(paths: &Paths) -> Self {
+        let names = |value: Option<&Value>| -> Vec<String> {
+            value
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|name| name.as_str().map(String::from))
+                .collect()
+        };
+        let mut choices = Self::default();
+        let project = project_entry(paths);
+        for settings in paths
+            .settings_files()
+            .filter_map(|file| read_json(&file).ok().flatten())
+            .chain(project.clone())
+        {
+            choices
+                .rejected
+                .extend(names(settings.get("disabledMcpjsonServers")));
+        }
+        if let Some(project) = &project {
+            choices
+                .disabled
+                .extend(names(project.get("disabledMcpServers")));
+        }
+        choices
+    }
+
+    /// Whether the server stays off: a rejected `.mcp.json` server, or one cut with `/mcp disable`.
+    pub(crate) fn keeps_off(&self, name: &str, scope: Scope) -> bool {
+        self.disabled.contains(name) || (scope == Scope::Project && self.rejected.contains(name))
+    }
+}
+
+/// The entry of this project in `~/.claude.json`, under its path or its real path.
+fn project_entry(paths: &Paths) -> Option<Value> {
+    let root = read_json(paths.claude_json.as_deref()?).ok()??;
+    project_keys(paths)
+        .into_iter()
+        .find_map(|key| root["projects"].get(&key).cloned())
+}
+
+/// The names this project may have in `projects` of `~/.claude.json`.
+fn project_keys(paths: &Paths) -> Vec<String> {
+    let mut keys = vec![paths.cwd.to_string_lossy().into_owned()];
+    if let Ok(real) = paths.cwd.canonicalize() {
+        let real = real.to_string_lossy().into_owned();
+        if real != keys[0] {
+            keys.push(real);
+        }
+    }
+    keys
+}
+
+/// `claude mcp reset-project-choices`: forgets the approvals and rejections of the `.mcp.json`
+/// servers kept for this project, in the project entry of `~/.claude.json` and in
+/// `.claude/settings.local.json`. Returns the `.mcp.json` servers that other settings files still
+/// reject.
+pub(crate) fn reset_project_choices(paths: &Paths) -> Result<Vec<String>, String> {
+    let holds = |value: &Value| PROJECT_CHOICES.iter().any(|key| value.get(key).is_some());
+    if let Some(file) = &paths.claude_json
+        && project_entry(paths).is_some_and(|entry| holds(&entry))
+    {
+        edit(file, 0o600, |root| {
+            let Some(projects) = root.get_mut("projects").and_then(Value::as_object_mut) else {
+                return Ok(());
+            };
+            for key in project_keys(paths) {
+                if let Some(entry) = projects.get_mut(&key).and_then(Value::as_object_mut) {
+                    PROJECT_CHOICES.iter().for_each(|choice| {
+                        entry.remove(*choice);
+                    });
+                }
+            }
+            Ok(())
+        })
+        .map_err(|error| {
+            format!(
+                "legacy approvals in ~/.claude.json could not be cleared ({error}). Nothing was \
+                 changed."
+            )
+        })?;
+    }
+    let local = paths.local_settings();
+    if read_json(&local)
+        .ok()
+        .flatten()
+        .is_some_and(|value| holds(&value))
+    {
+        edit(&local, 0o644, |settings| {
+            PROJECT_CHOICES.iter().for_each(|choice| {
+                settings.remove(*choice);
+            });
+            Ok(())
+        })
+        .map_err(|error| {
+            format!(
+                "{error} (legacy approvals in ~/.claude.json were cleared; local settings were not)"
+            )
+        })?;
+    }
+    let choices = Choices::load(paths);
+    Ok(read_scope(paths, Scope::Project)?
+        .keys()
+        .filter(|name| choices.keeps_off(name, Scope::Project))
+        .cloned()
+        .collect())
+}
+
+/// Changes the JSON object of a file (an empty one when it does not exist) and saves it.
+fn edit<T>(
+    file: &Path,
+    new_mode: u32,
+    change: impl FnOnce(&mut Map<String, Value>) -> Result<T, &'static str>,
+) -> Result<T, String> {
+    let mut root = read_json(file)?.unwrap_or_else(|| json!({}));
+    let object = root
+        .as_object_mut()
+        .ok_or_else(|| format!("{}: not a JSON object", file.display()))?;
+    let result = change(object).map_err(|error| format!("{}: {error}", file.display()))?;
+    save(file, &root, new_mode).map_err(|error| format!("{}: {error}", file.display()))?;
+    Ok(result)
 }
 
 /// Replaces the file atomically, keeping its permissions (`new_mode` when it does not exist yet).

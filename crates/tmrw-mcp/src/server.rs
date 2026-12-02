@@ -100,6 +100,11 @@ impl Server {
         Self::with(name, scope, changes, Link::Failed(why))
     }
 
+    /// A server the user keeps off: rejected from `.mcp.json`, or cut with `/mcp disable`.
+    pub(crate) fn disabled_at_start(name: String, scope: Scope, changes: Changes) -> Self {
+        Self::with(name, scope, changes, Link::Disabled)
+    }
+
     fn with(name: String, scope: Scope, changes: Changes, link: Link) -> Self {
         Self {
             name,

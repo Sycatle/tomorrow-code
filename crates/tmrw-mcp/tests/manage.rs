@@ -395,3 +395,145 @@ async fn remove_needs_a_scope_when_the_name_is_in_several() {
         .await;
     assert_eq!(gone.err, "No MCP server found with name: db\n");
 }
+
+#[tokio::test]
+async fn reset_project_choices_forgets_the_local_choices_and_names_those_still_rejected() {
+    let project = Project::new();
+    let cwd = project.cwd();
+    std::fs::write(
+        cwd.join(".mcp.json"),
+        json!({ "mcpServers": {
+            "a": { "command": FAKE },
+            "b": { "command": FAKE },
+            "c": { "command": FAKE },
+        } })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::create_dir(cwd.join(".claude")).unwrap();
+    std::fs::write(
+        cwd.join(".claude/settings.local.json"),
+        json!({ "disabledMcpjsonServers": ["a"], "enabledMcpjsonServers": ["b"], "model": "x" })
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        cwd.join(".claude/settings.json"),
+        json!({ "disabledMcpjsonServers": ["c"] }).to_string(),
+    )
+    .unwrap();
+    let key = cwd.display().to_string();
+    std::fs::write(
+        project.user_file(),
+        json!({ "projects": { key.clone(): {
+            "enableAllProjectMcpServers": true,
+            "disabledMcpjsonServers": ["b"],
+            "disabledMcpServers": ["d"],
+        } } })
+        .to_string(),
+    )
+    .unwrap();
+
+    let reset = project.run(Command::ResetProjectChoices).await;
+    assert_eq!(reset.code, 0, "{}", reset.err);
+    assert_eq!(
+        reset.out,
+        "Project-scoped (.mcp.json) server approvals and rejections stored for this project have \
+         been reset.\n1 server (c) remains rejected by other settings and will not prompt.\n"
+    );
+    assert_eq!(
+        project.json(cwd.join(".claude/settings.local.json")),
+        json!({ "model": "x" })
+    );
+    assert_eq!(
+        project.json(project.user_file())["projects"][&key],
+        json!({ "disabledMcpServers": ["d"] })
+    );
+    // Nothing left to forget: the files are not touched.
+    let again = project.run(Command::ResetProjectChoices).await;
+    assert_eq!(again.code, 0, "{}", again.err);
+}
+
+#[tokio::test]
+async fn debug_shows_what_a_server_answered_or_why_it_failed() {
+    let project = Project::new();
+    project.add("good", Scope::Project).await;
+    project
+        .run(add(
+            "bad",
+            "/nonexistent/tmrw-server",
+            &[],
+            Scope::User,
+            Kind::Stdio,
+        ))
+        .await;
+
+    let good = project
+        .run(Command::Debug {
+            name: "good".into(),
+        })
+        .await;
+    assert_eq!(good.code, 0, "{}", good.err);
+    for line in [
+        "MCP server good\n",
+        "  Scope: Project config (shared via .mcp.json)\n",
+        "✓ Connected in ",
+        "  Server: fake 1 (protocol ",
+        "  Capabilities: tools, resources\n",
+        "  Tools (6): echo, pid, crash, big, fail, approve\n",
+        "  Resources (3): fake://notes, fake://logo, ui://fake/panel\n",
+    ] {
+        assert!(good.out.contains(line), "{line:?} in {}", good.out);
+    }
+
+    let bad = project.run(Command::Debug { name: "bad".into() }).await;
+    assert_eq!(bad.code, 1);
+    assert!(
+        bad.out
+            .contains("✗ Failed to connect: cannot start `/nonexistent/tmrw-server`"),
+        "{}",
+        bad.out
+    );
+    let missing = project
+        .run(Command::Debug {
+            name: "nope".into(),
+        })
+        .await;
+    assert_eq!(missing.err, "No MCP server found with name: nope\n");
+}
+
+#[tokio::test]
+async fn debug_shows_the_configuration_as_written_not_its_secrets() {
+    let project = Project::new();
+    let added = project
+        .run(Command::AddJson {
+            name: "web".into(),
+            json: json!({ "type": "http", "url": "http://127.0.0.1:9/mcp",
+                          "headers": { "Authorization": "Bearer ${TOKEN}" } })
+            .to_string(),
+            scope: Scope::Project,
+        })
+        .await;
+    assert_eq!(added.code, 0, "{}", added.err);
+    let env = HashMap::from([
+        (
+            "HOME".to_string(),
+            project.dir.path().join("home").display().to_string(),
+        ),
+        ("TOKEN".to_string(), "s3cret".to_string()),
+    ]);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let mut settings = Settings::new(project.cwd(), env);
+    settings.env.insert("MCP_TIMEOUT".into(), "2000".into());
+    run(
+        Command::Debug { name: "web".into() },
+        settings,
+        &mut out,
+        &mut err,
+    )
+    .await
+    .unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("Authorization: Bearer ${TOKEN}"), "{out}");
+    assert!(!out.contains("s3cret"), "{out}");
+}

@@ -5,6 +5,7 @@
 
 mod config;
 mod connect;
+mod debug;
 mod manage;
 mod manager;
 mod output;

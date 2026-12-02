@@ -1,5 +1,5 @@
-//! `tmrw mcp add | add-json | list | get | remove`, reading and writing the files and scopes of
-//! `claude mcp`.
+//! `tmrw mcp add | add-json | list | get | remove | reset-project-choices | debug`, reading and
+//! writing the files and scopes of `claude mcp`.
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -7,6 +7,7 @@ use std::io::{self, Write};
 use serde_json::{Value, json};
 
 use crate::config::{self, Scope};
+use crate::debug;
 use crate::manager::{Manager, Settings, Status};
 use crate::transport::{self, HttpServer, ServerTransport, SseServer, StdioServer};
 
@@ -110,6 +111,12 @@ pub enum Command {
         name: String,
         scope: Option<Scope>,
     },
+    /// Forgets the approvals and rejections of the `.mcp.json` servers of this project.
+    ResetProjectChoices,
+    /// Connects to one server and says what it answered.
+    Debug {
+        name: String,
+    },
 }
 
 /// Runs a command and returns the exit code: 0, or 1 with the reason on `err`.
@@ -137,6 +144,8 @@ pub async fn run(
         Command::List => return list(settings, out).await,
         Command::Get { name } => return get(settings, &name, out, err).await,
         Command::Remove { name, scope } => remove(&settings, &name, scope),
+        Command::ResetProjectChoices => reset_project_choices(&settings),
+        Command::Debug { name } => return debug::run(&settings, &name, out, err).await,
     };
     match result {
         Ok(message) => {
@@ -225,6 +234,26 @@ fn remove(settings: &Settings, name: &str, scope: Option<Scope>) -> Result<Strin
         scope.name(),
         modified(settings, scope)
     ))
+}
+
+fn reset_project_choices(settings: &Settings) -> Result<String, String> {
+    let rejected = config::reset_project_choices(&settings.paths)
+        .map_err(|error| format!("Failed to reset project choices: {error}"))?;
+    let mut message = "Project-scoped (.mcp.json) server approvals and rejections stored for this \
+                       project have been reset."
+        .to_string();
+    match rejected.as_slice() {
+        [] => {}
+        [one] => message.push_str(&format!(
+            "\n1 server ({one}) remains rejected by other settings and will not prompt."
+        )),
+        several => message.push_str(&format!(
+            "\n{} servers ({}) remain rejected by other settings and will not prompt.",
+            several.len(),
+            several.join(", ")
+        )),
+    }
+    Ok(message)
 }
 
 fn modified(settings: &Settings, scope: Scope) -> String {

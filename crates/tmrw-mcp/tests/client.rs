@@ -694,3 +694,31 @@ async fn wait_for_mcp_servers_waits_for_those_still_connecting() {
     );
     manager.shutdown().await;
 }
+
+#[tokio::test]
+async fn rejected_project_servers_and_those_disabled_with_mcp_disable_stay_off() {
+    let project = Project::new();
+    let log = project.dir.path().join("starts.log");
+    let logged = || stdio(json!({ "FAKE_MCP_LOG": log.display().to_string() }));
+    project.mcp_json(json!({ "rejected": logged(), "kept": logged() }));
+    std::fs::create_dir(project.cwd().join(".claude")).unwrap();
+    project.write(
+        &project.cwd().join(".claude/settings.json"),
+        json!({ "disabledMcpjsonServers": ["rejected"] }),
+    );
+    let cwd = project.cwd().display().to_string();
+    project.write(
+        &project.home().join(".claude.json"),
+        json!({
+            "mcpServers": { "cut": logged() },
+            "projects": { cwd: { "disabledMcpServers": ["cut"] } },
+        }),
+    );
+
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+    assert_eq!(manager.status("rejected"), Some(Status::Disabled));
+    assert_eq!(manager.status("cut"), Some(Status::Disabled));
+    assert_eq!(manager.status("kept"), Some(Status::Connected));
+    assert_eq!(starts(&log), 1);
+    manager.shutdown().await;
+}

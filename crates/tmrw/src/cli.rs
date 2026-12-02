@@ -572,6 +572,11 @@ pub enum McpCommand {
         #[arg(short, long, value_enum)]
         scope: Option<McpScope>,
     },
+    /// Reset all approved and rejected project-scoped (.mcp.json) servers within this project
+    ResetProjectChoices,
+    /// Connect to one server and show what it answers: version, capabilities, tools, resources,
+    /// prompts, or why it fails
+    Debug { name: String },
 }
 
 impl McpCommand {
@@ -605,6 +610,8 @@ impl McpCommand {
                 name,
                 scope: scope.map(Into::into),
             },
+            Self::ResetProjectChoices => tmrw_mcp::Command::ResetProjectChoices,
+            Self::Debug { name } => tmrw_mcp::Command::Debug { name },
         }
     }
 }
