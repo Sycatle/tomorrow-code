@@ -13,6 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::process::Command;
 
 use crate::edit_diff::EditWatch;
+use crate::memory_cap::MemoryCap;
 use crate::output_cap::OutputCap;
 use crate::shadow::ShadowRepo;
 use crate::shell::{DEFAULT_LIMIT, MAX_LIMIT, Shells, kill_group};
@@ -51,6 +52,8 @@ pub struct Bash {
     cap: OutputCap,
     /// Compares the files before and after a command (`bashEditDiffEnabled`).
     edits: Option<EditWatch>,
+    /// The memory cgroup every command joins (`CLAUDE_CODE_TOOL_MEMORY_LIMIT`).
+    memory: Option<Arc<MemoryCap>>,
 }
 
 impl Bash {
@@ -65,6 +68,7 @@ impl Bash {
             max_output_chars: DEFAULT_OUTPUT_CHARS,
             cap: OutputCap::default(),
             edits: None,
+            memory: None,
         }
     }
 
@@ -109,6 +113,15 @@ impl Bash {
     pub fn with_edit_diff(self, repo: ShadowRepo) -> Self {
         Self {
             edits: Some(EditWatch::new(repo)),
+            ..self
+        }
+    }
+
+    /// Every command, in the foreground, in the background or a monitor's, joins `cap` before
+    /// it runs: they share its memory.
+    pub fn with_memory_cap(self, cap: Arc<MemoryCap>) -> Self {
+        Self {
+            memory: Some(cap),
             ..self
         }
     }
@@ -232,6 +245,10 @@ impl Bash {
             }
         };
         command.current_dir(cwd);
+        let command = match &self.memory {
+            Some(cap) => cap.confine(command),
+            None => command,
+        };
         Ok((command, run, sandbox.cloned()))
     }
 

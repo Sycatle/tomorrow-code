@@ -46,7 +46,7 @@ use tmrw_mcp::Settings;
 use tmrw_provider::{Effort, Provider};
 use tmrw_store::Writer;
 use tmrw_tools::{
-    Checkpoints, DeferredAnnouncer, Expansion, ExtensionRoots, ShadowRepo, Skills,
+    Checkpoints, DeferredAnnouncer, Expansion, ExtensionRoots, MemoryCap, ShadowRepo, Skills,
     StructuredOutput, TaskBoards, Tool,
 };
 use tmrw_tui::{Level, McpServers, SessionHost, Shell, SlashCommands, Update, Workspace};
@@ -383,6 +383,7 @@ impl Harness {
         }
         let bash_length = env.vars.get("BASH_MAX_OUTPUT_LENGTH").cloned();
         let edit_diff = env.vars.get("CLAUDE_CODE_BASH_EDIT_DIFF").cloned();
+        let memory_limit = env.vars.get("CLAUDE_CODE_TOOL_MEMORY_LIMIT").cloned();
         let tasks = subagents::TaskTools::from_vars(&env.vars);
         let subagent_defaults = subagents::SubagentDefaults::from_vars(&env.vars);
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
@@ -441,6 +442,15 @@ impl Harness {
         let bash = match env_file {
             Some(file) => bash.with_env_file(file),
             None => bash,
+        };
+        // One memory cgroup for all the commands; without it, they run uncapped.
+        let bash = match MemoryCap::from_env(memory_limit.as_deref()) {
+            Ok(Some(cap)) => bash.with_memory_cap(cap),
+            Ok(None) => bash,
+            Err(why) => {
+                tracing::debug!("CLAUDE_CODE_TOOL_MEMORY_LIMIT: commands run uncapped: {why}");
+                bash
+            }
         };
         let tool_output = tool_output_budget(&env.cwd, tmrw_dir.as_deref(), bash_chars, warnings);
         let context_policy = ContextPolicy {
