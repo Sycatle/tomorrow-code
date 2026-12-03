@@ -13,11 +13,27 @@ const OPENING: &str = "<system-reminder>\n# Environment\n";
 const OLD_OPENING: &str = "<system-reminder>\n# environment\n";
 const CLOSING: &str = "\n</system-reminder>\n";
 
+/// What Claude Code 2.1.330 tells an agent in a worktree of its own, under its working directory.
+const IN_WORKTREE: [&str; 2] = [
+    "This is a git worktree \u{2014} an isolated copy of the repository. Run all commands from \
+     this directory. Do NOT `cd` to the original repository root.",
+    "The git stash stack is shared with the main checkout and all other worktrees, and other \
+     Claude sessions may push or pop it concurrently. Never use bare `git stash` / `git stash \
+     pop` \u{2014} you could pop another session's changes. Prefer a temporary WIP commit to set \
+     work aside; if you must stash, use `git stash push -u -m \"<unique-tag>\"`, immediately \
+     capture your entry's SHA via `git stash list --format='%H %gs'`, restore with `git stash \
+     apply <sha>` (not pop), and afterwards drop the entry, re-finding its current \
+     `stash@{n}` by tag first.",
+];
+
 /// What the environment block says. A plain record: [`Surroundings::probe`] reads it from the
 /// machine, a test writes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Surroundings {
     pub cwd: String,
+    /// Whether `cwd` is a git worktree a subagent works in (`isolation: "worktree"`), apart
+    /// from the checkout the session was launched in.
+    pub worktree: bool,
     /// Where the `HEAD` of the repository that holds `cwd` points; `None` out of one.
     pub git: Option<GitHead>,
     /// The working directories beside `cwd`: `permissions.additionalDirectories`, then `--add-dir`.
@@ -45,6 +61,7 @@ impl Surroundings {
     pub fn probe(cwd: &Path, shell: Option<&str>) -> Self {
         Self {
             cwd: cwd.display().to_string(),
+            worktree: false,
             git: GitHead::of(cwd),
             additional: Vec::new(),
             platform: match std::env::consts::OS {
@@ -119,16 +136,21 @@ fn utc_date(at: SystemTime) -> String {
 /// The environment block of a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Environment {
+    surroundings: Surroundings,
     text: String,
 }
 
 impl Environment {
     /// The block that says `surroundings`, in the words of Claude Code 2.1.330.
     pub fn new(surroundings: &Surroundings) -> Self {
-        let mut lines = vec![
-            format!("Primary working directory: {}", surroundings.cwd),
-            format!("Is a git repository: {}", surroundings.git.is_some()),
-        ];
+        let mut lines = vec![format!("Primary working directory: {}", surroundings.cwd)];
+        if surroundings.worktree {
+            lines.extend(IN_WORKTREE.map(str::to_owned));
+        }
+        lines.push(format!(
+            "Is a git repository: {}",
+            surroundings.git.is_some()
+        ));
         match &surroundings.git {
             Some(GitHead::Branch(branch)) => lines.push(format!("Current branch: {branch}")),
             Some(GitHead::Detached) => lines.push("Current branch: HEAD (detached)".to_owned()),
@@ -168,7 +190,21 @@ impl Environment {
         text.push_str(&surroundings.date);
         text.push('.');
         text.push_str(CLOSING);
-        Self { text }
+        Self {
+            surroundings: surroundings.clone(),
+            text,
+        }
+    }
+
+    /// This block for an agent that works in the git worktree `path`: its working directory and
+    /// branch are the worktree's, and the block says it is one; the other lines stay.
+    pub fn in_worktree(&self, path: &Path) -> Self {
+        Self::new(&Surroundings {
+            cwd: path.display().to_string(),
+            worktree: true,
+            git: GitHead::of(path),
+            ..self.surroundings.clone()
+        })
     }
 
     /// The text of the block, which the session writes once, at its start.
@@ -192,6 +228,7 @@ mod tests {
     fn surroundings() -> Surroundings {
         Surroundings {
             cwd: "/work/project".into(),
+            worktree: false,
             git: Some(GitHead::Branch("main".into())),
             additional: Vec::new(),
             platform: "linux".into(),
@@ -270,6 +307,42 @@ mod tests {
         )
         .unwrap();
         assert_eq!(GitHead::of(&worktree), Some(GitHead::Detached));
+    }
+
+    #[test]
+    fn in_a_worktree_the_block_says_so_under_its_directory_and_names_its_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let worktree = dir.path().join("wt");
+        let admin = dir.path().join("admin");
+        std::fs::create_dir_all(&admin).unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(admin.join("HEAD"), "ref: refs/heads/worktree-agent-a1\n").unwrap();
+        std::fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", admin.display()),
+        )
+        .unwrap();
+        let launched = Environment::new(&Surroundings {
+            additional: vec!["/work/shared".into()],
+            ..surroundings()
+        });
+
+        let isolated = launched.in_worktree(&worktree);
+        let text = isolated.render();
+        let opening = format!(
+            " - Primary working directory: {}\n - This is a git worktree \u{2014} an isolated \
+             copy of the repository. Run all commands from this directory. Do NOT `cd` to the \
+             original repository root.\n - The git stash stack is shared",
+            worktree.display()
+        );
+        assert!(text.contains(&opening), "{text}");
+        assert!(text.contains(
+            "re-finding its current `stash@{n}` by tag first.\n - Is a git repository: true\n \
+             - Current branch: worktree-agent-a1\n - Additional working directories:\n  - \
+             /work/shared\n - Platform: linux\n"
+        ));
+        assert!(text.ends_with("Today's date is 2026-12-02.\n</system-reminder>\n"));
+        assert!(!launched.render().contains("worktree"));
     }
 
     #[test]

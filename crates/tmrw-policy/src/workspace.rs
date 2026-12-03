@@ -54,6 +54,17 @@ pub(crate) struct Workspace {
     /// What no mode but bypass lets a file tool change without asking: the list of the sandbox,
     /// for the directories as given and for where symlinks lead.
     protected: Vec<ProtectedPaths>,
+    /// The git worktree the session works in, if it entered one: under it, only the protected
+    /// paths of the worktree count, since it may lie in a protected folder of the project
+    /// (`.claude/worktrees`).
+    worktree: Option<Worktree>,
+}
+
+/// A worktree, as given and with symlinks resolved, with its own protected paths.
+#[derive(Debug, Clone)]
+struct Worktree {
+    roots: DirectorySet,
+    protected: Vec<ProtectedPaths>,
 }
 
 impl Workspace {
@@ -87,6 +98,7 @@ impl Workspace {
             added: Vec::new(),
             read: DirectorySet::default(),
             protected,
+            worktree: None,
         };
         workspace.admit(cwd, Writable::Yes);
         workspace
@@ -187,11 +199,49 @@ impl Workspace {
         }
     }
 
+    /// This workspace for a session in the git worktree `worktree` (absolute): the worktree is
+    /// its working directory in place of the one the session was launched in, the directories
+    /// added to the session stay, and under the worktree its own protected paths count.
+    pub(crate) fn in_worktree(&self, worktree: &Path) -> Self {
+        let cwd = std::path::absolute(&self.cwd).unwrap_or_else(|_| self.cwd.clone());
+        let launched = [path::resolve(&cwd), cwd];
+        let moved = |set: &DirectorySet| {
+            let mut moved = DirectorySet::default();
+            moved.add(worktree);
+            for directory in &set.0 {
+                if !launched.contains(directory) && !moved.0.contains(directory) {
+                    moved.0.push(directory.clone());
+                }
+            }
+            moved
+        };
+        let mut roots = DirectorySet::default();
+        roots.add(worktree);
+        let protected = roots
+            .0
+            .iter()
+            .filter_map(|root| ProtectedPaths::for_project(root, self.home.as_deref(), None).ok())
+            .collect();
+        Self {
+            cwd: worktree.to_path_buf(),
+            current: None,
+            working: moved(&self.working),
+            writable: moved(&self.writable),
+            worktree: Some(Worktree { roots, protected }),
+            ..self.clone()
+        }
+    }
+
     /// Whether a file tool must ask before changing `requested`, or what it leads to.
     pub(crate) fn is_protected(&self, requested: &Path, resolved: &Path) -> bool {
-        self.protected
+        [requested, resolved]
             .iter()
-            .any(|known| known.covers(requested) || known.covers(resolved))
+            .any(|path| match &self.worktree {
+                Some(worktree) if worktree.roots.contains(path) => {
+                    worktree.protected.iter().any(|known| known.covers(path))
+                }
+                _ => self.protected.iter().any(|known| known.covers(path)),
+            })
     }
 
     pub(crate) fn in_working_directories(&self, path: &Path) -> bool {

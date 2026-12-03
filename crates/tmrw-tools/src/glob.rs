@@ -11,8 +11,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
 
+use crate::WorkingDirs;
 use crate::file_tree::FileTree;
 use crate::walk::resolve;
+use crate::workdir::BaseDir;
 use crate::{Tool, parse_input};
 
 const MAX_RESULTS: usize = 100;
@@ -35,7 +37,7 @@ grepping, use the Task tool instead (if available)";
 /// so that a glob after the first reads again only the folders that changed.
 #[derive(Clone)]
 pub struct Glob {
-    cwd: PathBuf,
+    base: BaseDir,
     options: Options,
     index: Arc<Mutex<Index>>,
 }
@@ -180,7 +182,7 @@ impl Glob {
     /// default.
     pub fn new(cwd: PathBuf) -> Self {
         Self {
-            cwd,
+            base: BaseDir::Fixed(cwd),
             options: Options {
                 hidden: true,
                 no_ignore: true,
@@ -215,8 +217,17 @@ impl Glob {
         }
     }
 
+    /// Searches from the root of the calling session in `dirs`: its worktree when it works in
+    /// one, else the directory it was launched in. The folders read stay shared.
+    pub fn with_dirs(self, dirs: Arc<WorkingDirs>) -> Self {
+        Self {
+            base: BaseDir::Sessions(dirs),
+            ..self
+        }
+    }
+
     fn find(&self, input: Input) -> Result<String, String> {
-        let cwd = std::path::absolute(&self.cwd)
+        let cwd = std::path::absolute(self.base.of_caller())
             .map_err(|err| format!("Cannot resolve the search path: {err}"))?;
         let given = input.path.clone().unwrap_or_default();
         let root = std::path::absolute(resolve(&cwd, input.path))

@@ -29,9 +29,33 @@ pub(crate) fn absolute_all(paths: &[PathBuf]) -> Result<Vec<PathBuf>, NotAbsolut
     paths.iter().map(|path| absolute(path)).collect()
 }
 
+/// A git worktree a session works in: where it is, and the git directory of its repository,
+/// where a commit made in the worktree writes. Both absolute.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Worktree {
+    path: PathBuf,
+    git_dir: PathBuf,
+}
+
+impl Worktree {
+    /// # Errors
+    /// [`NotAbsolute`] when a path is not absolute.
+    pub fn new(path: &Path, git_dir: &Path) -> Result<Self, NotAbsolute> {
+        Ok(Self {
+            path: absolute(path)?,
+            git_dir: absolute(git_dir)?,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 /// The paths a command may read and write. Every path in it is absolute and
 /// [`Config`](crate::Config) is the only way to build one, so `mounts` never meets a relative
 /// rule. The fields are read by `mounts` alone.
+#[derive(Clone)]
 pub(crate) struct FilesystemScope {
     /// Where the command starts, and the first writable root.
     pub cwd: PathBuf,
@@ -65,4 +89,33 @@ impl FilesystemScope {
             temporary: true,
         })
     }
+
+    /// This scope for a command of a session in `worktree`: the command starts there and may
+    /// write there, in place of the directory the session was launched in, and in the git
+    /// directory of the repository, where a commit writes; the protected paths of the worktree
+    /// join the others, the git hooks and config among them.
+    pub fn in_worktree(&self, worktree: &Worktree) -> Self {
+        let launched = real(&self.cwd);
+        let mut write_roots = self
+            .write_roots
+            .iter()
+            .filter(|root| real(root) != launched)
+            .cloned()
+            .collect::<Vec<_>>();
+        write_roots.push(worktree.git_dir.clone());
+        let protected = ProtectedPaths::for_project(&worktree.path, None, None)
+            .unwrap_or_default()
+            .with(&self.protected);
+        Self {
+            cwd: worktree.path.clone(),
+            write_roots,
+            protected,
+            ..self.clone()
+        }
+    }
+}
+
+/// `path` with its symlinks resolved, or as it is when it cannot be.
+fn real(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }

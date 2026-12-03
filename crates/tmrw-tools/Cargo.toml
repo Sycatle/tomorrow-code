@@ -30,6 +30,7 @@ strip-ansi-escapes.workspace = true
 tmrw-provider.workspace = true
 tmrw-sandbox.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "process", "rt", "sync", "time"] }
+tracing.workspace = true
 
 [dev-dependencies]
 tmrw-provider = { workspace = true, features = ["bench"] }

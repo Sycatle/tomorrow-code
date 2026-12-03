@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use futures::future::BoxFuture;
@@ -12,8 +13,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
 
+use crate::WorkingDirs;
 use crate::outputs::{OutputShelf, Stored, stored_ref};
 use crate::walk::{display, resolve, walker};
+use crate::workdir::BaseDir;
 use crate::{Tool, parse_input};
 
 const DEFAULT_HEAD_LIMIT: usize = 250;
@@ -21,12 +24,23 @@ const DEFAULT_HEAD_LIMIT: usize = 250;
 const MAX_COLUMNS: usize = 500;
 
 pub struct Grep {
-    cwd: PathBuf,
+    base: BaseDir,
 }
 
 impl Grep {
+    /// Searches from `cwd` when the call names no path, and resolves a relative one there.
     pub fn new(cwd: PathBuf) -> Self {
-        Self { cwd }
+        Self {
+            base: BaseDir::Fixed(cwd),
+        }
+    }
+
+    /// Searches from the root of the calling session in `dirs`: its worktree when it works in
+    /// one, else the directory it was launched in.
+    pub fn with_dirs(self, dirs: Arc<WorkingDirs>) -> Self {
+        Self {
+            base: BaseDir::Sessions(dirs),
+        }
     }
 }
 
@@ -159,7 +173,7 @@ impl Tool for Grep {
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
         Box::pin(async move {
             let input = parse_input::<Input>("Grep", input)?;
-            let cwd = self.cwd.clone();
+            let cwd = self.base.of_caller();
             if let Some(stored) = input.path.as_deref().and_then(stored_ref) {
                 let stored = stored?;
                 let text = OutputShelf::text(stored).await?;

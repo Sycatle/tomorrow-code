@@ -2153,3 +2153,62 @@ fn lsp_reads_the_file_it_names_as_read_does() {
     assert!(is_ask(&lsp("/etc/passwd")));
     assert!(is_deny(&lsp("private/a.rs")));
 }
+
+#[test]
+fn a_session_in_a_worktree_writes_there_and_nowhere_else() {
+    let mut policy = make(Mode::AcceptEdits, Rules::default());
+    let worktree = Path::new("/work/app/.claude/worktrees/w");
+    policy.enter_worktree("s", worktree);
+    let edit_as = |policy: &Policy, session: &str, path: &str| {
+        let current = match session {
+            "s" => worktree,
+            _ => Path::new(CWD),
+        };
+        let input = json!({ "file_path": path });
+        policy.check_for(session, Mode::AcceptEdits, "Edit", &input, current)
+    };
+
+    assert!(is_allow(&edit_as(
+        &policy,
+        "s",
+        "/work/app/.claude/worktrees/w/src/a.rs"
+    )));
+    assert!(
+        is_allow(&edit_as(&policy, "s", "src/b.rs")),
+        "relative to the worktree"
+    );
+    assert!(
+        is_ask(&edit_as(&policy, "s", "/work/app/src/a.rs")),
+        "the launch directory"
+    );
+    for protected in [
+        "/work/app/.claude/worktrees/w/.claude/settings.json",
+        "/work/app/.claude/settings.json",
+        "/work/app/.claude/worktrees/other/a.rs",
+    ] {
+        assert!(is_ask(&edit_as(&policy, "s", protected)), "{protected}");
+    }
+    let turn = policy.turn_rules(&[], &[]);
+    let write = json!({ "file_path": "src/c.rs", "content": "" });
+    assert!(is_allow(&policy.check_turn(
+        "s",
+        Mode::AcceptEdits,
+        "Write",
+        &write,
+        worktree,
+        &turn
+    )));
+    // Another session stays where it was launched.
+    assert!(is_allow(&edit_as(&policy, "t", "/work/app/src/a.rs")));
+    assert!(is_ask(&edit_as(
+        &policy,
+        "t",
+        "/work/app/.claude/worktrees/w/src/a.rs"
+    )));
+
+    policy.leave_worktree("s");
+    assert!(is_allow(&edit_as(&policy, "t", "/work/app/src/a.rs")));
+    let input = json!({ "file_path": "/work/app/src/a.rs" });
+    let back = policy.check_for("s", Mode::AcceptEdits, "Edit", &input, Path::new(CWD));
+    assert!(is_allow(&back));
+}

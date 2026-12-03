@@ -16,7 +16,7 @@ use tmrw_policy::{
     SettingsFiles,
 };
 use tmrw_provider::{ToolContent, ToolSpec};
-use tmrw_sandbox::{Checking, Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
+use tmrw_sandbox::{Checking, Gate, NotAbsolute, Sandbox, Unavailable, Verdict, Worktree};
 use tmrw_tools::{
     Answer, ApprovedMode, Bash, BashEditDiff, CALLER, Caller, Failure, OutputLimit, Question,
     Refusal, Reported, ReportedCall, RuleScope, SkillTurns, Tool, Topic, WorkingDirs, ask_user,
@@ -462,6 +462,41 @@ impl Permissions {
     /// Lets the calls of `session` read and write `file`, its plan file, with no question.
     pub fn open_plan_file(&self, session: &str, file: &Path) {
         self.write().policy.open_plan_file(session, file);
+    }
+
+    /// `session` works in the git worktree `worktree` from now on: its Bash commands start there
+    /// and write there, in the sandbox too, its file searches start there, and the permissions
+    /// take it as the working directory in place of the launch directory. The rules, settings
+    /// and hooks stay those of the launch: nothing is read from the worktree.
+    ///
+    /// # Errors
+    /// The worktree is not a directory inside the launch directory.
+    pub fn enter_worktree(&self, session: &str, worktree: Worktree) -> Result<(), String> {
+        let path = worktree.path().to_path_buf();
+        self.dirs.enter(session, worktree)?;
+        self.write().policy.enter_worktree(session, &path);
+        Ok(())
+    }
+
+    /// `session` leaves its worktree; where it is back, `None` when it was in none.
+    pub fn leave_worktree(&self, session: &str) -> Option<PathBuf> {
+        self.write().policy.leave_worktree(session);
+        self.dirs.leave(session)
+    }
+
+    /// The directory the session was launched in.
+    pub fn launch_dir(&self) -> &Path {
+        self.dirs.launch_root()
+    }
+
+    /// Where the Bash commands of `session` run now.
+    pub fn current_dir(&self, session: &str) -> PathBuf {
+        self.dirs.current(session)
+    }
+
+    /// Where each session works, for the tools that start from there.
+    pub(crate) fn working_dirs(&self) -> Arc<WorkingDirs> {
+        self.dirs.clone()
     }
 
     /// Lets the file tools read and write the notes of `dir`, the auto memory folder of the
@@ -1141,7 +1176,8 @@ impl Permissions {
     pub(crate) fn check_as(&self, session: &str, tool: &str, input: &Value) -> Result<(), String> {
         let live = self.read();
         let mode = policy_mode(live.mode_of(session));
-        match live.policy.check_for(session, mode, tool, input, &self.cwd) {
+        let root = self.dirs.root(session);
+        match live.policy.check_for(session, mode, tool, input, &root) {
             Decision::Allow => Ok(()),
             Decision::Deny(deny) => Err(denied(&deny).into_content().text()),
             Decision::Ask(ask) => Err(self.unanswered_text(&ask)),

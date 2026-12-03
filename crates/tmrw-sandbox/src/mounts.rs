@@ -277,4 +277,44 @@ mod tests {
         assert!(!empty.exists());
         assert!(written.exists());
     }
+
+    #[test]
+    fn a_session_in_a_worktree_writes_there_and_in_the_git_directory_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().canonicalize().unwrap();
+        let worktree = repo.join(".claude/worktrees/w");
+        std::fs::create_dir_all(repo.join(".git/hooks")).unwrap();
+        std::fs::write(repo.join(".git/config"), "").unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(worktree.join(".env"), "").unwrap();
+        let scope = FilesystemScope::new(repo.clone())
+            .unwrap()
+            .in_worktree(&crate::Worktree::new(&worktree, &repo.join(".git")).unwrap());
+        let runtime = tempfile::tempdir().unwrap();
+        let layout = Layout {
+            runtime: runtime.path(),
+            helper: Path::new("/usr/bin/true"),
+        };
+        let args = Plan::build(&scope, &layout)
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let has = |sequence: &[&str]| args.windows(sequence.len()).any(|w| w == sequence);
+        let at = |path: PathBuf| path.to_string_lossy().into_owned();
+        let (repo_s, tree, git) = (
+            at(repo.clone()),
+            at(worktree.clone()),
+            at(repo.join(".git")),
+        );
+
+        assert!(has(&["--bind", &tree, &tree]));
+        assert!(has(&["--bind", &git, &git]));
+        assert!(!has(&["--bind", &repo_s, &repo_s]), "the launch directory");
+        let hooks = at(repo.join(".git/hooks"));
+        assert!(has(&["--ro-bind", &hooks, &hooks]));
+        let env = at(worktree.join(".env"));
+        assert!(has(&["--ro-bind", &env, &env]));
+        assert!(has(&["--chdir", &tree]));
+    }
 }

@@ -29,7 +29,7 @@ use tokio::task::JoinHandle;
 pub use config::Config;
 pub use env_scrub::EnvScrub;
 pub use protected::ProtectedPaths;
-pub use scope::NotAbsolute;
+pub use scope::{NotAbsolute, Worktree};
 
 use mounts::{Layout, Plan, Stubs};
 use proxy::{Mark, Proxy};
@@ -174,7 +174,7 @@ impl Sandbox {
     }
 
     fn probe(&self) -> Result<(), Unavailable> {
-        let plan = self.arguments("echo tmrw-sandbox-ok");
+        let plan = self.arguments(&self.fs, "echo tmrw-sandbox-ok");
         let output = std::process::Command::new(&self.bwrap)
             .args(plan.args)
             .stdin(Stdio::null())
@@ -197,9 +197,9 @@ impl Sandbox {
         )))
     }
 
-    fn arguments(&self, script: &str) -> Plan {
+    fn arguments(&self, fs: &FilesystemScope, script: &str) -> Plan {
         let mut plan = Plan::build(
-            &self.fs,
+            fs,
             &Layout {
                 runtime: self.runtime.path(),
                 helper: &self.helper,
@@ -219,13 +219,26 @@ impl Sandbox {
 
     /// `bash -c script` inside the sandbox, with the proxy running and the network variables set.
     pub async fn wrap(&self, script: &str) -> std::io::Result<(Command, Run)> {
+        self.wrap_in(script, None).await
+    }
+
+    /// [`Self::wrap`] for a session in `worktree`, if it is in one: the command starts there and
+    /// writes there rather than in the directory the session was launched in.
+    pub async fn wrap_in(
+        &self,
+        script: &str,
+        worktree: Option<&Worktree>,
+    ) -> std::io::Result<(Command, Run)> {
         self.serving
             .get_or_try_init(|| async {
                 let listener = UnixListener::bind(self.runtime.path().join("proxy.sock"))?;
                 Ok::<_, std::io::Error>(tokio::spawn(self.proxy.clone().serve(listener)))
             })
             .await?;
-        let plan = self.arguments(script);
+        let plan = match worktree {
+            Some(worktree) => self.arguments(&self.fs.in_worktree(worktree), script),
+            None => self.arguments(&self.fs, script),
+        };
         // `bwrap` creates an empty file where a protected path does not exist yet.
         let mut command = Command::new(&self.bwrap);
         command.args(plan.args).kill_on_drop(true);

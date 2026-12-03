@@ -6,11 +6,12 @@
 //! is inside the canonical root of the project, with no `..` in what the shell wrote. The policy
 //! reads the same place to resolve the relative paths of a call ([`WorkingDirs::current`]).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use tmrw_sandbox::Worktree;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 /// The sessions whose directory is kept, the most recent last: a subagent that ended leaves its
@@ -25,6 +26,17 @@ pub struct WorkingDirs {
     /// `root` with its symlinks resolved, once: what a directory must be inside.
     canonical_root: PathBuf,
     current: Mutex<VecDeque<(String, PathBuf)>>,
+    /// The sessions that entered a git worktree: it is their root in place of `root`.
+    worktrees: Mutex<HashMap<String, Entered>>,
+}
+
+/// A worktree a session entered, and where the session was before.
+#[derive(Debug, Clone)]
+struct Entered {
+    worktree: Worktree,
+    /// The worktree with its symlinks resolved.
+    canonical: PathBuf,
+    before: PathBuf,
 }
 
 impl WorkingDirs {
@@ -34,11 +46,84 @@ impl WorkingDirs {
             root,
             canonical_root,
             current: Mutex::default(),
+            worktrees: Mutex::default(),
+        }
+    }
+
+    /// The directory the session was launched in.
+    pub fn launch_root(&self) -> &Path {
+        &self.root
+    }
+
+    /// `session` works in `worktree` from now on: its commands start there, and a `cd` holds
+    /// only inside it. The worktree must lie inside the project.
+    ///
+    /// # Errors
+    /// The worktree is not a directory inside the project.
+    pub fn enter(&self, session: &str, worktree: Worktree) -> Result<(), String> {
+        let canonical = std::fs::canonicalize(worktree.path())
+            .ok()
+            .filter(|path| path.starts_with(&self.canonical_root) && path.is_dir())
+            .ok_or_else(|| {
+                format!(
+                    "{} is not a directory inside {}",
+                    worktree.path().display(),
+                    self.root.display()
+                )
+            })?;
+        let before = self.current(session);
+        self.forget(session);
+        self.entered().insert(
+            session.to_owned(),
+            Entered {
+                worktree,
+                canonical,
+                before,
+            },
+        );
+        Ok(())
+    }
+
+    /// `session` leaves its worktree, back where it was before it entered: that directory, or
+    /// the root of the project if it is no longer a place to be. `None` when it was in none.
+    pub fn leave(&self, session: &str) -> Option<PathBuf> {
+        let entered = self.entered().remove(session)?;
+        self.forget(session);
+        let back = self.inside_root(&entered.before, &self.canonical_root);
+        match back {
+            Some(dir) if dir != self.canonical_root => {
+                self.lock().push_back((session.to_owned(), dir.clone()));
+                Some(dir)
+            }
+            _ => Some(self.root.clone()),
+        }
+    }
+
+    /// The root of `session`: its worktree, else the directory the session was launched in.
+    pub fn root(&self, session: &str) -> PathBuf {
+        self.root_of(session).0
+    }
+
+    /// The worktree `session` works in, if it entered one.
+    pub fn worktree(&self, session: &str) -> Option<Worktree> {
+        self.entered()
+            .get(session)
+            .map(|entered| entered.worktree.clone())
+    }
+
+    /// The root of `session`: its worktree, else the project; as given and canonical.
+    fn root_of(&self, session: &str) -> (PathBuf, PathBuf) {
+        match self.entered().get(session) {
+            Some(entered) => (
+                entered.worktree.path().to_path_buf(),
+                entered.canonical.clone(),
+            ),
+            None => (self.root.clone(), self.canonical_root.clone()),
         }
     }
 
     /// Where the next command of `session` runs: the directory a `cd` left it in, checked again
-    /// now, else the root.
+    /// now, else its root.
     pub fn current(&self, session: &str) -> PathBuf {
         self.current_or_reset(session).0
     }
@@ -46,38 +131,43 @@ impl WorkingDirs {
     /// [`Self::current`], and a note for the model when the directory it was in is no longer a
     /// place it may be.
     pub(crate) fn current_or_reset(&self, session: &str) -> (PathBuf, Option<String>) {
+        let (root, canonical_root) = self.root_of(session);
         let kept = self
             .lock()
             .iter()
             .find(|(known, _)| known == session)
             .map(|(_, dir)| dir.clone());
         let Some(dir) = kept else {
-            return (self.root.clone(), None);
+            return (root, None);
         };
-        match self.inside(&dir) {
+        match self.inside_root(&dir, &canonical_root) {
             Some(dir) => (dir, None),
             None => {
                 self.forget(session);
-                (self.root.clone(), Some(self.reset_note()))
+                (root.clone(), Some(reset_note(&root)))
             }
         }
     }
 
     /// Takes where a command of `session` that started in `before` ended, as its shell wrote it:
-    /// a note when the session moved, or when it went out of the project and is back at the
-    /// root.
+    /// a note when the session moved, or when it went out of its root and is back there.
     pub(crate) fn settle(&self, session: &str, before: &Path, ended: &str) -> Option<String> {
+        let (root, canonical_root) = self.root_of(session);
         let ended = Path::new(ended);
-        let Some(dir) = ended.is_absolute().then(|| self.inside(ended)).flatten() else {
+        let Some(dir) = ended
+            .is_absolute()
+            .then(|| self.inside_root(ended, &canonical_root))
+            .flatten()
+        else {
             self.forget(session);
-            return Some(self.reset_note());
+            return Some(reset_note(&root));
         };
         if dir == before {
             return None;
         }
         let mut current = self.lock();
         current.retain(|(known, _)| known != session);
-        if dir != self.canonical_root {
+        if dir != canonical_root {
             current.push_back((session.to_owned(), dir.clone()));
             while current.len() > MAX_SESSIONS {
                 current.pop_front();
@@ -90,26 +180,52 @@ impl WorkingDirs {
         ))
     }
 
-    /// `dir`, canonical, when it is a directory inside the project and holds no `..`.
-    fn inside(&self, dir: &Path) -> Option<PathBuf> {
+    /// `dir`, canonical, when it is a directory inside `root` and holds no `..`.
+    fn inside_root(&self, dir: &Path, root: &Path) -> Option<PathBuf> {
         if dir.components().any(|part| part == Component::ParentDir) {
             return None;
         }
         let canonical = std::fs::canonicalize(dir).ok()?;
-        (canonical.starts_with(&self.canonical_root) && canonical.is_dir()).then_some(canonical)
+        (canonical.starts_with(root) && canonical.is_dir()).then_some(canonical)
     }
 
     fn forget(&self, session: &str) {
         self.lock().retain(|(known, _)| known != session);
     }
 
-    fn reset_note(&self) -> String {
-        format!("Shell cwd was reset to {}", self.root.display())
-    }
-
     fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<(String, PathBuf)>> {
         self.current.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn entered(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entered>> {
+        self.worktrees
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Where a file tool resolves a path that is absent or relative: the root of the calling session
+/// once the tool follows the sessions' directories, else the directory it was given.
+#[derive(Debug, Clone)]
+pub(crate) enum BaseDir {
+    Fixed(PathBuf),
+    Sessions(Arc<WorkingDirs>),
+}
+
+impl BaseDir {
+    pub(crate) fn of_caller(&self) -> PathBuf {
+        match self {
+            Self::Fixed(dir) => dir.clone(),
+            Self::Sessions(dirs) => {
+                let session = crate::CALLER.try_with(|caller| caller.session.clone());
+                dirs.root(session.as_deref().unwrap_or_default())
+            }
+        }
+    }
+}
+
+fn reset_note(root: &Path) -> String {
+    format!("Shell cwd was reset to {}", root.display())
 }
 
 /// The line a successful command's shell writes at exit, after its output: a marker no command
@@ -220,6 +336,63 @@ mod tests {
         let (current, note) = dirs.current_or_reset("s");
         assert_eq!(current, dir.path());
         assert!(note.is_some());
+    }
+
+    #[test]
+    fn the_file_tools_start_from_the_root_of_the_calling_session() {
+        let (dir, dirs) = project();
+        let root = dir.path().canonicalize().unwrap();
+        let tree = root.join(".claude/worktrees/w");
+        std::fs::create_dir_all(&tree).unwrap();
+        let dirs = Arc::new(dirs);
+        dirs.enter("s", Worktree::new(&tree, &root.join(".git")).unwrap())
+            .unwrap();
+        // A `cd` moves the shell, not where the file tools start.
+        dirs.settle("t", &root, root.join("sub").to_str().unwrap());
+        let base = BaseDir::Sessions(dirs);
+        let of = |session: &str| {
+            let caller = crate::Caller {
+                session: session.into(),
+                ..crate::Caller::default()
+            };
+            crate::CALLER.sync_scope(caller, || base.of_caller())
+        };
+
+        assert_eq!(of("s"), tree);
+        assert_eq!(of("t"), dir.path());
+        assert_eq!(base.of_caller(), dir.path(), "out of a call");
+        assert_eq!(BaseDir::Fixed("/f".into()).of_caller(), Path::new("/f"));
+    }
+
+    #[test]
+    fn a_session_in_a_worktree_stays_inside_it_and_comes_back() {
+        let (dir, dirs) = project();
+        let root = dir.path().canonicalize().unwrap();
+        let tree = root.join(".claude/worktrees/w");
+        std::fs::create_dir_all(tree.join("src")).unwrap();
+        dirs.settle("s", &root, root.join("sub").to_str().unwrap());
+        let worktree = Worktree::new(&tree, &root.join(".git")).unwrap();
+
+        dirs.enter("s", worktree.clone()).unwrap();
+        assert_eq!(dirs.current("s"), tree);
+        assert_eq!(dirs.current("t"), dir.path(), "another session stays");
+        assert!(
+            dirs.settle("s", &tree, tree.join("src").to_str().unwrap())
+                .is_some()
+        );
+        assert_eq!(dirs.current("s"), tree.join("src"));
+        let note = dirs
+            .settle("s", &tree, root.join("sub").to_str().unwrap())
+            .unwrap();
+        assert_eq!(note, format!("Shell cwd was reset to {}", tree.display()));
+        assert_eq!(dirs.worktree("s"), Some(worktree));
+
+        assert_eq!(dirs.leave("s"), Some(root.join("sub")));
+        assert_eq!(dirs.current("s"), root.join("sub"));
+        assert_eq!(dirs.leave("s"), None);
+        let outside = tempfile::tempdir().unwrap();
+        let elsewhere = Worktree::new(outside.path(), outside.path()).unwrap();
+        assert!(dirs.enter("s", elsewhere).is_err());
     }
 
     #[tokio::test]

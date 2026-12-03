@@ -14,8 +14,8 @@ use tmrw_provider::{
     Usage, route,
 };
 use tmrw_tools::{
-    AgentDef, Background, DeferredTools, OnBehalfOf, Preloaded, SkillTurns, Started, SubagentRun,
-    SubagentRunner, Tool, ToolRegistry, current_approver,
+    AgentDef, Background, DeferredTools, KeptWorktree, OnBehalfOf, Preloaded, Report, SkillTurns,
+    Started, SubagentRun, SubagentRunner, Tool, ToolRegistry, current_approver,
 };
 use tokio::sync::mpsc;
 
@@ -103,9 +103,10 @@ pub trait SubagentHost: Send + Sync {
         None
     }
 
-    /// The environment block every subagent opens with after the context
-    /// ([`crate::Core::with_environment`]); none by default.
-    fn environment(&self) -> Option<String> {
+    /// The environment block the subagent `child` opens with after the context
+    /// ([`crate::Core::with_environment`]): the session's, or that of the worktree it works in;
+    /// none by default.
+    fn environment(&self, _child: &str) -> Option<String> {
         None
     }
 
@@ -144,11 +145,19 @@ pub trait SubagentHost: Send + Sync {
         Box::pin(async { Vec::new() })
     }
 
-    /// Names the session of a subagent.
-    fn open(&self, run: &SubagentRun) -> Result<Child, String>;
+    /// Names the session of a subagent, and makes the worktree it works in when its definition
+    /// asks for one (`isolation`). An error is the result of the call that launched it.
+    fn open<'a>(&'a self, run: &'a SubagentRun) -> BoxFuture<'a, Result<Child, String>>;
+
+    /// The subagent `child` finished its task: the worktree it works in, if any, is removed when
+    /// it changed nothing, else kept and returned. Nothing by default.
+    fn finish<'a>(&'a self, _child: &'a str) -> BoxFuture<'a, Option<KeptWorktree>> {
+        Box::pin(async { None })
+    }
 
     /// The run of the subagent `child` that [`Self::open`] named is over, finished or dropped:
-    /// what the host keeps for it can go. Nothing by default.
+    /// what the host keeps for it can go, the worktree [`Self::finish`] did not take among it.
+    /// Nothing by default.
     fn close(&self, _child: &str) {}
 }
 
@@ -264,8 +273,17 @@ impl Subagents {
 }
 
 impl SubagentRunner for Subagents {
-    fn start(&self, run: SubagentRun) -> Result<Started, String> {
-        let child = self.host.open(&run)?;
+    fn start(&self, run: SubagentRun) -> BoxFuture<'_, Result<Started, String>> {
+        Box::pin(async move {
+            let child = self.host.open(&run).await?;
+            Ok(self.started(run, child))
+        })
+    }
+}
+
+impl Subagents {
+    /// The run of the subagent `child` that the host opened for `run`.
+    fn started(&self, run: SubagentRun, child: Child) -> Started {
         let depth = run.parent.depth + 1;
         let named = run.agent.model.clone().or_else(|| self.host.model());
         let model = resolve_model(named.as_deref(), &run.parent.model);
@@ -355,7 +373,7 @@ impl SubagentRunner for Subagents {
             system: system.into(),
             context,
             cache_key: prefix.cache_key(),
-            environment: self.host.environment().map(Into::into),
+            environment: self.host.environment(&id).map(Into::into),
             role,
             model,
             frozen_head: false,
@@ -419,7 +437,10 @@ impl SubagentRunner for Subagents {
             session.steering.prompted(&session.id.0);
             let text = session.history.last_text();
             match outcome {
-                Ok(Event::TurnEnd { .. }) => Ok(text),
+                Ok(Event::TurnEnd { .. }) => Ok(Report {
+                    text,
+                    kept: closing.host.finish(&session.id.0).await,
+                }),
                 Ok(Event::Error { kind, message, .. }) => Err(api_error(kind, &message, &text)),
                 _ => Err("The agent stopped before it finished its task.".into()),
             }
@@ -431,7 +452,7 @@ impl SubagentRunner for Subagents {
                 None => run.await,
             }
         });
-        Ok(Started { id, report })
+        Started { id, report }
     }
 }
 

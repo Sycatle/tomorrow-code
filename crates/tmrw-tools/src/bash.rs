@@ -220,20 +220,22 @@ impl Bash {
         report(path, self.max_output_chars).await
     }
 
-    /// The process that runs `script` in `cwd`: in the sandbox, when there is one and the call
-    /// is `sandboxed`, with the run to finish once it is over and the sandbox to keep alive
-    /// until then.
+    /// The process that runs `script` of `session` in `cwd`: in the sandbox, when there is one
+    /// and the call is `sandboxed`, with the run to finish once it is over and the sandbox to
+    /// keep alive until then. A session in a worktree writes there, not where it was launched.
     async fn prepare(
         &self,
         script: &str,
         cwd: &Path,
+        session: &str,
         sandboxed: bool,
     ) -> Result<(Command, Option<tmrw_sandbox::Run>, Option<Arc<Sandbox>>), String> {
         let sandbox = self.sandbox.as_ref().filter(|_| sandboxed);
         let (mut command, run) = match sandbox {
             Some(sandbox) => {
+                let worktree = self.dirs.worktree(session);
                 let (command, run) = sandbox
-                    .wrap(script)
+                    .wrap_in(script, worktree.as_ref())
                     .await
                     .map_err(|err| format!("Failed to start the sandbox: {err}"))?;
                 (command, Some(run))
@@ -264,7 +266,7 @@ impl Bash {
             .unwrap_or_default();
         let (cwd, _) = self.dirs.current_or_reset(&session);
         let script = self.script(command, &cwd, None, false);
-        let (command, run, sandbox) = self.prepare(&script, &cwd, true).await?;
+        let (command, run, sandbox) = self.prepare(&script, &cwd, &session, true).await?;
         Ok((
             command,
             SandboxRun {
@@ -366,7 +368,7 @@ impl Tool for Bash {
             let marker = (!input.run_in_background).then(CwdMarker::new);
             let script = self.script(&input.command, &cwd, marker.as_ref(), true);
             let sandboxed = input.dangerously_disable_sandbox != Some(true);
-            let (command, run, sandbox) = self.prepare(&script, &cwd, sandboxed).await?;
+            let (command, run, sandbox) = self.prepare(&script, &cwd, &session, sandboxed).await?;
             if input.run_in_background {
                 let shells = self
                     .shells

@@ -72,6 +72,8 @@ pub struct Policy {
     /// The plan file of each session, by session id: that session reads and writes it with no
     /// question, in every mode.
     plan_files: HashMap<String, PathBuf>,
+    /// The workspace of each session that entered a git worktree, by session id.
+    worktrees: HashMap<String, Workspace>,
     /// The auto memory folder of the project.
     memory: Option<MemoryFolder>,
     /// The skills whose frontmatter grants tools or adds hooks: the model loads one only once a
@@ -134,6 +136,7 @@ impl Policy {
             broken: None,
             sealed: Vec::new(),
             plan_files: HashMap::new(),
+            worktrees: HashMap::new(),
             memory: None,
             gated_skills: HashSet::new(),
             default_mode: None,
@@ -172,6 +175,19 @@ impl Policy {
                 self.sealed.push(sealed);
             }
         }
+    }
+
+    /// The calls of `session` work in the git worktree `worktree` (absolute, free of symbolic
+    /// links) from now on: it is their working directory, in place of the one the session was
+    /// launched in, and its own protected paths hold in it. The rules stay those of the launch.
+    pub fn enter_worktree(&mut self, session: &str, worktree: &Path) {
+        let workspace = self.workspace.in_worktree(worktree);
+        self.worktrees.insert(session.to_owned(), workspace);
+    }
+
+    /// The calls of `session` are back in the directory the session was launched in.
+    pub fn leave_worktree(&mut self, session: &str) {
+        self.worktrees.remove(session);
     }
 
     /// Lets the calls of `session` read and write `file`, its plan file, with no question in any
@@ -515,7 +531,8 @@ impl Policy {
     }
 
     /// [`Self::check_at`] for a call of the conversation `session`, which may read and write its
-    /// own plan file, in `mode`, its own: a subagent's may not be the session's.
+    /// own plan file, in `mode`, its own: a subagent's may not be the session's. In the worktree
+    /// the session entered, if it did (see [`Self::enter_worktree`]).
     pub fn check_for(
         &self,
         session: &str,
@@ -524,8 +541,7 @@ impl Policy {
         input: &Value,
         current: &Path,
     ) -> Decision {
-        let plan = self.plan_files.get(session).map(PathBuf::as_path);
-        self.check_planned(mode, tool, input, current, plan, None)
+        self.check_planned(mode, tool, input, current, Some(session), None)
     }
 
     /// [`Self::check_for`] with the rules of the skills invoked in the turn of `session`.
@@ -538,9 +554,8 @@ impl Policy {
         current: &Path,
         turn: &TurnRules,
     ) -> Decision {
-        let plan = self.plan_files.get(session).map(PathBuf::as_path);
         let turn = (!turn.is_empty()).then_some(&turn.0);
-        self.check_planned(mode, tool, input, current, plan, turn)
+        self.check_planned(mode, tool, input, current, Some(session), turn)
     }
 
     fn check_planned(
@@ -549,12 +564,18 @@ impl Policy {
         tool: &str,
         input: &Value,
         current: &Path,
-        plan: Option<&Path>,
+        session: Option<&str>,
         turn: Option<&RuleSet>,
     ) -> Decision {
-        match current == self.workspace.cwd() {
-            true => self.check_in(mode, tool, input, &self.workspace, plan, turn),
-            false => self.check_in(mode, tool, input, &self.workspace.at(current), plan, turn),
+        let plan = session
+            .and_then(|session| self.plan_files.get(session))
+            .map(PathBuf::as_path);
+        let workspace = session
+            .and_then(|session| self.worktrees.get(session))
+            .unwrap_or(&self.workspace);
+        match current == workspace.cwd() {
+            true => self.check_in(mode, tool, input, workspace, plan, turn),
+            false => self.check_in(mode, tool, input, &workspace.at(current), plan, turn),
         }
     }
 

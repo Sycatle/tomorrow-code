@@ -17,8 +17,8 @@ use tmrw_provider::{
 };
 use tmrw_tools::{
     AgentDef, Answer, Background, CALLER, Caller, ExtensionRoots, InjectionFailure, Injector,
-    Preloaded, Question, Skills, SubagentLimits, SubagentRun, Task, Tool, ToolRegistry, ask_user,
-    builtin_agents,
+    KeptWorktree, Preloaded, Question, Skills, SubagentLimits, SubagentRun, Task, Tool,
+    ToolRegistry, ask_user, builtin_agents,
 };
 use tokio::sync::mpsc;
 
@@ -274,6 +274,8 @@ struct TestHost {
     asking: bool,
     /// The subagents send the parent's system prompt.
     shares: bool,
+    /// The subagents whose definition asks for a worktree.
+    isolated: Mutex<Vec<String>>,
 }
 
 impl SubagentHost for TestHost {
@@ -298,14 +300,30 @@ impl SubagentHost for TestHost {
         self.provider.clone()
     }
 
-    fn open(&self, run: &SubagentRun) -> Result<Child, String> {
-        let n = self.opened.fetch_add(1, Ordering::SeqCst);
-        self.parents
-            .lock()
-            .unwrap()
-            .push(run.parent.session.to_string());
-        Ok(Child {
-            id: format!("child-{n}"),
+    fn open<'a>(&'a self, run: &'a SubagentRun) -> BoxFuture<'a, Result<Child, String>> {
+        Box::pin(async move {
+            let n = self.opened.fetch_add(1, Ordering::SeqCst);
+            self.parents
+                .lock()
+                .unwrap()
+                .push(run.parent.session.to_string());
+            let id = format!("child-{n}");
+            if run.agent.isolation.is_some() {
+                self.isolated.lock().unwrap().push(id.clone());
+            }
+            Ok(Child { id })
+        })
+    }
+
+    fn environment(&self, child: &str) -> Option<String> {
+        let isolated = self.isolated.lock().unwrap().iter().any(|id| id == child);
+        isolated.then(|| format!("environment of the worktree of {child}"))
+    }
+
+    fn finish<'a>(&'a self, child: &'a str) -> BoxFuture<'a, Option<KeptWorktree>> {
+        Box::pin(async move {
+            let isolated = self.isolated.lock().unwrap().iter().any(|id| id == child);
+            isolated.then(|| KeptWorktree::new(std::path::Path::new("/w"), child))
         })
     }
 
@@ -459,6 +477,7 @@ impl Core {
             context: context.map(str::to_owned),
             asking,
             shares,
+            isolated: Mutex::default(),
         });
         let runner = Subagents::new(
             host.clone(),
@@ -664,6 +683,40 @@ async fn a_subagent_runs_in_a_context_of_its_own_and_only_its_report_comes_back(
             is_error: false,
         }]
     );
+}
+
+#[tokio::test]
+async fn a_subagent_in_a_worktree_opens_with_its_environment_and_its_report_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = Router::new(|request| {
+        let parent = &*request.system == "parent system";
+        let mut call = task_input("Explore", "change it");
+        call["isolation"] = json!("worktree");
+        Some(match (parent, request.messages.len()) {
+            (true, 1) => tool_call("toolu_1", "Task", call),
+            (true, _) => text("Changed."),
+            (false, _) => text("changed"),
+        })
+    });
+    let mut core = Core::start(router.clone(), dir.path());
+
+    core.prompt("the parent asked").await;
+    let events = core.turn().await;
+
+    assert_eq!(
+        results(&events),
+        [(
+            "changed\nworktreePath: /w\nworktreeBranch: child-0".to_string(),
+            false
+        )]
+    );
+    let child = &router.children()[0];
+    let opening = format!("{:?}", child.messages[0].message());
+    assert!(
+        opening.contains("environment of the worktree of child-0"),
+        "{opening}"
+    );
+    assert_eq!(core.host.closed.lock().unwrap().as_slice(), ["child-0"]);
 }
 
 #[tokio::test]

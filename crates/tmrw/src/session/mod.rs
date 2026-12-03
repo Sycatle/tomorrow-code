@@ -8,6 +8,7 @@
 //! [`Harness`] assembles the core from them.
 
 mod add_dir;
+mod agent_worktree;
 mod cache_ttl;
 mod checkout;
 mod commands;
@@ -421,7 +422,8 @@ impl Harness {
             .get("CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP")
             .is_some_and(|value| truthy(value));
         let tasks = subagents::TaskTools::from_vars(&env.vars);
-        let glob = tmrw_tools::Glob::from_vars(env.cwd.clone(), &env.vars);
+        let glob = tmrw_tools::Glob::from_vars(env.cwd.clone(), &env.vars)
+            .with_dirs(permissions.working_dirs());
         let subagent_defaults = subagents::SubagentDefaults::from_vars(&env.vars);
         // The judge reads its mode and its key once `env.vars` has gone to the MCP settings.
         let judge_vars = env.vars.clone();

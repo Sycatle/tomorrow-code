@@ -17,12 +17,13 @@ use tmrw_mcp::{Manager, Settings, Status, WaitForMcpServers};
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools,
-    Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Lsp, Monitor, NotebookEdit,
-    Preloaded, Read, Shells, Skill, Skills, SubagentRun, Task, TaskBoards, TaskCreate, TaskGet,
-    TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch,
-    agents_of_json, load_agents,
+    Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Isolation, KeptWorktree, Lsp,
+    Monitor, NotebookEdit, Preloaded, Read, Shells, Skill, Skills, SubagentRun, Task, TaskBoards,
+    TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry,
+    WebFetch, WebSearch, agents_of_json, load_agents,
 };
 
+use super::agent_worktree::AgentWorktrees;
 use super::hooks::{ScopedSkill, TaskEvents, ToolHooks};
 use super::main_agent::MainAgent;
 use super::permissions::{Guard, Guarded};
@@ -241,6 +242,7 @@ pub fn registry(
         glob: target.glob,
         config_dir: target.config_dir,
         servers: AgentServers::default(),
+        worktrees: AgentWorktrees::default(),
     });
     // Deferred as in Claude Code: a monitor runs its script as Bash runs a command, in the same
     // sandbox and shells, and changes files as Bash may.
@@ -397,6 +399,8 @@ struct Host {
     config_dir: Option<PathBuf>,
     /// The servers of their own that the running subagents brought.
     servers: AgentServers,
+    /// The worktrees of the running subagents that work in one.
+    worktrees: AgentWorktrees,
 }
 
 impl Host {
@@ -430,7 +434,9 @@ impl Host {
             read = read.confining_pdf_tools();
         }
         tools.register(Guarded::new(read, &self.guard));
-        tools.register(Guarded::new(Grep::new(self.cwd.clone()), &self.guard));
+        let dirs = self.guard.permissions().working_dirs();
+        let grep = Grep::new(self.cwd.clone()).with_dirs(dirs.clone());
+        tools.register(Guarded::new(grep, &self.guard));
         tools.register(Guarded::new(self.glob.clone(), &self.guard));
         tools.register(self.changing(self.bash.clone()));
         match profile.edit_format() {
@@ -439,7 +445,8 @@ impl Host {
                 tools.register(self.changing(tmrw_tools::Write::new(files.clone())));
             }
             EditFormat::ApplyPatch => {
-                tools.register(self.changing(ApplyPatch::new(files.clone(), self.cwd.clone())));
+                let patch = ApplyPatch::new(files.clone(), self.cwd.clone()).with_dirs(dirs);
+                tools.register(self.changing(patch));
             }
         }
         // A small model picks the wrong tool among many: it gets these six and nothing else, no
@@ -533,8 +540,11 @@ impl SubagentHost for Host {
         self.context.clone()
     }
 
-    fn environment(&self) -> Option<String> {
-        Some(self.environment.render().to_owned())
+    fn environment(&self, child: &str) -> Option<String> {
+        Some(match self.worktrees.path_of(child) {
+            Some(path) => self.environment.in_worktree(&path).render().to_owned(),
+            None => self.environment.render().to_owned(),
+        })
     }
 
     fn system(&self, model: &str) -> Option<String> {
@@ -549,17 +559,26 @@ impl SubagentHost for Host {
         Some(AgentMemory::new(dir, scope.guideline()).prompt())
     }
 
-    fn open(&self, run: &SubagentRun) -> Result<Child, String> {
-        let id = super::uuid();
-        // Opened within the call of its parent: it shares the parent's task board.
-        if let Ok(parent) = CALLER.try_with(|caller| caller.session.clone()) {
-            self.boards.adopt(&id, &parent);
-        }
-        let declared = run.agent.permission_mode.as_deref();
-        self.guard
-            .permissions()
-            .spawn(&id, &run.parent.session, declared);
-        Ok(Child { id })
+    fn open<'a>(&'a self, run: &'a SubagentRun) -> BoxFuture<'a, Result<Child, String>> {
+        Box::pin(async move {
+            let id = super::uuid();
+            let permissions = self.guard.permissions();
+            // Before anything else: a worktree that cannot be made fails the call.
+            if run.agent.isolation == Some(Isolation::Worktree) {
+                self.worktrees.open(&id, permissions).await?;
+            }
+            // Opened within the call of its parent: it shares the parent's task board.
+            if let Ok(parent) = CALLER.try_with(|caller| caller.session.clone()) {
+                self.boards.adopt(&id, &parent);
+            }
+            let declared = run.agent.permission_mode.as_deref();
+            permissions.spawn(&id, &run.parent.session, declared);
+            Ok(Child { id })
+        })
+    }
+
+    fn finish<'a>(&'a self, child: &'a str) -> BoxFuture<'a, Option<KeptWorktree>> {
+        Box::pin(self.worktrees.finish(child))
     }
 
     fn preload<'a>(&'a self, agent: &'a AgentDef, child: &'a str) -> BoxFuture<'a, Vec<Preloaded>> {
@@ -617,8 +636,11 @@ impl SubagentHost for Host {
     }
 
     fn close(&self, child: &str) {
-        self.guard.permissions().forget(child);
+        let permissions = self.guard.permissions();
+        permissions.forget(child);
+        permissions.leave_worktree(child);
         self.servers.stop(child);
+        self.worktrees.release(child);
     }
 }
 

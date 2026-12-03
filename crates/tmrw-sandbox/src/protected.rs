@@ -84,6 +84,17 @@ impl ProtectedPaths {
         Ok(())
     }
 
+    /// These paths and those of `other`; the `.env.*` files that appear later are watched in
+    /// this project only.
+    pub(crate) fn with(mut self, other: &Self) -> Self {
+        for path in &other.paths {
+            if !self.paths.contains(path) {
+                self.paths.push(path.clone());
+            }
+        }
+        self
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &PathBuf> {
         self.paths.iter()
     }

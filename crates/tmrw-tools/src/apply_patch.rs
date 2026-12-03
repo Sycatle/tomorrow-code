@@ -1,11 +1,14 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
 
+use crate::WorkingDirs;
 use crate::files::FileState;
+use crate::workdir::BaseDir;
 use crate::{Tool, parse_input};
 
 /// The edit tool of the GPT family, in place of Edit and Write: the models are trained on the
@@ -16,7 +19,7 @@ use crate::{Tool, parse_input};
 /// match the file on disk, which is the same guarantee.
 pub struct ApplyPatch {
     files: FileState,
-    cwd: PathBuf,
+    base: BaseDir,
 }
 
 impl ApplyPatch {
@@ -24,7 +27,16 @@ impl ApplyPatch {
     pub fn new(files: FileState, cwd: impl Into<PathBuf>) -> Self {
         Self {
             files,
-            cwd: cwd.into(),
+            base: BaseDir::Fixed(cwd.into()),
+        }
+    }
+
+    /// Relative paths of a patch are resolved against the root of the calling session in
+    /// `dirs`: its worktree when it works in one, else the directory it was launched in.
+    pub fn with_dirs(self, dirs: Arc<WorkingDirs>) -> Self {
+        Self {
+            base: BaseDir::Sessions(dirs),
+            ..self
         }
     }
 }
@@ -83,7 +95,8 @@ impl Tool for ApplyPatch {
         Box::pin(async move {
             let input = parse_input::<Input>("apply_patch", input)?;
             let operations = parse(&input.input)?;
-            let mut tree = Tree::new(&self.cwd);
+            let cwd = self.base.of_caller();
+            let mut tree = Tree::new(&cwd);
             let mut summary = Vec::new();
             for operation in &operations {
                 summary.push(tree.apply(operation).await?);

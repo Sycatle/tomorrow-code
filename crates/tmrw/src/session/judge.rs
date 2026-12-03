@@ -142,8 +142,9 @@ impl Judge for HookJudge {
             },
         };
         Box::pin(async move {
-            let started = runner.start(run)?;
-            started.report.await
+            let started = runner.start(run).await?;
+            // The judge's agent has no isolation: its report is the text alone.
+            started.report.await.map(|report| report.text)
         })
     }
 }

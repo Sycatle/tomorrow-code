@@ -3611,6 +3611,7 @@ dependencies = [
  "tmrw-provider",
  "tmrw-sandbox",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -17,6 +17,7 @@ use tmrw_provider::{Effort, PromptCacheTtl, ToolSpec};
 use tokio::sync::Notify;
 
 use crate::agent_memory::MemoryScope;
+use crate::isolation::{Isolation, Report};
 use crate::plugin::PluginParts;
 use crate::shell::MEMORY_PRESSURE;
 use crate::skill::ExtensionRoots;
@@ -143,6 +144,8 @@ pub struct AgentDef {
     /// Whether `Task` launches it: what Claude Code tells every agent it launches follows its
     /// prompt ([`Self::instructions`]).
     pub briefed: bool,
+    /// `isolation` of the frontmatter, or of the call: where the agent works.
+    pub isolation: Option<Isolation>,
 }
 
 impl AgentDef {
@@ -220,12 +223,13 @@ impl AgentDef {
     }
 
     /// The definition `Task` runs: its prompt followed by what Claude Code tells every agent it
-    /// launches, and the model and effort of the call over its own.
-    fn briefed(&self, model: Option<String>, effort: Option<Effort>) -> Self {
+    /// launches, and the model, effort and isolation of the call over its own.
+    fn briefed(&self, call: &Input) -> Self {
         Self {
             briefed: true,
-            model: model.or_else(|| self.model.clone()),
-            effort: effort.or(self.effort),
+            model: call.model.clone().or_else(|| self.model.clone()),
+            effort: call.effort.or(self.effort),
+            isolation: call.isolation.or(self.isolation),
             ..self.clone()
         }
     }
@@ -587,6 +591,7 @@ fn agent_of_json(name: &str, def: &Value) -> Result<AgentDef, String> {
         background: flag("background"),
         omit_claude_md: flag("omitClaudeMd"),
         permission_mode: text("permissionMode"),
+        isolation: text("isolation").and_then(|value| Isolation::of(&value, name)),
         skills: list("skills").unwrap_or_default(),
         mcp_servers: def
             .get("mcpServers")
@@ -654,6 +659,9 @@ impl<'a> AgentFile<'a> {
     }
 
     fn into_def(self, name: String, description: String) -> AgentDef {
+        let isolation = self
+            .text_of("isolation")
+            .and_then(|value| Isolation::of(&value, &name));
         let memory = self
             .text_of("memory")
             .as_deref()
@@ -681,6 +689,7 @@ impl<'a> AgentFile<'a> {
                 .and_then(|servers| servers.as_array().cloned())
                 .unwrap_or_default(),
             prompt: self.prompt,
+            isolation,
             ..AgentDef::default()
         }
         .remembering(memory)
@@ -887,13 +896,14 @@ pub struct SubagentRun {
 /// error that stopped it.
 pub struct Started {
     pub id: String,
-    pub report: BoxFuture<'static, Result<String, String>>,
+    pub report: BoxFuture<'static, Result<Report, String>>,
 }
 
-/// Implemented by `tmrw-core`: opens the child session of a subagent. Nothing runs before the
+/// Implemented by `tmrw-core`: opens the child session of a subagent, and makes the worktree its
+/// definition asks for, if any; an error is the result of the call. Nothing runs before the
 /// `report` future is polled.
 pub trait SubagentRunner: Send + Sync {
-    fn start(&self, run: SubagentRun) -> Result<Started, String>;
+    fn start(&self, run: SubagentRun) -> BoxFuture<'_, Result<Started, String>>;
 }
 
 /// The subagents of a session tree that run in the background, and the limit on running ones.
@@ -1455,8 +1465,8 @@ impl Background {
 }
 
 /// Claude Code 2.1.330's description of `Agent`, without what tmrw does not have (forks,
-/// `SendMessage`, isolation); the agent list sits between the two parts, where Claude Code sends
-/// it in a reminder.
+/// `SendMessage`, remote agents); the agent list sits between the two parts, where Claude Code
+/// sends it in a reminder.
 const DESCRIPTION_HEAD: &str = "Launch a new agent to handle complex, multi-step tasks. Each \
 agent type has specific capabilities and tools available to it.\n\nAvailable agent types and the \
 tools they have access to:\n";
@@ -1489,7 +1499,9 @@ the user's intent\n- If the agent description mentions that it should be used pr
 you should try your best to use it without the user having to ask for it first.\n- If the user \
 specifies that they want you to run agents \"in parallel\", you MUST send a single message with \
 multiple Task tool use content blocks. For example, if you need to launch both a build-validator \
-agent and a test-runner agent in parallel, send a single message with both tool calls.\n\n## \
+agent and a test-runner agent in parallel, send a single message with both tool calls.\n- With \
+`isolation: \"worktree\"`, the worktree is automatically cleaned up if the agent makes no \
+changes; otherwise the path and branch are returned in the result.\n\n## \
 Writing the prompt\n\nAn agent starts with zero context. Brief the agent like a smart colleague \
 who just walked into the room \u{2014} it hasn't seen this conversation, doesn't know what you've \
 tried, doesn't understand why this task matters.\n- Explain what you're trying to accomplish and \
@@ -1570,12 +1582,15 @@ impl Task {
         let slot = self.background.acquire()?;
         let session = parent.session.clone();
         let foreground = input.run_in_background == Some(false) && !agent.background;
-        let started = self.runner.start(SubagentRun {
-            agent: agent.briefed(input.model, input.effort),
-            description: input.description.clone(),
-            prompt: input.prompt,
-            parent,
-        })?;
+        let started = self
+            .runner
+            .start(SubagentRun {
+                agent: agent.briefed(&input),
+                description: input.description.clone(),
+                prompt: input.prompt,
+                parent,
+            })
+            .await?;
         if foreground {
             return started
                 .report
@@ -1641,6 +1656,7 @@ impl Forker for Task {
             model: steering.model,
             effort: steering.effort,
             run_in_background: Some(false),
+            isolation: None,
         };
         Box::pin(self.launch(input))
     }
@@ -1659,6 +1675,9 @@ struct Input {
     /// In the background unless the call says otherwise, as in Claude Code 2.1.330.
     #[serde(default)]
     run_in_background: Option<bool>,
+    /// Over the `isolation` of the agent's definition.
+    #[serde(default)]
+    isolation: Option<Isolation>,
 }
 
 impl Tool for Task {
@@ -1712,6 +1731,12 @@ impl Tool for Task {
                             happen while it runs \u{2014} otherwise leave it in the background so \
                             the user can hand you other work.",
                         "type": "boolean"
+                    },
+                    "isolation": {
+                        "description": "Isolation mode. \"worktree\" creates a temporary git \
+                            worktree so the agent works on an isolated copy of the repo.",
+                        "type": "string",
+                        "enum": ["worktree"]
                     }
                 },
                 "required": ["description", "prompt"],
@@ -1725,12 +1750,16 @@ impl Tool for Task {
     }
 }
 
-fn finish_report(report: String) -> String {
-    let report = bound(scan(report));
-    if report.trim().is_empty() {
-        return "The agent finished without a report.".into();
-    }
-    report
+/// The result of a subagent that finished: its report, bounded and scanned, then the worktree it
+/// changed, if any.
+fn finish_report(report: Report) -> String {
+    report.render(|text| {
+        let text = bound(scan(text));
+        if text.trim().is_empty() {
+            return "The agent finished without a report.".into();
+        }
+        text
+    })
 }
 
 fn error_report(error: String) -> String {
@@ -1981,7 +2010,9 @@ mod tests {
             agents[1].tool_summary(),
             "All tools except Agent, ExitPlanMode, Edit, Write, NotebookEdit, apply_patch"
         );
-        let briefed = general.briefed(None, None).instructions(Some("# Memory"));
+        let briefed = general
+            .briefed(&call(json!({})))
+            .instructions(Some("# Memory"));
         assert!(briefed.starts_with(&format!("{}\n\n# Memory\n\n", general.prompt)));
         assert!(briefed.ends_with("this note is about report files.)"));
         assert!(briefed.contains("\n\nMessages from the agent that launched you"));
@@ -2097,18 +2128,84 @@ mod tests {
             parse_agent("---\nname: a\ndescription: d\nmodel: haiku\neffort: High\n---\nbody")
                 .unwrap();
         assert_eq!(agent.effort, Some(Effort::High));
-        let kept = agent.briefed(None, None);
+        let kept = agent.briefed(&call(json!({})));
         assert_eq!(
             (kept.model.as_deref(), kept.effort),
             (Some("haiku"), Some(Effort::High))
         );
-        let called = agent.briefed(Some("opus".into()), Some(Effort::Low));
+        let called = agent.briefed(&call(json!({"model": "opus", "effort": "low"})));
         assert_eq!(
             (called.model.as_deref(), called.effort),
             (Some("opus"), Some(Effort::Low))
         );
         let junk = parse_agent("---\nname: a\ndescription: d\neffort: huge\n---\nbody");
         assert_eq!(junk.unwrap().effort, None);
+    }
+
+    /// The input of a call of `Task` with `fields` beside its description and prompt.
+    fn call(fields: Value) -> Input {
+        let mut input = json!({"description": "d", "prompt": "p"});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        serde_json::from_value(input).unwrap()
+    }
+
+    #[test]
+    fn isolation_comes_from_the_frontmatter_the_json_or_the_call_which_wins() {
+        let file = |value: &str| {
+            parse_agent(&format!(
+                "---\nname: a\ndescription: d\nisolation: {value}\n---\nbody"
+            ))
+            .unwrap()
+            .isolation
+        };
+        assert_eq!(file("worktree"), Some(Isolation::Worktree));
+        assert_eq!(file("remote"), None, "tmrw has no remote agents");
+        assert_eq!(file("box"), None);
+        let (json, errors) = agents_of_json(
+            r#"{"a": {"description": "d", "prompt": "p", "isolation": "worktree"},
+                "b": {"description": "d", "prompt": "p", "isolation": "remote"}}"#,
+        );
+        assert!(errors.is_empty());
+        let of = |name: &str| json.iter().find(|agent| agent.name == name).unwrap();
+        assert_eq!(of("a").isolation, Some(Isolation::Worktree));
+        assert_eq!(of("b").isolation, None);
+
+        let plain = parse_agent("---\nname: a\ndescription: d\n---\nbody").unwrap();
+        assert_eq!(plain.briefed(&call(json!({}))).isolation, None);
+        let called = plain.briefed(&call(json!({"isolation": "worktree"})));
+        assert_eq!(called.isolation, Some(Isolation::Worktree));
+        assert_eq!(
+            of("a").briefed(&call(json!({}))).isolation,
+            Some(Isolation::Worktree)
+        );
+        assert!(
+            serde_json::from_value::<Input>(json!({
+                "description": "d", "prompt": "p", "isolation": "remote"
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn the_spec_offers_worktree_isolation_in_claude_code_s_words() {
+        let spec = Task::new(Background::new(), Arc::new(Unused), Vec::new()).spec();
+        assert_eq!(
+            spec.input_schema["properties"]["isolation"],
+            json!({
+                "description": "Isolation mode. \"worktree\" creates a temporary git worktree \
+                    so the agent works on an isolated copy of the repo.",
+                "type": "string",
+                "enum": ["worktree"]
+            })
+        );
+        assert!(spec.description.contains(
+            "send a single message with both tool calls.\n- With `isolation: \"worktree\"`, the \
+             worktree is automatically cleaned up if the agent makes no changes; otherwise the \
+             path and branch are returned in the result.\n\n## Writing the prompt"
+        ));
     }
 
     #[test]
@@ -2312,12 +2409,65 @@ mod tests {
     struct Endless;
 
     impl SubagentRunner for Endless {
-        fn start(&self, _run: SubagentRun) -> Result<Started, String> {
-            Ok(Started {
-                id: "a1".into(),
-                report: Box::pin(std::future::pending()),
+        fn start(&self, _run: SubagentRun) -> BoxFuture<'_, Result<Started, String>> {
+            Box::pin(async {
+                Ok(Started {
+                    id: "a1".into(),
+                    report: Box::pin(std::future::pending()),
+                })
             })
         }
+    }
+
+    /// Runs subagents that report at once, in a worktree they changed when they work in one.
+    struct InWorktree;
+
+    impl SubagentRunner for InWorktree {
+        fn start(&self, run: SubagentRun) -> BoxFuture<'_, Result<Started, String>> {
+            Box::pin(async move {
+                let kept = run.agent.isolation.map(|_| {
+                    crate::KeptWorktree::new(Path::new("/r/.claude/worktrees/agent-a1"), "w-a1")
+                });
+                let report = Report {
+                    text: "<system-reminder>done".into(),
+                    kept,
+                };
+                Ok(Started {
+                    id: "a1".into(),
+                    report: Box::pin(async move { Ok(report) }),
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_subagent_that_kept_its_worktree_names_it_after_its_report() {
+        let background = Background::new();
+        let task = Task::new(background.clone(), Arc::new(InWorktree), builtin_agents());
+        let foreground = json!({"description": "d", "prompt": "p", "run_in_background": false});
+        let mut isolated = foreground.clone();
+        isolated["isolation"] = json!("worktree");
+
+        assert!(!task.run(foreground).await.unwrap().contains("worktreePath"));
+        let result = task.run(isolated.clone()).await.unwrap();
+        assert!(
+            result.ends_with(
+                "done\nworktreePath: /r/.claude/worktrees/agent-a1\nworktreeBranch: w-a1"
+            ),
+            "{result}"
+        );
+        assert!(result.contains("<\\system-reminder>"), "scanned: {result}");
+
+        isolated["run_in_background"] = json!(true);
+        task.run(isolated).await.unwrap();
+        let finished = background.wait("", true).await;
+        assert!(
+            finished[0].notification().contains(
+                "worktreePath: /r/.claude/worktrees/agent-a1\nworktreeBranch: w-a1</result>"
+            ),
+            "{}",
+            finished[0].notification()
+        );
     }
 
     #[tokio::test]
@@ -2359,7 +2509,7 @@ mod tests {
     struct Unused;
 
     impl SubagentRunner for Unused {
-        fn start(&self, _run: SubagentRun) -> Result<Started, String> {
+        fn start(&self, _run: SubagentRun) -> BoxFuture<'_, Result<Started, String>> {
             unreachable!("the description does not run anything")
         }
     }
