@@ -598,6 +598,7 @@ struct Settings {
     max_concurrent: Result<Option<usize>, ConfigError>,
     executor_model: Result<Option<String>, ConfigError>,
     strong_model: Result<Option<String>, ConfigError>,
+    guard_profile: Result<Option<String>, ConfigError>,
     ssh_command: Result<Option<String>, ConfigError>,
 }
 
@@ -642,6 +643,17 @@ impl Settings {
             },
             executor_model: Self::model_from(file, &value["executorModel"], "executorModel"),
             strong_model: Self::model_from(file, &value["strongModel"], "strongModel"),
+            guard_profile: match &value["guardProfile"] {
+                Value::Null => Ok(None),
+                Value::String(profile) if matches!(profile.as_str(), "fast" | "safe") => {
+                    Ok(Some(profile.clone()))
+                }
+                _ => Err(ConfigError::Context {
+                    file: file.into(),
+                    field: "guardProfile".into(),
+                    expected: "\"fast\" or \"safe\"",
+                }),
+            },
             ssh_command: match &value["remote"]["ssh_command"] {
                 Value::Null => Ok(None),
                 Value::String(command) if !command.trim().is_empty() => Ok(Some(command.clone())),
@@ -946,6 +958,17 @@ impl Config {
             }
         }
         Ok(None)
+    }
+
+    /// `guardProfile` of the nearest file that sets it: `fast` (the default) merges a node once
+    /// its proofs are green, `safe` also asks the cold reviewer.
+    pub fn guard_profile(&self) -> Result<&str, &ConfigError> {
+        for layer in &self.layers {
+            if let Some(profile) = layer.settings()?.guard_profile.as_ref()? {
+                return Ok(profile);
+            }
+        }
+        Ok("fast")
     }
 
     /// The named endpoints (`"endpoints": { "name": { "base_url": ... } }`): those of the user

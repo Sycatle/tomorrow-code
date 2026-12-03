@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 39] = [
+static SETTINGS: [Setting; 40] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -651,6 +651,22 @@ static SETTINGS: [Setting; 39] = [
              échecs. Sans valeur : `opus`.",
             "Model of the planner, the reviewer, the closings and the executor after two \
              failures. With no value: `opus`.",
+        ),
+    ),
+    Setting::new(
+        "guardProfile",
+        Group::Agents,
+        Kind::Choice {
+            options: &["fast", "safe"],
+            default: "fast",
+        },
+        INHERITED,
+        Localized::new("Profil de garde", "Guard profile"),
+        Localized::new(
+            "Garde du moteur par nœud : `fast` fusionne dès que les preuves sont vertes (garde \
+             complète par script, agent seulement si rouge), `safe` ajoute le relecteur à froid.",
+            "Engine guard per node: `fast` merges once the proofs are green (full guard by \
+             script, an agent only when red), `safe` adds the cold reviewer.",
         ),
     ),
     Setting::new(

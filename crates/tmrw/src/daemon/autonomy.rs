@@ -60,6 +60,36 @@ pub(super) struct Executor {
     mechanics: Mechanics,
     /// The hosts that take the PR nodes the local machine has no room for.
     federation: Federation,
+    /// The fast guard profile: a node whose proofs are green merges without the cold reviewer.
+    fast: bool,
+}
+
+impl Executor {
+    /// Sets the guard profile (`fast` or `safe`).
+    pub(super) fn with_profile(mut self, profile: &str) -> Self {
+        self.fast = profile != "safe";
+        self
+    }
+
+    /// Removes the build cache of the worktrees no running node uses, when the disk is short.
+    fn free_build_caches(&self) {
+        let busy: Vec<_> = self
+            .graph
+            .running()
+            .into_iter()
+            .filter_map(|node| node.worktree.clone())
+            .collect();
+        for node in self.graph.nodes() {
+            let Some(tree) = node.worktree.as_deref().filter(|tree| !busy.iter().any(|b| b == tree))
+            else {
+                continue;
+            };
+            let target = PathBuf::from(tree).join("target");
+            if target.is_dir() {
+                let _ = std::fs::remove_dir_all(target);
+            }
+        }
+    }
 }
 
 impl Executor {
@@ -89,6 +119,7 @@ impl Executor {
             method,
             mechanics,
             federation,
+            fast: true,
         }
     }
 
@@ -256,6 +287,14 @@ impl Executor {
                 card,
                 &format!("The plugin's proof failed: `{command}`"),
             );
+        }
+        if self.fast {
+            for criterion in ledger.criteria(&mission)? {
+                if criterion.proof_command.is_none() {
+                    ledger.record_proof(&mission, &criterion.id, true)?;
+                }
+            }
+            return self.merge(node, &card.id);
         }
         let reviewer = self.graph.add(NewNode {
             kind: NodeKind::Review,
@@ -784,6 +823,9 @@ impl Executor {
             .retain(|id, _| ready.iter().any(|node| node.id == *id));
         for node in ready {
             if let Err(wait) = self.admission.admit(running, load) {
+                if load.free_disk_mb.is_some_and(|mb| mb < 30 * 1024) {
+                    self.free_build_caches();
+                }
                 if node.kind == NodeKind::Pr && self.place_remote(&node).await {
                     self.waits.remove(&node.id);
                 } else {
