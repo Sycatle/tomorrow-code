@@ -93,7 +93,12 @@ impl MarketSource {
 impl PluginHome {
     /// `marketplace add <source>`: records the marketplace and declares it in the settings of
     /// `scope`. A repository is cloned into `~/.claude/plugins/marketplaces/<name>`.
-    pub(super) fn add_market(&self, text: &str, scope: PluginScope) -> Result<Report, String> {
+    pub(super) fn add_market(
+        &self,
+        text: &str,
+        scope: PluginScope,
+        sparse: &[String],
+    ) -> Result<Report, String> {
         let mut report = Report::new("marketplace-add", "Failed to add marketplace".to_owned());
         let source = match MarketSource::parse(text, &self.cwd) {
             Ok(source) => source,
@@ -103,6 +108,14 @@ impl PluginHome {
                 return Ok(report.failed(message, code));
             }
         };
+        if !sparse.is_empty() && source.clone_url().is_none() {
+            report.failure.clear();
+            return Ok(report.failed(
+                "--sparse is only for GitHub and git marketplaces".to_owned(),
+                "invalid_source",
+            ));
+        }
+        let node = source.node().with_sparse(sparse);
         report.progress("Adding marketplace…".to_owned());
         let copies = self.plugins_dir().join("marketplaces");
         // A clone that is not moved in place is removed, whatever ends the command.
@@ -116,7 +129,7 @@ impl PluginHome {
                 let url = source.clone_url().unwrap_or_default();
                 let temp = copies.join(format!(".adding-{}", std::process::id()));
                 staged = Some(Staged(temp.clone()));
-                if let Err(message) = clone(&url, &temp) {
+                if let Err(message) = clone(&url, &temp, sparse) {
                     return Ok(report.failed(message, "add_failed"));
                 }
                 (temp.clone(), temp.join(".claude-plugin/marketplace.json"))
@@ -157,7 +170,7 @@ impl PluginHome {
         known.set(
             &name,
             Node::Object(vec![
-                ("source".into(), source.node()),
+                ("source".into(), node.clone()),
                 (
                     "installLocation".into(),
                     Node::Scalar(location.display().to_string().into()),
@@ -167,7 +180,7 @@ impl PluginHome {
         );
         ordered::write(&known_path, &known, Ending::Brace)?;
         let mut settings = self.settings()?;
-        settings.declare_market(scope, &name, source.node())?;
+        settings.declare_market(scope, &name, node)?;
         settings.save()?;
         Ok(report.ok(match already {
             true => format!(
@@ -547,7 +560,7 @@ impl PluginSource {
     fn cloned(url: &str, reference: Option<&str>) -> Result<Self, String> {
         let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
         let dir = temp.path().join("plugin");
-        clone(url, &dir)?;
+        clone(url, &dir, &[])?;
         if let Some(reference) = reference {
             git(&dir, &["checkout", "--quiet", reference])?;
         }
@@ -619,22 +632,33 @@ fn head_of(dir: &Path) -> Option<String> {
     git(dir, &["rev-parse", "HEAD"]).ok()
 }
 
-fn clone(url: &str, into: &Path) -> Result<(), String> {
+fn clone(url: &str, into: &Path, sparse: &[String]) -> Result<(), String> {
     if let Some(parent) = into.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
     let mut clone = Command::new("git");
     clone
-        .args(["clone", "--quiet", "--depth", "1", url])
+        .args(["clone", "--quiet", "--depth", "1"])
+        .args(if sparse.is_empty() {
+            &[][..]
+        } else {
+            &["--filter=blob:none", "--sparse"][..]
+        })
+        .arg(url)
         .arg(into)
         .env("GIT_TERMINAL_PROMPT", "0");
     let status = tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Plugin, clone)
         .status()
         .map_err(|error| format!("git cannot run: {error}"))?;
-    match status.success() {
-        true => Ok(()),
-        false => Err(format!("Failed to clone {url}")),
+    if !status.success() {
+        return Err(format!("Failed to clone {url}"));
     }
+    if !sparse.is_empty() {
+        let mut args = vec!["sparse-checkout", "set", "--cone"];
+        args.extend(sparse.iter().map(String::as_str));
+        git(into, &args).map_err(|error| format!("Failed to set sparse paths: {error}"))?;
+    }
+    Ok(())
 }
 
 /// The trimmed output of `git -C dir args`.

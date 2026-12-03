@@ -22,6 +22,15 @@ impl Node {
         Self::Object(Vec::new())
     }
 
+    /// This source object with its `sparsePaths`, when there are any.
+    pub(super) fn with_sparse(mut self, paths: &[String]) -> Self {
+        if let (Self::Object(fields), false) = (&mut self, paths.is_empty()) {
+            let items = paths.iter().map(|path| Self::Scalar(path.as_str().into()));
+            fields.push(("sparsePaths".into(), Self::Array(items.collect())));
+        }
+        self
+    }
+
     /// The value of `key`, for an object.
     pub(super) fn get(&self, key: &str) -> Option<&Node> {
         match self {

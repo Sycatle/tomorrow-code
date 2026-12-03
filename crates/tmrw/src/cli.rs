@@ -1344,6 +1344,9 @@ pub enum MarketplaceCommand {
         /// Where to declare the marketplace
         #[arg(long, value_enum, default_value_t = PluginScope::User)]
         scope: PluginScope,
+        /// Limit checkout to specific directories (git sparse checkout, for monorepos)
+        #[arg(long, num_args = 1.., value_name = "PATHS")]
+        sparse: Vec<String>,
         /// Print one machine-readable result line as the last line on stdout (same exit codes)
         #[arg(long)]
         json: bool,
@@ -1358,6 +1361,9 @@ pub enum MarketplaceCommand {
     #[command(visible_alias = "rm")]
     Remove {
         name: String,
+        /// Only undeclare the marketplace in this scope's settings, and keep it installed
+        #[arg(long, value_enum)]
+        scope: Option<PluginScope>,
         /// Print one machine-readable result line on stdout (same exit codes)
         #[arg(long)]
         json: bool,

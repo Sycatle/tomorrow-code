@@ -128,15 +128,16 @@ impl PluginHome {
             PluginCommand::Marketplace(MarketplaceCommand::Add {
                 source,
                 scope,
+                sparse,
                 json,
             }) => self
-                .add_market(&source, scope)
+                .add_market(&source, scope, &sparse)
                 .map(|report| report.print(json, out, err)),
             PluginCommand::Marketplace(MarketplaceCommand::List { json }) => {
                 self.list_markets(json, out)
             }
-            PluginCommand::Marketplace(MarketplaceCommand::Remove { name, json }) => self
-                .remove_market(&name)
+            PluginCommand::Marketplace(MarketplaceCommand::Remove { name, scope, json }) => self
+                .remove_market(&name, scope)
                 .map(|report| report.print(json, out, err)),
             PluginCommand::Marketplace(MarketplaceCommand::Update { name, json }) => self
                 .update_markets(name.as_deref())
@@ -471,7 +472,7 @@ impl PluginHome {
 
     /// Removes the marketplace `name`: its record, its copy, the plugins installed from it and
     /// what the settings say of them.
-    fn remove_market(&self, name: &str) -> Result<Report, String> {
+    fn remove_market(&self, name: &str, scope: Option<PluginScope>) -> Result<Report, String> {
         let mut report = Report::new(
             "marketplace-remove",
             "Failed to remove marketplace".to_owned(),
@@ -483,6 +484,18 @@ impl PluginHome {
             return Ok(report.failed(format!("Marketplace '{name}' not found"), "not_configured"));
         };
         let suffix = format!("@{name}");
+        if let Some(scope) = scope {
+            let mut settings = self.settings()?;
+            if let Some(file) = settings.file_mut(scope) {
+                file.forget(&|id| id.ends_with(&suffix));
+                file.drop_market(name);
+            }
+            settings.save()?;
+            return Ok(report.ok(format!(
+                "Successfully removed marketplace: {name} (undeclared in {} settings)",
+                scope.name()
+            )));
+        }
         let installed_path = self.installed_file();
         let mut installed = ordered::read(&installed_path)?;
         let removed = installed
