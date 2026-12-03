@@ -6,7 +6,7 @@
 //! A rewrite costs the length of the conversation and breaks the cache from the first message it
 //! changes: a session makes one when it frees enough to be worth it, not at each message.
 
-use tmrw_context::{AgentRole, Environment, Instructions, continuation, masked_output};
+use tmrw_context::{AgentRole, Environment, Instructions, continuation, masked_output, superseded_output};
 use tmrw_provider::{ContentBlock, Message, Recorded, Role, SharedMessage, ToolContent};
 
 use super::chapters::StaleAbandon;
@@ -190,7 +190,7 @@ impl History {
             role: Role::User,
             content: resumed,
         });
-        for message in &messages[split..] {
+        for message in without_old_reads(&messages[split..]) {
             next.fold(Recorded::new(message.message()));
         }
         *self = next;
@@ -223,7 +223,7 @@ impl History {
             role: Role::User,
             content: resumed,
         });
-        for message in tail {
+        for message in without_old_reads(tail) {
             let Message { role, mut content } = message.message();
             if let Some(last) = content.iter().rposition(ContentBlock::is_compaction) {
                 content.drain(..=last);
@@ -319,6 +319,77 @@ fn masked(messages: &[SharedMessage], upto: usize) -> Masking {
         freed,
         first_changed,
     }
+}
+
+/// `messages` with the outputs of `Read` calls replaced by a stub when the file is read again or
+/// changed by a later call: only the latest version stays. The journal keeps them.
+fn without_old_reads(messages: &[SharedMessage]) -> Vec<SharedMessage> {
+    let path_of = |input: &serde_json::Value| {
+        ["file_path", "notebook_path"]
+            .iter()
+            .find_map(|key| input.get(key).and_then(serde_json::Value::as_str))
+            .map(str::to_owned)
+    };
+    let mut reads: Vec<(String, String, usize)> = Vec::new();
+    let mut touched: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut order = 0;
+    for message in messages.iter().filter(|m| m.role() == Role::Assistant) {
+        for block in message.message().content {
+            let ContentBlock::ToolUse { id, name, input, .. } = block else {
+                continue;
+            };
+            let Some(path) = path_of(&input) else {
+                continue;
+            };
+            order += 1;
+            match name.as_str() {
+                "Read" if !path.starts_with("output:") => reads.push((id, path.clone(), order)),
+                "Read" => continue,
+                "Edit" | "MultiEdit" | "NotebookEdit" | "Write" => {}
+                _ => continue,
+            }
+            touched.insert(path, order);
+        }
+    }
+    let old: std::collections::HashSet<String> = reads
+        .into_iter()
+        .filter(|(_, path, at)| touched.get(path).is_some_and(|last| last > at))
+        .map(|(id, _, _)| id)
+        .collect();
+    if old.is_empty() {
+        return messages.to_vec();
+    }
+    messages
+        .iter()
+        .map(|message| {
+            if !has_results(message) {
+                return message.clone();
+            }
+            let mut changed = false;
+            let mut content = message.message().content;
+            for block in &mut content {
+                if let ContentBlock::ToolResult {
+                    tool_use_id,
+                    content,
+                    ..
+                } = block
+                    && old.contains(tool_use_id.as_str())
+                    && let ToolContent::Text(text) = &*content
+                {
+                    *content = ToolContent::Text(superseded_output(tool_use_id, text.len()));
+                    changed = true;
+                }
+            }
+            if changed {
+                SharedMessage::new(&Message {
+                    role: Role::User,
+                    content,
+                })
+            } else {
+                message.clone()
+            }
+        })
+        .collect()
 }
 
 /// The tool results of a user message, in order: none for any other message.

@@ -114,6 +114,15 @@ pub fn masked_output(tool: &str, id: &str, bytes: usize) -> String {
     )
 }
 
+/// What stands for a `Read` output that a compaction drops because the file was read again or
+/// changed later in the turns it keeps: the latest version is the one that stays.
+pub fn superseded_output(id: &str, bytes: usize) -> String {
+    format!(
+        "[Output of Read (tool call {id}) removed at the compaction: {bytes} bytes, the file was \
+         read again or changed later. Read it again if you need it.]"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

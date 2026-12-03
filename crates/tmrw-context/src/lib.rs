@@ -44,6 +44,7 @@ const GEMINI_FETCH_MODEL: &str = "gemini-2.5-flash";
 
 pub use compaction::{
     Summary, continuation, masked_output, shorter_summary_request, summary_request,
+    superseded_output,
 };
 pub use cost::{
     Action, Candidate, CostInputs, CostModel, CostParams, Decision, Reason, TailInputs, Waiting,
