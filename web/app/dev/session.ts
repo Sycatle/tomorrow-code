@@ -220,6 +220,7 @@ export function detailFor(s: Session): SessionDetail {
     seq: 1,
     mission: [],
     tasks: [],
+    commands: [],
     asks: [],
     permissions: [],
     head: {

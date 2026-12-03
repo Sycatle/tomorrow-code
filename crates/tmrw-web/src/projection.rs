@@ -72,6 +72,7 @@ pub struct SessionProjection {
     /// The calls that may launch a background task, by call id, until their result names it.
     launching: BTreeMap<String, tmrw_web_types::BackgroundTask>,
     tasks: Vec<tmrw_web_types::BackgroundTask>,
+    commands: Vec<tmrw_core::CommandEntry>,
 }
 
 impl SessionProjection {
@@ -116,6 +117,7 @@ impl SessionProjection {
             mission: Vec::new(),
             launching: BTreeMap::new(),
             tasks: Vec::new(),
+            commands: Vec::new(),
         }
     }
 
@@ -189,6 +191,7 @@ impl SessionProjection {
             permissions: self.permissions.clone(),
             mission: self.mission.clone(),
             tasks: self.tasks.clone(),
+            commands: self.commands.clone(),
         }
     }
 
@@ -522,6 +525,15 @@ impl SessionProjection {
             ),
             Event::WorktreesCleaned { count, .. } => {
                 self.notice("info", format!("{count} worktrees du pool purgés"), out)
+            }
+            Event::Commands { entries, error, .. } => {
+                self.commands = entries.clone();
+                out.push(DetailChange::CommandsSet {
+                    commands: entries.clone(),
+                });
+                if let Some(error) = error {
+                    self.notice("error", format!("/skills : {error}"), out);
+                }
             }
             Event::Insights { path, error, .. } => {
                 let (level, text) = match (path, error) {
@@ -1158,6 +1170,7 @@ fn event_session(event: &Event) -> Option<&SessionId> {
                 | Event::BackgroundStopped { session_id, .. }
                 | Event::WorktreesCleaned { session_id, .. }
                 | Event::Insights { session_id, .. }
+                | Event::Commands { session_id, .. }
                 | Event::TaskEstimated { session_id, .. } => Some(session_id),
                 Event::TaskCreated { .. }
                 | Event::TaskStarted { .. }

@@ -53,7 +53,7 @@ use crate::telemetry::CacheLedger;
 use crate::{
     Autocompact, Command, CompactTrigger, ContextChange, Event, Gesture, Inbox, Interruption,
     Journal, MissionBoard, ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace,
-    WorktreePool, InsightsReport, ansi, interruption, masking,
+    WorktreePool, CommandCatalog, InsightsReport, ansi, interruption, masking,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -132,6 +132,8 @@ pub struct Core {
     worktrees: Option<Arc<dyn WorktreePool>>,
     /// The report [`Command::Insights`] writes; `None` ignores it.
     insights: Option<Arc<dyn InsightsReport>>,
+    /// The commands [`Command::Commands`] lists; `None` lists none.
+    catalog: Option<Arc<dyn CommandCatalog>>,
     /// The project of the sessions this opens without a client: their questions go to the inbox.
     unattended: Option<String>,
     /// What parks the sessions when the OAuth credit of their provider is refused.
@@ -180,6 +182,7 @@ impl Core {
             missions: None,
             worktrees: None,
             insights: None,
+            catalog: None,
             plan_b: None,
             unattended: None,
             budget_usd: None,
@@ -228,6 +231,12 @@ impl Core {
     /// The sessions this opens start in the fast tier of the provider when `on` (`fastMode`).
     pub fn with_fast(mut self, on: bool) -> Self {
         self.fast = on;
+        self
+    }
+
+    /// The commands the sessions this opens list on [`Command::Commands`].
+    pub fn with_catalog(mut self, catalog: Arc<dyn CommandCatalog>) -> Self {
+        self.catalog = Some(catalog);
         self
     }
 
@@ -577,6 +586,7 @@ impl Core {
                 missions: self.missions.clone(),
                 worktrees: self.worktrees.clone(),
                 insights: self.insights.clone(),
+                catalog: self.catalog.clone(),
                 parking,
                 plan_b: self.plan_b.clone().map(|plan| Seat {
                     plan,
@@ -809,6 +819,8 @@ impl Queued {
             | Command::StopBackground
             | Command::CleanWorktrees
             | Command::Insights { .. }
+            | Command::Commands
+            | Command::SkillShown { .. }
             | Command::AgentView { .. }
             | Command::AgentWrite { .. }
             | Command::AgentStop { .. }
@@ -863,6 +875,18 @@ impl Queued {
             }
             Command::CleanWorktrees => {
                 routes.clean_worktrees().await?;
+                Ok(None)
+            }
+            Command::Commands => {
+                routes.commands(None).await?;
+                Ok(None)
+            }
+            Command::SkillShown { name, shown } => {
+                let saved = match &routes.catalog {
+                    Some(catalog) => catalog.show(&name, shown).err(),
+                    None => Some("no commands in this session".to_owned()),
+                };
+                routes.commands(saved).await?;
                 Ok(None)
             }
             Command::Insights { days } => {
@@ -959,6 +983,8 @@ struct Routes {
     worktrees: Option<Arc<dyn WorktreePool>>,
     /// The report of the recent sessions.
     insights: Option<Arc<dyn InsightsReport>>,
+    /// The commands [`Command::Commands`] lists; `None` lists none.
+    catalog: Option<Arc<dyn CommandCatalog>>,
     /// Where the answer of a decision of an unattended session goes back to it.
     parking: Option<Parking>,
     /// Where the session parks when its OAuth credit is refused.
@@ -1031,6 +1057,17 @@ impl Routes {
             count,
         };
         self.events.send(cleaned).await.map_err(|_| Closed)
+    }
+
+    /// Lists the commands of the session.
+    async fn commands(&self, error: Option<String>) -> Result<(), Closed> {
+        let entries = self.catalog.as_ref().map_or_else(Vec::new, |c| c.entries());
+        let listed = Event::Commands {
+            session_id: self.session.clone(),
+            entries,
+            error,
+        };
+        self.events.send(listed).await.map_err(|_| Closed)
     }
 
     /// Writes the report of the recent sessions, then says where.

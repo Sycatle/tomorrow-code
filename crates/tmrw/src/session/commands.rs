@@ -970,6 +970,53 @@ impl SlashCommands for SessionCommands {
     }
 }
 
+impl tmrw_core::CommandCatalog for SessionCommands {
+    fn entries(&self) -> Vec<tmrw_core::CommandEntry> {
+        use tmrw_core::{CommandEntry, CommandKind, SkillShown};
+        let rows = costs(&self.skills, &self.root);
+        SlashCommands::menu(self)
+            .into_iter()
+            .map(|command| {
+                let row = rows.iter().find(|(def, ..)| def.name() == command.name);
+                CommandEntry {
+                    kind: match command.origin {
+                        Origin::BuiltIn => CommandKind::BuiltIn,
+                        Origin::Skill => CommandKind::Skill,
+                        Origin::Plugin => CommandKind::Plugin,
+                        Origin::Mcp => CommandKind::Mcp,
+                    },
+                    shown: row.map(|(_, visibility, ..)| match visibility {
+                        Visibility::On => SkillShown::On,
+                        Visibility::NameOnly => SkillShown::NameOnly,
+                        Visibility::UserInvocableOnly => SkillShown::UserInvocableOnly,
+                        Visibility::Off => SkillShown::Off,
+                    }),
+                    tokens: row.map(|(_, _, tokens, _)| u32::try_from(*tokens).unwrap_or(u32::MAX)),
+                    // The agent of a `context: fork` skill reads the file as its instructions,
+                    // about four characters a token.
+                    fork_tokens: row.and_then(|(def, ..)| {
+                        def.fork_agent()?;
+                        let bytes = std::fs::metadata(def.file()).ok()?.len();
+                        Some(u32::try_from(bytes.div_ceil(4)).unwrap_or(u32::MAX))
+                    }),
+                    name: command.name,
+                    summary: command.summary,
+                }
+            })
+            .collect()
+    }
+
+    fn show(&self, name: &str, shown: tmrw_core::SkillShown) -> Result<(), String> {
+        let shown = match shown {
+            tmrw_core::SkillShown::On => Shown::On,
+            tmrw_core::SkillShown::NameOnly => Shown::NameOnly,
+            tmrw_core::SkillShown::UserInvocableOnly => Shown::UserInvocableOnly,
+            tmrw_core::SkillShown::Off => Shown::Off,
+        };
+        SlashCommands::save_visibility(self, &[(name.to_owned(), shown)])
+    }
+}
+
 /// What `/memory` lists, as Claude Code's dialog does: the user and project `CLAUDE.md`, even
 /// before they exist, every other instruction file the session read, and the auto memory.
 #[derive(Debug, Clone)]

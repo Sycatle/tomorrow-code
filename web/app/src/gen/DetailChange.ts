@@ -4,6 +4,7 @@ import type { BackgroundTask } from "./BackgroundTask";
 import type { Block } from "./Block";
 import type { ChangedFile } from "./ChangedFile";
 import type { CheckoutInfo } from "./CheckoutInfo";
+import type { CommandEntry } from "./CommandEntry";
 import type { ContextMap } from "./ContextMap";
 import type { DiffSheet } from "./DiffSheet";
 import type { Mate } from "./Mate";
@@ -18,4 +19,4 @@ import type { Todo } from "./Todo";
 import type { Turn } from "./Turn";
 import type { Waiting } from "./Waiting";
 
-export type DetailChange = { "op": "turn_add", turn: Turn, } | { "op": "block_set", turn: string, index: number, block: Block, } | { "op": "recap_set", turn: string, recap: Recap, } | { "op": "head_set", head: SessionHead, } | { "op": "team_set", team: Array<Mate>, } | { "op": "todos_set", todos: Array<Todo>, } | { "op": "files_set", files: Array<ChangedFile>, } | { "op": "context_set", context: ContextMap, } | { "op": "queued_set", queued: Array<QueuedItem>, } | { "op": "waiting_set", waiting: Waiting | null, } | { "op": "quota_set", quota: Array<QuotaPace>, } | { "op": "checkout_set", checkout: CheckoutInfo, } | { "op": "review_set", review: ReviewSummary, } | { "op": "diff_set", diff: DiffSheet, } | { "op": "asks_set", asks: Array<Ask>, } | { "op": "permissions_set", permissions: Array<Permission>, } | { "op": "mission_set", mission: Array<MissionNode>, } | { "op": "tasks_set", tasks: Array<BackgroundTask>, };
+export type DetailChange = { "op": "turn_add", turn: Turn, } | { "op": "block_set", turn: string, index: number, block: Block, } | { "op": "recap_set", turn: string, recap: Recap, } | { "op": "head_set", head: SessionHead, } | { "op": "team_set", team: Array<Mate>, } | { "op": "todos_set", todos: Array<Todo>, } | { "op": "files_set", files: Array<ChangedFile>, } | { "op": "context_set", context: ContextMap, } | { "op": "queued_set", queued: Array<QueuedItem>, } | { "op": "waiting_set", waiting: Waiting | null, } | { "op": "quota_set", quota: Array<QuotaPace>, } | { "op": "checkout_set", checkout: CheckoutInfo, } | { "op": "review_set", review: ReviewSummary, } | { "op": "diff_set", diff: DiffSheet, } | { "op": "asks_set", asks: Array<Ask>, } | { "op": "permissions_set", permissions: Array<Permission>, } | { "op": "mission_set", mission: Array<MissionNode>, } | { "op": "tasks_set", tasks: Array<BackgroundTask>, } | { "op": "commands_set", commands: Array<CommandEntry>, };

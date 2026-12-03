@@ -56,6 +56,9 @@ export function applyDetailChange(d: SessionDetail, c: DetailChange): void {
     case "tasks_set":
       d.tasks = c.tasks;
       break;
+    case "commands_set":
+      d.commands = c.commands;
+      break;
   }
 }
 

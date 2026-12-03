@@ -22,6 +22,8 @@ fn tag(command: &Command) -> &'static str {
         Command::AgentStop { .. } => "agent_stop",
         Command::CleanWorktrees => "clean_worktrees",
         Command::Insights { .. } => "insights",
+        Command::Commands => "commands",
+        Command::SkillShown { .. } => "skill_shown",
         Command::Aside { .. } => "aside",
         Command::Recap { .. } => "recap",
         Command::Enqueue { .. } => "enqueue",
@@ -84,6 +86,11 @@ fn every() -> Vec<Command> {
         Command::AgentStop { id: "a1".into() },
         Command::CleanWorktrees,
         Command::Insights { days: 30 },
+        Command::Commands,
+        Command::SkillShown {
+            name: "review".into(),
+            shown: tmrw_core::SkillShown::NameOnly,
+        },
         Command::Aside {
             question: "why?".into(),
         },

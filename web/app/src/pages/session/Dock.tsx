@@ -1,4 +1,4 @@
-import { createMemo, createResource, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, on, Show } from "solid-js";
 import { send, state } from "../../data";
 import type { CoreCommand } from "../../gen/CoreCommand";
 import type { Effort } from "../../gen/Effort";
@@ -202,15 +202,31 @@ export function SessionComposer(props: { d: SessionDetail }) {
   const slashMenu = () => {
     const m = /^\/([a-z-]*)$/.exec(text());
     if (!m) return [];
-    const skills = (extensions()?.items ?? []).filter((x) => x.kind === "skill" && x.enabled);
+    const listed = props.d.commands;
+    const skills = listed.length
+      ? listed.map((c) => ({
+          name: c.name,
+          note: [
+            c.summary,
+            c.tokens != null ? `${c.tokens} tok` : "",
+            c.fork_tokens != null ? `fork ${c.fork_tokens} tok` : "",
+            c.shown && c.shown !== "on" ? c.shown : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        }))
+      : (extensions()?.items ?? [])
+          .filter((x) => x.kind === "skill" && x.enabled)
+          .map((x) => ({ name: x.name, note: x.description }));
     const all = [
       ...SLASH_COMMANDS.map((name) => ({ name, note: "" })),
       ...SESSION_COMMANDS.map((name) => ({ name, note: "" })),
-      ...skills.map((x) => ({ name: x.name, note: x.description })),
+      ...skills,
     ];
     return all.filter((c) => c.name.startsWith(m[1] ?? "")).slice(0, 8);
   };
   const id = () => props.d.head.id;
+  createEffect(on(id, (session) => void send({ cmd: "session", session, command: { type: "commands" } })));
 
   const store = (k: string): string | null => {
     try {

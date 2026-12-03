@@ -3,6 +3,7 @@ import type { Ask } from "./Ask";
 import type { BackgroundTask } from "./BackgroundTask";
 import type { ChangedFile } from "./ChangedFile";
 import type { CheckoutInfo } from "./CheckoutInfo";
+import type { CommandEntry } from "./CommandEntry";
 import type { ContextMap } from "./ContextMap";
 import type { DiffSheet } from "./DiffSheet";
 import type { Mate } from "./Mate";
@@ -31,4 +32,8 @@ permissions: Array<Permission>, mission: Array<MissionNode>,
 /**
  * The tasks that run, or ran, in the background, in the order they started.
  */
-tasks: Array<BackgroundTask>, };
+tasks: Array<BackgroundTask>, 
+/**
+ * The commands, skills and MCP prompts the `/` menu offers, as the core listed them.
+ */
+commands: Array<CommandEntry>, };

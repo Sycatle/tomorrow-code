@@ -87,6 +87,11 @@ fn events() -> Vec<Event> {
             session_id: session(),
             count: 1,
         },
+        Event::Commands {
+            session_id: session(),
+            entries: Vec::new(),
+            error: None,
+        },
         Event::Insights {
             session_id: session(),
             path: None,

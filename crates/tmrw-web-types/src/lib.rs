@@ -1259,6 +1259,9 @@ pub struct SessionDetail {
     /// The tasks that run, or ran, in the background, in the order they started.
     #[serde(default)]
     pub tasks: Vec<BackgroundTask>,
+    /// The commands, skills and MCP prompts the `/` menu offers, as the core listed them.
+    #[serde(default)]
+    pub commands: Vec<tmrw_core::CommandEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1322,6 +1325,9 @@ pub enum DetailChange {
     },
     TasksSet {
         tasks: Vec<BackgroundTask>,
+    },
+    CommandsSet {
+        commands: Vec<tmrw_core::CommandEntry>,
     },
 }
 

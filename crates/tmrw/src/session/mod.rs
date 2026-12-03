@@ -1275,6 +1275,7 @@ impl Harness {
                 }),
                 missions: Arc::new(mission::JournalMission::new(env.journal.clone())),
                 insights: Arc::new(insights::JournalReport::new(env.journal.clone())),
+                catalog: Arc::new(slash_commands.clone()),
                 worktrees: Arc::new(worktree::PoolCleaner::new(
                     worktrees.clone(),
                     project_root.clone(),

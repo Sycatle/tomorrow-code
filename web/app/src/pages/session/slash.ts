@@ -25,6 +25,7 @@ export const SLASH_COMMANDS = [
   "full",
   "pin",
   "insights",
+  "skill-shown",
   "chrome",
   "cost",
   "status",
@@ -74,6 +75,14 @@ export function parseSlash(text: string, say: { cost: string; help: string; usag
       return { command: { type: "full" } };
     case "pin":
       return arg ? { command: { type: "pin", text: arg } } : { say: say.usage };
+    case "skill-shown": {
+      const [skill, shown] = arg.split(/\s+/);
+      const values = ["on", "name_only", "user_invocable_only", "off"] as const;
+      const value = values.find((v) => v === shown?.replaceAll("-", "_"));
+      return skill && value
+        ? { command: { type: "skill_shown", name: skill, shown: value } }
+        : { say: say.usage };
+    }
     case "insights": {
       const days = Number(arg);
       return { command: { type: "insights", days: Number.isInteger(days) && days > 0 ? days : 30 } };

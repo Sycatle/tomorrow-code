@@ -57,6 +57,7 @@ mod telemetry;
 mod waiting;
 mod work;
 mod workflow_run;
+mod catalog;
 mod insights;
 mod worktree_pool;
 
@@ -132,6 +133,7 @@ pub use work::WorkEvent;
 pub use workflow_run::{
     AgentLauncher, CallLog, CallStatus, LaunchFailure, RecordedCall, WorkflowRunner,
 };
+pub use catalog::{CommandCatalog, CommandEntry, CommandKind, SkillShown};
 pub use insights::InsightsReport;
 pub use worktree_pool::WorktreePool;
 
@@ -241,6 +243,15 @@ pub enum Command {
     /// journal. Answered at once with [`Event::Insights`].
     Insights {
         days: u32,
+    },
+    /// The commands, skills and MCP prompts of the session, for the `/` menu of a client.
+    /// Answered at once with [`Event::Commands`].
+    Commands,
+    /// Saves how the skill `name` is shown (`skillOverrides`), then answers as
+    /// [`Command::Commands`] does.
+    SkillShown {
+        name: String,
+        shown: SkillShown,
     },
     /// A question on the side of the conversation (`/btw`): answered at once with
     /// [`Event::AsideAnswer`], on the conversation as the model last read it, without waiting for
@@ -983,6 +994,12 @@ pub enum Event {
     WorktreesCleaned {
         session_id: SessionId,
         count: usize,
+    },
+    /// The answer to [`Command::Commands`]; `error` says why a visibility could not be saved.
+    Commands {
+        session_id: SessionId,
+        entries: Vec<CommandEntry>,
+        error: Option<String>,
     },
     /// The answer to [`Command::Insights`]: where the report was written, `None` when no session
     /// qualified; `error` says why none was written.
