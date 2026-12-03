@@ -491,6 +491,7 @@ impl Harness {
         // What `/model` changes beside the core: the profile of the model in use.
         let profiles = ProfileRule::new(options.provider().map(LoginProvider::name), env.local);
         let active = ActiveModel::new(profiles, model.clone());
+        judge.follow(active.clone());
         // The judge of the gray zone: only the user's own `tmrw.jsonc` sets it (#73). Its small
         // model follows the model in use; its opinions go to the journal.
         let small = gray_zone::SmallModel::new(provider.clone(), active.clone());

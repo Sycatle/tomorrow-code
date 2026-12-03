@@ -3,21 +3,31 @@
 
 use std::sync::{Arc, OnceLock};
 
+use tokio::sync::Semaphore;
+
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use tmrw_hooks::{Judge, Judgement};
 use tmrw_provider::{ClaudeModel, ContentBlock, Message, Provider, Request, Role, StreamEvent};
 use tmrw_tools::{AgentDef, Caller, SubagentRun, SubagentRunner};
 
+use super::switcher::ActiveModel;
+
 /// The longest answer a hook's model writes: a verdict and its reason.
 const MAX_TOKENS: u32 = 1024;
 
+/// How many model hooks run at once, as in Claude Code; the others wait for a place.
+const AT_ONCE: usize = 12;
+
 pub struct HookJudge {
     provider: Arc<dyn Provider>,
-    /// The model of a hook that names none: the session's.
+    /// The session's model, when the model in use is not known yet.
     model: String,
+    /// The model in use: a hook that names no model gets its small fast model.
+    active: OnceLock<ActiveModel>,
     /// Runs the `agent` hooks; set once the subagents of the session exist.
     runner: OnceLock<Arc<dyn SubagentRunner>>,
+    places: Arc<Semaphore>,
 }
 
 impl HookJudge {
@@ -25,8 +35,37 @@ impl HookJudge {
         Arc::new(Self {
             provider,
             model,
+            active: OnceLock::new(),
             runner: OnceLock::new(),
+            places: Arc::new(Semaphore::new(AT_ONCE)),
         })
+    }
+
+    /// The model in use, which exists after the hooks.
+    pub(super) fn follow(&self, active: ActiveModel) {
+        let _ = self.active.set(active);
+    }
+
+    /// The model in use now.
+    fn session_model(&self) -> String {
+        self.active
+            .get()
+            .map_or_else(|| self.model.clone(), |active| active.current().model)
+    }
+
+    /// The model of a hook that names none: the small fast model of the provider of the model in
+    /// use, as the judge of the gray zone takes it.
+    fn small_model(&self) -> String {
+        match self.active.get() {
+            Some(active) => {
+                let active = active.current();
+                active
+                    .profile
+                    .fetch_model()
+                    .map_or(active.model, str::to_owned)
+            }
+            None => self.model.clone(),
+        }
     }
 
     /// What runs the `agent` hooks: the subagents of the session, which exist after the hooks.
@@ -36,10 +75,12 @@ impl HookJudge {
     }
 
     async fn ask(provider: Arc<dyn Provider>, request: Request) -> Result<String, String> {
+        let model = request.model.clone();
         let mut stream = provider.stream(request);
         while let Some(event) = stream.next().await {
             let event = event.map_err(|error| format!("the hook's model failed: {error}"))?;
-            if let StreamEvent::MessageDone { message, .. } = event {
+            if let StreamEvent::MessageDone { message, usage, .. } = event {
+                tmrw_core::bill_side_call(&model, usage).await;
                 return Ok(message
                     .content
                     .iter()
@@ -88,13 +129,17 @@ impl HookJudge {
 
 impl Judge for HookJudge {
     fn judge(&self, judgement: Judgement) -> BoxFuture<'static, Result<String, String>> {
+        let places = self.places.clone();
         if !judgement.investigate {
             let provider = self.provider.clone();
-            let session_model = self.model.clone();
+            let session_model = self.session_model();
+            let small = self.small_model();
             return Box::pin(async move {
-                let Some(named) = judgement.model.as_deref().map(Self::named) else {
-                    return Self::ask(provider, Self::request(&judgement, session_model)).await;
-                };
+                let _place = places.acquire_owned().await;
+                let named = judgement
+                    .model
+                    .as_deref()
+                    .map_or(small, Self::named);
                 match Self::ask(provider.clone(), Self::request(&judgement, named.clone())).await {
                     Ok(answer) => Ok(answer),
                     // A model the provider refuses: the session's judges, as in Claude Code.
@@ -128,18 +173,24 @@ impl Judge for HookJudge {
                 prompt: judgement.system,
                 tools: Some(vec!["Read".into(), "Grep".into(), "Glob".into()]),
                 disallowed_tools: Vec::new(),
-                model: judgement.model.as_deref().map(Self::named),
+                model: Some(
+                    judgement
+                        .model
+                        .as_deref()
+                        .map_or_else(|| self.small_model(), Self::named),
+                ),
                 ..AgentDef::default()
             },
             description: "hook".into(),
             prompt,
             parent: Caller {
                 session: judgement.session.as_str().into(),
-                model: self.model.as_str().into(),
+                model: self.session_model().into(),
                 ..Caller::default()
             },
         };
         Box::pin(async move {
+            let _place = places.acquire_owned().await;
             let started = runner.start(run).await?;
             // The judge's agent has no isolation: its report is the text alone.
             started.report.await.map(|report| report.text)

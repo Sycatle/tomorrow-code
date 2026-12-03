@@ -62,7 +62,7 @@ pub use proposal::Proposal;
 pub use queue::{Delivery, QueuedPrompt};
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
 pub use snapshots::{DiffScope, SnapshotError, Undo};
-pub use subagent::{Child, Inherited, SubagentHost, Subagents};
+pub use subagent::{Child, Inherited, SubagentHost, Subagents, bill_side_call};
 pub use telemetry::{CacheSummary, ContextParts, ContextReport, RelaysLost};
 pub use tmrw_context::{
     Action, Autocompact, Candidate, ContextPolicy, CostInputs, Decision, Reason, RelayPolicy,

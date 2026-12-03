@@ -77,6 +77,14 @@ impl Spending {
     }
 }
 
+/// Counts a call the host made for the session outside its loop (a `prompt` hook's model) in
+/// what the session spent, as a subagent's call: nothing outside the task of a session.
+pub async fn bill_side_call(model: &str, usage: tmrw_provider::Usage) {
+    if let Some(spending) = Spending::current() {
+        spending.report(model, usage).await;
+    }
+}
+
 /// What the core needs from its host to run a subagent.
 pub trait SubagentHost: Send + Sync {
     /// A new registry of the tools every session has, without `Task` and `ToolSearch` (the
