@@ -174,7 +174,11 @@ fn parse_yaml(name: &str, text: &str) -> Case {
             prompt.push(line.trim().to_owned());
         } else if section == "expectations" {
             if let Some(item) = line.trim().strip_prefix("- ") {
-                expectations.push(item.trim().trim_matches(|c| c == '"' || c == '\'').to_owned());
+                expectations.push(
+                    item.trim()
+                        .trim_matches(|c| c == '"' || c == '\'')
+                        .to_owned(),
+                );
             }
         }
     }

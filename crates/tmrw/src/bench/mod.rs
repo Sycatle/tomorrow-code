@@ -16,9 +16,9 @@ mod corpus;
 mod exec;
 mod harness;
 pub mod perf;
+pub mod plugin_eval;
 mod report;
 mod runner;
-pub mod plugin_eval;
 pub mod skill_eval;
 
 use std::path::PathBuf;

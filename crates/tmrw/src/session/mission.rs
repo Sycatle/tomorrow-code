@@ -64,9 +64,7 @@ fn apply(journal: &PathBuf, target: Option<i64>, gesture: Gesture) -> Result<(),
     }
     for node in nodes {
         let done = match gesture {
-            Gesture::Pause if open(&node) && node.state != NodeState::Parked => {
-                graph.park(node.id)
-            }
+            Gesture::Pause if open(&node) && node.state != NodeState::Parked => graph.park(node.id),
             Gesture::Resume if node.state == NodeState::Parked => graph.requeue(node.id),
             Gesture::Stop if open(&node) => graph.finish(node.id, false, stopped(&node)),
             _ => Ok(()),

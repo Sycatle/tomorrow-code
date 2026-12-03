@@ -463,6 +463,13 @@ async fn run() -> ExitCode {
             let code = args.run(&project, &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
+        Some(Command::Pr(args)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let code = args.run(&dirs.journal(), &mut io::stderr());
+            ExitCode::from(code as u8)
+        }
         Some(Command::Desktop(args)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
