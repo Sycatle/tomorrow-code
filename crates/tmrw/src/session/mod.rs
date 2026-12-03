@@ -1011,6 +1011,7 @@ impl Harness {
                         .as_ref()
                         .map(|memory| memory.dir().to_path_buf()),
                 )
+                .with_written(env.journal.clone())
                 .for_dialog(
                     home.clone(),
                     extensions
@@ -1188,7 +1189,7 @@ impl Harness {
                 max_turns: options.max_turns(),
                 advisor: options.advisor().map(str::to_owned),
                 router,
-                judge,
+                judge: judge.clone(),
                 output,
                 disabled,
                 tasks,
@@ -1264,6 +1265,9 @@ impl Harness {
                         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
                     (project, tmrw_core::Inbox::new(Arc::new(writer.clone())))
                 }),
+                postmortem: auto_memory
+                    .as_ref()
+                    .map(|memory| (memory.dir().to_path_buf(), judge.clone() as Arc<dyn tmrw_hooks::Judge>)),
                 missions: Arc::new(mission::JournalMission::new(env.journal.clone())),
                 worktrees: Arc::new(worktree::PoolCleaner::new(
                     worktrees.clone(),

@@ -960,6 +960,8 @@ pub struct MemoryFiles {
     held: Option<String>,
     /// The state the dialog last gave the auto memory.
     toggled: Arc<Mutex<Option<bool>>>,
+    /// The journal, where the post-mortems tell the lessons they wrote to the memory.
+    written: Option<PathBuf>,
 }
 
 impl MemoryFiles {
@@ -991,6 +993,15 @@ impl MemoryFiles {
             settings: None,
             held: None,
             toggled: Arc::default(),
+            written: None,
+        }
+    }
+
+    /// The dialog lists the lessons the post-mortems wrote, from the journal at `journal`.
+    pub fn with_written(self, journal: PathBuf) -> Self {
+        Self {
+            written: Some(journal),
+            ..self
         }
     }
 
@@ -1096,6 +1107,7 @@ impl MemoryFiles {
                 description: format!("{scope} scope"),
                 path: dir.clone(),
             }))
+            .chain(self.lessons())
             .collect();
         let toggled = *self.toggled.lock().unwrap_or_else(PoisonError::into_inner);
         MemoryDialog {
@@ -1110,6 +1122,24 @@ impl MemoryFiles {
             files,
             folders,
         }
+    }
+
+    /// The lessons the post-mortems wrote in the auto memory, newest first.
+    fn lessons(&self) -> Vec<MemoryRow> {
+        let (Some(dir), Some(journal)) = (&self.auto, &self.written) else {
+            return Vec::new();
+        };
+        let writes = tmrw_store::Journal::open(journal)
+            .and_then(|journal| journal.memory_writes(5))
+            .unwrap_or_default();
+        writes
+            .into_iter()
+            .map(|(file, motif)| MemoryRow {
+                label: format!("Lesson {file}"),
+                description: motif,
+                path: dir.join(file),
+            })
+            .collect()
     }
 
     /// The consolidation of the auto memory, when the session has one.

@@ -328,6 +328,9 @@ pub(super) struct Template {
     pub ticket_budget: Option<(tmrw_core::TicketBudget, tmrw_core::Inbox)>,
     /// The project and inbox of a session nobody attends: its questions park there.
     pub unattended: Option<(String, tmrw_core::Inbox)>,
+    /// The auto memory folder and the small model of the post-mortem an unattended session
+    /// writes when it ends.
+    pub postmortem: Option<(PathBuf, Arc<dyn tmrw_hooks::Judge>)>,
     /// The task graph the mission commands of the sessions read and drive.
     pub missions: Arc<dyn tmrw_core::MissionBoard>,
     /// The worktree pool `CleanWorktrees` shrinks.
@@ -381,6 +384,10 @@ impl Template {
                 .with_inbox(inbox.clone())
                 .with_unattended(project.clone()),
             None => core,
+        };
+        let core = match (&self.unattended, &self.postmortem) {
+            (Some(_), Some((dir, judge))) => core.with_postmortem(dir.clone(), judge.clone()),
+            _ => core,
         };
         let core = match &self.plan_b {
             Some(plan_b) => core.with_plan_b(plan_b.clone()),

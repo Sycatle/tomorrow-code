@@ -40,6 +40,7 @@ use crate::planb::PlanB;
 use crate::queue::{Delivery, PromptQueue, Sent};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
+use crate::postmortem::{Failure as StepFailure, Postmortem};
 use crate::route::{RouteCell, RouteDecision, StepEnd, StepLog};
 use crate::router::{Cooldown, Occupation, Router, RouterMode, Situation};
 use crate::signals::{self, DeferredBrief, RouterSignals};
@@ -142,6 +143,9 @@ pub struct Core {
     effort_table: bool,
     /// When the main conversations this opens are told they are stuck.
     stagnation: StagnationThresholds,
+    /// The auto memory folder and the small model the post-mortem of the work of each session
+    /// this opens is written with; `None` writes none.
+    postmortem: Option<(std::path::PathBuf, Arc<dyn tmrw_hooks::Judge>)>,
     /// What the Router does with its decisions.
     router: RouterMode,
     /// What the Router asks at the frontiers.
@@ -179,6 +183,7 @@ impl Core {
             ticket_budget: None,
             effort_table: false,
             stagnation: StagnationThresholds::default(),
+            postmortem: None,
             router: RouterMode::default(),
             signals: None,
             thinking: Thinking::default(),
@@ -189,6 +194,17 @@ impl Core {
 
     /// With `on`, no level is chosen for the sessions this opens: the effort of each call comes
     /// from the table of the kinds of step until a level is asked for (decision L12-1).
+    /// The sessions this opens write their post-mortem in the auto memory `dir` when they end,
+    /// worded by `judge` (the small model).
+    pub fn with_postmortem(
+        mut self,
+        dir: std::path::PathBuf,
+        judge: Arc<dyn tmrw_hooks::Judge>,
+    ) -> Self {
+        self.postmortem = Some((dir, judge));
+        self
+    }
+
     pub fn with_effort_table(mut self, on: bool) -> Self {
         self.effort_table = on;
         self
@@ -511,6 +527,10 @@ impl Core {
                 delegation: Delegation::new(self.executors.clone(), Arc::new(desk.clone())),
                 pacer: Pacer::new(&config.model),
                 stagnation: Some(Stagnation::new(self.stagnation)),
+                postmortem: self.postmortem.as_ref().and_then(|(dir, judge)| {
+                    let memory = tmrw_context::AutoMemory::open(dir.clone()).ok()?;
+                    Some((Postmortem::new(memory), judge.clone()))
+                }),
                 escalation: Some(Escalation::new(
                     self.inbox
                         .clone()
@@ -644,6 +664,9 @@ pub(crate) struct Session {
     pub(crate) turn_results: u32,
     /// Watches the steps for a loop or a lack of progress; `None` for a subagent.
     pub(crate) stagnation: Option<Stagnation>,
+    /// The failures of the work, written to the memory when the session ends; `None` for a
+    /// subagent.
+    pub(crate) postmortem: Option<(Postmortem, Arc<dyn tmrw_hooks::Judge>)>,
     /// The ladder a stuck session climbs; `None` for a subagent.
     pub(crate) escalation: Option<Escalation>,
     /// The effort and the model the skills invoked in the turn ask for.
@@ -1218,6 +1241,17 @@ async fn rest(
 
 async fn run_session(
     mut session: Session,
+    commands: mpsc::Receiver<Command>,
+    routes: Routes,
+    start: Option<Opening>,
+    checkout: Option<CheckoutWatch>,
+) {
+    drive_session(&mut session, commands, routes, start, checkout).await;
+    session.conclude_postmortem().await;
+}
+
+async fn drive_session(
+    session: &mut Session,
     mut commands: mpsc::Receiver<Command>,
     routes: Routes,
     start: Option<Opening>,
@@ -1264,7 +1298,7 @@ async fn run_session(
             None if !commands_open => return,
             None => {
                 session.show_asides();
-                match rest(&mut session, &mut commands, &mut working).await {
+                match rest(session, &mut commands, &mut working).await {
                     Err(Reported) => Queued::Reported,
                     Ok(Waited::Woken) => Queued::Woken,
                     Ok(Waited::Command(None)) => return,
@@ -3105,6 +3139,7 @@ impl Session {
             .steps
             .end(end, &self.model, self.effort.in_force(), self.calls);
         outcome.decision = self.decision.take();
+        self.record_failure(&outcome);
         if let Some(journal) = &self.journal {
             journal.step_outcome(&self.id, &outcome).await;
         }
@@ -3112,8 +3147,29 @@ impl Session {
 
     /// A rewind or a failed proof judges the last step: the journal takes its success back.
     pub(crate) async fn step_judged(&mut self, end: StepEnd) {
-        if let (Some(outcome), Some(journal)) = (self.steps.judged(end), &self.journal) {
+        let Some(outcome) = self.steps.judged(end) else {
+            return;
+        };
+        self.record_failure(&outcome);
+        if let Some(journal) = &self.journal {
             journal.step_outcome(&self.id, &outcome).await;
+        }
+    }
+
+    /// The issue of a step that failed goes to the post-mortem of the work.
+    fn record_failure(&mut self, outcome: &crate::route::StepOutcome) {
+        if let (Some(failure), Some((postmortem, _))) =
+            (StepFailure::of_end(outcome.end), self.postmortem.as_mut())
+        {
+            postmortem.record(failure, &format!("{:?} step", outcome.cell.step));
+        }
+    }
+
+    /// The work ended: the motifs that came back are worded by the small model and written to
+    /// the memory, each one told to the journal.
+    async fn conclude_postmortem(&mut self) {
+        if let (Some((postmortem, judge)), Some(journal)) = (&self.postmortem, &self.journal) {
+            postmortem.conclude(judge.as_ref(), &self.id, journal.as_ref()).await;
         }
     }
 

@@ -635,6 +635,7 @@ impl Subagents {
             reported: 0,
             turn_results: 0,
             stagnation: None,
+            postmortem: None,
             escalation: None,
         };
         let parent = SessionId(run.parent.session.to_string());

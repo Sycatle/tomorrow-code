@@ -7,6 +7,9 @@ use std::io;
 use std::path::PathBuf;
 
 use tmrw_context::{AutoMemory, INDEX};
+use tmrw_hooks::{Judge, Judgement};
+
+use crate::{Journal, SessionId};
 
 use crate::masking::mask;
 use crate::route::StepEnd;
@@ -112,8 +115,40 @@ impl Postmortem {
             .join("\n");
         Some(format!(
             "These failures came back during this PR. For each, write one short lesson that would \
-             avoid it next time (what to do, why), nothing the code already says:\n{list}"
+             avoid it next time (what to do, why), nothing the code already says. Answer one line \
+             per failure, in the same order, with no numbering:\n{list}"
         ))
+    }
+
+    /// Words the repeated motifs with the small model and writes each lesson; every file written
+    /// is told to the journal. Nothing happens when no motif came back or the model fails.
+    pub async fn conclude(&self, judge: &dyn Judge, session: &SessionId, journal: &dyn Journal) {
+        let Some(prompt) = self.prompt() else {
+            return;
+        };
+        let asking = judge.judge(Judgement {
+            system: "You write lessons for the memory of a coding assistant.".into(),
+            prompt,
+            model: Some("haiku".into()),
+            investigate: false,
+            session: session.0.clone(),
+            transcript: None,
+            transcript_path: String::new(),
+        });
+        let Ok(answer) = asking.await else {
+            return;
+        };
+        let lessons = answer
+            .lines()
+            .map(|line| line.trim().trim_start_matches(['-', '*']).trim())
+            .filter(|line| !line.is_empty());
+        for (motif, lesson) in self.repeated().iter().zip(lessons) {
+            if let Ok(Some(path)) = self.write(motif, lesson) {
+                let file = path.file_name().unwrap_or_default().to_string_lossy();
+                let label = format!("{}: {}", motif.failure.as_str(), motif.detail);
+                journal.memory_written(session, &file, &label).await;
+            }
+        }
     }
 
     /// Writes `lesson` for `motif` in the memory folder: one file per motif, its index line
