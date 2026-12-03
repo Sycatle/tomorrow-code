@@ -1170,7 +1170,7 @@ impl Harness {
                 config_dir: config_dir.clone(),
                 lsp,
                 code_mode,
-                worktrees,
+                worktrees: worktrees.clone(),
                 artifacts: Some((
                     Arc::new(crate::artifacts::JournalShelf::new(
                         env.journal.clone(),
