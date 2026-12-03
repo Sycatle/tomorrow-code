@@ -11,6 +11,8 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tmrw_provider::Effort;
+use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityRequirement, SecurityScheme};
+use utoipa::{Modify, OpenApi};
 use tmrw_web_types::{
     Autonomy, Command, DecisionKind, DetailChange, NewSession, PermissionMode, Reply, SessionState,
     SettingValue, StartWhen, Turn,
@@ -25,6 +27,34 @@ use crate::workspace::Workspace;
 /// The turns a page of messages holds when the client asks for none, and the most it may ask.
 const PAGE: usize = 50;
 const PAGE_MAX: usize = 200;
+
+/// Adds the bearer token of `tmrw web pair --token` to the schema.
+struct Bearer;
+
+impl Modify for Bearer {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        openapi.components.get_or_insert_default().add_security_scheme(
+            "token",
+            SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
+        );
+        openapi.security = Some(vec![SecurityRequirement::new("token", Vec::<String>::new())]);
+    }
+}
+
+#[derive(OpenApi)]
+#[openapi(
+    info(title = "tmrw HTTP API", version = "1"),
+    paths(health, events, list, create, read, remove, messages, prompt, prompt_async, abort, session_events, permissions, reply, reject, fork, revert, unrevert, diff, todo, children, summarize, slash, shell, model, effort, mode, config, set_config, reset_config, providers, models, accounts, agents, commands, skills, mcp, mcp_connect, mcp_disconnect, find_text, find_files, file, vcs, vcs_diff),
+    modifiers(&Bearer)
+)]
+struct ApiDoc;
+
+/// The OpenAPI 3.1 schema of `/api/v1`, derived from the handlers and their types.
+pub fn openapi() -> String {
+    ApiDoc::openapi()
+        .to_pretty_json()
+        .expect("the schema is serializable")
+}
 
 pub(crate) fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -70,23 +100,27 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/vcs/diff", get(vcs_diff))
 }
 
+#[utoipa::path(get, path = "/api/v1/health", responses((status = 200, description = "Done")))]
 async fn health() -> Response {
     Json(serde_json::json!({"status": "ok", "api": 1})).into_response()
 }
 
+#[utoipa::path(get, path = "/api/v1/sessions", responses((status = 200, description = "Done")))]
 async fn list(State(app): State<Arc<App>>) -> Response {
     Json(app.backend.snapshot().sessions).into_response()
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct CreateSession {
     text: String,
     /// The folder of the session.
     cwd: String,
     model: Option<String>,
+    #[schema(value_type = Option<String>)]
     permission: Option<PermissionMode>,
 }
 
+#[utoipa::path(post, path = "/api/v1/sessions", request_body = CreateSession, responses((status = 200, description = "Done")))]
 async fn create(State(app): State<Arc<App>>, Json(request): Json<CreateSession>) -> Response {
     let session = NewSession {
         text: request.text,
@@ -121,6 +155,7 @@ async fn create(State(app): State<Arc<App>>, Json(request): Json<CreateSession>)
     }
 }
 
+#[utoipa::path(get, path = "/api/v1/sessions/{id}", params(("id" = String, Path)), responses((status = 200, description = "Done")))]
 async fn read(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     match app.backend.session(&id) {
         Some(detail) => Json(detail).into_response(),
@@ -128,6 +163,7 @@ async fn read(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     }
 }
 
+#[utoipa::path(delete, path = "/api/v1/sessions/{id}", params(("id" = String, Path)), responses((status = 200, description = "Done")))]
 async fn remove(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     if app.backend.session(&id).is_none() {
         return StatusCode::NOT_FOUND.into_response();
@@ -152,6 +188,7 @@ struct Messages {
     next_before: Option<String>,
 }
 
+#[utoipa::path(get, path = "/api/v1/sessions/{id}/messages", params(("id" = String, Path), ("before" = Option<String>, Query, description = "Turn id the page ends before"), ("limit" = Option<usize>, Query, description = "Turns per page")), responses((status = 200, description = "Done")))]
 async fn messages(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -175,7 +212,7 @@ async fn messages(
     Json(Messages { turns, next_before }).into_response()
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct PromptRequest {
     text: String,
 }
@@ -191,6 +228,7 @@ fn prompt_command(session: String, text: String) -> Command {
 }
 
 /// Sends the prompt and answers once the turn is over, with the turn.
+#[utoipa::path(post, path = "/api/v1/sessions/{id}/prompt", params(("id" = String, Path)), request_body = PromptRequest, responses((status = 200, description = "Done")))]
 async fn prompt(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -228,6 +266,7 @@ async fn prompt(
     }
 }
 
+#[utoipa::path(post, path = "/api/v1/sessions/{id}/prompt_async", params(("id" = String, Path)), request_body = PromptRequest, responses((status = 200, description = "Done")))]
 async fn prompt_async(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -242,6 +281,7 @@ async fn prompt_async(
     }
 }
 
+#[utoipa::path(post, path = "/api/v1/sessions/{id}/abort", params(("id" = String, Path)), responses((status = 200, description = "Done")))]
 async fn abort(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     if app.backend.session(&id).is_none() {
         return StatusCode::NOT_FOUND.into_response();
@@ -261,6 +301,7 @@ struct Since {
     since: Option<u64>,
 }
 
+#[utoipa::path(get, path = "/api/v1/events", params(("since" = Option<u64>, Query, description = "Resume after this event; Last-Event-ID also works")), responses((status = 200, content_type = "text/event-stream", description = "Server-sent events, each frame carrying the id to resume from")))]
 async fn events(
     State(app): State<Arc<App>>,
     Extension(me): Extension<Identity>,
@@ -273,6 +314,7 @@ async fn events(
     )
 }
 
+#[utoipa::path(get, path = "/api/v1/sessions/{id}/events", params(("id" = String, Path), ("since" = Option<u64>, Query, description = "Resume after this event; Last-Event-ID also works")), responses((status = 200, content_type = "text/event-stream", description = "Server-sent events, each frame carrying the id to resume from")))]
 async fn session_events(
     State(app): State<Arc<App>>,
     Extension(me): Extension<Identity>,
@@ -305,6 +347,7 @@ async fn core(app: &App, id: String, command: tmrw_core::Command) -> Response {
 }
 
 /// The permissions and questions that wait for an answer.
+#[utoipa::path(get, path = "/api/v1/sessions/{id}/permissions", params(("id" = String, Path)), responses((status = 200, description = "Done")))]
 async fn permissions(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     if app.backend.session(&id).is_none() {
         return StatusCode::NOT_FOUND.into_response();
@@ -324,6 +367,7 @@ async fn permissions(State(app): State<Arc<App>>, Path(id): Path<String>) -> Res
     Json(waiting).into_response()
 }
 
+#[utoipa::path(post, path = "/api/v1/sessions/{id}/permissions/{request}/reply", params(("id" = String, Path), ("request" = String, Path)), request_body(content = serde_json::Value, content_type = "application/json"), responses((status = 200, description = "Done")))]
 async fn reply(
     State(app): State<Arc<App>>,
     Path((id, request)): Path<(String, String)>,
@@ -340,12 +384,13 @@ async fn reply(
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct Rejection {
     /// What to do instead, which the model reads.
     instruction: Option<String>,
 }
 
+#[utoipa::path(post, path = "/api/v1/sessions/{id}/permissions/{request}/reject", params(("id" = String, Path), ("request" = String, Path)), request_body = Rejection, responses((status = 200, description = "Done")))]
 async fn reject(
     State(app): State<Arc<App>>,
     Path((id, request)): Path<(String, String)>,
@@ -365,12 +410,13 @@ async fn reject(
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct Task {
     task: String,
 }
 
 /// Sends a task off to a fork of the conversation, which works in the background.
+#[utoipa::path(post, path = "/api/v1/sessions/{id}/fork", params(("id" = String, Path)), request_body = Task, responses((status = 200, description = "Done")))]
 async fn fork(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -379,7 +425,7 @@ async fn fork(
     core(&app, id, tmrw_core::Command::Subtask { task: request.task }).await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct Revert {
     path: String,
     hunk: Option<u32>,
@@ -387,6 +433,7 @@ struct Revert {
     snapshot: Option<String>,
 }
 
+#[utoipa::path(post, path = "/api/v1/sessions/{id}/revert", params(("id" = String, Path)), request_body = Revert, responses((status = 200, description = "Done")))]
 async fn revert(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -400,10 +447,12 @@ async fn revert(
     core(&app, id, command).await
 }
 
+#[utoipa::path(post, path = "/api/v1/sessions/{id}/unrevert", params(("id" = String, Path)), responses((status = 200, description = "Done")))]
 async fn unrevert(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     core(&app, id, tmrw_core::Command::Undo).await
 }
 
+#[utoipa::path(get, path = "/api/v1/sessions/{id}/diff", params(("id" = String, Path)), responses((status = 200, description = "Done")))]
 async fn diff(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     match app.backend.session(&id) {
         Some(detail) => Json(detail.files).into_response(),
@@ -411,6 +460,7 @@ async fn diff(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     }
 }
 
+#[utoipa::path(get, path = "/api/v1/sessions/{id}/todo", params(("id" = String, Path)), responses((status = 200, description = "Done")))]
 async fn todo(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     match app.backend.session(&id) {
         Some(detail) => Json(detail.todos).into_response(),
@@ -418,6 +468,7 @@ async fn todo(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     }
 }
 
+#[utoipa::path(get, path = "/api/v1/sessions/{id}/children", params(("id" = String, Path)), responses((status = 200, description = "Done")))]
 async fn children(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     match app.backend.session(&id) {
         Some(detail) => Json(detail.team).into_response(),
@@ -425,12 +476,13 @@ async fn children(State(app): State<Arc<App>>, Path(id): Path<String>) -> Respon
     }
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, utoipa::ToSchema)]
 struct Summarize {
     /// What the summary must keep.
     instructions: Option<String>,
 }
 
+#[utoipa::path(post, path = "/api/v1/sessions/{id}/summarize", params(("id" = String, Path)), request_body = Summarize, responses((status = 200, description = "Done")))]
 async fn summarize(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -440,7 +492,7 @@ async fn summarize(
     core(&app, id, tmrw_core::Command::Compact { instructions }).await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct Slash {
     /// The name of the command, with or without its slash.
     command: String,
@@ -448,6 +500,7 @@ struct Slash {
     arguments: String,
 }
 
+#[utoipa::path(post, path = "/api/v1/sessions/{id}/command", params(("id" = String, Path)), request_body = Slash, responses((status = 200, description = "Done")))]
 async fn slash(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -466,12 +519,13 @@ async fn slash(
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct Shell {
     command: String,
 }
 
 /// Runs a command in the folder of the session, as `!` does, and answers with its output.
+#[utoipa::path(post, path = "/api/v1/sessions/{id}/shell", params(("id" = String, Path)), request_body = Shell, responses((status = 200, description = "Done")))]
 async fn shell(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -498,11 +552,12 @@ async fn shell(
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct ModelRequest {
     model: String,
 }
 
+#[utoipa::path(post, path = "/api/v1/sessions/{id}/model", params(("id" = String, Path)), request_body = ModelRequest, responses((status = 200, description = "Done")))]
 async fn model(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -524,11 +579,13 @@ async fn model(
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct EffortRequest {
+    #[schema(value_type = String)]
     effort: Effort,
 }
 
+#[utoipa::path(post, path = "/api/v1/sessions/{id}/effort", params(("id" = String, Path)), request_body = EffortRequest, responses((status = 200, description = "Done")))]
 async fn effort(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -544,11 +601,13 @@ async fn effort(
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct ModeRequest {
+    #[schema(value_type = String)]
     mode: PermissionMode,
 }
 
+#[utoipa::path(post, path = "/api/v1/sessions/{id}/mode", params(("id" = String, Path)), request_body = ModeRequest, responses((status = 200, description = "Done")))]
 async fn mode(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -605,6 +664,7 @@ macro_rules! read {
     };
 }
 
+#[utoipa::path(get, path = "/api/v1/config", responses((status = 200, description = "Done")))]
 async fn config(State(app): State<Arc<App>>) -> Response {
     read!(app, |w| json_of(w.config()))
 }
@@ -614,12 +674,14 @@ struct ScopeQuery {
     scope: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct SetConfig {
     scope: String,
+    #[schema(value_type = Object)]
     value: SettingValue,
 }
 
+#[utoipa::path(put, path = "/api/v1/config/{key}", params(("key" = String, Path)), request_body = SetConfig, responses((status = 200, description = "Done")))]
 async fn set_config(
     State(app): State<Arc<App>>,
     Path(key): Path<String>,
@@ -636,6 +698,7 @@ async fn set_config(
     }
 }
 
+#[utoipa::path(delete, path = "/api/v1/config/{key}", params(("key" = String, Path), ("scope" = Option<String>, Query, description = "Scope of the setting")), responses((status = 200, description = "Done")))]
 async fn reset_config(
     State(app): State<Arc<App>>,
     Path(key): Path<String>,
@@ -651,34 +714,42 @@ async fn reset_config(
     }
 }
 
+#[utoipa::path(get, path = "/api/v1/provider", responses((status = 200, description = "Done")))]
 async fn providers(State(app): State<Arc<App>>) -> Response {
     read!(app, |w| json_of(w.providers()))
 }
 
+#[utoipa::path(get, path = "/api/v1/model", responses((status = 200, description = "Done")))]
 async fn models(State(app): State<Arc<App>>) -> Response {
     read!(app, |w| Json(w.models()).into_response())
 }
 
+#[utoipa::path(get, path = "/api/v1/account", responses((status = 200, description = "Done")))]
 async fn accounts(State(app): State<Arc<App>>) -> Response {
     read!(app, |w| json_of(w.accounts()))
 }
 
+#[utoipa::path(get, path = "/api/v1/agent", responses((status = 200, description = "Done")))]
 async fn agents(State(app): State<Arc<App>>) -> Response {
     read!(app, |w| Json(w.agents()).into_response())
 }
 
+#[utoipa::path(get, path = "/api/v1/command", responses((status = 200, description = "Done")))]
 async fn commands(State(app): State<Arc<App>>) -> Response {
     read!(app, |w| Json(w.skills(true)).into_response())
 }
 
+#[utoipa::path(get, path = "/api/v1/skill", responses((status = 200, description = "Done")))]
 async fn skills(State(app): State<Arc<App>>) -> Response {
     read!(app, |w| Json(w.skills(false)).into_response())
 }
 
+#[utoipa::path(get, path = "/api/v1/mcp", responses((status = 200, description = "Done")))]
 async fn mcp(State(app): State<Arc<App>>) -> Response {
     read!(app, |w| Json(w.mcp()).into_response())
 }
 
+#[utoipa::path(post, path = "/api/v1/mcp/{name}/connect", params(("name" = String, Path)), responses((status = 200, description = "Done")))]
 async fn mcp_connect(State(app): State<Arc<App>>, Path(name): Path<String>) -> Response {
     read!(app, |w| match w.connect(&name).await {
         Ok(Some(server)) => Json(server).into_response(),
@@ -687,6 +758,7 @@ async fn mcp_connect(State(app): State<Arc<App>>, Path(name): Path<String>) -> R
     })
 }
 
+#[utoipa::path(post, path = "/api/v1/mcp/{name}/disconnect", params(("name" = String, Path)), responses((status = 200, description = "Done")))]
 async fn mcp_disconnect(State(app): State<Arc<App>>, Path(name): Path<String>) -> Response {
     read!(app, |w| match w.disconnect(&name) {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
@@ -700,10 +772,12 @@ struct PatternQuery {
     pattern: String,
 }
 
+#[utoipa::path(get, path = "/api/v1/find", params(("pattern" = Option<String>, Query, description = "Text to search")), responses((status = 200, description = "Done")))]
 async fn find_text(State(app): State<Arc<App>>, Query(query): Query<PatternQuery>) -> Response {
     read!(app, |w| text_of(w.find_text(&query.pattern).await))
 }
 
+#[utoipa::path(get, path = "/api/v1/find/file", params(("pattern" = Option<String>, Query, description = "Glob of files")), responses((status = 200, description = "Done")))]
 async fn find_files(State(app): State<Arc<App>>, Query(query): Query<PatternQuery>) -> Response {
     read!(app, |w| text_of(w.find_files(&query.pattern).await))
 }
@@ -713,14 +787,17 @@ struct PathQuery {
     path: String,
 }
 
+#[utoipa::path(get, path = "/api/v1/file", params(("path" = Option<String>, Query, description = "Path of the file")), responses((status = 200, description = "Done")))]
 async fn file(State(app): State<Arc<App>>, Query(query): Query<PathQuery>) -> Response {
     read!(app, |w| text_of(w.read(&query.path).await))
 }
 
+#[utoipa::path(get, path = "/api/v1/vcs", responses((status = 200, description = "Done")))]
 async fn vcs(State(app): State<Arc<App>>) -> Response {
     read!(app, |w| json_of(w.status().await))
 }
 
+#[utoipa::path(get, path = "/api/v1/vcs/diff", responses((status = 200, description = "Done")))]
 async fn vcs_diff(State(app): State<Arc<App>>) -> Response {
     read!(app, |w| text_of(w.diff().await))
 }

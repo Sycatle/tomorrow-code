@@ -16,6 +16,7 @@ mod sse;
 mod terminal;
 mod workspace;
 
+pub use api::openapi;
 pub use backend::{Backend, Follow, Rejected};
 pub use devices::{CODE_TTL, Devices, qr_svg, qr_text};
 pub use projection::{SessionIdentity, SessionProjection};

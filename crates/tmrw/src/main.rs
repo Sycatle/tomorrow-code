@@ -451,6 +451,12 @@ async fn run() -> ExitCode {
             .await;
             ExitCode::from(code as u8)
         }
+        Some(Command::Api {
+            command: tmrw::cli::ApiCommand::Openapi,
+        }) => {
+            println!("{}", tmrw_web::openapi());
+            ExitCode::SUCCESS
+        }
         Some(Command::Web(args)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;

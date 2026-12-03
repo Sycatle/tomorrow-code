@@ -553,6 +553,11 @@ pub enum Command {
     Audit(crate::audit::AuditArgs),
     /// Open the web client on this machine through a one-time pairing link; `pair` pairs a phone
     Web(crate::web_pair::WebArgs),
+    /// Tools for scripts of the HTTP API
+    Api {
+        #[command(subcommand)]
+        command: ApiCommand,
+    },
     /// Open the web client in a window of its own (Chromium in app mode)
     Desktop(crate::desktop::DesktopArgs),
     /// Set up GitHub Actions: `install` writes the workflow that answers `@tmrw`, `run` answers one event
@@ -1678,4 +1683,10 @@ pub enum ExportFormat {
 pub enum SkillCommand {
     /// Run the evals of a skill on the bench engine, with and without the skill
     Eval(Box<crate::bench::skill_eval::Args>),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ApiCommand {
+    /// Print the OpenAPI schema of `/api/v1`, as `opencode generate` does
+    Openapi,
 }

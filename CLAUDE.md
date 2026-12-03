@@ -13,6 +13,7 @@ nice cargo clippy --workspace --all-targets -- -D warnings                      
 nice cargo test --workspace --no-fail-fast -- --test-threads=4
 bench/perf.sh                                                                    # en clôture de phase seulement
 pnpm -C web/app check && git diff --exit-code web/app/src/gen  # si web/ ou tmrw-web-types change
+tmrw api openapi | diff - sdk/openapi.json                                       # si l'API /api/v1 change
 ```
 
 Build : `mold` et `clang` sont requis (`.cargo/config.toml`) ; le profil dev ne garde que les numéros de ligne.

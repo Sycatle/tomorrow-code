@@ -35,6 +35,7 @@ tmrw-tools.workspace = true
 tmrw-web-types.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync", "macros", "process"] }
 tracing.workspace = true
+utoipa.workspace = true
 
 [build-dependencies]
 brotli.workspace = true
