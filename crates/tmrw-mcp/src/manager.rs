@@ -711,7 +711,13 @@ impl Roster {
 
     /// The tools a server lists join the others, then whoever watches hears of it.
     pub(crate) fn admit(&self, server: &Arc<Server>, limits: Limits, tools: &[rmcp::model::Tool]) {
-        let arrived = tools.iter().map(|tool| McpTool::new(server, limits, tool));
+        // `tools` and `toolPermissions: blocked` of the entry leave tools out, as in Claude Code.
+        let options = server.options();
+        let limits = options.limits(limits);
+        let arrived = tools
+            .iter()
+            .filter(|tool| options.exposes(&tool.name))
+            .map(|tool| McpTool::new(server, limits, tool));
         self.arrived().admit(arrived);
         self.changes.notify();
     }
