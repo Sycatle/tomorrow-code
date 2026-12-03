@@ -19,6 +19,7 @@ ignore.workspace = true
 jiff.workspace = true
 ratatui.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 tmrw-config.workspace = true
 tmrw-core.workspace = true
 tmrw-provider.workspace = true
@@ -26,5 +27,4 @@ tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "s
 unicode-width.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
 tokio = { workspace = true, features = ["rt"] }

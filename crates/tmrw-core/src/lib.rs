@@ -19,6 +19,7 @@ mod interruption;
 mod masking;
 mod narrative;
 mod outputs;
+mod proposal;
 mod queue;
 mod relay;
 mod reminders;
@@ -54,6 +55,7 @@ pub use narrative::{
     TestReport, TurnRecap,
 };
 pub use outputs::BoundedOutputs;
+pub use proposal::Proposal;
 pub use queue::{Delivery, QueuedPrompt};
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
 pub use snapshots::{DiffScope, SnapshotError, Undo};
@@ -384,6 +386,10 @@ pub enum Event {
         session_id: SessionId,
         id: String,
         question: Question,
+        /// The `ToolCall` that asks, by its id, when a call of the session asks: what the host
+        /// shows of it (its diff) and what `e` rewrites ([`Proposal`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<String>,
     },
     /// The request moved to another account of the provider; the journal has it too.
     AccountSwitch {

@@ -710,11 +710,12 @@ impl Permissions {
         mut input: Value,
         verdict: &ToolVerdict,
         hooks: &CallHooks<'_>,
-    ) -> Result<Value, Failure> {
+    ) -> Result<Admitted, Failure> {
         let session = CALLER
             .try_with(|caller| caller.session.clone())
             .unwrap_or_default();
         let current = self.dirs.current(&session);
+        let mut note = None;
         // The decision is taken before the wait: the lock is never held across it.
         let turn = self.skill_turns.current(&session);
         let decision = {
@@ -735,11 +736,17 @@ impl Permissions {
             (Decision::Deny(deny), _) => return Err(denied(&deny)),
             (Decision::Ask(ask), ToolVerdict::Allow) if ask.kind() == AskKind::Mode => {}
             (Decision::Ask(ask), _) => {
-                input = self.consult(tool, input, &ask, hooks, &current).await?;
+                (input, note) = self
+                    .consult(tool, input, &ask, hooks, &current)
+                    .await?
+                    .into_parts();
             }
             (Decision::Allow, ToolVerdict::Ask(reason)) => {
                 let ask = Ask::from_hook(reason.clone());
-                input = self.consult(tool, input, &ask, hooks, &current).await?;
+                (input, note) = self
+                    .consult(tool, input, &ask, hooks, &current)
+                    .await?
+                    .into_parts();
             }
             (Decision::Allow, _) => {}
         }
@@ -750,7 +757,7 @@ impl Permissions {
         {
             input["dangerouslyDisableSandbox"] = Value::Bool(fields == Confinement::Unsandboxed);
         }
-        Ok(input)
+        Ok(Admitted { input, note })
     }
 
     /// Puts a call that would ask to `PermissionRequest` hooks first, as Claude Code does, then to
@@ -764,10 +771,10 @@ impl Permissions {
         ask: &Ask,
         hooks: &CallHooks<'_>,
         current: &Path,
-    ) -> Result<Value, Failure> {
+    ) -> Result<Admitted, Failure> {
         if ask.kind() == AskKind::SandboxEscape {
             return match self.audience.can_ask() {
-                true => self.ask_person(tool, input, ask, None, None).await,
+                true => self.ask_person(tool, input, ask, None, None, current).await,
                 false => Err(self.unanswered(ask)),
             };
         }
@@ -789,9 +796,11 @@ impl Permissions {
                 }) => {
                     self.apply_updates(&updated_permissions);
                     let Some(updated) = updated_input else {
-                        return Ok(input);
+                        return Ok(Admitted::asked(input));
                     };
-                    return self.recheck_hook(tool, updated, ask, current);
+                    return self
+                        .recheck_hook(tool, updated, ask, current)
+                        .map(Admitted::asked);
                 }
                 Some(RequestVerdict::Deny { message, .. }) => {
                     let text = match message.trim() {
@@ -814,7 +823,7 @@ impl Permissions {
         {
             let call = JudgedCall::new(tool, input.clone(), ask.reason(), current);
             match zone.consult(call, self.audience.can_ask()).await {
-                Consulted::Ruled(Ruling::Allow) => return Ok(input),
+                Consulted::Ruled(Ruling::Allow) => return Ok(Admitted::asked(input)),
                 Consulted::Ruled(Ruling::Deny(reason)) => {
                     let text =
                         format!("{DENIED_PREFIX} the judge refused this {tool} call: {reason}");
@@ -825,7 +834,7 @@ impl Permissions {
                 Consulted::Nothing => {}
             }
         }
-        let answered = self.answer(tool, input, ask, rule, opinion).await;
+        let answered = self.answer(tool, input, ask, rule, opinion, current).await;
         if let Some(shadow) = shadow {
             shadow.beside(match answered.is_ok() {
                 true => Answered::Allow,
@@ -844,7 +853,8 @@ impl Permissions {
         ask: &Ask,
         rule: Option<String>,
         opinion: Option<String>,
-    ) -> Result<Value, Failure> {
+        current: &Path,
+    ) -> Result<Admitted, Failure> {
         if !self.audience.can_ask() {
             // No answer of the prompt tool settles a protected path, nor a change in plan mode.
             return match self.prompter.get() {
@@ -853,14 +863,15 @@ impl Permissions {
                         .ask(tool, input.clone())
                         .await
                         .map_err(|text| Failure::denied(text, Refusal::PromptTool))?;
-                    self.recheck(tool, &input, updated)
+                    self.recheck(tool, &input, updated).map(Admitted::asked)
                 }
                 _ => Err(self.unanswered(ask)),
             };
         }
         // An allow rule would not stop the question for a protected path, nor in plan mode: none
         // is offered.
-        self.ask_person(tool, input, ask, rule, opinion).await
+        self.ask_person(tool, input, ask, rule, opinion, current)
+            .await
     }
 
     /// Puts the call to the person, offering `rule` to allow its kind from now on, with the
@@ -872,7 +883,8 @@ impl Permissions {
         ask: &Ask,
         rule: Option<String>,
         opinion: Option<String>,
-    ) -> Result<Value, Failure> {
+        current: &Path,
+    ) -> Result<Admitted, Failure> {
         let reason = match opinion {
             Some(opinion) => format!("{} · judge: {opinion}", ask.reason()),
             None => ask.reason().to_owned(),
@@ -888,7 +900,15 @@ impl Permissions {
         };
         match ask_user(question).await {
             None => Err(self.unanswered(ask)),
-            Some(Answer::Allow) => Ok(input),
+            Some(Answer::Allow) => Ok(Admitted::asked(input)),
+            Some(Answer::Edited { updated_input }) if updated_input == input => {
+                Ok(Admitted::asked(input))
+            }
+            // The person answered for this call: what they wrote is checked as a hook's input is,
+            // by the policy alone; the PreToolUse hooks already ran on the call.
+            Some(Answer::Edited { updated_input }) => self
+                .recheck_as(tool, updated_input, ask, current, Rewriter::Person)
+                .map(|updated| Admitted::edited(tool, updated)),
             // A call takes no mode to work in: the desk refuses such an answer already.
             Some(Answer::AllowIn { .. }) => Err(declined(tool, None)),
             Some(Answer::Deny { instruction }) => Err(declined(tool, instruction.as_deref())),
@@ -907,6 +927,18 @@ impl Permissions {
         updated: Value,
         asked: &Ask,
         current: &Path,
+    ) -> Result<Value, Failure> {
+        self.recheck_as(tool, updated, asked, current, Rewriter::Hook)
+    }
+
+    /// [`Self::recheck_hook`], for the input `by` rewrote.
+    fn recheck_as(
+        &self,
+        tool: &str,
+        updated: Value,
+        asked: &Ask,
+        current: &Path,
+        by: Rewriter,
     ) -> Result<Value, Failure> {
         let session = CALLER
             .try_with(|caller| caller.session.clone())
@@ -928,10 +960,12 @@ impl Permissions {
             {
                 Err(Failure::denied(
                     format!(
-                        "{DENIED_PREFIX} the input a PermissionRequest hook gave this {tool} \
-                         call needs more than the hook was asked: {ask}."
+                        "{DENIED_PREFIX} the input {} gave this {tool} call needs more than {} \
+                         was asked: {ask}.",
+                        by.giver(),
+                        by.asked()
                     ),
-                    Refusal::Hook,
+                    by.refusal(),
                 ))
             }
             _ => Ok(updated),
@@ -993,6 +1027,76 @@ impl Permissions {
             return Ok(updated);
         }
         self.decide(tool, &updated).map(|()| updated)
+    }
+}
+
+/// The input a call runs with once admitted, and what the model is told of it after the result.
+#[derive(Debug)]
+pub(crate) struct Admitted {
+    input: Value,
+    /// The person rewrote the input before allowing the call.
+    note: Option<String>,
+}
+
+impl Admitted {
+    /// The call runs as it was asked, or as a hook or the prompt tool rewrote it.
+    fn asked(input: Value) -> Self {
+        Self { input, note: None }
+    }
+
+    /// The person rewrote the input of the `tool` call before allowing it: the model is told it
+    /// ran with theirs.
+    fn edited(tool: &str, input: Value) -> Self {
+        let note = format!(
+            "The user edited this {tool} call before allowing it: it ran with their input, not \
+             yours. The input it ran with: {input}"
+        );
+        Self {
+            input,
+            note: Some(note),
+        }
+    }
+
+    /// The input, and the note for the model.
+    fn into_parts(self) -> (Value, Option<String>) {
+        (self.input, self.note)
+    }
+
+    /// The input the call runs with, its note for the model among the `reminders` that follow
+    /// the result.
+    pub(crate) fn told(self, reminders: &mut Vec<String>) -> Value {
+        reminders.extend(self.note);
+        self.input
+    }
+}
+
+/// Who rewrote the input of a call it allowed.
+#[derive(Debug, Clone, Copy)]
+enum Rewriter {
+    Hook,
+    Person,
+}
+
+impl Rewriter {
+    fn giver(self) -> &'static str {
+        match self {
+            Self::Hook => "a PermissionRequest hook",
+            Self::Person => "the user",
+        }
+    }
+
+    fn asked(self) -> &'static str {
+        match self {
+            Self::Hook => "the hook",
+            Self::Person => "the user",
+        }
+    }
+
+    fn refusal(self) -> Refusal {
+        match self {
+            Self::Hook => Refusal::Hook,
+            Self::Person => Refusal::Person,
+        }
     }
 }
 
@@ -1229,15 +1333,16 @@ impl Tool for Guarded {
                 false => (Caller::default(), None),
             };
             let hooks = self.guard.hooks.for_call(caller, cwd);
-            let (verdict, input, reminders) = match self.pre_tool_use(&hooks, &name, input).await {
-                Ok(admitted) => admitted,
-                Err(refusal) => return Reported::new(Err(refusal)),
-            };
+            let (verdict, input, mut reminders) =
+                match self.pre_tool_use(&hooks, &name, input).await {
+                    Ok(admitted) => admitted,
+                    Err(refusal) => return Reported::new(Err(refusal)),
+                };
             let permissions = &self.guard.permissions;
             // What the hooks after the call read: the input before the sandbox flag is set.
             let asked_escape = input.get(SANDBOX_FLAG).cloned();
             let input = match permissions.admit(&name, input, &verdict, &hooks).await {
-                Ok(input) => input,
+                Ok(admitted) => admitted.told(&mut reminders),
                 Err(refusal) => return Reported::new(Err(refusal)),
             };
             if matches!(name.as_str(), "Bash" | "Monitor") {
@@ -1669,6 +1774,7 @@ mod tests {
                 &ToolHooks::default().for_call(Default::default(), None),
             )
             .await
+            .map(|admitted| admitted.into_parts().0)
             .map_err(|failure| failure.into_content().text())
     }
 
@@ -1681,6 +1787,56 @@ mod tests {
         APPROVER
             .scope(person.clone(), admit(permissions, tool, input))
             .await
+    }
+
+    #[tokio::test]
+    async fn an_edit_the_person_rewrote_runs_with_their_input_and_the_model_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = at_terminal(dir.path(), PermissionMode::Default);
+        let path = dir.path().join("a.rs");
+        let asked = json!({"file_path": path, "content": "mine"});
+        let theirs = json!({"file_path": path, "content": "theirs"});
+        let person = Person::new(Answer::Edited {
+            updated_input: theirs.clone(),
+        });
+        let hooks = ToolHooks::default();
+        let admitted = APPROVER
+            .scope(
+                person.clone(),
+                p.admit(
+                    "Write",
+                    asked.clone(),
+                    &ToolVerdict::None,
+                    &hooks.for_call(Default::default(), None),
+                ),
+            )
+            .await
+            .unwrap();
+
+        let (input, note) = admitted.into_parts();
+        assert_eq!(input, theirs);
+        let note = note.unwrap();
+        assert!(
+            note.starts_with("The user edited this Write call before allowing it"),
+            "{note}"
+        );
+        assert!(note.contains("theirs"), "{note}");
+        let same = Person::new(Answer::Edited {
+            updated_input: asked.clone(),
+        });
+        let admitted = APPROVER
+            .scope(
+                same,
+                p.admit(
+                    "Write",
+                    asked.clone(),
+                    &ToolVerdict::None,
+                    &hooks.for_call(Default::default(), None),
+                ),
+            )
+            .await
+            .unwrap();
+        assert_eq!(admitted.into_parts(), (asked, None), "nothing rewritten");
     }
 
     #[tokio::test]

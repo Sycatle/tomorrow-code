@@ -552,6 +552,7 @@ Chaque fonction du TUI, les données du core qui la portent et son état dans le
 | Revue du dernier tour (`/diff`, `d` dans Ctrl+O) : fichiers et blocs en deux colonnes, `u` annule un bloc, `U` le fichier, `c` commente l'endroit, l'agent est informé de ce qui a été annulé | `Command::Review`, `Command::Revert`, `Event::Review` (`TurnReview`, `ReviewedFile`, `ReviewedHunk`) | à faire |
 | Écran de confiance du dossier avant la session : ce qui va tourner nommé (hooks, MCP, helpers, règles allow, dossiers, plugins), diff seul quand l'empreinte change, Ctrl-O ouvre le fichier | côté hôte : `trust::Folder` (`Opening`, `Question::prompt` → `TrustPrompt`), `~/.config/tmrw/trust.json` ; la session reçoit `Env::trust` | à faire |
 | Interruption : ce que le tour a gardé (éditions, résultats) et coupé (appels, tâches de fond encore actives), puis `r` reprend le tour où il a été coupé, `u` l'annule, `s` arrête aussi les tâches de fond, ou une nouvelle consigne | `Event::Interrupted` (`Interruption`), `Command::Resume`, `Command::Undo`, `Command::StopBackground`, `Event::BackgroundStopped` | à faire |
+| Permission d'une édition : `e` ouvre dans l'éditeur le texte qu'un `Edit` ou un `Write` propose (`new_string`, `content`), avec le nombre de lignes qu'il change ; le texte enregistré devient l'entrée de l'appel, qui repasse par la politique, et le modèle est prévenu de la retouche | `Event::PermissionRequest` (`call`), `Proposal`, `Answer::Edited` (`updated_input`) | à faire |
 
 ## Intégrations
 

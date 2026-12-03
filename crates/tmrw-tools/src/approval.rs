@@ -27,7 +27,8 @@ pub struct Question {
 
 impl Question {
     /// Whether `answer` answers this question: a refusal answers any question, a plain yes any
-    /// but an inquiry, a mode to work in only a plan to approve, replies only an inquiry. A host
+    /// but an inquiry, a mode to work in only a plan to approve, a rewritten input only a call,
+    /// replies only an inquiry. A host
     /// replaces any other answer with a refusal, so that no client changes what the question does
     /// not offer.
     pub fn accepts(&self, answer: &Answer) -> bool {
@@ -35,6 +36,7 @@ impl Question {
             Answer::Deny { .. } => true,
             Answer::Allow => !matches!(self.topic, Topic::Inquiry(_)),
             Answer::AllowIn { .. } => matches!(self.topic, Topic::ExitPlan { .. }),
+            Answer::Edited { .. } => matches!(self.topic, Topic::Call { .. }),
             Answer::Replied { .. } => matches!(self.topic, Topic::Inquiry(_)),
         }
     }
@@ -224,6 +226,12 @@ pub enum Answer {
     AllowIn {
         mode: ApprovedMode,
     },
+    /// Run the call with `updated_input`, which the person rewrote from the call's own (an edit
+    /// retouched in their editor), as Claude Code's `updatedInput`; the model is told. Only
+    /// [`Topic::Call`] takes it.
+    Edited {
+        updated_input: serde_json::Value,
+    },
     /// `instruction` is what the person says to do instead; the model reads it.
     Deny {
         instruction: Option<String>,
@@ -322,6 +330,12 @@ mod tests {
         assert!(!call.accepts(&mode));
         assert!(!question(Topic::EnterPlan).accepts(&mode));
         assert!(plan.accepts(&mode));
+        let edited = Answer::Edited {
+            updated_input: serde_json::json!({"command": "ls -a"}),
+        };
+        assert!(call.accepts(&edited));
+        assert!(!plan.accepts(&edited));
+        assert!(!question(inquiry()).accepts(&edited));
     }
 
     fn inquiry() -> Topic {

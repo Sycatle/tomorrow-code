@@ -44,6 +44,8 @@ const ONE_STILL_RUNNING: Localized = Localized::new(
     "1 tâche de fond encore active",
     "1 background task still running",
 );
+const REWRITE_KEY: Localized =
+    Localized::new("e retoucher dans l'éditeur", "e edit in your editor");
 const RESUME_TURN: Localized = Localized::new("r reprendre", "r resume");
 const UNDO_TURN: Localized = Localized::new("u annuler ce tour", "u undo this turn");
 const STOP_TASKS: Localized = Localized::new(
@@ -309,6 +311,11 @@ pub fn interruption_keys(lang: Lang, undo: bool, stop: bool) -> String {
     }
     keys.push(NEW_INSTRUCTION.get(lang));
     keys.join(" · ")
+}
+
+/// The key that opens the edit a question asks about in the user's editor.
+pub fn rewrite_key(lang: Lang) -> &'static str {
+    REWRITE_KEY.get(lang)
 }
 
 /// The prompt a resumed turn shows in place of the one the core sends.

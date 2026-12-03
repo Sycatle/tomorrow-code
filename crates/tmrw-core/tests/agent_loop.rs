@@ -1118,6 +1118,7 @@ impl Tool for Ask {
                 Some(Answer::Allow | Answer::AllowIn { .. }) => Ok("allowed".into()),
                 Some(Answer::Deny { instruction }) => Err(format!("denied: {instruction:?}")),
                 Some(Answer::Replied { .. }) => Err("replied".into()),
+                Some(Answer::Edited { updated_input }) => Ok(format!("edited: {updated_input}")),
                 None => Err("nobody to ask".into()),
             }
         })

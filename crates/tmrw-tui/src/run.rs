@@ -221,7 +221,13 @@ async fn drive<W: Write>(
             let cwd = PathBuf::from(&app.header().cwd);
             let opened = edit(place, cwd, &mut input).await;
             terminal.clear()?;
-            app.edited(opened?);
+            // A question the agent that stopped asked is gone with it: `edited` answers nothing.
+            if let Some(command) = app.edited(opened?) {
+                match opening {
+                    true => held.push(command),
+                    false => outbox.push(command),
+                }
+            }
         }
         if !opening
             && let Some(switch) = app.take_switch()

@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tmrw_core::{
     Activity, Autocompact, Change, ContextChange, Delivery, EditDiff, Event, Interruption, Plan,
-    Refusal, TestReport, TurnRecap,
+    Proposal, Refusal, TestReport, TurnRecap,
 };
 use tmrw_provider::{ContentBlock, Message, Role, ToolContent, Usage};
 
@@ -58,6 +58,8 @@ pub struct ToolCall {
     diff: Option<EditDiff>,
     /// What its output says of a test run, once it ended.
     tests: Option<TestReport>,
+    /// What an edit proposes to write, which the person may rewrite: only while it runs.
+    proposal: Option<Box<Proposal>>,
 }
 
 impl ToolCall {
@@ -70,7 +72,16 @@ impl ToolCall {
             activity: Activity::of(name, input),
             diff: EditDiff::of(name, input),
             tests: None,
+            proposal: Proposal::of(name, input).map(Box::new),
         }
+    }
+
+    /// What the edit proposes to write while it waits to run, with the lines it would change.
+    pub fn proposal(&self) -> Option<(&Proposal, Option<&EditDiff>)> {
+        self.proposal
+            .as_deref()
+            .filter(|_| self.state == ToolState::Running)
+            .map(|proposal| (proposal, self.diff.as_ref()))
     }
 
     pub fn activity(&self) -> &Activity {
@@ -103,6 +114,7 @@ impl ToolCall {
     }
 
     fn finish(&mut self, text: &str, is_error: bool, refusal: Option<&Refusal>) {
+        self.proposal = None;
         if matches!(self.activity, Activity::Running { .. }) && refusal.is_none() {
             self.tests = TestReport::read(text);
         }
@@ -969,7 +981,7 @@ impl Conversation {
     }
 
     /// The call `id`, the last one that has it.
-    fn call(&self, id: &str) -> Option<&ToolCall> {
+    pub(crate) fn call(&self, id: &str) -> Option<&ToolCall> {
         self.entries.iter().rev().find_map(|entry| match entry {
             Entry::Tool(call) if call.id == id => Some(call),
             _ => None,
@@ -982,6 +994,7 @@ impl Conversation {
                 && call.state == ToolState::Running
             {
                 call.state = ToolState::Cancelled;
+                call.proposal = None;
                 self.revisions[at] += 1;
             }
         }

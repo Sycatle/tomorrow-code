@@ -251,7 +251,9 @@ impl Tool for AskingBash {
             };
             match ask_user(question).await {
                 Some(Answer::Allow | Answer::AllowIn { .. }) => Ok("allowed".into()),
-                Some(Answer::Deny { .. } | Answer::Replied { .. }) => Err("refused".into()),
+                Some(Answer::Deny { .. } | Answer::Replied { .. } | Answer::Edited { .. }) => {
+                    Err("refused".into())
+                }
                 None => Err("nobody to ask".into()),
             }
         })

@@ -1182,13 +1182,21 @@ fn dialog_rows(
              planning",
             theme,
         ));
-    } else if dialog.choices().contains(&Choice::Call(CallChoice::Always)) {
+    } else {
+        let rule = match dialog.choices().contains(&Choice::Call(CallChoice::Always)) {
+            true => " · Tab edits the rule",
+            false => "",
+        };
+        let rewrite = match app.proposal() {
+            Some(_) => format!(" · {}", narration::rewrite_key(app.lang())),
+            None => String::new(),
+        };
         tail.push(dim(
-            "  ↑/↓ choose · Tab edits the rule · Enter confirms · Esc says no",
+            line(&format!(
+                "↑/↓ choose{rule}{rewrite} · Enter confirms · Esc says no"
+            )),
             theme,
         ));
-    } else {
-        tail.push(dim("  ↑/↓ choose · Enter confirms · Esc says no", theme));
     }
     let mut body = Vec::new();
     match topic {
@@ -1201,6 +1209,15 @@ fn dialog_rows(
                     .take(3)
                     .map(|text| Line::from(format!("  {text}"))),
             );
+            // An edit tells how many lines it changes, in the colours of a diff.
+            if let Some((_, Some(diff))) = app.proposal() {
+                body.push(Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(format!("+{}", diff.added()), Style::new().fg(theme.ok)),
+                    Span::raw(" "),
+                    Span::styled(format!("−{}", diff.removed()), Style::new().fg(theme.error)),
+                ]));
+            }
             body.push(dim(line(&clean(reason)), theme));
         }
         Topic::EnterPlan => body.extend(ENTER_PLAN.iter().map(|text| dim(line(text), theme))),
@@ -3159,6 +3176,38 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
     }
 
     #[test]
+    fn the_question_of_an_edit_counts_its_lines_and_offers_the_editor() {
+        let mut app = app();
+        app.send("go".into());
+        app.on_event(&tool_call(
+            "t1",
+            "Edit",
+            serde_json::json!({"file_path": "src/a.rs", "old_string": "a\nb", "new_string": "c"}),
+        ));
+        app.on_event(&Event::PermissionRequest {
+            session_id: session(),
+            id: "perm-1".into(),
+            question: Question {
+                tool: "Edit".into(),
+                agent: None,
+                topic: tmrw_core::Topic::Call {
+                    summary: "src/a.rs".into(),
+                    reason: "Edits need approval".into(),
+                    rule: None,
+                },
+            },
+            call: Some("t1".into()),
+        });
+
+        let shown = screen(&mut app, 100, 20);
+        assert!(shown.contains("  +1 −2"), "{shown}");
+        assert!(
+            shown.contains("↑/↓ choose · e edit in your editor · Enter confirms · Esc says no"),
+            "{shown}"
+        );
+    }
+
+    #[test]
     fn a_multiline_input_shows_every_line_under_the_prompt() {
         let mut app = app();
         app.apply(Action::Paste("first\nsecond".into()));
@@ -3216,6 +3265,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
                     rule: Some("Bash(cargo test:*)".into()),
                 },
             },
+            call: None,
         }
     }
 
@@ -3256,6 +3306,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
                 agent: None,
                 topic,
             },
+            call: None,
         }
     }
 
@@ -3950,6 +4001,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
                     .unwrap(),
                 ),
             },
+            call: None,
         }
     }
 

@@ -30,6 +30,7 @@ mod permission;
 mod picker;
 mod resume_point;
 mod review;
+mod rewrite;
 mod run;
 mod shell;
 mod skills;

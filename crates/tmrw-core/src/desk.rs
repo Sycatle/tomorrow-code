@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
-use tmrw_tools::{Answer, Approver, Question};
+use tmrw_tools::{Answer, Approver, CALLER, Question};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{Event, SessionId};
@@ -86,6 +86,10 @@ fn refused() -> Answer {
 impl Approver for Desk {
     fn ask(&self, question: Question) -> BoxFuture<'static, Answer> {
         let shared = self.shared.clone();
+        let call = CALLER
+            .try_with(|caller| caller.call.to_string())
+            .ok()
+            .filter(|call| !call.is_empty());
         Box::pin(async move {
             let id = format!("perm-{}", shared.next.fetch_add(1, Ordering::Relaxed));
             let (answer, reply) = oneshot::channel();
@@ -102,6 +106,7 @@ impl Approver for Desk {
                 session_id: shared.session.clone(),
                 id,
                 question,
+                call,
             };
             if shared.events.send(request).await.is_err() {
                 return refused();
@@ -151,6 +156,47 @@ mod tests {
             file: None,
         };
         assert_eq!(answered(plan, mode.clone()).await, mode);
+    }
+
+    #[tokio::test]
+    async fn a_call_that_asks_is_named_with_its_question() {
+        let (events, mut sent) = mpsc::channel(4);
+        let desk = Desk::new(SessionId("s".into()), events);
+        let question = Question {
+            tool: "Edit".into(),
+            agent: None,
+            topic: Topic::Call {
+                summary: "a.rs".into(),
+                reason: "r".into(),
+                rule: None,
+            },
+        };
+        let caller = tmrw_tools::Caller {
+            session: "s".into(),
+            model: "m".into(),
+            depth: 0,
+            call: "toolu_1".into(),
+            prompt_id: None,
+            effort: None,
+        };
+        let asking = desk.clone();
+        let call_question = question.clone();
+        let asked =
+            tokio::spawn(CALLER.scope(caller, async move { asking.ask(call_question).await }));
+        let Some(Event::PermissionRequest { id, call, .. }) = sent.recv().await else {
+            panic!("a question is sent");
+        };
+        assert_eq!(call.as_deref(), Some("toolu_1"));
+        desk.answer(&id, Answer::Allow);
+        asked.await.unwrap();
+
+        let asked = tokio::spawn(desk.ask(question));
+        let Some(Event::PermissionRequest { id, call, .. }) = sent.recv().await else {
+            panic!("a question is sent");
+        };
+        assert_eq!(call, None, "outside a call");
+        desk.answer(&id, Answer::Allow);
+        asked.await.unwrap();
     }
 
     #[tokio::test]

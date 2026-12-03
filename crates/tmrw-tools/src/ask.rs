@@ -113,8 +113,11 @@ impl Tool for AskUserQuestion {
                         .into(),
                 ),
                 Some(Answer::Replied { replies, notes }) => Ok(result(&inquiry, &replies, &notes)),
-                // A mode to work in does not answer questions: a refusal, as the host makes it.
-                Some(Answer::Deny { .. } | Answer::AllowIn { .. }) => Err(REFUSED.into()),
+                // A mode to work in or an input does not answer questions: a refusal, as the host
+                // makes it.
+                Some(Answer::Deny { .. } | Answer::AllowIn { .. } | Answer::Edited { .. }) => {
+                    Err(REFUSED.into())
+                }
                 Some(Answer::Allow) => Ok("The user did not answer the questions.".into()),
             }
         })

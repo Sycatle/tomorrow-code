@@ -141,6 +141,8 @@ pub struct Decision {
 struct Pending {
     id: String,
     question: Question,
+    /// The `ToolCall` that asks, as the core named it.
+    call: Option<String>,
     /// Its turn of arrival.
     since: u64,
 }
@@ -179,9 +181,10 @@ impl Dialog {
         }
     }
 
-    /// A question of the core. One of an agent that comes while the user `typing` waits,
-    /// announced, until they open it ([`Dialog::open_form`]).
-    pub fn push(&mut self, id: String, question: Question, typing: bool) {
+    /// A question of the core, asked by the `ToolCall` `call` when the core named it. One of an
+    /// agent that comes while the user `typing` waits, announced, until they open it
+    /// ([`Dialog::open_form`]).
+    pub fn push(&mut self, id: String, question: Question, call: Option<String>, typing: bool) {
         let was_open = self.is_open();
         self.arrivals += 1;
         if let Topic::Inquiry(inquiry) = &question.topic {
@@ -194,6 +197,7 @@ impl Dialog {
             self.queue.push_back(Pending {
                 id,
                 question,
+                call,
                 since: self.arrivals,
             });
         }
@@ -418,6 +422,44 @@ impl Dialog {
         }
     }
 
+    /// The id of the question in front, the form's aside.
+    pub fn id(&self) -> Option<&str> {
+        match self.form_in_front() {
+            true => None,
+            false => self.queue.front().map(|pending| pending.id.as_str()),
+        }
+    }
+
+    /// The `ToolCall` that asks the question in front, when the core named it.
+    pub fn call(&self) -> Option<&str> {
+        match self.form_in_front() {
+            true => None,
+            false => self.queue.front()?.call.as_deref(),
+        }
+    }
+
+    /// The question in front, `id`, was answered outside the choices (its edit rewritten): it
+    /// goes. Returns whether it was there.
+    pub fn answered(&mut self, id: &str) -> bool {
+        if self.queue.front().is_none_or(|pending| pending.id != id) {
+            return false;
+        }
+        self.next();
+        true
+    }
+
+    /// The question in front goes, with what the user had started on it; the next one comes up.
+    fn next(&mut self) -> Option<Pending> {
+        let pending = self.queue.pop_front()?;
+        self.selected = 0;
+        self.instruction = None;
+        self.draft = None;
+        self.scope = RuleScope::default();
+        self.scroll = 0;
+        self.shown = self.is_open().then(Instant::now);
+        Some(pending)
+    }
+
     /// Drops every question: the turn they belong to is over.
     pub fn clear(&mut self) {
         self.queue.clear();
@@ -434,11 +476,7 @@ impl Dialog {
     fn resolve(&mut self, choice: Choice, instruction: Option<String>) -> Option<Decision> {
         let draft = self.draft.take().map(|draft| draft.trim().to_owned());
         let scope = std::mem::take(&mut self.scope);
-        let Pending { id, question, .. } = self.queue.pop_front()?;
-        self.selected = 0;
-        self.instruction = None;
-        self.scroll = 0;
-        self.shown = self.is_open().then(Instant::now);
+        let Pending { id, question, .. } = self.next()?;
         let rule = match question.topic {
             Topic::Call { rule, .. } => draft.or(rule),
             _ => None,
@@ -473,14 +511,19 @@ mod tests {
 
     fn dialog(remembers: bool) -> Dialog {
         let mut dialog = Dialog::new(remembers);
-        dialog.push("a".into(), question("Bash", Some("Bash(ls:*)")), false);
+        dialog.push(
+            "a".into(),
+            question("Bash", Some("Bash(ls:*)")),
+            None,
+            false,
+        );
         dialog
     }
 
     #[test]
     fn yes_resolves_the_question_in_front_and_the_next_one_comes_up() {
         let mut dialog = dialog(true);
-        dialog.push("b".into(), question("Edit", None), false);
+        dialog.push("b".into(), question("Edit", None), None, false);
         assert_eq!(dialog.position(), (1, 2));
 
         let decision = dialog.confirm().unwrap();
@@ -507,7 +550,7 @@ mod tests {
             [Choice::Call(CallChoice::Yes), Choice::Call(CallChoice::No)]
         );
         let mut no_rule = Dialog::new(true);
-        no_rule.push("a".into(), question("Bash", None), false);
+        no_rule.push("a".into(), question("Bash", None), None, false);
         assert_eq!(
             no_rule.choices(),
             [Choice::Call(CallChoice::Yes), Choice::Call(CallChoice::No)]
@@ -667,7 +710,7 @@ mod tests {
             file: None,
         };
         for _ in 0..3 {
-            dialog.push("p".into(), plan_question(plan.clone()), false);
+            dialog.push("p".into(), plan_question(plan.clone()), None, false);
         }
         dialog
     }
@@ -723,7 +766,7 @@ mod tests {
     #[test]
     fn declining_plan_mode_starts_now_with_nothing_to_say() {
         let mut dialog = Dialog::new(true);
-        dialog.push("e".into(), plan_question(Topic::EnterPlan), false);
+        dialog.push("e".into(), plan_question(Topic::EnterPlan), None, false);
         assert_eq!(
             dialog.choices(),
             [
@@ -791,15 +834,15 @@ mod tests {
     #[test]
     fn the_form_comes_in_its_turn_of_arrival() {
         let mut dialog = Dialog::new(true);
-        dialog.push("a".into(), question("Bash", None), false);
-        dialog.push("q".into(), inquiry(), false);
+        dialog.push("a".into(), question("Bash", None), None, false);
+        dialog.push("q".into(), inquiry(), None, false);
         assert!(dialog.form().is_none(), "the call came first");
         assert_eq!(dialog.question().unwrap().tool, "Bash");
         dialog.confirm();
         assert!(dialog.form().is_some());
         assert_eq!(dialog.question(), None);
 
-        dialog.push("b".into(), question("Edit", None), false);
+        dialog.push("b".into(), question("Edit", None), None, false);
         assert!(
             dialog.form().is_some(),
             "a call after the form waits for it"
@@ -816,7 +859,7 @@ mod tests {
     #[test]
     fn a_form_that_comes_while_the_user_types_waits_announced() {
         let mut dialog = Dialog::new(true);
-        dialog.push("q".into(), inquiry(), true);
+        dialog.push("q".into(), inquiry(), None, true);
         assert!(!dialog.is_open());
         assert!(dialog.announced().is_some());
         assert!(dialog.answer_form(Input::Refuse).is_empty());
@@ -830,7 +873,7 @@ mod tests {
     #[test]
     fn clearing_drops_every_waiting_question() {
         let mut dialog = dialog(true);
-        dialog.push("b".into(), question("Edit", None), false);
+        dialog.push("b".into(), question("Edit", None), None, false);
         dialog.down();
 
         dialog.clear();

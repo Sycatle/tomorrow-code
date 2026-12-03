@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use tmrw_config::{Lang, Report, SettingsStore};
 use tmrw_core::{
-    Answer, ApprovedMode, Checkout, Command, Delivery, DiffScope, Event, Gauge, PlanStep,
-    QueuedPrompt, RuleScope, SnapshotError, Topic, TurnReview, WaitingSession, WindowPace,
+    Answer, ApprovedMode, Checkout, Command, Delivery, DiffScope, EditDiff, Event, Gauge, PlanStep,
+    Proposal, QueuedPrompt, RuleScope, SnapshotError, Topic, TurnReview, WaitingSession,
+    WindowPace,
 };
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
@@ -39,6 +40,7 @@ use crate::permission::{
 use crate::picker::{Choice as Picked, Picker};
 use crate::resume_point::ResumePoint;
 use crate::review::{Asked, Review};
+use crate::rewrite::Rewrite;
 use crate::shell::{self, Shell, ShellOutput, ShellRun};
 use crate::skills::{self, Expanded, SlashCommands};
 use crate::slash::{self, Dispatch};
@@ -184,6 +186,8 @@ pub struct App {
     clipboard: Option<String>,
     /// The file the user asked to edit (`e` in Ctrl+O), for the loop of the screen to open.
     editing: Option<Place>,
+    /// The edit of the question in front, rewritten in the user's editor (`e`).
+    rewriting: Option<Rewrite>,
     totals: Usage,
     cost: Option<f64>,
     hint: Option<Hint>,
@@ -313,6 +317,7 @@ impl App {
             transcript: None,
             clipboard: None,
             editing: None,
+            rewriting: None,
             totals: Usage::default(),
             cost: Some(0.0),
             hint: None,
@@ -885,14 +890,63 @@ impl App {
         self.editing.take()
     }
 
-    /// The editor ended: what went wrong, if anything, shows in the conversation.
-    pub(crate) fn edited(&mut self, outcome: Result<(), String>) {
+    /// What the edit of the question in front proposes, while it waits to run: the text `e`
+    /// rewrites and the lines it would change.
+    pub(crate) fn proposal(&self) -> Option<(&Proposal, Option<&EditDiff>)> {
+        let call = self.dialog.call()?;
+        self.conversation.call(call)?.proposal()
+    }
+
+    /// The editor ended: what went wrong, if anything, shows in the conversation. An edit the
+    /// user rewrote answers its question: the command for the core.
+    pub(crate) fn edited(&mut self, outcome: Result<(), String>) -> Option<Command> {
+        let rewrite = self.rewriting.take();
         if let Err(error) = outcome {
             self.notice(
                 Level::Error,
                 crate::narration::editor_failed(self.lang, &error),
             );
+            return None;
         }
+        let rewrite = rewrite?;
+        match rewrite.finish() {
+            Ok(Some(answer)) if self.dialog.answered(rewrite.id()) => Some(Command::Permission {
+                id: rewrite.id().to_owned(),
+                answer,
+            }),
+            // Nothing changed, or the question is gone: the choices stay as they were.
+            Ok(_) => None,
+            Err(error) => {
+                self.notice(
+                    Level::Error,
+                    crate::narration::editor_failed(self.lang, &error),
+                );
+                None
+            }
+        }
+    }
+
+    /// `e` on the question of an edit: what it proposes opens in the user's editor. Returns
+    /// whether the question in front is one.
+    fn rewrite(&mut self) -> bool {
+        let Some(id) = self.dialog.id().map(str::to_owned) else {
+            return false;
+        };
+        let proposal = self.proposal().map(|(proposal, _)| proposal.clone());
+        let Some(proposal) = proposal else {
+            return false;
+        };
+        match Rewrite::start(&id, &proposal) {
+            Ok(rewrite) => {
+                self.editing = Some(rewrite.place());
+                self.rewriting = Some(rewrite);
+            }
+            Err(error) => self.notice(
+                Level::Error,
+                crate::narration::editor_failed(self.lang, &error.to_string()),
+            ),
+        }
+        true
     }
 
     /// Whether the team and the detailed plan stand over the conversation.
@@ -1205,9 +1259,12 @@ impl App {
                 self.turn_started = None;
                 self.dialog.clear();
             }
-            Event::PermissionRequest { id, question, .. } => {
+            Event::PermissionRequest {
+                id, question, call, ..
+            } => {
                 let typing = !self.composer.is_empty();
-                self.dialog.push(id.clone(), question.clone(), typing);
+                self.dialog
+                    .push(id.clone(), question.clone(), call.clone(), typing);
             }
             // A tool may have changed the mode: `EnterPlanMode`, an approved plan.
             Event::ToolResult { .. } => {
@@ -1482,6 +1539,9 @@ impl App {
     fn answer(&mut self, action: Action) -> Option<Command> {
         // A key meant for the input the question just took the place of answers nothing.
         if !self.dialog.settled(Instant::now()) {
+            return None;
+        }
+        if matches!(action, Action::Insert('e')) && !self.dialog.typing() && self.rewrite() {
             return None;
         }
         let decision = match action {
@@ -2271,7 +2331,82 @@ mod tests {
                     rule: rule.map(str::to_owned),
                 },
             },
+            call: None,
         }
+    }
+
+    /// A turn whose `Edit` call `t1` asks to change `a.rs`.
+    fn asking_to_edit() -> App {
+        let mut app = app();
+        type_text(&mut app, "go");
+        app.apply(Action::Submit);
+        app.on_event(&Event::ToolCall {
+            session_id: SessionId("s".into()),
+            id: "t1".into(),
+            name: "Edit".into(),
+            input: serde_json::json!({
+                "file_path": "src/a.rs", "old_string": "let x = 1;", "new_string": "let x = 2;"
+            }),
+        });
+        app.on_event(&Event::PermissionRequest {
+            session_id: SessionId("s".into()),
+            id: "perm-1".into(),
+            question: Question {
+                tool: "Edit".into(),
+                agent: None,
+                topic: tmrw_core::Topic::Call {
+                    summary: "src/a.rs".into(),
+                    reason: "needs approval".into(),
+                    rule: None,
+                },
+            },
+            call: Some("t1".into()),
+        });
+        app.settle_dialog();
+        app
+    }
+
+    #[test]
+    fn e_rewrites_the_proposed_edit_in_the_editor_and_allows_it_with_the_users_text() {
+        let mut app = asking_to_edit();
+
+        assert_eq!(app.apply(Action::Insert('e')), None);
+        assert!(app.take_editor().is_some(), "the editor opens");
+        let path = app.rewriting.as_ref().unwrap().file().to_owned();
+        assert_eq!(path.file_name().unwrap(), "a.rs");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "let x = 2;");
+        std::fs::write(&path, "let x = 3;\n").unwrap();
+
+        assert_eq!(
+            app.edited(Ok(())),
+            Some(Command::Permission {
+                id: "perm-1".into(),
+                answer: Answer::Edited {
+                    updated_input: serde_json::json!({
+                        "file_path": "src/a.rs", "old_string": "let x = 1;", "new_string": "let x = 3;"
+                    }),
+                },
+            })
+        );
+        assert!(!app.dialog().is_open(), "the question is answered");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn an_edit_left_as_it_was_keeps_the_question_open() {
+        let mut app = asking_to_edit();
+        app.apply(Action::Insert('e'));
+        app.take_editor();
+
+        assert_eq!(app.edited(Ok(())), None);
+        assert!(app.dialog().is_open());
+        assert_eq!(
+            app.apply(Action::Submit),
+            Some(Command::Permission {
+                id: "perm-1".into(),
+                answer: Answer::Allow,
+            })
+        );
     }
 
     fn asking(control: Arc<Fake>) -> App {
@@ -2385,6 +2520,7 @@ mod tests {
                     file: None,
                 },
             },
+            call: None,
         });
         app.settle_dialog();
     }
