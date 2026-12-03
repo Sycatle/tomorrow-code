@@ -279,7 +279,7 @@ pub(crate) async fn login(
         crate::GEMINI => crate::gemini::oauth_app(),
         other => return Err(auth_error(format!("{other} has no native login"))),
     };
-    let tokens = app.login(&reqwest::Client::new(), paste).await?;
+    let tokens = app.login(&crate::network::plain(), paste).await?;
     crate::auth::AuthStore::for_provider(path, provider).save_oauth(&tokens)
 }
 
@@ -299,7 +299,7 @@ pub(crate) async fn login_device(
     announce: impl FnOnce(&str, &str),
 ) -> Result<(), ProviderError> {
     let app = OAuthApp::chatgpt(crate::OpenAiConfig::default().token_url);
-    let http = reqwest::Client::new();
+    let http = crate::network::plain();
     let post = |url: String, body: serde_json::Value| {
         let http = http.clone();
         async move {

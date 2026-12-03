@@ -429,7 +429,7 @@ pub async fn login_account_default(
     prompt: impl FnOnce(&str) -> io::Result<String>,
 ) -> Result<Account, ProviderError> {
     login_account(
-        &reqwest::Client::new(),
+        &crate::network::plain(),
         &OAuthEndpoints::default(),
         registry,
         accounts_dir,

@@ -2,7 +2,7 @@
 //! the environment as Claude Code 2.1.330 reads it (llm-gateway, network-config):
 //! `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` (reqwest honours them itself),
 //! `NODE_EXTRA_CA_CERTS` (a PEM file of authorities added to the store), and
-//! `CLAUDE_CODE_CLIENT_CERT` and `CLAUDE_CODE_CLIENT_KEY` (mutual TLS).
+//! `CLAUDE_CODE_CERT_STORE` (`system` adds the OS bundle), `CLAUDE_CODE_CLIENT_CERT` and `CLAUDE_CODE_CLIENT_KEY` (mutual TLS).
 
 use std::time::Duration;
 
@@ -23,6 +23,28 @@ pub(crate) fn client() -> reqwest::ClientBuilder {
                 }
             }
             Err(error) => tracing::warn!(path, %error, "NODE_EXTRA_CA_CERTS left out"),
+        }
+    }
+    if var("CLAUDE_CODE_CERT_STORE").is_some_and(|value| {
+        value
+            .split(',')
+            .any(|store| store.trim().eq_ignore_ascii_case("system"))
+    }) {
+        const BUNDLES: [&str; 3] = [
+            "/etc/ssl/certs/ca-certificates.crt",
+            "/etc/pki/tls/certs/ca-bundle.crt",
+            "/etc/ssl/cert.pem",
+        ];
+        if let Some(certificates) = BUNDLES
+            .iter()
+            .find_map(|path| std::fs::read(path).ok())
+            .and_then(|pem| reqwest::Certificate::from_pem_bundle(&pem).ok())
+        {
+            for certificate in certificates {
+                builder = builder.add_root_certificate(certificate);
+            }
+        } else {
+            tracing::warn!("CLAUDE_CODE_CERT_STORE: no system bundle found");
         }
     }
     if let (Some(cert), Some(key)) = (
@@ -47,6 +69,11 @@ pub(crate) fn client() -> reqwest::ClientBuilder {
         }
     }
     builder
+}
+
+/// A plain client with the same environment, for the OAuth and account calls.
+pub(crate) fn plain() -> reqwest::Client {
+    client().build().unwrap_or_default()
 }
 
 /// `ANTHROPIC_CUSTOM_HEADERS`: `Name: Value` lines, sent with every request to Anthropic.

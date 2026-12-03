@@ -482,7 +482,7 @@ pub fn claude_credentials_path() -> PathBuf {
 /// pasted (`code#state`).
 pub async fn login(prompt: impl FnOnce(&str) -> io::Result<String>) -> Result<(), ProviderError> {
     login_with(
-        &reqwest::Client::new(),
+        &crate::network::plain(),
         &OAuthEndpoints::default(),
         &AuthStore::new(AuthStore::default_path()),
         prompt,
@@ -519,7 +519,7 @@ impl LoginAttempt {
     /// # Errors
     /// No randomness.
     pub fn begin() -> Result<Self, ProviderError> {
-        Self::with(reqwest::Client::new(), OAuthEndpoints::default())
+        Self::with(crate::network::plain(), OAuthEndpoints::default())
     }
 
     /// A new attempt on `endpoints`.
