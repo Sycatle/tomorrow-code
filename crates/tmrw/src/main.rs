@@ -666,6 +666,10 @@ async fn session(cli: Cli) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(mode) = cli.tmux.as_deref().filter(|mode| !matches!(*mode, "" | "classic")) {
+        eprintln!("Error: --tmux takes no value or `classic`, not `{mode}`");
+        return ExitCode::FAILURE;
+    }
     if cli.tmux.is_some() {
         return in_tmux(&worktree, cli.worktree.as_deref(), cli.tmux.as_deref());
     }

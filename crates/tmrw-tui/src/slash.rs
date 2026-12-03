@@ -35,6 +35,7 @@ pub(crate) trait SlashCommand: Sync {
 const COMMANDS: &[&dyn SlashCommand] = &[
     &Help,
     &Agents,
+    &Worktree,
     &Clear,
     &Background,
     &Teleport,
@@ -174,6 +175,38 @@ impl SlashCommand for Agents {
         if !app.open_agents() {
             app.notice(Level::Info, "Agents are not available in this session.");
         }
+    }
+}
+
+/// `/worktree [name]` moves the session into a git worktree, as `EnterWorktree` does: the model
+/// is asked to call the tool, with the name when one is given.
+struct Worktree;
+
+impl SlashCommand for Worktree {
+    fn name(&self) -> &'static str {
+        "worktree"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Work in a new git worktree (optionally named)"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        if app.is_running() {
+            app.notice(
+                Level::Warning,
+                "A turn is running: wait for it, or press Esc, before /worktree.",
+            );
+            return;
+        }
+        let text = match args {
+            "" => "Call the EnterWorktree tool now, with no name.".to_owned(),
+            name => format!("Call the EnterWorktree tool now, with the name \"{name}\"."),
+        };
+        app.ask(Command::Prompt {
+            text,
+            images: Vec::new(),
+        });
     }
 }
 
