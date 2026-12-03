@@ -41,6 +41,7 @@ mod subagents;
 mod switcher;
 mod transcripts;
 mod titles;
+mod prompt_history;
 mod worktree;
 
 use std::collections::HashMap;
@@ -855,6 +856,7 @@ impl Harness {
             shells: services.shells(),
             session: session_id.clone(),
             model: model.clone(),
+            claude_dir: config_dir.clone(),
         });
         let start = opened.history.start();
         let (commands, events) = switcher

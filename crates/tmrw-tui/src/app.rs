@@ -36,7 +36,7 @@ use crate::pager::Pager;
 use crate::permission::{
     CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
 };
-use crate::picker::{Choice as Picked, Picker};
+use crate::picker::{Choice as Picked, Item, Picker};
 use crate::skills_panel::SkillsPanel;
 use crate::resume_point::ResumePoint;
 use crate::review::{Asked, Review};
@@ -63,6 +63,8 @@ pub enum Action {
     Paste(String),
     /// Ctrl+V: the image on the clipboard goes to the prompt.
     PasteImage,
+    /// Ctrl+R: the prompts typed earlier, to search.
+    SearchHistory,
     Newline,
     Submit,
     /// `chat:openQuestions` (no key by default): opens the questions of the agents announced over
@@ -171,6 +173,17 @@ pub struct Header {
     pub effort: Option<Effort>,
 }
 
+/// Where ↑ and ↓ are in the prompts typed earlier.
+#[derive(Debug)]
+struct Browsing {
+    /// The prompts, newest first.
+    entries: Vec<String>,
+    /// The one in the input; `None` before the first ↑.
+    at: Option<usize>,
+    /// The input as it was before the first ↑, which ↓ past the newest gives back.
+    draft: String,
+}
+
 /// Two presses of Esc within this open `/rewind`.
 const DOUBLE_ESCAPE: Duration = Duration::from_millis(800);
 
@@ -271,6 +284,10 @@ pub struct App {
     next_name: Option<String>,
     /// When Esc was last pressed on an empty input.
     last_escape: Option<Instant>,
+    /// The prompts ↑ goes back through, while it does.
+    browsing: Option<Browsing>,
+    /// The input as the host last kept it, as the draft of the project.
+    saved_draft: String,
     /// The command a slash command asks of the core, taken by the submission that ran it.
     asked: Option<Command>,
     theme: Theme,
@@ -389,6 +406,8 @@ impl App {
             titled: None,
             next_name: None,
             last_escape: None,
+            browsing: None,
+            saved_draft: String::new(),
             asked: None,
             theme: Theme::default(),
             lang: Lang::En,
@@ -614,6 +633,13 @@ impl App {
             .sessions()
             .ok()
             .and_then(|sessions| ResumePoint::new(sessions, &self.header.session_id));
+        // The input left unsent in this project, by a crash or a switch, comes back.
+        if self.composer.is_empty()
+            && let Some(draft) = host.draft()
+        {
+            self.composer.paste(&draft);
+            self.saved_draft = draft;
+        }
         self.host = Some(host);
         self.context.set_window(self.window());
         self
@@ -1641,11 +1667,110 @@ impl App {
         if !scrolls {
             self.refresh_suggestions();
         }
+        self.keep_draft();
         command
+    }
+
+    /// The host keeps the input as the draft of the project whenever it changes.
+    fn keep_draft(&mut self) {
+        let Some(host) = &self.host else {
+            return;
+        };
+        let text = self.composer.text();
+        if text != self.saved_draft {
+            host.save_draft(&text);
+            self.saved_draft = text;
+        }
+    }
+
+    /// ↑: the prompt typed before the one in the input, this project's.
+    fn history_previous(&mut self) {
+        let mut browsing = match self.browsing.take() {
+            Some(browsing) => browsing,
+            None => {
+                let entries: Vec<String> = self
+                    .host
+                    .as_ref()
+                    .map(|host| host.prompt_history(false))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|prompt| prompt.text)
+                    .collect();
+                if entries.is_empty() {
+                    return;
+                }
+                Browsing {
+                    entries,
+                    at: None,
+                    draft: self.composer.text(),
+                }
+            }
+        };
+        let next = browsing.at.map_or(0, |at| at + 1);
+        if let Some(text) = browsing.entries.get(next) {
+            self.composer.take();
+            self.composer.paste(text);
+            browsing.at = Some(next);
+        }
+        self.browsing = Some(browsing);
+    }
+
+    /// ↓ after ↑: the prompt typed after the one in the input, or the input as it was.
+    fn history_next(&mut self) {
+        let Some(mut browsing) = self.browsing.take() else {
+            return;
+        };
+        self.composer.take();
+        match browsing.at {
+            Some(at) if at > 0 => {
+                self.composer.paste(&browsing.entries[at - 1]);
+                browsing.at = Some(at - 1);
+                self.browsing = Some(browsing);
+            }
+            _ => self.composer.paste(&browsing.draft),
+        }
+    }
+
+    /// Ctrl+R: the prompts typed earlier, in every project, to search.
+    fn search_history(&mut self) {
+        let Some(host) = &self.host else {
+            return;
+        };
+        let here = self.header.cwd.clone();
+        let items: Vec<Item> = host
+            .prompt_history(true)
+            .into_iter()
+            .map(|prompt| {
+                let label = prompt.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let mut detail = match prompt.project == here {
+                    true => String::new(),
+                    false => std::path::Path::new(&prompt.project)
+                        .file_name()
+                        .map_or(prompt.project.clone(), |name| {
+                            name.to_string_lossy().into_owned()
+                        }),
+                };
+                if prompt.from_claude_code {
+                    detail = match detail.is_empty() {
+                        true => "Claude Code".to_owned(),
+                        false => format!("{detail} · Claude Code"),
+                    };
+                }
+                Item::new(Picked::Prompt(prompt.text), label, detail)
+            })
+            .collect();
+        if items.is_empty() {
+            self.notice(Level::Info, "No prompt typed yet to search.");
+            return;
+        }
+        self.pick(Picker::new("Search prompts", items));
     }
 
     /// The keys of the input.
     fn act(&mut self, action: Action, hint: Option<Hint>) -> Option<Command> {
+        if !matches!(action, Action::Up | Action::Down) {
+            self.browsing = None;
+        }
         match action {
             Action::Insert(ch) => self.composer.insert(ch),
             Action::Paste(text) => self.paste(&text),
@@ -1688,8 +1813,14 @@ impl App {
             Action::Up if self.composer.is_empty() && !self.queue.is_empty() => {
                 return self.recall();
             }
+            // Up again for the history, as in Claude Code: from the first line of the input.
+            Action::Up if self.browsing.is_some() || self.composer.cursor().0 == 0 => {
+                self.history_previous();
+            }
             Action::Up => self.composer.up(),
+            Action::Down if self.browsing.is_some() => self.history_next(),
             Action::Down => self.composer.down(),
+            Action::SearchHistory => self.search_history(),
             Action::LineStart => self.composer.line_start(),
             Action::LineEnd => self.composer.line_end(),
             Action::Interrupt if self.is_running() => return Some(Command::Interrupt),
@@ -2097,6 +2228,10 @@ impl App {
                         conversation,
                         code,
                     }) => slash::rewind(self, back, conversation, code),
+                    Some(Picked::Prompt(text)) => {
+                        self.composer.take();
+                        self.composer.paste(&text);
+                    }
                     Some(Picked::NeverMind) | None => {}
                 }
             }
@@ -2397,7 +2532,11 @@ impl App {
             return None;
         }
         match slash::dispatch(self, &line) {
-            Dispatch::Prompt => {}
+            Dispatch::Prompt => {
+                if let Some(host) = &self.host {
+                    host.remember_prompt(&self.header.session_id, line.trim_end());
+                }
+            }
             Dispatch::Ran => {
                 self.composer.take();
                 return self.asked.take();

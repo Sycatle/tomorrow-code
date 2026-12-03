@@ -26,6 +26,8 @@ pub(crate) enum Choice {
     },
     /// Leave things as they are.
     NeverMind,
+    /// A prompt typed earlier, back into the input (Ctrl+R).
+    Prompt(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -35,6 +35,16 @@ pub struct SessionEntry {
     pub last_active_ms: i64,
 }
 
+/// A prompt typed earlier, as ↑ and Ctrl+R go back to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastPrompt {
+    pub text: String,
+    /// The directory it was typed in.
+    pub project: String,
+    /// It comes from Claude Code's history, which tmrw reads and never writes.
+    pub from_claude_code: bool,
+}
+
 /// The session the host opened.
 pub struct Opened {
     pub header: Header,
@@ -84,6 +94,23 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
     fn prompt_times(&self, _id: &str) -> Vec<i64> {
         Vec::new()
     }
+
+    /// The prompts typed earlier, newest first: those of this project, or of all of them when
+    /// `everywhere`.
+    fn prompt_history(&self, _everywhere: bool) -> Vec<PastPrompt> {
+        Vec::new()
+    }
+
+    /// The person sent `text` in the session `id`: it goes to the history of the prompts.
+    fn remember_prompt(&self, _id: &str, _text: &str) {}
+
+    /// The input the person left unsent in this project, kept across a crash or a switch.
+    fn draft(&self) -> Option<String> {
+        None
+    }
+
+    /// Keeps `text` as the unsent input of this project; an empty one forgets it.
+    fn save_draft(&self, _text: &str) {}
 
     /// The first prompt of the session `id` went: the host may title the session from it.
     fn first_prompt(&self, _id: &str, _text: &str) {}

@@ -54,7 +54,7 @@ mod wrap;
 pub use app::{Action, App, Header, Hint, Update};
 pub use conversation::Level;
 pub use files::FileIndex;
-pub use host::{Opened, SessionEntry, SessionHost, Switch};
+pub use host::{Opened, PastPrompt, SessionEntry, SessionHost, Switch};
 pub use inquiry::{Form, Input, Page, Reviewed, Sent, TabLabel};
 pub use keymap::Keymap;
 pub use login::Login;

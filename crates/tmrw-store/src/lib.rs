@@ -52,7 +52,8 @@ pub enum Error {
 /// `ai` by the small model after the first prompt; the last of each kind wins. Version 13 adds
 /// `sessions.forked_from` and `sessions.fork_seq`: a branch (`/branch`, `--fork-session`) reads the
 /// messages of the session it came from up to `fork_seq`, then its own, without copying anything.
-/// From then on `after_messages` counts the messages of the whole chain.
+/// From then on `after_messages` counts the messages of the whole chain. Version 14 adds
+/// `typed_prompts`, the prompts the person typed, by directory: what ↑ and Ctrl+R go back to.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -181,6 +182,18 @@ CREATE INDEX IF NOT EXISTS session_titles_by_session ON session_titles(session_i
 CREATE TRIGGER IF NOT EXISTS session_titles_no_update BEFORE UPDATE ON session_titles
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS session_titles_no_delete BEFORE DELETE ON session_titles
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TABLE IF NOT EXISTS typed_prompts (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    cwd TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS typed_prompts_by_cwd ON typed_prompts(cwd, seq);
+CREATE TRIGGER IF NOT EXISTS typed_prompts_no_update BEFORE UPDATE ON typed_prompts
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS typed_prompts_no_delete BEFORE DELETE ON typed_prompts
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS context_edits_no_update BEFORE UPDATE ON context_edits
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
@@ -769,6 +782,16 @@ pub struct SessionSummary {
     pub ai_title: Option<String>,
 }
 
+/// A prompt the person typed, as ↑ and Ctrl+R find it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypedPrompt {
+    pub text: String,
+    /// The directory it was typed in.
+    pub cwd: String,
+    /// When, in milliseconds since the epoch.
+    pub at_ms: i64,
+}
+
 /// Who named a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TitleKind {
@@ -840,6 +863,31 @@ impl Journal {
             });
         }
         Ok(found)
+    }
+
+    /// Keeps a prompt the person typed in `cwd`, for ↑ and Ctrl+R.
+    pub fn record_typed_prompt(&self, cwd: &str, session_id: &str, text: &str) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT INTO typed_prompts (cwd, session_id, text, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![cwd, session_id, text, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// The prompts typed in `cwd`, or in any directory when `None`, newest first, at most `limit`.
+    pub fn typed_prompts(&self, cwd: Option<&str>, limit: usize) -> Result<Vec<TypedPrompt>, Error> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT text, cwd, created_at FROM typed_prompts WHERE ?1 IS NULL OR cwd = ?1
+             ORDER BY seq DESC LIMIT ?2",
+        )?;
+        let rows = statement.query_map(params![cwd, limit as i64], |row| {
+            Ok(TypedPrompt {
+                text: row.get(0)?,
+                cwd: row.get(1)?,
+                at_ms: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Names the session: the last name of a kind is the one that counts.
@@ -996,6 +1044,10 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
             }
         }
         conn.pragma_update(None, "user_version", 13)?;
+    }
+    if version < 14 {
+        // `typed_prompts` is created with the schema.
+        conn.pragma_update(None, "user_version", 14)?;
     }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(

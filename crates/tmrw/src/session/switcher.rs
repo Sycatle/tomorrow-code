@@ -338,6 +338,7 @@ struct Inner {
     shells: Arc<Shells>,
     current: Mutex<Current>,
     titler: Arc<super::titles::Titler>,
+    prompts: super::prompt_history::PromptHistory,
 }
 
 /// The [`SessionHost`] of a harness.
@@ -360,12 +361,19 @@ pub(super) struct Setup {
     pub shells: Arc<Shells>,
     pub session: String,
     pub model: String,
+    /// Claude Code's configuration directory, whose prompt history ↑ and Ctrl+R read too.
+    pub claude_dir: Option<PathBuf>,
 }
 
 impl Switcher {
     pub(super) fn new(setup: Setup) -> Self {
         Self {
             inner: Arc::new(Inner {
+                prompts: super::prompt_history::PromptHistory::new(
+                    setup.journal.clone(),
+                    setup.cwd.clone(),
+                    setup.claude_dir,
+                ),
                 titler: Arc::new(super::titles::Titler::new(
                     setup.template.provider.clone(),
                     setup.active.clone(),
@@ -618,6 +626,22 @@ impl SessionHost for Switcher {
         Journal::open(&self.inner.journal)
             .and_then(|journal| journal.prompt_times(id))
             .unwrap_or_default()
+    }
+
+    fn prompt_history(&self, everywhere: bool) -> Vec<tmrw_tui::PastPrompt> {
+        self.inner.prompts.prompts(everywhere)
+    }
+
+    fn remember_prompt(&self, id: &str, text: &str) {
+        self.inner.prompts.remember(id, text);
+    }
+
+    fn draft(&self) -> Option<String> {
+        self.inner.prompts.draft()
+    }
+
+    fn save_draft(&self, text: &str) {
+        self.inner.prompts.save_draft(text);
     }
 
     fn first_prompt(&self, id: &str, text: &str) {
