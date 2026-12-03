@@ -53,9 +53,16 @@ impl DirectoryAdder {
         }
     }
 
-    /// `/add-dir typed` for the session `session`: what the person is told.
+    /// `/add-dir typed` for the session `session`: what the person is told. `--remember` before
+    /// the path, which the terminal's dialog gives, keeps it in the local settings too.
     pub async fn add(&self, typed: &str, session: &str) -> String {
         let typed = typed.trim();
+        let (remember, typed) = match typed.strip_prefix("--remember") {
+            Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => {
+                (true, rest.trim())
+            }
+            _ => (false, typed),
+        };
         let absolute = match self.check(typed) {
             Ok(absolute) => absolute,
             Err((refusal, within)) => {
@@ -94,9 +101,16 @@ impl DirectoryAdder {
         if !told.is_empty() {
             self.hooks.hold(session, told.join("\n"));
         }
-        std::iter::once(format!(
-            "Added {shown} as a working directory for this session"
-        ))
+        let said = match remember {
+            false => format!("Added {shown} as a working directory for this session"),
+            true => match self.permissions.remember_directory(&absolute) {
+                Ok(()) => format!("Added {shown} as a working directory and saved to local settings"),
+                Err(error) => format!(
+                    "Added {shown} as a working directory. Couldn't save it to local settings: {error}"
+                ),
+            },
+        };
+        std::iter::once(said)
         .chain(told)
         .chain(failed)
         .collect::<Vec<_>>()

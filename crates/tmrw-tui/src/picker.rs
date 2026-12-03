@@ -40,6 +40,9 @@ pub(crate) enum Choice {
     NeverMind,
     /// A prompt typed earlier, back into the input (Ctrl+R).
     Prompt(String),
+    /// `/add-dir <path>`: the directory added for this session, or remembered in the local
+    /// settings too.
+    AddDir { path: String, remember: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

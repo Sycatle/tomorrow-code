@@ -2464,6 +2464,13 @@ impl App {
                     Some(Picked::StopTasks) => self.ask(Command::StopBackground),
                     Some(Picked::ExportClipboard) => slash::export_to_clipboard(self),
                     Some(Picked::ExportFile) => slash::export_to_file(self, ""),
+                    Some(Picked::AddDir { path, remember }) => {
+                        let line = match remember {
+                            true => format!("/add-dir {REMEMBER} {path}"),
+                            false => format!("/add-dir {path}"),
+                        };
+                        self.asked = self.rerun(line);
+                    }
                     Some(Picked::NeverMind) | None => {}
                 }
             }
@@ -2799,6 +2806,9 @@ impl App {
         if line.trim() == "/skills" && self.open_skills() {
             return None;
         }
+        if self.ask_add_dir(&line) {
+            return None;
+        }
         match slash::dispatch(self, &line) {
             Dispatch::Prompt => {
                 if let Some(host) = &self.host {
@@ -2830,6 +2840,49 @@ impl App {
         self.send_with(text, attached.iter().map(images::Image::source).collect())
     }
 
+    /// `/add-dir <path>` of the host: as in Claude Code, the directory is added once the person
+    /// says whether for this session only or remembered in the local settings too.
+    fn ask_add_dir(&mut self, line: &str) -> bool {
+        let Some(path) = line
+            .trim()
+            .strip_prefix("/add-dir")
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .map(str::trim)
+            .filter(|path| !path.is_empty() && !path.starts_with(REMEMBER))
+        else {
+            return false;
+        };
+        if !self.knows_command("add-dir") {
+            return false;
+        }
+        let path = path.to_owned();
+        self.composer.take();
+        let items = vec![
+            Item::new(
+                Picked::AddDir {
+                    path: path.clone(),
+                    remember: false,
+                },
+                "Yes, for this session",
+                "",
+            ),
+            Item::new(
+                Picked::AddDir {
+                    path: path.clone(),
+                    remember: true,
+                },
+                "Yes, and remember this directory",
+                "",
+            ),
+            Item::new(Picked::NeverMind, "No", ""),
+        ];
+        self.pick(Picker::new(
+            &format!("Add directory to workspace: {path}"),
+            items,
+        ));
+        true
+    }
+
     /// A `!` line: `command` runs in the shell of the project. It waits for a turn to end, as the
     /// input does, and stays in the input with a hint while another command runs.
     fn submit_shell(&mut self, command: &str) {
@@ -2854,6 +2907,9 @@ impl App {
         self.shell_run.begin(command);
     }
 }
+
+/// The word of `/add-dir` that also saves the directory in the local settings.
+const REMEMBER: &str = "--remember";
 
 /// What the model is asked for an agent that "Generate with Claude" describes: the file of the
 /// agent, in Claude Code's format, in `dir`.

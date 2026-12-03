@@ -327,6 +327,13 @@ impl Permissions {
         }
     }
 
+    /// Keeps `directory` in `permissions.additionalDirectories` of the project's
+    /// `.tmrw/tmrw.local.jsonc`, for the next sessions; that file is tmrw's local settings.
+    pub fn remember_directory(&self, directory: &Path) -> Result<(), String> {
+        self.local
+            .add("additionalDirectories", &directory.display().to_string())
+    }
+
     /// No call may change `file`, whatever the mode or the rules: the environment file Bash
     /// sources before each command (`CLAUDE_ENV_FILE`).
     pub fn seal(&self, file: &Path) {
