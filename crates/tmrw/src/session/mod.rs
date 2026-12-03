@@ -1126,6 +1126,10 @@ impl Harness {
                 lsp,
                 code_mode,
                 worktrees,
+                artifacts: Some((
+                    Arc::new(crate::artifacts::JournalShelf::new(env.journal.clone(), session_id.clone())),
+                    PathBuf::from(&cwd),
+                )),
                 notifier: Some((
                     Arc::new(crate::notifier::SessionNotifier::new(
                         tmrw_core::Inbox::new(Arc::new(writer.clone())),

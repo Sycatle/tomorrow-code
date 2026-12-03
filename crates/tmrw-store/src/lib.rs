@@ -4,6 +4,7 @@
 //! sessions write through one [`Writer`] thread that commits by group. Secret masking and
 //! retention come later.
 
+mod artifact;
 mod graph;
 mod inbox;
 mod insights;
@@ -24,6 +25,7 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, pa
 use tmrw_provider::{AccountSwitch, CacheTurn, MissCause, Role, SharedMessage};
 
 pub use insights::{SessionInsight, render_html as insights_html};
+pub use artifact::ArtifactVersion;
 pub use graph::{NewNode, NodeId, NodeKind, NodeState, TaskGraph, TaskNode, TaskRun};
 pub use mission::{Criterion, LedgerEntry, LedgerKind, MissionLedger, MissionReport};
 pub use package::{PACKAGE_VERSION, SessionPackage};
@@ -1262,6 +1264,7 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     conn.execute_batch(route::SCHEMA)?;
     conn.execute_batch(stagnation::SCHEMA)?;
     conn.execute_batch(share::SCHEMA)?;
+    conn.execute_batch(artifact::SCHEMA)?;
     conn.execute_batch(graph::SCHEMA)?;
     conn.execute_batch(mission::SCHEMA)?;
     conn.execute_batch(workflow::SCHEMA)?;

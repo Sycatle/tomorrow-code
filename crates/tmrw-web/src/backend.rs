@@ -75,6 +75,11 @@ pub trait Backend: Send + Sync + 'static {
         None
     }
 
+    /// The pages `Artifact` published, which `/a/<id>` serves; `None` when the daemon keeps none.
+    fn artifacts(&self) -> Option<Arc<dyn tmrw_tools::ArtifactShelf>> {
+        None
+    }
+
     /// What the API reads of the workspace; `None` when the daemon gives none.
     fn workspace(&self) -> Option<Arc<Workspace>> {
         None

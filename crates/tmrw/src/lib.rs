@@ -21,6 +21,7 @@ pub mod jev;
 pub mod login;
 pub mod mcp_serve;
 pub mod model_settings;
+mod artifacts;
 mod notifier;
 pub mod options;
 pub mod otel;

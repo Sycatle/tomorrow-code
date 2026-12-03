@@ -90,6 +90,8 @@ pub struct Target {
     pub code_mode: bool,
     /// Routes `PushNotification`, and `SendUserFile` when `remote` says a device is paired.
     pub notifier: Option<(Arc<dyn tmrw_tools::Notifier>, bool)>,
+    /// `Artifact`, over the shelf of the journal and the directory its files are read from.
+    pub artifacts: Option<(Arc<dyn tmrw_tools::ArtifactShelf>, PathBuf)>,
     /// The one service that makes the worktrees of the session and of its subagents.
     pub worktrees: tmrw_worktree::Worktrees,
 }
@@ -302,6 +304,12 @@ pub fn registry(
             )));
         }
         services.deferred().add(tools);
+    }
+    if let Some((shelf, cwd)) = target.artifacts {
+        services.deferred().add([Arc::new(Guarded::new(
+            tmrw_tools::Artifact::new(shelf, cwd),
+            guard,
+        )) as Arc<dyn Tool>]);
     }
     // Deferred too, and offered only when a plugin declares a language server, as in Claude
     // Code; the main conversation and the subagents share the servers.

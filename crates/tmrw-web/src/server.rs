@@ -119,6 +119,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/devices", get(devices))
         .route("/api/access", get(access))
         .route("/share/{token}", get(share))
+        .route("/api/artifacts", get(artifacts))
+        .route("/a/{id}", get(artifact))
         .nest("/api/v1", api::routes())
         .fallback(front)
         .layer(middleware::from_fn_with_state(Arc::clone(&app), guard))
@@ -139,7 +141,7 @@ async fn guard(State(app): State<Arc<App>>, mut request: Request, next: Next) ->
     }
     // The front and the exchange of a code are open: the page that pairs must load first.
     let path = request.uri().path();
-    if !path.starts_with("/api/") || path == "/api/pair" {
+    if !(path.starts_with("/api/") || path.starts_with("/a/")) || path == "/api/pair" {
         return next.run(request).await;
     }
     match token(request.headers())
@@ -223,6 +225,93 @@ async fn pairing(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
 /// How a phone reaches this machine, read from the `tailscale` CLI each time.
 async fn access(State(app): State<Arc<App>>) -> Response {
     Json(access::detect(app.port).await).into_response()
+}
+
+/// The published pages, the newest first, for the list of the cockpit.
+async fn artifacts(State(app): State<Arc<App>>) -> Response {
+    let Some(shelf) = app.backend.artifacts() else {
+        return Json(Vec::<ArtifactRow>::new()).into_response();
+    };
+    match shelf.pages() {
+        Ok(pages) => Json(
+            pages
+                .into_iter()
+                .map(|page| ArtifactRow {
+                    link: shelf.link(&page.id),
+                    id: page.id,
+                    version: page.version,
+                    title: page.title,
+                    kind: page.kind,
+                    at_ms: page.at_ms,
+                })
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error).into_response(),
+    }
+}
+
+#[derive(serde::Serialize)]
+struct ArtifactRow {
+    id: String,
+    link: String,
+    version: u64,
+    title: String,
+    kind: String,
+    at_ms: i64,
+}
+
+#[derive(Deserialize)]
+struct ArtifactQuery {
+    version: Option<u64>,
+}
+
+/// A page, as bytes the browser shows and never as anything the server runs. The CSP sandboxes
+/// it: no other origin, no form, no frame, and its scripts run in an opaque origin.
+async fn artifact(
+    State(app): State<Arc<App>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Query(query): Query<ArtifactQuery>,
+) -> Response {
+    let Some(page) = app
+        .backend
+        .artifacts()
+        .and_then(|shelf| shelf.page(&id, query.version).ok().flatten())
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let body = if page.kind == "md" {
+        format!(
+            "<!doctype html><meta charset=utf-8><title>{title}</title>\
+             <body style=\"max-width:46rem;margin:2rem auto;padding:0 1rem\">\
+             <pre style=\"white-space:pre-wrap;font:inherit\">{text}</pre>",
+            title = escape(&page.title),
+            text = escape(&page.body)
+        )
+    } else {
+        page.body
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; \
+                 style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; \
+                 form-action 'none'; frame-ancestors 'self'",
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 async fn devices(State(app): State<Arc<App>>, Extension(me): Extension<Identity>) -> Response {
