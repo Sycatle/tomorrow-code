@@ -9,6 +9,7 @@ use std::sync::Arc;
 pub struct PluginVars {
     root: String,
     data: String,
+    options: Vec<(String, String)>,
 }
 
 impl PluginVars {
@@ -16,13 +17,26 @@ impl PluginVars {
         Self {
             root: root.display().to_string(),
             data: data.display().to_string(),
+            options: Vec::new(),
         }
+    }
+
+    /// The user's `pluginConfigs` options, for `${user_config.KEY}`.
+    #[must_use]
+    pub fn with_options(mut self, options: Vec<(String, String)>) -> Self {
+        self.options = options;
+        self
     }
 
     /// `text` with the plugin's variables in place.
     pub fn expand(&self, text: &str) -> String {
-        text.replace("${CLAUDE_PLUGIN_ROOT}", &self.root)
-            .replace("${CLAUDE_PLUGIN_DATA}", &self.data)
+        let mut text = text
+            .replace("${CLAUDE_PLUGIN_ROOT}", &self.root)
+            .replace("${CLAUDE_PLUGIN_DATA}", &self.data);
+        for (key, value) in &self.options {
+            text = text.replace(&format!("${{user_config.{key}}}"), value);
+        }
+        text
     }
 }
 
@@ -36,6 +50,8 @@ pub struct PluginFolders {
     pub commands: Vec<PathBuf>,
     /// Folders of agents, or `.md` files.
     pub agents: Vec<PathBuf>,
+    /// Commands the manifest holds inline: name and content.
+    pub inline_commands: Vec<(String, String)>,
 }
 
 /// A plugin, as the skills, commands and agents read it.

@@ -72,6 +72,10 @@ impl Plugin {
         &self.id
     }
 
+    pub fn options(&self) -> &[(String, String)] {
+        &self.options
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

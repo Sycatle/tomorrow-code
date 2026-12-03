@@ -46,6 +46,7 @@ impl LoadedPlugin {
             commands: self.named_or_standard(Kind::Commands, warnings),
             agents: self.named_or_standard(Kind::Agents, warnings),
             skills: Vec::new(),
+            inline_commands: self.inline_commands(),
         };
         let standard = self.root().join("skills");
         if standard.is_dir() {
@@ -85,6 +86,27 @@ impl LoadedPlugin {
     /// `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_DATA}`.
     pub(super) fn vars(&self) -> PluginVars {
         PluginVars::new(self.root(), self.hooks_plugin().data())
+            .with_options(self.hooks_plugin().options().to_vec())
+    }
+
+    /// The commands the manifest's `commands` object holds as `content`, named by their key.
+    fn inline_commands(&self) -> Vec<(String, String)> {
+        let Value::Object(entries) = &self.manifest["commands"] else {
+            return Vec::new();
+        };
+        entries
+            .iter()
+            .filter_map(|(name, entry)| {
+                let content = entry["content"].as_str()?;
+                Some(match entry["description"].as_str() {
+                    Some(text) if !content.starts_with("---") => (
+                        name.clone(),
+                        format!("---\ndescription: {text}\n---\n{content}"),
+                    ),
+                    _ => (name.clone(), content.to_owned()),
+                })
+            })
+            .collect()
     }
 
     fn named_or_standard(&self, kind: Kind, warnings: &mut Vec<String>) -> Vec<PathBuf> {

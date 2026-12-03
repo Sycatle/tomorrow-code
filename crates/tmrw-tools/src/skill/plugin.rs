@@ -15,6 +15,11 @@ pub(super) fn read(parts: &PluginParts) -> Vec<SkillDef> {
             false => commands(parts, path, "", &mut defs),
         }
     }
+    for (name, content) in &parts.folders().inline_commands {
+        let name = format!("{}:{name}", parts.name());
+        let def = SkillDef::parse(content, &name, PathBuf::new(), Form::Command);
+        defs.push(def.of_plugin(name, None, parts.vars()));
+    }
     for path in &parts.folders().skills {
         skills(parts, path, &mut defs);
     }
