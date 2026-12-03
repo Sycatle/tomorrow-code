@@ -141,6 +141,10 @@ pub struct SessionInfo {
     pub additional_directories: Vec<String>,
     /// What of the folder runs without the person's approval: `tomorrow.untrusted_ran`.
     pub untrusted_ran: Vec<String>,
+    /// The `mcp_servers` of the `system/init` line: name, status and source of each server.
+    pub mcp_servers: Vec<serde_json::Value>,
+    /// The `mcp_server_errors` of the `system/init` line: the `--mcp-config` entries skipped.
+    pub mcp_server_errors: Vec<serde_json::Value>,
 }
 
 /// A session that started.
@@ -900,6 +904,8 @@ impl Harness {
                 config_dir.as_deref(),
             ),
             untrusted_ran: env.trust.untrusted_ran().to_vec(),
+            mcp_servers: services.mcp_servers(),
+            mcp_server_errors: services.mcp_server_errors(),
         };
         let progress = services.progress();
         let watch = file_watch::FileWatch::start(guard.hooks(), switcher.clone());

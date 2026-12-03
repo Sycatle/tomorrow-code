@@ -7,7 +7,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::cache::{ListingCache, Remembered};
-use crate::config::{self, Choices, Declared, Paths, Scope};
+use crate::config::{self, Choices, ConfigError, Declared, Paths, Scope};
 use crate::connect::{Failure, connect};
 use crate::handler::{Handler, Roots, Sink};
 use crate::oauth::{Browser, SignIn, SystemBrowser, incomplete, unsupported};
@@ -116,6 +116,8 @@ pub struct Roster {
     /// The servers that have not answered yet.
     pending: Arc<watch::Sender<usize>>,
     changes: Changes,
+    /// The `--mcp-config` entries that failed validation.
+    rejected: Arc<[ConfigError]>,
 }
 
 /// The servers of a session. Their tools are exposed as deferred [`McpTool`]s.
@@ -235,6 +237,7 @@ impl Manager {
             servers: Arc::new(servers),
             arrived: Arc::default(),
             changes,
+            rejected: config.errors.into(),
         };
         let control = Control {
             inner: Arc::new(Connections {
@@ -611,6 +614,11 @@ impl Roster {
     /// Every declared server, by name.
     pub(crate) fn each(&self) -> impl Iterator<Item = &Arc<Server>> {
         self.servers.values()
+    }
+
+    /// The `--mcp-config` entries that failed validation: Claude Code's `mcp_server_errors`.
+    pub fn config_errors(&self) -> &[ConfigError] {
+        &self.rejected
     }
 
     /// The name prefixes (`mcp__x__`) of the tools of the servers that went away: failed, cut,

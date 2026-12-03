@@ -85,7 +85,7 @@
 //!   exit 1 like every other error, as `claude -p` does; in text, their line goes to stdout with no
 //!   newline, as Claude Code prints it.
 //! - `total_cost_usd` and `costUSD` are 0 (no price list); `apiKeySource` is `none`;
-//!   `plugins`, `agents` and `mcp_servers` are empty; `usage` holds
+//!   `plugins` and `agents` are empty; `usage` holds
 //!   the four token counters only; `timestamp`, `tool_use_result` and `tool_result_meta` are
 //!   not printed; `rate_limit_event` and `thinking_tokens` lines are never emitted.
 //! - Subagents (`Task`): their messages are journaled under the session that launched them but

@@ -159,6 +159,42 @@ impl Services {
         self.deferred.clone()
     }
 
+    /// The `mcp_servers` of the `system/init` line: each server with its state and where it is
+    /// declared, those of an `--mcp-config` entry that failed validation left out.
+    pub fn mcp_servers(&self) -> Vec<serde_json::Value> {
+        let rejected = self.mcp.roster();
+        let rejected = rejected.config_errors();
+        self.mcp
+            .servers()
+            .into_iter()
+            .filter(|server| rejected.iter().all(|error| error.name != server.name))
+            .map(|server| {
+                serde_json::json!({
+                    "name": server.name,
+                    "status": server.status.name(),
+                    "source": server.scope.name(),
+                })
+            })
+            .collect()
+    }
+
+    /// The `mcp_server_errors` of the `system/init` line: the `--mcp-config` entries that failed
+    /// validation.
+    pub fn mcp_server_errors(&self) -> Vec<serde_json::Value> {
+        self.mcp
+            .roster()
+            .config_errors()
+            .iter()
+            .map(|error| {
+                serde_json::json!({
+                    "name": error.name,
+                    "type": error.kind,
+                    "message": error.message,
+                })
+            })
+            .collect()
+    }
+
     /// What `/mcp` reconnects, enables and disables.
     pub fn mcp_control(&self) -> Control {
         self.mcp.control()

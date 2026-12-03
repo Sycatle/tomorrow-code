@@ -31,6 +31,20 @@ pub enum Status {
     Disabled,
 }
 
+impl Status {
+    /// The `status` of Claude Code's `mcp_servers` entries: `connected`, `pending`, `failed`,
+    /// `needs-auth` or `disabled`. A server that starts on first use is `pending`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Connected => "connected",
+            Self::Cached | Self::Connecting | Self::Reconnecting => "pending",
+            Self::Failed(_) => "failed",
+            Self::NeedsAuth => "needs-auth",
+            Self::Disabled => "disabled",
+        }
+    }
+}
+
 /// A count of what happened to the servers or their tools: whoever watches the servers waits on
 /// it. Cheap to clone.
 #[derive(Clone)]

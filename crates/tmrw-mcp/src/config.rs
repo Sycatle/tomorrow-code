@@ -121,6 +121,33 @@ pub(crate) struct Config {
     pub(crate) servers: Vec<Declared>,
     /// Files that could not be read: their servers are missing.
     pub(crate) warnings: Vec<String>,
+    /// The `--mcp-config` entries that failed validation.
+    pub(crate) errors: Vec<ConfigError>,
+}
+
+/// An `--mcp-config` entry that failed validation, as the `mcp_server_errors` of Claude Code's
+/// `system/init` line gives it: the server is reported as failed and left out of `mcp_servers`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigError {
+    pub name: String,
+    /// Claude Code's category: `unknown_type` or `invalid_config`.
+    pub kind: &'static str,
+    pub message: String,
+}
+
+impl ConfigError {
+    fn of(name: &str, raw: &Value, why: &str) -> Self {
+        let known = ["stdio", "http", "sse"];
+        let kind = match raw.get("type").and_then(Value::as_str) {
+            Some(kind) if !known.contains(&kind) => "unknown_type",
+            _ => "invalid_config",
+        };
+        Self {
+            name: name.to_string(),
+            kind,
+            message: format!("Skipped \u{2014} invalid MCP server config for \"{name}\": {why}"),
+        }
+    }
 }
 
 /// Raw entries by name, with the scope each was taken from.
@@ -173,17 +200,26 @@ pub(crate) fn load(
     env: &HashMap<String, String>,
 ) -> Result<Config, String> {
     let (merged, warnings) = merged(paths, dynamic, strict, plugins)?;
-    Ok(Config {
-        servers: merged
-            .into_iter()
-            .map(|(name, (scope, raw))| Declared {
-                transport: transport::parse(&raw)
-                    .and_then(|transport| transport::expand(transport, env)),
+    let mut errors = Vec::new();
+    let servers = merged
+        .into_iter()
+        .map(|(name, (scope, raw))| {
+            let transport =
+                transport::parse(&raw).and_then(|transport| transport::expand(transport, env));
+            if let (Scope::Dynamic, Err(why)) = (scope, &transport) {
+                errors.push(ConfigError::of(&name, &raw, why));
+            }
+            Declared {
+                transport,
                 name,
                 scope,
-            })
-            .collect(),
+            }
+        })
+        .collect();
+    Ok(Config {
+        servers,
         warnings,
+        errors,
     })
 }
 

@@ -17,7 +17,7 @@ pub fn init(info: &SessionInfo) -> Value {
         "cwd": info.cwd,
         "session_id": info.id,
         "tools": info.tool_names,
-        "mcp_servers": [],
+        "mcp_servers": info.mcp_servers,
         "model": info.model,
         "permissionMode": info.permission_mode.name(),
         "slash_commands": info.slash_commands,
@@ -30,6 +30,9 @@ pub fn init(info: &SessionInfo) -> Value {
         "plugins": info.plugins,
         "uuid": crate::session::uuid(),
     });
+    if !info.mcp_server_errors.is_empty() {
+        line["mcp_server_errors"] = json!(info.mcp_server_errors);
+    }
     // Not a Claude Code field, so only a run that uses a named account carries it (ADR 0016).
     if let Some(account) = &info.account {
         line["account"] = json!(account);

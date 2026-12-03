@@ -23,7 +23,7 @@ mod tool;
 mod transport;
 mod wait;
 
-pub use config::{Paths, Scope};
+pub use config::{ConfigError, Paths, Scope};
 pub use handler::Roots;
 pub use manage::{Command, Kind, run};
 pub use manager::{Control, Manager, Roster, ServerInfo, Settings, Status};
