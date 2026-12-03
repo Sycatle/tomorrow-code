@@ -1,5 +1,5 @@
-//! The resources of the servers, as Claude Code 2.1.330 offers them: `ListMcpResourcesTool` and
-//! `ReadMcpResourceTool`. Names, schemas, descriptions and result texts are Claude Code's
+//! The resources of the servers, as Claude Code 2.1.330 offers them: `ListMcpResourcesTool`,
+//! `ReadMcpResourceTool` and `ReadMcpResourceDirTool`. Names, schemas, descriptions and result texts are Claude Code's
 //! (`specs/resources.json` holds the specs as it sends them).
 
 use std::path::PathBuf;
@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use base64::Engine;
 use futures::future::BoxFuture;
 use rmcp::ServiceError;
-use rmcp::model::{ErrorCode, ReadResourceRequestParams, Resource, ResourceContents};
+use rmcp::model::{
+    ClientRequest, CustomRequest, ErrorCode, ReadResourceRequestParams, Resource, ResourceContents,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -322,6 +324,143 @@ impl Tool for ReadMcpResource {
 
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
         Box::pin(async move { self.read(parse(Self::NAME, input)?).await })
+    }
+}
+
+/// `ReadMcpResourceDirTool`: the direct children of a directory resource, read with
+/// `resources/directory/read` from a server that declares directory listing.
+#[derive(Clone)]
+pub struct ReadMcpResourceDir {
+    roster: Roster,
+}
+
+/// Claude Code's MIME type of a subdirectory.
+const DIRECTORY: &str = "inode/directory";
+
+/// The pages Claude Code reads at most.
+const PAGES: usize = 20;
+
+/// One child of a directory, as the model reads it.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    uri: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mime_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Page {
+    #[serde(default)]
+    resources: Vec<Entry>,
+    next_cursor: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Listing<'a> {
+    resources: &'a [Entry],
+}
+
+impl ReadMcpResourceDir {
+    pub const NAME: &'static str = "ReadMcpResourceDirTool";
+
+    pub fn new(roster: Roster) -> Self {
+        Self { roster }
+    }
+
+    async fn list(&self, input: ReadInput) -> Result<String, String> {
+        let server = find(&self.roster, &input.server)?;
+        let name = server.name();
+        if server.not_connected_yet() {
+            return Ok(format!(
+                "Server \"{name}\" is not connected yet, so this tool cannot tell if it supports \
+                 directory listing. First call {} with \"server\" set to \"{name}\". Then call \
+                 this tool again.",
+                ListMcpResources::NAME
+            ));
+        }
+        let peer = server.peer()?;
+        if !server.offers_directory_read() {
+            return Ok(format!(
+                "Server \"{name}\" does not support directory listing."
+            ));
+        }
+        let uri = input.uri;
+        let mut entries = Vec::new();
+        let mut cursor: Option<String> = None;
+        for page in 0..PAGES {
+            let mut params = serde_json::json!({ "uri": uri });
+            if let Some(cursor) = &cursor {
+                params["cursor"] = Value::String(cursor.clone());
+            }
+            let request = ClientRequest::CustomRequest(CustomRequest::new(
+                "resources/directory/read",
+                Some(params),
+            ));
+            let answer = match peer.send_request(request).await {
+                Ok(answer) => answer,
+                Err(ServiceError::McpError(error)) if error.code == ErrorCode::INVALID_PARAMS => {
+                    if page == 0 {
+                        return Ok(format!(
+                            "Not a directory resource: {uri}. If it is a file resource, use {} \
+                             instead.",
+                            ReadMcpResource::NAME
+                        ));
+                    }
+                    break;
+                }
+                Err(ServiceError::McpError(error)) => {
+                    return Err(format!("MCP error {}: {}", error.code.0, error.message));
+                }
+                Err(error) => return Err(error.to_string()),
+            };
+            let page: Page = serde_json::to_value(answer)
+                .and_then(serde_json::from_value)
+                .map_err(|error| format!("Invalid resources/directory/read result: {error}"))?;
+            entries.extend(page.resources);
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        let json = serde_json::to_string(&Listing {
+            resources: &entries,
+        })
+        .map_err(|error| error.to_string())?;
+        if entries.is_empty() {
+            return Ok(format!("Directory is empty.\n{json}"));
+        }
+        let names = entries
+            .iter()
+            .map(|entry| {
+                let slash = if entry.mime_type.as_deref() == Some(DIRECTORY) {
+                    "/"
+                } else {
+                    ""
+                };
+                format!("{}{slash}", entry.name)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let count = entries.len();
+        let noun = if count == 1 { "entry" } else { "entries" };
+        Ok(format!("Directory listing ({count} {noun}):\n{names}\n{json}"))
+    }
+}
+
+impl Tool for ReadMcpResourceDir {
+    fn spec(&self) -> ToolSpec {
+        spec(Self::NAME)
+    }
+
+    fn concurrent(&self) -> bool {
+        true
+    }
+
+    fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move { self.list(parse(Self::NAME, input)?).await })
     }
 }
 

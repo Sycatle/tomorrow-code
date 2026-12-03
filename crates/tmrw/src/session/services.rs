@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use tmrw_mcp::{
-    Control, ListMcpResources, Manager, ReadMcpResource, Roster, Settings, Status,
-    WaitForMcpServers,
+    Control, ListMcpResources, Manager, ReadMcpResource, ReadMcpResourceDir, Roster, Settings,
+    Status, WaitForMcpServers,
 };
 use tmrw_tools::{Background, DeferredTools, Shells, SubagentLimits, Tool};
 use tokio::sync::watch;
@@ -108,9 +108,12 @@ impl Services {
             Arc::new(Guarded::new(ListMcpResources::new(roster.clone()), guard)) as Arc<dyn Tool>,
             Arc::new(Guarded::new(ReadMcpResource::new(roster.clone()), guard)),
         ];
+        let directories =
+            Arc::new(Guarded::new(ReadMcpResourceDir::new(roster.clone()), guard)) as Arc<dyn Tool>;
         let mut pump = Pump {
             unanswered: roster.pending(),
             resources: Some(resources),
+            directories: Some(directories),
             roster,
             deferred: deferred.clone(),
             guard: guard.clone(),
@@ -225,6 +228,8 @@ struct Pump {
     unanswered: usize,
     /// The resource tools, until a server that has resources connects and they join `deferred`.
     resources: Option<Vec<Arc<dyn Tool>>>,
+    /// `ReadMcpResourceDirTool`, until a server that lists directories connects.
+    directories: Option<Arc<dyn Tool>>,
     progress: watch::Sender<Progress>,
 }
 
@@ -243,6 +248,11 @@ impl Pump {
             && let Some(resources) = self.resources.take()
         {
             self.deferred.add(resources);
+        }
+        if self.roster.offers_directory_read()
+            && let Some(directories) = self.directories.take()
+        {
+            self.deferred.add([directories]);
         }
         self.deferred.withdraw(self.roster.withdrawn());
         for _ in pending..self.unanswered {

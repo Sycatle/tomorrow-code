@@ -262,6 +262,28 @@ impl Server {
         }
     }
 
+    /// Whether the server is connected and declared directory listing, in the capability that
+    /// Claude Code reads: `extensions["io.modelcontextprotocol/skills"].directoryRead`.
+    pub(crate) fn offers_directory_read(&self) -> bool {
+        match &*self.link() {
+            Link::Connected { peer, .. } => peer.peer_info().is_some_and(|info| {
+                info.capabilities
+                    .extensions
+                    .as_ref()
+                    .and_then(|extensions| extensions.get("io.modelcontextprotocol/skills"))
+                    .and_then(|skills| skills.get("directoryRead"))
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false)
+            }),
+            _ => false,
+        }
+    }
+
+    /// Whether the server has not connected yet: it waits for its first use or is connecting.
+    pub(crate) fn not_connected_yet(&self) -> bool {
+        matches!(*self.link(), Link::Cached { .. } | Link::Connecting)
+    }
+
     /// Cuts the server on purpose and wakes its supervisor.
     pub(crate) fn stop(&self) {
         let previous = std::mem::replace(&mut *self.link(), Link::Disabled);

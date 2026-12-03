@@ -635,6 +635,14 @@ impl Roster {
             .any(|server| server.offers_resources())
     }
 
+    /// Whether a connected server lists directories: what makes `ReadMcpResourceDirTool` worth
+    /// offering.
+    pub fn offers_directory_read(&self) -> bool {
+        self.servers
+            .values()
+            .any(|server| server.offers_directory_read())
+    }
+
     /// Whether a server is connecting, for the first time or again.
     pub fn connecting(&self) -> bool {
         self.servers
