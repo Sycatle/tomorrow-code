@@ -13,7 +13,7 @@ use tmrw_perf::instr::Instructions;
 use tmrw_perf::report::{
     FirstInput, Meta, Report, SCHEMA, Status, compare, render_hot, render_rows, render_summary,
 };
-use tmrw_perf::{hot, load, web};
+use tmrw_perf::{hot, load, tool_block, web};
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
@@ -31,6 +31,8 @@ enum Command {
     Run(Measure),
     /// Runs the micro-benches and the peak allocation only, and prints them
     Hot,
+    /// Prints the size of the block of tools a request sends, tool by tool
+    Tools,
     /// Measures, compares with the baseline, exits non-zero on a missed target or a regression
     Check {
         #[command(flatten)]
@@ -116,6 +118,10 @@ fn run(command: Command) -> Result<ExitCode, String> {
                 "{}",
                 serde_json::to_string(&footprint).map_err(|error| error.to_string())?
             );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Tools => {
+            print!("{}", tool_block::render(&tool_block::measure()));
             Ok(ExitCode::SUCCESS)
         }
         Command::Hot => {
