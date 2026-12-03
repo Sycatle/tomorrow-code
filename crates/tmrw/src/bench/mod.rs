@@ -18,6 +18,7 @@ mod harness;
 pub mod perf;
 mod report;
 mod runner;
+pub mod plugin_eval;
 pub mod skill_eval;
 
 use std::path::PathBuf;

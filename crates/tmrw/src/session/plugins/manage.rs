@@ -122,6 +122,7 @@ impl PluginHome {
             } => self
                 .install(&plugin, scope)
                 .map(|report| report.print(json, out, err)),
+            PluginCommand::Eval(args) => crate::bench::plugin_eval::run(*args),
             PluginCommand::Marketplace(MarketplaceCommand::Add {
                 source,
                 scope,
