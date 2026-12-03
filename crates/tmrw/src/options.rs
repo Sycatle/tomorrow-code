@@ -51,7 +51,7 @@ pub enum SessionChoice {
 }
 
 /// The options of a session (`-p` or the terminal client), checked as Claude Code checks them.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct RunOptions {
     print: bool,
     prompt: Option<String>,
@@ -319,6 +319,23 @@ impl RunOptions {
             (None, true) => SessionChoice::Continue,
             (None, false) => SessionChoice::New(cli.session_id.clone()),
         })
+    }
+
+    /// These options for a session a client of ACP opens: `session` and `fork` say which, the MCP
+    /// servers and the directories it gave come after those of the command line.
+    pub fn for_client(
+        &self,
+        session: SessionChoice,
+        fork: bool,
+        mcp_config: Vec<String>,
+        add_dir: Vec<PathBuf>,
+    ) -> Self {
+        let mut options = self.clone();
+        options.session = session;
+        options.fork = fork.then_some(None);
+        options.mcp_config.extend(mcp_config);
+        options.add_dir.extend(add_dir);
+        options
     }
 
     /// The settings levels `--setting-sources` reads, and `--settings` over them.

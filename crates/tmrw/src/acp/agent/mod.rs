@@ -2,6 +2,7 @@
 //! opens sessions (`session/new`), each a session of the core in this process as `-p` runs one;
 //! a `session/prompt` is a turn, whose events go out as `session/update` notifications.
 
+mod client_mcp;
 mod controls;
 mod permission;
 mod prompt;
@@ -16,10 +17,11 @@ use std::sync::{Arc, Mutex};
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
 use tmrw_core::{Command, Event};
-use tmrw_provider::Provider;
+use tmrw_provider::{Message, Provider};
+use tmrw_store::{Journal, SessionSummary};
 use tokio::sync::mpsc;
 
-use crate::options::RunOptions;
+use crate::options::{RunOptions, SessionChoice};
 use crate::session::{Audience, Connection, Ending, Env, Harness, SessionPlan, Started, Startup};
 use controls::Controls;
 use prompt::ClientPrompt;
@@ -27,10 +29,48 @@ pub use rpc::Error;
 use rpc::{Connection as Rpc, Incoming, Peer};
 use updates::{Updates, stop_reason};
 
+/// A session a client asks to open: a new one, or one of the journal resumed or forked.
+pub struct ClientSession {
+    pub cwd: PathBuf,
+    pub choice: SessionChoice,
+    pub fork: bool,
+    /// The `--mcp-config` documents of the servers the client gave.
+    pub mcp: Vec<String>,
+    pub add_dirs: Vec<PathBuf>,
+}
+
+impl ClientSession {
+    pub fn new(cwd: PathBuf) -> Self {
+        Self {
+            cwd,
+            choice: SessionChoice::New(None),
+            fork: false,
+            mcp: Vec::new(),
+            add_dirs: Vec::new(),
+        }
+    }
+}
+
 /// How a session of the core is opened for a client.
 pub trait Launch: Send + Sync + 'static {
-    /// A session working in `cwd`, or why it cannot start.
-    fn open(&self, cwd: PathBuf) -> BoxFuture<'_, Result<Started, String>>;
+    /// A session as `request` says, with the messages it goes on from, or why it cannot start.
+    fn open_with(
+        &self,
+        request: ClientSession,
+    ) -> BoxFuture<'_, Result<(Started, Vec<Message>), String>>;
+
+    /// The sessions of the journal that worked in `cwd`, the most recent first, `skip` of them
+    /// left out and at most `take` given.
+    fn list(&self, cwd: &str, skip: usize, take: usize) -> Result<Vec<SessionSummary>, String>;
+
+    /// A new session working in `cwd`, or why it cannot start.
+    fn open(&self, cwd: PathBuf) -> BoxFuture<'_, Result<Started, String>> {
+        Box::pin(async move {
+            self.open_with(ClientSession::new(cwd))
+                .await
+                .map(|(started, _)| started)
+        })
+    }
 }
 
 /// Sessions of this process, started with the options of the command line.
@@ -57,10 +97,16 @@ impl Local {
 }
 
 impl Launch for Local {
-    fn open(&self, cwd: PathBuf) -> BoxFuture<'_, Result<Started, String>> {
+    fn open_with(
+        &self,
+        request: ClientSession,
+    ) -> BoxFuture<'_, Result<(Started, Vec<Message>), String>> {
         Box::pin(async move {
+            let options =
+                self.options
+                    .for_client(request.choice, request.fork, request.mcp, request.add_dirs);
             let env = Env {
-                cwd,
+                cwd: request.cwd,
                 journal: self.journal.clone(),
                 stdin: None,
                 vars: self.vars.clone(),
@@ -69,9 +115,10 @@ impl Launch for Local {
                 trust: Default::default(),
                 host: None,
             };
-            let plan = SessionPlan::resolve(&self.options, &env)?;
-            Harness::start(
-                &self.options,
+            let plan = SessionPlan::resolve(&options, &env)?;
+            let past = plan.past();
+            let started = Harness::start(
+                &options,
                 env,
                 plan,
                 self.provider.clone(),
@@ -79,8 +126,18 @@ impl Launch for Local {
                 Startup::Settled,
             )
             .await
-            .map_err(|failure| failure.message)
+            .map_err(|failure| failure.message)?;
+            Ok((started, past))
         })
+    }
+
+    fn list(&self, cwd: &str, skip: usize, take: usize) -> Result<Vec<SessionSummary>, String> {
+        let journal = Journal::open(&self.journal)
+            .map_err(|error| format!("cannot open the journal: {error}"))?;
+        let all = journal
+            .recent_sessions(cwd, skip + take)
+            .map_err(|error| format!("cannot read the journal: {error}"))?;
+        Ok(all.into_iter().skip(skip).collect())
     }
 }
 
@@ -102,6 +159,33 @@ struct Live {
     slash: Vec<String>,
 }
 
+impl Live {
+    /// What opening the session answers.
+    fn reply(&self) -> Value {
+        json!({
+            "sessionId": self.id,
+            "modes": self.controls.modes(),
+            "models": self.controls.models(),
+            "configOptions": self.controls.options(),
+        })
+    }
+}
+
+/// The title of a listed session: the name it was given, the small model's, or its first prompt.
+fn title(session: &SessionSummary) -> String {
+    let first = || {
+        let blocks: Vec<Value> = serde_json::from_str(session.opening.last()?).ok()?;
+        Some(blocks.first()?["text"].as_str()?.to_owned())
+    };
+    let text = session
+        .custom_title
+        .clone()
+        .or_else(|| session.ai_title.clone())
+        .or_else(first)
+        .unwrap_or_else(|| "Untitled".to_owned());
+    text.chars().take(80).collect()
+}
+
 struct State {
     launch: Arc<dyn Launch>,
     sessions: Mutex<HashMap<String, Arc<Live>>>,
@@ -118,12 +202,39 @@ impl State {
             .ok_or_else(|| Error::invalid_params(format!("unknown session {id}")))
     }
 
-    async fn open(&self, request: &Value) -> Result<Value, Error> {
-        let cwd = request["cwd"]
-            .as_str()
-            .map(PathBuf::from)
-            .unwrap_or_default();
-        let started = self.launch.open(cwd).await.map_err(Error::internal)?;
+    /// Opens, resumes or forks a session as `request` (a `session/new`, `load`, `resume` or
+    /// `fork`) says; with `replay` the past of the session is told to the client first.
+    async fn open(
+        &self,
+        request: &Value,
+        client: &Peer,
+        choice: SessionChoice,
+        fork: bool,
+        replay: bool,
+    ) -> Result<Value, Error> {
+        if let SessionChoice::Resume(id) = &choice
+            && !fork
+            && let Ok(live) = self.session(id)
+        {
+            return Ok(live.reply());
+        }
+        let mut open = ClientSession::new(
+            request["cwd"]
+                .as_str()
+                .map(PathBuf::from)
+                .unwrap_or_default(),
+        );
+        open.choice = choice;
+        open.fork = fork;
+        open.mcp = client_mcp::config(&request["mcpServers"]);
+        open.add_dirs = request["additionalDirectories"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|dir| dir.as_str().map(PathBuf::from))
+            .collect();
+        let (started, past) = self.launch.open_with(open).await.map_err(Error::internal)?;
         let Started {
             harness,
             connection: Connection { commands, events },
@@ -131,14 +242,8 @@ impl State {
             ..
         } = started;
         let controls = Controls::new(harness.permissions(), &info);
-        let reply = json!({
-            "sessionId": info.id,
-            "modes": controls.modes(),
-            "models": controls.models(),
-            "configOptions": controls.options(),
-        });
         let _ = commands.send(Command::Context).await;
-        let live = Live {
+        let live = Arc::new(Live {
             id: info.id.clone(),
             controls,
             cwd: PathBuf::from(&info.cwd),
@@ -149,12 +254,82 @@ impl State {
             events: tokio::sync::Mutex::new(events),
             cancelled: AtomicBool::new(false),
             harness: Mutex::new(Some(harness)),
-        };
+        });
+        if replay {
+            let mut updates = Updates::default();
+            for message in &past {
+                for update in updates.replayed(message) {
+                    notify(client, &live.id, update)?;
+                }
+            }
+        }
+        let reply = live.reply();
         self.sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(info.id.clone(), Arc::new(live));
+            .insert(info.id.clone(), live);
         Ok(reply)
+    }
+
+    /// `session/list`: the sessions of the journal that worked in the folder, 50 to a page; the
+    /// cursor is the number already given.
+    fn list(&self, request: &Value) -> Result<Value, Error> {
+        const PAGE: usize = 50;
+        let cwd = match request["cwd"].as_str() {
+            Some(cwd) => cwd.to_owned(),
+            None => std::env::current_dir()
+                .map(|dir| dir.display().to_string())
+                .unwrap_or_default(),
+        };
+        let skip = request["cursor"]
+            .as_str()
+            .and_then(|cursor| cursor.parse::<usize>().ok())
+            .unwrap_or(0);
+        let mut found = self
+            .launch
+            .list(&cwd, skip, PAGE + 1)
+            .map_err(Error::internal)?;
+        let more = found.len() > PAGE;
+        found.truncate(PAGE);
+        let sessions: Vec<Value> = found
+            .iter()
+            .map(|session| {
+                json!({
+                    "sessionId": session.id,
+                    "cwd": cwd,
+                    "title": title(session),
+                    "updatedAt": jiff::Timestamp::from_millisecond(session.last_message_ms)
+                        .map(|at| at.to_string())
+                        .unwrap_or_default(),
+                })
+            })
+            .collect();
+        let mut reply = json!({ "sessions": sessions });
+        if more {
+            reply["nextCursor"] = json!((skip + PAGE).to_string());
+        }
+        Ok(reply)
+    }
+
+    /// `session/close`: the session ends, its work stays in the journal.
+    async fn end(&self, request: &Value) -> Result<Value, Error> {
+        let id = request["sessionId"].as_str().unwrap_or_default();
+        let live = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id)
+            .ok_or_else(|| Error::invalid_params(format!("unknown session {id}")))?;
+        let _ = live.commands.send(Command::Interrupt).await;
+        let harness = live
+            .harness
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(harness) = harness {
+            harness.shutdown(Ending::Other).await;
+        }
+        Ok(json!({}))
     }
 
     /// Tells the commands of the session `id` to the client.
@@ -374,9 +549,10 @@ fn initialize(params: &Value) -> Value {
         "protocolVersion": 1,
         "agentInfo": { "name": "tmrw", "title": "Tomorrow Code", "version": env!("CARGO_PKG_VERSION") },
         "agentCapabilities": {
-            "loadSession": false,
+            "loadSession": true,
+            "sessionCapabilities": { "list": {}, "resume": {}, "close": {}, "fork": {} },
             "promptCapabilities": { "image": true, "audio": false, "embeddedContext": true },
-            "mcpCapabilities": { "http": true, "sse": false },
+            "mcpCapabilities": { "http": true, "sse": true },
         },
         "authMethods": [{
             "id": "tmrw-login",
@@ -414,10 +590,28 @@ pub async fn serve(launch: Arc<dyn Launch>) -> Result<(), Error> {
                     peer.respond(id, Ok(initialize(&params)))
                 }
                 "authenticate" => peer.respond(id, Ok(json!({}))),
-                "session/new" => {
+                "session/list" => peer.respond(id, state.list(&params)),
+                "session/close" => {
+                    let (state, peer) = (state.clone(), peer.clone());
+                    tokio::spawn(async move { peer.respond(id, state.end(&params).await) });
+                }
+                "session/new" | "session/load" | "session/resume" | "session/fork"
+                | "unstable_forkSession" => {
                     let (state, peer) = (state.clone(), peer.clone());
                     tokio::spawn(async move {
-                        let opened = state.open(&params).await;
+                        let past = SessionChoice::Resume(
+                            params["sessionId"].as_str().unwrap_or_default().to_owned(),
+                        );
+                        let opened = match method.as_str() {
+                            "session/new" => {
+                                state
+                                    .open(&params, &peer, SessionChoice::New(None), false, false)
+                                    .await
+                            }
+                            "session/load" => state.open(&params, &peer, past, false, true).await,
+                            "session/resume" => state.open(&params, &peer, past, false, false).await,
+                            _ => state.open(&params, &peer, past, true, false).await,
+                        };
                         let session = opened.as_ref().ok().map(|r| r["sessionId"].clone());
                         peer.respond(id, opened);
                         if let Some(session) = session.as_ref().and_then(Value::as_str) {

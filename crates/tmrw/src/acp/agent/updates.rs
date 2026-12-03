@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 use tmrw_core::Event;
-use tmrw_provider::StopReason;
+use tmrw_provider::{ContentBlock, Message, Role, StopReason};
 
 /// Translates the events of one session; remembers the calls that were told as a plan.
 #[derive(Default)]
@@ -26,17 +26,42 @@ impl Updates {
                 content,
                 is_error,
                 ..
-            } if !self.plans.remove(id) => vec![json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": id,
-                "status": if *is_error { "failed" } else { "completed" },
-                "content": [{
-                    "type": "content",
-                    "content": { "type": "text", "text": content.text() },
-                }],
-            })],
+            } if !self.plans.remove(id) => vec![result(id, &content.text(), *is_error)],
             _ => Vec::new(),
         }
+    }
+
+    /// The updates that tell a message of the past of a session the client loads, in order.
+    pub fn replayed(&mut self, message: &Message) -> Vec<Value> {
+        let mut updates = Vec::new();
+        for block in &message.content {
+            match (message.role, block) {
+                (Role::User, ContentBlock::Text { text, .. }) => {
+                    updates.push(chunk("user_message_chunk", text));
+                }
+                (Role::Assistant, ContentBlock::Text { text, .. }) => {
+                    updates.push(chunk("agent_message_chunk", text));
+                }
+                (Role::Assistant, ContentBlock::Thinking { thinking, .. }) => {
+                    updates.push(chunk("agent_thought_chunk", thinking));
+                }
+                (_, ContentBlock::ToolUse { id, name, input }) => {
+                    updates.extend(self.call(id, name, input));
+                }
+                (
+                    _,
+                    ContentBlock::ToolResult {
+                        tool_use_id,
+                        content,
+                        is_error,
+                    },
+                ) if !self.plans.remove(tool_use_id) => {
+                    updates.push(result(tool_use_id, &content.text(), *is_error));
+                }
+                _ => {}
+            }
+        }
+        updates
     }
 
     fn call(&mut self, id: &str, name: &str, input: &Value) -> Vec<Value> {
@@ -74,6 +99,15 @@ pub fn stop_reason(reason: &StopReason) -> &'static str {
         StopReason::Refusal => "refusal",
         _ => "end_turn",
     }
+}
+
+fn result(id: &str, text: &str, is_error: bool) -> Value {
+    json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": id,
+        "status": if is_error { "failed" } else { "completed" },
+        "content": [{ "type": "content", "content": { "type": "text", "text": text } }],
+    })
 }
 
 fn chunk(kind: &str, text: &str) -> Value {
