@@ -452,6 +452,14 @@ pub enum Command {
         /// Keep this login as a named account instead of tmrw's single login
         #[arg(long, value_name = "NAME")]
         account: Option<String>,
+        /// ChatGPT login without a browser on this machine: type a one-time code on a web page
+        #[arg(long)]
+        device_auth: bool,
+    },
+    /// Forget tmrw's own login of a provider
+    Logout {
+        #[arg(long, value_enum, default_value_t)]
+        provider: LoginProvider,
     },
     /// List, inspect, import, order and remove the named accounts
     Auth(AuthArgs),

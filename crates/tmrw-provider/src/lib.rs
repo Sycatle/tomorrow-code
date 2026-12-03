@@ -51,6 +51,23 @@ pub async fn login_native(
     loopback::login(provider, &AuthStore::default_path(), paste).await
 }
 
+/// Signs in to ChatGPT without a browser (`--device-auth`): `announce` gets the page and the
+/// one-time code to type there. Experimental.
+///
+/// # Errors
+/// The code is refused or expires.
+pub async fn login_device_chatgpt(announce: impl FnOnce(&str, &str)) -> Result<(), ProviderError> {
+    loopback::login_device(&AuthStore::default_path(), announce).await
+}
+
+/// Forgets tmrw's own login of `provider`: its entry of the auth file is deleted.
+///
+/// # Errors
+/// The auth file cannot be rewritten.
+pub fn logout_native(provider: &str) -> Result<(), ProviderError> {
+    AuthStore::for_provider(AuthStore::default_path(), provider).remove()
+}
+
 pub use anthropic::{AnthropicConfig, AnthropicProvider};
 pub use auth::{
     AuthStore, LoginAttempt, OAuthEndpoints, OAuthTokens, StoredCredential,

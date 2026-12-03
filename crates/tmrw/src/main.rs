@@ -61,16 +61,40 @@ async fn run() -> ExitCode {
     init_logging();
     start_debug(&cli);
     match cli.command.take() {
+        Some(Command::Logout { provider }) => match tmrw_provider::logout_native(provider.name()) {
+            Ok(()) => {
+                println!("Logged out of {}.", provider.name());
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("Logout failed: {}", error.message);
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Login {
+            provider: LoginProvider::Openai,
+            api_key: false,
+            account: None,
+            device_auth: true,
+        }) => login_device().await,
+        Some(Command::Login {
+            device_auth: true, ..
+        }) => {
+            eprintln!("Login failed: --device-auth is the ChatGPT login without an account name: `tmrw login --provider openai --device-auth`.");
+            ExitCode::FAILURE
+        }
         // The ChatGPT and Google logins are native and experimental, like the Gemini CLI one.
         Some(Command::Login {
             provider: provider @ (LoginProvider::Openai | LoginProvider::Gemini),
             api_key: false,
             account,
+            ..
         }) => login_native(provider, account.as_deref()).await,
         Some(Command::Login {
             provider: provider @ (LoginProvider::Openai | LoginProvider::Gemini),
             api_key: true,
             account: None,
+            ..
         }) => {
             eprintln!(
                 "Login failed: an API key of {} is stored in a named account: \
@@ -89,6 +113,7 @@ async fn run() -> ExitCode {
             api_key,
             provider,
             account: Some(name),
+            ..
         }) => login_account(provider, &name, api_key).await,
         Some(Command::Login {
             api_key,
@@ -941,6 +966,23 @@ async fn login_native(provider: LoginProvider, account: Option<&str>) -> ExitCod
         }
     };
     match result {
+        Ok(()) => {
+            println!("Logged in.");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("Login failed: {}", error.message);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `tmrw login --provider openai --device-auth`: the code is typed on a page, on any machine.
+async fn login_device() -> ExitCode {
+    let announce = |page: &str, code: &str| {
+        println!("Open {page} on any device and enter this code:\n\n  {code}\n\nWaiting for approval...");
+    };
+    match tmrw_provider::login_device_chatgpt(announce).await {
         Ok(()) => {
             println!("Logged in.");
             ExitCode::SUCCESS

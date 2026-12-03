@@ -282,3 +282,102 @@ pub(crate) async fn login(
     let tokens = app.login(&reqwest::Client::new(), paste).await?;
     crate::auth::AuthStore::for_provider(path, provider).save_oauth(&tokens)
 }
+
+const DEVICE_API: &str = "https://auth.openai.com/api/accounts/deviceauth";
+const DEVICE_PAGE: &str = "https://auth.openai.com/codex/device";
+const DEVICE_REDIRECT: &str = "https://auth.openai.com/deviceauth/callback";
+const DEVICE_WAIT: Duration = Duration::from_secs(900);
+
+/// Signs in to ChatGPT without a browser on this machine: the user types a one-time code on the
+/// page `announce` is given, and tmrw polls until it is approved. Saves the login in the `openai`
+/// entry of the auth file `path`.
+///
+/// # Errors
+/// The code is refused or expires, or the token endpoint fails.
+pub(crate) async fn login_device(
+    path: &std::path::Path,
+    announce: impl FnOnce(&str, &str),
+) -> Result<(), ProviderError> {
+    let app = OAuthApp::chatgpt(crate::OpenAiConfig::default().token_url);
+    let http = reqwest::Client::new();
+    let post = |url: String, body: serde_json::Value| {
+        let http = http.clone();
+        async move {
+            http.post(url)
+                .json(&body)
+                .send()
+                .await
+                .map_err(crate::anthropic::network_error)
+        }
+    };
+    let response = post(
+        format!("{DEVICE_API}/usercode"),
+        serde_json::json!({ "client_id": app.client_id }),
+    )
+    .await?;
+    if !response.status().is_success() {
+        return Err(auth_error(format!(
+            "the device login is not available ({})",
+            response.status()
+        )));
+    }
+    #[derive(Deserialize)]
+    struct Started {
+        device_auth_id: String,
+        #[serde(alias = "usercode")]
+        user_code: String,
+        #[serde(default)]
+        interval: serde_json::Value,
+    }
+    let started: Started = response
+        .json()
+        .await
+        .map_err(|_| auth_error("the device login returned an unreadable response"))?;
+    let interval = started
+        .interval
+        .as_u64()
+        .or_else(|| started.interval.as_str().and_then(|text| text.trim().parse().ok()))
+        .unwrap_or(5)
+        .max(1);
+    announce(DEVICE_PAGE, &started.user_code);
+    #[derive(Deserialize)]
+    struct Approved {
+        authorization_code: String,
+        code_verifier: String,
+    }
+    let deadline = tokio::time::Instant::now() + DEVICE_WAIT;
+    let approved: Approved = loop {
+        tokio::time::sleep(Duration::from_secs(interval)).await;
+        if tokio::time::Instant::now() >= deadline {
+            return Err(auth_error("the device login timed out"));
+        }
+        let polled = post(
+            format!("{DEVICE_API}/token"),
+            serde_json::json!({
+                "device_auth_id": started.device_auth_id,
+                "user_code": started.user_code,
+            }),
+        )
+        .await?;
+        let status = polled.status();
+        if status.is_success() {
+            break polled
+                .json()
+                .await
+                .map_err(|_| auth_error("the device login returned an unreadable response"))?;
+        }
+        // Not approved yet: the endpoint answers 403 or 404 until the user has typed the code.
+        if !matches!(status.as_u16(), 403 | 404) {
+            return Err(auth_error(format!("the device login failed ({status})")));
+        }
+    };
+    let tokens = app
+        .exchange(
+            &http,
+            &approved.authorization_code,
+            DEVICE_REDIRECT,
+            &approved.code_verifier,
+        )
+        .await?;
+    crate::auth::AuthStore::for_provider(path, crate::OPENAI).save_oauth(&tokens)
+}
