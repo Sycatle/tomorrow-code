@@ -97,6 +97,7 @@ export const fr = {
   "session.footmode.auto": "⏵⏵ mode auto",
   "session.footmode.plan": "⏸ mode plan",
   "session.pill.effort": "Effort",
+  "session.waiting_others": "{n} autre(s) session(s) t'attendent",
   "session.keys":
     "Entrée envoie · Maj-Tab mode · Alt-Entrée en file · / commandes · Échap interrompt · p panneau",
   "session.slash.usage": "Usage incorrect : /help liste les commandes",
@@ -241,6 +242,7 @@ export const en: Record<keyof typeof fr, string> = {
   "session.footmode.plan": "⏸ plan mode",
   "session.pill.effort": "Effort",
   "session.keys": "Enter sends · Shift-Tab mode · Alt-Enter queues · / commands · Esc interrupts · p panel",
+  "session.waiting_others": "{n} other session(s) waiting for you",
   "session.slash.usage": "Wrong usage: /help lists the commands",
   "session.slash.help":
     "/compact /autocompact /context /full /pin /cost /status /effort /fast /resume /undo /diff",

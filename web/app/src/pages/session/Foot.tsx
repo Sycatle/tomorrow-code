@@ -1,7 +1,9 @@
 import { For, Show } from "solid-js";
+import { state } from "../../data";
 import type { QuotaPace } from "../../gen/QuotaPace";
 import type { SessionDetail } from "../../gen/SessionDetail";
 import { t } from "../../i18n";
+import { href } from "../../router";
 
 /** Amber from 70 %, orange from 85 %, red from 95 %, as the footer of the TUI. */
 export const gaugeLevel = (pct: number) => (pct >= 95 ? "bad" : pct >= 85 ? "hot" : pct >= 70 ? "warn" : "");
@@ -51,6 +53,7 @@ export function UsageCard(props: { quota: QuotaPace[] }) {
 
 /** The foot of the input: mode, effort, the gauges of the context and of the windows, the keys. */
 export function Foot(props: { d: SessionDetail; effort?: string }) {
+  const others = () => state.sessions.filter((x) => x.state === "waiting" && x.id !== props.d.head.id).length;
   return (
     <div class="foot">
       <span class={`mode ${props.d.head.permission}`}>
@@ -62,6 +65,11 @@ export function Foot(props: { d: SessionDetail; effort?: string }) {
         {(q) => <Gauge label={q.window} pct={q.used_pct} mark={q.expected_pct} note={paceNote(q)} />}
       </For>
       <span class="keys">{t("session.keys")}</span>
+      <Show when={others() > 0}>
+        <a class="waits" href={href("/")}>
+          {t("session.waiting_others", { n: others() })}
+        </a>
+      </Show>
     </div>
   );
 }

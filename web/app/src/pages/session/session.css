@@ -575,3 +575,7 @@
   gap: 6px;
   margin-left: auto;
 }
+.foot .waits {
+  margin-left: 0.75rem;
+  color: inherit;
+}
