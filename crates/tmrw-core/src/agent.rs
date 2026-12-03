@@ -2981,7 +2981,8 @@ impl Session {
     }
 
     /// The step that begins: the Router weighs every pair (model, effort) of the provider for it
-    /// and journals its decision. It changes nothing yet.
+    /// and journals its decision; in `on` it changes the effort of the turn only at a frontier, where
+    /// the cache is cold and nothing is lost.
     async fn route(&mut self) {
         self.decision = None;
         let Some(journal) = self
@@ -3017,6 +3018,18 @@ impl Session {
         {
             if let Some(signal) = self.first_step_signal().await {
                 decision.calculation["signals"] = signal;
+            }
+            let frontier = !situation.cache_warm;
+            let applied = frontier
+                && self.router == RouterMode::On
+                && self.effort.is_automatic()
+                && decision.chosen.model == self.model
+                && decision.chosen.effort.is_some()
+                && decision.chosen.effort != self.effort.in_force();
+            decision.calculation["frontier"] = json!(frontier);
+            decision.calculation["applied"] = json!(applied);
+            if applied {
+                self.effort.for_turn(decision.chosen.effort);
             }
             self.decision = journal.route_decision(&self.id, &decision).await;
         }
