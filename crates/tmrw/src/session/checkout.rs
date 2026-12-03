@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
 use tmrw_core::{Checkout, Repository};
@@ -10,11 +11,13 @@ use tmrw_core::{Checkout, Repository};
 /// The git repository the sessions work in, read with the `git` of the machine.
 pub(super) struct GitCheckout {
     cwd: PathBuf,
+    /// The worktree the main conversation entered with `EnterWorktree`, if it did.
+    entered: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl GitCheckout {
-    pub(super) fn new(cwd: PathBuf) -> Self {
-        Self { cwd }
+    pub(super) fn new(cwd: PathBuf, entered: Arc<Mutex<Option<PathBuf>>>) -> Self {
+        Self { cwd, entered }
     }
 
     /// Where the working copy stands; `None` out of a repository or without git.
@@ -44,7 +47,12 @@ impl GitCheckout {
 
 impl Repository for GitCheckout {
     fn checkout(&self) -> BoxFuture<'static, Option<Checkout>> {
-        let cwd = self.cwd.clone();
+        let cwd = self
+            .entered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .unwrap_or_else(|| self.cwd.clone());
         Box::pin(async move {
             tokio::task::spawn_blocking(move || Self::read(&cwd))
                 .await

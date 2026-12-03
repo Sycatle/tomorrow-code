@@ -41,6 +41,7 @@ mod subagents;
 mod switcher;
 mod transcripts;
 mod titles;
+mod worktree;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -659,6 +660,12 @@ impl Harness {
         // Plan mode: its files beside the user's settings, as Claude Code's are in `~/.claude`.
         let plans_dir = tmrw_dir.as_ref().map(|dir| dir.join("plans"));
         let plans = Arc::new(planning::Plans::new(plans_dir, permissions.clone()));
+        // Deferred as in Claude Code: the session moves into a git worktree and back.
+        let session_worktrees = worktree::SessionWorktrees::new(permissions.clone());
+        services.deferred().add([
+            Arc::new(Guarded::new(session_worktrees.enter_tool(), &guard)) as Arc<dyn Tool>,
+            Arc::new(Guarded::new(session_worktrees.exit_tool(), &guard)),
+        ]);
         // `claude -p` disables the plan tools: nobody is there to approve.
         let disabled = match audience {
             Audience::Terminal => {
@@ -796,7 +803,10 @@ impl Harness {
                 reminders,
                 hooks: guard.hooks().clone(),
                 skill_turns: permissions.skill_turns(),
-                repository: Arc::new(checkout::GitCheckout::new(PathBuf::from(&cwd))),
+                repository: Arc::new(checkout::GitCheckout::new(
+                    PathBuf::from(&cwd),
+                    session_worktrees.shown(),
+                )),
                 checkpoints: checkpoints.clone(),
                 forker: tools.forker,
             },

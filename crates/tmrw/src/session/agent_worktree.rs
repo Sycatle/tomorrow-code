@@ -20,14 +20,14 @@ use tmrw_tools::KeptWorktree;
 use super::permissions::Permissions;
 
 /// Where the worktrees are made, under the root of the repository.
-const WORKTREES: &str = ".claude/worktrees";
+pub(super) const WORKTREES: &str = ".claude/worktrees";
 
 const NOT_IN_A_REPOSITORY: &str = "Cannot create agent worktree: not in a git repository and no \
 WorktreeCreate hooks are configured. Configure WorktreeCreate/WorktreeRemove hooks in \
 settings.json to use worktree isolation with other VCS systems.";
 
 /// Runs git in `dir`; its stdout, trimmed, or its stderr as the error.
-async fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(super) async fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let output = tokio::process::Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -45,7 +45,7 @@ async fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 
 /// The root of the main checkout of the repository that holds `dir`, and its git directory, both
 /// free of symbolic links; `None` out of a repository with a working tree.
-async fn repository(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+pub(super) async fn repository(dir: &Path) -> Option<(PathBuf, PathBuf)> {
     let common = git(
         dir,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -62,7 +62,7 @@ async fn repository(dir: &Path) -> Option<(PathBuf, PathBuf)> {
 
 /// The commit a new worktree starts from: the default branch of `origin` when the repository has
 /// one, else the local `HEAD`.
-async fn base(root: &Path) -> Result<String, String> {
+pub(super) async fn base(root: &Path) -> Result<String, String> {
     let remote = ["rev-parse", "--verify", "--quiet", "origin/HEAD^{commit}"];
     match git(root, &remote).await {
         Ok(commit) if !commit.is_empty() => Ok(commit),
