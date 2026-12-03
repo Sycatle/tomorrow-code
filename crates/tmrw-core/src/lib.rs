@@ -70,7 +70,7 @@ pub use tmrw_tools::{
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use autonomy::{
-    Admission, Estimate, Load, GoalPlan, Phase, PhaseEstimate, PlanError, PlannedCriterion, PlannedPr, PlannedQuestion, Wait,
+    Admission, Estimate, Load, GoalPlan, Phase, PhaseEstimate, PlanError, PlannedCriterion, PlannedPr, PlannedQuestion, Wait, SupervisorDecision, SupervisorDecisionError, SupervisorBrief, SupervisorEvent,
 };
 pub use workflow_run::{AgentLauncher, CallLog, CallStatus, LaunchFailure, RecordedCall, WorkflowRunner};
 pub use chapter::chapter_text;
