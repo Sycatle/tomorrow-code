@@ -572,6 +572,18 @@ async fn run() -> ExitCode {
                 }
             }
         }
+        Some(Command::Db(command)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            match tmrw::session_cli::run_db(&command, &dirs.journal(), &mut io::stdout()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("Error: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(Command::Run(args)) => session(cli.run(args)).await,
         Some(Command::Review(args)) => session(cli.review(&args)).await,
         Some(Command::Resume(args)) => session(cli.resume_with(args)).await,

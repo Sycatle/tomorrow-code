@@ -293,6 +293,50 @@ impl Journal {
         if !self.has_session(id)? {
             return Ok(false);
         }
+        let tx = self.conn.unchecked_transaction()?;
+        self.erase(&tx, id)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Erases every root session whose last message is older than `before_ms`, with what names
+    /// it, and returns how many. A session without a message counts from its creation.
+    pub fn prune_sessions(&self, before_ms: i64) -> Result<usize, Error> {
+        let doomed = self.session_ids_older_than(before_ms)?;
+        let tx = self.conn.unchecked_transaction()?;
+        for id in &doomed {
+            self.erase(&tx, id)?;
+        }
+        tx.commit()?;
+        Ok(doomed.len())
+    }
+
+    /// How many root sessions `prune_sessions` would erase.
+    pub fn sessions_older_than(&self, before_ms: i64) -> Result<usize, Error> {
+        Ok(self.session_ids_older_than(before_ms)?.len())
+    }
+
+    fn session_ids_older_than(&self, before_ms: i64) -> Result<Vec<String>, Error> {
+        Ok(self
+            .conn
+            .prepare(
+                "SELECT s.id FROM sessions s WHERE s.parent_id IS NULL
+                 AND COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.session_id = s.id),
+                              s.created_at) < ?1",
+            )?
+            .query_map([before_ms], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Gives the freed pages back to the file.
+    pub fn vacuum(&self) -> Result<(), Error> {
+        self.conn.execute_batch("VACUUM")?;
+        Ok(())
+    }
+
+    /// The rows of `id` and of its subagent sessions, deleted inside `tx`. The append-only
+    /// triggers are lifted for the deletion and put back before the transaction ends.
+    fn erase(&self, tx: &rusqlite::Transaction<'_>, id: &str) -> Result<(), Error> {
         let mut doomed = vec![id.to_owned()];
         let mut next = 0;
         while let Some(parent) = doomed.get(next).cloned() {
@@ -307,7 +351,14 @@ impl Journal {
             )?
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
-        let tx = self.conn.unchecked_transaction()?;
+        let triggers = self
+            .conn
+            .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE '%\\_no\\_delete' ESCAPE '\\'")?
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (name, _) in &triggers {
+            tx.execute(&format!("DROP TRIGGER \"{name}\""), [])?;
+        }
         for session in &doomed {
             for table in &tables {
                 tx.execute(
@@ -317,8 +368,10 @@ impl Journal {
             }
             tx.execute("DELETE FROM sessions WHERE id = ?1", [session])?;
         }
-        tx.commit()?;
-        Ok(true)
+        for (_, sql) in &triggers {
+            tx.execute(sql, [])?;
+        }
+        Ok(())
     }
 
     /// Hides the session from the listings (`archive`) or shows it again; `false` when the

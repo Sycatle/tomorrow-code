@@ -602,6 +602,9 @@ pub enum Command {
     /// Show what tmrw sees of the machine and the project, to find why something does not work
     #[command(subcommand)]
     Debug(DebugCommand),
+    /// Maintain the journal of the sessions
+    #[command(subcommand)]
+    Db(DbCommand),
     /// Run a message and exit, with the flags of `opencode run`
     Run(RunArgs),
     /// Review code without a terminal, as `codex review`: runs `/code-review` with `-p`; add
@@ -660,6 +663,19 @@ pub enum SessionCommand {
     Unarchive {
         /// The session id or name
         session: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DbCommand {
+    /// Erase the sessions whose last message is older than the retention period
+    Prune {
+        /// Keep the sessions touched in the last this many days
+        #[arg(long, default_value_t = 30)]
+        older_than_days: u32,
+        /// Count what would be erased, erase nothing
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
