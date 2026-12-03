@@ -196,12 +196,27 @@ async fn session(cli: Cli) -> ExitCode {
         },
         _ => None,
     };
-    let (env, provider, preflight) = match wire(&options, stdin) {
+    let (mut env, provider, preflight) = match wire(&options, stdin) {
         Ok(wired) => wired,
         Err(message) => {
             eprintln!("Error: {message}");
             return ExitCode::FAILURE;
         }
+    };
+    // `--no-session-persistence`: the session writes a journal of its own in a private temporary
+    // directory, which the screen pages through as usual and which is gone when the run ends.
+    let _ephemeral = match options.persists() {
+        true => None,
+        false => match tempfile::Builder::new().prefix("tmrw-session-").tempdir() {
+            Ok(dir) => {
+                env.journal = dir.path().join("journal.db");
+                Some(dir)
+            }
+            Err(error) => {
+                eprintln!("Error: cannot create the session's temporary journal: {error}");
+                return ExitCode::FAILURE;
+            }
+        },
     };
     if !options.print() {
         return ExitCode::from(interactive::run(&options, env, provider, preflight).await as u8);

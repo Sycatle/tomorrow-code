@@ -33,6 +33,7 @@ pub struct RunOptions {
     json_schema: Option<String>,
     session: SessionChoice,
     name: Option<String>,
+    persist: bool,
     allowed_tools: Vec<String>,
     disallowed_tools: Vec<String>,
     tools: Option<Vec<String>>,
@@ -98,6 +99,7 @@ impl RunOptions {
             fallback_models,
             session,
             name: cli.name.filter(|name| !name.trim().is_empty()),
+            persist: !cli.no_session_persistence,
             prompt: cli.prompt,
             output_format: cli.output_format,
             input_format: cli.input_format,
@@ -208,6 +210,11 @@ impl RunOptions {
     /// The name `--name` gives the session.
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
+    }
+
+    /// Whether the session goes to the journal on disk (`--no-session-persistence` says no).
+    pub fn persists(&self) -> bool {
+        self.persist
     }
 
     pub fn print(&self) -> bool {
