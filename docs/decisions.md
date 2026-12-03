@@ -1146,3 +1146,9 @@ Pour finir la phase 2 vite, la cérémonie est suspendue jusqu'à sa clôture :
 
 La clôture de la phase 2 refait la garde complète une fois : fmt, clippy du workspace, suite complète, `bench/perf.sh`,
 corrections, puis synchronisation de la matrice. La garde par PR de `CLAUDE.md` reprend ensuite.
+
+Étendue le même jour à toutes les phases : le mode rapide devient la règle du projet (voir `CLAUDE.md`). Les phases se
+chevauchent : une file unique des sous-lots des phases 2 à 6, ordonnée par dépendances, alimente 12 pistes ; une tâche
+démarre dès que ses dépendances sont livrées. La garde complète (fmt, clippy du workspace, suite) passe toutes les 3 h
+sans arrêter les pistes, et corrige ce qu'elle trouve ; `bench/perf.sh` et la synchronisation de la matrice passent à
+la clôture de chaque phase.
