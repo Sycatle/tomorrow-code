@@ -183,6 +183,58 @@ fn list(
     Ok(lines.join("\n") + "\n")
 }
 
+/// What `tmrw doctor` says of the logins: the lines of `tmrw auth list` for every provider that
+/// has something, and the problems: a registry that cannot be read, no way to reach Anthropic, an
+/// account whose store lost its token.
+pub fn checkup(paths: &Paths, api_key: bool) -> (Vec<String>, Vec<String>) {
+    let registry = AccountRegistry::new(&paths.registry);
+    let state = match registry.load() {
+        Ok(state) => state,
+        Err(error) => {
+            return (
+                Vec::new(),
+                vec![format!(
+                    "The accounts registry {} cannot be read: {}",
+                    paths.registry.display(),
+                    error.message
+                )],
+            );
+        }
+    };
+    let mut lines = Vec::new();
+    let mut problems = Vec::new();
+    for provider in PROVIDERS {
+        let (provider_lines, found) = list_provider(&state, paths, provider);
+        if provider == ANTHROPIC && !found && !api_key {
+            problems.push(
+                "No Anthropic login found: run `tmrw login`, or import Claude Code's with `tmrw auth import`"
+                    .to_owned(),
+            );
+        }
+        if provider == ANTHROPIC || found {
+            lines.push(format!("[{provider}]"));
+            lines.extend(provider_lines);
+        }
+        problems.extend(
+            state
+                .of(provider)
+                .iter()
+                .filter(|account| account.token_state() == TokenState::Missing)
+                .map(|account| {
+                    format!(
+                        "Account '{}' has no token in {}: log in again",
+                        account.name,
+                        account.path.display()
+                    )
+                }),
+        );
+    }
+    if api_key {
+        lines.push("ANTHROPIC_API_KEY is set (used only when an account allows it)".to_owned());
+    }
+    (lines, problems)
+}
+
 /// The lines of one provider, and whether it has an account or a login to import.
 fn list_provider(state: &Registry, paths: &Paths, provider: &str) -> (Vec<String>, bool) {
     let accounts = state.of(provider);

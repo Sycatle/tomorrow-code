@@ -136,10 +136,7 @@ impl Judge for HookJudge {
             let small = self.small_model();
             return Box::pin(async move {
                 let _place = places.acquire_owned().await;
-                let named = judgement
-                    .model
-                    .as_deref()
-                    .map_or(small, Self::named);
+                let named = judgement.model.as_deref().map_or(small, Self::named);
                 match Self::ask(provider.clone(), Self::request(&judgement, named.clone())).await {
                     Ok(answer) => Ok(answer),
                     // A model the provider refuses: the session's judges, as in Claude Code.

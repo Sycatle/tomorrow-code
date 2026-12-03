@@ -52,4 +52,5 @@ impl PermissionRules {
     }
 }
 
-const USAGE: &str = "Usage: /permissions [allow|ask|deny <rule> [session|local|user] | remove <rule>]";
+const USAGE: &str =
+    "Usage: /permissions [allow|ask|deny <rule> [session|local|user] | remove <rule>]";

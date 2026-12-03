@@ -18,7 +18,10 @@ async fn the_daemon_answers_on_its_socket_then_stops() {
     let dir = tempfile::tempdir().unwrap();
     let paths = paths(dir.path());
     let supervisor = Supervisor::start(paths.clone(), Origin::Foreground).unwrap();
-    let mode = std::fs::metadata(paths.socket()).unwrap().permissions().mode();
+    let mode = std::fs::metadata(paths.socket())
+        .unwrap()
+        .permissions()
+        .mode();
     assert_eq!(mode & 0o777, 0o600);
     assert!(matches!(
         Supervisor::start(paths.clone(), Origin::Foreground),

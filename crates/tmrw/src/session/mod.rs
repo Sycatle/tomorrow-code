@@ -12,10 +12,9 @@ mod agent_files;
 mod agent_worktree;
 mod cache_ttl;
 mod cd;
-mod elicitation_hooks;
 mod checkout;
 mod commands;
-mod permission_rules;
+mod elicitation_hooks;
 mod file_watch;
 mod gray_zone;
 mod hook_mcp;
@@ -27,11 +26,13 @@ pub(crate) mod main_agent;
 mod memory;
 mod mode_record;
 mod output_style;
+mod permission_rules;
 mod permissions;
 mod plan;
 mod planning;
 mod plugins;
 pub use plugins::PluginHome;
+mod prompt_history;
 mod prompt_tool;
 mod reminders;
 mod rule_secret;
@@ -43,9 +44,8 @@ mod skill_doctor;
 mod subagent_modes;
 mod subagents;
 mod switcher;
-mod transcripts;
 mod titles;
-mod prompt_history;
+mod transcripts;
 mod worktree;
 
 use std::collections::HashMap;
@@ -221,7 +221,17 @@ impl Harness {
         startup: Startup,
     ) -> Result<Started, StartFailure> {
         let mut warnings = Vec::new();
-        match Self::assemble(options, env, plan, provider, audience, startup, &mut warnings).await {
+        match Self::assemble(
+            options,
+            env,
+            plan,
+            provider,
+            audience,
+            startup,
+            &mut warnings,
+        )
+        .await
+        {
             Ok(mut started) => {
                 started.warnings = warnings;
                 Ok(started)
@@ -383,9 +393,11 @@ impl Harness {
         ) {
             roots.without_bundled()
         } else {
-            match env.journal.parent().map(|dir| {
-                tmrw_tools::bundled::materialize(&dir.join("bundled-skills"))
-            }) {
+            match env
+                .journal
+                .parent()
+                .map(|dir| tmrw_tools::bundled::materialize(&dir.join("bundled-skills")))
+            {
                 Some(Ok(dir)) => roots.with_bundled(dir),
                 Some(Err(error)) => {
                     warnings.push(format!("The bundled skills could not be written: {error}"));
@@ -439,8 +451,11 @@ impl Harness {
         if options.disable_slash_commands() || !discovery.customizes() {
             extensions.skills = Skills::default();
         }
-        extensions.skills = std::mem::take(&mut extensions.skills)
-            .with_overrides(skill_overrides(&project_root, config_dir.as_deref(), options.layers()));
+        extensions.skills = std::mem::take(&mut extensions.skills).with_overrides(skill_overrides(
+            &project_root,
+            config_dir.as_deref(),
+            options.layers(),
+        ));
         let project_root = permissions.project_root();
         let instructions = {
             // The instructions read the user's directories from the least specific.
@@ -554,7 +569,8 @@ impl Harness {
         {
             let (agent, value) = agent_hooks;
             let mut set = tmrw_hooks::HookSet::default();
-            warnings.extend(set.add_frontmatter(tmrw_hooks::Origin::Agent(agent.name().into()), value));
+            warnings
+                .extend(set.add_frontmatter(tmrw_hooks::Origin::Agent(agent.name().into()), value));
             guard.hooks().scope(&session_id, set);
         }
         permissions.gate_skills(extensions.skills.gated());
@@ -739,19 +755,21 @@ impl Harness {
             permissions.skill_turns(),
             skill_source.clone(),
         )
-        .with_adder(add_dir::DirectoryAdder::new(
-            env.cwd.clone(),
-            home.clone(),
-            permissions.clone(),
-            skills.clone(),
-            skill_source,
-            guard.hooks().clone(),
+        .with_adder(
+            add_dir::DirectoryAdder::new(
+                env.cwd.clone(),
+                home.clone(),
+                permissions.clone(),
+                skills.clone(),
+                skill_source,
+                guard.hooks().clone(),
+            )
+            .with_instructions(
+                judge_vars
+                    .get("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD")
+                    .is_some_and(|value| truthy(value)),
+            ),
         )
-        .with_instructions(
-            judge_vars
-                .get("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD")
-                .is_some_and(|value| truthy(value)),
-        ))
         .with_dir(cd::SessionDir::new(
             home.clone(),
             permissions.clone(),
@@ -759,13 +777,26 @@ impl Harness {
         ))
         .with_rules(permission_rules::PermissionRules::new(permissions.clone()));
         let slash_commands = match audience {
-            Audience::Terminal => slash_commands
-                .with_agents(agent_files::AgentFiles::new(
-                    extensions.agents.clone(),
-                    &project_root,
-                    config_dir.as_deref(),
-                ))
-                .with_memory(commands::MemoryFiles::new(
+            Audience::Terminal => match judge_vars
+                .get("DISABLE_DOCTOR_COMMAND")
+                .filter(|value| truthy(value))
+            {
+                None => match tmrw_config::Dirs::from_vars(&judge_vars) {
+                    Ok(dirs) => slash_commands.with_checkup(crate::doctor::Checkup::new(
+                        &env.cwd,
+                        dirs,
+                        &judge_vars,
+                    )),
+                    Err(_) => slash_commands,
+                },
+                Some(_) => slash_commands,
+            }
+            .with_agents(agent_files::AgentFiles::new(
+                extensions.agents.clone(),
+                &project_root,
+                config_dir.as_deref(),
+            ))
+            .with_memory(commands::MemoryFiles::new(
                 config_dir.as_ref().map(|dir| dir.join("CLAUDE.md")),
                 env.cwd.join("CLAUDE.md"),
                 instructions
@@ -828,13 +859,9 @@ impl Harness {
         let instruction_files = discovery.discovers();
         let heard = hooks::InstructionsHeard::new(guard.hooks(), &instructions);
         let reminders: ReminderFactory = Arc::new(move |id: &SessionId, past: &[Recalled]| {
-            let mut chain: Vec<Box<dyn tmrw_core::Reminders>> = vec![
-                Box::new(planning::PlanReminders::new(
-                    plans.clone(),
-                    id.0.clone(),
-                    past,
-                )),
-            ];
+            let mut chain: Vec<Box<dyn tmrw_core::Reminders>> = vec![Box::new(
+                planning::PlanReminders::new(plans.clone(), id.0.clone(), past),
+            )];
             // `--bare` and `--safe-mode` follow no instruction file either.
             if instruction_files {
                 chain.push(Box::new(reminders::InstructionReminders::new(
@@ -1318,7 +1345,9 @@ fn bundled_disabled(root: &Path, config_dir: Option<&Path>) -> bool {
         .files()
         .iter()
         .filter_map(|file| serde_json::from_str::<serde_json::Value>(file.json()).ok())
-        .any(|settings| settings.get("disableBundledSkills") == Some(&serde_json::Value::Bool(true)))
+        .any(|settings| {
+            settings.get("disableBundledSkills") == Some(&serde_json::Value::Bool(true))
+        })
 }
 
 /// The `skillOverrides` of the settings of the project `root` and of the user's `config_dir`,

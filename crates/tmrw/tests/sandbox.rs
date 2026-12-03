@@ -478,7 +478,11 @@ async fn no_permission_request_hook_grants_a_sandbox_escape() {
         )
         .await;
     assert!(outcome.is_error);
-    assert!(outcome.result.contains("sandbox_escape"), "{}", outcome.result);
+    assert!(
+        outcome.result.contains("sandbox_escape"),
+        "{}",
+        outcome.result
+    );
     assert!(!target.exists());
 }
 

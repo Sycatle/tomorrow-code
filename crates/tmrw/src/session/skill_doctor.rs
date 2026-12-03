@@ -115,7 +115,10 @@ impl SkillDoctor {
                 .collect::<Vec<_>>()
         };
         let mut idle = Vec::new();
-        for (label, names) in [("project", unused("project")), ("plugins", unused("plugin"))] {
+        for (label, names) in [
+            ("project", unused("project")),
+            ("plugins", unused("plugin")),
+        ] {
             if !names.is_empty() {
                 idle.push(format!("  {label}: {}", names.join(", ")));
             }
@@ -165,7 +168,10 @@ impl SkillDoctor {
             .map(|(plugin, _)| plugin)
             .collect::<Vec<_>>();
         if !plugins.is_empty() {
-            out.push(format!("Plugins whose skills are unused: {}", plugins.join(", ")));
+            out.push(format!(
+                "Plugins whose skills are unused: {}",
+                plugins.join(", ")
+            ));
         }
         out.push(String::new());
         out.push(
@@ -175,7 +181,10 @@ impl SkillDoctor {
                 .to_owned(),
         );
         if journal.is_none() {
-            out.push("The session journal could not be read: uses come from ~/.claude.json only.".to_owned());
+            out.push(
+                "The session journal could not be read: uses come from ~/.claude.json only."
+                    .to_owned(),
+            );
         }
         out.join("\n")
     }
@@ -235,10 +244,12 @@ pub fn claude_json(home: Option<&Path>, configured: Option<&Path>) -> Option<Pat
 fn tool_prefix(server: &str) -> String {
     server
         .chars()
-        .map(|ch| match ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
-            true => ch,
-            false => '_',
-        })
+        .map(
+            |ch| match ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+                true => ch,
+                false => '_',
+            },
+        )
         .collect()
 }
 
@@ -253,5 +264,7 @@ fn ago(now: i64, at: i64) -> String {
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
+        .map_or(0, |since| {
+            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+        })
 }

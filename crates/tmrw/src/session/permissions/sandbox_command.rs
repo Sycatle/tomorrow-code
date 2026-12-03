@@ -148,7 +148,9 @@ impl Permissions {
         };
         text.push_str(&format!("  seccomp filter: built in, {sockets}\n"));
         text.push_str(&match &self.sandbox {
-            SandboxState::On(_) => "  namespaces: working\n\nStatus: commands run in the sandbox".to_owned(),
+            SandboxState::On(_) => {
+                "  namespaces: working\n\nStatus: commands run in the sandbox".to_owned()
+            }
             SandboxState::Unavailable(reason) => {
                 format!("  namespaces: not working\n\nStatus: unavailable, {reason}")
             }
@@ -192,10 +194,7 @@ impl Permissions {
     /// again, which another file that sets it to `false` still overrides.
     fn set_fallback(&self, allowed: bool) -> String {
         let file = &self.local;
-        if let Err(error) = file.set(
-            ["sandbox", "allowUnsandboxedCommands"],
-            json!(allowed),
-        ) {
+        if let Err(error) = file.set(["sandbox", "allowUnsandboxedCommands"], json!(allowed)) {
             return error;
         }
         let shown = file.path().display();

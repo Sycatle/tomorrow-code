@@ -21,8 +21,8 @@ use tmrw_provider::{AuthStore, Message, Provider};
 use tmrw_tui::{App, FileIndex, Header, Level, PermissionControl, TrustAnswer, Update};
 use tokio::sync::{mpsc, watch};
 
-use crate::options::RunOptions;
 use crate::login::{LoginSettings, ScreenLogin};
+use crate::options::RunOptions;
 use crate::session::{
     Audience, Connection, Ending, Env, Harness, Interface, Permissions, Preflight, Progress,
     SessionInfo, SessionPlan, Started, Startup,
@@ -192,7 +192,14 @@ pub async fn run(
         }
     }
     let reporter = tokio::spawn(report(progress, preflight, updates));
-    let result = tmrw_tui::run(app, commands, events, news, info.first_prompt(options.prompt())).await;
+    let result = tmrw_tui::run(
+        app,
+        commands,
+        events,
+        news,
+        info.first_prompt(options.prompt()),
+    )
+    .await;
     reporter.abort();
     if let Some(error) = harness.journal_error() {
         eprintln!("Warning: the journal stopped recording: {error}");

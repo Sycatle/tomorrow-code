@@ -198,8 +198,10 @@ impl ToolHooks {
             spill_dir: tmrw_tools::scratch_dir().join("hooks"),
             env_file: sources.env_file.map(Path::to_path_buf),
             titles: transcript.clone().map(|journal| {
-                Arc::new(super::titles::HookTitles::new(journal, sources.cwd.display().to_string()))
-                    as Arc<dyn tmrw_hooks::SessionTitles>
+                Arc::new(super::titles::HookTitles::new(
+                    journal,
+                    sources.cwd.display().to_string(),
+                )) as Arc<dyn tmrw_hooks::SessionTitles>
             }),
             transcript: transcript.map(|journal| {
                 Arc::new(super::transcripts::JournalTranscripts::new(
@@ -427,7 +429,11 @@ fn tool_response(
 ) -> Value {
     let text = content.text();
     let field = |key: &str| input.get(key).cloned().unwrap_or(Value::Null);
-    let lines = || text.lines().filter(|line| !line.is_empty()).collect::<Vec<_>>();
+    let lines = || {
+        text.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+    };
     match tool {
         "Bash" => {
             let mut response = json!({
@@ -698,21 +704,19 @@ pub struct InstructionsHeard {
 impl InstructionsHeard {
     /// `None` when no hook listens.
     pub fn new(hooks: &Hooks, instructions: &Instructions) -> Option<Self> {
-        hooks
-            .listens(HookEvent::InstructionsLoaded)
-            .then(|| Self {
-                hooks: hooks.clone(),
-                started: instructions
-                    .loaded()
-                    .map(|file| {
-                        (
-                            file.path.to_path_buf(),
-                            file.memory_type,
-                            file.parent.map(Path::to_path_buf),
-                        )
-                    })
-                    .collect(),
-            })
+        hooks.listens(HookEvent::InstructionsLoaded).then(|| Self {
+            hooks: hooks.clone(),
+            started: instructions
+                .loaded()
+                .map(|file| {
+                    (
+                        file.path.to_path_buf(),
+                        file.memory_type,
+                        file.parent.map(Path::to_path_buf),
+                    )
+                })
+                .collect(),
+        })
     }
 
     /// The files conversation `session` was given as it read or wrote others.

@@ -48,7 +48,11 @@ impl DebugFilter {
                 .to_owned()
         };
         let mut filter = Self::default();
-        for name in spec.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+        for name in spec
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
             match name.strip_prefix('!') {
                 Some(name) => filter.left_out.push(target(name.trim())),
                 None => filter.kept.push(target(name)),
@@ -64,8 +68,16 @@ impl DebugFilter {
         };
         Targets::new()
             .with_default(default)
-            .with_targets(self.kept.iter().map(|target| (target.clone(), LevelFilter::DEBUG)))
-            .with_targets(self.left_out.iter().map(|target| (target.clone(), LevelFilter::OFF)))
+            .with_targets(
+                self.kept
+                    .iter()
+                    .map(|target| (target.clone(), LevelFilter::DEBUG)),
+            )
+            .with_targets(
+                self.left_out
+                    .iter()
+                    .map(|target| (target.clone(), LevelFilter::OFF)),
+            )
     }
 }
 
@@ -75,14 +87,24 @@ pub struct Sink(Arc<Mutex<Option<File>>>);
 
 impl io::Write for Sink {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        match self.0.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+        match self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
             Some(file) => file.write(buf),
             None => Ok(buf.len()),
         }
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        match self.0.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+        match self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
             Some(file) => file.flush(),
             None => Ok(()),
         }

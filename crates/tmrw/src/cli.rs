@@ -313,7 +313,9 @@ fn parse_autocompact(value: &str) -> Result<tmrw_context::Autocompact, String> {
         .ok()
         .filter(|tokens| *tokens > 0)
         .map(tmrw_context::Autocompact::Quality)
-        .ok_or_else(|| "--autocompact must be \"auto\" or a number of tokens greater than 0".to_owned())
+        .ok_or_else(|| {
+            "--autocompact must be \"auto\" or a number of tokens greater than 0".to_owned()
+        })
 }
 
 /// A budget is a number of dollars above 0, as Claude Code requires.

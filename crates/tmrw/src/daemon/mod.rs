@@ -117,7 +117,9 @@ pub async fn run(
                 1
             }
         },
-        DaemonCommand::Stop { any, keep_workers } => stop(&paths, any, keep_workers, out, err).await,
+        DaemonCommand::Stop { any, keep_workers } => {
+            stop(&paths, any, keep_workers, out, err).await
+        }
     }
 }
 

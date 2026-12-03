@@ -51,7 +51,8 @@ impl PluginArchive {
     }
 
     async fn download(client: &reqwest::Client, url: &str) -> Result<Self, String> {
-        let failed = |detail: String| format!("Failed to download plugin archive from {url}: {detail}");
+        let failed =
+            |detail: String| format!("Failed to download plugin archive from {url}: {detail}");
         let response = client.get(url).send().await.map_err(|error| {
             match error.is_connect() {
                 true => format!(

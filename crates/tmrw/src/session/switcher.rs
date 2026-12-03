@@ -555,7 +555,8 @@ impl Inner {
             Switch::Branch(name) => Some(name.as_str()).filter(|name| !name.trim().is_empty()),
             _ => None,
         };
-        let plan = SessionPlan::for_switch(&self.journal, &self.cwd, id.as_deref())?.with_name(name);
+        let plan =
+            SessionPlan::for_switch(&self.journal, &self.cwd, id.as_deref())?.with_name(name);
         // A conversation that goes on shows what it already shows.
         let past = if matches!(switch, Switch::Model(_)) {
             Vec::new()

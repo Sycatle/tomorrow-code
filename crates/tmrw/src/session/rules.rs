@@ -248,7 +248,9 @@ impl RuleFile {
 
     /// Sets `section.key` to `value`.
     pub(super) fn set(&self, path: [&str; 2], value: Value) -> Result<(), String> {
-        self.edit_at(path, |current| Ok((current != Some(&value)).then_some(value)))
+        self.edit_at(path, |current| {
+            Ok((current != Some(&value)).then_some(value))
+        })
     }
 
     /// Changes the list at `path` with `change`, which says whether it changed it.

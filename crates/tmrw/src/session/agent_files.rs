@@ -17,7 +17,11 @@ pub(crate) struct AgentFiles {
 impl AgentFiles {
     /// The agents of the session; new ones go to `.claude/agents` of `project_root`, or to
     /// `agents` of `config_dir` (`~/.claude`).
-    pub(crate) fn new(agents: Vec<AgentDef>, project_root: &Path, config_dir: Option<&Path>) -> Self {
+    pub(crate) fn new(
+        agents: Vec<AgentDef>,
+        project_root: &Path,
+        config_dir: Option<&Path>,
+    ) -> Self {
         Self {
             agents: Arc::new(Mutex::new(agents)),
             project_dir: project_root.join(".claude").join("agents"),
@@ -33,7 +37,10 @@ impl AgentFiles {
     }
 
     pub(crate) fn rows(&self) -> Vec<AgentRow> {
-        let builtin: Vec<String> = builtin_agents().into_iter().map(|agent| agent.name).collect();
+        let builtin: Vec<String> = builtin_agents()
+            .into_iter()
+            .map(|agent| agent.name)
+            .collect();
         self.agents
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -56,7 +63,12 @@ impl AgentFiles {
             None if builtin.contains(&agent.name) => AgentSource::BuiltIn,
             None => AgentSource::Cli,
             Some(_) if agent.name.contains(':') => AgentSource::Plugin,
-            Some(file) if self.user_dir.as_ref().is_some_and(|dir| file.starts_with(dir)) => {
+            Some(file)
+                if self
+                    .user_dir
+                    .as_ref()
+                    .is_some_and(|dir| file.starts_with(dir)) =>
+            {
                 AgentSource::User
             }
             Some(_) => AgentSource::Project,

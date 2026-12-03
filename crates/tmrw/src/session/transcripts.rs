@@ -33,10 +33,12 @@ impl JournalTranscripts {
     fn file(&self, session: &str) -> PathBuf {
         let name = session
             .chars()
-            .map(|c| match c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                true => c,
-                false => '_',
-            })
+            .map(
+                |c| match c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    true => c,
+                    false => '_',
+                },
+            )
             .collect::<String>();
         self.dir.join(format!("{name}.jsonl"))
     }

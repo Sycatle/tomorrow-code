@@ -69,9 +69,8 @@ impl Supervisor {
     pub fn start(paths: DaemonPaths, origin: Origin) -> Result<Self, StartError> {
         let io = |what: &str, error: io::Error| StartError::Io(format!("{what}: {error}"));
         let lock = Self::lock(&paths)?;
-        let log = DaemonLog::open(paths.log()).map_err(|error| {
-            io(&format!("cannot open {}", paths.log().display()), error)
-        })?;
+        let log = DaemonLog::open(paths.log())
+            .map_err(|error| io(&format!("cannot open {}", paths.log().display()), error))?;
         let uid = nix::unistd::getuid().as_raw();
         let dir = paths
             .socket()
@@ -205,9 +204,10 @@ impl Connection {
         let Self { stream, state } = self;
         let (read, mut write) = stream.into_split();
         if let Err(refusal) = Self::check_peer(&read, &state) {
-            state
-                .log
-                .line(&format!("[daemon] rejecting control connection: {}", refusal.message()));
+            state.log.line(&format!(
+                "[daemon] rejecting control connection: {}",
+                refusal.message()
+            ));
             let _ = Self::send(&mut write, Response::error(Value::Null, refusal)).await;
             return;
         }
@@ -219,7 +219,10 @@ impl Connection {
             let (response, stop) = match serde_json::from_str::<Request>(&line) {
                 Ok(request) => Self::answer(&state, request),
                 Err(error) => (
-                    Response::error(Value::Null, RpcError::new(INVALID_REQUEST, error.to_string())),
+                    Response::error(
+                        Value::Null,
+                        RpcError::new(INVALID_REQUEST, error.to_string()),
+                    ),
                     false,
                 ),
             };
@@ -264,7 +267,10 @@ impl Connection {
                 state.log.line(&format!(
                     "[daemon] stop requested (keep_workers={keep_workers})"
                 ));
-                (Response::ok(request.id, json!({ "pid": std::process::id() })), true)
+                (
+                    Response::ok(request.id, json!({ "pid": std::process::id() })),
+                    true,
+                )
             }
             method => (
                 Response::error(

@@ -93,7 +93,11 @@ impl PromptHistory {
 
     fn draft_path(&self) -> Option<PathBuf> {
         let digest = Sha256::digest(self.cwd.as_bytes());
-        let name: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
+        let name: String = digest
+            .iter()
+            .take(8)
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         Some(self.journal.parent()?.join("drafts").join(name))
     }
 }

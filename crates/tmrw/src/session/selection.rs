@@ -43,8 +43,16 @@ impl ToolSelection {
     /// `--restricted`: the tools that run code and `WebFetch` are withheld, unless `--tools`
     /// names them.
     pub fn restricted(mut self) -> Self {
-        let named = |tool: &str| self.built_in.as_ref().is_some_and(|names| names.iter().any(|name| name == tool));
-        let out = RESTRICTED.iter().filter(|tool| !named(tool)).map(|tool| (*tool).to_owned()).collect::<Vec<_>>();
+        let named = |tool: &str| {
+            self.built_in
+                .as_ref()
+                .is_some_and(|names| names.iter().any(|name| name == tool))
+        };
+        let out = RESTRICTED
+            .iter()
+            .filter(|tool| !named(tool))
+            .map(|tool| (*tool).to_owned())
+            .collect::<Vec<_>>();
         self.withheld.extend(out);
         self
     }

@@ -509,7 +509,9 @@ impl Permissions {
         for listed in &held {
             self.write().policy.remove_rule(listed.behavior, rule);
         }
-        let ours: Vec<&RuleFile> = std::iter::once(&self.local).chain(self.user.as_ref()).collect();
+        let ours: Vec<&RuleFile> = std::iter::once(&self.local)
+            .chain(self.user.as_ref())
+            .collect();
         for listed in &held {
             let key = match listed.behavior {
                 Behavior::Allow => "allow",
@@ -872,13 +874,10 @@ impl Permissions {
     /// rule. It reads the rules as they are at each call.
     pub fn read_denials(&self) -> tmrw_tools::ReadDenials {
         let permissions = self.clone();
-        tmrw_tools::ReadDenials::new(
-            move || permissions.read().policy.denies_reads(),
-            {
-                let permissions = self.clone();
-                move |path: &Path| permissions.read().policy.read_denied(path)
-            },
-        )
+        tmrw_tools::ReadDenials::new(move || permissions.read().policy.denies_reads(), {
+            let permissions = self.clone();
+            move |path: &Path| permissions.read().policy.read_denied(path)
+        })
     }
 
     /// The hosts `WebSearch` leaves out of its results.
@@ -1672,9 +1671,7 @@ impl Tool for Guarded {
                 Ok(admitted) => admitted.told(&mut reminders),
                 Err(refusal) => {
                     let refusal = match refusal.refusal() {
-                        Some(Refusal::Judge { reason })
-                            if let Some(asked) = &asked =>
-                        {
+                        Some(Refusal::Judge { reason }) if let Some(asked) = &asked => {
                             let told = hooks.permission_denied(&name, asked, reason).await;
                             let (content, refusal) = refusal.into_parts();
                             Failure::denied(
@@ -2635,7 +2632,15 @@ mod tests {
             local: false,
             trust: Default::default(),
         };
-        let p = Permissions::new(None, &[], &[], &[], &env, &Default::default(), Audience::Headless);
+        let p = Permissions::new(
+            None,
+            &[],
+            &[],
+            &[],
+            &env,
+            &Default::default(),
+            Audience::Headless,
+        );
         assert!(p.check("WebFetch", &fetch).is_err());
         assert!(
             p.warnings().iter().any(|warning| warning.starts_with(

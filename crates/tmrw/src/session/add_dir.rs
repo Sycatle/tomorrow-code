@@ -104,17 +104,19 @@ impl DirectoryAdder {
         let said = match remember {
             false => format!("Added {shown} as a working directory for this session"),
             true => match self.permissions.remember_directory(&absolute) {
-                Ok(()) => format!("Added {shown} as a working directory and saved to local settings"),
+                Ok(()) => {
+                    format!("Added {shown} as a working directory and saved to local settings")
+                }
                 Err(error) => format!(
                     "Added {shown} as a working directory. Couldn't save it to local settings: {error}"
                 ),
             },
         };
         std::iter::once(said)
-        .chain(told)
-        .chain(failed)
-        .collect::<Vec<_>>()
-        .join("\n")
+            .chain(told)
+            .chain(failed)
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// Tells the model, with its next call, the instruction files of `dir`, under the headings

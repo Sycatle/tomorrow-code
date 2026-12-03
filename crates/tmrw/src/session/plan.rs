@@ -191,7 +191,7 @@ impl SessionPlan {
                 edits: Vec::new(),
                 left_mode: None,
                 name: None,
-            forked_from: None,
+                forked_from: None,
             });
         };
         let id = Self::lookup(&journal, cwd, id)?

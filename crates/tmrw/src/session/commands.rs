@@ -39,7 +39,13 @@ enum Own {
 }
 
 impl Own {
-    const ALL: [Self; 5] = [Self::List, Self::Reload, Self::Init, Self::Doctor, Self::Debug];
+    const ALL: [Self; 5] = [
+        Self::List,
+        Self::Reload,
+        Self::Init,
+        Self::Doctor,
+        Self::Debug,
+    ];
 
     fn name(self) -> &'static str {
         match self {
@@ -100,6 +106,10 @@ const PERMISSIONS: &str = "permissions";
 /// The name of `/sandbox`.
 const SANDBOX: &str = "sandbox";
 
+/// The name of `/doctor`, and of its alias `/checkup`.
+const DOCTOR: &str = "doctor";
+const CHECKUP: &str = "checkup";
+
 /// The prompt of `/debug`, `{log}` the debug log and `{issue}` what the person describes.
 const DEBUG_PROMPT: &str = include_str!("debug.md");
 
@@ -113,7 +123,9 @@ fn debug(args: &str) -> Expansion {
         Some(path) => path,
         None => match log.enable(crate::debug_log::DebugFilter::default(), None) {
             Ok(path) => path,
-            Err(error) => return Expansion::Local(format!("Cannot turn the debug log on: {error}")),
+            Err(error) => {
+                return Expansion::Local(format!("Cannot turn the debug log on: {error}"));
+            }
         },
     };
     let issue = match args.trim() {
@@ -281,6 +293,8 @@ pub struct SessionCommands {
     rules: Option<PermissionRules>,
     /// Where `/skill-doctor` reads the uses.
     doctor: Option<SkillDoctor>,
+    /// What `/doctor` checks: `None` in `-p` and under `DISABLE_DOCTOR_COMMAND`.
+    checkup: Option<crate::doctor::Checkup>,
     agents: Option<AgentFiles>,
 }
 
@@ -308,6 +322,7 @@ impl SessionCommands {
             dir: None,
             rules: None,
             doctor: None,
+            checkup: None,
             agents: None,
         }
     }
@@ -348,6 +363,14 @@ impl SessionCommands {
     pub fn with_doctor(self, doctor: SkillDoctor) -> Self {
         Self {
             doctor: Some(doctor),
+            ..self
+        }
+    }
+
+    /// The same commands, with `/doctor` and `/checkup` telling `checkup`.
+    pub fn with_checkup(self, checkup: crate::doctor::Checkup) -> Self {
+        Self {
+            checkup: Some(checkup),
             ..self
         }
     }
@@ -420,6 +443,16 @@ impl SessionCommands {
             && let Some((SANDBOX, args)) = command(prompt)
         {
             return Expansion::Local(rules.sandbox(args));
+        }
+        if let Some(checkup) = &self.checkup
+            && let Some((DOCTOR | CHECKUP, _)) = command(prompt)
+        {
+            let checkup = checkup.clone();
+            return Expansion::Local(
+                tokio::task::spawn_blocking(move || checkup.report().0)
+                    .await
+                    .unwrap_or_else(|error| format!("The checkup failed: {error}")),
+            );
         }
         if let Some((own, args)) = Own::invoked(prompt) {
             return match own {
@@ -525,6 +558,7 @@ impl SlashCommands for SessionCommands {
             || (name == ADD_DIR && self.adder.is_some())
             || ((name == CD || name == PWD) && self.dir.is_some())
             || ((name == PERMISSIONS || name == SANDBOX) && self.rules.is_some())
+            || ((name == DOCTOR || name == CHECKUP) && self.checkup.is_some())
             || self
                 .skills
                 .find(name)
@@ -588,7 +622,11 @@ impl SlashCommands for SessionCommands {
         let own = Own::ALL
             .into_iter()
             .map(|own| (own.name(), own.summary()))
-            .chain(self.memory.as_ref().map(|_| (MEMORY, "Edit Claude memory files")))
+            .chain(
+                self.memory
+                    .as_ref()
+                    .map(|_| (MEMORY, "Edit Claude memory files")),
+            )
             .chain(self.style.as_ref().map(|_| {
                 (
                     OUTPUT_STYLE,
@@ -604,6 +642,15 @@ impl SlashCommands for SessionCommands {
                 [
                     (CD, "Move this session to a new working directory"),
                     (PWD, "Show the current working directory"),
+                ]
+            }))
+            .chain(self.checkup.iter().flat_map(|_| {
+                [
+                    (
+                        DOCTOR,
+                        "Diagnose and verify your Claude Code installation and settings",
+                    ),
+                    (CHECKUP, "Alias of /doctor"),
                 ]
             }))
             .chain(self.rules.as_ref().into_iter().flat_map(|_| {

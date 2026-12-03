@@ -7,7 +7,9 @@ use tmrw_context::Autocompact;
 use tmrw_policy::SettingLayers;
 use tmrw_provider::Effort;
 
-use crate::cli::{Cli, InputFormat, LoginProvider, OutputFormat, PermissionMode, PermissionPrompts};
+use crate::cli::{
+    Cli, InputFormat, LoginProvider, OutputFormat, PermissionMode, PermissionPrompts,
+};
 use crate::session::is_uuid;
 
 /// What a session finds by itself.
@@ -206,9 +208,9 @@ impl RunOptions {
         if !file.exists() {
             return Err(format!("{what} file not found: {}", file.display()));
         }
-        std::fs::read_to_string(file).map(Some).map_err(|error| {
-            format!("Failed to read {} file: {error}", what.to_lowercase())
-        })
+        std::fs::read_to_string(file)
+            .map(Some)
+            .map_err(|error| format!("Failed to read {} file: {error}", what.to_lowercase()))
     }
 
     /// The formats of `-p`, which only it reads.
@@ -221,7 +223,9 @@ impl RunOptions {
             );
         }
         if stream_out && !cli.verbose {
-            return Err("When using --print, --output-format=stream-json requires --verbose".into());
+            return Err(
+                "When using --print, --output-format=stream-json requires --verbose".into(),
+            );
         }
         if stream_in && !stream_out {
             return Err("--input-format=stream-json requires output-format=stream-json.".into());
@@ -271,7 +275,10 @@ impl RunOptions {
     /// among `vars`.
     pub fn discovery(&self, vars: &std::collections::HashMap<String, String>) -> Discovery {
         let simple = vars.get("CLAUDE_CODE_SIMPLE").is_some_and(|value| {
-            matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
         });
         match (self.safe_mode, self.bare || simple) {
             (true, _) => Discovery::Safe,

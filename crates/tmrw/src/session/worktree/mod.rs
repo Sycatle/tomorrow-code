@@ -203,7 +203,11 @@ impl SessionWorktrees {
         let remove = match input.action.as_str() {
             "keep" => false,
             "remove" => true,
-            other => return Err(format!("Unknown action \"{other}\": use \"keep\" or \"remove\".")),
+            other => {
+                return Err(format!(
+                    "Unknown action \"{other}\": use \"keep\" or \"remove\"."
+                ));
+            }
         };
         let (path, branch, base, root, original) = {
             let entered = self.lock();
@@ -294,7 +298,10 @@ async fn work(path: &Path, base: &str) -> (usize, usize) {
     let commits = git(path, &["rev-list", "--count", &range]).await;
     match (status, commits) {
         (Ok(status), Ok(commits)) => (
-            status.lines().filter(|line| !line.trim().is_empty()).count(),
+            status
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .count(),
             commits.parse().unwrap_or(1),
         ),
         _ => (1, 1),
@@ -323,7 +330,10 @@ fn random_name() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.subsec_nanos())
         .unwrap_or_default();
-    format!("worktree-{:08x}", nanos ^ std::process::id().rotate_left(16))
+    format!(
+        "worktree-{:08x}",
+        nanos ^ std::process::id().rotate_left(16)
+    )
 }
 
 /// Claude Code's rule for a name: letters, digits, dots, underscores and dashes in each

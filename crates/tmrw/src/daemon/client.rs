@@ -47,12 +47,12 @@ pub struct Client {
 impl Client {
     /// Connects to the socket; a missing socket or a refused connection is `NotRunning`.
     pub async fn connect(socket: &Path) -> Result<Self, CallError> {
-        let stream = UnixStream::connect(socket).await.map_err(|error| {
-            match error.kind() {
+        let stream = UnixStream::connect(socket)
+            .await
+            .map_err(|error| match error.kind() {
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => CallError::NotRunning,
                 _ => CallError::Io(error),
-            }
-        })?;
+            })?;
         let (read, write) = stream.into_split();
         Ok(Self {
             lines: BufReader::new(read).lines(),
@@ -88,8 +88,8 @@ impl Client {
     async fn call(&mut self, method: &str, params: Value) -> Result<Value, CallError> {
         let id = self.next_id;
         self.next_id += 1;
-        let mut line = serde_json::to_vec(&Request::new(id, method, params))
-            .map_err(io::Error::other)?;
+        let mut line =
+            serde_json::to_vec(&Request::new(id, method, params)).map_err(io::Error::other)?;
         line.push(b'\n');
         self.write.write_all(&line).await?;
         self.write.flush().await?;

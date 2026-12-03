@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use clap::Parser;
 use tmrw::accounts;
-use tmrw::debug_log::{DebugFilter, DebugLog};
 use tmrw::cli::{Cli, Command, InputFormat, LoginProvider};
+use tmrw::debug_log::{DebugFilter, DebugLog};
 use tmrw::headless::{self, Env, Stdin};
 use tmrw::interactive;
 use tmrw::login::LoginSettings;
@@ -152,17 +152,14 @@ async fn run() -> ExitCode {
                 return ExitCode::FAILURE;
             };
             let cwd = std::env::current_dir().unwrap_or_default();
-            let lang = SettingsStore::open(Schema::builtin(), &cwd, dirs.config())
-                .lang(|var| std::env::var(var).ok());
-            let code = doctor::run(&cwd, &dirs, lang, &mut io::stdout(), &mut io::stderr());
+            let code = doctor::run(&cwd, &dirs, &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
         Some(Command::Daemon(args)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
             };
-            let code =
-                tmrw::daemon::run(args, &dirs, &mut io::stdout(), &mut io::stderr()).await;
+            let code = tmrw::daemon::run(args, &dirs, &mut io::stdout(), &mut io::stderr()).await;
             ExitCode::from(code as u8)
         }
         Some(Command::Exec(args)) => session(cli.exec(args)).await,
@@ -251,7 +248,14 @@ async fn session(cli: Cli) -> ExitCode {
     for warning in preflight.await {
         eprintln!("Warning: {warning}");
     }
-    let code = headless::run(&options, env, provider, &mut io::stdout(), &mut io::stderr()).await;
+    let code = headless::run(
+        &options,
+        env,
+        provider,
+        &mut io::stdout(),
+        &mut io::stderr(),
+    )
+    .await;
     ExitCode::from(code as u8)
 }
 

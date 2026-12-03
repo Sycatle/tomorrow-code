@@ -1,18 +1,174 @@
-//! `tmrw doctor`: the profile of the machine, what the settings that are `auto` come to on it, and
-//! what is wrong. The exit code is 1 when something is.
+//! `tmrw doctor`, `/doctor` and `/checkup`: the profile of the machine, what the settings that
+//! are `auto` come to on it, the logins found, the files of settings read, and what is wrong.
+//! Nothing is written. The exit code is 1 when something is wrong.
 
+use std::collections::HashMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use tmrw_config::{Dirs, Lang, Machine, Probe, Report, Tuning};
+use serde_json::Value;
+use tmrw_config::{Config, Dirs, Lang, Machine, Probe, Report, Schema, SettingsStore, Tuning};
 
-use crate::settings;
+use crate::{accounts, settings};
 
-/// Reads the machine and tells it; returns the exit code.
-pub fn run(cwd: &Path, dirs: &Dirs, lang: Lang, out: &mut impl Write, err: &mut impl Write) -> i32 {
-    let machine = Probe::new(dirs.data()).full();
-    let tuning = settings::tuning_for(cwd, dirs.config(), &machine);
-    tell(&machine, &tuning, lang, out, err)
+/// Reads the machine, the logins and the settings, and tells them; returns the exit code.
+pub fn run(cwd: &Path, dirs: &Dirs, out: &mut impl Write, err: &mut impl Write) -> i32 {
+    let vars = std::env::vars().collect();
+    let (text, problems) = Checkup::new(cwd, dirs.clone(), &vars).report();
+    if let Err(error) = write!(out, "{text}") {
+        let _ = writeln!(err, "Error: cannot write: {error}");
+        return 1;
+    }
+    i32::from(problems)
+}
+
+/// What a checkup reads: the folder it is run from and the directories of tmrw and Claude Code.
+#[derive(Debug, Clone)]
+pub struct Checkup {
+    cwd: PathBuf,
+    dirs: Dirs,
+    home: Option<PathBuf>,
+    /// `~/.claude`, or `CLAUDE_CONFIG_DIR`.
+    claude_dir: Option<PathBuf>,
+    /// `~/.claude.json`, or the one in `CLAUDE_CONFIG_DIR`.
+    claude_json: Option<PathBuf>,
+    api_key: bool,
+    lang: Lang,
+}
+
+impl Checkup {
+    pub fn new(cwd: &Path, dirs: Dirs, vars: &HashMap<String, String>) -> Self {
+        let var = |name: &str| vars.get(name).filter(|value| !value.is_empty());
+        let home = var("HOME").map(PathBuf::from);
+        let config_dir = var("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+        let lang = SettingsStore::open(Schema::builtin(), cwd, dirs.config())
+            .lang(|name| vars.get(name).cloned());
+        Self {
+            cwd: cwd.to_path_buf(),
+            claude_dir: config_dir
+                .clone()
+                .or_else(|| home.as_ref().map(|home| home.join(".claude"))),
+            claude_json: config_dir
+                .map(|dir| dir.join(".claude.json"))
+                .or_else(|| home.as_ref().map(|home| home.join(".claude.json"))),
+            home,
+            dirs,
+            api_key: var("ANTHROPIC_API_KEY").is_some(),
+            lang,
+        }
+    }
+
+    /// The report, and whether it shows a problem.
+    pub fn report(&self) -> (String, bool) {
+        let lang = self.lang;
+        let machine = Probe::new(self.dirs.data()).full();
+        let tuning = settings::tuning_for(&self.cwd, self.dirs.config(), &machine);
+        let report = Report::new(&machine, &tuning, lang);
+        let mut text = String::new();
+        for section in report
+            .sections()
+            .iter()
+            .filter(|section| !section.is_alert())
+        {
+            push(&mut text, section.title(), section.lines());
+        }
+        let mut problems = report.problems();
+        let (auth, auth_problems) =
+            accounts::checkup(&accounts::Paths::from_env(&self.dirs), self.api_key);
+        push(&mut text, lang.pick("Authentification", "Auth"), &auth);
+        problems.extend(auth_problems);
+        let (files, file_problems) = self.files();
+        push(&mut text, "Configuration", &files);
+        problems.extend(file_problems);
+        if !problems.is_empty() {
+            push(&mut text, lang.pick("Problèmes", "Problems"), &problems);
+        }
+        (text, !problems.is_empty())
+    }
+
+    /// The files of settings, of MCP servers and of plugins found, each told valid or not, and
+    /// what the settings of tmrw say is wrong.
+    fn files(&self) -> (Vec<String>, Vec<String>) {
+        let root = tmrw_config::project_root(&self.cwd, self.home.as_deref());
+        let mut candidates = Vec::new();
+        if let Some(dir) = &self.claude_dir {
+            candidates.extend([
+                dir.join("settings.json"),
+                dir.join("plugins").join("installed_plugins.json"),
+                dir.join("plugins").join("known_marketplaces.json"),
+            ]);
+        }
+        candidates.extend(self.claude_json.clone());
+        candidates.extend([
+            self.dirs.config().join("tmrw.jsonc"),
+            root.join(".claude").join("settings.json"),
+            root.join(".claude").join("settings.local.json"),
+            root.join(".tmrw").join("tmrw.jsonc"),
+            root.join(".tmrw").join("tmrw.local.jsonc"),
+            root.join(".mcp.json"),
+        ]);
+        let mut lines = Vec::new();
+        let mut problems = Vec::new();
+        for path in candidates {
+            let text = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    lines.push(format!("{}: unreadable", path.display()));
+                    problems.push(format!("{} cannot be read: {error}", path.display()));
+                    continue;
+                }
+            };
+            let json = match path.extension().is_some_and(|ext| ext == "jsonc") {
+                true => tmrw_config::jsonc_to_json(&text),
+                false => text,
+            };
+            let why = match serde_json::from_str::<Value>(&json) {
+                Ok(Value::Object(_)) => None,
+                Ok(_) => Some("is not a JSON object".to_owned()),
+                Err(error) => Some(format!("is not valid JSON: {error}")),
+            };
+            match why {
+                None => lines.push(format!("{}: ok", path.display())),
+                Some(why) => {
+                    lines.push(format!("{}: invalid", path.display()));
+                    problems.push(format!("{} {why}", path.display()));
+                }
+            }
+        }
+        if lines.is_empty() {
+            lines.push(
+                self.lang
+                    .pick("Aucun fichier de réglages", "No settings file found")
+                    .to_owned(),
+            );
+        }
+        let config = Config::load(&self.cwd, self.dirs.config());
+        problems.extend(config.warnings().iter().cloned());
+        let errors = [
+            config.account().err().map(ToString::to_string),
+            config.endpoints().err().map(ToString::to_string),
+            config.tool_output().err().map(ToString::to_string),
+            config.context().err().map(ToString::to_string),
+        ];
+        for error in errors.into_iter().flatten() {
+            if !problems.contains(&error) {
+                problems.push(error);
+            }
+        }
+        (lines, problems)
+    }
+}
+
+/// Appends a section: its title, then its lines indented.
+fn push(text: &mut String, title: &str, lines: &[String]) {
+    text.push_str(title);
+    text.push('\n');
+    for line in lines {
+        text.push_str("  ");
+        text.push_str(line);
+        text.push('\n');
+    }
 }
 
 /// Writes the report of `machine`; returns 1 when it shows problems.

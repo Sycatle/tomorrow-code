@@ -69,7 +69,9 @@ fn every() -> Vec<Command> {
         Command::Autocompact {
             setting: Autocompact::On,
         },
-        Command::Pin { text: "fact".into() },
+        Command::Pin {
+            text: "fact".into(),
+        },
         Command::Effort {
             effort: Effort::High,
         },
@@ -103,7 +105,10 @@ fn every() -> Vec<Command> {
 
 #[test]
 fn every_core_command_has_a_web_gesture() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/app/src/core/bindings.ts");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../web/app/src/core/bindings.ts"
+    );
     let bindings = std::fs::read_to_string(path).expect("web/app/src/core/bindings.ts");
     let mut missing = Vec::new();
     for command in every() {
@@ -114,5 +119,8 @@ fn every_core_command_has_a_web_gesture() {
             missing.push(tag);
         }
     }
-    assert!(missing.is_empty(), "no web gesture in bindings.ts for {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "no web gesture in bindings.ts for {missing:?}"
+    );
 }

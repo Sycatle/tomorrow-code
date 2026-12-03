@@ -89,7 +89,8 @@ mod tests {
         )
         .unwrap();
 
-        let read_with = |pairs: &[(&str, &str)]| read(&root, Some(&config), &vars(pairs), &Default::default());
+        let read_with =
+            |pairs: &[(&str, &str)]| read(&root, Some(&config), &vars(pairs), &Default::default());
         let settings = read_with(&[]);
         assert_eq!(settings.session(), Some(PromptCacheTtl::FiveMinutes));
         assert_eq!(
@@ -134,6 +135,9 @@ mod tests {
                 .session(),
             Some(PromptCacheTtl::FiveMinutes)
         );
-        assert_eq!(read(dir.path(), None, &vars(&[]), &Default::default()), CacheTtls::default());
+        assert_eq!(
+            read(dir.path(), None, &vars(&[]), &Default::default()),
+            CacheTtls::default()
+        );
     }
 }
