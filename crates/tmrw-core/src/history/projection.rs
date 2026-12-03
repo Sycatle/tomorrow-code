@@ -225,7 +225,7 @@ impl History {
             role: Role::User,
             content: resumed,
         });
-        for message in without_old_reads(&messages[split..]) {
+        for message in within_image_budget(without_old_reads(&messages[split..])) {
             next.fold(Recorded::new(message.message()));
         }
         *self = next;
@@ -258,7 +258,7 @@ impl History {
             role: Role::User,
             content: resumed,
         });
-        for message in without_old_reads(tail) {
+        for message in within_image_budget(without_old_reads(tail)) {
             let Message { role, mut content } = message.message();
             if let Some(last) = content.iter().rposition(ContentBlock::is_compaction) {
                 content.drain(..=last);
@@ -431,6 +431,41 @@ fn without_old_reads(messages: &[SharedMessage]) -> Vec<SharedMessage> {
             }
         })
         .collect()
+}
+
+/// The images a compaction leaves in the messages it keeps.
+const COMPACTION_IMAGES: u64 = 5;
+
+/// `messages` with the images and PDFs of tool results stubbed but the most recent
+/// [`COMPACTION_IMAGES`]: the tail a compaction keeps does not bring a request's images back.
+fn within_image_budget(messages: Vec<SharedMessage>) -> Vec<SharedMessage> {
+    let mut seen = 0;
+    let mut out = messages;
+    for message in out.iter_mut().rev() {
+        let count = message.image_count();
+        seen += count;
+        if count == 0 || seen <= COMPACTION_IMAGES || !has_results(message) {
+            continue;
+        }
+        let mut content = message.message().content;
+        for block in &mut content {
+            if let ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                ..
+            } = block
+                && content.has_media()
+            {
+                let bytes = serde_json::to_string(&*content).map_or(0, |json| json.len());
+                *content = ToolContent::Text(masked_output("a tool", tool_use_id, bytes));
+            }
+        }
+        *message = SharedMessage::new(&Message {
+            role: Role::User,
+            content,
+        });
+    }
+    out
 }
 
 /// The tool results of a user message, in order: none for any other message.

@@ -113,6 +113,7 @@ impl Reminders for InstructionReminders {
     }
 
     fn summarized(&mut self) {
+        self.nested.forget();
         if let Some((heard, session)) = &self.heard {
             heard.compacted(session);
         }

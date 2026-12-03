@@ -29,6 +29,9 @@ pub struct Nested {
     /// The rules with `paths:` of the directories `/add-dir` adds, and how many were taken.
     added: AddedRules,
     added_taken: usize,
+    /// The rules and the files delivered so far, to deliver again after a compaction.
+    given_rules: Vec<Rule>,
+    given_files: Vec<PathBuf>,
 }
 
 /// The rules with `paths:` of the directories `/add-dir` adds while the session runs, as
@@ -119,6 +122,23 @@ impl Nested {
             loads: Vec::new(),
             added: AddedRules::default(),
             added_taken: 0,
+            given_rules: Vec::new(),
+            given_files: Vec::new(),
+        }
+    }
+
+    /// Forgets what was delivered: a compaction drops the reminders that carried it, so the files
+    /// follow their file again, and are delivered with the next one the session reads under them.
+    pub fn forget(&mut self) {
+        for path in std::mem::take(&mut self.given_files) {
+            self.reader.unmark(&path);
+        }
+        self.scanned.clear();
+        self.recalled.clear();
+        for rule in std::mem::take(&mut self.given_rules) {
+            if !self.rules.iter().any(|known| known.file.path == rule.file.path) {
+                self.rules.push(rule);
+            }
         }
     }
 
@@ -172,12 +192,17 @@ impl Nested {
                 self.scanned.insert(dir);
             }
             let found = self.reader.take_conditional();
-            self.rules.extend(found.into_iter().filter_map(Rule::new));
+            for rule in found.into_iter().filter_map(Rule::new) {
+                if !self.rules.iter().any(|known| known.file.path == rule.file.path) {
+                    self.rules.push(rule);
+                }
+            }
         }
         let (matched, rest) = std::mem::take(&mut self.rules)
             .into_iter()
             .partition::<Vec<_>, _>(|rule| rule.matches(&file));
         self.rules = rest;
+        self.given_rules.extend(matched.iter().cloned());
         for rule in &matched {
             self.reader.read(&rule.file.path, rule.file.scope, 0);
         }
@@ -187,6 +212,8 @@ impl Nested {
         if files.is_empty() {
             return None;
         }
+        self.given_files
+            .extend(files.iter().map(|file| file.path.clone()));
         for loaded in &files {
             let Some(memory_type) = loaded.scope.memory_type() else {
                 continue;

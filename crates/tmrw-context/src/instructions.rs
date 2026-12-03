@@ -549,6 +549,11 @@ impl Reader {
     }
 
     /// Counts `path` as delivered: it is not read again.
+    pub(crate) fn unmark(&mut self, path: &Path) {
+        self.seen
+            .remove(&path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
+    }
+
     pub(crate) fn mark(&mut self, path: &Path) {
         self.seen
             .insert(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
