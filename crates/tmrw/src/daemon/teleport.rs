@@ -92,6 +92,56 @@ fn mask_diff(diff: &[u8]) -> Vec<u8> {
     out.into_bytes()
 }
 
+/// The sessions that left for another host, `teleported.json` beside the journal: they stay in
+/// the journal, read-only, and say where they went.
+pub struct Departures(PathBuf);
+
+impl Departures {
+    pub fn beside(journal: &Path) -> Self {
+        Self(journal.with_file_name("teleported.json"))
+    }
+
+    fn load(&self) -> serde_json::Map<String, Value> {
+        std::fs::read_to_string(&self.0)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, map: &serde_json::Map<String, Value>) -> std::io::Result<()> {
+        std::fs::write(&self.0, Value::Object(map.clone()).to_string())
+    }
+
+    /// The host `session` went to, if it is away.
+    pub fn host(&self, session: &str) -> Option<String> {
+        self.load().get(session)?.as_str().map(str::to_owned)
+    }
+
+    fn set(&self, session: &str, host: Option<&str>) -> std::io::Result<()> {
+        let mut map = self.load();
+        match host {
+            Some(host) => map.insert(session.to_owned(), json!(host)),
+            None => map.remove(session),
+        };
+        self.save(&map)
+    }
+}
+
+/// `teleport.freeze`: the session `session` is read-only here, gone to `host`.
+pub(super) fn freeze(journal: Option<&Path>, params: &Value) -> Result<Value, RpcError> {
+    let path = journal.ok_or_else(|| refused("the daemon has no journal"))?;
+    let (Some(session), Some(host)) = (params["session"].as_str(), params["host"].as_str()) else {
+        return Err(RpcError::new(
+            INVALID_REQUEST,
+            "teleport.freeze needs a session and a host",
+        ));
+    };
+    Departures::beside(path)
+        .set(session, Some(host))
+        .map_err(|error| refused(error.to_string()))?;
+    Ok(json!({}))
+}
+
 /// `teleport.export`: the package of the session `session`; `have` lists the commits the target
 /// already holds.
 pub(super) async fn export(journal: Option<&Path>, params: &Value) -> Result<Value, RpcError> {
@@ -224,10 +274,17 @@ pub(super) async fn import(journal: Option<&Path>, params: &Value) -> Result<Val
         .has_session(package.root())
         .map_err(|error| refused(error.to_string()))?
     {
-        return Err(refused(format!(
-            "session {} is already here",
-            package.root()
-        )));
+        // The session comes back to a host it left: its frozen copy gives way.
+        let away = Departures::beside(journal_path).host(package.root()).is_some();
+        if !away {
+            return Err(refused(format!(
+                "session {} is already here",
+                package.root()
+            )));
+        }
+        store
+            .delete_session(package.root())
+            .map_err(|error| refused(error.to_string()))?;
     }
     let data = journal_path.parent().unwrap_or(Path::new("."));
     let key = repository_key(
@@ -326,6 +383,9 @@ pub(super) async fn import(journal: Option<&Path>, params: &Value) -> Result<Val
     }
     store
         .import_package(&package)
+        .map_err(|error| refused(error.to_string()))?;
+    Departures::beside(journal_path)
+        .set(&session, None)
         .map_err(|error| refused(error.to_string()))?;
     Ok(json!({"session": session, "cwd": cwd, "branch": branch, "repository": repo}))
 }

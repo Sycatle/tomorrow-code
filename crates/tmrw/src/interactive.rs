@@ -309,6 +309,19 @@ async fn hand_over(leaving: &tmrw_tui::Leaving, prompt: Option<&str>) {
         (Exit::Stop, Some(paths)) => {
             crate::daemon::sessions::stop_own(paths, &leaving.session).await;
         }
+        (Exit::Teleport, Some(_)) => {
+            if let (Some(host), Ok(dirs)) = (&leaving.teleport, tmrw_config::Dirs::from_env()) {
+                crate::teleport::run(
+                    &dirs,
+                    crate::teleport::Way::Send,
+                    Some(host),
+                    Some(&leaving.session),
+                    &mut std::io::stderr(),
+                    &mut std::io::stderr(),
+                )
+                .await;
+            }
+        }
         (Exit::Background, Some(paths)) => {
             match crate::daemon::sessions::hand_off(paths, &leaving.session, prompt, true).await {
                 Ok(done) => attached = done,

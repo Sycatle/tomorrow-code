@@ -432,6 +432,21 @@ async fn run() -> ExitCode {
             let code = args.run(&dirs, &mut io::stdout(), &mut io::stderr()).await;
             ExitCode::from(code as u8)
         }
+        Some(Command::Teleport(args)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let code = tmrw::teleport::run(
+                &dirs,
+                tmrw::teleport::Way::Send,
+                Some(&args.host),
+                args.session.as_deref(),
+                &mut io::stdout(),
+                &mut io::stderr(),
+            )
+            .await;
+            ExitCode::from(code as u8)
+        }
         Some(Command::Web(args)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
@@ -568,9 +583,34 @@ where
 
 /// A session: `-p`, or the terminal client.
 async fn session(cli: Cli) -> ExitCode {
+    if let Some(id) = cli.teleport.as_deref() {
+        if cli.resume.is_some() || cli.continue_session || cli.session_id.is_some() {
+            eprintln!(
+                "Error: --teleport cannot be combined with --resume, --continue, or --session-id"
+            );
+            return ExitCode::FAILURE;
+        }
+        let Some(dirs) = dirs() else {
+            return ExitCode::FAILURE;
+        };
+        let code = tmrw::teleport::run(
+            &dirs,
+            tmrw::teleport::Way::Bring,
+            cli.remote.as_deref(),
+            Some(id),
+            &mut io::stdout(),
+            &mut io::stderr(),
+        )
+        .await;
+        return ExitCode::from(code as u8);
+    }
     if let Some(id) = cli.resume.as_deref().filter(|id| !id.is_empty())
         && let Some(dirs) = tmrw_config::Dirs::from_env().ok()
     {
+        if let Some(message) = tmrw::teleport::frozen(&dirs, id) {
+            eprintln!("{message}");
+            return ExitCode::FAILURE;
+        }
         let paths = tmrw::daemon::DaemonPaths::from_dirs(&dirs, None);
         if let Some(message) = tmrw::daemon::sessions::running_in_background(&paths, id).await {
             eprintln!("{message}");

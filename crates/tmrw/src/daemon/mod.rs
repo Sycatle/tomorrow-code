@@ -19,7 +19,7 @@ mod routines;
 mod server;
 mod service;
 pub mod sessions;
-mod teleport;
+pub mod teleport;
 pub mod terminals;
 mod triggers;
 mod work;

@@ -94,6 +94,14 @@ pub struct Cli {
     )]
     pub resume: Option<String>,
 
+    /// Bring a session back from the host it was teleported to (with `--remote <host>`)
+    #[arg(long, value_name = "SESSION_ID")]
+    pub teleport: Option<String>,
+
+    /// The host `--teleport` brings the session back from (default: where it went)
+    #[arg(long, value_name = "HOST", requires = "teleport")]
+    pub remote: Option<String>,
+
     /// Resume the session linked to a pull request (number or URL), or pick one from a list
     #[arg(
         long,
@@ -551,6 +559,8 @@ pub enum Command {
     Daemon(crate::daemon::DaemonArgs),
     /// Add, list and remove the hosts whose daemon this one reaches over SSH
     Remote(crate::remote::RemoteArgs),
+    /// Send a session to the daemon of a host; `--teleport` brings it back
+    Teleport(crate::teleport::TeleportArgs),
     /// Open the terminal of a background session (Ctrl+Z to detach)
     Attach(crate::daemon::sessions::TargetArgs),
     /// Print the recent terminal output of a background session

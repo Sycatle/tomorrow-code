@@ -510,6 +510,7 @@ impl Connection {
             protocol::TELEPORT_IMPORT => {
                 super::teleport::import(state.journal.as_deref(), params).await
             }
+            protocol::TELEPORT_FREEZE => super::teleport::freeze(state.journal.as_deref(), params),
             method => Err(RpcError::new(
                 METHOD_NOT_FOUND,
                 format!("unknown method: {method}"),

@@ -71,6 +71,7 @@ pub async fn run(
         app.exit(),
         app.has_work(),
         app.header().session_id.clone(),
+        app.teleport_host().map(str::to_owned),
         app.lang(),
         !farewell.is_empty(),
     ))

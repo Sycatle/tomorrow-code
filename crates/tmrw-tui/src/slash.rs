@@ -37,6 +37,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Agents,
     &Clear,
     &Background,
+    &Teleport,
     &Stop,
     &Model,
     &Effort,
@@ -1089,6 +1090,30 @@ impl SlashCommand for Background {
             return;
         }
         app.leave_with(crate::host::Exit::Background);
+    }
+}
+
+/// `/teleport <host>` (`/tp`) sends the session to the daemon of a host, after the turn.
+struct Teleport;
+
+impl SlashCommand for Teleport {
+    fn name(&self) -> &'static str {
+        "teleport"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Send this session to another host; the terminal closes"
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        &["tp"]
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        match args.split_whitespace().next() {
+            Some(host) => app.leave_for(host),
+            None => app.notice(Level::Warning, "Usage: /teleport <host> (see tmrw remote add)"),
+        }
     }
 }
 

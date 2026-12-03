@@ -34,6 +34,8 @@ pub enum Exit {
     Background,
     /// The worker that runs it is stopped (`/stop`, in a background session).
     Stop,
+    /// The session goes to the daemon of another host (`/teleport`, `/tp`).
+    Teleport,
 }
 
 /// What `run` hands back when the screen closes.
@@ -43,6 +45,8 @@ pub struct Leaving {
     /// Something was still at work: leaving passes to the background when the daemon runs.
     pub working: bool,
     pub session: String,
+    /// The host `/teleport` named, when the exit is `Exit::Teleport`.
+    pub teleport: Option<String>,
     lang: tmrw_config::Lang,
     recapped: bool,
 }
@@ -52,6 +56,7 @@ impl Leaving {
         exit: Exit,
         working: bool,
         session: String,
+        teleport: Option<String>,
         lang: tmrw_config::Lang,
         recapped: bool,
     ) -> Self {
@@ -59,6 +64,7 @@ impl Leaving {
             exit,
             working,
             session,
+            teleport,
             lang,
             recapped,
         }
@@ -67,7 +73,7 @@ impl Leaving {
     /// The last line on the terminal: how to come back, `attached` when a worker has the session.
     pub fn closing(&self, attached: bool) -> Option<String> {
         match (self.exit, attached) {
-            (Exit::Stop, _) => None,
+            (Exit::Stop | Exit::Teleport, _) => None,
             (_, true) => Some(crate::narration::attach_with(self.lang, &self.session)),
             (Exit::Background, false) => {
                 Some(crate::narration::resume_with(self.lang, &self.session))

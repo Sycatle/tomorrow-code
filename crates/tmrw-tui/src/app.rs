@@ -286,6 +286,8 @@ pub struct App {
     quit: bool,
     /// How the user leaves: closing, or handing the session to the daemon.
     exit: Exit,
+    /// The host `/teleport` sends the session to.
+    teleport: Option<String>,
     /// Counts the ticks of the spinner.
     frame: usize,
     /// The `/undo` or `/diff` asked of the core, until its answer comes.
@@ -476,6 +478,7 @@ impl App {
             stopped: false,
             quit: false,
             exit: Exit::Closed,
+            teleport: None,
             frame: 0,
             busy: None,
             pager: None,
@@ -1609,6 +1612,15 @@ impl App {
     pub(crate) fn leave_with(&mut self, exit: Exit) {
         self.exit = exit;
         self.quit = true;
+    }
+
+    pub(crate) fn leave_for(&mut self, host: &str) {
+        self.teleport = Some(host.to_owned());
+        self.leave_with(Exit::Teleport);
+    }
+
+    pub fn teleport_host(&self) -> Option<&str> {
+        self.teleport.as_deref()
     }
 
     pub fn exit(&self) -> Exit {
