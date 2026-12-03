@@ -608,6 +608,19 @@ async fn run() -> ExitCode {
                 }
             }
         }
+        Some(Command::AutoMode(command)) => {
+            let Some(settings) = tmrw::auto_mode_cli::AutoModeSettings::new() else {
+                eprintln!("Error: no home directory");
+                return ExitCode::FAILURE;
+            };
+            match settings.run(&command, &mut io::stdout()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("Error: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(Command::Run(args)) => session(cli.run(args)).await,
         Some(Command::Review(args)) => session(cli.review(&args)).await,
         Some(Command::Resume(args)) => session(cli.resume_with(args)).await,

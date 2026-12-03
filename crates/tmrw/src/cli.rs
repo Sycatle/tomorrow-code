@@ -608,6 +608,9 @@ pub enum Command {
     /// List the subagent definitions, or create one
     #[command(subcommand)]
     Agent(AgentCommand),
+    /// The rules of the classifier of the auto mode: show the defaults, or drop your own
+    #[command(subcommand)]
+    AutoMode(AutoModeCommand),
     /// Run a message and exit, with the flags of `opencode run`
     Run(RunArgs),
     /// Review code without a terminal, as `codex review`: runs `/code-review` with `-p`; add
@@ -692,6 +695,14 @@ pub enum SessionCommand {
         /// The session id or name
         session: String,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AutoModeCommand {
+    /// The default rules, as JSON
+    Defaults,
+    /// Remove `autoMode` from the user's settings
+    Reset,
 }
 
 #[derive(Debug, Subcommand)]
