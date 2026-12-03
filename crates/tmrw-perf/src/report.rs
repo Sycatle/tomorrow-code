@@ -23,6 +23,7 @@ use tmrw::bench::perf::Perf;
 
 use crate::hot::{Micro, Peak};
 use crate::load::Point;
+use crate::daemon::DaemonFootprint;
 use crate::web::WebFootprint;
 
 /// Spec target: first input of `tmrw -p`, in ms.
@@ -66,6 +67,9 @@ pub struct Report {
     /// The web server's memory, idle and per client.
     #[serde(default)]
     pub web: Option<WebFootprint>,
+    /// The sessions of the real daemon, informational: it never blocks.
+    #[serde(default)]
+    pub daemon: Option<DaemonFootprint>,
     /// What the current architecture cannot measure yet, and why.
     #[serde(default)]
     pub not_measurable: Vec<String>,
@@ -462,6 +466,17 @@ pub fn render_summary(report: &Report) -> String {
             web.idle_server_kib, web.client_kib, TARGET_WEB_IDLE_KIB, TARGET_WEB_CLIENT_KIB
         );
     }
+    if let Some(daemon) = &report.daemon {
+        let _ = writeln!(
+            out,
+            "daemon: {} sessions at rest, {:.0} KiB per session (worker {:.0} KiB, daemon growth {:.0} KiB; target {} KiB, informational)",
+            daemon.sessions,
+            daemon.per_session_kib,
+            daemon.worker_kib,
+            daemon.daemon_kib,
+            TARGET_IDLE_KIB
+        );
+    }
     let _ = writeln!(
         out,
         "\nMemory per session (RssAnon growth / sessions), by turns of history:"
@@ -567,6 +582,7 @@ mod tests {
             }],
             peaks: Vec::new(),
             web: None,
+            daemon: None,
             not_measurable: Vec::new(),
             known_misses: BTreeMap::new(),
         }

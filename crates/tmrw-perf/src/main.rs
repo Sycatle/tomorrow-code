@@ -14,7 +14,7 @@ use tmrw_perf::instr::Instructions;
 use tmrw_perf::report::{
     FirstInput, Meta, Report, SCHEMA, Status, compare, render_hot, render_rows, render_summary,
 };
-use tmrw_perf::{hot, load, tool_block, web};
+use tmrw_perf::{daemon, hot, load, tool_block, web};
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
@@ -243,6 +243,10 @@ fn collect(measure: &Measure) -> Result<Report, String> {
     )?;
     eprintln!("web server");
     let web = web::run_points(measure.runs)?;
+    eprintln!("daemon sessions");
+    let daemon = daemon::run(&tmrw_bin)
+        .map_err(|error| eprintln!("daemon bench skipped: {error}"))
+        .ok();
     eprintln!("micro-benches");
     let micro = hot::run_all()?;
     let peaks = hot::peaks();
@@ -260,6 +264,7 @@ fn collect(measure: &Measure) -> Result<Report, String> {
         micro,
         peaks,
         web: Some(web),
+        daemon,
         not_measurable: not_measurable(),
         known_misses: Default::default(),
     })

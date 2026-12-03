@@ -12,9 +12,11 @@
 //! - [`report`]: the JSON report, the targets, the tolerance and the comparison;
 //! - [`tool_block`]: the size of the block of tools a request sends;
 //! - [`web`]: the memory of the web server, idle and per connected client;
+//! - [`daemon`]: the memory of 50 sessions in the real daemon, against the 10 MiB target;
 //! - [`alloc`]: the counting allocator both benches read.
 
 pub mod alloc;
+pub mod daemon;
 pub mod friction;
 pub mod hot;
 pub mod instr;
