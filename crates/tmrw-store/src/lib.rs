@@ -49,6 +49,23 @@ pub enum Error {
     Sqlite(#[from] rusqlite::Error),
 }
 
+/// A consistent copy of the journal `from` (WAL included) at `to`; nothing to copy when the
+/// journal does not exist yet.
+///
+/// # Errors
+/// The journal cannot be read or the copy cannot be written.
+pub fn copy_journal(from: &Path, to: &Path) -> Result<(), Error> {
+    if !from.exists() {
+        return Ok(());
+    }
+    let conn = Connection::open_with_flags(
+        from,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.execute("VACUUM INTO ?1", [to.to_string_lossy().as_ref()])?;
+    Ok(())
+}
+
 /// Rows are only ever inserted: triggers abort any `UPDATE` or `DELETE`. The schema version is
 /// `user_version`; a migration adds tables or columns and never rewrites rows. Version 2 adds
 /// `sessions.parent_id`, the session that launched a subagent. Version 3 adds `sessions.account`,

@@ -187,7 +187,7 @@ impl RunOptions {
             layers,
             name: cli.name.filter(|name| !name.trim().is_empty()),
             ticket: cli.ticket.filter(|ticket| !ticket.trim().is_empty()),
-            persist: !cli.no_session_persistence,
+            persist: !cli.no_session_persistence && !models.keeps_no_transcripts(),
             fork: (cli.fork_session
                 && (cli.resume.is_some() || cli.from_pr.is_some() || cli.continue_session))
                 .then(|| cli.session_id.clone()),

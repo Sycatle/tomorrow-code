@@ -23,9 +23,15 @@ pub struct ModelSettings {
     overrides: HashMap<String, String>,
     default: Option<String>,
     advisor: Option<String>,
+    cleanup_days: Option<u64>,
 }
 
 impl ModelSettings {
+    /// `cleanupPeriodDays: 0`: no transcript is kept, the session stays in memory only.
+    pub fn keeps_no_transcripts(&self) -> bool {
+        self.cleanup_days == Some(0)
+    }
+
     /// Reads the settings files of the project `root` and of the user's `config_dir`.
     pub fn read(root: &Path, config_dir: &Path) -> Self {
         let mut settings = Self::default();
@@ -40,6 +46,9 @@ impl ModelSettings {
                         .map(str::to_owned)
                         .collect(),
                 );
+            }
+            if let Some(days) = json.get("cleanupPeriodDays").and_then(Value::as_u64) {
+                settings.cleanup_days = Some(days);
             }
             if let Some(map) = json.get("modelOverrides").and_then(Value::as_object) {
                 for (model, id) in map {

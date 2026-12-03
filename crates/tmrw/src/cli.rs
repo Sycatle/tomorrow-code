@@ -609,6 +609,8 @@ pub enum Command {
     Review(ReviewArgs),
     /// Resume a session in the terminal client, as `codex resume`
     Resume(ResumeArgs),
+    /// Continue a session in a branch of its own, as `codex fork`
+    Fork(ResumeArgs),
     /// Print the completion script of a shell
     Completion {
         #[arg(value_enum, default_value_t = Shell::Bash)]
@@ -1004,6 +1006,12 @@ impl Cli {
 
     /// The session `tmrw resume` (or `exec resume`) stands for: `-c` with `--last`, else `-r` with
     /// the session, the list to pick from without one.
+    pub fn fork_with(mut self, args: ResumeArgs) -> Self {
+        self.fork_session = true;
+        self.resume_with(args)
+    }
+
+    /// The session `tmrw resume` (or `exec resume`) stands for.
     pub fn resume_with(mut self, args: ResumeArgs) -> Self {
         let ResumeArgs {
             session_id,
@@ -1480,6 +1488,7 @@ mod tests {
         match cli.command.take() {
             Some(Command::Exec(exec)) => cli.exec(exec),
             Some(Command::Resume(resume)) => cli.resume_with(resume),
+            Some(Command::Fork(fork)) => cli.fork_with(fork),
             other => panic!("{args:?} is no session: {other:?}"),
         }
     }

@@ -569,6 +569,7 @@ async fn run() -> ExitCode {
         Some(Command::Run(args)) => session(cli.run(args)).await,
         Some(Command::Review(args)) => session(cli.review(&args)).await,
         Some(Command::Resume(args)) => session(cli.resume_with(args)).await,
+        Some(Command::Fork(args)) => session(cli.fork_with(args)).await,
         Some(Command::Completion { shell }) => match Cli::completion(shell, &mut io::stdout()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
@@ -826,7 +827,16 @@ async fn session_here(cli: Cli) -> ExitCode {
         true => None,
         false => match tempfile::Builder::new().prefix("tmrw-session-").tempdir() {
             Ok(dir) => {
-                env.journal = dir.path().join("journal.db");
+                let copy = dir.path().join("journal.db");
+                // `-r`, `-c` and `--from-pr` read the sessions already on disk: the temporary
+                // journal starts as a copy of the durable one, which stays untouched.
+                if !matches!(options.session(), tmrw::options::SessionChoice::New(_)) {
+                    if let Err(error) = tmrw_store::copy_journal(&env.journal, &copy) {
+                        eprintln!("Error: cannot copy the journal to resume from: {error}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                env.journal = copy;
                 Some(dir)
             }
             Err(error) => {
