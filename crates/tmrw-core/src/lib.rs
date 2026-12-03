@@ -43,6 +43,7 @@ mod subagent;
 mod subtask;
 mod telemetry;
 mod waiting;
+mod work;
 
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -62,6 +63,7 @@ pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use chapter::chapter_text;
 pub use checkout::{Checkout, Repository};
 pub use cost::{BudgetStage, TicketBudget, TreeCost};
+pub use work::WorkEvent;
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use executor::{
     Executor, ExecutorEnd, ExecutorFactory, ExecutorSpec, RESERVED as EXECUTOR_PREFIXES, TurnIo,

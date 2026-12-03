@@ -22,6 +22,9 @@ pub(crate) const JOB_ATTACH: &str = "job.attach";
 pub(crate) const JOB_REPLY: &str = "job.reply";
 pub(crate) const JOB_STATE: &str = "job.state";
 pub(crate) const JOB_BEAT: &str = "job.beat";
+pub(crate) const WORK_WATCH: &str = "work.watch";
+pub(crate) const WORK_SYNC: &str = "work.sync";
+pub(crate) const WORK_VISIT: &str = "work.visit";
 
 /// JSON-RPC's codes, and the one of the daemon's own refusals.
 pub(crate) const METHOD_NOT_FOUND: i64 = -32601;

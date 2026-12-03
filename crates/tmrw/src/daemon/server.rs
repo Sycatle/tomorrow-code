@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 
 use super::DaemonPaths;
 use super::jobs::{Jobs, Launch, Report, short};
@@ -22,6 +22,7 @@ use super::protocol::{
     self, DaemonStatus, INVALID_REQUEST, METHOD_NOT_FOUND, Origin, REFUSED, Request, Response,
     RpcError,
 };
+use super::work::Work;
 use super::worktree;
 
 /// Why the supervisor could not start.
@@ -67,6 +68,7 @@ struct State {
     log: DaemonLog,
     stop: watch::Sender<bool>,
     jobs: Arc<Jobs>,
+    work: Work,
     connections: AtomicU64,
     /// Whether the workers outlive the daemon, as the `stop` call said.
     keep_workers: std::sync::atomic::AtomicBool,
@@ -112,6 +114,7 @@ impl Supervisor {
             paths.socket().display()
         ));
         let jobs = Jobs::open(paths.jobs());
+        let work = Work::new(paths.journal.clone(), paths.visits());
         Ok(Self {
             paths,
             _lock: lock,
@@ -123,6 +126,7 @@ impl Supervisor {
                 log,
                 stop,
                 jobs,
+                work,
                 connections: AtomicU64::new(0),
                 keep_workers: std::sync::atomic::AtomicBool::new(false),
             }),
@@ -187,6 +191,7 @@ impl Supervisor {
         };
         let _ = std::fs::remove_file(self.paths.socket());
         let keep = self.state.keep_workers.load(Ordering::Relaxed);
+        self.state.work.shutdown();
         self.state.jobs.shutdown(keep).await;
         self.state.log.line(&format!("[daemon] exit: {reason}"));
     }
@@ -229,12 +234,30 @@ impl Connection {
         let connection = state.connections.fetch_add(1, Ordering::Relaxed);
         let mut outbox = state.jobs.subscribe(connection);
         let mut lines = BufReader::new(read).lines();
+        let mut work: Option<(broadcast::Receiver<String>, Attended)> = None;
         loop {
             let line = tokio::select! {
                 line = lines.next_line() => match line {
                     Ok(Some(line)) => line,
                     _ => break,
                 },
+                Some(note) = async {
+                    match work.as_mut() {
+                        Some((events, _)) => loop {
+                            match events.recv().await {
+                                Ok(note) => break Some(note),
+                                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                                Err(broadcast::error::RecvError::Closed) => break None,
+                            }
+                        },
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if Self::send_line(&mut write, note).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
                 Some(note) = outbox.recv() => {
                     if Self::send_line(&mut write, note).await.is_err() {
                         break;
@@ -262,6 +285,9 @@ impl Connection {
                 Self::attach(&state, request, write, lines.into_inner()).await;
                 state.jobs.disconnect(connection);
                 return;
+            }
+            if request.method == protocol::WORK_WATCH && work.is_none() {
+                work = Some((state.work.subscribe(), Attended::new(state.clone())));
             }
             let (response, stop) = Self::answer(&state, connection, request).await;
             let sent = Self::send(&mut write, response).await;
@@ -390,6 +416,15 @@ impl Connection {
                 state.jobs.beat(params["id"].as_str().unwrap_or_default());
                 Ok(json!({}))
             }
+            protocol::WORK_WATCH => Self::watch(state, params),
+            protocol::WORK_SYNC => {
+                state.work.sync(params["root"].as_str().map(std::path::Path::new));
+                Ok(json!({}))
+            }
+            protocol::WORK_VISIT => params["client"]
+                .as_str()
+                .map(|client| json!({ "previous": state.work.visit(client) }))
+                .ok_or_else(|| RpcError::new(INVALID_REQUEST, "work.visit needs a client")),
             method => Err(RpcError::new(
                 METHOD_NOT_FOUND,
                 format!("unknown method: {method}"),
@@ -400,6 +435,18 @@ impl Connection {
             Err(error) => Response::error(id, error),
         };
         (response, false)
+    }
+
+    fn watch(state: &State, params: &Value) -> Result<Value, RpcError> {
+        let root = params["root"]
+            .as_str()
+            .ok_or_else(|| RpcError::new(INVALID_REQUEST, "work.watch needs a root"))?;
+        let github = params["github"].as_str().map(str::to_owned);
+        state
+            .work
+            .watch(root.into(), github)
+            .map_err(|message| RpcError::new(REFUSED, message))?;
+        Ok(json!({}))
     }
 
     fn target(state: &State, params: &Value) -> Result<String, RpcError> {
@@ -487,5 +534,21 @@ impl Connection {
         line.push('\n');
         write.write_all(line.as_bytes()).await?;
         write.flush().await
+    }
+}
+
+/// A client that watches the work: the sources are read faster while it is there.
+struct Attended(Arc<State>);
+
+impl Attended {
+    fn new(state: Arc<State>) -> Self {
+        state.work.attach();
+        Self(state)
+    }
+}
+
+impl Drop for Attended {
+    fn drop(&mut self) {
+        self.0.work.detach();
     }
 }

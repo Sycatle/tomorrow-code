@@ -12,6 +12,7 @@ mod pty;
 mod server;
 mod service;
 pub mod sessions;
+mod work;
 mod worktree;
 
 use std::io::{self, IsTerminal, Write};
@@ -74,11 +75,17 @@ pub struct DaemonPaths {
     socket: PathBuf,
     lock: PathBuf,
     log: PathBuf,
+    journal: Option<PathBuf>,
 }
 
 impl DaemonPaths {
     pub fn new(socket: PathBuf, lock: PathBuf, log: PathBuf) -> Self {
-        Self { socket, lock, log }
+        Self {
+            socket,
+            lock,
+            log,
+            journal: None,
+        }
     }
 
     /// The paths of the XDG folders; `log` replaces the default log file.
@@ -87,7 +94,14 @@ impl DaemonPaths {
             socket: dirs.daemon_socket(),
             lock: dirs.daemon_lock(),
             log: log.unwrap_or_else(|| dirs.daemon_log()),
+            journal: Some(dirs.journal()),
         }
+    }
+
+    /// The journal the work is recorded in.
+    pub fn with_journal(mut self, journal: PathBuf) -> Self {
+        self.journal = Some(journal);
+        self
     }
 
     pub fn socket(&self) -> &Path {
@@ -100,6 +114,13 @@ impl DaemonPaths {
 
     pub fn log(&self) -> &Path {
         &self.log
+    }
+
+    /// The last visit of each client, written by the daemon alone: beside the lock.
+    pub(crate) fn visits(&self) -> PathBuf {
+        self.lock
+            .parent()
+            .map_or_else(|| PathBuf::from("visits.json"), |dir| dir.join("visits.json"))
     }
 
     /// The cards of the background sessions, written by the daemon alone: beside the lock.

@@ -1,0 +1,311 @@
+//! The work in the daemon: one task per project reads its sources on a cadence (60 s while a
+//! client is attached, 5 min otherwise, at once on demand), journals what changed and tells the
+//! attached clients the deltas. The task of a project is the only writer of what it observes.
+//! The daemon also keeps the last visit of each client, for the digest.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::json;
+use tmrw_core::WorkEvent;
+use tmrw_store::{Journal, ObservedTicket, TicketObservation};
+use tmrw_work::{BacklogFile, GithubSource, Snapshot, Sync, Ticket, TicketRef, TicketSource, TicketState};
+use tokio::sync::{Notify, broadcast};
+use tokio::task::JoinHandle;
+
+/// How often the sources are read while a client is attached, and when none is.
+const ATTACHED_EVERY: Duration = Duration::from_secs(60);
+const IDLE_EVERY: Duration = Duration::from_secs(300);
+
+/// The tickets one journal page returns.
+const PAGE: usize = 1000;
+
+/// The synchronisation of the projects and the visits of the clients.
+#[derive(Debug)]
+pub(super) struct Work {
+    journal: Option<PathBuf>,
+    visits: Visits,
+    projects: Mutex<HashMap<PathBuf, Project>>,
+    events: broadcast::Sender<String>,
+    attached: Arc<AtomicUsize>,
+}
+
+#[derive(Debug)]
+struct Project {
+    now: Arc<Notify>,
+    task: JoinHandle<()>,
+}
+
+impl Work {
+    pub(super) fn new(journal: Option<PathBuf>, visits: PathBuf) -> Self {
+        Self {
+            journal,
+            visits: Visits(visits),
+            projects: Mutex::new(HashMap::new()),
+            events: broadcast::channel(256).0,
+            attached: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    /// The deltas, as notification lines.
+    pub(super) fn subscribe(&self) -> broadcast::Receiver<String> {
+        self.events.subscribe()
+    }
+
+    /// A client is attached: the sources are read faster until it goes.
+    pub(super) fn attach(&self) {
+        self.attached.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(super) fn detach(&self) {
+        self.attached.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    /// Starts the task of the project at `root`, or reads it again at once if it runs.
+    pub(super) fn watch(&self, root: PathBuf, github: Option<String>) -> Result<(), String> {
+        let journal = self
+            .journal
+            .clone()
+            .ok_or("the daemon has no journal to record the work in")?;
+        let mut projects = self.lock();
+        if let Some(project) = projects.get(&root) {
+            project.now.notify_one();
+            return Ok(());
+        }
+        let now = Arc::new(Notify::new());
+        let task = tokio::spawn(
+            Synchroniser {
+                root: root.clone(),
+                github,
+                journal,
+                events: self.events.clone(),
+                attached: self.attached.clone(),
+                now: now.clone(),
+            }
+            .run(),
+        );
+        projects.insert(root, Project { now, task });
+        Ok(())
+    }
+
+    /// Reads the sources of `root`, or of every project, at once.
+    pub(super) fn sync(&self, root: Option<&Path>) {
+        for (path, project) in self.lock().iter() {
+            if root.is_none_or(|root| root == path) {
+                project.now.notify_one();
+            }
+        }
+    }
+
+    /// Records a visit of `client` and returns the one before it, in ms since the epoch.
+    pub(super) fn visit(&self, client: &str) -> Option<i64> {
+        self.visits.record(client)
+    }
+
+    pub(super) fn shutdown(&self) {
+        for (_, project) in self.lock().drain() {
+            project.task.abort();
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Project>> {
+        self.projects
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// The last visit of each client, in a file beside the daemon's lock.
+#[derive(Debug)]
+struct Visits(PathBuf);
+
+impl Visits {
+    fn record(&self, client: &str) -> Option<i64> {
+        let mut visits: BTreeMap<String, i64> = std::fs::read_to_string(&self.0)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let previous = visits.insert(client.to_owned(), now_ms());
+        if let Ok(text) = serde_json::to_string(&visits) {
+            let _ = std::fs::write(&self.0, text);
+        }
+        previous
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as i64)
+}
+
+/// What a source remembers between two readings.
+#[derive(Default)]
+struct Memory {
+    sync: Sync,
+    last: Vec<Ticket>,
+    objectives: Option<Vec<String>>,
+}
+
+/// The task of one project.
+struct Synchroniser {
+    root: PathBuf,
+    github: Option<String>,
+    journal: PathBuf,
+    events: broadcast::Sender<String>,
+    attached: Arc<AtomicUsize>,
+    now: Arc<Notify>,
+}
+
+impl Synchroniser {
+    async fn run(self) {
+        let mut backlog = BacklogFile::locate(&self.root, None);
+        if let (Some(file), Ok(journal)) = (backlog.as_mut(), Journal::open(&self.journal)) {
+            let id = TicketSource::id(file).to_owned();
+            file.remember(remembered(&journal, &id).iter().filter_map(ticket).collect());
+        }
+        let mut github = self.github.clone().map(GithubSource::new);
+        let mut memories: HashMap<String, Memory> = HashMap::new();
+        loop {
+            if let Some(source) = backlog.as_mut() {
+                self.read(source, &mut memories).await;
+            }
+            if let Some(source) = github.as_mut() {
+                self.read(source, &mut memories).await;
+            }
+            let every = if self.attached.load(Ordering::Relaxed) > 0 {
+                ATTACHED_EVERY
+            } else {
+                IDLE_EVERY
+            };
+            tokio::select! {
+                () = tokio::time::sleep(every) => {}
+                () = self.now.notified() => {}
+            }
+        }
+    }
+
+    async fn read(&self, source: &mut impl TicketSource, memories: &mut HashMap<String, Memory>) {
+        let id = source.id().to_owned();
+        let events = match source.snapshot().await {
+            Ok(snapshot) => {
+                let memory = memories.entry(id.clone()).or_default();
+                record(&self.journal, &id, &snapshot, memory).unwrap_or_else(|message| {
+                    vec![WorkEvent::SyncFailed { source: id, message }]
+                })
+            }
+            Err(error) => vec![WorkEvent::SyncFailed {
+                source: id,
+                message: error.to_string(),
+            }],
+        };
+        for event in events {
+            let line = json!({ "jsonrpc": "2.0", "method": "work", "params": event });
+            let _ = self.events.send(line.to_string());
+        }
+    }
+}
+
+/// Journals what changed in `snapshot` and returns the deltas.
+fn record(
+    path: &Path,
+    source: &str,
+    snapshot: &Snapshot,
+    memory: &mut Memory,
+) -> Result<Vec<WorkEvent>, String> {
+    let journal = Journal::open(path).map_err(|error| error.to_string())?;
+    let stored: HashMap<String, TicketObservation> = remembered(&journal, source)
+        .into_iter()
+        .map(|row| (row.ticket.reference.clone(), row.ticket))
+        .collect();
+    let changes = memory.sync.compare(snapshot, &memory.last);
+    let mut events = Vec::new();
+    for conflict in changes.conflicts {
+        events.push(WorkEvent::TicketConflict {
+            source: source.to_owned(),
+            reference: conflict.reference.to_string(),
+            title: conflict.title,
+            written: conflict.written.as_str().to_owned(),
+            seen: conflict.seen.as_str().to_owned(),
+        });
+    }
+    for ticket in changes.observed {
+        let seen = observation(source, &ticket);
+        let before = stored.get(&seen.reference);
+        if before == Some(&seen) {
+            continue;
+        }
+        journal
+            .record_ticket_observation(&seen)
+            .map_err(|error| error.to_string())?;
+        events.push(WorkEvent::TicketChanged {
+            source: source.to_owned(),
+            reference: seen.reference,
+            title: seen.title,
+            state: seen.state,
+            previous: before.map(|before| before.state.clone()),
+        });
+    }
+    let objectives: Vec<String> = snapshot
+        .objectives()
+        .iter()
+        .map(|objective| objective.name().to_owned())
+        .collect();
+    if memory.objectives.as_ref().is_some_and(|before| *before != objectives) {
+        events.push(WorkEvent::ObjectivesChanged {
+            source: source.to_owned(),
+            objectives: objectives.clone(),
+        });
+    }
+    memory.objectives = Some(objectives);
+    memory.last = snapshot.tickets().to_vec();
+    Ok(events)
+}
+
+fn observation(source: &str, ticket: &Ticket) -> TicketObservation {
+    TicketObservation {
+        source: source.to_owned(),
+        reference: ticket.reference().to_string(),
+        title: ticket.title().to_owned(),
+        state: ticket.state().as_str().to_owned(),
+        objective: ticket.objective().map(str::to_owned),
+        parent: ticket.parent().map(ToString::to_string),
+        labels: ticket.labels().to_vec(),
+        assignee: ticket.assignee().map(str::to_owned),
+        url: ticket.url().map(str::to_owned),
+        source_updated_at: None,
+    }
+}
+
+/// The last state the journal saw of each ticket of `source`.
+fn remembered(journal: &Journal, source: &str) -> Vec<ObservedTicket> {
+    let mut all = Vec::new();
+    let mut after: Option<String> = None;
+    while let Ok(page) = journal.latest_tickets(source, after.as_deref(), PAGE) {
+        let Some(last) = page.last() else { break };
+        after = Some(last.ticket.reference.clone());
+        let full = page.len() == PAGE;
+        all.extend(page);
+        if !full {
+            break;
+        }
+    }
+    all
+}
+
+/// A ticket of the journal, as the source gave it, for the backlog to match edited lines against.
+fn ticket(row: &ObservedTicket) -> Option<Ticket> {
+    let observed = &row.ticket;
+    let mut ticket = Ticket::new(
+        TicketRef::parse(&observed.reference)?,
+        observed.title.clone(),
+        TicketState::parse(&observed.state)?,
+    );
+    if let Some(objective) = &observed.objective {
+        ticket = ticket.in_objective(objective.clone());
+    }
+    Some(ticket)
+}
