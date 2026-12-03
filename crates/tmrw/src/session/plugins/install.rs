@@ -624,6 +624,7 @@ impl PluginSource {
             Some(version) => format!("{package}@{version}"),
             None => package.to_owned(),
         };
+        confirm(&format!("npm pack {spec}"))?;
         let mut pack = Command::new("npm");
         pack.args(["pack", "--silent", "--pack-destination"])
             .arg(temp.path())
@@ -664,6 +665,7 @@ impl PluginSource {
     }
 
     fn cloned(url: &str, reference: Option<&str>) -> Result<Self, String> {
+        confirm(&format!("git clone {url}"))?;
         let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
         let dir = temp.path().join("plugin");
         clone(url, &dir, &[])?;
@@ -687,6 +689,24 @@ impl Drop for Staged {
 }
 
 /// Whether `text` is one plain path component: not empty, no separator, not `.` nor `..`.
+/// Asks on the terminal whether the command that fetches a plugin may run; without a terminal
+/// nobody can answer, and it runs.
+fn confirm(command: &str) -> Result<(), String> {
+    use std::io::{IsTerminal, Write};
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() {
+        return Ok(());
+    }
+    eprint!("This plugin is installed by running `{command}`. Run it? [y/N] ");
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    stdin.read_line(&mut answer).map_err(|error| error.to_string())?;
+    match answer.trim().to_lowercase().as_str() {
+        "y" | "yes" => Ok(()),
+        _ => Err("Installation cancelled: the install command was not confirmed".into()),
+    }
+}
+
 /// The value of a required `userConfig` option asked on the terminal; `None` when nobody can
 /// answer (no terminal) or the answer is empty.
 fn ask_option(id: &str, key: &str, option: &Value) -> Option<Node> {
