@@ -466,6 +466,8 @@ pub enum Command {
     Audit(crate::audit::AuditArgs),
     /// Open the web client on this machine through a one-time pairing link; `pair` pairs a phone
     Web(crate::web_pair::WebArgs),
+    /// Add, list, remove and run the routines of the project
+    Schedule(crate::schedule_cli::ScheduleArgs),
     /// Queue a message for a live session, delivered at its next safe point
     Queue(crate::queue::QueueArgs),
     /// Run and control the supervisor of background sessions
