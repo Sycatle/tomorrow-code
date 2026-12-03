@@ -69,13 +69,20 @@ pub(crate) struct SessionWorktrees {
     service: Worktrees,
     entered: Arc<Mutex<HashMap<String, Entered>>>,
     shown: Arc<Mutex<Option<PathBuf>>>,
+    /// Its tasks run in the worktree: they decide whether it can be removed.
+    background: Arc<tmrw_tools::Background>,
 }
 
 impl SessionWorktrees {
-    pub(crate) fn new(permissions: Permissions, service: Worktrees) -> Self {
+    pub(crate) fn new(
+        permissions: Permissions,
+        service: Worktrees,
+        background: Arc<tmrw_tools::Background>,
+    ) -> Self {
         Self {
             permissions,
             service,
+            background,
             entered: Arc::default(),
             shown: Arc::default(),
         }
@@ -267,6 +274,14 @@ impl SessionWorktrees {
                 back.display()
             ));
         };
+        let running = self.background.running(&session);
+        if running > 0 {
+            return Err(format!(
+                "{running} background task(s) may still be running in this worktree. Wait for \
+                 them to finish or stop them, then try again \u{2014} or use action: \"keep\" \
+                 to preserve the worktree."
+            ));
+        }
         let (files, commits) = work(&path, &base).await;
         let work = described(files, commits);
         if !input.discard_changes && !work.is_empty() {

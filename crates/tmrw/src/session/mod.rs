@@ -988,7 +988,11 @@ impl Harness {
             tmrw_worktree::WorktreeSettings::load(&project_root, home.as_deref()),
         );
         let session_worktrees =
-            worktree::SessionWorktrees::new(permissions.clone(), worktrees.clone());
+            worktree::SessionWorktrees::new(
+                permissions.clone(),
+                worktrees.clone(),
+                services.background(),
+            );
         services.deferred().add([
             Arc::new(Guarded::new(session_worktrees.enter_tool(), &guard)) as Arc<dyn Tool>,
             Arc::new(Guarded::new(session_worktrees.exit_tool(), &guard)),
