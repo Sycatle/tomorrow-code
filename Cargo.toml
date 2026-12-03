@@ -79,7 +79,6 @@ tmrw-policy = { path = "crates/tmrw-policy" }
 tmrw-provider = { path = "crates/tmrw-provider" }
 tmrw-repl = { path = "crates/tmrw-repl" }
 tmrw-sandbox = { path = "crates/tmrw-sandbox" }
-tmrw-schedule = { path = "crates/tmrw-schedule" }
 tmrw-store = { path = "crates/tmrw-store" }
 tmrw-tools = { path = "crates/tmrw-tools" }
 tmrw-tui = { path = "crates/tmrw-tui" }

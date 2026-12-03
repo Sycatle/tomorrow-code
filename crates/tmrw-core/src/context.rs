@@ -28,8 +28,8 @@ use tmrw_provider::{
 
 use crate::agent::{Closed, MAX_TOKENS, Session};
 use crate::history::{Abandoned, History, MaskPlan};
-use crate::hooked::SessionStart;
 use crate::outputs::OutputRoom;
+use crate::hooked::SessionStart;
 use crate::{CompactTrigger, ContextEdit, Event};
 
 /// Message of the error of a compaction asked of a conversation with nothing to summarize.
@@ -777,9 +777,7 @@ impl Session {
             }
             self.hooks.post_compact(name, || summary).await;
             let model = self.model.clone();
-            self.hooks
-                .session_start(SessionStart::Compact, &model)
-                .await;
+            self.hooks.session_start(SessionStart::Compact, &model).await;
         }
         Ok(compacted)
     }

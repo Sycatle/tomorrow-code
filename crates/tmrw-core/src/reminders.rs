@@ -46,46 +46,6 @@ impl Reminders for Critical {
     }
 }
 
-/// Two sets of reminders, `first`'s told first, in one system message.
-pub(crate) struct Both(pub(crate) Box<dyn Reminders>, pub(crate) Box<dyn Reminders>);
-
-impl Both {
-    /// The reminders of `first` and `second`, whichever there are.
-    pub(crate) fn of(
-        first: Option<Box<dyn Reminders>>,
-        second: Option<Box<dyn Reminders>>,
-    ) -> Option<Box<dyn Reminders>> {
-        match (first, second) {
-            (Some(first), Some(second)) => Some(Box::new(Self(first, second))),
-            (first, second) => first.or(second),
-        }
-    }
-}
-
-impl Reminders for Both {
-    fn after(&mut self, step: Step<'_>) -> Option<String> {
-        match (self.0.after(step), self.1.after(step)) {
-            (Some(first), Some(second)) => Some(format!("{first}\n\n{second}")),
-            (first, second) => first.or(second),
-        }
-    }
-
-    fn called(&mut self, id: &str, tool: &str, input: &serde_json::Value) {
-        self.0.called(id, tool, input);
-        self.1.called(id, tool, input);
-    }
-
-    fn answered(&mut self, results: &[tmrw_provider::ContentBlock]) {
-        self.0.answered(results);
-        self.1.answered(results);
-    }
-
-    fn summarized(&mut self) {
-        self.0.summarized();
-        self.1.summarized();
-    }
-}
-
 /// What a conversation that opens holds of its past, in order, for its reminders to take up
 /// where they were (`--continue`, `--resume`).
 #[derive(Debug, Clone, PartialEq, Eq)]

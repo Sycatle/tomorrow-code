@@ -311,7 +311,6 @@ impl SessionPlan {
         let (id, history) = self.begin(env.account.as_deref(), boards)?;
         let writer = Writer::start(&env.journal)
             .map_err(|error| format!("cannot open the journal: {error}"))?;
-        crate::retention::schedule(&writer, &env.cwd, &env.vars, &env.journal);
         Ok(Opened {
             id,
             writer,

@@ -27,18 +27,19 @@ pub(super) fn parse(text: &str) -> (Vec<Objective>, Vec<Line>) {
     let mut fingerprints = HashSet::new();
     let mut fence = false;
 
-    let mut finish =
-        |pending: Option<Pending>, lines: &mut Vec<Line>, open: &mut Vec<(usize, TicketRef)>| {
-            let Some(item) = pending else { return };
-            let ticket = item.into_ticket(&mut cited, &mut fingerprints);
-            open.retain(|(indent, _)| *indent < ticket.0);
-            let mut line = ticket.1;
-            if let Some((_, parent)) = open.last() {
-                line.ticket = line.ticket.under(parent.clone());
-            }
-            open.push((ticket.0, line.ticket.reference().clone()));
-            lines.push(line);
-        };
+    let mut finish = |pending: Option<Pending>,
+                      lines: &mut Vec<Line>,
+                      open: &mut Vec<(usize, TicketRef)>| {
+        let Some(item) = pending else { return };
+        let ticket = item.into_ticket(&mut cited, &mut fingerprints);
+        open.retain(|(indent, _)| *indent < ticket.0);
+        let mut line = ticket.1;
+        if let Some((_, parent)) = open.last() {
+            line.ticket = line.ticket.under(parent.clone());
+        }
+        open.push((ticket.0, line.ticket.reference().clone()));
+        lines.push(line);
+    };
 
     for raw in text.lines() {
         let trimmed = raw.trim_start();
@@ -197,9 +198,7 @@ fn checkbox(line: &str) -> Option<(bool, &str)> {
 }
 
 fn is_list_item(line: &str) -> bool {
-    ["- ", "* ", "+ "]
-        .iter()
-        .any(|bullet| line.starts_with(bullet))
+    ["- ", "* ", "+ "].iter().any(|bullet| line.starts_with(bullet))
         || line
             .split_once(". ")
             .is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))

@@ -9,7 +9,7 @@ use std::time::Duration;
 /// A client builder for an adapter, with the authorities and the client certificate of the
 /// environment. A file that cannot be read or parsed is left out with a warning: the requests
 /// then fail as they would have.
-pub fn client() -> reqwest::ClientBuilder {
+pub(crate) fn client() -> reqwest::ClientBuilder {
     let mut builder = reqwest::Client::builder().connect_timeout(Duration::from_secs(30));
     if let Some(path) = var("NODE_EXTRA_CA_CERTS") {
         match std::fs::read(&path)
@@ -25,14 +25,10 @@ pub fn client() -> reqwest::ClientBuilder {
             Err(error) => tracing::warn!(path, %error, "NODE_EXTRA_CA_CERTS left out"),
         }
     }
-    if let (Some(cert), Some(key)) = (
-        var("CLAUDE_CODE_CLIENT_CERT"),
-        var("CLAUDE_CODE_CLIENT_KEY"),
-    ) {
+    if let (Some(cert), Some(key)) = (var("CLAUDE_CODE_CLIENT_CERT"), var("CLAUDE_CODE_CLIENT_KEY"))
+    {
         if var("CLAUDE_CODE_CLIENT_KEY_PASSPHRASE").is_some() {
-            tracing::warn!(
-                "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE: an encrypted key is not read, decrypt it first"
-            );
+            tracing::warn!("CLAUDE_CODE_CLIENT_KEY_PASSPHRASE: an encrypted key is not read, decrypt it first");
         }
         match [cert, key]
             .iter()

@@ -15,13 +15,8 @@ pub struct Script {
 impl Script {
     /// `timeout_ms` above the maximum is brought down to it.
     pub fn new(code: impl Into<String>, timeout_ms: Option<u64>) -> Self {
-        let timeout = timeout_ms.map_or(DEFAULT_TIMEOUT, |ms| {
-            Duration::from_millis(ms).min(MAX_TIMEOUT)
-        });
-        Self {
-            code: code.into(),
-            timeout,
-        }
+        let timeout = timeout_ms.map_or(DEFAULT_TIMEOUT, |ms| Duration::from_millis(ms).min(MAX_TIMEOUT));
+        Self { code: code.into(), timeout }
     }
 
     pub fn code(&self) -> &str {
@@ -40,10 +35,7 @@ mod tests {
     #[test]
     fn timeout_defaults_and_is_capped() {
         assert_eq!(Script::new("1", None).timeout(), DEFAULT_TIMEOUT);
-        assert_eq!(
-            Script::new("1", Some(5)).timeout(),
-            Duration::from_millis(5)
-        );
+        assert_eq!(Script::new("1", Some(5)).timeout(), Duration::from_millis(5));
         assert_eq!(Script::new("1", Some(10_000_000)).timeout(), MAX_TIMEOUT);
     }
 }

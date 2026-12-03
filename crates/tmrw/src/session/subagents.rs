@@ -19,7 +19,8 @@ use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Background, Bash, CALLER, Checkpointed, Checkpoints,
     DeferredTools, Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Isolation,
     KeptWorktree, Lsp, LspDiagnostics, LspShown, Monitor, NotebookEdit, Preloaded, Read, Repl,
-    ReplTools, SendMessage, Shells, Skill, Skills, SubagentRun, SubagentRunner, Task, TaskBoards,
+    ReplTools, ReportFindings, SendMessage, Shells, Skill, Skills, SubagentRun, SubagentRunner,
+    Task, TaskBoards,
     TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry,
     WebFetch, WebSearch, agents_of_json, load_agents,
 };
@@ -75,8 +76,6 @@ pub struct Target {
     pub glob: Glob,
     /// The user's configuration folder, where an agent of `memory: user` keeps its memory.
     pub config_dir: Option<PathBuf>,
-    /// The plan files of the session: a subagent in plan mode has its own.
-    pub plans: Arc<super::planning::Plans>,
     /// `LSP` over the language servers of the plugins; `None` when they declare none.
     pub lsp: Option<Lsp>,
     /// Code Mode: the main conversation's one tool is `REPL`, whose scripts call the others.
@@ -267,13 +266,16 @@ pub fn registry(
         servers: AgentServers::default(),
         worktrees: AgentWorktrees::default(),
         lsp: target.lsp.as_ref().map(Lsp::diagnostics),
-        plans: Some(target.plans),
     });
     // Deferred as in Claude Code: a monitor runs its script as Bash runs a command, in the same
     // sandbox and shells, and changes files as Bash may.
     services.deferred().add([Arc::new(
         host.changing(Monitor::new(host.bash.clone(), shells.clone())),
     ) as Arc<dyn Tool>]);
+    // Deferred as in Claude Code: a code review reports its findings to the host through it.
+    services
+        .deferred()
+        .add([Arc::new(Guarded::new(ReportFindings::new(), guard)) as Arc<dyn Tool>]);
     // Deferred too, and offered only when a plugin declares a language server, as in Claude
     // Code; the main conversation and the subagents share the servers.
     if let Some(lsp) = target.lsp {
@@ -289,7 +291,6 @@ pub fn registry(
         defaults: SubagentDefaults::default(),
         context: None,
         framing: None,
-        plans: None,
         ..(*host).clone()
     });
     target.judge.install(Subagents::new(
@@ -441,8 +442,6 @@ struct Host {
     worktrees: AgentWorktrees,
     /// The language servers the edits are shown to.
     lsp: Option<LspDiagnostics>,
-    /// The plan files, which a subagent in plan mode is told of.
-    plans: Option<Arc<super::planning::Plans>>,
 }
 
 impl Host {
@@ -626,14 +625,6 @@ impl SubagentHost for Host {
         Some(framing.subagent_system(model, Opening::Environment))
     }
 
-    fn reminders(&self, child: &str) -> Option<Box<dyn tmrw_core::Reminders>> {
-        let plans = self.plans.clone()?;
-        Some(Box::new(super::planning::SubagentPlanReminders::new(
-            plans,
-            child.to_owned(),
-        )))
-    }
-
     fn memory(&self, agent: &AgentDef) -> Option<String> {
         let scope = agent.memory?;
         let dir = scope.dir(&agent.name, self.config_dir.as_deref(), &self.cwd)?;
@@ -706,10 +697,7 @@ impl SubagentHost for Host {
             let Some(config) = agent.own_servers() else {
                 return Vec::new();
             };
-            let mut settings = Settings::new(
-                self.cwd.clone(),
-                tmrw_config::Env::from_process().into_vars(),
-            );
+            let mut settings = Settings::new(self.cwd.clone(), tmrw_config::Env::from_process().into_vars());
             settings.config = vec![config.to_string()];
             settings.strict = true;
             let manager = match Manager::start(settings).await {

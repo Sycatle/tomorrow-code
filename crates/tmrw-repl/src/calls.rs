@@ -26,10 +26,7 @@ pub(crate) struct CallLog(Vec<Call>);
 
 impl CallLog {
     pub(crate) fn start(&mut self, tool: &str) -> usize {
-        self.0.push(Call {
-            tool: tool.to_owned(),
-            state: State::Running,
-        });
+        self.0.push(Call { tool: tool.to_owned(), state: State::Running });
         self.0.len() - 1
     }
 
@@ -62,12 +59,7 @@ impl CallLog {
         }
         let mut lines = vec!["Tool calls the script started, in order:".to_owned()];
         for (index, call) in self.0.iter().take(LISTED).enumerate() {
-            lines.push(format!(
-                "{}. {}{}",
-                index + 1,
-                call.tool,
-                Self::describe(&call.state)
-            ));
+            lines.push(format!("{}. {}{}", index + 1, call.tool, Self::describe(&call.state)));
         }
         let rest = &self.0[self.0.len().min(LISTED)..];
         if rest.is_empty() {
@@ -146,10 +138,7 @@ mod tests {
 
     #[test]
     fn reports_each_call_state() {
-        assert_eq!(
-            CallLog::default().report(),
-            "The script had not started any tool calls."
-        );
+        assert_eq!(CallLog::default().report(), "The script had not started any tool calls.");
         let mut log = CallLog::default();
         let read = log.start("Read");
         log.finish(read, &json!("abc"));
@@ -157,9 +146,7 @@ mod tests {
         log.decline(bash);
         log.start("Grep");
         let report = log.report();
-        assert!(report.starts_with(
-            "Tool calls the script started, in order:\n1. Read finished. It returned:\nabc\n"
-        ));
+        assert!(report.starts_with("Tool calls the script started, in order:\n1. Read finished. It returned:\nabc\n"));
         assert!(report.contains("2. Bash did not run. The user declined it."));
         assert!(report.contains("3. Grep was still running when the script stopped."));
         assert!(report.ends_with("That is every tool call the script started."));

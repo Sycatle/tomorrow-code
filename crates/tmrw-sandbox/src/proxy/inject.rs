@@ -111,16 +111,15 @@ impl Swaps {
         loop {
             let read = match held.is_empty() {
                 true => reader.read(&mut buffer).await?,
-                false => {
-                    match timeout(Duration::from_millis(100), reader.read(&mut buffer)).await {
-                        Ok(read) => read?,
-                        Err(_) => {
-                            writer.write_all(&held).await?;
-                            held.clear();
-                            continue;
-                        }
+                false => match timeout(Duration::from_millis(100), reader.read(&mut buffer)).await
+                {
+                    Ok(read) => read?,
+                    Err(_) => {
+                        writer.write_all(&held).await?;
+                        held.clear();
+                        continue;
                     }
-                }
+                },
             };
             if read == 0 {
                 writer.write_all(&held).await?;

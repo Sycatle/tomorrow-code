@@ -771,6 +771,26 @@ pub enum Block {
     Step {
         step: Step,
     },
+    /// The findings of a code review, most severe first.
+    Findings {
+        findings: Vec<Finding>,
+    },
+}
+
+/// One finding of a code review.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Finding {
+    pub file: String,
+    pub line: Option<u32>,
+    pub summary: String,
+    pub failure_scenario: String,
+    /// Compact label: the short summary, or the first line of the summary.
+    pub label: String,
+    pub severity: Option<String>,
+    pub verdict: Option<String>,
+    /// What became of it after `--fix`.
+    pub outcome: Option<String>,
 }
 
 /// Closing summary of a turn: what changed, what is proven, time and cost.

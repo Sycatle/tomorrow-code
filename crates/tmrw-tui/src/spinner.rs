@@ -7,61 +7,14 @@ use serde_json::Value;
 
 /// Claude Code's verbs, for a wait the session cannot explain.
 const VERBS: &[&str] = &[
-    "Accomplishing",
-    "Actioning",
-    "Actualizing",
-    "Baking",
-    "Brewing",
-    "Calculating",
-    "Cerebrating",
-    "Churning",
-    "Clauding",
-    "Coalescing",
-    "Cogitating",
-    "Computing",
-    "Conjuring",
-    "Considering",
-    "Cooking",
-    "Crafting",
-    "Creating",
-    "Crunching",
-    "Deliberating",
-    "Determining",
-    "Doing",
-    "Effecting",
-    "Finagling",
-    "Forging",
-    "Forming",
-    "Generating",
-    "Hatching",
-    "Herding",
-    "Honking",
-    "Hustling",
-    "Ideating",
-    "Inferring",
-    "Manifesting",
-    "Marinating",
-    "Moseying",
-    "Mulling",
-    "Mustering",
-    "Musing",
-    "Noodling",
-    "Percolating",
-    "Pondering",
-    "Processing",
-    "Puttering",
-    "Reticulating",
-    "Ruminating",
-    "Schlepping",
-    "Shucking",
-    "Simmering",
-    "Smooshing",
-    "Spinning",
-    "Stewing",
-    "Synthesizing",
-    "Thinking",
-    "Transmuting",
-    "Vibing",
+    "Accomplishing", "Actioning", "Actualizing", "Baking", "Brewing", "Calculating",
+    "Cerebrating", "Churning", "Clauding", "Coalescing", "Cogitating", "Computing", "Conjuring",
+    "Considering", "Cooking", "Crafting", "Creating", "Crunching", "Deliberating", "Determining",
+    "Doing", "Effecting", "Finagling", "Forging", "Forming", "Generating", "Hatching", "Herding",
+    "Honking", "Hustling", "Ideating", "Inferring", "Manifesting", "Marinating", "Moseying",
+    "Mulling", "Mustering", "Musing", "Noodling", "Percolating", "Pondering", "Processing",
+    "Puttering", "Reticulating", "Ruminating", "Schlepping", "Shucking", "Simmering",
+    "Smooshing", "Spinning", "Stewing", "Synthesizing", "Thinking", "Transmuting", "Vibing",
     "Working",
 ];
 
@@ -214,10 +167,7 @@ mod tests {
     fn verbs_and_tips_follow_the_settings_of_claude_code() {
         let spinner = Spinner::default()
             .with_verbs(Some(&json!({ "mode": "replace", "verbs": ["Shipping"] })))
-            .with_tips(
-                true,
-                Some(&json!({ "tips": ["Mine"], "excludeDefault": true })),
-            );
+            .with_tips(true, Some(&json!({ "tips": ["Mine"], "excludeDefault": true })));
         assert_eq!(spinner.verb(7, false), Some("Shipping"));
         assert_eq!(spinner.tip(3), Some("Mine"));
         assert_eq!(Spinner::default().with_tips(false, None).tip(0), None);

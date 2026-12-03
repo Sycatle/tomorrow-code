@@ -172,10 +172,8 @@ pub trait InboxStore: Send + Sync {
     /// first).
     fn pending(&self, after: u64, limit: usize) -> BoxFuture<'static, Result<InboxPage, String>>;
     /// The entries of `session` that wait.
-    fn pending_of(
-        &self,
-        session: &SessionId,
-    ) -> BoxFuture<'static, Result<Vec<InboxEntry>, String>>;
+    fn pending_of(&self, session: &SessionId)
+    -> BoxFuture<'static, Result<Vec<InboxEntry>, String>>;
     /// At most `limit` entries that wait and whose due date is `now` or before.
     fn due(&self, now: i64, limit: usize) -> BoxFuture<'static, Result<Vec<InboxEntry>, String>>;
 }
@@ -306,9 +304,7 @@ impl Inbox {
 pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| {
-            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
-        })
+        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
 }
 
 #[cfg(test)]
@@ -459,7 +455,10 @@ mod tests {
         let inbox = Inbox::new(Arc::new(Memory::default()));
         inbox.park(question("s1", None, true)).await.unwrap();
         let other = inbox.park(question("s2", None, true)).await.unwrap();
-        let cancelled = inbox.cancel_session(&SessionId("s1".into())).await.unwrap();
+        let cancelled = inbox
+            .cancel_session(&SessionId("s1".into()))
+            .await
+            .unwrap();
         assert_eq!(cancelled.len(), 1);
         assert_eq!(cancelled[0].state, InboxState::Cancelled);
         let waiting = inbox.pending(0).await.unwrap();

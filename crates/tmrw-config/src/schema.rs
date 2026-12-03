@@ -436,13 +436,7 @@ impl Setting {
                     from.push(at);
                 }
                 (Kind::List, Some(Value::Array(into)), Value::Array(items)) => {
-                    into.extend(
-                        items
-                            .iter()
-                            .filter(|item| !into.contains(item))
-                            .cloned()
-                            .collect::<Vec<_>>(),
-                    );
+                    into.extend(items.iter().filter(|item| !into.contains(item)).cloned().collect::<Vec<_>>());
                     from.push(at);
                 }
                 _ => {
@@ -476,7 +470,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 23] = [
+static SETTINGS: [Setting; 22] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -627,26 +621,6 @@ static SETTINGS: [Setting; 23] = [
              `tmrw doctor` alerte si la mémoire disponible passe dessous. `auto` : 10 % de la RAM.",
             "Memory left to the system: subagents do not use beyond it, and `tmrw doctor` warns \
              when the available memory falls below it. `auto`: 10% of the RAM.",
-        ),
-    ),
-    Setting::new(
-        "cleanupPeriodDays",
-        Group::Advanced,
-        Kind::Integer {
-            min: 1,
-            max: 36_500,
-            default: 90,
-        },
-        USER,
-        Localized::new("Rétention du journal (jours)", "Journal retention (days)"),
-        Localized::new(
-            "Les sessions inactives depuis plus longtemps sont supprimées du journal au démarrage, \
-             une fois par jour ; leurs coûts restent dans les métriques agrégées. Le \
-             `cleanupPeriodDays` des réglages de Claude Code s'applique aussi, celui des réglages \
-             managés l'emporte.",
-            "Sessions idle for longer are deleted from the journal at startup, once a day; their \
-             costs stay in the aggregated metrics. Claude Code's `cleanupPeriodDays` setting \
-             applies too, the managed one wins.",
         ),
     ),
     Setting::new(

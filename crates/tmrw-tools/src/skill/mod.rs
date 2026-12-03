@@ -5,8 +5,8 @@
 //! ([`Skills::expand`]).
 
 mod arrivals;
-mod body;
 pub mod bundled;
+mod body;
 mod overrides;
 mod plugin;
 mod preload;
@@ -211,9 +211,7 @@ impl SkillDef {
 
     /// What the `/` menu says of it: its `menu-description`, else its description.
     pub fn menu_description(&self) -> &str {
-        self.menu_description
-            .as_deref()
-            .unwrap_or(&self.description)
+        self.menu_description.as_deref().unwrap_or(&self.description)
     }
 
     /// Whether it ships in the binary.
@@ -608,18 +606,7 @@ impl Skills {
     /// ([`Skills::untold`]).
     pub fn serve(&self, server: &str, defs: Vec<SkillDef>) {
         if let Some(mut later) = self.later_mut() {
-            later.serve(
-                server,
-                defs.into_iter().map(|def| def.scoped(server)).collect(),
-            );
-        }
-    }
-
-    /// The conversation was summarized: the skills that joined since the start are told again
-    /// by the next [`Skills::untold`].
-    pub fn summarized(&self) {
-        if let Some(mut later) = self.later_mut() {
-            later.summarized(&self.defs);
+            later.serve(server, defs.into_iter().map(|def| def.scoped(server)).collect());
         }
     }
 

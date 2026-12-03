@@ -178,10 +178,6 @@ impl Reminders for SkillReminders {
     fn answered(&mut self, results: &[ContentBlock]) {
         self.touched.answered(results);
     }
-
-    fn summarized(&mut self) {
-        self.skills.summarized();
-    }
 }
 
 /// The deferred tools the model can load with `ToolSearch`, named as they join, after a prompt

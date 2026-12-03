@@ -57,7 +57,6 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Copy,
     &Btw,
     &Subtask,
-    &Goal,
     &Focus,
     &Tui,
     &VimToggle,
@@ -456,37 +455,6 @@ impl SlashCommand for Subtask {
     }
 }
 
-/// `/goal [condition | clear]`: a goal Claude keeps working toward until a check of the small
-/// model finds it met, as Claude Code 2.1.330. Alone, it says the goal in force.
-struct Goal;
-
-impl SlashCommand for Goal {
-    fn name(&self) -> &'static str {
-        "goal"
-    }
-
-    fn summary(&self) -> &'static str {
-        "set a goal Claude keeps working toward until it is met"
-    }
-
-    fn run(&self, app: &mut App, args: &str) {
-        if args.is_empty() {
-            let status = app.goal().map_or_else(
-                || tmrw_core::NO_GOAL.to_owned(),
-                tmrw_core::ActiveGoal::status,
-            );
-            app.notice(Level::Info, status);
-            return;
-        }
-        match tmrw_core::clears_goal(args) {
-            true => app.ask(Command::ClearGoal),
-            false => app.ask(Command::SetGoal {
-                condition: args.to_owned(),
-            }),
-        }
-    }
-}
-
 /// `/focus [on|off]`: the prompts, the answers and the recaps of the turns, nothing of the work
 /// in between, as Claude Code 2.1.330. Ctrl+O still shows everything.
 struct Focus;
@@ -602,11 +570,7 @@ impl SlashCommand for ThemeCommand {
                     _ => "",
                 };
                 let item = Item::new(Choice::Theme(name.clone()), name.clone(), detail);
-                if name == current {
-                    item.current()
-                } else {
-                    item
-                }
+                if name == current { item.current() } else { item }
             })
             .collect();
         app.pick(Picker::new("Theme", items));
@@ -662,9 +626,7 @@ impl SlashCommand for VimToggle {
 
     fn run(&self, app: &mut App, _args: &str) {
         let message = match app.toggle_vim() {
-            true => {
-                "Editor mode set to vim. Use Escape key to toggle between INSERT and NORMAL modes."
-            }
+            true => "Editor mode set to vim. Use Escape key to toggle between INSERT and NORMAL modes.",
             false => "Editor mode set to normal. Using standard (readline) keyboard bindings.",
         };
         app.notice(Level::Info, message);

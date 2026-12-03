@@ -16,8 +16,6 @@ export const bindings: Record<CoreCommand["type"], string> = {
   stop_background: "Session page: stop the background tasks",
   aside: "Session composer: /btw <question>",
   recap: "Session composer: /recap, and the recap on coming back",
-  set_goal: "Session composer: /goal <condition>, and the goal indicator",
-  clear_goal: "Session composer: /goal clear",
   enqueue: "Session composer while a turn runs: steer, or queue for the end of the turn",
   unqueue: "Session queue: edit, drop or move a queued prompt",
   autocompact: "Session context panel: automatic compaction",

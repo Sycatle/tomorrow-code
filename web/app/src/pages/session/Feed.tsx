@@ -29,6 +29,28 @@ function BlockView(props: { b: Block }) {
       <Match when={props.b.block === "step" ? (props.b as Extract<Block, { block: "step" }>) : null}>
         {(x) => <StepView step={x().step} />}
       </Match>
+      <Match when={props.b.block === "findings" ? (props.b as Extract<Block, { block: "findings" }>) : null}>
+        {(x) => (
+          <ol class="findings">
+            <For each={x().findings}>
+              {(f) => (
+                <li>
+                  <details>
+                    <summary>
+                      <Show when={f.severity}>{(s) => <span class={`sev ${s()}`}>{s()}</span>}</Show>
+                      <b>{f.label}</b>
+                      <span class="num muted">{f.line ? `${f.file}:${f.line}` : f.file}</span>
+                      <Show when={f.outcome}>{(o) => <span class="muted">{o()}</span>}</Show>
+                    </summary>
+                    <p>{f.summary}</p>
+                    <p class="muted">{f.failure_scenario}</p>
+                  </details>
+                </li>
+              )}
+            </For>
+          </ol>
+        )}
+      </Match>
     </Switch>
   );
 }

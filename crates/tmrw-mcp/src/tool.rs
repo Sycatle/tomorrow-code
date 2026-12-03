@@ -217,11 +217,7 @@ impl McpTool {
             });
         });
         let started = shells.adopt(self.original.as_str(), work, stop)?;
-        Ok(Answer::Background(moved(
-            &self.spec.name,
-            &started.id,
-            None,
-        )))
+        Ok(Answer::Background(moved(&self.spec.name, &started.id, None)))
     }
 
     async fn render(&self, result: CallToolResult) -> Result<String, String> {

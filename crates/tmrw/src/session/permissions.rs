@@ -17,7 +17,9 @@ use tmrw_policy::{
 };
 use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::{Checking, Gate, NotAbsolute, Sandbox, Unavailable, Verdict, Worktree};
-use tmrw_tools::security::{CallGranted, CallSeen, Grantor, UntrustedContent, Verdict as Answered};
+use tmrw_tools::security::{
+    CallGranted, CallSeen, Grantor, UntrustedContent, Verdict as Answered,
+};
 use tmrw_tools::{
     Answer, ApprovedMode, Bash, BashEditDiff, CALLER, Caller, Failure, OutputLimit, Question,
     Refusal, Reported, ReportedCall, RuleScope, SecurityEvent, SkillTurns, Tool, Topic,
@@ -26,6 +28,7 @@ use tmrw_tools::{
 
 use super::Env;
 use super::gray_zone::{Call as JudgedCall, Consulted, GrayZone, Ruling};
+use super::untrusted::{self, Exposure};
 use super::hooks::{CallHooks, ToolHooks, cwd_changed, replaced_output, with_reminders};
 use super::hosts::{HostAnswer, HostQuestions};
 use super::mode_record::ModeRecord;
@@ -33,7 +36,6 @@ use super::prompt_tool::PromptTool;
 use super::rule_secret::RuleSecret;
 use super::rules::{RuleFile, rule_for, summarize};
 use super::subagent_modes::SubagentModes;
-use super::untrusted::{self, Exposure};
 use crate::cli::PermissionMode;
 use crate::trust::Kind;
 
@@ -665,11 +667,6 @@ impl Permissions {
         self.planning.load(Ordering::Relaxed)
     }
 
-    /// Whether the conversation `session`, the main one or a subagent, runs in `plan` mode.
-    pub fn planning_in(&self, session: &str) -> bool {
-        self.read().mode_of(session) == PermissionMode::Plan
-    }
-
     /// Enters plan mode (`EnterPlanMode`), unless the session is in it already.
     pub fn enter_plan(&self) {
         self.write().switch(PermissionMode::Plan);
@@ -1084,24 +1081,23 @@ impl Permissions {
                 }
             };
             let exposed = match decision {
-                Decision::Allow => {
-                    self.exposure
-                        .exposed(&session, prompt.as_ref())
-                        .and_then(|exposed| {
-                            let network = live.policy.network_policy();
-                            let dirs = live.policy.working_directories();
-                            untrusted::reach(
-                                tool,
-                                &input,
-                                sends,
-                                &exposed.known,
-                                |host| network.lists(host),
-                                |path| untrusted::under(dirs, path),
-                                &current,
-                            )
-                            .map(|reach| format!("{reach}, after content from {}", exposed.source))
-                        })
-                }
+                Decision::Allow => self
+                    .exposure
+                    .exposed(&session, prompt.as_ref())
+                    .and_then(|exposed| {
+                        let network = live.policy.network_policy();
+                        let dirs = live.policy.working_directories();
+                        untrusted::reach(
+                            tool,
+                            &input,
+                            sends,
+                            &exposed.known,
+                            |host| network.lists(host),
+                            |path| untrusted::under(dirs, path),
+                            &current,
+                        )
+                        .map(|reach| format!("{reach}, after content from {}", exposed.source))
+                    }),
                 _ => None,
             };
             (decision, mode, exposed)
@@ -1175,7 +1171,9 @@ impl Permissions {
         // The rule the person would be offered, which the hooks are told of too: for a file that
         // looks like it holds secrets, the one that names it, which consents for the project.
         let rule = match ask.kind() {
-            AskKind::Protected | AskKind::Plan | AskKind::Irreversible | AskKind::Untrusted => None,
+            AskKind::Protected | AskKind::Plan | AskKind::Irreversible | AskKind::Untrusted => {
+                None
+            }
             AskKind::Secret => ask.settled_by().map(str::to_owned),
             _ => rule_for(tool, &input, &self.cwd),
         };

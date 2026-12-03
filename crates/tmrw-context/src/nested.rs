@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
-use crate::instructions::{ConditionalRule, Instructions, Reader, Sources, heading, project_root};
+use crate::instructions::{
+    ConditionalRule, Instructions, Reader, Sources, heading, project_root,
+};
 
 /// What the model is told of the files under the working directory as the session reads them.
 #[derive(Debug, Clone)]

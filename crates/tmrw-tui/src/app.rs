@@ -34,7 +34,6 @@ use crate::keymap::Keymap;
 use crate::links::Hyperlinks;
 use crate::login::Login;
 use crate::mcp::McpServers;
-use crate::memory_panel::{MemoryOutcome, MemoryPanel};
 use crate::mentions;
 use crate::pager::Pager;
 use crate::permission::{
@@ -46,15 +45,16 @@ use crate::review::{Asked, Review};
 use crate::rewrite::Rewrite;
 use crate::shell::{self, Shell, ShellOutput, ShellRun};
 use crate::skills::{self, Expanded, SlashCommands};
+use crate::memory_panel::{MemoryOutcome, MemoryPanel};
 use crate::skills_panel::SkillsPanel;
 use crate::slash::{self, Dispatch};
 use crate::snapshots::FilesRequest;
-use crate::spinner::Spinner;
 use crate::statusline::{Context, Snapshot, StatusCommand, StatusLine, Styled};
 use crate::suggest::Suggestions;
 use crate::tasks::Tasks;
 use crate::theme::Theme;
 use crate::transcript::Transcript;
+use crate::spinner::Spinner;
 use crate::viewport::Viewport;
 use crate::vim::{Vim, VimMode};
 use crate::welcome_panel::{Choice as WelcomeChoice, WelcomePanel};
@@ -353,8 +353,6 @@ pub struct App {
     vim: Option<Vim>,
     /// `hideVimModeIndicator`: no `-- INSERT --` under the input.
     hide_vim_indicator: bool,
-    /// The goal of `/goal` in force, as the core last told it.
-    goal: Option<tmrw_core::ActiveGoal>,
     /// How full the model's window is, as of the last request.
     context: Context,
     /// When the session began, for the status line's payload.
@@ -492,7 +490,6 @@ impl App {
             theme_dirs: Vec::new(),
             vim: None,
             hide_vim_indicator: false,
-            goal: None,
             context: Context::default(),
             since: Instant::now(),
             attachments: Attachments::default(),
@@ -663,9 +660,7 @@ impl App {
     /// `scrollSpeed`.
     pub(crate) fn set_scroll_speed(&mut self, lines: usize) -> Result<(), String> {
         if !(1..=MAX_SCROLL_SPEED).contains(&lines) {
-            return Err(format!(
-                "Scroll speed must be between 1 and {MAX_SCROLL_SPEED}."
-            ));
+            return Err(format!("Scroll speed must be between 1 and {MAX_SCROLL_SPEED}."));
         }
         self.scroll_speed = lines;
         if let Some((store, _)) = &self.settings
@@ -812,11 +807,6 @@ impl App {
         self.vim = on.then(Vim::default);
         self.hide_vim_indicator = hide_indicator;
         self
-    }
-
-    /// The goal of `/goal` in force.
-    pub(crate) fn goal(&self) -> Option<&tmrw_core::ActiveGoal> {
-        self.goal.as_ref()
     }
 
     /// The mode of the input, when the vim mode is on.
@@ -1243,10 +1233,7 @@ impl App {
                         return true;
                     }
                 }
-                self.notice(
-                    Level::Info,
-                    format!("Opened memory file at {}", file.display()),
-                );
+                self.notice(Level::Info, format!("Opened memory file at {}", file.display()));
                 self.open_in_editor(&file);
             }
             MemoryOutcome::Open(dir) => {
@@ -2215,16 +2202,6 @@ impl App {
                 ),
                 (None, true) => {}
             },
-            Event::ActiveGoal { goal, .. } => self.goal = goal.clone(),
-            Event::Goal { notice, .. } => {
-                let level = match notice {
-                    tmrw_core::GoalNotice::Refused { .. }
-                    | tmrw_core::GoalNotice::Failed { .. }
-                    | tmrw_core::GoalNotice::Paused { .. } => Level::Warning,
-                    _ => Level::Info,
-                };
-                self.notice(level, notice.text());
-            }
             Event::Subtask {
                 message, is_error, ..
             } => {
@@ -2563,9 +2540,7 @@ impl App {
                 match name.map(|name| self.edit_custom_theme(&name)) {
                     Some(Ok(_)) => {}
                     Some(Err(error)) => self.notice(Level::Error, error),
-                    None => {
-                        self.notice(Level::Info, "Pick a custom theme first: /theme edit <name>")
-                    }
+                    None => self.notice(Level::Info, "Pick a custom theme first: /theme edit <name>"),
                 }
             }
             Action::SidePanel => self.side = Some(!self.shows_side()),
@@ -3081,7 +3056,10 @@ impl App {
             }
             Action::Insert('n') => transcript.jump(conversation, true, |at| conversation.fails(at)),
             Action::Submit => {
-                conversation.toggle_turn(transcript.cursor());
+                let at = transcript.cursor();
+                if !conversation.toggle_turn(at) {
+                    conversation.zoom(at);
+                }
             }
             Action::Insert('y') => self.clipboard = Some(self.lines.text(transcript.cursor())),
             Action::Insert('e') => self.editing = conversation.place(transcript.cursor()),

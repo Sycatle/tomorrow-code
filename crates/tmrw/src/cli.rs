@@ -376,11 +376,6 @@ pub enum Command {
     /// List the security decisions of the sessions: rules, sandbox, judge, accords, masked
     /// secrets, content from outside
     Audit(crate::audit::AuditArgs),
-    /// Inspect and prune the journal: path, check, prune, query
-    #[command(subcommand)]
-    Db(crate::retention::DbCommand),
-    /// Delete the local state of a project: its sessions, snapshots, prompt history and trust
-    Purge(crate::retention::PurgeArgs),
     /// Run and control the supervisor of background sessions
     Daemon(crate::daemon::DaemonArgs),
     /// Run a prompt and exit, as `codex exec`: the same as `tmrw -p`, whose options go before

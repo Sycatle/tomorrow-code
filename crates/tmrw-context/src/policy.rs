@@ -159,8 +159,7 @@ impl ContextPolicy {
         match &mut self.autocompact {
             Autocompact::Quality(own) => *own = (*own).min(tokens),
             _ => {
-                self.quality_tokens =
-                    Some(self.quality_tokens.map_or(tokens, |own| own.min(tokens)));
+                self.quality_tokens = Some(self.quality_tokens.map_or(tokens, |own| own.min(tokens)));
             }
         }
         self

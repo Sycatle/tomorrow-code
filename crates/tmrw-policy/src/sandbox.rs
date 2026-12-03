@@ -432,9 +432,9 @@ impl SandboxSettings {
                 true => match TlsTermination::read(&network, anchor, home) {
                     Ok(Some(tls)) => merged.tls_terminate = Some(tls),
                     Ok(None) => merged.tls_terminate = None,
-                    Err(error) => merged
-                        .unapplied
-                        .push(format!("network.tlsTerminate is ignored: {error}")),
+                    Err(error) => merged.unapplied.push(format!(
+                        "network.tlsTerminate is ignored: {error}"
+                    )),
                 },
             }
         }
@@ -581,8 +581,7 @@ fn credential(
                 .and_then(Value::as_str)
                 .ok_or((None, "\"path\" must be a string".to_owned()))?;
             CredentialTarget::File(
-                sandbox_path(path, anchor, home)
-                    .map_err(|why| (None, format!("`{path}`: {why}")))?,
+                sandbox_path(path, anchor, home).map_err(|why| (None, format!("`{path}`: {why}")))?,
             )
         }
         _ => {

@@ -79,17 +79,9 @@ impl ReplTools {
 
     /// `REPL` itself is left out: a script does not start another.
     fn snapshot(&self) -> Vec<Arc<dyn Tool>> {
-        let registry = self
-            .0
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let registry = self.0.read().unwrap_or_else(PoisonError::into_inner).clone();
         registry.map_or_else(Vec::new, |registry| {
-            registry
-                .callable()
-                .into_iter()
-                .filter(|tool| tool.spec().name != NAME)
-                .collect()
+            registry.callable().into_iter().filter(|tool| tool.spec().name != NAME).collect()
         })
     }
 }
@@ -151,21 +143,13 @@ impl Repl {
         shells: Arc<Shells>,
         open: Arc<dyn Fn() -> bool + Send + Sync>,
     ) -> Self {
-        self.lane = Some(Lane {
-            shells,
-            after: DISPATCH_AFTER,
-            open,
-        });
+        self.lane = Some(Lane { shells, after: DISPATCH_AFTER, open });
         self
     }
 
     /// Esc: stops the running script, which answers with `stoppedBy: "user"`.
     pub fn stop(&self) {
-        self.inner
-            .stop
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .stop();
+        self.inner.stop.lock().unwrap_or_else(PoisonError::into_inner).stop();
     }
 
     async fn run_here(&self, input: Input) -> Result<String, String> {
@@ -228,31 +212,19 @@ impl Inner {
                 }
             }
             let Some(repl) = engine.as_mut() else {
-                return (
-                    true,
-                    "<error>REPL: the engine did not start</error>\n".to_owned(),
-                );
+                return (true, "<error>REPL: the engine did not start</error>\n".to_owned());
             };
             *self.stop.lock().unwrap_or_else(PoisonError::into_inner) = stop.clone();
-            let host = Host {
-                tools: self.tools.snapshot(),
-                refused: Mutex::default(),
-            };
-            let output = repl
-                .eval(&Script::new(input.code, input.timeout_ms), &host, &stop)
-                .await;
-            let refused = host
-                .refused
-                .into_inner()
-                .unwrap_or_else(PoisonError::into_inner);
+            let host = Host { tools: self.tools.snapshot(), refused: Mutex::default() };
+            let output = repl.eval(&Script::new(input.code, input.timeout_ms), &host, &stop).await;
+            let refused = host.refused.into_inner().unwrap_or_else(PoisonError::into_inner);
             (output.error().is_some(), render(&output, &refused))
         })
     }
 }
 
 /// What tells the session of a dispatched script that ended.
-type Tell =
-    Box<dyn FnOnce(String, String, Result<String, String>, &std::path::Path) -> Finished + Send>;
+type Tell = Box<dyn FnOnce(String, String, Result<String, String>, &std::path::Path) -> Finished + Send>;
 
 /// A dispatched script, counted until it ends or is stopped.
 struct Pending(Arc<AtomicUsize>);
@@ -357,16 +329,11 @@ impl ToolHost for Host {
             };
             match tool.call_reported(input.clone()).await.into_result() {
                 Ok(content) => CallOutcome::Returned(shape::shape(&name, &input, content.text())),
-                Err(failure) if failure.refusal() == Some(&Refusal::Person) => {
-                    CallOutcome::Declined
-                }
+                Err(failure) if failure.refusal() == Some(&Refusal::Person) => CallOutcome::Declined,
                 Err(failure) => {
                     let text = failure.content().text();
                     if failure.is_denied() {
-                        self.refused
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .push((name, text.clone()));
+                        self.refused.lock().unwrap_or_else(PoisonError::into_inner).push((name, text.clone()));
                     }
                     CallOutcome::Failed(text)
                 }
@@ -382,24 +349,16 @@ fn render(output: &EvalOutput, refused: &[(String, String)]) -> String {
         out.push_str(&format!("<log>{}</log>\n", escape(&cut(line))));
     }
     for line in output.stderr().lines() {
-        out.push_str(&format!(
-            "<log level=\"error\">{}</log>\n",
-            escape(&cut(line))
-        ));
+        out.push_str(&format!("<log level=\"error\">{}</log>\n", escape(&cut(line))));
     }
     match (output.error(), output.result()) {
         (Some(error), _) => out.push_str(&format!("<error>{}</error>\n", escape(&cut(error)))),
-        (None, Some(result)) => {
-            out.push_str(&format!("<result>{}</result>\n", escape(&cut(result))))
-        }
+        (None, Some(result)) => out.push_str(&format!("<result>{}</result>\n", escape(&cut(result)))),
         (None, None) => out.push_str("<result>undefined</result>\n"),
     }
     if output.error().is_none() && !refused.is_empty() {
-        let lines: Vec<String> = refused
-            .iter()
-            .enumerate()
-            .map(|(i, (tool, text))| format!("{}. {tool}: {text}", i + 1))
-            .collect();
+        let lines: Vec<String> =
+            refused.iter().enumerate().map(|(i, (tool, text))| format!("{}. {tool}: {text}", i + 1)).collect();
         let note = format!("Calls refused while the script ran:\n{}", lines.join("\n"));
         out.push_str(&format!("<note>{}</note>\n", escape(&cut(&note))));
     }
@@ -419,9 +378,7 @@ fn cut(text: &str) -> String {
 }
 
 fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 #[cfg(test)]

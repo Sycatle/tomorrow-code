@@ -11,9 +11,7 @@ pub(crate) fn thrown_at(stack: &str, code: &str) -> String {
     let lines: Vec<&str> = code.lines().collect();
     let mut quoted: Vec<String> = Vec::new();
     for frame in stack.lines().filter_map(Frame::parse) {
-        let Some(statement) = frame.line.checked_sub(1).and_then(|i| lines.get(i)) else {
-            continue;
-        };
+        let Some(statement) = frame.line.checked_sub(1).and_then(|i| lines.get(i)) else { continue };
         let statement = statement.trim();
         if statement.is_empty() {
             continue;
@@ -30,9 +28,7 @@ pub(crate) fn thrown_at(stack: &str, code: &str) -> String {
     if quoted.is_empty() {
         return String::new();
     }
-    let mut out = vec![
-        "Thrown at (statements quoted from the script as it ran, which is reformatted):".to_owned(),
-    ];
+    let mut out = vec!["Thrown at (statements quoted from the script as it ran, which is reformatted):".to_owned()];
     out.extend(quoted);
     out.join("\n")
 }
@@ -48,10 +44,7 @@ impl<'a> Frame<'a> {
         let rest = text.trim().strip_prefix("at ")?;
         let rest = rest.strip_prefix("async ").unwrap_or(rest);
         let (function, location) = match rest.strip_suffix(')').and_then(|r| r.rsplit_once(" (")) {
-            Some((name, location)) => (
-                Some(name).filter(|n| !n.is_empty() && *n != "<eval>"),
-                location,
-            ),
+            Some((name, location)) => (Some(name).filter(|n| !n.is_empty() && *n != "<eval>"), location),
             None => (None, rest),
         };
         let mut parts = location.rsplitn(3, ':');

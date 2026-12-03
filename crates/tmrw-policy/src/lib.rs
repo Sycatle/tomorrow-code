@@ -180,11 +180,9 @@ impl Policy {
 
     fn default_frontier(cwd: &Path) -> RuleSet {
         let mut rules = RuleSet::default();
-        rules.extend(
-            BOUNDARY_DEFAULTS.into_iter().filter_map(|text| {
-                Rule::parse(Behavior::Ask, Source::User, cwd.to_path_buf(), text)
-            }),
-        );
+        rules.extend(BOUNDARY_DEFAULTS.into_iter().filter_map(|text| {
+            Rule::parse(Behavior::Ask, Source::User, cwd.to_path_buf(), text)
+        }));
         rules
     }
 

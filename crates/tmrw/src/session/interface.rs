@@ -115,12 +115,7 @@ impl Interface {
             |var| vars.get(var).cloned(),
         );
         let theme_dirs: Vec<PathBuf> = settings
-            .and_then(|store| {
-                store
-                    .file_of(&Scope::User)
-                    .parent()
-                    .map(|dir| dir.join("themes"))
-            })
+            .and_then(|store| store.file_of(&Scope::User).parent().map(|dir| dir.join("themes")))
             .into_iter()
             .chain(claude.dir.as_ref().map(|dir| dir.join("themes")))
             .collect();

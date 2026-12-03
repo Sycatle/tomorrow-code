@@ -384,10 +384,8 @@ impl Prepared {
                         hosts: entry.inject_hosts.clone(),
                     });
                 }
-                self.set_vars.push((
-                    name.to_owned(),
-                    String::from_utf8_lossy(&masked).into_owned(),
-                ));
+                self.set_vars
+                    .push((name.to_owned(), String::from_utf8_lossy(&masked).into_owned()));
             }
             None => match entry.on_no_match {
                 OnNoMatch::Warn => self.notes.push(format!(
@@ -577,8 +575,7 @@ mod jwt {
         if parts.next().is_some() {
             return None;
         }
-        let header_json: Value =
-            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(header).ok()?).ok()?;
+        let header_json: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(header).ok()?).ok()?;
         header_json.get("alg")?;
         let mut raw = URL_SAFE_NO_PAD.decode(payload).ok()?;
         let Value::Object(object) = serde_json::from_slice::<Value>(&raw).ok()? else {
@@ -657,10 +654,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("netrc");
         std::fs::write(&file, "machine x password hunter2hunter2 # hunter2hunter2").unwrap();
-        let entry =
-            CredentialEntry::new(CredentialTarget::File(file.clone()), CredentialMode::Mask)
-                .extract(Some(r"password (\S+)".into()))
-                .mask_duplicates(true);
+        let entry = CredentialEntry::new(CredentialTarget::File(file.clone()), CredentialMode::Mask)
+            .extract(Some(r"password (\S+)".into()))
+            .mask_duplicates(true);
         let prepared = Prepared::new(&Credentials::new(vec![entry], false), dir.path(), true);
         let (real, copy) = &prepared.masked_files[0];
         assert_eq!(real, &file);

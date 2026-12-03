@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tmrw_core::{
-    Activity, Autocompact, Change, ContextChange, Delivery, EditDiff, Event, Interruption, Plan,
-    Proposal, Refusal, TestReport, TurnRecap,
+    Activity, Autocompact, Change, ContextChange, Delivery, EditDiff, Event, Findings,
+    Interruption, Plan, Proposal, Refusal, TestReport, TurnRecap,
 };
 use tmrw_provider::{ContentBlock, Message, Role, ToolContent, Usage};
 
@@ -379,6 +379,31 @@ pub enum Entry {
         command: String,
         output: Option<ShellOutput>,
     },
+    /// The findings of a code review, most severe first, as deep as Enter in Ctrl+O opened them.
+    Findings {
+        findings: Findings,
+        zoom: FindingsZoom,
+    },
+}
+
+/// How much of each finding shows: a line, then its summary, then its failure scenario.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FindingsZoom {
+    #[default]
+    Lines,
+    Summaries,
+    Scenarios,
+}
+
+impl FindingsZoom {
+    /// One step deeper, back to the lines after the scenarios.
+    fn next(self) -> Self {
+        match self {
+            Self::Lines => Self::Summaries,
+            Self::Summaries => Self::Scenarios,
+            Self::Scenarios => Self::Lines,
+        }
+    }
 }
 
 /// The entry the next delta continues.
@@ -615,6 +640,16 @@ impl Conversation {
         };
         let folded = matches!(self.places[at], Place::Heads(_));
         self.set_folded(turn, at, end, folded);
+        true
+    }
+
+    /// Shows the findings of entry `at` one step deeper; false when it holds none.
+    pub fn zoom(&mut self, at: usize) -> bool {
+        let Some(Entry::Findings { zoom, .. }) = self.entries.get_mut(at) else {
+            return false;
+        };
+        *zoom = zoom.next();
+        self.touch(at);
         true
     }
 
@@ -1094,10 +1129,7 @@ impl Conversation {
             // The screen tells it in a notice.
             Event::Subtask { .. } => {}
             // The screen shows them over the conversation, out of it.
-            Event::AsideAnswer { .. }
-            | Event::Recap { .. }
-            | Event::ActiveGoal { .. }
-            | Event::Goal { .. } => {}
+            Event::AsideAnswer { .. } | Event::Recap { .. } => {}
             // The report of a skill the person typed answers in place of the model.
             Event::SkillForked {
                 report, is_error, ..
@@ -1119,10 +1151,13 @@ impl Conversation {
                 self.end_turn(Outcome::Failed);
             }
             Event::HookWarning { message, .. } => self.notice(Level::Warning, message.clone()),
-            Event::Stagnation { stuck, .. } => self.notice(
-                Level::Info,
-                format!("stuck: {} · replanning", stuck.reason()),
-            ),
+            Event::Findings { findings, .. } => self.push(Entry::Findings {
+                findings: findings.clone(),
+                zoom: FindingsZoom::Lines,
+            }),
+            Event::Stagnation { stuck, .. } => {
+                self.notice(Level::Info, format!("stuck: {} · replanning", stuck.reason()))
+            }
             // As Claude Code: no turn was open, the person is told the compaction failed.
             Event::Error { message, .. } if self.compacting => {
                 self.compacting = false;

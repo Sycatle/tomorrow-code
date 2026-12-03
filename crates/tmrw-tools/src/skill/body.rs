@@ -427,9 +427,7 @@ mod tests {
     #[tokio::test]
     async fn a_refused_or_failed_command_stops_the_rendering() {
         let shell = Echo::default();
-        let denied = Body::new("A !`rm x` B")
-            .with_injections(&shell, &[], None)
-            .await;
+        let denied = Body::new("A !`rm x` B").with_injections(&shell, &[], None).await;
         assert_eq!(
             denied.unwrap_err(),
             "Shell command permission check failed for pattern \"!`rm x`\": rm needs approval"

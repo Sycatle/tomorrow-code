@@ -8,12 +8,12 @@
 //! the command. A tool that ignores them fails instead of reaching the network.
 
 mod config;
-mod credentials;
+mod memory_cap;
 mod env_scrub;
 mod helper;
-mod memory_cap;
 mod mounts;
 mod protected;
+mod credentials;
 mod proxy;
 mod scope;
 mod seccomp;
@@ -29,18 +29,19 @@ use tokio::sync::OnceCell;
 use tokio::task::JoinHandle;
 
 pub use config::Config;
-pub use env_scrub::{BWRAP_REQUIRED, EnvScrub};
 pub use memory_cap::{MemoryCap, ProcessClass};
+pub use env_scrub::{BWRAP_REQUIRED, EnvScrub};
 pub use protected::ProtectedPaths;
 pub use scope::{NotAbsolute, Worktree};
 
-use credentials::Prepared;
-pub use credentials::{
-    AwsPair, CredentialEntry, CredentialMode, CredentialTarget, Credentials, OnNoMatch, Sigv4Shapes,
-};
 use mounts::{Layout, Plan, Stubs};
-pub use proxy::TlsTerminate;
 use proxy::{Injector, Mark, Proxy, Terminator};
+pub use credentials::{
+    AwsPair, CredentialEntry, CredentialMode, CredentialTarget, Credentials, OnNoMatch,
+    Sigv4Shapes,
+};
+use credentials::Prepared;
+pub use proxy::TlsTerminate;
 use scope::FilesystemScope;
 use seccomp::SeccompOptions;
 

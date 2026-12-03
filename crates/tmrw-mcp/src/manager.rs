@@ -104,10 +104,7 @@ impl Limits {
         let number = |key: &str| env.get(key).and_then(|value| value.parse::<u64>().ok());
         let set = |key: &str| {
             env.get(key).is_some_and(|value| {
-                matches!(
-                    value.trim().to_lowercase().as_str(),
-                    "1" | "true" | "yes" | "on"
-                )
+                matches!(value.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on")
             })
         };
         Self {
@@ -685,11 +682,7 @@ impl Roster {
     }
 
     /// The skills of `server`, listed again: on connecting.
-    pub(crate) fn relist_skills(
-        &self,
-        server: &Server,
-        peer: rmcp::service::Peer<rmcp::RoleClient>,
-    ) {
+    pub(crate) fn relist_skills(&self, server: &Server, peer: rmcp::service::Peer<rmcp::RoleClient>) {
         if self.skills.get().is_none() {
             return;
         }

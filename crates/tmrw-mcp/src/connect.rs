@@ -140,7 +140,8 @@ pub(crate) async fn list_prompts(peer: &rmcp::service::Peer<RoleClient>) -> Vec<
 }
 
 fn http_client() -> Result<reqwest::Client, String> {
-    tmrw_provider::http_client_builder()
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
         .build()
         .map_err(|error| error.to_string())
 }

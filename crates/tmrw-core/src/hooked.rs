@@ -407,12 +407,6 @@ impl SessionHooks {
         StopVerdict::Continue(feedback)
     }
 
-    /// How many times in a row `Stop` hooks, and the check of the goal, may send the model back
-    /// to work.
-    pub(crate) fn stop_continuations(&self) -> u32 {
-        self.hooks.stop_continuations()
-    }
-
     /// Whether `PreCompact` hooks listen: the session then compacts by itself, never the
     /// provider, so that they run.
     pub(crate) fn hears_compaction(&self) -> bool {

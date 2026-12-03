@@ -68,11 +68,7 @@ impl History {
             .enumerate()
             .filter(|(_, message)| message.role() == Role::User && !has_results(message))
             .filter_map(|(at, message)| {
-                let opening = if at == 0 {
-                    opening_blocks(message).len()
-                } else {
-                    0
-                };
+                let opening = if at == 0 { opening_blocks(message).len() } else { 0 };
                 let text = message
                     .message()
                     .content

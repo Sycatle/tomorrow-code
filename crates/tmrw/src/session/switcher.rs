@@ -320,8 +320,6 @@ pub(super) struct Template {
     pub forker: std::sync::Weak<dyn tmrw_tools::Forker>,
     /// The budget of each session with its subagents, in dollars; `None` sets none.
     pub budget_usd: Option<f64>,
-    /// The goal of `/goal`, which the sessions check when they stop.
-    pub goal: tmrw_core::SessionGoal,
 }
 
 impl Template {
@@ -350,8 +348,7 @@ impl Template {
         .with_repository(self.repository.clone())
         .with_hooks(self.hooks.clone())
         .with_forker(self.forker.clone())
-        .with_budget(self.budget_usd)
-        .with_goal(self.goal.clone());
+        .with_budget(self.budget_usd);
         let core = match &self.checkpoints {
             Some(checkpoints) => core.with_checkpoints(checkpoints.clone()),
             None => core,

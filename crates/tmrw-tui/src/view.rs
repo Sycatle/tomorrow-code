@@ -14,7 +14,9 @@ use unicode_width::UnicodeWidthStr;
 use crate::agents_panel::Drawn;
 use crate::app::{App, Hint};
 use crate::config_panel::{Emphasis, Screen};
-use crate::conversation::{Denial, Doing, Entry, Level, Outcome, Shown, ToolCall, ToolState, Turn};
+use crate::conversation::{
+    Denial, Doing, Entry, FindingsZoom, Level, Outcome, Shown, ToolCall, ToolState, Turn,
+};
 use crate::inquiry::{self, Form, Page};
 use crate::links::Link;
 use crate::mode::ModeBadge;
@@ -953,9 +955,106 @@ fn entry_lines(
         Entry::Command { command, output } => {
             lines.extend(command_lines(command, output.as_ref(), width, theme));
         }
+        Entry::Findings { findings, zoom } => {
+            lines.extend(findings_lines(findings, *zoom, width, theme, links));
+        }
     }
     if !matches!(entry, Entry::Tool(_) | Entry::Thinking { .. }) {
         lines.push(Line::from(""));
+    }
+    lines
+}
+
+/// The findings of a review, ranked: `⏺ Review · 2 findings · high`, then one line each,
+/// `  1. important  src/a.rs:12  Off by one  confirmed`, the place clickable; deeper, the summary
+/// under each, then its failure scenario.
+fn findings_lines(
+    findings: &tmrw_core::Findings,
+    zoom: FindingsZoom,
+    width: usize,
+    theme: Theme,
+    links: &mut Vec<Link>,
+) -> Vec<Line<'static>> {
+    const LEAD: &str = "    ";
+    let dim = Style::new().fg(theme.dim);
+    let list = findings.findings();
+    let mut head = match list.len() {
+        0 => "no findings".to_owned(),
+        1 => "1 finding".to_owned(),
+        n => format!("{n} findings"),
+    };
+    if findings.after_fix() {
+        head.push_str(" · after fixes");
+    }
+    if let Some(level) = findings.level() {
+        head.push_str(&format!(" · {}", level.as_str()));
+    }
+    let mut lines = vec![Line::from(vec![
+        Span::raw("  "),
+        Span::styled("⏺", Style::new().fg(theme.ok)),
+        Span::styled(" Review", Style::new().bold()),
+        Span::styled(format!(" · {head}"), dim),
+    ])];
+    let tag = list
+        .iter()
+        .filter_map(|finding| finding.severity())
+        .map(|severity| severity.as_str().width())
+        .max()
+        .unwrap_or(0);
+    for (at, finding) in list.iter().enumerate() {
+        let mut spans = vec![Span::styled(format!("{LEAD}{}. ", at + 1), dim)];
+        if tag > 0 {
+            let severity = finding.severity();
+            let color = match severity {
+                Some(tmrw_core::FindingSeverity::Important) => theme.error,
+                Some(tmrw_core::FindingSeverity::PreExisting) => theme.warn,
+                _ => theme.dim,
+            };
+            let text = severity.map_or("", |severity| severity.as_str());
+            spans.push(Span::styled(
+                format!("{text:<tag$}  "),
+                Style::new().fg(color),
+            ));
+        }
+        let location = clean(&finding.location());
+        let column = spans_width(&spans);
+        if location == finding.location() && column + location.width() <= width {
+            links.extend(Link::new(
+                lines.len(),
+                column,
+                location.width(),
+                finding.file(),
+            ));
+        }
+        spans.push(Span::styled(location, Style::new().fg(theme.accent)));
+        let mut tail = String::new();
+        if let Some(outcome) = finding.outcome() {
+            tail.push_str(&format!(" · {}", outcome.as_str()));
+        }
+        if let Some(verdict) = finding.verdict() {
+            tail.push_str(&format!(" · {}", verdict.as_str()));
+        }
+        let room = width
+            .saturating_sub(spans_width(&spans) + 2 + tail.width())
+            .max(1);
+        spans.push(Span::raw(format!(
+            "  {}",
+            wrap::truncate(&clean(finding.label()), room)
+        )));
+        spans.push(Span::styled(tail, dim));
+        lines.push(Line::from(spans));
+        let indent = format!("{LEAD}   ");
+        if zoom != FindingsZoom::Lines {
+            lines.extend(block(finding.summary(), width, &indent, Style::new()));
+        }
+        if zoom == FindingsZoom::Scenarios {
+            lines.extend(block(
+                &format!("↳ {}", finding.failure_scenario()),
+                width,
+                &indent,
+                dim,
+            ));
+        }
     }
     lines
 }
@@ -1371,13 +1470,9 @@ fn input_rows(app: &App, width: usize) -> (Vec<Line<'static>>, (usize, usize)) {
             let mut spans = vec![Span::raw(prefix)];
             match selection {
                 Some((from, to)) => {
-                    let from = from
-                        .saturating_sub(line_offset)
-                        .clamp(range.start, range.end);
+                    let from = from.saturating_sub(line_offset).clamp(range.start, range.end);
                     let to = to.saturating_sub(line_offset).clamp(range.start, range.end);
-                    spans.push(Span::raw(
-                        chars[range.start..from].iter().collect::<String>(),
-                    ));
+                    spans.push(Span::raw(chars[range.start..from].iter().collect::<String>()));
                     spans.push(Span::styled(
                         chars[from..to].iter().collect::<String>(),
                         Style::new().add_modifier(Modifier::REVERSED),
@@ -2367,17 +2462,6 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
             Style::new().fg(badge.color(theme)),
         ));
         left.push(Span::styled(format!(" {}", ModeBadge::cycle(lang)), dim));
-    }
-    // `/goal active` or `/goal paused`, as in Claude Code.
-    if let Some(goal) = app.goal() {
-        if !left.is_empty() {
-            left.push(Span::styled(" · ", dim));
-        }
-        let label = match goal.paused {
-            Some(_) => "/goal paused",
-            None => "/goal active",
-        };
-        left.push(Span::styled(label, Style::new().fg(theme.working)));
     }
     let hint = match app.hint() {
         Some(Hint::QuitArmed) => Some(words::footer::quit_armed(lang)),

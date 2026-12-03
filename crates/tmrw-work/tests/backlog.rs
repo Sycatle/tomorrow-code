@@ -9,9 +9,7 @@ fn the_repository_backlog_reads_into_objectives_and_tickets() {
     let snapshot = backlog.read().unwrap();
     let objectives: Vec<_> = snapshot.objectives().iter().map(|o| o.name()).collect();
     assert!(objectives.contains(&"Phase 3 : tranche 4"));
-    let phase_0 = snapshot
-        .tickets_of("Phase 0 : stabiliser (faite le 2026-12-01)")
-        .count();
+    let phase_0 = snapshot.tickets_of("Phase 0 : stabiliser (faite le 2026-12-01)").count();
     assert_eq!(phase_0, 10);
     let worktrees = snapshot
         .tickets()

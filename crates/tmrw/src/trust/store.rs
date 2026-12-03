@@ -67,23 +67,6 @@ impl TrustStore {
         })
     }
 
-    /// Forgets `folder`: it is asked about again. Nothing when it was not noted.
-    ///
-    /// # Errors
-    /// The file cannot be written.
-    pub fn forget(&self, folder: &Path) -> Result<(), String> {
-        let mut all = self.read();
-        let removed = all
-            .as_object_mut()
-            .and_then(|map| map.remove(folder.to_string_lossy().as_ref()));
-        if removed.is_none() {
-            return Ok(());
-        }
-        let text = serde_json::to_string_pretty(&all).map_err(|error| error.to_string())?;
-        std::fs::write(&self.path, text)
-            .map_err(|error| format!("cannot write {}: {error}", self.path.display()))
-    }
-
     /// Notes that `folder` is trusted with what it runs now.
     ///
     /// # Errors

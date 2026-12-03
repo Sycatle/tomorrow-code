@@ -23,25 +23,16 @@ const SETTINGS_BLOCKED: &str = "Writes to Claude Code settings files are blocked
 /// A path a shell command that changes files names outside the working directories.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Outside {
-    Path {
-        program: String,
-        path: PathBuf,
-    },
+    Path { program: String, path: PathBuf },
     /// A path the shell expands (`*`, `~user`, `$VAR`), which cannot be checked.
-    Expanded {
-        program: String,
-        raw: String,
-    },
+    Expanded { program: String, raw: String },
 }
 
 impl Outside {
     /// The first path operand of a command of `call` that changes files and lies outside the
     /// working directories of `workspace`, or that the shell expands.
     pub(crate) fn find(workspace: &Workspace, call: &Call) -> Option<Self> {
-        let changes_dir = call
-            .parsed
-            .as_ref()
-            .is_some_and(|parsed| parsed.changes_dir());
+        let changes_dir = call.parsed.as_ref().is_some_and(|parsed| parsed.changes_dir());
         for unit in &call.units {
             let Subject::Command(command) = &unit.subject else {
                 continue;

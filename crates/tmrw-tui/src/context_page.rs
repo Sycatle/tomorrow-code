@@ -303,14 +303,12 @@ mod tests {
                 last.written_1h = written_1h;
             }
         };
-        let page = |report: &ContextReport, model| {
-            ContextPage {
-                report,
-                model,
-                all: false,
-            }
-            .to_string()
-        };
+        let page = |report: &ContextReport, model| ContextPage {
+            report,
+            model,
+            all: false,
+        }
+        .to_string();
 
         assert!(page(&report, "gpt-6-luna").contains("Entry written for: 30 min"));
         write(&mut report, 4_000);

@@ -23,9 +23,6 @@ pub struct StyleChoice {
     chosen: Arc<Mutex<String>>,
     /// Where `/output-style` saves the choice: `.claude/settings.local.json` of the project.
     local: PathBuf,
-    /// Where the settings are read again: a change made outside the session counts at the next
-    /// step.
-    source: Option<(PathBuf, PathBuf, tmrw_policy::SettingLayers)>,
 }
 
 impl StyleChoice {
@@ -37,39 +34,23 @@ impl StyleChoice {
         config_dir: Option<&Path>,
         layers: &tmrw_policy::SettingLayers,
     ) -> Self {
-        let source = config_dir.map(|dir| (root.to_owned(), dir.to_owned(), layers.clone()));
-        let chosen =
-            Self::settings_choice(source.as_ref()).unwrap_or_else(|| DEFAULT_STYLE.to_owned());
+        let chosen = config_dir
+            .map(|config_dir| layers.apply(SettingsFiles::read(root, config_dir)))
+            .and_then(|found| {
+                found.files().iter().rev().find_map(|file| {
+                    let json = serde_json::from_str::<Value>(file.json()).ok()?;
+                    json.get("outputStyle")?
+                        .as_str()
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned)
+                })
+            })
+            .unwrap_or_else(|| DEFAULT_STYLE.to_owned());
         Self {
             styles: Arc::new(styles),
             chosen: Arc::new(Mutex::new(chosen)),
             local: root.join(".claude").join("settings.local.json"),
-            source,
         }
-    }
-
-    fn settings_choice(
-        source: Option<&(PathBuf, PathBuf, tmrw_policy::SettingLayers)>,
-    ) -> Option<String> {
-        let (root, config_dir, layers) = source?;
-        let found = layers.apply(SettingsFiles::read(root, config_dir));
-        found.files().iter().rev().find_map(|file| {
-            let json = serde_json::from_str::<Value>(file.json()).ok()?;
-            json.get("outputStyle")?
-                .as_str()
-                .filter(|name| !name.is_empty())
-                .map(str::to_owned)
-        })
-    }
-
-    /// Takes the style the settings now choose, `default` when none does.
-    fn refresh(&self) {
-        if self.source.is_none() {
-            return;
-        }
-        let name =
-            Self::settings_choice(self.source.as_ref()).unwrap_or_else(|| DEFAULT_STYLE.to_owned());
-        *self.chosen.lock().unwrap_or_else(PoisonError::into_inner) = name;
     }
 
     /// The name the settings choose.
@@ -170,7 +151,6 @@ pub struct StyleReminders {
 
 impl Reminders for StyleReminders {
     fn after(&mut self, _step: Step<'_>) -> Option<String> {
-        self.choice.refresh();
         let parts = self.teller.tell(&self.choice.styles, &self.choice.chosen());
         (!parts.is_empty()).then(|| parts.join("\n\n"))
     }

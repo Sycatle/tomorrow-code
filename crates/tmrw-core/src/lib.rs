@@ -14,10 +14,11 @@ mod cost;
 mod desk;
 mod edit;
 mod effort;
+mod pace;
 mod fork;
 mod forked;
+mod subtask;
 mod gauge;
-mod goal;
 mod history;
 mod hooked;
 mod inbox;
@@ -25,7 +26,6 @@ mod interruption;
 mod masking;
 mod narrative;
 mod outputs;
-mod pace;
 mod peers;
 mod proposal;
 mod queue;
@@ -37,7 +37,6 @@ mod stagger;
 mod stagnation;
 mod steering;
 mod subagent;
-mod subtask;
 mod telemetry;
 mod waiting;
 
@@ -49,9 +48,10 @@ use tmrw_provider::{
     SharedMessage, StopReason, ToolContent, Usage,
 };
 pub use tmrw_tools::{
-    Answer, ApprovedMode, BashEditDiff, Caution, DeferredCall, FileDiff, ForkedSkill, Hunk,
-    Inquiry, InquiryOption, InquiryQuestion, Question, Refusal, Reply, ReviewedFile, ReviewedHunk,
-    RuleScope, SecurityEvent, StoppedBy, SubagentEnd, Topic, TurnReview, security,
+    Answer, ApprovedMode, BashEditDiff, Caution, FileDiff, Finding, FindingSeverity, Findings,
+    FixOutcome, ForkedSkill, Hunk, Inquiry, InquiryOption, InquiryQuestion, Question, ReviewLevel,
+    Verdict, Refusal, Reply, ReviewedFile, ReviewedHunk, RuleScope,
+    DeferredCall, SecurityEvent, StoppedBy, SubagentEnd, Topic, TurnReview, security,
 };
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
@@ -60,10 +60,6 @@ pub use checkout::{Checkout, Repository};
 pub use cost::{BudgetStage, TreeCost};
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use gauge::{Gauge, QuotaWindow, Severity, WindowPace};
-pub use goal::{
-    ActiveGoal, GOAL_LIMIT, GoalNotice, NO_GOAL, PAUSE_REASON_LIMIT, PROPOSED_GOAL_LIMIT,
-    SessionGoal, clears_goal, goal_directive,
-};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
 pub use hooked::{ModelSwitch, PromptStop, SessionStart};
 pub use inbox::{
@@ -143,9 +139,7 @@ pub enum Command {
     Resume,
     /// Runs the call `id` that a `PreToolUse` hook deferred, still unanswered at the end of the
     /// conversation (`-p --resume`), then goes on with the turn. Queued like a prompt.
-    RunDeferred {
-        id: String,
-    },
+    RunDeferred { id: String },
     /// Runs a skill of `context: fork` the person typed (`/name args`), as Claude Code 2.1.330
     /// does: its agent works as a call of `Task` would, asking the person through this session,
     /// and the conversation keeps what was typed and the report, without asking the model.
@@ -164,15 +158,6 @@ pub enum Command {
     Subtask {
         task: String,
     },
-    /// Sets the session goal (`/goal <condition>`), as Claude Code 2.1.330 does: the condition
-    /// is checked each time the main conversation stops, and the model goes back to work while
-    /// it does not hold. Answered at once with [`Event::Goal`] and [`Event::ActiveGoal`]; once
-    /// set, a turn opens on what the model is told of the goal.
-    SetGoal {
-        condition: String,
-    },
-    /// Ends the session goal (`/goal clear`). Answered at once with [`Event::Goal`].
-    ClearGoal,
     /// Stops every task that runs in the background, at the person's request: the subagents,
     /// the commands and the monitors of the session and of its subagents. Answered at once with
     /// [`Event::BackgroundStopped`]; each task tells the model it was stopped with the next turn,
@@ -640,18 +625,6 @@ pub enum Event {
         message: String,
         is_error: bool,
     },
-    /// The session goal changed: its condition, how many checks found it unmet and the last
-    /// reason; `None` once there is none.
-    ActiveGoal {
-        session_id: SessionId,
-        goal: Option<ActiveGoal>,
-    },
-    /// What happened to the session goal, for the person: set, cleared, refused, achieved,
-    /// impossible or paused.
-    Goal {
-        session_id: SessionId,
-        notice: GoalNotice,
-    },
     /// A warning about hooks for the person, such as `Stop` hooks overridden after sending the
     /// model back too many times in a row.
     HookWarning {
@@ -690,6 +663,13 @@ pub enum Event {
     Plan {
         session_id: SessionId,
         steps: Vec<PlanStep>,
+    },
+    /// The findings of a code review, as the model reported them with `ReportFindings`: once per
+    /// review, most severe first, and again with their outcome after `--fix`. The journal holds
+    /// the call that carries them.
+    Findings {
+        session_id: SessionId,
+        findings: Findings,
     },
     /// Where the working copy of the session stands, as the host's [`Repository`] reads it:
     /// when the session opens and after each turn.

@@ -440,8 +440,7 @@ mod tests {
             StatusCommand::from_setting(&value),
             Some(StatusCommand::new("~/bin/line.sh"))
         );
-        let value =
-            json!({ "type": "command", "command": "x", "padding": 2, "refreshInterval": 0.2 });
+        let value = json!({ "type": "command", "command": "x", "padding": 2, "refreshInterval": 0.2 });
         let status = StatusCommand::from_setting(&value).unwrap();
         assert_eq!(status.padding(), 2);
         assert_eq!(status.refresh(), Some(Duration::from_secs(1)));

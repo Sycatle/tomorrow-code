@@ -149,12 +149,6 @@ pub trait SubagentHost: Send + Sync {
         None
     }
 
-    /// What the host tells the subagent `child` as its turns go on, as the main conversation's
-    /// reminders do (plan mode); none by default.
-    fn reminders(&self, _child: &str) -> Option<Box<dyn crate::Reminders>> {
-        None
-    }
-
     /// What ends the prompt of `agent`: the memory it keeps from one run to the next
     /// (`memory:` of its definition), read as it starts; none by default.
     fn memory(&self, _agent: &AgentDef) -> Option<String> {
@@ -444,13 +438,11 @@ impl Subagents {
             thinking: tmrw_provider::Thinking::default(),
             fast: false,
             spending: spending.clone(),
-            reminders: crate::reminders::Both::of(
-                self.host.reminders(&id),
-                run.agent
-                    .critical_reminder
-                    .clone()
-                    .map(|text| Box::new(crate::reminders::Critical(text)) as _),
-            ),
+            reminders: run
+                .agent
+                .critical_reminder
+                .clone()
+                .map(|text| Box::new(crate::reminders::Critical(text)) as _),
             hooks: SessionHooks::new(
                 self.hooks.clone(),
                 run.parent.session.to_string(),
@@ -499,8 +491,6 @@ impl Subagents {
             reported: 0,
             turn_results: 0,
             stagnation: None,
-            goal: None,
-            goal_seen: 0,
         };
         let parent = SessionId(run.parent.session.to_string());
         let prompt = run.prompt;

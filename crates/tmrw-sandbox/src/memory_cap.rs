@@ -81,7 +81,11 @@ impl ProcessClass {
             Some(names) => {
                 let mut classes = Vec::new();
                 for name in names.split(',').map(|name| name.trim().to_lowercase()) {
-                    let named: &[Self] = if name == "all-new" { &Self::ALL } else { &[] };
+                    let named: &[Self] = if name == "all-new" {
+                        &Self::ALL
+                    } else {
+                        &[]
+                    };
                     let found = Self::ALL.into_iter().filter(|class| class.name() == name);
                     for class in named.iter().copied().chain(found) {
                         if !classes.contains(&class) {
@@ -378,15 +382,9 @@ mod tests {
         use ProcessClass::*;
         assert_eq!(ProcessClass::excluded(None, None), ProcessClass::ALL);
         assert_eq!(ProcessClass::excluded(Some(" "), None), ProcessClass::ALL);
-        assert_eq!(
-            ProcessClass::excluded(Some("Hooks, lsp,nope"), None),
-            [Hooks, Lsp]
-        );
+        assert_eq!(ProcessClass::excluded(Some("Hooks, lsp,nope"), None), [Hooks, Lsp]);
         assert_eq!(ProcessClass::excluded(Some("lsp"), Some("off")), [Lsp, Mcp]);
-        assert_eq!(
-            ProcessClass::excluded(Some("all-new"), None),
-            ProcessClass::ALL
-        );
+        assert_eq!(ProcessClass::excluded(Some("all-new"), None), ProcessClass::ALL);
     }
 
     #[test]

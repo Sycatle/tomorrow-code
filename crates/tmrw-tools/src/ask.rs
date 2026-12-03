@@ -327,9 +327,11 @@ mod tests {
             notes,
         };
         let (result, _) = ask(answer).await;
-        assert!(result.unwrap().starts_with(
-            "The user answered: \"Which targets?\"=(no option selected) notes: ask the CI."
-        ));
+        assert!(
+            result
+                .unwrap()
+                .starts_with("The user answered: \"Which targets?\"=(no option selected) notes: ask the CI.")
+        );
     }
 
     #[tokio::test]

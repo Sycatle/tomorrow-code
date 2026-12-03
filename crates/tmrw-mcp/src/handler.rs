@@ -165,10 +165,7 @@ impl ClientHandler for Handler {
                 capabilities
                     .extensions
                     .get_or_insert_with(Default::default)
-                    .insert(
-                        rmcp::model::TASKS_EXTENSION_ID.to_owned(),
-                        Default::default(),
-                    );
+                    .insert(rmcp::model::TASKS_EXTENSION_ID.to_owned(), Default::default());
             }
         }
         ClientConfig::new(

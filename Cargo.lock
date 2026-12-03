@@ -3814,7 +3814,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tmrw-policy",
- "tmrw-provider",
  "tmrw-sandbox",
  "tokio",
  "tracing",
@@ -3924,18 +3923,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
-]
-
-[[package]]
-name = "tmrw-schedule"
-version = "0.0.0"
-dependencies = [
- "getrandom 0.4.3",
- "jiff",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
 ]
 
 [[package]]

@@ -769,6 +769,7 @@ impl Turns {
                 | Event::Checkout { .. }
                 | Event::Waiting { .. }
                 | Event::Plan { .. }
+                | Event::Findings { .. }
                 | Event::Stagnation { .. } => {}
                 // A headless run keeps no snapshots and asks for none.
                 Event::Undone { .. }
@@ -779,9 +780,7 @@ impl Turns {
                 | Event::BackgroundStopped { .. }
                 | Event::Subtask { .. }
                 | Event::AsideAnswer { .. }
-                | Event::Recap { .. }
-                | Event::ActiveGoal { .. }
-                | Event::Goal { .. } => {}
+                | Event::Recap { .. } => {}
                 // What the `anthropic-ratelimit-unified-*` headers said, as Claude Code prints it.
                 Event::Quota { quota, .. } => {
                     if stream {

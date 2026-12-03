@@ -2,8 +2,8 @@
 //! SOCKS5 arrive on one Unix socket, which the relay inside the sandbox exposes on two loopback
 //! ports. Each target is checked by the [`Gate`] before anything connects.
 
-mod aws;
 mod blocked;
+mod aws;
 mod http;
 mod inject;
 mod socks;
@@ -19,9 +19,9 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::time::timeout;
 
 pub(crate) use self::blocked::Mark;
+pub use self::tls::TlsTerminate;
 pub(crate) use self::inject::Injector;
 pub(crate) use self::tls::Terminator;
-pub use self::tls::TlsTerminate;
 use self::upstream::Upstream;
 use crate::{Blocked, Gate};
 

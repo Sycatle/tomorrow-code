@@ -179,19 +179,13 @@ mod tests {
 
     #[test]
     fn the_daemon_socket_is_in_the_runtime_folder_else_beside_the_state() {
-        let dirs = Dirs::resolve(lookup(&[
-            ("HOME", "/h"),
-            ("XDG_RUNTIME_DIR", "/run/user/1"),
-        ]))
-        .unwrap();
+        let dirs = Dirs::resolve(lookup(&[("HOME", "/h"), ("XDG_RUNTIME_DIR", "/run/user/1")]))
+            .unwrap();
         assert_eq!(
             dirs.daemon_socket(),
             Path::new("/run/user/1/tmrw/daemon.sock")
         );
-        assert_eq!(
-            dirs.daemon_log(),
-            Path::new("/h/.local/state/tmrw/daemon.log")
-        );
+        assert_eq!(dirs.daemon_log(), Path::new("/h/.local/state/tmrw/daemon.log"));
         let dirs = Dirs::resolve(lookup(&[("HOME", "/h")])).unwrap();
         assert_eq!(
             dirs.daemon_socket(),

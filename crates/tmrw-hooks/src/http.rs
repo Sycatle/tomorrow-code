@@ -118,7 +118,7 @@ fn client() -> &'static reqwest::Client {
     // A redirect is no 2xx: following it would send the event and the headers past
     // `allowedHttpHookUrls`.
     CLIENT.get_or_init(|| {
-        tmrw_provider::http_client_builder()
+        reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap_or_default()

@@ -145,11 +145,7 @@ impl Command {
             "rm" | "rmdir" | "cp" | "mv" | "mkdir" | "touch" | "ln" | "truncate" | "tee"
             | "install" | "shred" | "unlink" => 0,
             "chmod" | "chown" | "chgrp" => 1,
-            "sed"
-                if args
-                    .iter()
-                    .any(|arg| arg.starts_with("-i") || arg == "--in-place") =>
-            {
+            "sed" if args.iter().any(|arg| arg.starts_with("-i") || arg == "--in-place") => {
                 usize::from(!args.iter().any(|arg| arg == "-e" || arg == "-f"))
             }
             _ => return None,

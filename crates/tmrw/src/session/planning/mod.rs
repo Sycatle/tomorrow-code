@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-pub use reminders::{PlanReminders, SubagentPlanReminders};
+pub use reminders::PlanReminders;
 pub use tools::{ENTER, EXIT, EnterPlanMode, ExitPlanMode};
 
 use super::permissions::Permissions;

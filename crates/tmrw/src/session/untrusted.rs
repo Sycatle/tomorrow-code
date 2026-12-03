@@ -51,9 +51,7 @@ pub(super) fn fetched_host(tool: &str, input: &Value) -> Option<String> {
     let url = input.get("url")?.as_str()?;
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next()?;
-    let host = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
     let host = match host.starts_with('[') {
         true => host.split_inclusive(']').next().unwrap_or(host),
         false => host.split(':').next().unwrap_or(host),
@@ -146,23 +144,13 @@ pub(super) struct Exposed {
 impl Exposure {
     /// `session` reached `host`.
     pub(super) fn reached(&self, session: &Arc<str>, host: String) {
-        let mut sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        sessions
-            .entry(session.clone())
-            .or_default()
-            .hosts
-            .insert(host);
+        let mut sessions = self.sessions.lock().unwrap_or_else(|poison| poison.into_inner());
+        sessions.entry(session.clone()).or_default().hosts.insert(host);
     }
 
     /// The turn of `prompt` in `session` read content from `source`.
     pub(super) fn read_from(&self, session: &Arc<str>, prompt: Option<&Arc<str>>, source: String) {
-        let mut sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let mut sessions = self.sessions.lock().unwrap_or_else(|poison| poison.into_inner());
         let seen = sessions.entry(session.clone()).or_default();
         if seen
             .taint
@@ -180,10 +168,7 @@ impl Exposure {
 
     /// What the turn of `prompt` in `session` read from outside, if it read anything.
     pub(super) fn exposed(&self, session: &Arc<str>, prompt: Option<&Arc<str>>) -> Option<Exposed> {
-        let sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let sessions = self.sessions.lock().unwrap_or_else(|poison| poison.into_inner());
         let taint = sessions.get(session)?.taint.as_ref()?;
         (taint.prompt.as_ref() == prompt).then(|| Exposed {
             source: taint.source.clone(),

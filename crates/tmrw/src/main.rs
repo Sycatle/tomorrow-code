@@ -179,37 +179,6 @@ async fn run() -> ExitCode {
             let code = args.run(&dirs.journal(), &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
-        Some(Command::Db(command)) => {
-            let Some(dirs) = dirs() else {
-                return ExitCode::FAILURE;
-            };
-            let cwd = std::env::current_dir().unwrap_or_default();
-            let code = tmrw::retention::run_db(
-                command,
-                &dirs,
-                &cwd,
-                &mut io::stdout(),
-                &mut io::stderr(),
-            )
-            .await;
-            ExitCode::from(code as u8)
-        }
-        Some(Command::Purge(args)) => {
-            let Some(dirs) = dirs() else {
-                return ExitCode::FAILURE;
-            };
-            let cwd = std::env::current_dir().unwrap_or_default();
-            let code = tmrw::retention::run_purge(
-                args,
-                &dirs,
-                &cwd,
-                &mut io::stdin().lock(),
-                &mut io::stdout(),
-                &mut io::stderr(),
-            )
-            .await;
-            ExitCode::from(code as u8)
-        }
         Some(Command::Daemon(args)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
