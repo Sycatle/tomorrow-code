@@ -30,6 +30,7 @@ mod plugin;
 mod read;
 mod refusal;
 mod review;
+pub mod security;
 mod shadow;
 mod shell;
 mod skill;
@@ -82,6 +83,7 @@ pub use plugin::{PluginFolders, PluginParts, PluginVars};
 pub use read::Read;
 pub use refusal::Refusal;
 pub use review::{ReviewedFile, ReviewedHunk, TurnReview};
+pub use security::SecurityEvent;
 pub use shadow::{ShadowError, ShadowRepo, ShadowTree};
 pub use shell::{Shells, TaskStop};
 pub use skill::{
@@ -200,11 +202,13 @@ impl From<String> for Failure {
 }
 
 /// What a call gives: its result for the model and, beside it, what only the host and the hooks
-/// read: the files a Bash command changed.
+/// read: the files a Bash command changed, the security decisions about the call.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reported {
     result: Result<ToolContent, Failure>,
     edits: Option<BashEditDiff>,
+    /// The security decisions about the call, for the host: the journal has them already.
+    security: Vec<SecurityEvent>,
 }
 
 impl Reported {
@@ -212,6 +216,7 @@ impl Reported {
         Self {
             result,
             edits: None,
+            security: Vec::new(),
         }
     }
 
@@ -219,6 +224,12 @@ impl Reported {
     #[must_use]
     pub fn with_edits(self, edits: Option<BashEditDiff>) -> Self {
         Self { edits, ..self }
+    }
+
+    /// What was decided about the call's security, in order.
+    #[must_use]
+    pub fn with_security(self, security: Vec<SecurityEvent>) -> Self {
+        Self { security, ..self }
     }
 
     pub fn result(&self) -> &Result<ToolContent, Failure> {
@@ -233,8 +244,14 @@ impl Reported {
         self.result
     }
 
-    pub fn into_parts(self) -> (Result<ToolContent, Failure>, Option<BashEditDiff>) {
-        (self.result, self.edits)
+    pub fn into_parts(
+        self,
+    ) -> (
+        Result<ToolContent, Failure>,
+        Option<BashEditDiff>,
+        Vec<SecurityEvent>,
+    ) {
+        (self.result, self.edits, self.security)
     }
 }
 

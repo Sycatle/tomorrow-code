@@ -112,6 +112,7 @@ const TRANSCRIPT_KEYS: Localized = Localized::new(
     "↑↓ j/k item · [ ] turns · n/N failures · enter folds · e edits · y copies · r reruns · d reviews · ctrl+o closes",
 );
 const BLOCKED: Localized = Localized::new("Bloqué", "Blocked");
+const ALLOWED: Localized = Localized::new("Autorisé", "Allowed");
 const BY_RULE: Localized = Localized::new(" par la règle ", " by rule ");
 const BY_HOOK: Localized = Localized::new(" par un hook", " by hook");
 const BY_JUDGE: Localized = Localized::new(" par le juge", " by judge");
@@ -417,6 +418,11 @@ pub fn blocked(lang: Lang, refusal: &Refusal) -> Option<(&'static str, &'static 
         Refusal::Judge { .. } => BY_JUDGE,
     };
     Some((BLOCKED.get(lang), by.get(lang)))
+}
+
+/// Who let a call run without asking, on the line under it in Ctrl+O: `Allowed` `by judge`.
+pub fn allowed_by_judge(lang: Lang) -> (&'static str, &'static str) {
+    (ALLOWED.get(lang), BY_JUDGE.get(lang))
 }
 
 /// What a session took, after its title: `3 turns`, `42m`, `$2.10`.

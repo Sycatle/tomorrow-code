@@ -3,7 +3,8 @@
 //! prices of the models called, subagents included; a model without a known price reports 0.
 
 use serde_json::{Value, json};
-use tmrw_core::PromptStop;
+use tmrw_core::security::{JudgeDecision, JudgeOpinion};
+use tmrw_core::{PromptStop, SecurityEvent};
 use tmrw_hooks::HookLine;
 use tmrw_provider::{CacheTurn, ContentBlock, ErrorKind, StopReason, ToolContent, Usage};
 
@@ -57,6 +58,38 @@ pub fn cache_turn(session_id: &str, turn: &CacheTurn) -> Value {
         "idle_secs": turn.idle_secs,
         "uuid": crate::session::uuid(),
     })
+}
+
+/// A security decision about a call, after its result. Not a Claude Code line, ignored as
+/// `cache_turn` is: the bench counts the judge's opinions from it (#73).
+pub fn security(session_id: &str, event: &SecurityEvent) -> Value {
+    match event {
+        SecurityEvent::Judge(opinion) => judge(session_id, opinion),
+    }
+}
+
+/// `system/judge`: what the judge of the gray zone said of a call, in how long and for how much.
+fn judge(session_id: &str, opinion: &JudgeOpinion) -> Value {
+    let mut line = json!({
+        "type": "system",
+        "subtype": "judge",
+        "session_id": session_id,
+        "tool_use_id": opinion.tool_use_id(),
+        "tool": opinion.tool(),
+        "mode": opinion.mode().name(),
+        "backend": opinion.backend(),
+        "decision": opinion.decision().name(),
+        "ms": opinion.ms(),
+        "cost_usd": opinion.cost_usd(),
+        "uuid": crate::session::uuid(),
+    });
+    match opinion.decision() {
+        JudgeDecision::Allow { reason }
+        | JudgeDecision::Deny { reason }
+        | JudgeDecision::Ask { reason } => line["reason"] = json!(reason),
+        JudgeDecision::Failed { error } => line["error"] = json!(error),
+    }
+    line
 }
 
 /// A `system/informational` line, as Claude Code prints the messages of hooks: a warning, and
@@ -408,5 +441,67 @@ pub fn api_error_status(kind: ErrorKind) -> Option<u16> {
         ErrorKind::InvalidRequest => Some(400),
         ErrorKind::Server => Some(500),
         ErrorKind::Network => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tmrw_core::security::JudgeMode;
+
+    use super::*;
+
+    #[test]
+    fn a_judge_line_tells_the_decision_its_reason_or_error_its_latency_and_cost() {
+        let allowed = JudgeOpinion::new(
+            "Bash",
+            "toolu_1",
+            JudgeMode::On,
+            "small-model",
+            JudgeDecision::Allow {
+                reason: "runs the tests".into(),
+            },
+            310,
+            Some(0.0004),
+        );
+        let line = security("s1", &SecurityEvent::Judge(allowed));
+        assert_eq!(
+            (&line["type"], &line["subtype"], &line["tool_use_id"]),
+            (&json!("system"), &json!("judge"), &json!("toolu_1"))
+        );
+        assert_eq!(
+            (
+                &line["decision"],
+                &line["reason"],
+                &line["ms"],
+                &line["cost_usd"]
+            ),
+            (
+                &json!("allow"),
+                &json!("runs the tests"),
+                &json!(310),
+                &json!(0.0004)
+            )
+        );
+        let failed = JudgeOpinion::new(
+            "Bash",
+            "toolu_2",
+            JudgeMode::On,
+            "jev",
+            JudgeDecision::Failed {
+                error: "Jev returned HTTP 503".into(),
+            },
+            12,
+            None,
+        );
+        let line = security("s1", &SecurityEvent::Judge(failed));
+        assert_eq!(
+            (&line["decision"], &line["error"], &line["cost_usd"]),
+            (
+                &json!("failed"),
+                &json!("Jev returned HTTP 503"),
+                &Value::Null
+            )
+        );
+        assert!(line.get("reason").is_none());
     }
 }

@@ -8,13 +8,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
 use rusqlite::{Connection, params};
-use tmrw_core::{ContextEdit, Decision, SessionId, chapter_text};
+use tmrw_core::{ContextEdit, Decision, SecurityEvent, SessionId, chapter_text};
 use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{
     Error, Journal, connect, edit_json, insert_cache_turn, insert_decision, insert_prompt_version,
-    now_ms, role_name,
+    insert_security, now_ms, role_name,
 };
 
 /// Rows waiting for the thread; a session that finds it full waits for room.
@@ -74,6 +74,10 @@ enum Op {
         decision: Decision,
         /// Sent the number of the row once it is committed; dropped if it never is.
         reply: Cell<Option<oneshot::Sender<u64>>>,
+    },
+    Security {
+        session: String,
+        event: SecurityEvent,
     },
     /// Writes nothing: resolves once what is queued before it is committed.
     Barrier,
@@ -225,6 +229,7 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
                     numbered.push((reply, u64::try_from(tx.last_insert_rowid()).unwrap_or(0)));
                 }
             }
+            Op::Security { session, event } => insert_security(&tx, session, event)?,
             Op::Barrier => {}
         }
     }
@@ -368,6 +373,13 @@ impl tmrw_core::Journal for Writer {
         Box::pin(async move {
             committed.await;
             number.await.ok()
+        })
+    }
+
+    fn security(&self, session: &SessionId, event: &SecurityEvent) -> BoxFuture<'static, ()> {
+        self.send(Op::Security {
+            session: session.0.clone(),
+            event: event.clone(),
         })
     }
 

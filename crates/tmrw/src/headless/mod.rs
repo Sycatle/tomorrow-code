@@ -469,6 +469,11 @@ impl Turns {
                         emit(out, &output::cache_turn(&self.session_id, &cached))?;
                     }
                 }
+                Event::Security { event, .. } => {
+                    if stream {
+                        emit(out, &output::security(&self.session_id, &event))?;
+                    }
+                }
                 // Only a host that sends `Command::Context` gets the answer.
                 Event::Context { .. } => {}
                 // The decisions are in the journal; a run has no one to tell, and no command that

@@ -17,13 +17,15 @@ use tmrw_policy::{
 };
 use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::{Checking, Gate, NotAbsolute, Sandbox, Unavailable, Verdict, Worktree};
+use tmrw_tools::security::Verdict as Answered;
 use tmrw_tools::{
     Answer, ApprovedMode, Bash, BashEditDiff, CALLER, Caller, Failure, OutputLimit, Question,
-    Refusal, Reported, ReportedCall, RuleScope, SkillTurns, Tool, Topic, WorkingDirs, ask_user,
+    Refusal, Reported, ReportedCall, RuleScope, SecurityEvent, SkillTurns, Tool, Topic,
+    WorkingDirs, ask_user,
 };
 
 use super::Env;
-use super::gray_zone::{Call as JudgedCall, Consulted, GrayZone, Ruling, Verdict as Answered};
+use super::gray_zone::{Call as JudgedCall, Consulted, GrayZone, Ruling};
 use super::hooks::{CallHooks, ToolHooks, cwd_changed, replaced_output, with_reminders};
 use super::hosts::{HostAnswer, HostQuestions};
 use super::prompt_tool::PromptTool;
@@ -738,13 +740,15 @@ impl Permissions {
     /// nor a protected path; its `ask` puts a call the policy allows to the person. Relative
     /// paths are where the session's shell is now. Bash gets
     /// `dangerouslyDisableSandbox` set from the policy, so that an excluded command leaves the sandbox and a request the
-    /// settings do not allow is ignored.
+    /// settings do not allow is ignored. What was decided about the call's security, journaled
+    /// already, joins `decided` for the host, whether the call runs or not.
     async fn admit(
         &self,
         tool: &str,
         mut input: Value,
         verdict: &ToolVerdict,
         hooks: &CallHooks<'_>,
+        decided: &mut Vec<SecurityEvent>,
     ) -> Result<Admitted, Failure> {
         let session = CALLER
             .try_with(|caller| caller.session.clone())
@@ -772,14 +776,14 @@ impl Permissions {
             (Decision::Ask(ask), ToolVerdict::Allow) if ask.kind() == AskKind::Mode => {}
             (Decision::Ask(ask), _) => {
                 (input, note) = self
-                    .consult(tool, input, &ask, hooks, &current)
+                    .consult(tool, input, &ask, hooks, &current, decided)
                     .await?
                     .into_parts();
             }
             (Decision::Allow, ToolVerdict::Ask(reason)) => {
                 let ask = Ask::from_hook(reason.clone());
                 (input, note) = self
-                    .consult(tool, input, &ask, hooks, &current)
+                    .consult(tool, input, &ask, hooks, &current, decided)
                     .await?
                     .into_parts();
             }
@@ -798,7 +802,8 @@ impl Permissions {
     /// Puts a call that would ask to `PermissionRequest` hooks first, as Claude Code does, then to
     /// the person when there is one, else to the prompt tool, and returns the input it runs with.
     /// A run outside the sandbox goes to the person alone (ADR 0010): no hook nor prompt tool
-    /// grants `sandbox_escape`, and nobody there means it is refused.
+    /// grants `sandbox_escape`, and nobody there means it is refused. The judge's opinion in mode
+    /// `on` joins `decided`.
     async fn consult(
         &self,
         tool: &str,
@@ -806,6 +811,7 @@ impl Permissions {
         ask: &Ask,
         hooks: &CallHooks<'_>,
         current: &Path,
+        decided: &mut Vec<SecurityEvent>,
     ) -> Result<Admitted, Failure> {
         if ask.kind() == AskKind::SandboxEscape {
             return match self.audience.can_ask() {
@@ -856,17 +862,28 @@ impl Permissions {
         if ask.kind() == AskKind::Mode
             && let Some(zone) = self.judge.get()
         {
-            let call = JudgedCall::new(tool, input.clone(), ask.reason(), current);
-            match zone.consult(call, self.audience.can_ask()).await {
-                Consulted::Ruled(Ruling::Allow) => return Ok(Admitted::asked(input)),
-                Consulted::Ruled(Ruling::Deny(reason)) => {
+            let caller = CALLER.try_with(Clone::clone).unwrap_or_default();
+            let call = JudgedCall::new(tool, input.clone(), ask.reason(), current, &caller);
+            let ruling = match zone.consult(call, self.audience.can_ask()).await {
+                Consulted::Ruled(ruling, event) => {
+                    decided.extend(event);
+                    Some(ruling)
+                }
+                Consulted::Shadowed(running) => {
+                    shadow = Some(running);
+                    None
+                }
+                Consulted::Nothing => None,
+            };
+            match ruling {
+                Some(Ruling::Allow) => return Ok(Admitted::asked(input)),
+                Some(Ruling::Deny(reason)) => {
                     let text =
                         format!("{DENIED_PREFIX} the judge refused this {tool} call: {reason}");
                     return Err(Failure::denied(text, Refusal::Judge { reason }));
                 }
-                Consulted::Ruled(Ruling::Ask(said)) => opinion = said,
-                Consulted::Shadowed(running) => shadow = Some(running),
-                Consulted::Nothing => {}
+                Some(Ruling::Ask(said)) => opinion = said,
+                None => {}
             }
         }
         let answered = self.answer(tool, input, ask, rule, opinion, current).await;
@@ -1377,9 +1394,13 @@ impl Tool for Guarded {
             let permissions = &self.guard.permissions;
             // What the hooks after the call read: the input before the sandbox flag is set.
             let asked_escape = input.get(SANDBOX_FLAG).cloned();
-            let input = match permissions.admit(&name, input, &verdict, &hooks).await {
+            let mut decided = Vec::new();
+            let input = match permissions
+                .admit(&name, input, &verdict, &hooks, &mut decided)
+                .await
+            {
                 Ok(admitted) => admitted.told(&mut reminders),
-                Err(refusal) => return Reported::new(Err(refusal)),
+                Err(refusal) => return Reported::new(Err(refusal)).with_security(decided),
             };
             if matches!(name.as_str(), "Bash" | "Monitor") {
                 permissions.listen_for_hosts();
@@ -1401,7 +1422,8 @@ impl Tool for Guarded {
                     (session, before)
                 });
             let started = Instant::now();
-            let (result, edits) = self.inner.call_reported(input).await.into_parts();
+            let (result, edits, security) = self.inner.call_reported(input).await.into_parts();
+            decided.extend(security);
             let result = match result {
                 // A command the sandbox kept off the network is a refused request.
                 Err(failure)
@@ -1434,7 +1456,9 @@ impl Tool for Guarded {
                 reminders,
             )
             .await;
-            Reported::new(result).with_edits(edits)
+            Reported::new(result)
+                .with_edits(edits)
+                .with_security(decided)
         }))
     }
 }
@@ -1808,6 +1832,7 @@ mod tests {
                 input,
                 &ToolVerdict::None,
                 &ToolHooks::default().for_call(Default::default(), None),
+                &mut Vec::new(),
             )
             .await
             .map(|admitted| admitted.into_parts().0)
@@ -1844,6 +1869,7 @@ mod tests {
                     asked.clone(),
                     &ToolVerdict::None,
                     &hooks.for_call(Default::default(), None),
+                    &mut Vec::new(),
                 ),
             )
             .await
@@ -1868,6 +1894,7 @@ mod tests {
                     asked.clone(),
                     &ToolVerdict::None,
                     &hooks.for_call(Default::default(), None),
+                    &mut Vec::new(),
                 ),
             )
             .await
@@ -1943,15 +1970,22 @@ mod tests {
         assert!(nobody.asked.lock().unwrap().is_empty());
 
         let p = judged(Opinion::Deny("sends a secret".into()));
+        let mut decided = Vec::new();
         let failure = p
             .admit(
                 "Bash",
                 input.clone(),
                 &ToolVerdict::None,
                 &ToolHooks::default().for_call(Default::default(), None),
+                &mut decided,
             )
             .await
             .unwrap_err();
+        // The opinion goes to the host with the refusal.
+        let [SecurityEvent::Judge(opinion)] = decided.as_slice() else {
+            panic!("{decided:?}");
+        };
+        assert_eq!(opinion.decision().name(), "deny");
         assert_eq!(
             failure.refusal(),
             Some(&Refusal::Judge {

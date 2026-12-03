@@ -524,7 +524,31 @@ fn shown_lines(
             vec![Line::from(spans), Line::from("")]
         }
         Shown::Explored(entries) => explored_lines(entries, width, theme, lang),
+        Shown::Judged(entry, reason) => {
+            let mut lines = entry_lines(entry, width, theme, lang, links);
+            lines.push(judged_line(reason, width, theme, lang));
+            lines
+        }
     }
+}
+
+/// Why the judge let a call run, under it in Ctrl+O: `⎿  Allowed by judge · runs the tests`, the
+/// word in green, the rest in grey, cut to the width.
+fn judged_line(reason: &str, width: usize, theme: Theme, lang: Lang) -> Line<'static> {
+    const LEAD: &str = "    ⎿  ";
+    let dim = Style::new().fg(theme.dim);
+    let (allowed, by) = narration::allowed_by_judge(lang);
+    let used = LEAD.width() + allowed.width() + by.width();
+    let reason = wrap::truncate(
+        &format!(" · {}", clean(reason.lines().next().unwrap_or_default())),
+        width.saturating_sub(used).max(1),
+    );
+    Line::from(vec![
+        Span::styled(LEAD, dim),
+        Span::styled(allowed, Style::new().fg(theme.ok)),
+        Span::styled(by, dim),
+        Span::styled(reason, dim),
+    ])
 }
 
 /// `line` with `right` at the right edge, in grey, when both fit.
@@ -2799,6 +2823,46 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             screen.contains("⎿ tmrw cannot ask for approval yet"),
             "{screen}"
         );
+    }
+
+    #[test]
+    fn an_accord_of_the_judge_shows_under_its_call_in_ctrl_o_only() {
+        use tmrw_core::security::{JudgeDecision, JudgeMode, JudgeOpinion};
+        let mut app = app();
+        app.send("test it".into());
+        app.on_event(&tool_call(
+            "t1",
+            "Bash",
+            serde_json::json!({"command": "cargo test"}),
+        ));
+        app.on_event(&tool_result("t1", "ok", false));
+        let decision = JudgeDecision::Allow {
+            reason: "runs the project's tests".into(),
+        };
+        let opinion = JudgeOpinion::new(
+            "Bash",
+            "t1",
+            JudgeMode::On,
+            "small-model",
+            decision,
+            9,
+            None,
+        );
+        app.on_event(&Event::Security {
+            session_id: session(),
+            id: "t1".into(),
+            event: tmrw_core::SecurityEvent::Judge(opinion),
+        });
+        let accord = "⎿  Allowed by judge · runs the project's tests";
+
+        let story = screen(&mut app, 100, 14);
+        assert!(story.contains("Bash(cargo test)"), "{story}");
+        assert!(!story.contains("Allowed by judge"), "{story}");
+        app.apply(Action::Transcript);
+        let transcript = screen(&mut app, 100, 14);
+        assert!(transcript.contains(accord), "{transcript}");
+        app.apply(Action::Transcript);
+        assert!(!screen(&mut app, 100, 14).contains("Allowed by judge"));
     }
 
     #[test]

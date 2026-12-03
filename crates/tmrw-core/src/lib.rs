@@ -39,7 +39,8 @@ use tmrw_provider::{
 };
 pub use tmrw_tools::{
     Answer, ApprovedMode, BashEditDiff, FileDiff, Hunk, Inquiry, InquiryOption, InquiryQuestion,
-    Question, Refusal, Reply, ReviewedFile, ReviewedHunk, RuleScope, Topic, TurnReview,
+    Question, Refusal, Reply, ReviewedFile, ReviewedHunk, RuleScope, SecurityEvent, Topic,
+    TurnReview, security,
 };
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
@@ -265,6 +266,11 @@ pub trait Journal: Send + Sync {
     fn prompt_version(&self, _session: &SessionId, _version: &str) -> BoxFuture<'static, ()> {
         Box::pin(async {})
     }
+    /// Records a security decision of `session` (`tmrw audit` reads them). Resolves once it is
+    /// committed. A journal that keeps none is the default.
+    fn security(&self, _session: &SessionId, _event: &SecurityEvent) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
     /// Resolves once every row queued before the call is committed: the barrier before a read of
     /// the journal that must see what the sessions did. A journal that commits at once is the
     /// default.
@@ -348,6 +354,13 @@ pub enum Event {
         session_id: SessionId,
         id: String,
         diff: BashEditDiff,
+    },
+    /// A security decision about call `id`, sent after its `ToolResult`: for the host to show
+    /// or count. The journal has it already.
+    Security {
+        session_id: SessionId,
+        id: String,
+        event: SecurityEvent,
     },
     TurnEnd {
         session_id: SessionId,

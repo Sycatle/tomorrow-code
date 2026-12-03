@@ -1541,7 +1541,7 @@ impl Session {
                 })
                 .buffered(MAX_PARALLEL_TOOLS);
             while let Some((id, name, limit, reported)) = outcomes.next().await {
-                let (result, edits) = reported.into_parts();
+                let (result, edits, security) = reported.into_parts();
                 // One place for every tool, the MCP ones included: escape sequences and secrets
                 // never reach the model's context, the journal nor the events, and no result goes
                 // over its budget.
@@ -1570,6 +1570,14 @@ impl Session {
                         session_id: self.id.clone(),
                         id: id.to_string(),
                         diff,
+                    })
+                    .await?;
+                }
+                for event in security {
+                    self.emit(Event::Security {
+                        session_id: self.id.clone(),
+                        id: id.to_string(),
+                        event,
                     })
                     .await?;
                 }

@@ -1,7 +1,8 @@
 use serde_json::json;
+use tmrw_core::security::{JudgeDecision, JudgeMode, JudgeOpinion, Verdict};
 use tmrw_core::{
     Action, Candidate, CompactTrigger, ContextEdit, CostInputs, Decision, Journal as _,
-    JournaledMessage, Reason, SessionId,
+    JournaledMessage, Reason, SecurityEvent, SessionId,
 };
 use tmrw_provider::{
     AccountSwitch, CacheTurn, ContentBlock, ImageSource, Message, MissCause, Recorded, Role,
@@ -568,7 +569,7 @@ fn a_version_3_journal_gains_the_context_edits_and_keeps_its_rows() {
     let version: i64 = rusqlite_connection(&path)
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     assert_eq!(
         Journal::open(&path).unwrap().output("old", 1).unwrap(),
         None,
@@ -579,6 +580,14 @@ fn a_version_3_journal_gains_the_context_edits_and_keeps_its_rows() {
         rusqlite_connection(&path)
             .prepare("SELECT 1 FROM context_decisions")
             .is_ok()
+    );
+    assert!(
+        Journal::open(&path)
+            .unwrap()
+            .security_events("old")
+            .unwrap()
+            .is_empty(),
+        "the security events table exists after the migration"
     );
 }
 
@@ -727,6 +736,70 @@ async fn the_writer_journals_the_cache_turns_of_a_session() {
     writer.cache_turn(&id, &turn).await;
 
     assert_eq!(journal.cache_turns("s1").unwrap(), [turn]);
+}
+
+fn opinion(decision: JudgeDecision, mode: JudgeMode) -> JudgeOpinion {
+    JudgeOpinion::new(
+        "Bash",
+        "toolu_1",
+        mode,
+        "small-model",
+        decision,
+        380,
+        Some(0.0002),
+    )
+}
+
+#[tokio::test]
+async fn the_security_events_of_a_session_are_kept_in_order_under_their_kind_and_append_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    journal.open_session("s1", "/work").unwrap();
+    journal.open_session("s2", "/work").unwrap();
+    let allowed = SecurityEvent::Judge(opinion(
+        JudgeDecision::Allow {
+            reason: "runs the tests".into(),
+        },
+        JudgeMode::On,
+    ));
+    let shadowed = SecurityEvent::Judge(
+        opinion(
+            JudgeDecision::Failed {
+                error: "no answer within 4000 ms".into(),
+            },
+            JudgeMode::Shadow,
+        )
+        .beside(Verdict::Allow),
+    );
+    journal.record_security("s1", &allowed).unwrap();
+    let writer = Writer::start(&path).unwrap();
+    writer.security(&SessionId("s1".into()), &shadowed).await;
+
+    assert_eq!(journal.security_events("s1").unwrap(), [allowed, shadowed]);
+    assert!(journal.security_events("s2").unwrap().is_empty());
+    let raw = rusqlite_connection(&path);
+    let kinds = raw
+        .prepare("SELECT kind FROM security_events ORDER BY seq")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(kinds, ["judge", "judge"]);
+    // A kind of a later version is left out of the read, not an error.
+    raw.execute(
+        "INSERT INTO security_events (session_id, kind, event, created_at)
+         VALUES ('s1', 'sandbox', '{\"kind\":\"sandbox\"}', 0)",
+        [],
+    )
+    .unwrap();
+    assert_eq!(journal.security_events("s1").unwrap().len(), 2);
+    assert!(
+        raw.execute("UPDATE security_events SET kind = 'x'", [])
+            .is_err()
+    );
+    assert!(raw.execute("DELETE FROM security_events", []).is_err());
 }
 
 fn decision(action: Action, prompt: u64) -> Decision {

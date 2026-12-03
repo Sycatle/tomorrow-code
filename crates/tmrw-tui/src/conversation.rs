@@ -71,6 +71,8 @@ pub struct ToolCall {
     tests: Option<TestReport>,
     /// What an edit proposes to write, which the person may rewrite: only while it runs.
     proposal: Option<Box<Proposal>>,
+    /// Why the judge let the call run by itself, which only Ctrl+O shows.
+    judged: Option<Box<str>>,
 }
 
 impl ToolCall {
@@ -84,7 +86,13 @@ impl ToolCall {
             diff: EditDiff::of(name, input),
             tests: None,
             proposal: Proposal::of(name, input).map(Box::new),
+            judged: None,
         }
+    }
+
+    /// Why the judge let the call run by itself.
+    pub fn judged(&self) -> Option<&str> {
+        self.judged.as_deref()
     }
 
     /// What the edit proposes to write while it waits to run, with the lines it would change.
@@ -270,6 +278,8 @@ pub enum Shown<'a> {
     Folded(&'a str, &'a Turn),
     /// Reads and searches in a row, the calls between `Thinking` entries.
     Explored(&'a [Entry]),
+    /// In Ctrl+O, a call the judge let run, with its reason.
+    Judged(&'a Entry, &'a str),
     /// The end of a turn that shows whole.
     Ended(&'a Turn),
     Hidden,
@@ -350,6 +360,8 @@ pub struct Conversation {
     open: Open,
     /// The message being received came as deltas: its complete form adds nothing.
     streamed: bool,
+    /// Ctrl+O is open: what only it shows is shown.
+    detailed: bool,
 }
 
 impl Conversation {
@@ -367,6 +379,7 @@ impl Conversation {
             plan: None,
             open: Open::Nothing,
             streamed: false,
+            detailed: false,
         }
     }
 
@@ -382,6 +395,10 @@ impl Conversation {
             (Place::Heads(turn), Entry::User(text)) => Shown::Prompt(text, &self.turns[turn]),
             (Place::Folds(turn), Entry::User(text)) => Shown::Folded(text, &self.turns[turn]),
             (_, Entry::TurnEnd(turn)) => Shown::Ended(&self.turns[*turn]),
+            (_, Entry::Tool(call)) if self.detailed => match call.judged() {
+                Some(reason) => Shown::Judged(entry, reason),
+                None => Shown::Entry(entry),
+            },
             _ => Shown::Entry(entry),
         }
     }
@@ -508,6 +525,20 @@ impl Conversation {
             self.toggle_turn(at);
         }
         folded
+    }
+
+    /// Shows what only Ctrl+O shows (the accords of the judge), or hides it again.
+    pub fn detail(&mut self, shown: bool) {
+        if self.detailed == shown {
+            return;
+        }
+        self.detailed = shown;
+        let judged = (0..self.entries.len())
+            .filter(|at| matches!(&self.entries[*at], Entry::Tool(call) if call.judged.is_some()))
+            .collect::<Vec<_>>();
+        for at in judged {
+            self.touch(at);
+        }
     }
 
     /// Folds again the turns of `prompts` that are still open: back from Ctrl+O.
@@ -838,6 +869,13 @@ impl Conversation {
             }
             // Not shown yet: the conversation draws the result of the command.
             Event::BashEditDiff { .. } => {}
+            // A refusal of the judge shows with the call, a referral in the question: only an
+            // accord is left to tell, in Ctrl+O.
+            Event::Security { id, event, .. } => {
+                if let Some(reason) = event.accord() {
+                    self.allowed_by_judge(id, reason);
+                }
+            }
             // `/context` shows them, in a pager.
             Event::CacheTurn { .. } | Event::Context { .. } | Event::ContextDecision { .. } => {}
             Event::ContextChanged { change, .. } => match change {
@@ -962,6 +1000,23 @@ impl Conversation {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// The judge let call `id` run, for `reason`.
+    fn allowed_by_judge(&mut self, id: &str, reason: &str) {
+        let found = self
+            .entries
+            .iter_mut()
+            .enumerate()
+            .rev()
+            .find_map(|(at, entry)| match entry {
+                Entry::Tool(call) if call.id == id => Some((at, call)),
+                _ => None,
+            });
+        if let Some((at, call)) = found {
+            call.judged = Some(reason.into());
+            self.touch(at);
         }
     }
 

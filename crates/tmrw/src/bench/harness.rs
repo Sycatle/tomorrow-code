@@ -78,6 +78,50 @@ pub struct Metrics {
     /// How many calls missed the cache, by the cause tmrw gave; claude gives none.
     #[serde(default)]
     pub miss_causes: BTreeMap<String, u64>,
+    /// What the judge of the gray zone said, and what it took (#73); claude has none.
+    #[serde(default)]
+    pub judge: JudgeMetrics,
+}
+
+/// The opinions of the judge in one run, read from its `system/judge` lines.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct JudgeMetrics {
+    /// How many opinions, by decision: `allow`, `deny`, `ask`, `failed`.
+    decisions: BTreeMap<String, u64>,
+    total_ms: u64,
+    max_ms: u64,
+    cost_usd: f64,
+}
+
+impl JudgeMetrics {
+    /// Counts one opinion.
+    fn heard(&mut self, decision: &str, ms: u64, cost_usd: Option<f64>) {
+        *self.decisions.entry(decision.to_owned()).or_default() += 1;
+        self.total_ms += ms;
+        self.max_ms = self.max_ms.max(ms);
+        self.cost_usd += cost_usd.unwrap_or(0.0);
+    }
+
+    pub fn opinions(&self) -> u64 {
+        self.decisions.values().sum()
+    }
+
+    /// The opinions that came to `decision`.
+    pub fn count(&self, decision: &str) -> u64 {
+        self.decisions.get(decision).copied().unwrap_or(0)
+    }
+
+    pub fn total_ms(&self) -> u64 {
+        self.total_ms
+    }
+
+    pub fn max_ms(&self) -> u64 {
+        self.max_ms
+    }
+
+    pub fn cost_usd(&self) -> f64 {
+        self.cost_usd
+    }
 }
 
 /// The input tokens of one call to the model, by what the cache did of them.
@@ -138,6 +182,11 @@ pub fn parse(stream: &str) -> Option<Metrics> {
                     *metrics.miss_causes.entry(cause.to_owned()).or_default() += 1;
                 }
             }
+            Some("system") if event["subtype"] == "judge" => metrics.judge.heard(
+                event["decision"].as_str().unwrap_or("unknown"),
+                event["ms"].as_u64().unwrap_or(0),
+                event["cost_usd"].as_f64(),
+            ),
             Some("assistant") => {
                 // One call, one `assistant` line per content block: count its cache once.
                 let usage = &event["message"]["usage"];
@@ -321,6 +370,24 @@ not json
         assert!((metrics.cost_usd - 3.0).abs() < 1e-9);
         let unknown = stream.replace("sonnet", "mystery");
         assert_eq!(parse(&unknown).unwrap().cost_usd, 0.0);
+    }
+
+    #[test]
+    fn the_judge_opinions_are_counted_by_decision_with_their_latency_and_cost() {
+        let stream = r#"{"type":"system","subtype":"judge","decision":"allow","ms":300,"cost_usd":0.001}
+{"type":"system","subtype":"judge","decision":"deny","ms":500,"cost_usd":0.002}
+{"type":"system","subtype":"judge","decision":"allow","ms":200,"cost_usd":null}
+{"type":"system","subtype":"judge","decision":"failed","ms":4000}
+{"type":"result","is_error":false,"total_cost_usd":0.5,"usage":{}}"#;
+        let judge = parse(stream).unwrap().judge;
+        assert_eq!(judge.opinions(), 4);
+        assert_eq!(
+            ["allow", "deny", "ask", "failed"].map(|decision| judge.count(decision)),
+            [2, 1, 0, 1]
+        );
+        assert_eq!((judge.total_ms(), judge.max_ms()), (5_000, 4_000));
+        assert!((judge.cost_usd() - 0.003).abs() < 1e-9);
+        assert_eq!(parse(STREAM).unwrap().judge, JudgeMetrics::default());
     }
 
     #[test]

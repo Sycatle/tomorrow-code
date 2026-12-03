@@ -13,7 +13,7 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, pa
 use tmrw_provider::{AccountSwitch, CacheTurn, MissCause, Role, SharedMessage};
 
 pub use tmrw_core::INTERRUPTED;
-use tmrw_core::{ContextEdit, Decision, JournaledEdit, JournaledMessage};
+use tmrw_core::{ContextEdit, Decision, JournaledEdit, JournaledMessage, SecurityEvent};
 pub use writer::Writer;
 
 /// Messages read per query when a session is loaded: memory stays bounded by the page.
@@ -40,7 +40,9 @@ pub enum Error {
 /// `context_decisions`, what the cost model decided about the context and the calculation that led
 /// to it: `seq` is the number in the `own_edit(<seq>)` cause of the cache miss the rewrite made.
 /// Version 8 adds `prompt_versions`, the version of the system prompt a session was opened with,
-/// once per opening (a start, a resume, a change of model).
+/// once per opening (a start, a resume, a change of model). Version 9 adds `security_events`, the
+/// security decisions of a session (the judge's opinions first), each a JSON object named by its
+/// `kind`.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -121,6 +123,18 @@ CREATE INDEX IF NOT EXISTS context_decisions_by_session ON context_decisions(ses
 CREATE TRIGGER IF NOT EXISTS context_decisions_no_update BEFORE UPDATE ON context_decisions
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS context_decisions_no_delete BEFORE DELETE ON context_decisions
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TABLE IF NOT EXISTS security_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    kind TEXT NOT NULL,
+    event TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS security_events_by_session ON security_events(session_id, seq);
+CREATE TRIGGER IF NOT EXISTS security_events_no_update BEFORE UPDATE ON security_events
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS security_events_no_delete BEFORE DELETE ON security_events
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS context_edits_no_update BEFORE UPDATE ON context_edits
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
@@ -393,6 +407,27 @@ impl Journal {
         Ok(decisions)
     }
 
+    /// Records a security decision of a session.
+    pub fn record_security(&self, session_id: &str, event: &SecurityEvent) -> Result<(), Error> {
+        insert_security(&self.conn, session_id, event)
+    }
+
+    /// The security decisions of a session, oldest first. A row that this version does not read
+    /// (a kind of a later one) is left out.
+    pub fn security_events(&self, session_id: &str) -> Result<Vec<SecurityEvent>, Error> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT event FROM security_events WHERE session_id = ?1 ORDER BY seq",
+        )?;
+        let rows = statement.query_map([session_id], |row| row.get::<_, String>(0))?;
+        let mut events = Vec::new();
+        for row in rows {
+            if let Ok(event) = serde_json::from_str(&row?) {
+                events.push(event);
+            }
+        }
+        Ok(events)
+    }
+
     /// The cache turns of a session, oldest first. A cause this version does not know reads as
     /// `unknown`.
     pub fn cache_turns(&self, session_id: &str) -> Result<Vec<CacheTurn>, Error> {
@@ -583,6 +618,10 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
         // `prompt_versions` is created with the schema.
         conn.pragma_update(None, "user_version", 8)?;
     }
+    if version < 9 {
+        // `security_events` is created with the schema.
+        conn.pragma_update(None, "user_version", 9)?;
+    }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(
         "CREATE INDEX IF NOT EXISTS sessions_by_cwd ON sessions(cwd, parent_id)",
@@ -631,6 +670,27 @@ fn insert_decision(conn: &Connection, session_id: &str, decision: &Decision) -> 
     .execute(params![
         session_id,
         serde_json::to_string(decision).expect("a decision is plain data"),
+        now_ms()
+    ])?;
+    Ok(())
+}
+
+/// Inserts a security decision, under its kind: what [`Journal::record_security`] and the writer
+/// thread both do.
+fn insert_security(
+    conn: &Connection,
+    session_id: &str,
+    event: &SecurityEvent,
+) -> Result<(), Error> {
+    let event = serde_json::to_value(event).expect("a security event is plain data");
+    conn.prepare_cached(
+        "INSERT INTO security_events (session_id, kind, event, created_at)
+         VALUES (?1, ?2, ?3, ?4)",
+    )?
+    .execute(params![
+        session_id,
+        event["kind"].as_str().unwrap_or_default(),
+        event.to_string(),
         now_ms()
     ])?;
     Ok(())

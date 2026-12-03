@@ -5,7 +5,7 @@ status: accepted
 size: S
 paths: ["crates/tmrw-config/**", "crates/tmrw-core/**"]
 parent: 1
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Champs `tomorrow.*`, version 1
@@ -71,6 +71,21 @@ tomorrow:
   liste ce qui s'est ajouté. Clés : `hook:<événement>:<matcher>:<commande>`, `mcp:<nom>:<commande ou URL>`,
   `helper:statusLine:<commande>`, `allow:<règle>`, `directory:<chemin>`, `plugin:<id>`. Le bloc `tomorrow` est absent
   quand la liste est vide.
+
+## Ligne `system/judge` de `tmrw -p`
+
+```json
+{ "type": "system", "subtype": "judge", "session_id": "…", "tool_use_id": "toolu_…", "tool": "Bash", "mode": "on", "backend": "small-model", "decision": "allow", "reason": "runs the project's tests", "ms": 412, "cost_usd": 0.0003, "uuid": "…" }
+```
+
+- En `stream-json`, après le résultat de l'appel, une ligne par avis du juge des zones grises (#73). Claude Code n'en
+  écrit pas ; un lecteur ignore une ligne `system` d'un sous-type inconnu. En `-p`, seul le mode `on` tourne.
+- **`decision`** : `allow`, `deny`, `ask` (renvoyé à la personne ou à `--permission-prompt-tool`) ou `failed` (échec
+  ou délai dépassé : l'appel est traité comme sans juge). **`reason`** accompagne les trois premières, **`error`**
+  la dernière.
+- **`backend`** : `small-model` ou `jev`. **`ms`** : du début de la question à la réponse ou à l'échec.
+  **`cost_usd`** : prix catalogue de l'appel au petit modèle, `null` quand le backend ne le dit pas.
+- `tmrw bench` en compte, par tâche, les avis par décision, la latence totale et maximale et le coût.
 
 ## Évolution
 

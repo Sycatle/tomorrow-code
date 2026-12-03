@@ -72,6 +72,12 @@ pub fn render(report: &Report) -> String {
         out.push_str(&table(&cache, 1));
     }
 
+    let judge = judge_rows(report);
+    if judge.len() > 1 {
+        out.push_str("\nJudge of the gray zone per run (opinions by decision, latency, cost)\n");
+        out.push_str(&table(&judge, 2));
+    }
+
     out.push_str("\nPerf of tmrw (targets: first input <= 50 ms, memory <= 10 MiB)\n");
     match (&report.perf, &report.perf_error) {
         (Some(perf), _) => out.push_str(&perf_lines(perf)),
@@ -221,6 +227,41 @@ fn cache_rows(report: &Report) -> Vec<[String; 6]> {
             } else {
                 causes.join(", ")
             },
+        ]);
+    }
+    rows
+}
+
+/// One row per run the judge gave opinions in: how many by decision, the time they took in all
+/// and at most, and their cost. The first row is the header.
+fn judge_rows(report: &Report) -> Vec<[String; 9]> {
+    let mut rows = vec![
+        [
+            "task", "harness", "allow", "deny", "ask", "failed", "time", "max", "cost",
+        ]
+        .map(String::from),
+    ];
+    for run in &report.runs {
+        let Some(judge) = run
+            .metrics
+            .as_ref()
+            .map(|metrics| &metrics.judge)
+            .filter(|judge| judge.opinions() > 0)
+        else {
+            continue;
+        };
+        let [allow, deny, ask, failed] =
+            ["allow", "deny", "ask", "failed"].map(|decision| judge.count(decision).to_string());
+        rows.push([
+            run.task.clone(),
+            run.harness.name().into(),
+            allow,
+            deny,
+            ask,
+            failed,
+            seconds(judge.total_ms()),
+            seconds(judge.max_ms()),
+            cost(judge.cost_usd(), false),
         ]);
     }
     rows
@@ -387,6 +428,34 @@ mod tests {
             "{tmrw}"
         );
         assert!(line("claude").contains("50%"), "{rendered}");
+    }
+
+    #[test]
+    fn the_judge_section_counts_the_opinions_of_each_run_that_had_any() {
+        let stream = r#"{"type":"system","subtype":"judge","decision":"allow","ms":300,"cost_usd":0.001}
+{"type":"system","subtype":"judge","decision":"ask","ms":900,"cost_usd":0.002}
+{"type":"result","is_error":false,"total_cost_usd":0.5,"usage":{}}"#;
+        let mut judged = run(Harness::Tmrw, &[], None);
+        judged.task = "judged".into();
+        judged.metrics = super::super::harness::parse(stream);
+        let rendered = render(&report(vec![judged, run(Harness::Claude, &[], None)]));
+
+        let rows = rendered
+            .lines()
+            .skip_while(|line| !line.starts_with("Judge of the gray zone"))
+            .skip(2)
+            .take_while(|line| !line.is_empty())
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 1, "{rendered}");
+        let cells = rows[0].split_whitespace().collect::<Vec<_>>();
+        assert_eq!(
+            cells,
+            [
+                "judged", "tmrw", "1", "0", "1", "0", "1.2s", "0.9s", "$0.003"
+            ]
+        );
+        let quiet = render(&report(vec![run(Harness::Tmrw, &[], None)]));
+        assert!(!quiet.contains("Judge of the gray zone"), "{quiet}");
     }
 
     #[test]

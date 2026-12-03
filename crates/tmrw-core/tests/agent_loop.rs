@@ -16,7 +16,8 @@ use tmrw_provider::{
     StreamEvent, ToolSpec, Usage,
 };
 use tmrw_tools::{
-    Answer, BashEditDiff, Question, Reported, ReportedCall, Tool, ToolRegistry, ask_user,
+    Answer, BashEditDiff, Question, Reported, ReportedCall, SecurityEvent, Tool, ToolRegistry,
+    ask_user,
 };
 use tokio::sync::mpsc;
 
@@ -1050,13 +1051,33 @@ impl Tool for Editing {
 
     fn call_reported(&self, _input: Value) -> ReportedCall<'_> {
         ReportedCall::reported(Box::pin(async {
-            Reported::new(Ok("done".into())).with_edits(Some(edits()))
+            Reported::new(Ok("done".into()))
+                .with_edits(Some(edits()))
+                .with_security(vec![accord()])
         }))
     }
 }
 
+/// The judge let the call run.
+fn accord() -> SecurityEvent {
+    use tmrw_tools::security::{JudgeDecision, JudgeMode, JudgeOpinion};
+    let decision = JudgeDecision::Allow {
+        reason: "plain work".into(),
+    };
+    let opinion = JudgeOpinion::new(
+        "Bash",
+        "t1",
+        JudgeMode::On,
+        "small-model",
+        decision,
+        9,
+        None,
+    );
+    SecurityEvent::Judge(opinion)
+}
+
 #[tokio::test]
-async fn the_files_a_command_changed_follow_its_result_for_the_host_only() {
+async fn the_files_a_command_changed_and_its_security_follow_its_result_for_the_host_only() {
     let dir = tempfile::tempdir().unwrap();
     let provider = ScriptedProvider::new(vec![
         tool_reply("t1", "Bash", json!({}), usage(1, 1)),
@@ -1086,8 +1107,18 @@ async fn the_files_a_command_changed_follow_its_result_for_the_host_only() {
             diff: edits(),
         }
     );
+    // The security decisions about the call come next, for the host as well.
+    assert_eq!(
+        events[at + 2],
+        Event::Security {
+            session_id: sid(),
+            id: "t1".into(),
+            event: accord(),
+        }
+    );
     let sent = format!("{:?}", provider.requests());
     assert!(!sent.contains("a.rs"), "the model does not get it");
+    assert!(!sent.contains("plain work"), "nor the judge's reason");
 }
 
 /// A tool that asks the user before it does anything, as the permission guard of a host does.

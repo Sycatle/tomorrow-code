@@ -1,6 +1,7 @@
 //! Ctrl+O: the whole story, every turn unfolded, with a cursor on one element. The arrows or j/k
 //! move it, `[` `]` jump between turns, `n` `N` between failures, Enter folds or unfolds a turn,
-//! `y` copies. Leaving folds again the turns it unfolded.
+//! `y` copies. It shows what the story leaves out: the calls the judge allowed. Leaving folds again
+//! the turns it unfolded.
 
 use crate::conversation::{Conversation, Shown};
 
@@ -20,6 +21,7 @@ impl Transcript {
         let cursor = (0..conversation.entries().len())
             .rev()
             .find(|at| shows(conversation, *at))?;
+        conversation.detail(true);
         Some(Self {
             cursor,
             moved: true,
@@ -29,6 +31,7 @@ impl Transcript {
 
     /// Back to the story: the turns it unfolded fold again.
     pub(crate) fn close(self, conversation: &mut Conversation) {
+        conversation.detail(false);
         conversation.refold(&self.unfolded);
     }
 
