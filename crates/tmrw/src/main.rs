@@ -459,6 +459,15 @@ async fn run() -> ExitCode {
             .await;
             ExitCode::from(code as u8)
         }
+        Some(Command::Worker(args)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let code = args
+                .run(&dirs, &mut io::stdout(), &mut io::stderr())
+                .await;
+            ExitCode::from(code as u8)
+        }
         Some(Command::Api {
             command: tmrw::cli::ApiCommand::Openapi,
         }) => {

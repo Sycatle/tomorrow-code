@@ -574,6 +574,8 @@ pub enum Command {
     Remote(crate::remote::RemoteArgs),
     /// Send a session to the daemon of a host; `--teleport` brings it back
     Teleport(crate::teleport::TeleportArgs),
+    /// Run a prompt as a background session on the daemon of another host, with the code of this directory
+    Worker(crate::worker::WorkerArgs),
     /// Open the terminal of a background session (Ctrl+Z to detach)
     Attach(crate::daemon::sessions::TargetArgs),
     /// Print the recent terminal output of a background session

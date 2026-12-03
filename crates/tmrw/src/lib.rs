@@ -43,6 +43,7 @@ pub mod session_cli;
 pub mod settings;
 pub mod teammate_panes;
 pub mod teleport;
+pub mod worker;
 pub mod trust;
 pub mod update;
 pub mod usage_cli;

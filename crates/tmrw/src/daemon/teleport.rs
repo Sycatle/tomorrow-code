@@ -160,7 +160,7 @@ pub(super) async fn export(journal: Option<&Path>, params: &Value) -> Result<Val
 
 /// `teleport.code_export`: the code of the working directory `cwd` alone, for a node that has no
 /// session of its own yet.
-pub(super) async fn export_code(cwd: &Path, have_params: &Value) -> Result<Value, RpcError> {
+pub(crate) async fn export_code(cwd: &Path, have_params: &Value) -> Result<Value, RpcError> {
     let top = PathBuf::from(text(cwd, &["rev-parse", "--show-toplevel"]).await?);
     let head = text(&top, &["rev-parse", "HEAD"]).await?;
     let branch = text(&top, &["rev-parse", "--abbrev-ref", "HEAD"])
