@@ -501,6 +501,13 @@ impl SessionCommands {
             return Expansion::Local(rules.sandbox(args));
         }
         if let Some(checkup) = &self.checkup
+            && let Some((DOCTOR | CHECKUP, args)) = command(prompt)
+            && let Some(target) = args.strip_prefix("prompt-audit")
+            && (target.is_empty() || target.starts_with(char::is_whitespace))
+        {
+            return Expansion::framed(DOCTOR, args, &checkup.prompt_audit(target).prompt());
+        }
+        if let Some(checkup) = &self.checkup
             && let Some((DOCTOR | CHECKUP, _)) = command(prompt)
         {
             let checkup = checkup.clone();

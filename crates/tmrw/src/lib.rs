@@ -10,6 +10,7 @@ pub mod cli;
 pub mod daemon;
 pub mod debug_log;
 pub mod doctor;
+pub mod prompt_audit;
 pub mod headless;
 pub mod import;
 pub mod interactive;

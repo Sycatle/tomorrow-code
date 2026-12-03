@@ -65,6 +65,16 @@ impl Checkup {
         }
     }
 
+    /// The audit of the instruction files that `/doctor prompt-audit [target]` gives the model.
+    pub fn prompt_audit(&self, target: &str) -> crate::prompt_audit::PromptAudit {
+        crate::prompt_audit::PromptAudit::new(
+            &self.cwd,
+            self.home.clone(),
+            self.claude_dir.clone(),
+            Some(target),
+        )
+    }
+
     /// The report, and whether it shows a problem.
     pub fn report(&self) -> (String, bool) {
         let lang = self.lang;

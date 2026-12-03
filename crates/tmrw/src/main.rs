@@ -218,7 +218,31 @@ async fn run() -> ExitCode {
                 Err(_) => ExitCode::FAILURE,
             }
         }
-        Some(Command::Doctor) => {
+        Some(Command::Doctor { args }) if args.first().is_some_and(|word| word == "prompt") => {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let vars = tmrw_config::Env::from_process().into_vars();
+            let var = |name: &str| vars.get(name).filter(|value| !value.is_empty());
+            let home = var("HOME").map(std::path::PathBuf::from);
+            let claude_dir = var("CLAUDE_CONFIG_DIR")
+                .map(std::path::PathBuf::from)
+                .or_else(|| home.as_ref().map(|home| home.join(".claude")));
+            let audit = tmrw::prompt_audit::PromptAudit::new(
+                &cwd,
+                home,
+                claude_dir,
+                args.get(1).map(String::as_str),
+            );
+            cli.print = true;
+            cli.prompt = Some(audit.prompt());
+            cli.tools = Some(
+                tmrw::prompt_audit::TOOLS
+                    .iter()
+                    .map(|tool| (*tool).to_owned())
+                    .collect(),
+            );
+            session(cli).await
+        }
+        Some(Command::Doctor { .. }) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
             };

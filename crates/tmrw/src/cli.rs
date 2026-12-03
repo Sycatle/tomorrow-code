@@ -410,7 +410,11 @@ pub enum Command {
     /// List the models of each provider that the settings allow
     Models,
     /// Check the machine, the logins and the settings files, and tell what is wrong
-    Doctor,
+    Doctor {
+        /// `prompt [<path>]` audits the instruction files with the model, as `/doctor prompt-audit`
+        #[arg(value_name = "prompt [PATH]", num_args = 0..=2)]
+        args: Vec<String>,
+    },
     /// Download a signed release (`stable`, `latest` or a version) and put it in `~/.local/bin`
     Install {
         /// The channel or version to install; the `autoUpdatesChannel` setting when absent
