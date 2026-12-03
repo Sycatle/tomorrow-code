@@ -2,8 +2,10 @@
 //! next fire and queues the prompts that came due, after the turn that runs, so that a prompt
 //! only reaches the model while the session is idle.
 
+use std::path::PathBuf;
 use tmrw_core::Command;
-use tmrw_schedule::{Fire, Schedule};
+
+use tmrw_schedule::{Fire, LoopTicks, Schedule};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, sleep};
@@ -12,8 +14,14 @@ use tokio::time::{Duration, sleep};
 pub struct ScheduleHost(JoinHandle<()>);
 
 impl ScheduleHost {
-    pub fn start(schedule: Schedule, commands: mpsc::Sender<Command>) -> Self {
+    pub fn start(
+        schedule: Schedule,
+        commands: mpsc::Sender<Command>,
+        project: PathBuf,
+        user: Option<PathBuf>,
+    ) -> Self {
         let changed = schedule.with(|scheduler| scheduler.changed());
+        let mut ticks = LoopTicks::default();
         Self(tokio::spawn(async move {
             loop {
                 let now = now_ms();
@@ -31,7 +39,11 @@ impl ScheduleHost {
                 }
                 let fires = schedule.with(|scheduler| scheduler.due(now_ms()));
                 for fire in fires {
-                    if commands.send(Self::prompt(fire)).await.is_err() {
+                    if commands
+                        .send(Self::prompt(fire, &mut ticks, &project, user.as_deref()))
+                        .await
+                        .is_err()
+                    {
                         return;
                     }
                 }
@@ -39,7 +51,13 @@ impl ScheduleHost {
         }))
     }
 
-    fn prompt(fire: Fire) -> Command {
+    fn prompt(
+        mut fire: Fire,
+        ticks: &mut LoopTicks,
+        project: &std::path::Path,
+        user: Option<&std::path::Path>,
+    ) -> Command {
+        fire.prompt = ticks.expand(&fire.prompt, project, user);
         let text = match fire.last {
             _ if fire.wakeup => format!("<scheduled-wakeup>\n{}\n</scheduled-wakeup>", fire.prompt),
             true => format!(
