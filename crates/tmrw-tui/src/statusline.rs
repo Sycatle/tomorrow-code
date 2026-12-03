@@ -334,6 +334,8 @@ pub(crate) struct Snapshot<'a> {
     pub context: Context,
     /// The mode of the input, when the vim mode is on.
     pub vim: Option<&'a str>,
+    /// The output style the settings choose.
+    pub output_style: &'a str,
 }
 
 impl Snapshot<'_> {
@@ -345,7 +347,7 @@ impl Snapshot<'_> {
             "model": { "id": self.model, "display_name": self.model },
             "workspace": { "current_dir": self.cwd, "project_dir": self.cwd },
             "version": env!("CARGO_PKG_VERSION"),
-            "output_style": { "name": "default" },
+            "output_style": { "name": self.output_style },
             "permission_mode": self.permission_mode,
             "cost": {
                 "total_cost_usd": self.cost_usd.unwrap_or(0.0),
@@ -534,6 +536,7 @@ mod tests {
             output_tokens: 20,
             context,
             vim: None,
+            output_style: "Concise",
         };
 
         let json: Value = serde_json::from_str(&snapshot.to_json()).unwrap();
@@ -546,6 +549,7 @@ mod tests {
         assert_eq!(json["context_window"]["context_window_size"], 200_000);
         assert_eq!(json["context_window"]["used_percentage"], 0);
         assert_eq!(json["permission_mode"], "plan");
+        assert_eq!(json["output_style"]["name"], "Concise");
     }
 
     #[test]

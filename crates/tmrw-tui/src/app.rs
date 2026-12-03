@@ -855,6 +855,7 @@ impl App {
     /// The status command to start with the session it must describe, once.
     pub(crate) fn take_status_request(&mut self) -> Option<(Arc<StatusCommand>, String)> {
         let command = self.status_line.take_request()?;
+        let output_style = self.output_style();
         let payload = Snapshot {
             session_id: &self.header.session_id,
             cwd: &self.header.cwd,
@@ -866,9 +867,19 @@ impl App {
             output_tokens: self.totals.output_tokens,
             context: self.context,
             vim: self.vim_mode().map(VimMode::name),
+            output_style: &output_style,
         }
         .to_json();
         Some((command, payload))
+    }
+
+    /// The `outputStyle` the settings choose, `default` when none does.
+    fn output_style(&self) -> String {
+        self.settings
+            .as_ref()
+            .and_then(|(store, _)| store.get("outputStyle", None).ok())
+            .and_then(|effective| effective.value().and_then(|v| v.as_str().map(str::to_owned)))
+            .unwrap_or_else(|| "default".to_owned())
     }
 
     /// Every how long the status command runs again on its own (`refreshInterval`).

@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 22] = [
+static SETTINGS: [Setting; 23] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -664,6 +664,23 @@ static SETTINGS: [Setting; 22] = [
              one (`-high-contrast`), or `custom:<name>`, a file `themes/<name>.json` (`/theme \
              edit <name>`). With no value, the `theme` of `~/.claude.json` applies, then `dark`. \
              `/theme` changes it.",
+        ),
+    ),
+    Setting::new(
+        "outputStyle",
+        Group::Interface,
+        Kind::Text {
+            default: Some("default"),
+        },
+        USER_AND_PROJECT,
+        Localized::new("Style de sortie", "Output style"),
+        Localized::new(
+            "Le style de réponse du modèle : `default`, `Proactive`, `Concise`, `Explanatory`, \
+             `Learning`, ou un style de `.claude/output-styles/` ou d'un plugin. `/output-style` \
+             le change ; la ligne d'état le reçoit dans `output_style.name`.",
+            "How the model answers: `default`, `Proactive`, `Concise`, `Explanatory`, `Learning`, \
+             or a style of `.claude/output-styles/` or of a plugin. `/output-style` changes it; \
+             the status line gets it in `output_style.name`.",
         ),
     ),
     Setting::new(
