@@ -638,19 +638,22 @@ static SETTINGS: [Setting; 17] = [
     Setting::new(
         "theme",
         Group::Interface,
-        Kind::Choice {
-            options: &["dark", "light", "dark-daltonized", "light-daltonized"],
-            default: "dark",
+        Kind::Text {
+            default: Some("dark"),
         },
         USER_AND_PROJECT,
         Localized::new("Thème", "Theme"),
         Localized::new(
-            "Couleurs du terminal : sombre, clair, ou une variante pour le daltonisme (bleu et \
-             orange à la place du vert et du rouge). Sans valeur, le `theme` de `~/.claude.json` \
-             s'applique, puis `dark`. Pris en compte au prochain démarrage.",
-            "Terminal colours: dark, light, or a colour-blind variant (blue and orange instead of \
-             green and red). With no value, the `theme` of `~/.claude.json` applies, then \
-             `dark`. Read at the next start.",
+            "Couleurs du terminal : `auto` (fond du terminal), `dark`, `light`, une variante pour \
+             le daltonisme (`-daltonized` : bleu et orange à la place du vert et du rouge), à \
+             contraste élevé (`-high-contrast`), ou `custom:<nom>`, un fichier `themes/<nom>.json` \
+             (`/theme edit <nom>`). Sans valeur, le `theme` de `~/.claude.json` s'applique, puis \
+             `dark`. `/theme` le change.",
+            "Terminal colours: `auto` (the terminal's background), `dark`, `light`, a colour-blind \
+             variant (`-daltonized`: blue and orange instead of green and red), a high-contrast \
+             one (`-high-contrast`), or `custom:<name>`, a file `themes/<name>.json` (`/theme \
+             edit <name>`). With no value, the `theme` of `~/.claude.json` applies, then `dark`. \
+             `/theme` changes it.",
         ),
     ),
     Setting::new(
@@ -904,11 +907,11 @@ mod tests {
     }
 
     #[test]
-    fn the_theme_is_a_choice_and_the_status_line_and_key_bindings_are_objects() {
+    fn the_theme_is_a_name_and_the_status_line_and_key_bindings_are_objects() {
         let theme = setting("theme");
         assert_eq!(theme.default_value(), Some(json!("dark")));
         assert_eq!(theme.parse("light").unwrap(), json!("light"));
-        assert!(theme.parse("neon").is_err());
+        assert_eq!(theme.parse("custom:neon").unwrap(), json!("custom:neon"));
 
         for key in ["statusLine", "keybindings"] {
             let object = setting(key);

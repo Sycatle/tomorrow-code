@@ -329,6 +329,9 @@ pub struct App {
     shell_run: ShellRun,
     /// The status line the user wrote, and what it printed last.
     status_line: StatusLine,
+    /// The theme's name, and where the custom themes are, the first one tmrw's own.
+    theme_name: String,
+    theme_dirs: Vec<std::path::PathBuf>,
     /// The vim mode of the input (`editorMode: "vim"`, `/vim`), when it is on.
     vim: Option<Vim>,
     /// `hideVimModeIndicator`: no `-- INSERT --` under the input.
@@ -461,6 +464,8 @@ impl App {
             awaiting_code: false,
             shell_run: ShellRun::default(),
             status_line: StatusLine::default(),
+            theme_name: "dark".to_owned(),
+            theme_dirs: Vec::new(),
             vim: None,
             hide_vim_indicator: false,
             context: Context::default(),
@@ -551,6 +556,57 @@ impl App {
     pub fn with_theme(mut self, theme: Theme) -> Self {
         self.theme = theme;
         self
+    }
+
+    /// The name of the theme the screen starts with, and the folders of the custom themes `/theme`
+    /// lists, tmrw's first: `/theme edit` writes there.
+    #[must_use]
+    pub fn with_theme_choice(mut self, name: &str, dirs: Vec<std::path::PathBuf>) -> Self {
+        self.theme_name = name.to_owned();
+        self.theme_dirs = dirs;
+        self
+    }
+
+    /// The names `/theme` offers: the built-in themes, then the custom ones.
+    pub(crate) fn theme_names(&self) -> (String, Vec<String>) {
+        let mut names: Vec<String> = Theme::NAMES.iter().map(|name| (*name).to_owned()).collect();
+        names.extend(
+            Theme::customs(&self.theme_dirs)
+                .into_iter()
+                .map(|name| format!("custom:{name}")),
+        );
+        (self.theme_name.clone(), names)
+    }
+
+    /// `/theme <name>`: paints the screen with it at once and keeps it in the user's `theme`.
+    pub(crate) fn set_theme(&mut self, name: &str) -> Result<(), String> {
+        let colorfgbg = std::env::var("COLORFGBG").ok();
+        let theme = Theme::resolve(name, colorfgbg.as_deref(), &self.theme_dirs)?;
+        self.theme = theme;
+        self.theme_name = name.to_owned();
+        if let Some((store, _)) = &self.settings
+            && let Err(error) = store.set("theme", name, &tmrw_config::Scope::User)
+        {
+            self.notice(Level::Warning, format!("theme not saved: {error}"));
+        }
+        Ok(())
+    }
+
+    /// `/theme edit <name>`: the file of the custom theme opens in the editor, created from the
+    /// current theme's base when new; `/theme custom:<name>` then applies it.
+    pub(crate) fn edit_custom_theme(&mut self, name: &str) -> Result<std::path::PathBuf, String> {
+        let dir = self
+            .theme_dirs
+            .first()
+            .ok_or("no folder for custom themes in this session")?;
+        let base = if self.theme_name.starts_with("light") {
+            "light"
+        } else {
+            "dark"
+        };
+        let path = crate::theme::custom_file(dir, name, base).map_err(|error| error.to_string())?;
+        self.editing = Some(Place::file(&path.to_string_lossy()));
+        Ok(path)
     }
 
     /// The language of the words of the screen.
@@ -2769,6 +2825,10 @@ impl App {
                         };
                         self.asked = self.rerun(line);
                     }
+                    Some(Picked::Theme(name)) => match self.set_theme(&name) {
+                        Ok(()) => self.notice(Level::Info, format!("Theme set to {name}")),
+                        Err(error) => self.notice(Level::Error, error),
+                    },
                     Some(Picked::NeverMind) | None => {}
                 }
             }

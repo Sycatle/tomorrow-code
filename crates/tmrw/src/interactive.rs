@@ -177,6 +177,7 @@ pub async fn run(
         .with_files(FileIndex::start(PathBuf::from(&info.cwd)))
         .with_lang(interface.lang)
         .with_theme(interface.theme)
+        .with_theme_choice(&interface.theme_name, interface.theme_dirs.clone())
         .with_verbose(options.verbose() || interface.verbose)
         .with_notif_channel(interface.notif_channel)
         .with_vim(interface.vim, interface.hide_vim_indicator)

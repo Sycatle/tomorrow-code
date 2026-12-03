@@ -18,6 +18,10 @@ pub struct Interface {
     /// The `lang` setting, else the locale of the run.
     pub lang: Lang,
     pub theme: Theme,
+    /// The theme's name, for `/theme` to mark.
+    pub theme_name: String,
+    /// The folders of the custom themes: tmrw's own, then `~/.claude/themes`.
+    pub theme_dirs: Vec<PathBuf>,
     pub keymap: Keymap,
     pub status_command: Option<StatusCommand>,
     /// `verbose` of `~/.claude.json`: the turns that end stay open on the screen.
@@ -105,7 +109,18 @@ impl Interface {
             own("lang", &mut warnings).as_ref().and_then(Value::as_str),
             |var| vars.get(var).cloned(),
         );
-        let theme = Self::theme(own("theme", &mut warnings), &claude, &mut warnings);
+        let theme_dirs: Vec<PathBuf> = settings
+            .and_then(|store| store.file_of(&Scope::User).parent().map(|dir| dir.join("themes")))
+            .into_iter()
+            .chain(claude.dir.as_ref().map(|dir| dir.join("themes")))
+            .collect();
+        let (theme, theme_name) = Self::theme(
+            own("theme", &mut warnings),
+            &claude,
+            vars.get("COLORFGBG").map(String::as_str),
+            &theme_dirs,
+            &mut warnings,
+        );
         let keymap = Self::keymap(own("keybindings", &mut warnings), &claude, &mut warnings);
         let status_command = Self::status_command(
             own("statusLine", &mut warnings),
@@ -144,6 +159,8 @@ impl Interface {
         Self {
             lang,
             theme,
+            theme_name,
+            theme_dirs,
             keymap,
             status_command,
             verbose,
@@ -182,6 +199,8 @@ impl Interface {
         Self {
             lang: Lang::chosen(None, |var| vars.get(var).cloned()),
             theme: Theme::default(),
+            theme_name: "dark".to_owned(),
+            theme_dirs: Vec::new(),
             keymap: Keymap::default(),
             status_command: None,
             verbose: false,
@@ -193,14 +212,21 @@ impl Interface {
         }
     }
 
-    /// The `theme` of tmrw, else the one of `~/.claude.json`, else the dark one. `auto` is Claude
-    /// Code's own follow-the-terminal choice, which tmrw cannot tell: dark.
-    fn theme(own: Option<Value>, claude: &ClaudeFiles, warnings: &mut Vec<String>) -> Theme {
+    /// The `theme` of tmrw, else the one of `~/.claude.json`, else the dark one, with its name.
+    /// `auto` follows the background `COLORFGBG` tells; a custom theme is a file of `dirs`.
+    fn theme(
+        own: Option<Value>,
+        claude: &ClaudeFiles,
+        colorfgbg: Option<&str>,
+        dirs: &[PathBuf],
+        warnings: &mut Vec<String>,
+    ) -> (Theme, String) {
+        let dark = || (Theme::default(), "dark".to_owned());
         let (name, source) = match own.as_ref().and_then(Value::as_str) {
             Some(name) => (name.to_owned(), "theme".to_owned()),
             None => {
                 let Some(global) = &claude.global else {
-                    return Theme::default();
+                    return dark();
                 };
                 let found = match read_json(global) {
                     Ok(file) => file,
@@ -211,16 +237,17 @@ impl Interface {
                 };
                 match found.as_ref().and_then(|file| file.get("theme")?.as_str()) {
                     Some(name) => (name.to_owned(), global.display().to_string()),
-                    None => return Theme::default(),
+                    None => return dark(),
                 }
             }
         };
-        Theme::named(&name).unwrap_or_else(|| {
-            if name != "auto" {
-                warnings.push(format!("{source}: unknown theme `{name}`, using dark"));
+        match Theme::resolve(&name, colorfgbg, dirs) {
+            Ok(theme) => (theme, name),
+            Err(error) => {
+                warnings.push(format!("{source}: {error}, using dark"));
+                dark()
             }
-            Theme::default()
-        })
+        }
     }
 
     /// The keys of the screen, then `keybindings.json` of Claude Code, then the `keybindings`

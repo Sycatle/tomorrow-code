@@ -2,7 +2,10 @@
 //! failed), and the view asks for the role, never for a colour. The colour-blind themes swap green
 //! and red for blue and orange, which stay apart for the common kinds of colour blindness.
 
+use std::path::{Path, PathBuf};
+
 use ratatui::style::Color;
+use serde_json::Value;
 
 /// The colour an agent's `color` names, among Claude Code's: its name shows in it.
 pub fn agent_color(name: &str) -> Option<Color> {
@@ -101,6 +104,133 @@ impl Theme {
         ..Self::LIGHT
     };
 
+    /// For those who need the roles further apart: brighter text, bright signals.
+    const DARK_HIGH_CONTRAST: Self = Self {
+        dim: Color::Gray,
+        ok: Color::LightGreen,
+        error: Color::LightRed,
+        warn: Color::LightYellow,
+        accent: Color::LightCyan,
+        hint: Color::White,
+        working: Color::LightCyan,
+        added: Color::Indexed(28),
+        removed: Color::Indexed(88),
+        accept_edits: Color::LightMagenta,
+        plan_mode: Color::LightBlue,
+        selection: Color::Indexed(240),
+    };
+
+    const LIGHT_HIGH_CONTRAST: Self = Self {
+        dim: Color::Black,
+        ok: Color::Indexed(22),
+        error: Color::Indexed(124),
+        warn: Color::Indexed(94),
+        accent: Color::Indexed(18),
+        hint: Color::Black,
+        working: Color::Indexed(23),
+        added: Color::Indexed(157),
+        removed: Color::Indexed(217),
+        accept_edits: Color::Indexed(54),
+        plan_mode: Color::Indexed(17),
+        selection: Color::Indexed(250),
+    };
+
+    /// The names `/theme` offers, `auto` first, as Claude Code lists its own.
+    pub const NAMES: [&'static str; 7] = [
+        "auto",
+        "dark",
+        "light",
+        "dark-daltonized",
+        "light-daltonized",
+        "dark-high-contrast",
+        "light-high-contrast",
+    ];
+
+    /// `auto`: the light theme on a terminal that says its background is light (`COLORFGBG`, as
+    /// rxvt, Konsole and iTerm2 set it), else the dark one.
+    pub fn auto(colorfgbg: Option<&str>) -> Self {
+        let background = colorfgbg
+            .and_then(|value| value.rsplit(';').next())
+            .and_then(|bg| bg.trim().parse::<u8>().ok());
+        match background {
+            Some(7 | 9..=15) => Self::LIGHT,
+            _ => Self::DARK,
+        }
+    }
+
+    /// The theme called `name`, `auto` read from `colorfgbg`, a custom one from a file of `dirs`.
+    pub fn resolve(name: &str, colorfgbg: Option<&str>, dirs: &[PathBuf]) -> Result<Self, String> {
+        if name == "auto" {
+            return Ok(Self::auto(colorfgbg));
+        }
+        if let Some(theme) = Self::named(name) {
+            return Ok(theme);
+        }
+        let custom = name.strip_prefix("custom:").unwrap_or(name);
+        match dirs.iter().map(|dir| dir.join(format!("{custom}.json"))).find(|path| path.is_file()) {
+            Some(path) => Self::custom(&path),
+            None => Err(format!("unknown theme `{name}`")),
+        }
+    }
+
+    /// The custom themes of `dirs`: the name of each `<name>.json`, once.
+    pub fn customs(dirs: &[PathBuf]) -> Vec<String> {
+        let mut names: Vec<String> = dirs
+            .iter()
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                (path.extension()? == "json").then(|| path.file_stem()?.to_str().map(str::to_owned))?
+            })
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// A custom theme: `{ "base": "dark", "colors": { "ok": "#22cc88", "error": "red" } }`.
+    /// `colors` names tmrw's roles or Claude Code's (`success`, `warning`, `subtle`,
+    /// `suggestion`, `diffAdded`, `diffRemoved`, `autoAccept`, `planMode`…); a colour is a
+    /// name, `#rrggbb` or an index of the palette.
+    pub fn custom(path: &Path) -> Result<Self, String> {
+        let text =
+            std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let value: Value =
+            serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+        let base = value.get("base").and_then(Value::as_str).unwrap_or("dark");
+        let mut theme = Self::named(base)
+            .ok_or_else(|| format!("{}: unknown base theme `{base}`", path.display()))?;
+        let Some(colors) = value.get("colors").and_then(Value::as_object) else {
+            return Ok(theme);
+        };
+        for (role, color) in colors {
+            let color = color
+                .as_str()
+                .and_then(parse_color)
+                .or_else(|| color.as_u64().and_then(|n| u8::try_from(n).ok()).map(Color::Indexed))
+                .ok_or_else(|| format!("{}: `{role}` is not a colour", path.display()))?;
+            let slot = match role.as_str() {
+                "dim" | "subtle" | "inactive" => &mut theme.dim,
+                "ok" | "success" => &mut theme.ok,
+                "error" => &mut theme.error,
+                "warn" | "warning" => &mut theme.warn,
+                "accent" | "claude" | "permission" => &mut theme.accent,
+                "hint" | "suggestion" => &mut theme.hint,
+                "working" => &mut theme.working,
+                "added" | "diffAdded" => &mut theme.added,
+                "removed" | "diffRemoved" => &mut theme.removed,
+                "accept_edits" | "autoAccept" => &mut theme.accept_edits,
+                "plan_mode" | "planMode" => &mut theme.plan_mode,
+                "selection" => &mut theme.selection,
+                _ => continue,
+            };
+            *slot = color;
+        }
+        Ok(theme)
+    }
+
     /// The theme called `name`: those of the `theme` setting, and the names Claude Code gives its
     /// own (`dark-ansi`, `light-ansi`, which are the dark and the light ones here, since every
     /// colour of these themes is a colour of the terminal's palette already).
@@ -110,9 +240,45 @@ impl Theme {
             "light" | "light-ansi" => Self::LIGHT,
             "dark-daltonized" => Self::DARK_DALTONIZED,
             "light-daltonized" => Self::LIGHT_DALTONIZED,
+            "dark-high-contrast" => Self::DARK_HIGH_CONTRAST,
+            "light-high-contrast" => Self::LIGHT_HIGH_CONTRAST,
             _ => return None,
         })
     }
+}
+
+/// `red`, `#ff8800`, `ansi:red`.
+fn parse_color(text: &str) -> Option<Color> {
+    let text = text.trim().trim_start_matches("ansi:");
+    if let Some(hex) = text.strip_prefix('#')
+        && hex.len() == 6
+    {
+        let n = u32::from_str_radix(hex, 16).ok()?;
+        let [_, r, g, b] = n.to_be_bytes();
+        return Some(Color::Rgb(r, g, b));
+    }
+    text.parse().ok()
+}
+
+/// The file of the custom theme `name` in `dir`, created from the theme it starts from when
+/// there is none yet, for `/theme edit` to open.
+pub fn custom_file(dir: &Path, name: &str, base: &str) -> std::io::Result<PathBuf> {
+    let path = dir.join(format!("{name}.json"));
+    if !path.exists() {
+        std::fs::create_dir_all(dir)?;
+        let template = serde_json::json!({
+            "base": base,
+            "colors": {
+                "ok": "green",
+                "error": "red",
+                "warn": "yellow",
+                "accent": "cyan",
+                "dim": "darkgray",
+            },
+        });
+        std::fs::write(&path, serde_json::to_string_pretty(&template)? + "\n")?;
+    }
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -127,6 +293,29 @@ mod tests {
         }
         assert_eq!(Theme::named("light-ansi"), Theme::named("light"));
         assert_eq!(Theme::named("neon"), None);
+    }
+
+    #[test]
+    fn auto_follows_the_background_the_terminal_tells() {
+        assert_eq!(Theme::auto(Some("0;15")), Theme::LIGHT);
+        assert_eq!(Theme::auto(Some("15;0")), Theme::DARK);
+        assert_eq!(Theme::auto(None), Theme::DARK);
+    }
+
+    #[test]
+    fn a_custom_theme_overrides_the_roles_of_its_base() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("mine.json"),
+            r##"{ "base": "light", "colors": { "success": "#010203", "error": 9 } }"##,
+        )
+        .unwrap();
+        let dirs = [dir.path().to_path_buf()];
+        let theme = Theme::resolve("mine", None, &dirs).unwrap();
+        assert_eq!(theme.ok, Color::Rgb(1, 2, 3));
+        assert_eq!(theme.error, Color::Indexed(9));
+        assert_eq!(theme.accent, Theme::LIGHT.accent);
+        assert_eq!(Theme::customs(&dirs), ["mine"]);
     }
 
     #[test]

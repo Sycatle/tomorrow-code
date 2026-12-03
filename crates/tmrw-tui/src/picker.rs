@@ -36,6 +36,8 @@ pub(crate) enum Choice {
     ExportClipboard,
     /// `/export`: the conversation to a file of the project.
     ExportFile,
+    /// `/theme`: the theme of this name.
+    Theme(String),
     /// Leave things as they are.
     NeverMind,
     /// A prompt typed earlier, back into the input (Ctrl+R).

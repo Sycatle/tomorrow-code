@@ -58,6 +58,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Focus,
     &Tui,
     &VimToggle,
+    &ThemeCommand,
     &Recap,
     &Full,
     &Tasks,
@@ -512,6 +513,64 @@ impl SlashCommand for Tui {
             ),
             _ => app.notice(Level::Error, "Usage: /tui [classic|fullscreen]"),
         }
+    }
+}
+
+/// `/theme [name]`, `/theme edit <name>`: the colours of the screen, as Claude Code's command;
+/// a custom theme is a JSON file tmrw lists as `custom:<name>`.
+struct ThemeCommand;
+
+impl SlashCommand for ThemeCommand {
+    fn name(&self) -> &'static str {
+        "theme"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Change the theme"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        if let Some(name) = args.strip_prefix("edit") {
+            let name = name.trim().trim_start_matches("custom:");
+            if name.is_empty() {
+                app.notice(Level::Error, "Usage: /theme edit <name>");
+                return;
+            }
+            match app.edit_custom_theme(name) {
+                Ok(path) => app.notice(
+                    Level::Info,
+                    format!(
+                        "Editing {}. Apply it with /theme custom:{name}.",
+                        path.display()
+                    ),
+                ),
+                Err(error) => app.notice(Level::Error, error),
+            }
+            return;
+        }
+        if !args.is_empty() {
+            match app.set_theme(args) {
+                Ok(()) => app.notice(Level::Info, format!("Theme set to {args}")),
+                Err(error) => app.notice(Level::Error, error),
+            }
+            return;
+        }
+        let (current, names) = app.theme_names();
+        let items = names
+            .into_iter()
+            .map(|name| {
+                let detail = match name.as_str() {
+                    "auto" => "follow the terminal's background",
+                    "dark-daltonized" | "light-daltonized" => "colour-blind friendly",
+                    "dark-high-contrast" | "light-high-contrast" => "high contrast",
+                    name if name.starts_with("custom:") => "custom (/theme edit <name>)",
+                    _ => "",
+                };
+                let item = Item::new(Choice::Theme(name.clone()), name.clone(), detail);
+                if name == current { item.current() } else { item }
+            })
+            .collect();
+        app.pick(Picker::new("Theme", items));
     }
 }
 

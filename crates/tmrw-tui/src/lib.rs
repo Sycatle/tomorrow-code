@@ -78,6 +78,6 @@ pub use run::run;
 pub use shell::{Shell, ShellOutput};
 pub use skills::{Expanded, MenuCommand, Origin, Shown, SkillRow, SlashCommands};
 pub use statusline::StatusCommand;
-pub use theme::Theme;
+pub use theme::{Theme, custom_file};
 pub use code_mode::{CodeModeAnswer, ask_code_mode};
 pub use trust::{TrustAnswer, TrustChange, TrustGroup, TrustItem, TrustPrompt, ask_trust};
