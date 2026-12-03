@@ -207,6 +207,41 @@ impl Reminders for DeferredReminders {
     }
 }
 
+/// The note of a session nobody is at, told once with the first prompt: no one can answer a
+/// question now, so the model decides and goes on.
+pub struct UnattendedReminders {
+    told: bool,
+}
+
+const UNATTENDED: &str = "Nobody is at the screen and no one can answer questions in this \
+session. Do not wait for an answer: make the reasonable choice, state your assumptions in your \
+reply and carry on.";
+
+impl UnattendedReminders {
+    /// The reminders of a conversation whose past is `past`, told again by none that holds the
+    /// note already.
+    pub fn new(past: &[Recalled]) -> Self {
+        let told = past
+            .iter()
+            .any(|item| matches!(item, Recalled::Notice(text) if text.starts_with(UNATTENDED)));
+        Self { told }
+    }
+}
+
+impl Reminders for UnattendedReminders {
+    fn after(&mut self, step: Step<'_>) -> Option<String> {
+        if self.told || !matches!(step, Step::Prompt(_)) {
+            return None;
+        }
+        self.told = true;
+        Some(UNATTENDED.to_owned())
+    }
+
+    fn summarized(&mut self) {
+        self.told = false;
+    }
+}
+
 /// The diagnostics the language servers publish, told after each step as Claude Code tells them;
 /// the edit tools show the files they write to the servers.
 pub struct LspReminders {

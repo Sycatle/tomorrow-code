@@ -1045,6 +1045,9 @@ impl Harness {
                     heard.clone().map(|heard| (heard, id.0.clone())),
                 )));
             }
+            if !reminded_permissions.can_ask() {
+                chain.push(Box::new(reminders::UnattendedReminders::new(past)));
+            }
             chain.push(Box::new(reminders::SkillReminders::new(
                 reminded_skills.clone(),
                 reminded_cwd.clone(),
