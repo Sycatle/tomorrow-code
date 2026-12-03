@@ -343,6 +343,8 @@ pub enum Entry {
     /// Folded: the thought is not kept, only its size.
     Thinking {
         chars: usize,
+        /// The summary, kept only with `showThinkingSummaries`.
+        text: String,
     },
     Tool(ToolCall),
     Notice {
@@ -428,6 +430,8 @@ pub struct Conversation {
     turns: Vec<Turn>,
     /// The turns before this one are folded, or stay open for good.
     folded: usize,
+    /// `showThinkingSummaries`: the thoughts keep their text, shown in place of their size.
+    summaries: bool,
     /// The `verbose` setting, or `--verbose`: a turn that ended stays open.
     verbose: bool,
     /// The first and the last call of the reads and searches in a row so far.
@@ -458,6 +462,7 @@ impl Conversation {
             hidden: Vec::new(),
             turns: Vec::new(),
             folded: 0,
+            summaries: false,
             verbose: false,
             exploring: None,
             plan: None,
@@ -594,6 +599,10 @@ impl Conversation {
     }
 
     /// Keeps the turns that end open, as the `verbose` setting of Claude Code does.
+    pub fn set_summaries(&mut self, on: bool) {
+        self.summaries = on;
+    }
+
     pub fn set_verbose(&mut self, verbose: bool) {
         self.verbose = verbose;
     }
@@ -1219,14 +1228,25 @@ impl Conversation {
                 shown.push_str(text);
                 self.touch(last);
             }
-            (true, Some(Entry::Thinking { chars }), Open::Thinking) => {
+            (true, Some(Entry::Thinking { chars, text: kept }), Open::Thinking) => {
                 *chars += text.chars().count();
+                if self.summaries {
+                    kept.push_str(text);
+                }
                 self.touch(last);
             }
             (_, _, Open::Text) => self.push(Entry::Assistant(text.to_owned())),
-            (_, _, _) => self.push(Entry::Thinking {
-                chars: text.chars().count(),
-            }),
+            (_, _, _) => {
+                let kept = if self.summaries {
+                    text.to_owned()
+                } else {
+                    String::new()
+                };
+                self.push(Entry::Thinking {
+                    chars: text.chars().count(),
+                    text: kept,
+                });
+            }
         }
         self.open = kind;
     }
@@ -1235,9 +1255,17 @@ impl Conversation {
         for block in blocks {
             match block {
                 ContentBlock::Text { text, .. } => self.push(Entry::Assistant(text.clone())),
-                ContentBlock::Thinking { thinking, .. } => self.push(Entry::Thinking {
-                    chars: thinking.chars().count(),
-                }),
+                ContentBlock::Thinking { thinking, .. } => {
+                    let text = if self.summaries {
+                        thinking.clone()
+                    } else {
+                        String::new()
+                    };
+                    self.push(Entry::Thinking {
+                        chars: thinking.chars().count(),
+                        text,
+                    });
+                }
                 ContentBlock::ToolUse { id, name, input } if with_tool_calls => {
                     self.push(Entry::Tool(ToolCall::new(id, name, input)));
                 }
@@ -1555,7 +1583,13 @@ mod tests {
 
         assert_eq!(
             conversation.entries(),
-            [Entry::Thinking { chars: 3 }, Entry::Assistant("Hi".into())],
+            [
+                Entry::Thinking {
+                    chars: 3,
+                    text: String::new()
+                },
+                Entry::Assistant("Hi".into())
+            ],
             "the tool call comes with its own event"
         );
     }

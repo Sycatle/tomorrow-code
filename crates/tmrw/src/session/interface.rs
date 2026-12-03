@@ -35,6 +35,8 @@ pub struct Interface {
     pub spinner: Spinner,
     /// `scrollSpeed`: lines a notch of the wheel scrolls.
     pub scroll_speed: Option<u64>,
+    /// `showThinkingSummaries`: the thoughts show their text.
+    pub thinking_summaries: bool,
     /// `editorMode: "vim"` of tmrw, else of `~/.claude.json`: the input starts in vim mode.
     pub vim: bool,
     /// `hideVimModeIndicator`: no `-- INSERT --` under the input.
@@ -182,6 +184,9 @@ impl Interface {
                     .unwrap_or(false),
                 truthy("CLAUDE_CODE_ACCESSIBILITY"),
             );
+        let thinking_summaries = setting("showThinkingSummaries")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
         let scroll_speed = own("scrollSpeed", &mut warnings).and_then(|value| value.as_u64());
         let vim = own("editorMode", &mut warnings)
             .or_else(|| global.as_ref()?.get("editorMode").cloned())
@@ -208,6 +213,7 @@ impl Interface {
             notif_channel,
             spinner,
             scroll_speed,
+            thinking_summaries,
             vim,
             hide_vim_indicator,
             warnings,
@@ -254,6 +260,7 @@ impl Interface {
                     .is_some_and(|value| !matches!(value.as_str(), "" | "0" | "false")),
             ),
             scroll_speed: None,
+            thinking_summaries: false,
             vim: false,
             hide_vim_indicator: false,
             warnings: Vec::new(),

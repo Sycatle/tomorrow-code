@@ -28,6 +28,7 @@ impl ReasoningSettings {
         vars: &HashMap<String, String>,
     ) -> Self {
         let mut always_thinking = None;
+        let mut summaries = false;
         let (mut fast, mut per_session) = (false, false);
         if let Some(config_dir) = config_dir {
             let found = layers.apply(SettingsFiles::read(root, config_dir));
@@ -37,6 +38,9 @@ impl ReasoningSettings {
                 };
                 if let Some(on) = json.get("alwaysThinkingEnabled").and_then(Value::as_bool) {
                     always_thinking = Some(on);
+                }
+                if let Some(on) = json.get("showThinkingSummaries").and_then(Value::as_bool) {
+                    summaries = on;
                 }
                 if let Some(on) = json.get("fastMode").and_then(Value::as_bool) {
                     fast = on;
@@ -57,6 +61,7 @@ impl ReasoningSettings {
                     .get("MAX_THINKING_TOKENS")
                     .and_then(|tokens| tokens.trim().parse().ok())
                     .filter(|tokens| *tokens > 0),
+                summaries,
             },
             fast: fast && !per_session,
             per_session,

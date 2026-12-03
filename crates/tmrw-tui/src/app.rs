@@ -580,6 +580,13 @@ impl App {
         self
     }
 
+    /// `showThinkingSummaries`: the thoughts show their text instead of their size.
+    #[must_use]
+    pub fn with_thinking_summaries(mut self, on: bool) -> Self {
+        self.conversation.set_summaries(on);
+        self
+    }
+
     /// Paints the screen with `theme`.
     #[must_use]
     pub fn with_theme(mut self, theme: Theme) -> Self {

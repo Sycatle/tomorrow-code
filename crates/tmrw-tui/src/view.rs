@@ -907,7 +907,15 @@ fn entry_lines(
     match entry {
         Entry::User(text) => lines.extend(block(text, width, "› ", Style::new().bold())),
         Entry::Assistant(text) => lines.extend(block(text, width, "  ", Style::new())),
-        Entry::Thinking { chars } => {
+        Entry::Thinking { text, .. } if !text.trim().is_empty() => {
+            lines.extend(block(
+                text.trim(),
+                width,
+                "  ✻ ",
+                Style::new().fg(theme.dim),
+            ));
+        }
+        Entry::Thinking { chars, .. } => {
             lines.push(dim(format!("  ✻ thinking ({chars} characters)"), theme));
         }
         Entry::Tool(call) => lines.extend(tool_lines(call, width, theme, lang, links)),

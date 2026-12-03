@@ -6,7 +6,9 @@
 //! A rewrite costs the length of the conversation and breaks the cache from the first message it
 //! changes: a session makes one when it frees enough to be worth it, not at each message.
 
-use tmrw_context::{AgentRole, Environment, Instructions, continuation, masked_output, superseded_output};
+use tmrw_context::{
+    AgentRole, Environment, Instructions, continuation, masked_output, superseded_output,
+};
 use tmrw_provider::{ContentBlock, Message, Recorded, Role, SharedMessage, ToolContent};
 
 use super::chapters::StaleAbandon;
@@ -335,7 +337,10 @@ fn without_old_reads(messages: &[SharedMessage]) -> Vec<SharedMessage> {
     let mut order = 0;
     for message in messages.iter().filter(|m| m.role() == Role::Assistant) {
         for block in message.message().content {
-            let ContentBlock::ToolUse { id, name, input, .. } = block else {
+            let ContentBlock::ToolUse {
+                id, name, input, ..
+            } = block
+            else {
                 continue;
             };
             let Some(path) = path_of(&input) else {

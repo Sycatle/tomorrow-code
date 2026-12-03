@@ -26,7 +26,7 @@ pub(crate) fn body(request: &Request) -> Top {
     if request.max_tokens > 0 {
         body["generationConfig"]["maxOutputTokens"] = request.max_tokens.into();
     }
-    if let Some(thinking) = thinking_config(&model, request.effort) {
+    if let Some(thinking) = thinking_config(&model, request.effort, request.thinking.summaries) {
         body["generationConfig"]["thinkingConfig"] = thinking;
     }
     let tools = request.tools.written(&Tools(Referenced::of(request)));
@@ -70,11 +70,11 @@ pub(crate) fn thinks(model: &str) -> bool {
 
 /// Gemini 2.5 takes a budget of thinking tokens; Gemini 3 and 4 take a level, and Gemini 4
 /// refuses a `thinkingBudget` (HTTP 400), so it never gets one. Both cap at what the model has.
-fn thinking_config(model: &str, effort: Option<Effort>) -> Option<Value> {
+fn thinking_config(model: &str, effort: Option<Effort>, summaries: bool) -> Option<Value> {
     if !thinks(model) {
         return None;
     }
-    let mut config = json!({ "includeThoughts": true });
+    let mut config = json!({ "includeThoughts": summaries });
     let Some(effort) = effort else {
         return Some(config);
     };
@@ -564,7 +564,7 @@ mod tests {
 
     #[test]
     fn thinking_follows_the_family_and_is_capped() {
-        let config = |model: &str, effort| thinking_config(model, effort);
+        let config = |model: &str, effort| thinking_config(model, effort, true);
         assert_eq!(config("gemini-2.0-flash", Some(Effort::High)), None);
         assert_eq!(
             config("gemini-2.5-flash", None),
@@ -601,13 +601,13 @@ mod tests {
                 (Effort::High, "high"),
                 (Effort::Max, "high"),
             ] {
-                let config = thinking_config(model, Some(effort)).unwrap();
+                let config = thinking_config(model, Some(effort), true).unwrap();
                 assert_eq!(config["thinkingLevel"], level, "{model}");
                 assert!(config.get("thinkingBudget").is_none(), "{model}");
             }
         }
         assert_eq!(
-            thinking_config("gemini-4-neon", None),
+            thinking_config("gemini-4-neon", None, true),
             Some(json!({ "includeThoughts": true }))
         );
     }

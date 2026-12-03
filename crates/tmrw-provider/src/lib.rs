@@ -400,6 +400,8 @@ pub struct Thinking {
     pub off: bool,
     /// At most this many tokens of reasoning, on the models that take a budget.
     pub budget: Option<u32>,
+    /// `showThinkingSummaries`: the summary is asked of the APIs that give it only on demand.
+    pub summaries: bool,
 }
 
 /// A lifetime the settings give the entries a conversation writes to the cache, in place of the

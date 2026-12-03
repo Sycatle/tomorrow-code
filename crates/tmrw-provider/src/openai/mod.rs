@@ -784,7 +784,11 @@ impl Inner {
             body["tool_choice"] = "auto".into();
         }
         if reasoning {
-            body["reasoning"] = json!({ "summary": "auto" });
+            body["reasoning"] = if request.thinking.summaries {
+                json!({ "summary": "auto" })
+            } else {
+                json!({})
+            };
             if let Some(effort) = request.effort {
                 body["reasoning"]["effort"] = wire_effort(&request.model, effort).into();
             }
