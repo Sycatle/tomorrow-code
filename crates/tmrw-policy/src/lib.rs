@@ -37,6 +37,7 @@ use serde_json::Value;
 
 pub use confinement::{Confinement, SandboxPolicy};
 pub use decision::{Ask, AskKind, Decision, Deny, DenyCause};
+pub use matching::RulePaths;
 pub use mode::Mode;
 pub use network::NetworkPolicy;
 pub use rule::{Behavior, Source, split_entries};
@@ -525,6 +526,18 @@ impl Policy {
             );
         }
         TurnRules(rules)
+    }
+
+    /// `permissions.blockReadsOutsideWorkingDirectories` is on.
+    pub fn blocks_reads_outside(&self) -> bool {
+        self.boundary.blocks_reads()
+    }
+
+    /// The paths the `Read` and `Edit` rules give the sandbox (ADR 0010): a deny `Read` rule is a
+    /// `denyRead`, a deny `Edit` rule a `denyWrite`, an allow `Edit` rule of the user's own
+    /// settings an `allowWrite` (a repository tightens, never loosens).
+    pub fn sandbox_rule_paths(&self) -> RulePaths {
+        self.rules.sandbox_paths(&self.workspace)
     }
 
     /// Whether a `Read` rule denies something: the files a search lists are then judged one by

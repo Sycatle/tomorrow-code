@@ -604,12 +604,37 @@ impl Permissions {
             hosts: self.hosts.clone(),
         });
         let mut ignored = IgnoredRules::of(settings.unapplied());
+        // The `Read` and `Edit` rules join the sandbox's own paths.
+        let rules = live.policy.sandbox_rule_paths();
+        let joined = |own: &[PathBuf], more: Vec<PathBuf>| {
+            let mut all = own.to_vec();
+            all.extend(more.into_iter().filter(|path| !own.contains(path)));
+            all
+        };
+        let allow_write = joined(filesystem.allow_write(), rules.allow_write);
+        let deny_write = joined(filesystem.deny_write(), rules.deny_write);
+        let mut deny_read = joined(filesystem.deny_read(), rules.deny_read);
+        let mut allow_read = filesystem.allow_read().to_vec();
+        // The read block holds the commands too: the home folder is hidden but the working
+        // directories in it.
+        if live.policy.blocks_reads_outside()
+            && let Some(home) = home.filter(|home| home.is_absolute())
+        {
+            deny_read.push(home.to_path_buf());
+            allow_read.extend(
+                live.policy
+                    .working_directories()
+                    .iter()
+                    .filter(|dir| dir.starts_with(home))
+                    .cloned(),
+            );
+        }
         let config = tmrw_sandbox::Config::new(cwd.to_path_buf(), gate)?
             .write_roots(&ignored.keep("workingDirectories", live.policy.sandbox_write_roots()))?
-            .allow_write(&ignored.keep("allowWrite", filesystem.allow_write()))?
-            .deny_write(&ignored.keep("denyWrite", filesystem.deny_write()))?
-            .deny_read(&ignored.keep("denyRead", filesystem.deny_read()))?
-            .allow_read(&ignored.keep("allowRead", filesystem.allow_read()))?
+            .allow_write(&ignored.keep("allowWrite", &allow_write))?
+            .deny_write(&ignored.keep("denyWrite", &deny_write))?
+            .deny_read(&ignored.keep("denyRead", &deny_read))?
+            .allow_read(&ignored.keep("allowRead", &allow_read))?
             .protect_user_files(
                 home.filter(|path| path.is_absolute()),
                 config_dir.filter(|path| path.is_absolute()),

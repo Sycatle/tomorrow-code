@@ -52,6 +52,14 @@ impl PathRule {
     }
 }
 
+/// The paths the `Read` and `Edit` rules give the sandbox.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RulePaths {
+    pub deny_read: Vec<PathBuf>,
+    pub deny_write: Vec<PathBuf>,
+    pub allow_write: Vec<PathBuf>,
+}
+
 /// The rules of a policy, in the order they were added.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RuleSet(Vec<Rule>);
@@ -63,6 +71,48 @@ impl RuleSet {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// The paths of the `Read` and `Edit` rules the sandbox takes, with no wildcard left once a
+    /// trailing `/**` or `/*` is cut: what a deny `Read` rule hides, what a deny `Edit` rule
+    /// keeps unwritten, and what an allow `Edit` rule of the user's own settings opens.
+    pub(crate) fn sandbox_paths(&self, workspace: &Workspace) -> RulePaths {
+        let mut paths = RulePaths::default();
+        for rule in &self.0 {
+            let edit = matches!(ToolKind::of(&rule.tool), ToolKind::Edit(_));
+            let list = match rule.behavior {
+                Behavior::Deny if rule.is_read_rule() => &mut paths.deny_read,
+                Behavior::Deny if edit => &mut paths.deny_write,
+                Behavior::Allow if edit && rule.source.loosens_sandbox() => &mut paths.allow_write,
+                _ => continue,
+            };
+            let Some(specifier) = rule.specifier.as_deref() else {
+                continue;
+            };
+            let mut text = specifier;
+            while let Some(cut) = text.strip_suffix("/**").or_else(|| text.strip_suffix("/*")) {
+                text = cut;
+            }
+            if text.is_empty() || text.contains(['*', '?', '[', '{', '!']) {
+                continue;
+            }
+            let path = if let Some(absolute) = text.strip_prefix("//") {
+                PathBuf::from("/").join(absolute)
+            } else if let Some(rest) = text.strip_prefix("~/") {
+                let Some(home) = workspace.home() else {
+                    continue;
+                };
+                home.join(rest)
+            } else if let Some(rest) = text.strip_prefix('/') {
+                rule.anchor.join(rest)
+            } else {
+                workspace.absolute(text)
+            };
+            if !list.contains(&path) {
+                list.push(path);
+            }
+        }
+        paths
     }
 
     /// Whether a `Read` rule denies something.
