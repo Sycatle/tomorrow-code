@@ -4,6 +4,7 @@
 //! sessions write through one [`Writer`] thread that commits by group. Secret masking and
 //! retention come later.
 
+mod inbox;
 mod work;
 mod writer;
 
@@ -58,7 +59,9 @@ pub enum Error {
 /// `typed_prompts`, the prompts the person typed, by directory: what ↑ and Ctrl+R go back to.
 /// Version 15 adds the journal of the work (`work.rs`): `ticket_observations`, the tickets as each
 /// synchronisation saw them in their source; `session_work`, the ticket or objective of a session;
-/// `turn_usage`, the tokens and the list-price cost of each call to the model.
+/// `turn_usage`, the tokens and the list-price cost of each call to the model. Version 16 adds
+/// `decisions` (`inbox.rs`), the inbox of the decisions that wait for a person: each change of a
+/// decision is a new row, the last of which is where it stands.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -957,6 +960,7 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.execute_batch(SCHEMA)?;
     conn.execute_batch(work::SCHEMA)?;
+    conn.execute_batch(inbox::SCHEMA)?;
     migrate(&mut conn)?;
     Ok(conn)
 }
@@ -1058,6 +1062,10 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
     if version < 15 {
         // The tables of the work are created with the schema.
         conn.pragma_update(None, "user_version", 15)?;
+    }
+    if version < 16 {
+        // `decisions` is created with the schema.
+        conn.pragma_update(None, "user_version", 16)?;
     }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(

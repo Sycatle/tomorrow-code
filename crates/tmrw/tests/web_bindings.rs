@@ -30,6 +30,7 @@ fn tag(command: &Command) -> &'static str {
         Command::Diff { .. } => "diff",
         Command::Review { .. } => "review",
         Command::Revert { .. } => "revert",
+        Command::Decide { .. } => "decide",
     }
 }
 
@@ -92,6 +93,10 @@ fn every() -> Vec<Command> {
             path: "a.rs".into(),
             hunk: None,
             snapshot: None,
+        },
+        Command::Decide {
+            id: "d1".into(),
+            answer: serde_json::json!("A"),
         },
     ]
 }

@@ -9,12 +9,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::future::BoxFuture;
 use rusqlite::{Connection, params};
 use tmrw_core::{
-    ContextEdit, Decision, JournaledEdit, JournaledMessage, SecurityEvent, SessionId, SubagentEnd,
-    chapter_text,
+    ContextEdit, Decision, InboxEntry, InboxPage, InboxStore, JournaledEdit, JournaledMessage,
+    SecurityEvent, SessionId, SubagentEnd, chapter_text,
 };
 use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::inbox::insert_inbox;
 use crate::{
     Error, Journal, connect, edit_json, insert_cache_turn, insert_decision, insert_permission_mode,
     insert_prompt_version, insert_security, insert_subagent_end, now_ms, role_name,
@@ -89,6 +90,9 @@ enum Op {
     PermissionMode {
         session: String,
         mode: String,
+    },
+    Inbox {
+        entry: Box<InboxEntry>,
     },
     /// Writes nothing: resolves once what is queued before it is committed.
     Barrier,
@@ -250,6 +254,7 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
             Op::SubagentEnd { session, end } => insert_subagent_end(&tx, session, end)?,
             // Counted at commit, as an edit is.
             Op::PermissionMode { session, mode } => insert_permission_mode(&tx, session, mode)?,
+            Op::Inbox { entry } => insert_inbox(&tx, entry)?,
             Op::Barrier => {}
         }
     }
@@ -447,5 +452,77 @@ impl tmrw_core::Journal for Writer {
 
     fn flush(&self) -> BoxFuture<'static, ()> {
         self.send(Op::Barrier)
+    }
+}
+
+impl Writer {
+    /// Runs `read` on a connection of its own, off the thread that writes: it sees what is
+    /// committed.
+    fn read<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Journal) -> Result<T, Error> + Send + 'static,
+    ) -> BoxFuture<'static, Result<T, String>> {
+        let (reply, answer) = oneshot::channel();
+        let path = self.path.clone();
+        let spawned = std::thread::Builder::new()
+            .name("tmrw-journal-read".into())
+            .spawn(move || {
+                let read = Journal::open(&path)
+                    .and_then(|journal| read(&journal))
+                    .map_err(|err| err.to_string());
+                let _ = reply.send(read);
+            });
+        Box::pin(async move {
+            spawned.map_err(|err| err.to_string())?;
+            answer
+                .await
+                .map_err(|_| "the journal did not answer".to_owned())?
+        })
+    }
+
+    /// Whether the thread stopped writing, without taking the reason the host reports.
+    fn stopped(&self) -> bool {
+        self.error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+}
+
+/// The versions go through the thread that writes; the reads open their own connection.
+impl InboxStore for Writer {
+    fn record(&self, entry: &InboxEntry) -> BoxFuture<'static, Result<(), String>> {
+        let committed = self.send(Op::Inbox {
+            entry: Box::new(entry.clone()),
+        });
+        let writer = self.clone();
+        Box::pin(async move {
+            committed.await;
+            match writer.stopped() {
+                true => Err("the journal stopped writing".to_owned()),
+                false => Ok(()),
+            }
+        })
+    }
+
+    fn entry(&self, id: &str) -> BoxFuture<'static, Result<Option<InboxEntry>, String>> {
+        let id = id.to_owned();
+        self.read(move |journal| journal.inbox_entry(&id))
+    }
+
+    fn pending(&self, after: u64, limit: usize) -> BoxFuture<'static, Result<InboxPage, String>> {
+        self.read(move |journal| journal.inbox_pending(after, limit))
+    }
+
+    fn pending_of(
+        &self,
+        session: &SessionId,
+    ) -> BoxFuture<'static, Result<Vec<InboxEntry>, String>> {
+        let session = session.0.clone();
+        self.read(move |journal| journal.inbox_pending_of(&session))
+    }
+
+    fn due(&self, now: i64, limit: usize) -> BoxFuture<'static, Result<Vec<InboxEntry>, String>> {
+        self.read(move |journal| journal.inbox_due(now, limit))
     }
 }

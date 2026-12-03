@@ -1194,3 +1194,71 @@ fn ticket_observations_keep_every_change_and_read_the_last_state() {
     );
     assert_eq!(journal.sessions_cost(&["s1".into()]).unwrap().turns, 0);
 }
+
+#[tokio::test]
+async fn the_inbox_keeps_every_version_and_reads_where_each_decision_stands() {
+    use std::sync::Arc;
+    use tmrw_core::{Inbox, InboxKind, InboxState, Parked, SettledBy};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let writer = Writer::start(&path).unwrap();
+    let inbox = Inbox::new(Arc::new(writer)).with_delay(std::time::Duration::from_secs(60));
+    let parked = |session: &str, kind, recommendation: Option<serde_json::Value>| Parked {
+        session: SessionId(session.into()),
+        project: "/work".into(),
+        kind,
+        question: json!({"question": "Which?", "options": ["A (Recommended)", "B"]}),
+        reversible: kind == InboxKind::Question,
+        recommendation,
+    };
+    let question = inbox
+        .park(parked("s1", InboxKind::Question, Some(json!("A"))))
+        .await
+        .unwrap();
+    let permission = inbox
+        .park(parked("s1", InboxKind::Permission, None))
+        .await
+        .unwrap();
+    let budget = inbox
+        .park(parked("s2", InboxKind::Budget, None))
+        .await
+        .unwrap();
+
+    let first = inbox.pending(0).await.unwrap();
+    assert_eq!(first.entries, [question.clone(), permission.clone(), budget.clone()]);
+    assert_eq!(first.next, None);
+    let journal = Journal::open(&path).unwrap();
+    let page = journal.inbox_pending(0, 2).unwrap();
+    assert_eq!(page.entries.len(), 2);
+    let rest = journal.inbox_pending(page.next.unwrap(), 2).unwrap();
+    assert_eq!(rest.entries, [budget.clone()]);
+
+    let settled = inbox
+        .settle(&permission.id, json!("allow"), SettledBy::Person)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(journal.inbox_entry(&permission.id).unwrap(), Some(settled));
+    assert!(inbox.due(question.created_at).await.unwrap().is_empty());
+    let due = inbox.settle_due(question.created_at + 60_000).await.unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].settled_by, Some(SettledBy::Delay));
+    assert_eq!(
+        inbox.applied(&question.id).await.unwrap().unwrap().state,
+        InboxState::Applied
+    );
+
+    let cancelled = inbox.cancel_session(&SessionId("s2".into())).await.unwrap();
+    assert_eq!(cancelled.len(), 1);
+    assert!(inbox.pending(0).await.unwrap().entries.is_empty());
+    assert!(journal.inbox_pending_of("s2").unwrap().is_empty());
+
+    // Nothing is rewritten: three parked, two settled, one applied, one cancelled, and the rows are append-only.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM decisions", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 7);
+    assert!(conn.execute("DELETE FROM decisions", []).is_err());
+}

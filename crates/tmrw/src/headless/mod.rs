@@ -551,6 +551,8 @@ impl Turns {
                 // The headless run has no one to ask: the permissions refuse, or put the call to
                 // the `--permission-prompt-tool`, before they would.
                 Event::PermissionRequest { .. } => {}
+                // `-p` parks nothing: it refuses as `claude -p` does.
+                Event::DecisionParked { .. } | Event::DecisionSettled { .. } => {}
                 // The diff is the screen's; `claude -p` prints none, and the hooks have it.
                 Event::BashEditDiff { .. } => {}
                 // `claude -p` has no such event; it queues no prompt either.

@@ -37,8 +37,8 @@ use crate::steering::TurnSteering;
 use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
 use crate::{
-    Autocompact, Command, CompactTrigger, ContextChange, Event, Interruption, Journal,
-    ResumedHistory, SessionId, ToolOutputBudget, WindowPace, ansi, interruption, masking,
+    Autocompact, Command, CompactTrigger, ContextChange, Event, Inbox, Interruption, Journal,
+    ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace, ansi, interruption, masking,
 };
 
 const CHANNEL_CAPACITY: usize = 256;
@@ -107,6 +107,9 @@ pub struct Core {
     /// Runs the skills of `context: fork` the person types ([`Command::Fork`]); weak, as it
     /// belongs to the tools of the sessions.
     forker: Option<Weak<dyn Forker>>,
+    /// Where [`Command::Decide`] settles the decisions of the sessions this opens; `None`
+    /// ignores it.
+    inbox: Option<Inbox>,
 }
 
 impl Core {
@@ -125,7 +128,14 @@ impl Core {
             checkpoints: None,
             skill_turns: None,
             forker: None,
+            inbox: None,
         }
+    }
+
+    /// The inbox the decisions of the sessions this opens wait in.
+    pub fn with_inbox(mut self, inbox: Inbox) -> Self {
+        self.inbox = Some(inbox);
+        self
     }
 
     /// What runs the skills of `context: fork` the person types in the sessions this opens;
@@ -322,6 +332,7 @@ impl Core {
                 prompts: session_prompts,
                 snapshots,
                 background,
+                inbox: self.inbox.clone(),
                 events,
                 session: session_id,
                 asides,
@@ -482,6 +493,7 @@ impl Queued {
             | Command::Aside { .. }
             | Command::Recap { .. }
             | Command::Permission { .. }
+            | Command::Decide { .. }
             | Command::Enqueue { .. }
             | Command::Unqueue { .. }
             | Command::Diff { .. }
@@ -535,6 +547,10 @@ impl Queued {
                 routes.desk.answer(&id, answer);
                 Ok(None)
             }
+            Command::Decide { id, answer } => {
+                routes.decide(&id, answer).await?;
+                Ok(None)
+            }
             command => Ok(Queued::of(command)),
         }
     }
@@ -573,6 +589,8 @@ struct Routes {
     snapshots: Snapshots,
     /// The tasks of the session tree that run in the background; `None` when it starts none.
     background: Option<Arc<Background>>,
+    /// Where the decisions that wait for a person are settled.
+    inbox: Option<Inbox>,
     events: mpsc::Sender<Event>,
     session: SessionId,
     /// Where `/btw` and `/recap` go.
@@ -580,6 +598,22 @@ struct Routes {
 }
 
 impl Routes {
+    /// Settles the decision `id` with what a person answered, and says so. One that does not
+    /// wait changes nothing; a journal that cannot write is the host's to report, as for every row.
+    async fn decide(&self, id: &str, answer: Value) -> Result<(), Closed> {
+        let Some(inbox) = &self.inbox else {
+            return Ok(());
+        };
+        let Ok(Some(settled)) = inbox.settle(id, answer, SettledBy::Person).await else {
+            return Ok(());
+        };
+        let event = Event::DecisionSettled {
+            session_id: self.session.clone(),
+            decision: settled,
+        };
+        self.events.send(event).await.map_err(|_| Closed)
+    }
+
     /// Stops every task of the tree that runs in the background, and says how many ran.
     async fn stop_background(&self) -> Result<(), Closed> {
         let count = self

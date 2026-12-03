@@ -1000,6 +1000,8 @@ impl Conversation {
             | Event::Plan { .. } => {}
             // The dialog shows it, not the conversation.
             Event::PermissionRequest { .. } => {}
+            // The inbox shows them in its own places, not in the conversation.
+            Event::DecisionParked { .. } | Event::DecisionSettled { .. } => {}
             // The screen tells them, as the answers of `/undo` and `/diff`.
             Event::Undone { .. }
             | Event::Rewound { .. }

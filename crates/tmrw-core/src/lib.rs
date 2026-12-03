@@ -18,6 +18,7 @@ mod forked;
 mod gauge;
 mod history;
 mod hooked;
+mod inbox;
 mod interruption;
 mod masking;
 mod narrative;
@@ -53,6 +54,10 @@ pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use gauge::{Gauge, QuotaWindow, Severity, WindowPace};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
 pub use hooked::{ModelSwitch, PromptStop, SessionStart};
+pub use inbox::{
+    DEFAULT_DELAY, INBOX_PAGE, Inbox, InboxEntry, InboxKind, InboxPage, InboxState, InboxStore,
+    Parked, SettledBy,
+};
 pub use interruption::Interruption;
 pub use narrative::{
     Activity, Change, DiffLine, EditDiff, FileChange, Plan, PlanStep, StepState, TestFailure,
@@ -249,6 +254,13 @@ pub enum Command {
         hunk: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         snapshot: Option<String>,
+    },
+    /// Settles the decision `id` of the inbox with `answer`, in the shape its kind takes: a
+    /// person answered it. Answered at once with [`Event::DecisionSettled`], even while a turn
+    /// runs; one that names no decision that waits (settled already, cancelled) is ignored.
+    Decide {
+        id: String,
+        answer: Value,
     },
 }
 
@@ -476,6 +488,17 @@ pub enum Event {
         /// shows of it (its diff) and what `e` rewrites ([`Proposal`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call: Option<String>,
+    },
+    /// A decision went to the inbox: nobody could answer it at once. It waits there until a
+    /// person settles it with [`Command::Decide`], or its recommendation applies after the delay.
+    DecisionParked {
+        session_id: SessionId,
+        decision: InboxEntry,
+    },
+    /// A decision of the inbox has its answer: who gave it is in `decision.settled_by`.
+    DecisionSettled {
+        session_id: SessionId,
+        decision: InboxEntry,
     },
     /// The request moved to another account of the provider; the journal has it too.
     AccountSwitch {

@@ -27,4 +27,5 @@ export const bindings: Record<CoreCommand["type"], string> = {
   diff: "Session page: changes of the session or of the last turn",
   review: "Session page: review of a turn, file by file",
   revert: "Session review: take back a hunk or a file",
+  decide: "Inbox: settle a parked decision, with its recommendation or another answer",
 };

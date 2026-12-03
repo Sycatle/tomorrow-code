@@ -5,6 +5,7 @@ import type { DiffScope } from "./DiffScope";
 import type { Effort } from "./Effort";
 import type { ForkedSkill } from "./ForkedSkill";
 import type { ImageSource } from "./ImageSource";
+import type { JsonValue } from "./serde_json/JsonValue";
 
 /**
  * What a session is told. The session is the one of the channel: [`Core::open`] gives each its own.
@@ -39,4 +40,4 @@ prepared?: string | null,
  * Sends now (`chat:sendNow`, Ctrl+Enter): the turn that runs is interrupted and the
  * whole queue, this prompt last, opens the next turn at once.
  */
-now?: boolean, } | { "type": "unqueue", id: number, to?: number | null, } | { "type": "autocompact", setting: Autocompact, } | { "type": "pin", text: string, } | { "type": "effort", effort: Effort, } | { "type": "context" } | { "type": "full" } | { "type": "permission", id: string, answer: Answer, } | { "type": "undo" } | { "type": "rewind", back: number, conversation: boolean, code_since: number | null, } | { "type": "diff", scope: DiffScope, } | { "type": "review", snapshot?: string | null, } | { "type": "revert", path: string, hunk?: number | null, snapshot?: string | null, };
+now?: boolean, } | { "type": "unqueue", id: number, to?: number | null, } | { "type": "autocompact", setting: Autocompact, } | { "type": "pin", text: string, } | { "type": "effort", effort: Effort, } | { "type": "context" } | { "type": "full" } | { "type": "permission", id: string, answer: Answer, } | { "type": "undo" } | { "type": "rewind", back: number, conversation: boolean, code_since: number | null, } | { "type": "diff", scope: DiffScope, } | { "type": "review", snapshot?: string | null, } | { "type": "revert", path: string, hunk?: number | null, snapshot?: string | null, } | { "type": "decide", id: string, answer: JsonValue, };
