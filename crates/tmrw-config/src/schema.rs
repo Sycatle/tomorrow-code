@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 34] = [
+static SETTINGS: [Setting; 35] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -801,6 +801,22 @@ static SETTINGS: [Setting; 34] = [
             "`vim`: Escape puts the input in vim's normal mode (motions, deletions, yank and \
              put, `v` to select). `/vim` toggles it. With no value, the `editorMode` of \
              `~/.claude.json` applies.",
+        ),
+    ),
+    Setting::new(
+        "teammateMode",
+        Group::Interface,
+        Kind::Choice {
+            options: &["auto", "tmux", "in-process"],
+            default: "auto",
+        },
+        USER,
+        Localized::new("Affichage des coéquipiers", "Teammate display"),
+        Localized::new(
+            "`tmux` : un volet par coéquipier ; `in-process` : tous dans la session ; `auto` : \
+             tmux quand on est déjà dans tmux, sinon en processus. `--teammate-mode` l'emporte.",
+            "`tmux`: one pane per teammate; `in-process`: all inside the session; `auto`: tmux \
+             when already inside tmux, else in-process. `--teammate-mode` wins.",
         ),
     ),
     Setting::new(

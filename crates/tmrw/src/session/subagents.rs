@@ -378,11 +378,22 @@ pub fn registry(
     ));
     let weak_forker = Arc::downgrade(&forker);
     let _ = host.forker.set(weak_forker.clone());
-    let task: Arc<dyn Tool> = Arc::new(Guarded::new(
-        Task::new(background.clone(), runner.clone(), agents),
-        guard,
-    ));
+    let teams = tmrw_tools::Teams::open().map(Arc::new);
+    let mut task_tool = Task::new(background.clone(), runner.clone(), agents);
+    if let Some(teams) = &teams {
+        task_tool = task_tool.with_teams(teams.clone());
+    }
+    let task: Arc<dyn Tool> = Arc::new(Guarded::new(task_tool, guard));
     runner.install(&task);
+    if let Some(teams) = teams {
+        services.deferred().add([
+            Arc::new(Guarded::new(
+                tmrw_tools::TeamCreate::new(teams.clone()),
+                guard,
+            )) as Arc<dyn Tool>,
+            Arc::new(Guarded::new(tmrw_tools::TeamDelete::new(teams), guard)),
+        ]);
+    }
     let resumer: Arc<dyn SubagentRunner> = runner.clone();
     background.serve(&resumer);
     // The sessions of this factory on one model get the same tools: the specs are built for the

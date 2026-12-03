@@ -25,6 +25,7 @@ mod notifier;
 pub mod options;
 pub mod otel;
 pub mod peers;
+pub mod teammate_panes;
 pub mod policy_check;
 pub mod presence;
 pub mod prompt_audit;

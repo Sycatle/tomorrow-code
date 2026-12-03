@@ -30,6 +30,10 @@ pub struct Cli {
     #[arg(short, long)]
     pub print: bool,
 
+    /// How agent-team teammates show: `auto`, `tmux` (one pane each) or `in-process`
+    #[arg(long, value_enum, value_name = "MODE")]
+    pub teammate_mode: Option<crate::teammate_panes::TeammateMode>,
+
     /// Your prompt; read from stdin when absent
     pub prompt: Option<String>,
 
