@@ -768,6 +768,8 @@ impl Turns {
                 Event::BashEditDiff { .. } => {}
                 // The live tail of a command is for the screens; the heartbeat hears it.
                 Event::ToolProgress { id, .. } => pulse.progressed(&id),
+                // The findings of a review go to the result, in `tomorrow.findings`.
+                Event::Findings { findings, .. } => turn.findings = Some(findings),
                 // `claude -p` has no such event; it queues no prompt either.
                 Event::TurnStarted { .. }
                 | Event::Queue { .. }
@@ -775,7 +777,6 @@ impl Turns {
                 | Event::Checkout { .. }
                 | Event::Waiting { .. }
                 | Event::Plan { .. }
-                | Event::Findings { .. }
                 | Event::Stagnation { .. } => {}
                 // A headless run keeps no snapshots and asks for none.
                 Event::Undone { .. }

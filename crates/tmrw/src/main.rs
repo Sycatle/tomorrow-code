@@ -403,6 +403,7 @@ async fn run() -> ExitCode {
         .await,
         Some(Command::Serve(_)) => serve(cli).await,
         Some(Command::Exec(args)) => session(cli.exec(args)).await,
+        Some(Command::Review(args)) => session(cli.review(&args)).await,
         Some(Command::Resume(args)) => session(cli.resume_with(args)).await,
         Some(Command::Completion { shell }) => match Cli::completion(shell, &mut io::stdout()) {
             Ok(()) => ExitCode::SUCCESS,

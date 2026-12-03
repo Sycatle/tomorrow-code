@@ -34,6 +34,8 @@ pub struct Turn {
     pub interrupted: bool,
     /// The call a `PreToolUse` hook deferred, as the result gives it.
     deferred: Option<Value>,
+    /// The findings of a review, as `ReportFindings` gave them (the last report).
+    pub findings: Option<tmrw_core::Findings>,
     pub finished: bool,
 }
 
@@ -51,6 +53,7 @@ impl Turn {
             answered: false,
             interrupted: false,
             deferred: None,
+            findings: None,
             finished: false,
         }
     }
@@ -196,6 +199,7 @@ impl Turn {
             interrupted: self.interrupted,
             deferred_tool_use: self.deferred,
             deferred_unavailable: false,
+            findings: self.findings,
         }
     }
 }

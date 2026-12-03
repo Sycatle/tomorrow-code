@@ -489,6 +489,9 @@ pub enum Command {
     /// Run a prompt and exit, as `codex exec`: the same as `tmrw -p`, whose options go before
     /// `exec`
     Exec(ExecArgs),
+    /// Review code without a terminal, as `codex review`: runs `/code-review` with `-p`; add
+    /// `--output-format json` for the findings in `tomorrow.findings`
+    Review(ReviewArgs),
     /// Resume a session in the terminal client, as `codex resume`
     Resume(ResumeArgs),
     /// Print the completion script of a shell
@@ -505,6 +508,64 @@ pub struct ExecArgs {
     pub command: Option<ExecCommand>,
     /// Your prompt; read from stdin when absent
     pub prompt: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ReviewArgs {
+    /// Review the changes against this branch
+    #[arg(long, value_name = "BRANCH", conflicts_with_all = ["commit", "uncommitted"])]
+    pub base: Option<String>,
+    /// Review the changes this commit introduces
+    #[arg(long, value_name = "SHA", conflicts_with = "uncommitted")]
+    pub commit: Option<String>,
+    /// Review the staged, unstaged and untracked changes
+    #[arg(long)]
+    pub uncommitted: bool,
+    /// The effort of the review
+    #[arg(long, value_enum)]
+    pub level: Option<ReviewEffort>,
+    /// Apply the fixes after the review
+    #[arg(long)]
+    pub fix: bool,
+    /// Report at most this many findings, or `all`
+    #[arg(long, value_name = "N|all")]
+    pub max_findings: Option<String>,
+    /// What to look for, or a PR number or path to review
+    pub prompt: Option<String>,
+}
+
+/// The levels `/code-review` takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ReviewEffort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl ReviewArgs {
+    /// The arguments of `/code-review` that these options stand for.
+    fn skill_arguments(&self) -> String {
+        let mut words = Vec::new();
+        if let Some(level) = self.level.and_then(|level| level.to_possible_value()) {
+            words.push(level.get_name().to_owned());
+        }
+        match (&self.base, &self.commit) {
+            (Some(base), _) => words.push(base.clone()),
+            (None, Some(sha)) => words.push(format!("{sha}^..{sha}")),
+            (None, None) if self.uncommitted => words.push("HEAD".to_owned()),
+            (None, None) => {}
+        }
+        words.extend(self.prompt.clone());
+        if self.fix {
+            words.push("--fix".to_owned());
+        }
+        if let Some(max) = &self.max_findings {
+            words.push(format!("--max-findings {max}"));
+        }
+        words.join(" ")
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -696,6 +757,13 @@ impl Cli {
                 self
             }
         }
+    }
+
+    /// The run `tmrw review` stands for: `-p` of the `/code-review` skill.
+    pub fn review(mut self, args: &ReviewArgs) -> Self {
+        self.print = true;
+        self.prompt = Some(format!("/code-review {}", args.skill_arguments()));
+        self
     }
 
     /// The session `tmrw resume` (or `exec resume`) stands for: `-c` with `--last`, else `-r` with

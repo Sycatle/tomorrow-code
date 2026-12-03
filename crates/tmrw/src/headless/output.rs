@@ -468,6 +468,8 @@ pub struct Outcome {
     pub deferred_tool_use: Option<Value>,
     /// The deferred call of a resumed session did not run: its tool is gone.
     pub deferred_unavailable: bool,
+    /// The findings of a code review, given in `tomorrow.findings`.
+    pub findings: Option<tmrw_core::Findings>,
 }
 
 impl Outcome {
@@ -490,6 +492,7 @@ impl Outcome {
             interrupted: false,
             deferred_tool_use: None,
             deferred_unavailable: false,
+            findings: None,
         }
     }
 }
@@ -522,6 +525,9 @@ pub fn result(outcome: &Outcome) -> Value {
     }
     if let Some(text) = &outcome.result {
         value["result"] = json!(text);
+    }
+    if let Some(findings) = &outcome.findings {
+        value["tomorrow"] = json!({ "findings": findings });
     }
     if let Some(output) = &outcome.structured_output {
         value["structured_output"] = output.clone();
