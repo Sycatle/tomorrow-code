@@ -283,6 +283,17 @@ impl Executor {
                 .join("\n");
             return self.retry(node, card, &format!("The proof commands failed:\n{report}"));
         }
+        if !self.supervised(node.id) {
+            if let Some((spent, limit)) = self.budget_use(node) {
+                if spent * 5.0 >= limit * 4.0 {
+                    let event = SupervisorEvent::BudgetAt80 {
+                        spent_usd: format!("{spent:.2}"),
+                        limit_usd: format!("{limit:.2}"),
+                    };
+                    return self.call_supervisor(node, &card.id, event, "Budget at 80 %");
+                }
+            }
+        }
         let base = review::merge_base(&worktree).unwrap_or_else(|| review::BASE.to_owned());
         if let Some(command) = review::first_failing(&self.mechanics.proofs(&base), &worktree) {
             return self.retry(
@@ -394,7 +405,10 @@ impl Executor {
     /// Sends the report to a new executor, within the attempts a PR gets.
     fn retry(&mut self, pr: &TaskNode, card: &Card, report: &str) -> Result<(), tmrw_store::Error> {
         if pr.attempt >= ATTEMPTS && !self.supervised(pr.id) {
-            return self.call_supervisor(pr, card, report);
+            let event = SupervisorEvent::AttemptsExhausted {
+                attempts: pr.attempt,
+            };
+            return self.call_supervisor(pr, &card.id, event, report);
         }
         if pr.attempt >= ATTEMPTS {
             self.graph.finish(
@@ -425,7 +439,8 @@ impl Executor {
     fn call_supervisor(
         &mut self,
         pr: &TaskNode,
-        card: &Card,
+        session: &str,
+        event: SupervisorEvent,
         report: &str,
     ) -> Result<(), tmrw_store::Error> {
         let mission = Self::mission_of(pr);
@@ -438,9 +453,7 @@ impl Executor {
             .collect();
         attempts.push(report.replace('\n', " "));
         let brief = SupervisorBrief {
-            event: SupervisorEvent::AttemptsExhausted {
-                attempts: pr.attempt,
-            },
+            event,
             node: format!(
                 "{} ({})",
                 pr.title.lines().next().unwrap_or_default(),
@@ -475,7 +488,7 @@ impl Executor {
         self.graph.wait_for_decision(pr.id)?;
         self.publish(&Event::TaskParked {
             node: pr.id.0,
-            reason: format!("supervisor called after session {}", card.id),
+            reason: format!("supervisor called after session {}", session),
         });
         Ok(())
     }
@@ -622,6 +635,12 @@ impl Executor {
                     node: pr.id.0,
                     success: true,
                 });
+            }
+            Err(reason) if !self.supervised(pr.id) => {
+                let event = SupervisorEvent::MergeConflict {
+                    files: vec![reason.clone()],
+                };
+                self.call_supervisor(pr, session, event, &reason)?;
             }
             Err(reason) => {
                 self.graph.wait_for_decision(pr.id)?;
@@ -785,6 +804,19 @@ impl Executor {
     }
 
     /// The budget the ticket sets (`budget:<usd>` label) less what its sessions already cost.
+    /// The spent and the limit in dollars of the ticket budget of `node`.
+    fn budget_use(&self, node: &TaskNode) -> Option<(f64, f64)> {
+        let journal = tmrw_store::Journal::open(&self.journal).ok()?;
+        let remaining = self.remaining_budget(&journal, node.ticket.as_deref()?)?;
+        let reference = tmrw_work::TicketRef::parse(node.ticket.as_deref()?.trim())?;
+        let backlog = tmrw_work::BacklogFile::locate(&self.root, None)?;
+        let source = tmrw_work::TicketSource::id(&backlog).to_owned();
+        let limit = journal
+            .ticket_budget_usd(&source, reference.as_str())
+            .ok()??;
+        Some((limit - remaining, limit))
+    }
+
     fn remaining_budget(&self, journal: &tmrw_store::Journal, ticket: &str) -> Option<f64> {
         let reference = tmrw_work::TicketRef::parse(ticket.trim())?;
         let backlog = tmrw_work::BacklogFile::locate(&self.root, None)?;
