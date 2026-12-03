@@ -155,6 +155,14 @@ impl TicketBudget {
         cost.share().is_some_and(|share| share >= WARN)
     }
 
+    pub(crate) fn reference(&self) -> &str {
+        &self.reference
+    }
+
+    pub(crate) fn project(&self) -> &str {
+        &self.project
+    }
+
     /// What the model is told once the threshold is crossed.
     pub(crate) fn warning(&self, cost: &TreeCost) -> String {
         format!(

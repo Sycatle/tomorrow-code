@@ -37,6 +37,8 @@ pub enum InboxKind {
     Budget,
     /// What to do when the OAuth credit of a provider is refused.
     PlanB,
+    /// A stuck session that climbed the ladder: a new session on the strong model.
+    Escalation,
 }
 
 impl InboxKind {
@@ -47,6 +49,7 @@ impl InboxKind {
             InboxKind::Framing => "framing",
             InboxKind::Budget => "budget",
             InboxKind::PlanB => "plan_b",
+            InboxKind::Escalation => "escalation",
         }
     }
 }

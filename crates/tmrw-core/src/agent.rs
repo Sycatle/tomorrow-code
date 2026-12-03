@@ -42,6 +42,7 @@ use crate::route::{RouteCell, RouteDecision, StepEnd, StepLog};
 use crate::router::{Occupation, Router, RouterMode, Situation};
 use crate::snapshots::Snapshots;
 use crate::stagger::{PrefixKey, Warmer};
+use crate::escalation::{Escalating, Escalation, Rung};
 use crate::stagnation::{Stagnation, StagnationThresholds, Stuck};
 use crate::steering::TurnSteering;
 use crate::subagent::Spending;
@@ -457,6 +458,17 @@ impl Core {
             delegation: Delegation::new(self.executors.clone()),
             pacer: Pacer::new(&config.model),
             stagnation: Some(Stagnation::new(self.stagnation)),
+            escalation: Some(Escalation::new(
+                self.inbox
+                    .clone()
+                    .zip(
+                        self.unattended
+                            .clone()
+                            .or_else(|| self.ticket_budget.as_ref().map(|t| t.project().to_owned())),
+                    )
+                    .map(|(inbox, project)| Escalating { inbox, project }),
+                self.ticket_budget.as_ref().map(|t| t.reference().to_owned()),
+            )),
             thinking: self.thinking,
             fast: self.fast && config.provider.fast_mode(&config.model),
         };
@@ -567,6 +579,8 @@ pub(crate) struct Session {
     pub(crate) turn_results: u32,
     /// Watches the steps for a loop or a lack of progress; `None` for a subagent.
     pub(crate) stagnation: Option<Stagnation>,
+    /// The ladder a stuck session climbs; `None` for a subagent.
+    pub(crate) escalation: Option<Escalation>,
     /// The effort and the model the skills invoked in the turn ask for.
     pub(crate) steering: TurnSteering,
     /// The kind of each step, whose effort the table gives when no level is chosen.
@@ -2068,22 +2082,50 @@ impl Session {
     /// rewrite its plan in a system message cleared after one step. A model that takes no system
     /// message in the conversation is not told, so that nothing is stuck to a `tool_result`.
     async fn replan(&mut self, stuck: Stuck) -> Result<(), Closed> {
-        let raised = self.pacer.stuck();
-        if self.effort.is_automatic()
-            && (self.provider.effort_notice(&self.model, raised).is_some()
-                || self.provider.effort_update(&self.model, raised).is_some())
-        {
-            self.effort.paced(raised);
+        let rung = self
+            .escalation
+            .as_mut()
+            .and_then(|escalation| escalation.climb(&stuck));
+        if rung.is_none_or(|rung| rung == Rung::Effort) {
+            let raised = self.pacer.stuck();
+            if self.effort.is_automatic()
+                && (self.provider.effort_notice(&self.model, raised).is_some()
+                    || self.provider.effort_update(&self.model, raised).is_some())
+            {
+                self.effort.paced(raised);
+            }
         }
         if let Some(journal) = &self.journal {
             journal.stagnation(&self.id, &stuck).await;
+            if let (Some(rung), Some(escalation)) = (rung, &self.escalation) {
+                let decision = RouteDecision {
+                    chosen: RouteCell {
+                        step: self.steps.next_kind(),
+                        model: self.model.clone(),
+                        effort: None,
+                    },
+                    calculation: escalation.calculation(rung, &stuck),
+                };
+                journal.route_decision(&self.id, &decision).await;
+            }
         }
-        if self.provider.capabilities(&self.model).system_messages {
-            self.notice(SystemNotice::text(
-                stuck.reminder(),
-                ClearAt::NextUserMessage,
-            ))
-            .await;
+        let text = match (rung, &self.escalation) {
+            (Some(Rung::Brief), Some(escalation)) => Some(escalation.delegation()),
+            (Some(Rung::Handoff), Some(escalation)) => {
+                escalation.hand_off(&self.id).await;
+                Some(format!(
+                    "{} The person was asked in the inbox whether to go on in a new session on \
+                     the strong model. Finish what is safe and wait.",
+                    stuck.reminder()
+                ))
+            }
+            _ => Some(stuck.reminder()),
+        };
+        if let Some(text) = text
+            && self.provider.capabilities(&self.model).system_messages
+        {
+            self.notice(SystemNotice::text(text, ClearAt::NextUserMessage))
+                .await;
         }
         self.emit(Event::Stagnation {
             session_id: self.id.clone(),
