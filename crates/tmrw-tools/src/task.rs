@@ -157,6 +157,9 @@ pub struct AgentDef {
     pub briefed: bool,
     /// `isolation` of the frontmatter, or of the call: where the agent works.
     pub isolation: Option<Isolation>,
+    /// `initialPrompt` of the frontmatter: the first user turn when the agent runs the main
+    /// conversation (`--agent`, the `agent` setting).
+    pub initial_prompt: Option<String>,
 }
 
 impl AgentDef {
@@ -615,6 +618,7 @@ fn agent_of_json(name: &str, def: &Value) -> Result<AgentDef, String> {
         background: flag("background"),
         omit_claude_md: flag("omitClaudeMd"),
         permission_mode: text("permissionMode"),
+        initial_prompt: text("initialPrompt").filter(|prompt| !prompt.trim().is_empty()),
         isolation: text("isolation").and_then(|value| Isolation::of(&value, name)),
         skills: list("skills").unwrap_or_default(),
         mcp_servers: def
@@ -708,6 +712,9 @@ impl<'a> AgentFile<'a> {
                 .filter(|turns| *turns > 0),
             background: self.flag("background"),
             permission_mode: self.text_of("permissionMode"),
+            initial_prompt: self
+                .text_of("initialPrompt")
+                .filter(|prompt| !prompt.trim().is_empty()),
             skills: self.list_of("skills").unwrap_or_default(),
             mcp_servers: crate::yaml::nested(&self.header, "mcpServers")
                 .and_then(|servers| servers.as_array().cloned())

@@ -166,7 +166,7 @@ pub async fn run(
     // `--permission-prompt-tool stdio`: the SDK client answers the questions on stdin.
     let mut control = (options.permission_prompt_tool() == Some(STDIO)).then(Control::new);
     let asking = control.as_ref().map(Control::asking);
-    let (first, prompts) = match Prompts::open(options, env.stdin.take(), asking.clone(), out).await
+    let (mut first, prompts) = match Prompts::open(options, env.stdin.take(), asking.clone(), out).await
     {
         Ok(opened) => opened,
         Err(message) => return fail(err, &message).unwrap_or(1),
@@ -202,6 +202,9 @@ pub async fn run(
         mut warnings,
         progress,
     } = session;
+    if let Some(initial) = &info.initial_prompt {
+        first.input.prepend(initial);
+    }
     if let Some(asking) = asking
         && options.permission_prompts() == crate::cli::PermissionPrompts::Host
     {

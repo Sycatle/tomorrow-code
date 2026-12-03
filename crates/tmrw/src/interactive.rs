@@ -188,7 +188,7 @@ pub async fn run(
         }
     }
     let reporter = tokio::spawn(report(progress, preflight, updates));
-    let result = tmrw_tui::run(app, commands, events, news, options.prompt().map(str::to_owned)).await;
+    let result = tmrw_tui::run(app, commands, events, news, info.first_prompt(options.prompt())).await;
     reporter.abort();
     if let Some(error) = harness.journal_error() {
         eprintln!("Warning: the journal stopped recording: {error}");

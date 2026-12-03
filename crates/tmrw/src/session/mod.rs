@@ -145,6 +145,22 @@ pub struct SessionInfo {
     pub mcp_servers: Vec<serde_json::Value>,
     /// The `mcp_server_errors` of the `system/init` line: the `--mcp-config` entries skipped.
     pub mcp_server_errors: Vec<serde_json::Value>,
+    /// The `initialPrompt` of the agent the main conversation runs as, for a new session: the
+    /// first user turn, before what the person typed.
+    pub initial_prompt: Option<String>,
+}
+
+impl SessionInfo {
+    /// The first prompt of the session: the agent's `initialPrompt`, then `typed`.
+    pub fn first_prompt(&self, typed: Option<&str>) -> Option<String> {
+        match (self.initial_prompt.as_deref(), typed) {
+            (Some(initial), Some(typed)) if !typed.trim().is_empty() => {
+                Some(format!("{initial}\n\n{typed}"))
+            }
+            (Some(initial), _) => Some(initial.to_owned()),
+            (None, typed) => typed.map(str::to_owned),
+        }
+    }
 }
 
 /// A session that started.
@@ -227,6 +243,7 @@ impl Harness {
         };
         let boards = TaskBoards::default();
         let left_mode = plan.left_mode();
+        let resumed = !matches!(options.session(), crate::options::SessionChoice::New(_));
         let opened = plan.open(&env, &boards)?;
         let session_id = opened.id;
         if let Some(log) = crate::debug_log::DebugLog::get() {
@@ -261,7 +278,6 @@ impl Harness {
             Arc::new(writer.clone()),
             SessionId(session_id.clone()),
         ));
-        let mode = permissions.mode();
         warnings.extend(permissions.warnings().iter().cloned());
         let bash = permissions.bash(env.cwd.clone(), warnings)?;
         let discovery = options.discovery(&env.vars);
@@ -374,10 +390,33 @@ impl Harness {
         if let Some(agents) = options.agents().filter(|_| discovery.customizes()) {
             warnings.extend(extensions.add_cli_agents(agents, &env.cwd, options.print()));
         }
-        let main_agent = options
-            .agent()
-            .map(|name| main_agent::MainAgent::pick(&extensions.agents, name))
-            .transpose()?;
+        // `--agent`, else the `agent` setting, which only warns when no agent answers to it.
+        let main_agent = match main_agent::MainAgent::chosen(
+            options.agent(),
+            &project_root,
+            config_dir.as_deref().filter(|_| discovery.discovers()),
+            options.layers(),
+        ) {
+            None => None,
+            Some((name, true)) => Some(main_agent::MainAgent::pick(&extensions.agents, &name)?),
+            Some((name, false)) => main_agent::MainAgent::pick(&extensions.agents, &name)
+                .map_err(|error| warnings.push(format!("agent setting: {error}")))
+                .ok(),
+        };
+        // A new session starts in the agent's `permissionMode`, unless the command line names a
+        // mode; `bypassPermissions` only where the run allows it.
+        if let Some(mode) = main_agent
+            .as_ref()
+            .and_then(main_agent::MainAgent::permission_mode)
+            .filter(|_| options.mode().is_none() && !resumed)
+        {
+            permissions.restore(mode);
+        }
+        let initial_prompt = main_agent
+            .as_ref()
+            .and_then(main_agent::MainAgent::initial_prompt)
+            .filter(|_| !resumed)
+            .map(str::to_owned);
         // The agent's model, unless `--model` names one.
         let model = match (options.model_chosen(), &main_agent) {
             (false, Some(agent)) => agent.model(&model).unwrap_or(model),
@@ -494,6 +533,16 @@ impl Harness {
             warnings,
         );
         let guard = Guard::new(&permissions, hooks);
+        // The hooks of the main conversation's agent run for the whole session.
+        if let Some(agent_hooks) = main_agent
+            .as_ref()
+            .and_then(|agent| Some((agent, agent.hooks_in(&extensions.agents)?)))
+        {
+            let (agent, value) = agent_hooks;
+            let mut set = tmrw_hooks::HookSet::default();
+            warnings.extend(set.add_frontmatter(tmrw_hooks::Origin::Agent(agent.name().into()), value));
+            guard.hooks().scope(&session_id, set);
+        }
         permissions.gate_skills(extensions.skills.gated());
         let skills = extensions.skills.clone();
         let subagents = tmrw_tools::SubagentLimits::from_vars(
@@ -892,7 +941,8 @@ impl Harness {
             cwd,
             effort: switcher.effort(&model),
             model,
-            permission_mode: mode,
+            permission_mode: permissions.mode(),
+            initial_prompt,
             account: env.account,
             tool_names,
             instructions: instructions.paths().map(PathBuf::from).collect(),

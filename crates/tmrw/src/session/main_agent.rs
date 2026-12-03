@@ -7,11 +7,34 @@ use tmrw_context::AgentMemory;
 use tmrw_provider::{ANTHROPIC, ClaudeModel, route};
 use tmrw_tools::{AgentDef, StructuredOutput, ToolRegistry};
 
+use clap::ValueEnum;
+
+use crate::cli::PermissionMode;
+
 /// The agent the main conversation runs as.
 #[derive(Debug, Clone)]
 pub(crate) struct MainAgent(AgentDef);
 
 impl MainAgent {
+    /// The agent the main conversation runs as: `--agent`, else the `agent` of the settings
+    /// files `layers` reads, the most specific first.
+    pub(crate) fn chosen(
+        flag: Option<&str>,
+        root: &Path,
+        config_dir: Option<&Path>,
+        layers: &tmrw_policy::SettingLayers,
+    ) -> Option<(String, bool)> {
+        if let Some(name) = flag {
+            return Some((name.to_owned(), true));
+        }
+        let found = layers.apply(tmrw_policy::SettingsFiles::read(root, config_dir?));
+        found.files().iter().rev().find_map(|file| {
+            let json = serde_json::from_str::<serde_json::Value>(file.json()).ok()?;
+            let name = json.get("agent")?.as_str()?.trim();
+            (!name.is_empty()).then(|| (name.to_owned(), false))
+        })
+    }
+
     /// The agent `name` among `agents`: its own name, or the last part of a plugin's
     /// (`plugin:name`), as Claude Code finds it.
     ///
@@ -57,6 +80,31 @@ impl MainAgent {
             Some(alias) => (provider == ANTHROPIC).then(|| alias.to_owned()),
             None => (route(named) == provider).then(|| named.to_owned()),
         }
+    }
+
+    /// The agent's name.
+    pub(crate) fn name(&self) -> &str {
+        &self.0.name
+    }
+
+    /// `initialPrompt`: the first user turn of a new session, before what the person typed.
+    pub(crate) fn initial_prompt(&self) -> Option<&str> {
+        self.0.initial_prompt.as_deref()
+    }
+
+    /// `permissionMode`: the mode the session starts in, unless the command line names one.
+    pub(crate) fn permission_mode(&self) -> Option<PermissionMode> {
+        PermissionMode::from_str(self.0.permission_mode.as_deref()?, false).ok()
+    }
+
+    /// The `hooks` of the agent as `agents` hold it now, once the hooks of an untrusted folder
+    /// are held back: they run for the whole session.
+    pub(crate) fn hooks_in<'a>(&self, agents: &'a [AgentDef]) -> Option<&'a serde_json::Value> {
+        agents
+            .iter()
+            .find(|agent| agent.name == self.0.name)?
+            .hooks
+            .as_ref()
     }
 
     /// Takes out of `tools` those the agent may not use; the structured output of

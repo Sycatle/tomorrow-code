@@ -48,6 +48,14 @@ pub struct Input {
 }
 
 impl Input {
+    /// Puts `text` before what the user asks: the agent's `initialPrompt`.
+    pub fn prepend(&mut self, text: &str) {
+        self.text = match self.text.trim().is_empty() {
+            true => text.to_owned(),
+            false => format!("{text}\n\n{}", self.text),
+        };
+    }
+
     fn text(text: String) -> Self {
         Self {
             text,
