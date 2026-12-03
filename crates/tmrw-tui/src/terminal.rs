@@ -23,6 +23,13 @@ use tokio::sync::Notify;
 static PANIC_HOOK: Once = Once::new();
 /// The terminal is in full-screen mode.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN`: the screen draws on the terminal's own, and what it
+/// showed last stays in the scrollback when the program ends.
+static MAIN_SCREEN: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+    std::env::var("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN")
+        .is_ok_and(|value| !matches!(value.as_str(), "" | "0" | "false"))
+});
+
 /// What tasks other than the screen's panicked with while it was active, not yet shown.
 static BACKGROUND_PANICS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static BACKGROUND_PANIC: Notify = Notify::const_new();
@@ -79,11 +86,19 @@ impl Drop for TerminalGuard {
 fn take() -> io::Result<()> {
     enable_raw_mode()?;
     ACTIVE.store(true, Ordering::Release);
+    let mut out = io::stdout();
+    if *MAIN_SCREEN {
+        execute!(
+            out,
+            crossterm::terminal::Clear(crossterm::terminal::ClearType::All)
+        )?;
+    } else {
+        execute!(out, EnterAlternateScreen)?;
+    }
     execute!(
-        io::stdout(),
+        out,
         // The title of the tab as it was, given back on leaving (XTWINOPS 22 and 23).
         crossterm::style::Print("\x1b[22;0t"),
-        EnterAlternateScreen,
         EnableMouseCapture,
         EnableBracketedPaste,
         // The terminal says when it gains or loses the focus: a notification goes out only
@@ -121,9 +136,11 @@ fn restore() {
         DisableFocusChange,
         DisableBracketedPaste,
         DisableMouseCapture,
-        LeaveAlternateScreen,
         crossterm::style::Print("\x1b[23;0t")
     );
+    if !*MAIN_SCREEN {
+        let _ = execute!(out, LeaveAlternateScreen);
+    }
     let _ = disable_raw_mode();
 }
 

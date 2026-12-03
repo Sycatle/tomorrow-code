@@ -9,8 +9,8 @@ use tmrw_core::Command;
 use crate::app::{Action, App};
 use crate::keymap::Keymap;
 
-/// Lines a notch of the mouse wheel scrolls.
-const WHEEL_LINES: usize = 3;
+/// Lines a notch of the mouse wheel scrolls, unless `/scroll-speed` says otherwise.
+pub(crate) const WHEEL_LINES: usize = 3;
 
 /// What `event` asks for, if anything.
 pub fn action(keymap: &mut Keymap, event: &Event) -> Option<Action> {
@@ -33,9 +33,17 @@ pub fn handle(app: &mut App, event: &Event) -> Vec<Command> {
         Event::FocusLost => app.focus(false),
         _ => {}
     }
-    let Some(action) = action(app.keymap_mut(), event) else {
+    let Some(mut action) = action(app.keymap_mut(), event) else {
         return Vec::new();
     };
+    // The wheel scrolls as far as `/scroll-speed` says.
+    if let Event::Mouse(_) = event {
+        action = match action {
+            Action::ScrollUp(_) => Action::ScrollUp(app.scroll_speed()),
+            Action::ScrollDown(_) => Action::ScrollDown(app.scroll_speed()),
+            action => action,
+        };
+    }
     app.commands(action)
 }
 

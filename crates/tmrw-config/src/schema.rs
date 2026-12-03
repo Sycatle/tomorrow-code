@@ -470,7 +470,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 21] = [
+static SETTINGS: [Setting; 22] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -737,6 +737,21 @@ static SETTINGS: [Setting; 21] = [
              pour lecteur d'écran.",
             "The spinner stays still. `CLAUDE_CODE_ACCESSIBILITY=1` adds a flat rendering for \
              screen readers.",
+        ),
+    ),
+    Setting::new(
+        "scrollSpeed",
+        Group::Interface,
+        Kind::Integer {
+            min: 1,
+            max: 20,
+            default: 3,
+        },
+        USER,
+        Localized::new("Vitesse de défilement", "Scroll speed"),
+        Localized::new(
+            "Lignes qu'un cran de la molette fait défiler. `/scroll-speed` la change.",
+            "Lines a notch of the mouse wheel scrolls. `/scroll-speed` changes it.",
         ),
     ),
     Setting::new(

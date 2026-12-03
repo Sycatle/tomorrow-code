@@ -60,6 +60,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Focus,
     &Tui,
     &VimToggle,
+    &ScrollSpeed,
     &ThemeCommand,
     &Recap,
     &Full,
@@ -573,6 +574,41 @@ impl SlashCommand for ThemeCommand {
             })
             .collect();
         app.pick(Picker::new("Theme", items));
+    }
+}
+
+/// `/scroll-speed [lines]`: how far a notch of the mouse wheel scrolls.
+struct ScrollSpeed;
+
+impl SlashCommand for ScrollSpeed {
+    fn name(&self) -> &'static str {
+        "scroll-speed"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Set the mouse wheel scroll speed"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        if args.is_empty() {
+            let lines = app.scroll_speed();
+            app.notice(
+                Level::Info,
+                format!("Scroll speed: {lines} lines per notch. Usage: /scroll-speed <1-20>"),
+            );
+            return;
+        }
+        let result = args
+            .parse::<usize>()
+            .map_err(|_| "Usage: /scroll-speed <1-20>".to_owned())
+            .and_then(|lines| app.set_scroll_speed(lines).map(|()| lines));
+        match result {
+            Ok(lines) => app.notice(
+                Level::Info,
+                format!("Scroll speed set to {lines} lines per notch."),
+            ),
+            Err(error) => app.notice(Level::Error, error),
+        }
     }
 }
 

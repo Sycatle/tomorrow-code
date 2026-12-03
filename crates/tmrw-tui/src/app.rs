@@ -59,6 +59,9 @@ use crate::vim::{Vim, VimMode};
 use crate::welcome_panel::{Choice as WelcomeChoice, WelcomePanel};
 use crate::words;
 
+/// The most lines a notch of the wheel scrolls.
+const MAX_SCROLL_SPEED: usize = 20;
+
 /// The rows PgUp and PgDn move a plan to approve by.
 const PLAN_PAGE: usize = 10;
 
@@ -336,6 +339,8 @@ pub struct App {
     status_line: StatusLine,
     /// The sign of the wait, its verbs and its tips.
     spinner: Spinner,
+    /// Lines a notch of the wheel scrolls (`scrollSpeed`, `/scroll-speed`).
+    scroll_speed: usize,
     /// The theme's name, and where the custom themes are, the first one tmrw's own.
     theme_name: String,
     theme_dirs: Vec<std::path::PathBuf>,
@@ -474,6 +479,7 @@ impl App {
             shell_run: ShellRun::default(),
             status_line: StatusLine::default(),
             spinner: Spinner::default(),
+            scroll_speed: crate::controller::WHEEL_LINES,
             theme_name: "dark".to_owned(),
             theme_dirs: Vec::new(),
             vim: None,
@@ -629,6 +635,35 @@ impl App {
 
     pub(crate) fn spinner(&self) -> &Spinner {
         &self.spinner
+    }
+
+    /// Lines a notch of the wheel scrolls, from the `scrollSpeed` setting.
+    #[must_use]
+    pub fn with_scroll_speed(mut self, lines: Option<u64>) -> Self {
+        if let Some(lines) = lines.and_then(|lines| usize::try_from(lines).ok()) {
+            self.scroll_speed = lines.clamp(1, MAX_SCROLL_SPEED);
+        }
+        self
+    }
+
+    pub(crate) fn scroll_speed(&self) -> usize {
+        self.scroll_speed
+    }
+
+    /// `/scroll-speed <lines>`: the wheel scrolls that many lines a notch, kept in the user's
+    /// `scrollSpeed`.
+    pub(crate) fn set_scroll_speed(&mut self, lines: usize) -> Result<(), String> {
+        if !(1..=MAX_SCROLL_SPEED).contains(&lines) {
+            return Err(format!("Scroll speed must be between 1 and {MAX_SCROLL_SPEED}."));
+        }
+        self.scroll_speed = lines;
+        if let Some((store, _)) = &self.settings
+            && let Err(error) =
+                store.set("scrollSpeed", &lines.to_string(), &tmrw_config::Scope::User)
+        {
+            self.notice(Level::Warning, format!("scrollSpeed not saved: {error}"));
+        }
+        Ok(())
     }
 
     /// The language of the words of the screen.

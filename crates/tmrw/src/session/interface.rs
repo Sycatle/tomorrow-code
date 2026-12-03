@@ -33,6 +33,8 @@ pub struct Interface {
     /// The verbs, tips and motion of the wait (`spinnerVerbs`, `spinnerTipsEnabled`,
     /// `spinnerTipsOverride`, `prefersReducedMotion`, `CLAUDE_CODE_ACCESSIBILITY`).
     pub spinner: Spinner,
+    /// `scrollSpeed`: lines a notch of the wheel scrolls.
+    pub scroll_speed: Option<u64>,
     /// `editorMode: "vim"` of tmrw, else of `~/.claude.json`: the input starts in vim mode.
     pub vim: bool,
     /// `hideVimModeIndicator`: no `-- INSERT --` under the input.
@@ -175,6 +177,7 @@ impl Interface {
                     .unwrap_or(false),
                 truthy("CLAUDE_CODE_ACCESSIBILITY"),
             );
+        let scroll_speed = own("scrollSpeed", &mut warnings).and_then(|value| value.as_u64());
         let vim = own("editorMode", &mut warnings)
             .or_else(|| global.as_ref()?.get("editorMode").cloned())
             .as_ref()
@@ -199,6 +202,7 @@ impl Interface {
             away_recap,
             notif_channel,
             spinner,
+            scroll_speed,
             vim,
             hide_vim_indicator,
             warnings,
@@ -244,6 +248,7 @@ impl Interface {
                 vars.get("CLAUDE_CODE_ACCESSIBILITY")
                     .is_some_and(|value| !matches!(value.as_str(), "" | "0" | "false")),
             ),
+            scroll_speed: None,
             vim: false,
             hide_vim_indicator: false,
             warnings: Vec::new(),
