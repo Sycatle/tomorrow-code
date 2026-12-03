@@ -17,7 +17,7 @@ use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage, Usage};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::inbox::insert_inbox;
-use crate::route::{insert_route_decision, insert_step_outcome};
+use crate::route::{insert_memory_write, insert_route_decision, insert_step_outcome};
 use crate::stagnation::insert_stagnation;
 use crate::work::insert_turn_usage;
 use crate::{
@@ -111,6 +111,11 @@ enum Op {
     StepOutcome {
         session: String,
         outcome: StepOutcome,
+    },
+    MemoryWritten {
+        session: String,
+        file: String,
+        motif: String,
     },
     RouteDecision {
         session: String,
@@ -288,6 +293,11 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
             Op::Inbox { entry } => insert_inbox(&tx, entry)?,
             // Counted at commit, as an edit is.
             Op::StepOutcome { session, outcome } => insert_step_outcome(&tx, session, outcome)?,
+            Op::MemoryWritten {
+                session,
+                file,
+                motif,
+            } => insert_memory_write(&tx, session, file, motif)?,
             Op::RouteDecision {
                 session,
                 decision,
@@ -498,6 +508,19 @@ impl tmrw_core::Journal for Writer {
         self.send(Op::StepOutcome {
             session: session.0.clone(),
             outcome: outcome.clone(),
+        })
+    }
+
+    fn memory_written(
+        &self,
+        session: &SessionId,
+        file: &str,
+        motif: &str,
+    ) -> BoxFuture<'static, ()> {
+        self.send(Op::MemoryWritten {
+            session: session.0.clone(),
+            file: file.to_owned(),
+            motif: motif.to_owned(),
         })
     }
 

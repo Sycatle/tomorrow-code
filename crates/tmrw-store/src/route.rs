@@ -54,6 +54,18 @@ CREATE TRIGGER IF NOT EXISTS route_cells_no_update BEFORE UPDATE ON route_cells
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS route_cells_no_delete BEFORE DELETE ON route_cells
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TABLE IF NOT EXISTS memory_writes (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    file TEXT NOT NULL,
+    motif TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memory_writes_by_session ON memory_writes(session_id, seq);
+CREATE TRIGGER IF NOT EXISTS memory_writes_no_update BEFORE UPDATE ON memory_writes
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS memory_writes_no_delete BEFORE DELETE ON memory_writes
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 ";
 
 /// The cells one read returns at most.
@@ -166,6 +178,31 @@ impl Journal {
 
 /// Inserts an outcome after the messages `session_id` has committed, and the new count of its
 /// cell: what [`Journal::record_step_outcome`] and the writer thread both do.
+/// One row for a file the post-mortem of a PR wrote in the project memory.
+pub(crate) fn insert_memory_write(
+    conn: &Connection,
+    session_id: &str,
+    file: &str,
+    motif: &str,
+) -> Result<(), Error> {
+    conn.prepare_cached(
+        "INSERT INTO memory_writes (session_id, file, motif, created_at) VALUES (?1, ?2, ?3, ?4)",
+    )?
+    .execute(params![session_id, file, motif, now_ms()])?;
+    Ok(())
+}
+
+impl Journal {
+    /// The files the post-mortems wrote in the memory, newest first: `(file, motif)`, `limit` at most.
+    pub fn memory_writes(&self, limit: i64) -> Result<Vec<(String, String)>, Error> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT file, motif FROM memory_writes ORDER BY seq DESC LIMIT ?1",
+        )?;
+        let rows = statement.query_map([limit], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
 pub(crate) fn insert_step_outcome(
     conn: &Connection,
     session_id: &str,
