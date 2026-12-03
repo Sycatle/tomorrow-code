@@ -208,6 +208,16 @@ fn fits(schema: &Value, content: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `text` reads as `YYYY-MM-DD`.
+fn is_date(text: &str) -> bool {
+    let parts = text.split('-').collect::<Vec<_>>();
+    matches!(parts.as_slice(), [year, month, day]
+        if year.len() == 4 && month.len() == 2 && day.len() == 2
+            && parts.iter().all(|part| part.bytes().all(|b| b.is_ascii_digit()))
+            && matches!(month.parse::<u8>(), Ok(1..=12))
+            && matches!(day.parse::<u8>(), Ok(1..=31)))
+}
+
 fn fits_field(field: &Value, value: &Value) -> Result<(), String> {
     if let Some(listed) = choices(field)
         && !listed.iter().any(|(choice, _)| choice == value)
@@ -223,6 +233,22 @@ fn fits_field(field: &Value, value: &Value) -> Result<(), String> {
                 || bound("maxLength").is_some_and(|max| length > max)
             {
                 return Err("length out of bounds".into());
+            }
+            let well_formed = match field["format"].as_str() {
+                Some("email") => text.split_once('@').is_some_and(|(user, host)| {
+                    !user.is_empty() && host.contains('.') && !text.contains(char::is_whitespace)
+                }),
+                Some("uri") => text.split_once("://").is_some_and(|(scheme, rest)| {
+                    !scheme.is_empty() && !rest.is_empty() && !text.contains(char::is_whitespace)
+                }),
+                Some("date") => is_date(text),
+                Some("date-time") => text.split_once('T').is_some_and(|(day, time)| {
+                    is_date(day) && time.len() >= 8 && time.as_bytes()[2] == b':'
+                }),
+                _ => true,
+            };
+            if !well_formed {
+                return Err(format!("not a valid {}", field["format"].as_str().unwrap_or("")));
             }
         }
         Some(kind @ ("number" | "integer")) => {

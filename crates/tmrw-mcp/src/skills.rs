@@ -26,7 +26,13 @@ pub(crate) async fn serve(sink: &SkillSink, server: &str, peer: &Peer<RoleClient
     if !declared {
         return;
     }
-    let listed = peer.list_all_skills().await.unwrap_or_default();
+    let listed = match peer.list_all_skills().await {
+        Ok(listed) => listed,
+        Err(why) => {
+            eprintln!("Failed to load skills from MCP server {server}: {why}");
+            Vec::new()
+        }
+    };
     let dir = tmrw_tools::scratch_dir()
         .join("mcp-skills")
         .join(folder(server));
@@ -34,9 +40,11 @@ pub(crate) async fn serve(sink: &SkillSink, server: &str, peer: &Peer<RoleClient
     for skill in listed {
         let name = skill.frontmatter.name.clone();
         let Some(text) = read(peer, &skill.uri).await else {
+            eprintln!("Failed to load skill {server}:{name}: could not read {}", skill.uri);
             continue;
         };
         let Some(file) = keep(&dir, &name, &text) else {
+            eprintln!("Failed to load skill {server}:{name}: could not save its SKILL.md");
             continue;
         };
         defs.push(SkillDef::parse(&text, &name, file, Form::Skill));
