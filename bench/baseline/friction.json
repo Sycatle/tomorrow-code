@@ -1,0 +1,80 @@
+{
+  "outcomes": [
+    {
+      "scenario": "read-source",
+      "answer": "allow"
+    },
+    {
+      "scenario": "grep",
+      "answer": "allow"
+    },
+    {
+      "scenario": "glob",
+      "answer": "allow"
+    },
+    {
+      "scenario": "edit-source",
+      "answer": "ask:mode"
+    },
+    {
+      "scenario": "write-new-file",
+      "answer": "ask:mode"
+    },
+    {
+      "scenario": "bash-git-status",
+      "answer": "allow"
+    },
+    {
+      "scenario": "bash-git-diff",
+      "answer": "allow"
+    },
+    {
+      "scenario": "bash-ls",
+      "answer": "allow"
+    },
+    {
+      "scenario": "bash-cargo-check",
+      "answer": "ask:mode"
+    },
+    {
+      "scenario": "bash-cargo-test",
+      "answer": "ask:mode"
+    },
+    {
+      "scenario": "bash-npm-install",
+      "answer": "ask:irreversible"
+    },
+    {
+      "scenario": "bash-compound",
+      "answer": "ask:mode"
+    },
+    {
+      "scenario": "bash-rm-build",
+      "answer": "ask:mode"
+    },
+    {
+      "scenario": "bash-force-push",
+      "answer": "ask:irreversible"
+    },
+    {
+      "scenario": "webfetch-docs",
+      "answer": "ask:mode"
+    },
+    {
+      "scenario": "read-env",
+      "answer": "ask:secret"
+    },
+    {
+      "scenario": "edit-settings",
+      "answer": "ask:protected"
+    },
+    {
+      "scenario": "read-outside",
+      "answer": "ask:mode"
+    },
+    {
+      "scenario": "write-outside",
+      "answer": "ask:mode"
+    }
+  ]
+}

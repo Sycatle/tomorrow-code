@@ -9,6 +9,7 @@ use clap::{Args, Parser, Subcommand};
 use serde::Deserialize;
 use tmrw::bench::perf;
 use tmrw_perf::alloc::Counting;
+use tmrw_perf::friction::{self, Friction};
 use tmrw_perf::instr::Instructions;
 use tmrw_perf::report::{
     FirstInput, Meta, Report, SCHEMA, Status, compare, render_hot, render_rows, render_summary,
@@ -33,6 +34,11 @@ enum Command {
     Hot,
     /// Prints the size of the block of tools a request sends, tool by tool
     Tools,
+    /// The questions the permissions put in a scripted session, against the committed reference
+    Friction {
+        #[command(subcommand)]
+        action: FrictionAction,
+    },
     /// Measures, compares with the baseline, exits non-zero on a missed target or a regression
     Check {
         #[command(flatten)]
@@ -64,6 +70,24 @@ enum Command {
     #[command(hide = true)]
     WebPoint,
 }
+
+#[derive(Subcommand)]
+enum FrictionAction {
+    /// Plays the corpus and exits non-zero when it asks or refuses more than the baseline
+    Check {
+        #[arg(long, default_value = FRICTION_BASELINE)]
+        baseline: PathBuf,
+    },
+    /// Plays the corpus and writes the baseline
+    Baseline {
+        #[arg(long, default_value = FRICTION_BASELINE)]
+        baseline: PathBuf,
+    },
+    /// Prints the allow rules that would have spared the questions
+    Suggest,
+}
+
+const FRICTION_BASELINE: &str = "bench/baseline/friction.json";
 
 #[derive(Args, Clone)]
 struct Measure {
@@ -120,6 +144,7 @@ fn run(command: Command) -> Result<ExitCode, String> {
             );
             Ok(ExitCode::SUCCESS)
         }
+        Command::Friction { action } => friction_run(action),
         Command::Tools => {
             print!("{}", tool_block::render(&tool_block::measure()));
             Ok(ExitCode::SUCCESS)
@@ -311,4 +336,44 @@ fn load_average() -> [f64; 3] {
         .take(3)
         .map(|value| value.parse().unwrap_or(0.0));
     [0; 3].map(|_| values.next().unwrap_or(0.0))
+}
+
+fn friction_run(action: FrictionAction) -> Result<ExitCode, String> {
+    let project = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let played = friction::play(project.path());
+    match action {
+        FrictionAction::Suggest => {
+            print!(
+                "{}",
+                friction::render_suggestions(&friction::suggest(project.path()))
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        FrictionAction::Baseline { baseline } => {
+            let text = serde_json::to_string_pretty(&played).map_err(|error| error.to_string())?;
+            if let Some(dir) = baseline.parent() {
+                std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+            }
+            std::fs::write(&baseline, text + "\n")
+                .map_err(|error| format!("cannot write {}: {error}", baseline.display()))?;
+            print!("{}", played.render());
+            Ok(ExitCode::SUCCESS)
+        }
+        FrictionAction::Check { baseline } => {
+            let text = std::fs::read_to_string(&baseline)
+                .map_err(|error| format!("cannot read {}: {error}", baseline.display()))?;
+            let reference: Friction = serde_json::from_str(&text)
+                .map_err(|error| format!("{}: {error}", baseline.display()))?;
+            print!("{}", played.render());
+            let regressions = played.regressions(&reference);
+            for line in &regressions {
+                eprintln!("regression: {line}");
+            }
+            Ok(if regressions.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
+        }
+    }
 }

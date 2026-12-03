@@ -87,6 +87,7 @@ pub use permissions::{Audience, Permissions};
 use permissions::{Guard, Guarded};
 pub use plan::SessionPlan;
 pub use prompt_tool::{PromptTool, STDIO};
+pub use rules::rule_for;
 use selection::ToolSelection;
 pub use services::{Progress, Services, Startup};
 use shell::{SkillShell, UserShell};

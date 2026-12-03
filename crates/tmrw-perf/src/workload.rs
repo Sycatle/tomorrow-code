@@ -168,6 +168,8 @@ pub fn request(turns: usize) -> Request {
         prewarm: false,
         clearing: Default::default(),
         long_turn: false,
+        thinking: Default::default(),
+        fast: false,
     }
 }
 

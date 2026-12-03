@@ -76,7 +76,7 @@ pub(super) fn summarize(tool: &str, input: &Value) -> String {
 /// allowing more than the call is: a command prefix for a program known to be safe and the exact
 /// command for any other, a host, a file, a tool. `None` for a compound command, a program that
 /// runs others, a patch, and a file outside the working directory.
-pub(super) fn rule_for(tool: &str, input: &Value, cwd: &Path) -> Option<String> {
+pub fn rule_for(tool: &str, input: &Value, cwd: &Path) -> Option<String> {
     match tool {
         "Bash" => bash_rule(input.get("command")?.as_str()?),
         // The same command prefix, for monitors only.

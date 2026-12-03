@@ -15,6 +15,7 @@
 //! - [`alloc`]: the counting allocator both benches read.
 
 pub mod alloc;
+pub mod friction;
 pub mod hot;
 pub mod instr;
 pub mod load;
