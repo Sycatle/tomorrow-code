@@ -17,6 +17,9 @@ struct Host<'a> {
 
 impl Host<'_> {
     async fn start(&self, prompt: String) -> Result<String, String> {
+        if self.paths.host().is_some() {
+            return Err("Starting a session on a remote host is not available here".to_owned());
+        }
         let mut client = ensure(self.paths).await?;
         let cwd = self
             .args
@@ -48,6 +51,10 @@ impl Host<'_> {
 }
 
 impl AgentsHost for Host<'_> {
+    fn remote(&self) -> Option<String> {
+        self.paths.host().map(str::to_owned)
+    }
+
     async fn list(&mut self) -> Vec<AgentCard> {
         collect(self.paths, self.dirs, &self.args)
             .await
@@ -80,7 +87,10 @@ impl AgentsHost for Host<'_> {
             AgentsAction::Attach(id) => {
                 let code = super::attach::run(
                     self.paths,
-                    TargetArgs { target: id },
+                    TargetArgs {
+                        target: id,
+                        remote: None,
+                    },
                     &mut std::io::sink(),
                     &mut std::io::sink(),
                 )

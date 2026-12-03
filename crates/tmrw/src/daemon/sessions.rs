@@ -21,6 +21,9 @@ const START_WAIT: Duration = Duration::from_secs(5);
 pub struct TargetArgs {
     /// The id of the session (or the start of it), or a part of its name
     pub target: String,
+    /// The host whose daemon holds the session (see `tmrw remote add`)
+    #[arg(long, value_name = "HOST")]
+    pub remote: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -47,6 +50,9 @@ pub struct RespawnArgs {
 
 #[derive(Debug, Args)]
 pub struct AgentsArgs {
+    /// The sessions of the daemon of this host (see `tmrw remote add`)
+    #[arg(long, value_name = "HOST")]
+    pub remote: Option<String>,
     /// Print the sessions as a JSON array
     #[arg(long)]
     pub json: bool,
@@ -112,6 +118,9 @@ impl AgentsArgs {
 
 /// A client of the daemon, started on demand when there is none.
 pub(super) async fn ensure(paths: &DaemonPaths) -> Result<Client, String> {
+    if paths.host().is_some() {
+        return paths.connect().await.map_err(|error| error.to_string());
+    }
     match Client::connect(paths.socket()).await {
         Ok(client) => return checked(client).await,
         Err(CallError::NotRunning) => {}
@@ -152,7 +161,8 @@ pub(super) async fn call(
     method: &str,
     params: Value,
 ) -> Result<Value, String> {
-    let mut client = Client::connect(paths.socket())
+    let mut client = paths
+        .connect()
         .await
         .map_err(|error| match error {
             CallError::NotRunning => {
@@ -587,6 +597,7 @@ pub(super) async fn collect(
 ) -> Vec<Value> {
     let mut cards = match call(paths, super::protocol::JOB_LIST, Value::Null).await {
         Ok(Value::Array(cards)) => cards,
+        _ if paths.host().is_some() => Vec::new(),
         _ => crate::peers::PeerHost::directory(dirs)
             .list()
             .into_iter()
@@ -605,7 +616,7 @@ pub(super) async fn collect(
             })
             .collect(),
     };
-    if !args.all {
+    if !args.all && paths.host().is_none() {
         let root = args
             .cwd
             .clone()

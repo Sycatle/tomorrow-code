@@ -41,6 +41,8 @@ enum RemoteCommand {
         /// The host as `ssh` names it (`user@host`, or an alias of ~/.ssh/config)
         host: String,
     },
+    /// Refresh the extensions of ~/.claude copied to a host
+    Sync { host: String },
     /// List the hosts, whether their daemon answers, its version and the load
     List,
     /// Forget a host (nothing is removed from it)
@@ -74,6 +76,7 @@ impl RemoteStore {
 
 /// The `ssh` that carries every remote call: `remote.ssh_command` of the user file, else `ssh`
 /// with a ControlMaster of tmrw's own that the calls share.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ssh {
     program: String,
     args: Vec<String>,
@@ -95,6 +98,8 @@ impl Ssh {
         Self {
             program: "ssh".into(),
             args: [
+                "-o".into(),
+                "ConnectTimeout=10".into(),
                 "-o".into(),
                 "ControlMaster=auto".into(),
                 "-o".into(),
@@ -156,6 +161,16 @@ impl RemoteArgs {
         let ssh = Ssh::from_config(dirs);
         match self.command {
             RemoteCommand::Add { host } => add(&ssh, &store, &host, out, err).await,
+            RemoteCommand::Sync { host } => match copy_extensions(&ssh, &host).await {
+                Ok(()) => {
+                    let _ = writeln!(out, "synced {host}");
+                    0
+                }
+                Err(error) => {
+                    let _ = writeln!(err, "cannot sync {host}: {error}");
+                    1
+                }
+            },
             RemoteCommand::List => list(&ssh, &store, out).await,
             RemoteCommand::Rm { host } => {
                 let mut remotes = store.load();

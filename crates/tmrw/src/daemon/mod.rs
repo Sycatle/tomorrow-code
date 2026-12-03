@@ -86,6 +86,7 @@ pub struct DaemonPaths {
     lock: PathBuf,
     log: PathBuf,
     journal: Option<PathBuf>,
+    remote: Option<(String, crate::remote::Ssh)>,
 }
 
 impl DaemonPaths {
@@ -95,6 +96,7 @@ impl DaemonPaths {
             lock,
             log,
             journal: None,
+            remote: None,
         }
     }
 
@@ -105,6 +107,7 @@ impl DaemonPaths {
             lock: dirs.daemon_lock(),
             log: log.unwrap_or_else(|| dirs.daemon_log()),
             journal: Some(dirs.journal()),
+            remote: None,
         }
     }
 
@@ -112,6 +115,35 @@ impl DaemonPaths {
     pub fn with_journal(mut self, journal: PathBuf) -> Self {
         self.journal = Some(journal);
         self
+    }
+
+    /// The paths of the daemon of `host` when there is one: every connection then goes over the
+    /// SSH bridge, and the local socket is not used.
+    pub fn over(mut self, dirs: &tmrw_config::Dirs, host: Option<&str>) -> Self {
+        self.remote = host.map(|host| (host.to_owned(), crate::remote::Ssh::from_config(dirs)));
+        self
+    }
+
+    /// The host of the daemon these paths reach, `None` for this machine.
+    pub fn host(&self) -> Option<&str> {
+        self.remote.as_ref().map(|(host, _)| host.as_str())
+    }
+
+    /// Connects to the daemon, here or on the remote host; an unreachable host is an error at once.
+    pub async fn connect(&self) -> Result<Client, CallError> {
+        let Some((host, ssh)) = &self.remote else {
+            return Client::connect(&self.socket).await;
+        };
+        let mut client = ssh.client(host)?;
+        match tokio::time::timeout(Duration::from_secs(15), client.status()).await {
+            Ok(Ok(_)) => Ok(client),
+            Ok(Err(error)) => Err(CallError::Io(std::io::Error::other(format!(
+                "cannot reach the daemon of {host} ({error}): is tmrw installed there? `tmrw remote add {host}`"
+            )))),
+            Err(_) => Err(CallError::Io(std::io::Error::other(format!(
+                "{host} did not answer within 15 s"
+            )))),
+        }
     }
 
     pub fn socket(&self) -> &Path {

@@ -93,6 +93,10 @@ pub trait AgentsHost {
     /// Carries out an action; the answer is a line for the footer. An attach gives the terminal
     /// to the host until it returns.
     fn act(&mut self, action: AgentsAction) -> impl std::future::Future<Output = String>;
+    /// The host the sessions live on, named in the header when they are not on this machine.
+    fn remote(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The state of the view: the sessions, the cursor, the line being typed.
@@ -106,6 +110,7 @@ pub struct AgentsView {
     input: String,
     preview: String,
     notice: String,
+    remote: Option<String>,
 }
 
 enum Step {
@@ -125,6 +130,7 @@ impl AgentsView {
             input: String::new(),
             preview: String::new(),
             notice: String::new(),
+            remote: None,
         }
     }
 
@@ -234,7 +240,13 @@ impl AgentsView {
                     "Agents",
                     Style::new().add_modifier(Modifier::BOLD),
                 )),
-                Line::from(Span::styled("Sessions at work, even after you exit", dim)),
+                Line::from(Span::styled(
+                    self.remote.as_ref().map_or_else(
+                        || "Sessions at work, even after you exit".to_owned(),
+                        |host| format!("Sessions on {host}"),
+                    ),
+                    dim,
+                )),
             ]),
             head,
         );
@@ -316,6 +328,7 @@ pub async fn run_agents(
 ) -> io::Result<()> {
     let mut guard = TerminalGuard::enter()?;
     let mut view = AgentsView::new(now());
+    view.remote = host.remote();
     let mut keys = Some(EventStream::new());
     let mut refresh = tokio::time::interval(REFRESH);
     loop {

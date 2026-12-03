@@ -440,7 +440,8 @@ async fn run() -> ExitCode {
             ExitCode::from(code as u8)
         }
         Some(Command::Attach(args)) => {
-            daemon_command(|_, paths| async move {
+            daemon_command(|dirs, paths| async move {
+                let paths = paths.over(&dirs, args.remote.as_deref());
                 tmrw::daemon::attach::run(&paths, args, &mut io::stdout(), &mut io::stderr()).await
             })
             .await
@@ -481,6 +482,7 @@ async fn run() -> ExitCode {
         }
         Some(Command::Agents(args)) => {
             daemon_command(|dirs, paths| async move {
+                let paths = paths.over(&dirs, args.remote.as_deref());
                 tmrw::daemon::sessions::agents(&paths, &dirs, args, &mut io::stdout()).await
             })
             .await

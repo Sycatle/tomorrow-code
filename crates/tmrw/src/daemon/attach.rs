@@ -10,7 +10,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use super::jobs::short;
 use super::pty::{RawMode, terminal_size};
 use super::sessions::TargetArgs;
-use super::{CallError, Client, DaemonPaths};
+use super::{CallError, DaemonPaths};
 
 /// Ctrl+Z, the key that detaches.
 const DETACH: u8 = 0x1a;
@@ -26,7 +26,7 @@ pub async fn run(
         let _ = writeln!(err, "Error: attach needs a terminal.");
         return 1;
     }
-    let mut client = match Client::connect(paths.socket()).await {
+    let mut client = match paths.connect().await {
         Ok(client) => client,
         Err(CallError::NotRunning) => {
             let _ = writeln!(err, "No daemon running, so no background session.");
@@ -63,9 +63,10 @@ pub async fn run(
     }
     let _ = writeln!(
         err,
-        "Attached to {} ({}). Ctrl+Z to detach.",
+        "Attached to {} ({}){}. Ctrl+Z to detach.",
         short(&id),
-        card["name"].as_str().unwrap_or_default()
+        card["name"].as_str().unwrap_or_default(),
+        paths.host().map_or_else(String::new, |host| format!(" on {host}"))
     );
     let (mut read, mut write) = client.into_stream();
     let raw = RawMode::enter();
