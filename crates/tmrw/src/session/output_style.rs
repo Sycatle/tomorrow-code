@@ -28,9 +28,14 @@ pub struct StyleChoice {
 impl StyleChoice {
     /// `outputStyle` of the most specific settings file of the project `root` and of the user's
     /// `config_dir` that sets it, else `default`.
-    pub fn read(styles: OutputStyles, root: &Path, config_dir: Option<&Path>) -> Self {
+    pub fn read(
+        styles: OutputStyles,
+        root: &Path,
+        config_dir: Option<&Path>,
+        layers: &tmrw_policy::SettingLayers,
+    ) -> Self {
         let chosen = config_dir
-            .map(|config_dir| SettingsFiles::read(root, config_dir))
+            .map(|config_dir| layers.apply(SettingsFiles::read(root, config_dir)))
             .and_then(|found| {
                 found.files().iter().rev().find_map(|file| {
                     let json = serde_json::from_str::<Value>(file.json()).ok()?;
@@ -165,6 +170,7 @@ mod tests {
             OutputStyles::builtin(),
             dir.path(),
             Some(&dir.path().join("home")),
+            &Default::default(),
         );
 
         let listing = choice.command("");
@@ -201,6 +207,7 @@ mod tests {
             OutputStyles::builtin(),
             dir.path(),
             Some(&dir.path().join("home")),
+            &Default::default(),
         );
         assert_eq!(again.chosen(), "Explanatory");
     }

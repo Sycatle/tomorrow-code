@@ -69,6 +69,7 @@ fn load(
             root: project,
             cwd: project,
             dirs,
+            layers: &Default::default(),
         },
         trust,
         &mut warnings,

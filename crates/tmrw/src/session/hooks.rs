@@ -45,6 +45,8 @@ pub struct HookSources<'a> {
     pub plugins: &'a [(tmrw_hooks::Plugin, Vec<Value>)],
     /// What calls the MCP tools of `mcp_tool` hooks.
     pub mcp: Option<Arc<dyn tmrw_hooks::McpCaller>>,
+    /// The levels `--setting-sources` reads, and `--settings`.
+    pub layers: &'a tmrw_policy::SettingLayers,
 }
 
 /// The hook runs a headless run in `stream-json` prints, kept until it prints them: all of them
@@ -112,7 +114,9 @@ impl ToolHooks {
             .collect::<Vec<_>>();
         let mut found = Vec::new();
         if let Some(config_dir) = sources.config_dir {
-            let mut files = SettingsFiles::read(sources.root, config_dir);
+            let mut files = sources
+                .layers
+                .apply(SettingsFiles::read(sources.root, config_dir));
             held_back.extend(
                 trust
                     .sift(&mut files, &[Kind::Hook])
@@ -122,7 +126,11 @@ impl ToolHooks {
             found.push(files);
         }
         if let Some(tmrw_dir) = sources.tmrw_dir {
-            found.push(SettingsFiles::read_user_tmrw(tmrw_dir));
+            found.push(
+                sources
+                    .layers
+                    .apply_user(SettingsFiles::read_user_tmrw(tmrw_dir)),
+            );
         }
         let mut files = found
             .iter()
@@ -761,6 +769,7 @@ mod tests {
             held_back: &held_back,
             plugins: &[],
             mcp: None,
+            layers: &Default::default(),
         };
         let hooks = ToolHooks::load(
             &sources,

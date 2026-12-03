@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use tmrw_context::Autocompact;
+use tmrw_policy::SettingLayers;
 use tmrw_provider::Effort;
 
 use crate::cli::{Cli, InputFormat, LoginProvider, OutputFormat, PermissionMode, PermissionPrompts};
@@ -33,6 +34,7 @@ pub struct RunOptions {
     json_schema: Option<String>,
     session: SessionChoice,
     name: Option<String>,
+    layers: SettingLayers,
     persist: bool,
     /// `--fork-session` with `-r` or `-c`: the resumed session goes on in a branch, under the id
     /// `--session-id` gives when it gives one.
@@ -75,6 +77,11 @@ impl RunOptions {
             Self::check_print(&cli)?;
         }
         let session = Self::session_choice(&cli)?;
+        let layers = SettingLayers::parse(
+            cli.setting_sources.as_deref(),
+            cli.settings.as_deref(),
+            &std::env::current_dir().unwrap_or_default(),
+        )?;
         let fallback_models = cli.fallback_models()?;
         let system_prompt = Self::text_or_file(
             cli.system_prompt.clone(),
@@ -101,6 +108,7 @@ impl RunOptions {
             model_chosen: cli.model.is_some(),
             fallback_models,
             session,
+            layers,
             name: cli.name.filter(|name| !name.trim().is_empty()),
             persist: !cli.no_session_persistence,
             fork: (cli.fork_session && (cli.resume.is_some() || cli.continue_session))
@@ -210,6 +218,11 @@ impl RunOptions {
             (None, true) => SessionChoice::Continue,
             (None, false) => SessionChoice::New(cli.session_id.clone()),
         })
+    }
+
+    /// The settings levels `--setting-sources` reads, and `--settings` over them.
+    pub fn layers(&self) -> &SettingLayers {
+        &self.layers
     }
 
     /// The name `--name` gives the session.

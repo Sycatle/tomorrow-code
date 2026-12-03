@@ -232,6 +232,7 @@ impl Harness {
             &options.disallowed_tools(),
             &options.add_dir(),
             &env,
+            options.layers(),
             audience,
         );
         if options.offer_bypass() {
@@ -286,6 +287,7 @@ impl Harness {
                 root: &project_root,
                 cwd: &env.cwd,
                 dirs: &options.plugin_dir(),
+                layers: options.layers(),
             },
             &env.trust,
             warnings,
@@ -299,6 +301,7 @@ impl Harness {
             )),
             &project_root,
             config_dir.as_deref(),
+            options.layers(),
         );
         // The folders of `--add-dir` that exist: their skills load, and their instruction files
         // with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, as in Claude Code.
@@ -329,13 +332,14 @@ impl Harness {
             extensions.skills = Skills::default();
         }
         extensions.skills = std::mem::take(&mut extensions.skills)
-            .with_overrides(skill_overrides(&project_root, config_dir.as_deref()));
+            .with_overrides(skill_overrides(&project_root, config_dir.as_deref(), options.layers()));
         let project_root = permissions.project_root();
         let instructions = {
             // The instructions read the user's directories from the least specific.
             let user_dirs = user_dirs.iter().rev().cloned().collect::<Vec<_>>();
             let (home, cwd, root) = (home.clone(), env.cwd.clone(), project_root.clone());
             let (config_dir, vars) = (config_dir.clone(), env.vars.clone());
+            let layers = options.layers().clone();
             let added = match vars
                 .get("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD")
                 .is_some_and(|value| truthy(value))
@@ -346,7 +350,7 @@ impl Harness {
             tokio::task::spawn_blocking(move || {
                 let user_dirs = user_dirs.iter().map(PathBuf::as_path).collect::<Vec<_>>();
                 let additional = added.iter().map(PathBuf::as_path).collect::<Vec<_>>();
-                let settings = memory::MemorySettings::read(&root, config_dir.as_deref());
+                let settings = memory::MemorySettings::read(&root, config_dir.as_deref(), &layers);
                 let auto_memory =
                     settings.auto_memory(&vars, config_dir.as_deref(), home.as_deref(), &cwd);
                 let sources = Sources {
@@ -403,6 +407,7 @@ impl Harness {
                 held_back: &held_back,
                 plugins: &plugins.hooks(warnings),
                 mcp: Some(hook_mcp.clone()),
+                layers: options.layers(),
             },
             &env.trust,
             Some(env.journal.clone()),
@@ -418,7 +423,12 @@ impl Harness {
             &env.vars,
             crate::settings::subagent_limit(&env.cwd, &env.vars),
         );
-        let cache_ttl = cache_ttl::read(&project_root, config_dir.as_deref(), &env.vars);
+        let cache_ttl = cache_ttl::read(
+            &project_root,
+            config_dir.as_deref(),
+            &env.vars,
+            options.layers(),
+        );
         // Read once, at the start: the journal keeps the block and a resume sends it as it was.
         let environment = Environment::new(&Surroundings {
             additional: permissions
@@ -497,7 +507,9 @@ impl Harness {
         // model follows the model in use; its opinions go to the journal.
         let small = gray_zone::SmallModel::new(provider.clone(), active.clone());
         let user_settings = tmrw_dir.as_deref().and_then(|dir| {
-            let found = tmrw_policy::SettingsFiles::read_user_tmrw(dir);
+            let found = options
+                .layers()
+                .apply_user(tmrw_policy::SettingsFiles::read_user_tmrw(dir));
             let file = found.files().first()?;
             serde_json::from_str::<serde_json::Value>(file.json()).ok()
         });
@@ -1084,11 +1096,15 @@ fn truthy(value: &str) -> bool {
 
 /// The `skillOverrides` of the settings of the project `root` and of the user's `config_dir`,
 /// the most specific file first.
-fn skill_overrides(root: &Path, config_dir: Option<&Path>) -> tmrw_tools::SkillOverrides {
+fn skill_overrides(
+    root: &Path,
+    config_dir: Option<&Path>,
+    layers: &tmrw_policy::SettingLayers,
+) -> tmrw_tools::SkillOverrides {
     let Some(config_dir) = config_dir else {
         return tmrw_tools::SkillOverrides::default();
     };
-    let found = tmrw_policy::SettingsFiles::read(root, config_dir);
+    let found = layers.apply(tmrw_policy::SettingsFiles::read(root, config_dir));
     let settings = found
         .files()
         .iter()

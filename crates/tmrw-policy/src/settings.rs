@@ -120,6 +120,94 @@ impl Settings {
     }
 }
 
+/// The settings a launch reads (`--setting-sources`, `--settings`): the levels kept, and the
+/// settings of the command line over them, which count as the user's for trust.
+#[derive(Debug, Clone, Default)]
+pub struct SettingLayers {
+    /// The levels `--setting-sources` leaves out; none without it.
+    skipped: Vec<Source>,
+    /// `--settings`, its JSONC already turned into JSON.
+    flag: Option<(PathBuf, String)>,
+}
+
+impl SettingLayers {
+    /// Reads `--setting-sources` (`user,project,local`, comma-separated) and `--settings` (a JSON
+    /// object, or the path of a file that holds one), relative paths from `cwd`.
+    ///
+    /// # Errors
+    /// A message for the user, after Claude Code's: an unknown level, a missing file, JSON that
+    /// is no object.
+    pub fn parse(sources: Option<&str>, settings: Option<&str>, cwd: &Path) -> Result<Self, String> {
+        let mut skipped = Vec::new();
+        if let Some(sources) = sources {
+            let mut kept = Vec::new();
+            for name in sources.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+                kept.push(match name {
+                    "user" => Source::User,
+                    "project" => Source::Project,
+                    "local" => Source::Local,
+                    other => {
+                        return Err(format!(
+                            "Error processing --setting-sources: Invalid setting source: {other}. \
+                             Valid options are: user, project, local"
+                        ));
+                    }
+                });
+            }
+            skipped = [Source::User, Source::Project, Source::Local]
+                .into_iter()
+                .filter(|source| !kept.contains(source))
+                .collect();
+        }
+        let flag = match settings.map(str::trim) {
+            None => None,
+            Some(text) if text.starts_with('{') => Some((cwd.to_path_buf(), text.to_owned())),
+            Some(path) => {
+                let path = cwd.join(path);
+                let text = std::fs::read_to_string(&path).map_err(|error| match error.kind() {
+                    ErrorKind::NotFound => format!("Settings file not found: {}", path.display()),
+                    _ => format!("Error reading settings file {}: {error}", path.display()),
+                })?;
+                let anchor = path.parent().map_or_else(|| cwd.to_path_buf(), Path::to_path_buf);
+                Some((anchor, tmrw_config::jsonc_to_json(&text)))
+            }
+        };
+        if let Some((_, json)) = &flag
+            && !serde_json::from_str::<Value>(json).is_ok_and(|value| value.is_object())
+        {
+            return Err("Error processing settings: --settings must be a JSON object or the \
+                        path of a file that holds one"
+                .into());
+        }
+        Ok(Self { skipped, flag })
+    }
+
+    /// Whether the files of `source` are read.
+    pub fn reads(&self, source: Source) -> bool {
+        !self.skipped.contains(&source)
+    }
+
+    /// `files` without the levels left out, and with `--settings` last: over all of them.
+    pub fn apply(&self, mut files: SettingsFiles) -> SettingsFiles {
+        files.files.retain(|file| self.reads(file.source));
+        if let Some((anchor, json)) = &self.flag {
+            files.files.push(SettingsFile {
+                source: Source::User,
+                path: anchor.join("<--settings>"),
+                anchor: anchor.clone(),
+                json: json.clone(),
+            });
+        }
+        files
+    }
+
+    /// The user's `tmrw.jsonc`, unless the user level is left out; `--settings` is not in it.
+    pub fn apply_user(&self, mut files: SettingsFiles) -> SettingsFiles {
+        files.files.retain(|file| self.reads(file.source));
+        files
+    }
+}
+
 /// The shared settings file of tmrw in a project, from its root.
 const TMRW_SHARED: &str = ".tmrw/tmrw.jsonc";
 /// The personal settings file of tmrw in a project, from its root.

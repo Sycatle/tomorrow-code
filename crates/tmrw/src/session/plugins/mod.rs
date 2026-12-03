@@ -35,6 +35,8 @@ pub struct PluginSources<'a> {
     pub cwd: &'a Path,
     /// `--plugin-dir`.
     pub dirs: &'a [PathBuf],
+    /// The levels `--setting-sources` reads, and `--settings`.
+    pub layers: &'a tmrw_policy::SettingLayers,
 }
 
 /// The plugins a session loads, in order: those of `--plugin-dir` first.
@@ -93,7 +95,9 @@ impl Plugins {
     ) -> PluginChoices {
         let mut found = Vec::new();
         if let Some(config_dir) = sources.config_dir {
-            let mut files = SettingsFiles::read(sources.root, config_dir);
+            let mut files = sources
+                .layers
+                .apply(SettingsFiles::read(sources.root, config_dir));
             let held = trust
                 .sift(&mut files, &[Kind::Plugin])
                 .iter()
@@ -108,7 +112,11 @@ impl Plugins {
             found.push(files);
         }
         if let Some(tmrw_dir) = sources.tmrw_dir {
-            found.push(SettingsFiles::read_user_tmrw(tmrw_dir));
+            found.push(
+                sources
+                    .layers
+                    .apply_user(SettingsFiles::read_user_tmrw(tmrw_dir)),
+            );
         }
         let mut files = found
             .iter()

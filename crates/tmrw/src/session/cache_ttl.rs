@@ -18,10 +18,11 @@ pub(super) fn read(
     root: &Path,
     config_dir: Option<&Path>,
     vars: &HashMap<String, String>,
+    layers: &tmrw_policy::SettingLayers,
 ) -> CacheTtls {
     let (mut main, mut subagents) = (None, None);
     if let Some(config_dir) = config_dir {
-        let found = SettingsFiles::read(root, config_dir);
+        let found = layers.apply(SettingsFiles::read(root, config_dir));
         // From the most specific: the first value found wins.
         for file in found.files().iter().rev() {
             if let Ok(json) = serde_json::from_str::<Value>(file.json()) {
@@ -88,7 +89,7 @@ mod tests {
         )
         .unwrap();
 
-        let read_with = |pairs: &[(&str, &str)]| read(&root, Some(&config), &vars(pairs));
+        let read_with = |pairs: &[(&str, &str)]| read(&root, Some(&config), &vars(pairs), &Default::default());
         let settings = read_with(&[]);
         assert_eq!(settings.session(), Some(PromptCacheTtl::FiveMinutes));
         assert_eq!(
@@ -125,6 +126,7 @@ mod tests {
             dir.path(),
             None,
             &vars(&[("ENABLE_PROMPT_CACHING_1H", "true")]),
+            &Default::default(),
         );
         assert_eq!(ttls.session(), Some(PromptCacheTtl::OneHour));
         assert_eq!(
@@ -132,6 +134,6 @@ mod tests {
                 .session(),
             Some(PromptCacheTtl::FiveMinutes)
         );
-        assert_eq!(read(dir.path(), None, &vars(&[])), CacheTtls::default());
+        assert_eq!(read(dir.path(), None, &vars(&[]), &Default::default()), CacheTtls::default());
     }
 }

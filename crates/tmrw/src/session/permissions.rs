@@ -205,6 +205,7 @@ impl Permissions {
         disallowed: &[String],
         added: &[PathBuf],
         env: &Env,
+        layers: &tmrw_policy::SettingLayers,
         audience: Audience,
     ) -> Self {
         let (cwd, vars, trust) = (env.cwd.as_path(), &env.vars, &env.trust);
@@ -219,7 +220,7 @@ impl Permissions {
             var("CLAUDE_CONFIG_DIR").or_else(|| home.as_ref().map(|home| home.join(".claude")));
         let mut withheld = Vec::new();
         if let Some(config_dir) = &config_dir {
-            let mut files = SettingsFiles::read(policy.project_root(), config_dir);
+            let mut files = layers.apply(SettingsFiles::read(policy.project_root(), config_dir));
             withheld = trust.sift(&mut files, &[Kind::Allow, Kind::Directory]);
             policy.load_settings_files(config_dir, files);
         }
@@ -227,7 +228,10 @@ impl Permissions {
         let user_dir = tmrw_config::Dirs::from_vars(vars)
             .ok()
             .map(|dirs| dirs.config().to_path_buf());
-        if let Some(dir) = &user_dir {
+        if let Some(dir) = user_dir
+            .as_ref()
+            .filter(|_| layers.reads(tmrw_policy::Source::User))
+        {
             policy.load_user_settings(dir);
         }
         // The output files of background commands: the model reads them with `Read`.
@@ -2415,7 +2419,7 @@ mod tests {
             local: false,
             trust: Default::default(),
         };
-        let p = Permissions::new(None, &[], &[], &[], &env, Audience::Headless);
+        let p = Permissions::new(None, &[], &[], &[], &env, &Default::default(), Audience::Headless);
         assert!(p.check("WebFetch", &fetch).is_err());
         assert!(
             p.warnings().iter().any(|warning| warning.starts_with(
@@ -2450,7 +2454,15 @@ mod tests {
             trust: Default::default(),
         };
         let allowed = ["Bash(docker -H * ps)".to_owned()];
-        let p = Permissions::new(None, &allowed, &[], &[], &env, Audience::Headless);
+        let p = Permissions::new(
+            None,
+            &allowed,
+            &[],
+            &[],
+            &env,
+            &Default::default(),
+            Audience::Headless,
+        );
         let told = format!(
             "{}: Bash(git * main) has a wildcard before the rest of the command",
             settings.display()

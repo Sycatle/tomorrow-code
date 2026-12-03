@@ -42,7 +42,7 @@ pub use network::NetworkPolicy;
 pub use rule::{Behavior, Source, split_entries};
 pub use sandbox::FilesystemRules;
 pub use secret_text::{MASK, SecretScanner};
-pub use settings::{SettingsFile, SettingsFiles};
+pub use settings::{SettingLayers, SettingsFile, SettingsFiles};
 
 use boundary::{Boundary, Held};
 use matching::RuleSet;

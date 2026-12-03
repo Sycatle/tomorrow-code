@@ -233,6 +233,14 @@ pub struct Cli {
     #[arg(long, num_args = 1.., value_name = "CONFIGS")]
     pub mcp_config: Vec<String>,
 
+    /// Load additional settings from a JSON file or a JSON string, over the settings files
+    #[arg(long, value_name = "FILE-OR-JSON")]
+    pub settings: Option<String>,
+
+    /// Comma-separated list of setting sources to load (user, project, local)
+    #[arg(long, value_name = "SOURCES")]
+    pub setting_sources: Option<String>,
+
     /// Use only the MCP servers of --mcp-config
     #[arg(long)]
     pub strict_mcp_config: bool,

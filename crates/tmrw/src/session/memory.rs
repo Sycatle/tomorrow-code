@@ -22,12 +22,16 @@ impl MemorySettings {
     /// `claudeMdExcludes` adds up across the files; the two others take the most specific file
     /// that sets them, and `autoMemoryDirectory` is not taken from the project's shared settings,
     /// which a cloned repository brings, as Claude Code.
-    pub(super) fn read(root: &Path, config_dir: Option<&Path>) -> Self {
+    pub(super) fn read(
+        root: &Path,
+        config_dir: Option<&Path>,
+        layers: &tmrw_policy::SettingLayers,
+    ) -> Self {
         let mut settings = Self::default();
         let Some(config_dir) = config_dir else {
             return settings;
         };
-        let found = SettingsFiles::read(root, config_dir);
+        let found = layers.apply(SettingsFiles::read(root, config_dir));
         // From the most specific: the first value found wins.
         for file in found.files().iter().rev() {
             if let Ok(json) = serde_json::from_str::<Value>(file.json()) {
@@ -121,7 +125,7 @@ mod tests {
                 "autoMemoryEnabled": true}"#,
         );
 
-        let settings = MemorySettings::read(&root, Some(&user));
+        let settings = MemorySettings::read(&root, Some(&user), &Default::default());
 
         assert_eq!(settings.excludes(), ["/l/**", "/p/**", "/u/**"]);
         let vars = HashMap::new();
@@ -146,7 +150,7 @@ mod tests {
     fn without_settings_the_memory_is_on_in_the_config_directory() {
         let tree = tempfile::tempdir().unwrap();
         let config = tree.path().join(".claude");
-        let settings = MemorySettings::read(tree.path(), Some(&config));
+        let settings = MemorySettings::read(tree.path(), Some(&config), &Default::default());
 
         let memory = settings
             .auto_memory(&HashMap::new(), Some(&config), None, tree.path())
