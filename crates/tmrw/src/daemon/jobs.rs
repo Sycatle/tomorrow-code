@@ -26,6 +26,11 @@ const BEAT_LOST: Duration = Duration::from_secs(15);
 const RING: usize = 256 * 1024;
 /// How long a worker has to end after SIGTERM before SIGKILL.
 const TERM_WAIT: Duration = Duration::from_secs(5);
+/// Consecutive crashes after which a session is not started again (worker_crash_loop).
+const MAX_CRASHES: u32 = 3;
+const CRASH_LOOP: &str = "worker crashed repeatedly; use respawn to try again";
+/// What a recovered worker is told when it was in the middle of a turn.
+const CONTINUE: &str = "Go on with what you were doing when I interrupted you.";
 /// The terminal a worker starts in, until someone attaches.
 const START_SIZE: (u16, u16) = (120, 40);
 
@@ -170,6 +175,8 @@ struct Job {
     worker: Option<Worker>,
     last_beat: Option<Instant>,
     stopping: bool,
+    /// What the session was doing when the daemon went; set by `open`, taken by `recover`.
+    lost: Option<JobState>,
 }
 
 impl Job {
@@ -245,7 +252,15 @@ impl Jobs {
                 continue;
             };
             card.pid = None;
+            if !card.cwd.is_dir() {
+                let _ = std::fs::remove_file(entry.path());
+                continue;
+            }
+            let mut lost = None;
             if card.state.running() {
+                if card.kind == Kind::Background {
+                    lost = Some(card.state);
+                }
                 card.state = JobState::Exited;
             }
             let launch = Launch {
@@ -266,11 +281,47 @@ impl Jobs {
                     worker: None,
                     last_beat: None,
                     stopping: false,
+                    lost,
                 },
             );
         }
         drop(inner);
         jobs
+    }
+
+    /// Starts again the background sessions the daemon left running: the worker goes on from the
+    /// journal, the calls in flight are closed as interrupted by the history repair and the shell
+    /// commands are not run again. A session that crashed [`MAX_CRASHES`] times in a row stays
+    /// exited.
+    pub fn recover(self: &Arc<Self>) {
+        let lost: Vec<(String, JobState)> = self
+            .lock()
+            .jobs
+            .iter_mut()
+            .filter_map(|(id, job)| job.lost.take().map(|state| (id.clone(), state)))
+            .collect();
+        for (id, state) in lost {
+            let launch = {
+                let mut inner = self.lock();
+                let Some(job) = inner.jobs.get_mut(&id) else {
+                    continue;
+                };
+                job.card.crashes += 1;
+                if job.card.crashes >= MAX_CRASHES {
+                    job.card.waiting_for = Some(CRASH_LOOP.to_owned());
+                    job.card.updated = now();
+                    self.write_card(&job.card);
+                    continue;
+                }
+                let mut launch = job.launch.clone();
+                launch.prompt = matches!(state, JobState::Starting | JobState::Working)
+                    .then(|| CONTINUE.to_owned());
+                launch
+            };
+            if let Err(error) = self.spawn(launch) {
+                tracing::warn!("cannot recover {id}: {error:?}");
+            }
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -335,6 +386,7 @@ impl Jobs {
                 worker: Some(worker),
                 last_beat: None,
                 stopping: false,
+                lost: None,
             },
         );
         self.broadcast(&mut inner);
@@ -392,7 +444,9 @@ impl Jobs {
             job.card.state = JobState::Exited;
             job.card.waiting_for = None;
             job.card.updated = now();
-            if !job.stopping && !success {
+            if success {
+                job.card.crashes = 0;
+            } else if !job.stopping {
                 job.card.crashes += 1;
             }
             job.stopping = false;
@@ -565,6 +619,7 @@ impl Jobs {
                 worker: None,
                 last_beat: None,
                 stopping: false,
+                lost: None,
             }
         });
         job.last_beat = Some(Instant::now());

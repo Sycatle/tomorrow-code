@@ -164,6 +164,7 @@ impl Supervisor {
 
     /// Serves connections until a `stop` call, SIGINT or SIGTERM; then removes the socket.
     pub async fn serve(self) {
+        self.state.jobs.recover();
         let mut stopped = self.state.stop.subscribe();
         let mut terminate = signal(SignalKind::terminate()).ok();
         let reason = loop {
