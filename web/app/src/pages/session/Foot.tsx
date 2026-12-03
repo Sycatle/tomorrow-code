@@ -35,8 +35,8 @@ const paceNote = (q: QuotaPace) =>
 export function Foot(props: { d: SessionDetail; effort?: string }) {
   return (
     <div class="foot">
-      <span class="mode">
-        {props.d.head.permission}
+      <span class={`mode ${props.d.head.permission}`}>
+        {t(`session.footmode.${props.d.head.permission}` as never)}
         <Show when={props.effort}> · {props.effort}</Show>
       </span>
       <Gauge label={t("session.context_pct")} pct={props.d.head.context_pct} />

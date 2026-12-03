@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { send, state } from "../../data";
 import type { Mate } from "../../gen/Mate";
+import type { Effort } from "../../gen/Effort";
 import type { PermissionMode } from "../../gen/PermissionMode";
 import type { SessionDetail } from "../../gen/SessionDetail";
 import type { SessionState } from "../../gen/SessionState";
@@ -123,6 +124,14 @@ const MODELS = ["opus-5.5 · high", "opus-5.5 · medium", "sonnet-5.5 · high", 
 
 export function SessionComposer(props: { d: SessionDetail }) {
   const [text, setText] = createSignal("");
+  const [effort, setEffort] = createSignal("auto");
+  const efforts = (): Option[] =>
+    ["auto", "low", "medium", "high", "xhigh", "max"].map((e) => ({ label: e, value: e }));
+  const cyclePermission = () => {
+    const order: PermissionMode[] = ["ask", "auto", "plan"];
+    const next = order[(order.indexOf(props.d.head.permission) + 1) % order.length] ?? "ask";
+    void send({ cmd: "set_permission", id: id(), mode: next });
+  };
   const [mode, setMode] = createSignal<SendMode>("steer");
   let field: HTMLTextAreaElement | undefined;
   const id = () => props.d.head.id;
@@ -195,7 +204,10 @@ export function SessionComposer(props: { d: SessionDetail }) {
           e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 240)}px`;
         }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
+          if (e.key === "Tab" && e.shiftKey) {
+            e.preventDefault();
+            cyclePermission();
+          } else if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             submit(e.altKey);
           }
@@ -235,6 +247,21 @@ export function SessionComposer(props: { d: SessionDetail }) {
             toast(t("session.t.perm", { name: o.label }), { ms: 1800 });
           }}
         />
+        <Pill
+          icon="bot"
+          title={t("session.pill.effort")}
+          options={efforts()}
+          value={effort()}
+          onPick={(o) => {
+            setEffort(o.value);
+            void send({
+              cmd: "session",
+              session: id(),
+              command:
+                o.value === "auto" ? { type: "auto_effort" } : { type: "effort", effort: o.value as Effort },
+            });
+          }}
+        />
         <span class="sp" />
         <div class="seg sm" role="group" aria-label={t("session.send_mode")}>
           <button type="button" aria-pressed={mode() === "steer"} onClick={() => setMode("steer")}>
@@ -251,7 +278,7 @@ export function SessionComposer(props: { d: SessionDetail }) {
           <Icon name="up" />
         </button>
       </div>
-      <Foot d={props.d} />
+      <Foot d={props.d} effort={effort()} />
     </form>
   );
 }

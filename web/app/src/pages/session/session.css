@@ -522,3 +522,6 @@
 .refused {
   color: var(--danger, #c0392b);
 }
+.foot .mode.ask {
+  color: var(--muted, inherit);
+}
