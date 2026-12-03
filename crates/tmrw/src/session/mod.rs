@@ -1484,7 +1484,8 @@ impl McpServers for ScreenMcp {
             held.1 = Some(now + RESOURCES_FRESH);
             let (control, resources) = (self.control.clone(), self.resources.clone());
             tokio::spawn(async move {
-                let listed = control.mentionable_resources().await;
+                let mut listed = control.mentionable_resources().await;
+                listed.extend(control.mentionable_templates().await);
                 resources
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
