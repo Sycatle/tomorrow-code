@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 40] = [
+static SETTINGS: [Setting; 42] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -606,6 +606,32 @@ static SETTINGS: [Setting; 40] = [
              from a project file). `permissions.defaultMode` wins, and so does \
              `--permission-mode`. The boundary (`boundary`) and the irreversible apply at every \
              level.",
+        ),
+    ),
+    Setting::new(
+        "default_permissions",
+        Group::Agents,
+        Kind::Text { default: None },
+        USER_AND_PROJECT,
+        Localized::new("Profil de permissions par défaut", "Default permission profile"),
+        Localized::new(
+            "Nom du profil de `permissions.profiles` posé sur `permissions` : ses listes de \
+             règles s'y ajoutent, ses autres clés les remplacent. Un nom inconnu est une erreur.",
+            "Name of the `permissions.profiles` profile laid over `permissions`: its rule lists \
+             add to it, its other keys replace them. An unknown name is an error.",
+        ),
+    ),
+    Setting::new(
+        "permissions",
+        Group::Agents,
+        Kind::Section,
+        USER_AND_PROJECT,
+        Localized::new("Permissions", "Permissions"),
+        Localized::new(
+            "Règles `allow`, `ask`, `deny`, `defaultMode`, et `profiles` : des profils nommés \
+             de mêmes clés, choisis par `default_permissions`.",
+            "Rules `allow`, `ask`, `deny`, `defaultMode`, and `profiles`: named profiles with \
+             the same keys, picked by `default_permissions`.",
         ),
     ),
     Setting::new(
