@@ -3899,6 +3899,7 @@ dependencies = [
 name = "tmrw-sandbox"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "getrandom 0.4.3",
  "libc",
  "nix 0.31.4",
@@ -3907,6 +3908,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "seccompiler",
+ "serde_json",
  "tempfile",
  "tokio",
  "tokio-rustls",

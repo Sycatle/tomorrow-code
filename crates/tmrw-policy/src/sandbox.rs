@@ -598,12 +598,40 @@ fn credential(
         ),
         Some(_) => return Err(refused("\"injectHosts\" must be a list of strings")),
     };
+    let jwt = match text("decode")?.as_deref() {
+        None => None,
+        Some("jwt") => {
+            let claims = match object.get("maskClaims") {
+                None => None,
+                Some(Value::Array(claims)) => Some(
+                    claims
+                        .iter()
+                        .map(|claim| claim.as_str().map(str::to_owned))
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or_else(|| refused("\"maskClaims\" must be a list of strings"))?,
+                ),
+                Some(_) => return Err(refused("\"maskClaims\" must be a list of strings")),
+            };
+            Some(claims)
+        }
+        Some(_) => return Err(refused("\"decode\" must be \"jwt\"")),
+    };
+    if jwt.is_none() && object.contains_key("maskClaims") {
+        return Err(refused("\"maskClaims\" requires decode"));
+    }
+    if jwt.is_some() && extract.is_some() && key == "envVars" {
+        return Err(refused("\"extract\" cannot be combined with decode"));
+    }
     // A repository's mask: the commands see a sentinel, the proxy never puts the value back.
     let inject_hosts = match injects {
         true => inject_hosts,
         false => Some(Vec::new()),
     };
-    Ok(CredentialEntry::new(target, mode)
+    let entry = match jwt {
+        Some(claims) => CredentialEntry::new(target, mode).jwt(claims),
+        None => CredentialEntry::new(target, mode),
+    };
+    Ok(entry
         .extract(extract)
         .on_no_match(on_no_match)
         .mask_duplicates(mask_duplicates)

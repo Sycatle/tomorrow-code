@@ -45,6 +45,8 @@ pub struct CredentialEntry {
     on_no_match: OnNoMatch,
     mask_duplicates: bool,
     inject_hosts: Option<Vec<String>>,
+    /// `decode: "jwt"`, with the claims of `maskClaims` when it names some.
+    jwt: Option<Option<Vec<String>>>,
 }
 
 impl CredentialEntry {
@@ -56,6 +58,16 @@ impl CredentialEntry {
             on_no_match: OnNoMatch::Warn,
             mask_duplicates: false,
             inject_hosts: None,
+            jwt: None,
+        }
+    }
+
+    /// `decode: "jwt"`: the JWTs found are replaced with fakes of the same shape, their claims
+    /// of `mask_claims` masked, or every string claim without it.
+    pub fn jwt(self, mask_claims: Option<Vec<String>>) -> Self {
+        Self {
+            jwt: Some(mask_claims),
+            ..self
         }
     }
 
@@ -96,6 +108,15 @@ impl CredentialEntry {
 
     pub fn mode(&self) -> CredentialMode {
         self.mode
+    }
+
+    /// Why a `mask` entry masked nothing, in the warning.
+    fn no_match(&self) -> &'static str {
+        match &self.jwt {
+            Some(Some(_)) => "no verified JWT candidate has any of maskClaims",
+            Some(None) => "no candidate verifies as a JWT",
+            None => "extract matched nothing",
+        }
     }
 
     fn name(&self) -> String {
@@ -229,9 +250,9 @@ impl Prepared {
         let Some(masked) = self.mask(entry, &content) else {
             match entry.on_no_match {
                 OnNoMatch::Warn => self.notes.push(format!(
-                    "sandbox.credentials.files `{}`: extract matched nothing, the file is left \
-                     readable",
-                    path.display()
+                    "sandbox.credentials.files `{}`: {}, the file is left readable",
+                    path.display(),
+                    entry.no_match()
                 )),
                 OnNoMatch::Deny => self.denied_files.push(path.to_path_buf()),
                 OnNoMatch::Error => self.fail(&entry.name()),
@@ -271,8 +292,9 @@ impl Prepared {
                 .push((name.to_owned(), String::from_utf8_lossy(&masked).into_owned())),
             None => match entry.on_no_match {
                 OnNoMatch::Warn => self.notes.push(format!(
-                    "sandbox.credentials.envVars `{name}`: extract matched nothing, the variable \
-                     passes through unmasked"
+                    "sandbox.credentials.envVars `{name}`: {}, the variable passes through \
+                     unmasked",
+                    entry.no_match()
                 )),
                 OnNoMatch::Deny => self.removed_vars.push(name.to_owned()),
                 OnNoMatch::Error => self.fail(name),
@@ -291,6 +313,9 @@ impl Prepared {
 
     /// `value` with each secret replaced by its sentinel, or `None` when `extract` finds none.
     fn mask(&mut self, entry: &CredentialEntry, value: &[u8]) -> Option<Vec<u8>> {
+        if let Some(claims) = &entry.jwt {
+            return self.mask_jwts(entry, claims.as_deref(), value);
+        }
         let Some(pattern) = &entry.extract else {
             return Some(self.sentinel(entry, value));
         };
@@ -329,6 +354,51 @@ impl Prepared {
         Some(masked)
     }
 
+    /// `value` with each JWT replaced by a fake of the same length: the spans of `extract`, or
+    /// the tokens the built-in pattern finds in a file, or the whole value of a variable. Only
+    /// the candidates that verify as JWTs count; `None` when none does, or when none holds a
+    /// claim of `claims`.
+    fn mask_jwts(
+        &mut self,
+        entry: &CredentialEntry,
+        claims: Option<&[String]>,
+        value: &[u8],
+    ) -> Option<Vec<u8>> {
+        let spans: Vec<std::ops::Range<usize>> = match (&entry.extract, &entry.target) {
+            (Some(pattern), _) => Regex::new(pattern)
+                .ok()?
+                .captures_iter(value)
+                .filter_map(|captures| captures.get(1).map(|group| group.range()))
+                .collect(),
+            (None, CredentialTarget::Var(_)) => vec![0..value.len()],
+            (None, CredentialTarget::File(_)) => Regex::new(JWT)
+                .ok()?
+                .find_iter(value)
+                .map(|found| found.range())
+                .collect(),
+        };
+        let mut masked = value.to_vec();
+        let mut any = false;
+        for span in spans {
+            let real = &value[span.clone()];
+            let Some(fake) = jwt::fake(real, claims) else {
+                continue;
+            };
+            if let Some(known) = self.secrets.iter().find(|secret| secret.real == real) {
+                masked[span].copy_from_slice(&known.sentinel);
+            } else {
+                masked[span].copy_from_slice(&fake);
+                self.secrets.push(Secret {
+                    sentinel: fake,
+                    real: real.to_vec(),
+                    hosts: entry.inject_hosts.clone(),
+                });
+            }
+            any = true;
+        }
+        any.then_some(masked)
+    }
+
     /// A sentinel as long as `real`, kept for the proxy: the same secret gets the same one.
     fn sentinel(&mut self, entry: &CredentialEntry, real: &[u8]) -> Vec<u8> {
         if let Some(known) = self.secrets.iter().find(|secret| secret.real == real) {
@@ -341,6 +411,63 @@ impl Prepared {
             hosts: entry.inject_hosts.clone(),
         });
         sentinel
+    }
+}
+
+/// A JWT in a file: a header and a payload that open a JSON object, and a signature.
+const JWT: &str = r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*";
+
+/// JWTs verified and faked with the same shape and length.
+mod jwt {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use serde_json::Value;
+
+    use super::random_alnum;
+
+    /// A fake of `token` of the same length: the same header, the payload with the string
+    /// claims of `claims` (every string claim without it) replaced by random text of the same
+    /// length, and a random signature. `None` when `token` is no JWT, or holds none of `claims`.
+    pub(super) fn fake(token: &[u8], claims: Option<&[String]>) -> Option<Vec<u8>> {
+        let text = std::str::from_utf8(token).ok()?;
+        let mut parts = text.split('.');
+        let (header, payload, signature) = (parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some() {
+            return None;
+        }
+        let header_json: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(header).ok()?).ok()?;
+        header_json.get("alg")?;
+        let mut raw = URL_SAFE_NO_PAD.decode(payload).ok()?;
+        let Value::Object(object) = serde_json::from_slice::<Value>(&raw).ok()? else {
+            return None;
+        };
+        let mut masked = 0;
+        for (name, value) in &object {
+            let Value::String(value) = value else {
+                continue;
+            };
+            if claims.is_some_and(|claims| !claims.contains(name)) || value.is_empty() {
+                continue;
+            }
+            // Only a value written out without escapes can be swapped byte for byte.
+            let quoted = format!("\"{value}\"");
+            if serde_json::to_string(value).ok()? != quoted {
+                continue;
+            }
+            let mut fake = b"\"".to_vec();
+            fake.extend(random_alnum(value.len()));
+            fake.push(b'"');
+            super::replace_all(&mut raw, quoted.as_bytes(), &fake);
+            masked += 1;
+        }
+        if masked == 0 {
+            return None;
+        }
+        let payload = URL_SAFE_NO_PAD.encode(&raw);
+        let signature = URL_SAFE_NO_PAD.encode(random_alnum(signature.len() * 3 / 4));
+        let mut fake = format!("{header}.{payload}.{signature}").into_bytes();
+        fake.resize(token.len(), b'A');
+        Some(fake)
     }
 }
 
