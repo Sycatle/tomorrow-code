@@ -603,6 +603,17 @@ impl Conversation {
         }
     }
 
+    /// The files the session changed, by path, with the lines added and removed over its turns.
+    pub(crate) fn changed_files(&self) -> std::collections::BTreeMap<&str, (usize, usize)> {
+        let mut files = std::collections::BTreeMap::new();
+        for (path, change) in self.turns.iter().flat_map(|turn| turn.recap.files()) {
+            let entry: &mut (usize, usize) = files.entry(path).or_default();
+            entry.0 += change.added;
+            entry.1 += change.removed;
+        }
+        files
+    }
+
     /// What the session did and left open, for the recap when the user leaves; `None` when no
     /// prompt was sent.
     pub(crate) fn recap(&self) -> Option<SessionRecap<'_>> {

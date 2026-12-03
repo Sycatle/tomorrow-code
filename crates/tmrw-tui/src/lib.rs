@@ -35,6 +35,7 @@ mod rewrite;
 mod run;
 mod shell;
 mod skills;
+mod side_panel;
 mod skills_panel;
 mod slash;
 mod snapshots;

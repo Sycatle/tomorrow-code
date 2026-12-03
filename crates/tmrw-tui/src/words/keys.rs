@@ -16,6 +16,7 @@ const TRANSCRIPT: Localized = Localized::new("récit", "transcript");
 const DETAILS: Localized = Localized::new("équipe et plan", "team and plan");
 const KILL: Localized = Localized::new("arrête les agents", "stop agents");
 const IMAGE: Localized = Localized::new("colle une image", "paste image");
+const SIDE: Localized = Localized::new("panneau", "side panel");
 const PALETTE: Localized = Localized::new("palette", "palette");
 const PALETTE_TITLE: Localized = Localized::new(
     "Palette : commandes, skills, sessions, modèles",
@@ -49,6 +50,7 @@ pub(crate) fn name(lang: Lang, action: &Action) -> Option<&'static str> {
         Action::KillAgents => KILL,
         Action::PasteImage => IMAGE,
         Action::Palette => PALETTE,
+        Action::SidePanel => SIDE,
         _ => return None,
     };
     Some(words.get(lang))

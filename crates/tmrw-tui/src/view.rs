@@ -31,6 +31,8 @@ const MAX_INPUT_ROWS: usize = 8;
 pub fn render(app: &mut App, frame: &mut Frame) {
     app.begin_frame();
     let area = frame.area();
+    app.set_width(area.width);
+    let side = app.shows_side() && area.width > crate::side_panel::WIDTH * 2;
     let width = area.width.saturating_sub(2) as usize;
     let (input_lines, cursor, max_rows) = if app.dialog().is_open() {
         let max_rows = (area.height as usize).saturating_sub(4).max(1);
@@ -42,8 +44,12 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     };
     let input_height = input_lines.len().clamp(1, max_rows) as u16 + 2;
     let tall = area.height > STACKED;
-    let mut stack = stack_rows(app, width, tall);
-    if let Some(effort) = effort_label(app).filter(|_| !app.dialog().is_open()) {
+    // The panel says what the pile would: the pile goes while it shows.
+    let mut stack = match side {
+        true => Vec::new(),
+        false => stack_rows(app, width, tall),
+    };
+    if let Some(effort) = effort_label(app).filter(|_| !app.dialog().is_open() && !side) {
         // A short terminal puts it beside the one line of the pile, room permitting.
         match stack.pop() {
             Some(last) if !tall => stack.push(beside(last, effort, width, app.theme())),
@@ -60,6 +66,26 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         Constraint::Length(1),
     ])
     .areas(area);
+    let conversation = match side {
+        true => {
+            let [main, panel] = Layout::horizontal([
+                Constraint::Min(1),
+                Constraint::Length(crate::side_panel::WIDTH),
+            ])
+            .areas(conversation);
+            let block = Block::default()
+                .borders(Borders::LEFT)
+                .border_style(Style::new().fg(app.theme().dim));
+            let inner = block.inner(panel);
+            let mut rows = crate::side_panel::rows(app, inner.width.saturating_sub(1) as usize);
+            rows.truncate(inner.height as usize);
+            let inner = Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(1), inner.height);
+            frame.render_widget(block, panel);
+            frame.render_widget(Paragraph::new(rows), inner);
+            main
+        }
+        false => conversation,
+    };
 
     if app.welcome_panel().is_some() || app.config_panel().is_some() {
         draw_panel(app, frame, conversation);

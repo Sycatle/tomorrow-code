@@ -86,6 +86,8 @@ pub enum Action {
     ModelPicker,
     /// Ctrl+K: the palette on an empty input; else cuts the rest of the line.
     Palette,
+    /// Ctrl+\: the side panel, open or closed.
+    SidePanel,
     /// Ctrl+T: the whole team and the detailed plan over the conversation, or back.
     Details,
     /// Ctrl+O: the whole story with a cursor, or back.
@@ -213,6 +215,10 @@ pub struct App {
     stash: Option<String>,
     /// The help bar shows the keys under the input (`?` on an empty input).
     help: bool,
+    /// The side panel as the user set it with Ctrl+\; `None` leaves it to the width.
+    side: Option<bool>,
+    /// The width of the terminal at the last frame.
+    width: u16,
     totals: Usage,
     cost: Option<f64>,
     hint: Option<Hint>,
@@ -350,6 +356,8 @@ impl App {
             prompt_file: None,
             stash: None,
             help: false,
+            side: None,
+            width: 0,
             totals: Usage::default(),
             cost: Some(0.0),
             hint: None,
@@ -429,6 +437,16 @@ impl App {
     /// Whether the help bar shows the keys under the input.
     pub fn shows_help(&self) -> bool {
         self.help
+    }
+
+    /// Whether the side panel shows: as the user set it, else from 180 columns on.
+    pub fn shows_side(&self) -> bool {
+        self.side.unwrap_or(self.width >= crate::side_panel::OPEN_FROM)
+    }
+
+    /// The width of the terminal, for the frame about to be drawn.
+    pub(crate) fn set_width(&mut self, width: u16) {
+        self.width = width;
     }
 
     /// Whether a draft waits aside (Ctrl+S).
@@ -1641,6 +1659,7 @@ impl App {
             Action::Stash => self.stash(),
             Action::Effort(up) => return self.step_effort(up),
             Action::ModelPicker => return slash::run(self, "model"),
+            Action::SidePanel => self.side = Some(!self.shows_side()),
             Action::Palette if self.composer.is_empty() => self.open_palette(),
             Action::Palette => self.composer.kill_to_end(),
             Action::Details => self.details = !self.details,

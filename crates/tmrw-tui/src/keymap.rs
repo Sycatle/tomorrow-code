@@ -33,6 +33,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("chat:decreaseEffort", Action::Effort(false)),
     ("chat:modelPicker", Action::ModelPicker),
     ("app:palette", Action::Palette),
+    ("app:toggleSidePanel", Action::SidePanel),
     ("app:toggleTodos", Action::Details),
     ("app:toggleTranscript", Action::Transcript),
     ("chat:newline", Action::Newline),
@@ -71,6 +72,9 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("ctrl+s", "chat:stash"),
     ("meta+p", "chat:modelPicker"),
     ("ctrl+k", "app:palette"),
+    // Ctrl+\ reaches the program as Ctrl+4 on a terminal without the keyboard protocol.
+    ("ctrl+\\", "app:toggleSidePanel"),
+    ("ctrl+4", "app:toggleSidePanel"),
     ("shift+up", "chat:increaseEffort"),
     ("shift+down", "chat:decreaseEffort"),
     ("ctrl+x =", "chat:increaseEffort"),
@@ -253,6 +257,7 @@ const HELP: &[Action] = &[
     Action::KillAgents,
     Action::PasteImage,
     Action::Palette,
+    Action::SidePanel,
 ];
 
 /// The keys of the screen and what they do.

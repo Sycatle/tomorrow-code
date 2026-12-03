@@ -10,6 +10,7 @@ pub(crate) mod keys;
 pub(crate) mod permission;
 pub(crate) mod question;
 pub(crate) mod review;
+pub(crate) mod side;
 pub(crate) mod welcome;
 
 /// A text of Claude Code 2.1.330 as tmrw says it: `by` in place of `Claude`.
