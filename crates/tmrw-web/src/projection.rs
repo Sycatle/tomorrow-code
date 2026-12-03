@@ -208,6 +208,15 @@ impl SessionProjection {
             } => self.tool_call(id, name, input, now, out),
             Event::ToolProgress { id, lines, .. } => self.tool_progress(id, lines, out),
             Event::BashEditDiff { id, diff, .. } => self.bash_diff(id, diff, out),
+            Event::Security { id, event, .. } => {
+                if let Some(reason) = event.accord() {
+                    self.update_step(id, out, |step| {
+                        step.body.push(BodyPart::Allowed {
+                            reason: reason.to_owned(),
+                        })
+                    });
+                }
+            }
             Event::ToolResult {
                 id,
                 content,

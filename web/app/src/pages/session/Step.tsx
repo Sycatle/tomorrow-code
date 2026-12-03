@@ -118,6 +118,13 @@ export function Part(props: { p: BodyPart }) {
           </p>
         )}
       </Match>
+      <Match when={props.p.part === "allowed" ? (props.p as Extract<BodyPart, { part: "allowed" }>) : null}>
+        {(x) => (
+          <p class="allowed">
+            {t("session.allowed_judge")} · {x().reason}
+          </p>
+        )}
+      </Match>
       <Match
         when={props.p.part === "open_file" ? (props.p as Extract<BodyPart, { part: "open_file" }>) : null}
       >

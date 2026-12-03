@@ -843,6 +843,10 @@ pub enum BodyPart {
         by: String,
         detail: Option<String>,
     },
+    /// The judge of the gray zones let the call run by itself, and why (Ctrl-O).
+    Allowed {
+        reason: String,
+    },
 }
 
 /// One step of an agent turn: reasoning, a search, a read, an edit, a command.
