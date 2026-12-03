@@ -1,0 +1,222 @@
+//! The snapshots of the files a session's turns change, and what its host asks of them:
+//! take the last such turn back ([`Command::Undo`](crate::Command::Undo)) or show what changed
+//! ([`Command::Diff`](crate::Command::Diff)).
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use tmrw_tools::Checkpoints;
+use tokio::sync::mpsc;
+
+use crate::{Event, SessionId};
+
+/// How far back a diff looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffScope {
+    /// Since the first snapshot of the session.
+    Session,
+    /// Since the snapshot before the last turn that changed files.
+    LastTurn,
+}
+
+/// What an undo did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum Undo {
+    /// No turn changed files.
+    Nothing,
+    /// The files are back as they were; the paths it touched (none when the turn left them as
+    /// they were).
+    Restored { paths: Vec<String> },
+}
+
+/// Why the snapshots could not answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum SnapshotError {
+    /// The session keeps no snapshots (a headless run).
+    Unavailable,
+    /// The shadow git failed, or no snapshot could be taken: a message for the user.
+    Failed { message: String },
+}
+
+/// The snapshots of one session's turns: the session marks its turns, and answers the undos and
+/// the diffs its host asks for. Git may run over a whole project: it runs on a blocking thread.
+#[derive(Clone)]
+pub(crate) struct Snapshots {
+    checkpoints: Option<Arc<Checkpoints>>,
+    session: SessionId,
+    events: mpsc::Sender<Event>,
+}
+
+impl Snapshots {
+    /// The snapshots of `session`, kept by `checkpoints` (`None`: the session keeps none). The
+    /// checkpoints follow the session from now on.
+    pub(crate) fn new(
+        checkpoints: Option<Arc<Checkpoints>>,
+        session: SessionId,
+        events: mpsc::Sender<Event>,
+    ) -> Self {
+        if let Some(checkpoints) = &checkpoints {
+            checkpoints.follow(&session.0);
+        }
+        Self {
+            checkpoints,
+            session,
+            events,
+        }
+    }
+
+    /// A turn starts: its first change takes a snapshot.
+    pub(crate) fn begin_turn(&self) {
+        if let Some(checkpoints) = &self.checkpoints {
+            checkpoints.begin_turn();
+        }
+    }
+
+    /// Puts the files back as they were before the last turn that changed them: the event that
+    /// says what came of it.
+    pub(crate) async fn undo(&self) -> Event {
+        let undo = self
+            .blocking(|checkpoints| match checkpoints.undo() {
+                Ok(Some(paths)) => Ok(Undo::Restored { paths }),
+                Ok(None) => Ok(Undo::Nothing),
+                Err(error) => Err(error.to_string()),
+            })
+            .await;
+        Event::Undone {
+            session_id: self.session.clone(),
+            undo,
+        }
+    }
+
+    /// Tells the changes of `scope` with an [`Event::Diff`], without waiting: a turn that runs
+    /// goes on meanwhile.
+    pub(crate) fn diff(&self, scope: DiffScope) {
+        let snapshots = self.clone();
+        tokio::spawn(async move {
+            let patch = snapshots
+                .blocking(move |checkpoints| {
+                    match scope {
+                        DiffScope::Session => checkpoints.diff_session(),
+                        DiffScope::LastTurn => checkpoints.diff_last_turn(),
+                    }
+                    .map_err(|error| error.to_string())
+                })
+                .await;
+            // Nobody listens any more: nothing to tell.
+            let _ = snapshots
+                .events
+                .send(Event::Diff {
+                    session_id: snapshots.session.clone(),
+                    scope,
+                    patch,
+                })
+                .await;
+        });
+    }
+
+    async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Checkpoints) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, SnapshotError> {
+        let checkpoints = self.checkpoints.clone().ok_or(SnapshotError::Unavailable)?;
+        tokio::task::spawn_blocking(move || work(&checkpoints))
+            .await
+            .unwrap_or_else(|error| Err(format!("the task stopped: {error}")))
+            .map_err(|message| SnapshotError::Failed { message })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tmrw_tools::ShadowRepo;
+
+    use super::*;
+
+    fn snapshots(checkpoints: Option<Arc<Checkpoints>>) -> (Snapshots, mpsc::Receiver<Event>) {
+        let (events, received) = mpsc::channel(4);
+        (
+            Snapshots::new(checkpoints, SessionId("s".into()), events),
+            received,
+        )
+    }
+
+    async fn diff(
+        snapshots: &Snapshots,
+        events: &mut mpsc::Receiver<Event>,
+        scope: DiffScope,
+    ) -> String {
+        snapshots.diff(scope);
+        match events.recv().await {
+            Some(Event::Diff {
+                scope: told,
+                patch: Ok(patch),
+                ..
+            }) if told == scope => patch,
+            other => panic!("no diff: {other:?}"),
+        }
+    }
+
+    fn undone(event: Event) -> Result<Undo, SnapshotError> {
+        match event {
+            Event::Undone { undo, .. } => undo,
+            other => panic!("not an undo: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_snapshots_follow_the_turns_of_the_session() {
+        let project = tempfile::tempdir().unwrap();
+        let shadow = tempfile::tempdir().unwrap();
+        let file = project.path().join("f.txt");
+        std::fs::write(&file, "before").unwrap();
+        let checkpoints = Arc::new(Checkpoints::new(
+            ShadowRepo::for_project(shadow.path(), project.path()),
+            "another",
+        ));
+        let (snapshots, mut events) = snapshots(Some(checkpoints.clone()));
+
+        assert_eq!(undone(snapshots.undo().await), Ok(Undo::Nothing));
+        snapshots.begin_turn();
+        checkpoints.before_mutation();
+        std::fs::write(&file, "after").unwrap();
+
+        let patch = diff(&snapshots, &mut events, DiffScope::LastTurn).await;
+        assert!(
+            patch.contains("-before") && patch.contains("+after"),
+            "{patch}"
+        );
+        assert_eq!(
+            diff(&snapshots, &mut events, DiffScope::Session).await,
+            patch
+        );
+        assert_eq!(
+            undone(snapshots.undo().await),
+            Ok(Undo::Restored {
+                paths: vec!["f.txt".into()]
+            })
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "before");
+    }
+
+    #[tokio::test]
+    async fn a_session_without_snapshots_says_so() {
+        let (snapshots, mut events) = snapshots(None);
+        snapshots.begin_turn();
+
+        assert_eq!(
+            undone(snapshots.undo().await),
+            Err(SnapshotError::Unavailable)
+        );
+        snapshots.diff(DiffScope::Session);
+        assert!(matches!(
+            events.recv().await,
+            Some(Event::Diff {
+                patch: Err(SnapshotError::Unavailable),
+                ..
+            })
+        ));
+    }
+}

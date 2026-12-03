@@ -231,6 +231,8 @@ pub(super) struct Template {
     pub skill_turns: tmrw_tools::SkillTurns,
     /// What reads the worktree and the branch the sessions work in.
     pub repository: Arc<dyn tmrw_core::Repository>,
+    /// The snapshots of the files, for `/undo` and `/diff`: the terminal client's only.
+    pub checkpoints: Option<Arc<Checkpoints>>,
 }
 
 impl Template {
@@ -254,6 +256,10 @@ impl Template {
         .with_skill_turns(self.skill_turns.clone())
         .with_repository(self.repository.clone())
         .with_hooks(self.hooks.clone());
+        let core = match &self.checkpoints {
+            Some(checkpoints) => core.with_checkpoints(checkpoints.clone()),
+            None => core,
+        };
         match opening {
             Opening::Environment => core.with_environment(self.environment.render()),
             Opening::SystemSuffix => core,
@@ -278,8 +284,6 @@ struct Inner {
     /// `--provider` named it: any model name goes to it.
     chosen: bool,
     active: ActiveModel,
-    /// The snapshots of the files, which belong to the session on the screen.
-    checkpoints: Option<Arc<Checkpoints>>,
     /// The task boards of the conversations: a resumed one gets its board back.
     boards: TaskBoards,
     /// The background commands and monitors: a session left behind is told of nothing more.
@@ -303,7 +307,6 @@ pub(super) struct Setup {
     pub provider: &'static str,
     pub chosen: bool,
     pub active: ActiveModel,
-    pub checkpoints: Option<Arc<Checkpoints>>,
     pub boards: TaskBoards,
     pub shells: Arc<Shells>,
     pub session: String,
@@ -322,7 +325,6 @@ impl Switcher {
                 provider: setup.provider,
                 chosen: setup.chosen,
                 active: setup.active,
-                checkpoints: setup.checkpoints,
                 boards: setup.boards,
                 shells: setup.shells,
                 current: Mutex::new(Current {
@@ -557,9 +559,6 @@ impl SessionHost for Switcher {
             } = prepared;
             // What the session builds when it opens (its tools) reads the model: tell it first.
             inner.active.use_model(&model);
-            if let Some(checkpoints) = &inner.checkpoints {
-                checkpoints.follow(&id);
-            }
             let core = inner.template.core(&model, opening);
             let core = match (start, changed) {
                 (Some(start), _) => core.with_session_start(start),

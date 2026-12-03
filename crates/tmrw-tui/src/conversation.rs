@@ -783,6 +783,8 @@ impl Conversation {
             | Event::Plan { .. } => {}
             // The dialog shows it, not the conversation.
             Event::PermissionRequest { .. } => {}
+            // The screen tells them, as the answers of `/undo` and `/diff`.
+            Event::Undone { .. } | Event::Diff { .. } => {}
             // Not shown yet: the conversation draws the result of the command.
             Event::BashEditDiff { .. } => {}
             // `/context` shows them, in a pager.

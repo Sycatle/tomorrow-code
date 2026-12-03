@@ -34,7 +34,6 @@ mod shell;
 mod subagent_modes;
 mod subagents;
 mod switcher;
-mod workspace;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -56,7 +55,7 @@ use tmrw_tools::{
     Checkpoints, DeferredAnnouncer, Expansion, ExtensionRoots, MemoryCap, ShadowRepo, Skills,
     StructuredOutput, TaskBoards, Tool,
 };
-use tmrw_tui::{Level, McpServers, SessionHost, Shell, SlashCommands, Update, Workspace};
+use tmrw_tui::{Level, McpServers, SessionHost, Shell, SlashCommands, Update};
 use tokio::sync::{mpsc, watch};
 
 use crate::cli::{Cli, LoginProvider, PermissionMode, PermissionPrompts};
@@ -72,7 +71,6 @@ pub use services::{Progress, Services, Startup};
 use shell::{SkillShell, UserShell};
 use subagents::Recording;
 use switcher::{ActiveModel, Framing, ProfileRule, Setup, Switcher, SystemPrompt, Template};
-use workspace::SnapshotWorkspace;
 
 const DEFAULT_SYSTEM: &str = "You are Tomorrow Code, a coding agent running in a terminal. \
 Use the tools to read and search the code and to run commands, then answer concisely.";
@@ -151,8 +149,6 @@ pub struct StartFailure {
 pub struct Harness {
     writer: Writer,
     services: Services,
-    /// The snapshots of the project, kept for the terminal client only.
-    checkpoints: Option<Arc<Checkpoints>>,
     permissions: Permissions,
     /// Opens the other sessions of the terminal client: `/clear`, `/resume`, `/model`.
     switcher: Switcher,
@@ -668,6 +664,7 @@ impl Harness {
                 hooks: guard.hooks().clone(),
                 skill_turns: permissions.skill_turns(),
                 repository: Arc::new(checkout::GitCheckout::new(PathBuf::from(&cwd))),
+                checkpoints: checkpoints.clone(),
             },
             journal: env.journal.clone(),
             cwd: cwd.clone(),
@@ -676,7 +673,6 @@ impl Harness {
             provider: provider_name,
             chosen: cli.provider.is_some(),
             active,
-            checkpoints: checkpoints.clone(),
             boards,
             shells: services.shells(),
             session: session_id.clone(),
@@ -713,7 +709,6 @@ impl Harness {
             harness: Self {
                 writer,
                 services,
-                checkpoints,
                 permissions,
                 switcher,
                 shell,
@@ -726,12 +721,6 @@ impl Harness {
             warnings: Vec::new(),
             progress,
         })
-    }
-
-    /// What `/undo` and `/diff` act on, when the session keeps snapshots of the files.
-    pub fn workspace(&self) -> Option<Arc<dyn Workspace>> {
-        let checkpoints = self.checkpoints.clone()?;
-        Some(Arc::new(SnapshotWorkspace::new(checkpoints)))
     }
 
     /// The permissions of the session, to change while it runs: the rules and the mode.

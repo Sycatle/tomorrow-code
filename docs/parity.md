@@ -548,6 +548,7 @@ Chaque fonction du TUI, les données du core qui la portent et son état dans le
 | Accueil en point de reprise : branche et état git, sessions qui attendent, dernières sessions du dossier (Entrée reprend) | `Event::Checkout`, `Event::Waiting`, sessions du journal (`SessionHost::sessions`), `Switch::Resume` | à faire |
 | Sessions qui attendent à droite du pied, à la place du worktree | `Event::Waiting` (`WaitingSession`), sans source avant le daemon | à faire |
 | Questions de l'agent : onglets et relecture avant l'envoi, recommandation marquée et `a`, champ libre toujours présent, note par Tab, aperçus côte à côte dès 120 colonnes, ligne d'origine, annonce sans couper la frappe (Entrée sur une saisie vide, Ctrl+Entrée), questions de plusieurs agents dans un même formulaire | `Event::PermissionRequest` (`Topic::Inquiry`, `Question::agent`), `Answer::Replied` (`replies`, `notes`), `Event::Plan` et l'équipe du récit pour l'origine | à faire |
+| `/undo` et `/diff` (session, dernier tour) : les snapshots des fichiers vivent dans le core, qui marque les tours | `Command::Undo`, `Command::Diff` (`DiffScope`), `Event::Undone` (`Undo`, `SnapshotError`), `Event::Diff` | à faire |
 
 ## Intégrations
 

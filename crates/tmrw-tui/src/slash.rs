@@ -3,7 +3,7 @@
 //! new command is a type that implements [`SlashCommand`], listed in [`COMMANDS`]; the list
 //! under the input and `/help` read it from there.
 
-use tmrw_core::{Autocompact as Setting, Command};
+use tmrw_core::{Autocompact as Setting, Command, DiffScope, SnapshotError, Undo as Undone};
 use tmrw_provider::Effort as Reasoning;
 
 use tmrw_config::Lang;
@@ -14,8 +14,8 @@ use crate::host::{SessionEntry, Switch};
 use crate::narration;
 use crate::pager::Pager;
 use crate::picker::{Choice, Item, Picker};
+use crate::snapshots::FilesRequest;
 use crate::suggest::CommandInfo;
-use crate::workspace::{DiffScope, Job, JobOutcome, Undo as Undone};
 
 pub(crate) trait SlashCommand: Sync {
     /// What follows the slash.
@@ -133,26 +133,19 @@ impl SlashCommand for Undo {
             );
             return;
         }
-        app.run_job(Job::Undo);
+        app.ask_files(FilesRequest::Undo);
     }
 }
 
-/// Shows what a [`Job`] came to: the loop of the screen calls it when the blocking task answers.
-pub(crate) fn finish(app: &mut App, outcome: JobOutcome) {
-    match outcome {
-        JobOutcome::Undone(result) => finish_undo(app, result),
-        JobOutcome::Diffed(scope, result) => finish_diff(app, scope, result),
-    }
-}
-
-fn finish_undo(app: &mut App, result: Result<Undone, String>) {
+/// Shows what [`Command::Undo`] came to.
+pub(crate) fn finish_undo(app: &mut App, result: Result<Undone, SnapshotError>) {
     match result {
         Ok(Undone::Nothing) => app.notice(Level::Info, "Nothing to undo: no turn changed files."),
-        Ok(Undone::Restored(paths)) if paths.is_empty() => app.notice(
+        Ok(Undone::Restored { paths }) if paths.is_empty() => app.notice(
             Level::Info,
             "The last turn that changed files left them as they were: nothing to restore.",
         ),
-        Ok(Undone::Restored(paths)) => {
+        Ok(Undone::Restored { paths }) => {
             let mut shown = paths.iter().take(LISTED).cloned().collect::<Vec<_>>();
             if paths.len() > LISTED {
                 shown.push(format!("and {} more", paths.len() - LISTED));
@@ -174,11 +167,26 @@ fn finish_undo(app: &mut App, result: Result<Undone, String>) {
                  that turn said about them is out of date."
             ));
         }
-        Err(message) => app.notice(Level::Error, format!("/undo failed: {message}")),
+        Err(error) => failed(app, FilesRequest::Undo, error),
     }
 }
 
-fn finish_diff(app: &mut App, scope: DiffScope, result: Result<String, String>) {
+/// Tells why a [`FilesRequest`] got no answer.
+fn failed(app: &mut App, request: FilesRequest, error: SnapshotError) {
+    match error {
+        SnapshotError::Unavailable => app.notice(
+            Level::Warning,
+            format!("{} is not available in this session.", request.name()),
+        ),
+        SnapshotError::Failed { message } => app.notice(
+            Level::Error,
+            format!("{} failed: {message}", request.name()),
+        ),
+    }
+}
+
+/// Shows the changes [`Command::Diff`] asked for.
+pub(crate) fn finish_diff(app: &mut App, scope: DiffScope, result: Result<String, SnapshotError>) {
     let title = match scope {
         DiffScope::Session => "Changes of the session",
         DiffScope::LastTurn => "Changes of the last turn that changed files",
@@ -188,7 +196,7 @@ fn finish_diff(app: &mut App, scope: DiffScope, result: Result<String, String>) 
             app.notice(Level::Info, "No file changed since the snapshot.");
         }
         Ok(patch) => app.show(Pager::new(title, &patch)),
-        Err(message) => app.notice(Level::Error, format!("/diff failed: {message}")),
+        Err(error) => failed(app, FilesRequest::Diff(scope), error),
     }
 }
 
@@ -213,7 +221,7 @@ impl SlashCommand for Diff {
                 return;
             }
         };
-        app.run_job(Job::Diff(scope));
+        app.ask_files(FilesRequest::Diff(scope));
     }
 }
 
@@ -756,37 +764,45 @@ mod tests {
     use crate::app::{Action, Header, Hint};
     use crate::conversation::Entry;
     use crate::host::{Opened, SessionHost};
-    use crate::workspace::Workspace;
 
-    /// A workspace that records what it was asked and answers as told.
+    /// The core's snapshots: it records what it was asked and answers as told.
     #[derive(Debug, Default)]
     struct Fake {
         calls: Mutex<Vec<String>>,
-        undo: Mutex<Option<Result<Undone, String>>>,
+        undo: Mutex<Option<Result<Undone, SnapshotError>>>,
         diff: Mutex<String>,
     }
 
-    impl Workspace for Fake {
-        fn begin_turn(&self) {
-            self.calls.lock().unwrap().push("begin_turn".into());
-        }
-
-        fn undo(&self) -> Result<Undone, String> {
-            self.calls.lock().unwrap().push("undo".into());
-            self.undo
-                .lock()
-                .unwrap()
-                .take()
-                .unwrap_or(Ok(Undone::Nothing))
-        }
-
-        fn diff(&self, scope: DiffScope) -> Result<String, String> {
-            self.calls.lock().unwrap().push(format!("diff {scope:?}"));
-            Ok(self.diff.lock().unwrap().clone())
+    impl Fake {
+        /// What the core answers to `command`, when it asks of the files.
+        fn answer(&self, command: Option<Command>) -> Option<tmrw_core::Event> {
+            let session_id = tmrw_core::SessionId("s".into());
+            match command? {
+                Command::Undo => {
+                    self.calls.lock().unwrap().push("undo".into());
+                    let undo = self
+                        .undo
+                        .lock()
+                        .unwrap()
+                        .take()
+                        .unwrap_or(Ok(Undone::Nothing));
+                    Some(tmrw_core::Event::Undone { session_id, undo })
+                }
+                Command::Diff { scope } => {
+                    self.calls.lock().unwrap().push(format!("diff {scope:?}"));
+                    let patch = Ok(self.diff.lock().unwrap().clone());
+                    Some(tmrw_core::Event::Diff {
+                        session_id,
+                        scope,
+                        patch,
+                    })
+                }
+                _ => None,
+            }
         }
     }
 
-    fn app(workspace: &Arc<Fake>) -> App {
+    fn app(_core: &Arc<Fake>) -> App {
         App::new(Header {
             model: "m".into(),
             session_id: "s".into(),
@@ -794,7 +810,6 @@ mod tests {
             cwd: "/".into(),
             effort: None,
         })
-        .with_workspace(workspace.clone())
     }
 
     fn submit(app: &mut App, text: &str) -> Option<tmrw_core::Command> {
@@ -802,11 +817,10 @@ mod tests {
         app.apply(Action::Submit)
     }
 
-    /// Does what the loop of the screen does with the job a command asked for.
-    fn settle(app: &mut App) {
-        if let Some((job, workspace)) = app.take_job() {
-            let outcome = job.run(workspace.as_ref());
-            app.finish(outcome);
+    /// Has `fake` answer what `app` asked of the core, as the loop of the screen would.
+    fn settle(app: &mut App, fake: &Fake, asked: Option<Command>) {
+        if let Some(event) = fake.answer(asked) {
+            app.on_event(&event);
         }
     }
 
@@ -832,15 +846,14 @@ mod tests {
     #[test]
     fn undo_restores_tells_the_conversation_and_never_goes_to_the_model() {
         let fake = Arc::new(Fake::default());
-        *fake.undo.lock().unwrap() = Some(Ok(Undone::Restored(vec!["a.rs".into(), "b.rs".into()])));
+        *fake.undo.lock().unwrap() = Some(Ok(Undone::Restored {
+            paths: vec!["a.rs".into(), "b.rs".into()],
+        }));
         let mut app = app(&fake);
 
-        assert_eq!(submit(&mut app, "/undo"), None);
-        assert!(
-            fake.calls.lock().unwrap().is_empty(),
-            "nothing on the screen's thread"
-        );
-        settle(&mut app);
+        let asked = submit(&mut app, "/undo");
+        assert_eq!(asked, Some(Command::Undo));
+        settle(&mut app, &fake, asked);
 
         assert_eq!(*fake.calls.lock().unwrap(), ["undo"]);
         assert!(!app.is_running());
@@ -875,34 +888,37 @@ mod tests {
         let fake = Arc::new(Fake::default());
         let mut app = app(&fake);
 
-        submit(&mut app, "/undo");
-        settle(&mut app);
+        let asked = submit(&mut app, "/undo");
+        settle(&mut app, &fake, asked);
 
         assert!(last_notice(&app).contains("Nothing to undo"));
-        *fake.undo.lock().unwrap() = Some(Err("git is missing".into()));
-        submit(&mut app, "/undo");
-        settle(&mut app);
+        *fake.undo.lock().unwrap() = Some(Err(SnapshotError::Failed {
+            message: "git is missing".into(),
+        }));
+        let asked = submit(&mut app, "/undo");
+        settle(&mut app, &fake, asked);
         assert!(last_notice(&app).contains("/undo failed: git is missing"));
+        *fake.undo.lock().unwrap() = Some(Err(SnapshotError::Unavailable));
+        let asked = submit(&mut app, "/undo");
+        settle(&mut app, &fake, asked);
+        assert_eq!(last_notice(&app), "/undo is not available in this session.");
     }
 
     #[test]
     fn one_job_at_a_time_and_no_prompt_while_it_runs() {
         let fake = Arc::new(Fake::default());
         let mut app = app(&fake);
-        submit(&mut app, "/undo");
-        let (job, workspace) = app.take_job().expect("the loop takes the job");
-        assert!(app.take_job().is_none(), "once");
+        let asked = submit(&mut app, "/undo");
+        assert_eq!(asked, Some(Command::Undo));
 
-        submit(&mut app, "/diff");
+        assert_eq!(submit(&mut app, "/diff"), None);
         assert!(last_notice(&app).contains("/undo is still running"));
-        assert!(app.take_job().is_none());
-        submit(&mut app, "/undo");
-        assert!(app.take_job().is_none());
+        assert_eq!(submit(&mut app, "/undo"), None);
         assert_eq!(submit(&mut app, "go on"), None);
         assert_eq!(app.hint(), Some(Hint::FilesBusy));
         assert_eq!(app.composer().text(), "go on", "the prompt is kept");
 
-        app.finish(job.run(workspace.as_ref()));
+        settle(&mut app, &fake, asked);
 
         assert!(last_notice(&app).contains("Nothing to undo"));
         assert!(matches!(
@@ -924,28 +940,12 @@ mod tests {
     }
 
     #[test]
-    fn a_job_that_died_is_reported_as_a_failure_of_its_command() {
-        let fake = Arc::new(Fake::default());
-        let mut app = app(&fake);
-        submit(&mut app, "/diff turn");
-        let (job, _) = app.take_job().unwrap();
-
-        app.finish(job.lost("the task panicked".into()));
-
-        assert!(last_notice(&app).contains("/diff failed: the task panicked"));
-        submit(&mut app, "/diff");
-        assert!(app.take_job().is_some(), "free again");
-    }
-
-    #[test]
     fn undo_waits_for_the_turn_to_end() {
         let fake = Arc::new(Fake::default());
         let mut app = app(&fake);
         submit(&mut app, "work");
 
-        submit(&mut app, "/undo");
-
-        assert_eq!(*fake.calls.lock().unwrap(), ["begin_turn"], "no undo asked");
+        assert_eq!(submit(&mut app, "/undo"), None, "no undo asked");
         assert!(last_notice(&app).contains("A turn is running"));
     }
 
@@ -955,8 +955,8 @@ mod tests {
         *fake.diff.lock().unwrap() = "--- a\n+++ b\n+new".into();
         let mut app = app(&fake);
 
-        submit(&mut app, "/diff turn");
-        settle(&mut app);
+        let asked = submit(&mut app, "/diff turn");
+        settle(&mut app, &fake, asked);
 
         assert_eq!(*fake.calls.lock().unwrap(), ["diff LastTurn"]);
         assert!(app.pager().is_some());
@@ -966,8 +966,8 @@ mod tests {
         app.apply(Action::Interrupt);
         assert!(app.pager().is_none());
 
-        submit(&mut app, "/diff");
-        settle(&mut app);
+        let asked = submit(&mut app, "/diff");
+        settle(&mut app, &fake, asked);
         assert_eq!(fake.calls.lock().unwrap()[1], "diff Session");
         app.apply(Action::Insert('q'));
         assert!(app.pager().is_none());
@@ -978,8 +978,8 @@ mod tests {
         let fake = Arc::new(Fake::default());
         let mut app = app(&fake);
 
-        submit(&mut app, "/diff");
-        settle(&mut app);
+        let asked = submit(&mut app, "/diff");
+        settle(&mut app, &fake, asked);
         assert!(app.pager().is_none());
         assert!(last_notice(&app).contains("No file changed"));
 
@@ -1139,7 +1139,7 @@ mod tests {
     }
 
     #[test]
-    fn without_a_workspace_the_commands_say_they_are_unavailable() {
+    fn without_a_host_the_commands_say_they_are_unavailable() {
         let mut app = App::new(Header {
             model: "m".into(),
             session_id: "s".into(),
@@ -1148,10 +1148,6 @@ mod tests {
             effort: None,
         });
 
-        submit(&mut app, "/undo");
-        assert!(last_notice(&app).contains("not available"));
-        submit(&mut app, "/diff");
-        assert!(last_notice(&app).contains("not available"));
         submit(&mut app, "/config");
         assert!(last_notice(&app).contains("not available"));
     }

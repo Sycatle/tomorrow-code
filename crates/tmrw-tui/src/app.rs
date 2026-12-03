@@ -39,13 +39,13 @@ use crate::resume_point::ResumePoint;
 use crate::shell::{self, Shell, ShellOutput, ShellRun};
 use crate::skills::{self, Expanded, SlashCommands};
 use crate::slash::{self, Dispatch};
+use crate::snapshots::FilesRequest;
 use crate::statusline::{Context, Snapshot, StatusCommand, StatusLine, Styled};
 use crate::suggest::Suggestions;
 use crate::theme::Theme;
 use crate::transcript::Transcript;
 use crate::viewport::Viewport;
 use crate::welcome_panel::{Choice as WelcomeChoice, WelcomePanel};
-use crate::workspace::{Job, JobOutcome, Workspace};
 
 /// The rows PgUp and PgDn move a plan to approve by.
 const PLAN_PAGE: usize = 10;
@@ -190,12 +190,8 @@ pub struct App {
     quit: bool,
     /// Counts the ticks of the spinner.
     frame: usize,
-    /// What keeps the project's snapshots, when the host has one.
-    workspace: Option<Arc<dyn Workspace>>,
-    /// The `/undo` or `/diff` the user asked for, that the loop of the screen has not started.
-    job: Option<Job>,
-    /// The `/undo` or `/diff` that runs away from the screen's thread, until its outcome comes.
-    busy: Option<Job>,
+    /// The `/undo` or `/diff` asked of the core, until its answer comes.
+    busy: Option<FilesRequest>,
     /// A text over the conversation (`/diff`), until the user closes it.
     pager: Option<Pager>,
     /// The settings files, when the host has them: what `/config` edits.
@@ -312,8 +308,6 @@ impl App {
             stopped: false,
             quit: false,
             frame: 0,
-            workspace: None,
-            job: None,
             busy: None,
             pager: None,
             settings: None,
@@ -512,13 +506,6 @@ impl App {
         }
     }
 
-    /// Gives `/undo` and `/diff` the project's files to work on.
-    #[must_use]
-    pub fn with_workspace(mut self, workspace: Arc<dyn Workspace>) -> Self {
-        self.workspace = Some(workspace);
-        self
-    }
-
     /// Gives `/clear`, `/model` and `/resume` a host to open sessions with.
     #[must_use]
     pub fn with_host(mut self, host: Arc<dyn SessionHost>) -> Self {
@@ -582,12 +569,12 @@ impl App {
             );
             return true;
         }
-        if let Some(job) = self.busy {
+        if let Some(busy) = self.busy {
             self.notice(
                 Level::Warning,
                 format!(
                     "{} is still running: wait for it before {command}.",
-                    job.command()
+                    busy.name()
                 ),
             );
             return true;
@@ -611,37 +598,18 @@ impl App {
         false
     }
 
-    /// Asks for `job` to run away from the screen's thread; the loop of the screen starts it
-    /// ([`Self::take_job`]) and hands the outcome back to [`Self::finish`]. One at a time.
-    pub(crate) fn run_job(&mut self, job: Job) {
-        if self.workspace.is_none() {
-            self.notice(
-                Level::Warning,
-                format!("{} is not available in this session.", job.command()),
-            );
-            return;
-        }
+    /// Asks `request` of the core's snapshots; the screen waits for the answer
+    /// ([`Self::on_event`]) before it sends a prompt. One at a time.
+    pub(crate) fn ask_files(&mut self, request: FilesRequest) {
         if let Some(busy) = self.busy {
             self.notice(
                 Level::Warning,
-                format!("{} is still running: wait for it.", busy.command()),
+                format!("{} is still running: wait for it.", busy.name()),
             );
             return;
         }
-        self.job = Some(job);
-        self.busy = Some(job);
-    }
-
-    /// The job to start, once, with what it works on.
-    pub(crate) fn take_job(&mut self) -> Option<(Job, Arc<dyn Workspace>)> {
-        let workspace = self.workspace.clone()?;
-        self.job.take().map(|job| (job, workspace))
-    }
-
-    /// A job came to `outcome`: the screen shows it and takes the next one.
-    pub(crate) fn finish(&mut self, outcome: JobOutcome) {
-        self.busy = None;
-        slash::finish(self, outcome);
+        self.busy = Some(request);
+        self.ask(request.command());
     }
 
     pub(crate) fn picker(&self) -> Option<&Picker> {
@@ -968,9 +936,6 @@ impl App {
         }
         if !self.is_running() {
             self.turn_started = Some(Instant::now());
-            if let Some(workspace) = &self.workspace {
-                workspace.begin_turn();
-            }
         }
         self.viewport.follow();
         Some(Command::Full)
@@ -984,9 +949,6 @@ impl App {
         self.conversation.say(text.clone());
         self.turn_started = Some(Instant::now());
         self.viewport.follow();
-        if let Some(workspace) = &self.workspace {
-            workspace.begin_turn();
-        }
         match self.prepare(text, images, None) {
             Ok(()) => None,
             Err((text, images)) => Some(self.prompt(text, images)),
@@ -1180,9 +1142,14 @@ impl App {
             } => {
                 self.turn_started = Some(Instant::now());
                 self.viewport.follow();
-                if let Some(workspace) = &self.workspace {
-                    workspace.begin_turn();
-                }
+            }
+            Event::Undone { undo, .. } => {
+                self.busy = None;
+                slash::finish_undo(self, undo.clone());
+            }
+            Event::Diff { scope, patch, .. } => {
+                self.busy = None;
+                slash::finish_diff(self, *scope, patch.clone());
             }
             Event::Interrupted { .. } | Event::Error { .. } | Event::PromptStopped { .. } => {
                 self.turn_started = None;

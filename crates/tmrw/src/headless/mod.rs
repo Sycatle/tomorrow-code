@@ -454,6 +454,8 @@ impl Turns {
                 | Event::Checkout { .. }
                 | Event::Waiting { .. }
                 | Event::Plan { .. } => {}
+                // A headless run keeps no snapshots and asks for none.
+                Event::Undone { .. } | Event::Diff { .. } => {}
                 // The quota goes to the accounts file; `claude -p` prints none.
                 Event::Quota { .. } => {}
                 Event::CacheTurn { turn: cached, .. } => {

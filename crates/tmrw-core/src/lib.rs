@@ -21,6 +21,7 @@ mod outputs;
 mod queue;
 mod relay;
 mod reminders;
+mod snapshots;
 mod stagger;
 mod steering;
 mod subagent;
@@ -53,6 +54,7 @@ pub use narrative::{
 pub use outputs::BoundedOutputs;
 pub use queue::{Delivery, QueuedPrompt};
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
+pub use snapshots::{DiffScope, SnapshotError, Undo};
 pub use subagent::{Child, Inherited, SubagentHost, Subagents};
 pub use telemetry::{CacheSummary, ContextParts, ContextReport, RelaysLost};
 pub use tmrw_context::{
@@ -162,6 +164,15 @@ pub enum Command {
     Permission {
         id: String,
         answer: Answer,
+    },
+    /// Puts the files back as they were before the last turn that changed them (`/undo`), and
+    /// forgets that snapshot: the next one goes a turn further back. Queued like a prompt, so a
+    /// turn that runs ends first; answered with [`Event::Undone`].
+    Undo,
+    /// Asks what changed since a snapshot (`/diff`): answered with [`Event::Diff`] at once, even
+    /// while a turn runs.
+    Diff {
+        scope: DiffScope,
     },
 }
 
@@ -452,6 +463,17 @@ pub enum Event {
         session_id: SessionId,
         text: String,
         delivery: Delivery,
+    },
+    /// What [`Command::Undo`] came to.
+    Undone {
+        session_id: SessionId,
+        undo: Result<Undo, SnapshotError>,
+    },
+    /// The changes [`Command::Diff`] asked for, as a unified diff; empty when there are none.
+    Diff {
+        session_id: SessionId,
+        scope: DiffScope,
+        patch: Result<String, SnapshotError>,
     },
     /// Closes a turn cut short by `Command::Interrupt`; no `TurnEnd` follows.
     Interrupted {

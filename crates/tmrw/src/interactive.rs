@@ -134,9 +134,6 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
     if let Some(command) = interface.status_command {
         app = app.with_status_command(command);
     }
-    if let Some(workspace) = harness.workspace() {
-        app = app.with_workspace(workspace);
-    }
     if let Some(dirs) = &dirs {
         let lang = Lang::from_env();
         let machine = match machine {

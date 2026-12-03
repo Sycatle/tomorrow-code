@@ -10,8 +10,8 @@ use tmrw_provider::{
     ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, ToolSpecs, Usage,
 };
 use tmrw_tools::{
-    APPROVER, Approver, Background, CALLER, Caller, Failure, Finished, OutputLimit, SHELF,
-    SkillTurns, ToolRegistry, Working,
+    APPROVER, Approver, Background, CALLER, Caller, Checkpoints, Failure, Finished, OutputLimit,
+    SHELF, SkillTurns, ToolRegistry, Working,
 };
 use tokio::sync::mpsc;
 
@@ -29,6 +29,7 @@ use crate::outputs::{OutputRoom, ToolOutputs};
 use crate::queue::{PromptQueue, Sent};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
+use crate::snapshots::Snapshots;
 use crate::stagger::{PrefixKey, Warmer};
 use crate::steering::TurnSteering;
 use crate::subagent::Spending;
@@ -92,6 +93,8 @@ pub struct Core {
     reminders: Option<ReminderFactory>,
     /// What reads the working copy of the sessions this opens.
     repository: Option<Arc<dyn Repository>>,
+    /// The snapshots of the files the turns of the sessions this opens change.
+    checkpoints: Option<Arc<Checkpoints>>,
     /// Where the skills invoked in a turn of the sessions this opens ask for an effort or a
     /// model until the next prompt.
     skill_turns: Option<SkillTurns>,
@@ -114,6 +117,7 @@ impl Core {
             start: None,
             reminders: None,
             repository: None,
+            checkpoints: None,
             skill_turns: None,
         }
     }
@@ -122,6 +126,15 @@ impl Core {
     /// ([`Event::Checkout`]) when it opens and after each turn. Subagents tell nothing.
     pub fn with_repository(mut self, repository: Arc<dyn Repository>) -> Self {
         self.repository = Some(repository);
+        self
+    }
+
+    /// The snapshots of the files: each session this opens marks its turns in them, so that the
+    /// first change of a turn takes one, and answers [`Command::Undo`] and [`Command::Diff`] over
+    /// them. They follow the session last opened. The tools that change files take the snapshot
+    /// ([`tmrw_tools::Checkpointed`]); subagents mark no turn of their own.
+    pub fn with_checkpoints(mut self, checkpoints: Arc<Checkpoints>) -> Self {
+        self.checkpoints = Some(checkpoints);
         self
     }
 
@@ -210,6 +223,7 @@ impl Core {
         // Before the specs: a tool that joins in between is read at the first request.
         let specs_version = tools.deferred_version();
         let desk = Desk::new(id.clone(), event_tx.clone());
+        let snapshots = Snapshots::new(self.checkpoints.clone(), id.clone(), event_tx.clone());
         let effort = EffortState::new(config.effort, history.noticed());
         let frozen_bytes = history.frozen_bytes();
         let caller = (id.0.as_str().into(), config.model.as_str().into());
@@ -275,13 +289,18 @@ impl Core {
             tokio::spawn(journal.prompt_version(&session.id, version));
         }
         let spending = Spending::new(session.id.clone(), session.events.clone());
+        let session_prompts = session.prompts.clone();
         let checkout = self.repository.clone().map(|repository| {
             CheckoutWatch::new(repository, session.id.clone(), session.events.clone())
         });
         tokio::spawn(spending.around(run_session(
             session,
             command_rx,
-            desk,
+            Routes {
+                desk,
+                prompts: session_prompts,
+                snapshots,
+            },
             self.start.clone(),
             checkout,
         )));
@@ -370,7 +389,11 @@ enum Queued {
     Autocompact(Autocompact),
     Pin(String),
     Effort(Effort),
-    Full,
+    /// `cut`: it interrupted the turn that ran, whose prompt it asks again.
+    Full {
+        cut: bool,
+    },
+    Undo,
     /// An `asyncRewake` hook woke the idle session: a turn on what it said.
     Woken,
     /// A monitor reported to the idle session: a turn on what it said.
@@ -379,7 +402,8 @@ enum Queued {
 
 impl Queued {
     /// What a command queues. `Interrupt` and `Permission` are the business of the turn in
-    /// progress and queue nothing; `Enqueue` and `Unqueue` go to the [`PromptQueue`].
+    /// progress and queue nothing; `Enqueue` and `Unqueue` go to the [`PromptQueue`], `Diff` is
+    /// answered at once.
     fn of(command: Command) -> Option<Self> {
         match command {
             Command::Prompt { text, images } => Some(Queued::Prompt(Prompt::Sent(text, images))),
@@ -388,16 +412,19 @@ impl Queued {
             Command::Autocompact { setting } => Some(Queued::Autocompact(setting)),
             Command::Pin { text } => Some(Queued::Pin(text)),
             Command::Effort { effort } => Some(Queued::Effort(effort)),
-            Command::Full => Some(Queued::Full),
+            Command::Full => Some(Queued::Full { cut: false }),
+            Command::Undo => Some(Queued::Undo),
             Command::Interrupt
             | Command::Permission { .. }
             | Command::Enqueue { .. }
-            | Command::Unqueue { .. } => None,
+            | Command::Unqueue { .. }
+            | Command::Diff { .. } => None,
         }
     }
 
-    /// What `command` queues, the prompts it sends to `prompts` included.
-    async fn taking(command: Command, prompts: &PromptQueue) -> Result<Option<Self>, Closed> {
+    /// What `command` queues, the prompts it sends to the queue of `routes` included.
+    async fn taking(command: Command, routes: &Routes) -> Result<Option<Self>, Closed> {
+        let prompts = &routes.prompts;
         match command {
             Command::Enqueue {
                 text,
@@ -415,6 +442,14 @@ impl Queued {
                 Ok(Some(Queued::Prompt(Prompt::Waiting(id))))
             }
             Command::Unqueue { id } => prompts.remove(id).await.map(|()| None),
+            Command::Diff { scope } => {
+                routes.snapshots.diff(scope);
+                Ok(None)
+            }
+            Command::Permission { id, answer } => {
+                routes.desk.answer(&id, answer);
+                Ok(None)
+            }
             command => Ok(Queued::of(command)),
         }
     }
@@ -445,6 +480,14 @@ impl Prompt {
     }
 }
 
+/// Where the commands that are not queued go: the answers to permission questions, the prompts
+/// sent while a turn runs, the diffs.
+struct Routes {
+    desk: Desk,
+    prompts: PromptQueue,
+    snapshots: Snapshots,
+}
+
 /// Runs `work` until it ends, or until an `Interrupt` cancels it (`None`): dropping it cancels
 /// what it runs. What else arrives meanwhile is queued; the answers to permission questions go
 /// to the `desk`.
@@ -453,8 +496,7 @@ async fn until_interrupted<T>(
     commands: &mut mpsc::Receiver<Command>,
     queued: &mut VecDeque<Queued>,
     commands_open: &mut bool,
-    desk: &Desk,
-    prompts: &PromptQueue,
+    routes: &Routes,
 ) -> Option<T> {
     tokio::pin!(work);
     loop {
@@ -465,11 +507,10 @@ async fn until_interrupted<T>(
                 // The turn that runs is the one of the chapter: it stops, and the full history
                 // answers in its place, before whatever else is queued.
                 Some(Command::Full) => {
-                    queued.push_front(Queued::Full);
+                    queued.push_front(Queued::Full { cut: true });
                     break None;
                 }
-                Some(Command::Permission { id, answer }) => desk.answer(&id, answer),
-                Some(command) => match Queued::taking(command, prompts).await {
+                Some(command) => match Queued::taking(command, routes).await {
                     Ok(next) => queued.extend(next),
                     Err(Closed) => *commands_open = false,
                 },
@@ -534,7 +575,7 @@ async fn rest(
 async fn run_session(
     mut session: Session,
     mut commands: mpsc::Receiver<Command>,
-    desk: Desk,
+    routes: Routes,
     start: Option<Opening>,
     checkout: Option<CheckoutWatch>,
 ) {
@@ -543,7 +584,7 @@ async fn run_session(
     }
     let mut queued = VecDeque::new();
     let mut commands_open = true;
-    let prompts = session.prompts.clone();
+    let prompts = routes.prompts.clone();
     // At work but while it waits for a prompt: the background reaped under memory pressure only
     // once every session of the tree has been idle long enough.
     let mut working = session.tools.background().map(Background::working);
@@ -562,8 +603,7 @@ async fn run_session(
             &mut commands,
             &mut queued,
             &mut commands_open,
-            &desk,
-            &prompts,
+            &routes,
         )
         .await;
     }
@@ -577,11 +617,7 @@ async fn run_session(
                 Ok(Waited::Command(None)) => return,
                 Ok(Waited::Command(Some(command))) => match command {
                     Command::Interrupt => continue,
-                    Command::Permission { id, answer } => {
-                        desk.answer(&id, answer);
-                        continue;
-                    }
-                    command => match Queued::taking(command, &prompts).await {
+                    command => match Queued::taking(command, &routes).await {
                         Ok(Some(next)) => next,
                         Ok(None) => continue,
                         Err(Closed) => return,
@@ -601,6 +637,7 @@ async fn run_session(
                     Ok(None) => continue,
                     Err(Closed) => return,
                 };
+                routes.snapshots.begin_turn();
                 match session.check_images(&images) {
                     Err(message) => Some(Ok(session.error(ErrorKind::InvalidRequest, message))),
                     Ok(()) => {
@@ -610,8 +647,7 @@ async fn run_session(
                             &mut commands,
                             &mut queued,
                             &mut commands_open,
-                            &desk,
-                            &prompts,
+                            &routes,
                         )
                         .await;
                         match checked {
@@ -633,8 +669,7 @@ async fn run_session(
                                     &mut commands,
                                     &mut queued,
                                     &mut commands_open,
-                                    &desk,
-                                    &prompts,
+                                    &routes,
                                 )
                                 .await
                             }
@@ -664,8 +699,7 @@ async fn run_session(
                     &mut commands,
                     &mut queued,
                     &mut commands_open,
-                    &desk,
-                    &prompts,
+                    &routes,
                 )
                 .await
             }
@@ -685,8 +719,7 @@ async fn run_session(
                     &mut commands,
                     &mut queued,
                     &mut commands_open,
-                    &desk,
-                    &prompts,
+                    &routes,
                 )
                 .await
             }
@@ -697,12 +730,12 @@ async fn run_session(
                     &mut commands,
                     &mut queued,
                     &mut commands_open,
-                    &desk,
-                    &prompts,
+                    &routes,
                 )
                 .await
             }
             Queued::Context => Some(Ok(session.context_event())),
+            Queued::Undo => Some(Ok(routes.snapshots.undo().await)),
             Queued::Autocompact(setting) => {
                 session.set_autocompact(setting);
                 Some(Ok(Event::ContextChanged {
@@ -726,18 +759,21 @@ async fn run_session(
                 session.set_effort(effort).await;
                 continue;
             }
-            Queued::Full => match session.go_full().await {
+            Queued::Full { cut } => match session.go_full().await {
                 Err(Closed) => return,
                 Ok(Some(error)) => Some(Ok(error)),
                 Ok(None) => {
+                    // A turn cut to be asked again keeps the snapshot it took.
+                    if !cut {
+                        routes.snapshots.begin_turn();
+                    }
                     turn = true;
                     until_interrupted(
                         session.run_turn(),
                         &mut commands,
                         &mut queued,
                         &mut commands_open,
-                        &desk,
-                        &prompts,
+                        &routes,
                     )
                     .await
                 }
