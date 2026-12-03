@@ -225,7 +225,7 @@ pub struct Cli {
     #[arg(long, value_enum, value_name = "TARGET", default_value_t)]
     pub permission_prompts: PermissionPrompts,
 
-    /// Required by `--output-format stream-json`, as in Claude Code
+    /// Override verbose mode setting from config
     #[arg(long)]
     pub verbose: bool,
 

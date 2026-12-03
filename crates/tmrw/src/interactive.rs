@@ -143,6 +143,7 @@ pub async fn run(
         .with_files(FileIndex::start(PathBuf::from(&info.cwd)))
         .with_lang(interface.lang)
         .with_theme(interface.theme)
+        .with_verbose(options.verbose() || interface.verbose)
         .with_keymap(interface.keymap)
         .with_shell(harness.shell())
         .with_commands(harness.commands())

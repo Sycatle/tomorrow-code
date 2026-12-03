@@ -390,6 +390,8 @@ pub struct Conversation {
     turns: Vec<Turn>,
     /// The turns before this one are folded, or stay open for good.
     folded: usize,
+    /// The `verbose` setting, or `--verbose`: a turn that ended stays open.
+    verbose: bool,
     /// The first and the last call of the reads and searches in a row so far.
     exploring: Option<(usize, usize)>,
     /// The plan the model wrote last, while steps of it are left.
@@ -414,6 +416,7 @@ impl Conversation {
             hidden: Vec::new(),
             turns: Vec::new(),
             folded: 0,
+            verbose: false,
             exploring: None,
             plan: None,
             open: Open::Nothing,
@@ -528,7 +531,12 @@ impl Conversation {
         self.places[at] = Place::Heads(self.turns.len() - 1);
     }
 
-    /// Folds the turns that ended, but for one that failed.
+    /// Keeps the turns that end open, as the `verbose` setting of Claude Code does.
+    pub fn set_verbose(&mut self, verbose: bool) {
+        self.verbose = verbose;
+    }
+
+    /// Folds the turns that ended, but for one that failed, unless the session is verbose.
     fn fold(&mut self) {
         while let Some(turn) = self.turns.get(self.folded) {
             let (Some(head), Some(end)) = (turn.head, turn.end) else {
@@ -538,7 +546,7 @@ impl Conversation {
                 self.folded += 1;
                 continue;
             };
-            if turn.outcome != Outcome::Failed {
+            if turn.outcome != Outcome::Failed && !self.verbose {
                 self.set_folded(self.folded, head, end, true);
             }
             self.folded += 1;

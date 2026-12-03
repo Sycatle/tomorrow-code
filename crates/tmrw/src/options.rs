@@ -93,6 +93,7 @@ pub struct RunOptions {
     plugin_dir: Vec<PathBuf>,
     plugin_url: Vec<String>,
     add_dir: Vec<PathBuf>,
+    verbose: bool,
 }
 
 impl RunOptions {
@@ -181,6 +182,7 @@ impl RunOptions {
             agents: cli.agents,
             plugin_dir: cli.plugin_dir,
             plugin_url: cli.plugin_url,
+            verbose: cli.verbose,
             add_dir: cli.add_dir,
         })
     }
@@ -439,6 +441,11 @@ impl RunOptions {
 
     pub fn plugin_dir(&self) -> &[PathBuf] {
         &self.plugin_dir
+    }
+
+    /// `--verbose`: over the `verbose` setting.
+    pub fn verbose(&self) -> bool {
+        self.verbose
     }
 
     pub fn plugin_url(&self) -> &[String] {

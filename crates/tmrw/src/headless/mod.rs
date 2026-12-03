@@ -233,7 +233,7 @@ pub async fn run(
             };
             // Ctrl-C ends the run through the same way out: `SessionEnd` hooks, MCP servers.
             tokio::select! {
-                code = drive(options, &harness, &info, connection, job, out, err) => code.unwrap_or(1),
+                code = drive_all(options, &harness, &info, connection, job, out, err) => code.unwrap_or(1),
                 _ = tokio::signal::ctrl_c() => 130,
             }
         }
@@ -259,6 +259,31 @@ fn show_warnings(err: &mut impl Write, warnings: &[String]) -> io::Result<()> {
     warnings
         .iter()
         .try_for_each(|warning| writeln!(err, "Warning: {warning}"))
+}
+
+/// Runs the job; with `--output-format json --verbose`, as Claude Code, prints every message of
+/// the run, as `stream-json` gives them, in one JSON array instead of the result alone.
+async fn drive_all(
+    options: &RunOptions,
+    harness: &Harness,
+    info: &SessionInfo,
+    connection: Connection,
+    mut job: Job,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<i32> {
+    if job.turns.format != OutputFormat::Json || !options.verbose() {
+        return drive(options, harness, info, connection, job, out, err).await;
+    }
+    job.turns.format = OutputFormat::StreamJson;
+    let mut lines = Vec::new();
+    let code = drive(options, harness, info, connection, job, &mut lines, err).await?;
+    let messages = String::from_utf8_lossy(&lines)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect::<Vec<_>>();
+    emit(out, &Value::Array(messages))?;
+    Ok(code)
 }
 
 async fn drive(

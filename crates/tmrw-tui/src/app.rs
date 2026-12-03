@@ -453,6 +453,13 @@ impl App {
         }
     }
 
+    /// The `verbose` setting, or `--verbose`: the turns that end stay open.
+    #[must_use]
+    pub fn with_verbose(mut self, verbose: bool) -> Self {
+        self.conversation.set_verbose(verbose);
+        self
+    }
+
     /// Paints the screen with `theme`.
     #[must_use]
     pub fn with_theme(mut self, theme: Theme) -> Self {

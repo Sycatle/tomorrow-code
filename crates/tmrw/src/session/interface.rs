@@ -20,6 +20,8 @@ pub struct Interface {
     pub theme: Theme,
     pub keymap: Keymap,
     pub status_command: Option<StatusCommand>,
+    /// `verbose` of `~/.claude.json`: the turns that end stay open on the screen.
+    pub verbose: bool,
     /// What could not be read: a file that is not JSON, a key that is not one, an unknown theme.
     pub warnings: Vec<String>,
 }
@@ -104,11 +106,18 @@ impl Interface {
             trust,
             &mut warnings,
         );
+        let verbose = claude
+            .global
+            .as_deref()
+            .and_then(|global| read_json(global).ok().flatten())
+            .and_then(|file| file.get("verbose")?.as_bool())
+            .unwrap_or(false);
         Self {
             lang,
             theme,
             keymap,
             status_command,
+            verbose,
             warnings,
         }
     }
@@ -121,6 +130,7 @@ impl Interface {
             theme: Theme::default(),
             keymap: Keymap::default(),
             status_command: None,
+            verbose: false,
             warnings: Vec::new(),
         }
     }
