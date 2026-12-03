@@ -34,6 +34,9 @@ commandes lourdes passent sous `nice`.
   (`parity: …`, `Reste: …`). Une synchro d'après `git log` les met à jour à la clôture de phase ; les totaux
   sortent de `docs/parity-totals.sh`.
 - **Commits et PR :** jamais de ligne `Co-Authored-By` ni d'attribution Claude.
+- **TUI → web :** une PR du TUI livre le web dans la même PR (en livraison directe : le même lot). Le test de
+  liaison `crates/tmrw/tests/web_bindings.rs` échoue si une variante de `tmrw_core::Command` manque à
+  `web/app/src/core/bindings.ts`.
 
 ## `bench/perf.sh`, en clôture de phase
 

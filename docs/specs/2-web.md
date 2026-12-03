@@ -5,7 +5,7 @@ status: draft
 size: L
 paths: ["web/**"]
 parent: 1
-updated: 2026-11-30
+updated: 2026-12-03
 ---
 
 # Client web tmrw
@@ -29,9 +29,22 @@ foi, et l'écart va dans « Écarts connus » (§ 10) jusqu'à correction.
   exigé : les pages de pilotage (Vue, Objectifs, Capacité, Journal, PR, Code) restent propres au web.
   - Toute action est une commande du core. Un test échoue si une commande du TUI n'a pas sa liaison web ; une PR
     qui ajoute une fonction au TUI la livre dans le web dans la même PR.
+  - **Contrat des commandes de session** (décidé le 2026-12-03) : la commande du core passe telle quelle,
+    `Command::Session { session, command }` de `tmrw-web-types` la transporte sans traduction (aucun doublon web).
+    `ts-rs` est dérivé sur `tmrw_core::Command` derrière la feature `ts` de `tmrw-core`. Côté front,
+    `web/app/src/core/bindings.ts` est un `Record` exhaustif sur le `type` des commandes, qui nomme le geste web de
+    chacune : une variante sans entrée est une erreur de typage. Un test Rust de la crate `tmrw` fait un `match`
+    exhaustif des variantes de `Command` et échoue si l'une n'a pas d'entrée dans `bindings.ts`. Les actions d'hôte du
+    TUI (`Switch` : resume, clear, modèle ; login, config) suivent la même règle dès qu'elles sont des commandes du
+    protocole du daemon.
+  - **Inventaire :** la matrice « TUI → web » de `docs/parity.md` liste chaque fonction du TUI, les données du core
+    qui la portent, sa forme web et son état.
+  - **Touches** (décidé le 2026-12-03) : touches uniques hors du champ de saisie, mêmes lettres que le TUI à
+    l'intérieur des vues (détail § 5.6). Rien n'entre en conflit avec le navigateur.
 - **Stack** (cadrée le 2026-11-30) :
   - **Serveur :** Rust, `axum` sur le runtime tokio du core, dans une crate `tmrw-web` que le daemon
-    appelle. Écoute sur 127.0.0.1 avec un jeton par client ; téléphone par Tailscale ou tunnel SSH.
+    appelle. Écoute sur 127.0.0.1 seulement, port fixe réglable (`web.port`) ; chaque appareil est appairé et
+    porte un cookie d'appareil (§ 5.15) ; téléphone par Tailscale ou tunnel SSH.
   - **Front :** TypeScript et Solid, compilé par Vite et embarqué dans le binaire (`rust-embed`). Un
     seul binaire, sans CDN. Les jetons de `style.css` sont repris, sans Tailwind. Solid parce que sa
     réactivité fine applique un delta au seul nœud concerné (50 sessions en direct, frappe ≤ 16 ms).
@@ -200,8 +213,12 @@ de tickets ou non. Sans ticket, une livraison est une branche ou une PR dont les
     d'élargir : « 12 fusions vertes acceptées sans retouche : je fusionne seul ? » ;
   - la réponse est oui ou non ;
   - ce qui a été appris s'affiche (« Appris : … ») et se révoque d'un clic.
-- **Modes de permission d'une session :** Demander, Auto (un juge tranche) ou Plan. Ce sont les modes du
-  moteur (ceux de Claude Code), distincts du niveau d'autonomie qui les choisit par défaut.
+- **Modes de permission d'une session :** ceux du core, dans les mots de Claude Code : défaut (« manual mode »),
+  acceptEdits, plan, bypassPermissions, et auto quand le juge décide. Ils sont distincts du niveau d'autonomie.
+- **Au lancement** (décidé le 2026-12-03) : une session web part dans `permissions.defaultMode`, comme le TUI, et la
+  pastille de mode propose les modes du core. La pastille Autonomie et les trois niveaux ci-dessus restent masqués
+  jusqu'à l'inbox (phase 3) et au moteur (phase 4), qui leur donnent un sens : aucune correspondance provisoire
+  entre niveau et mode.
 
 ### 3.6 Comptes et capacité
 
@@ -242,13 +259,17 @@ de tickets ou non. Sans ticket, une livraison est une branche ou une PR dont les
 
 ### 3.9 Portée des réglages
 
-- **Chaîne cible :** utilisateur → hôte → projet → objectif → session. La valeur la plus proche gagne.
-- **Affichage :** chaque réglage dit « hérité de X » ou « modifié ici · rétablir ».
-- **Stockage :**
-  - global : `~/.config/tmrw/config.toml` ;
-  - projet : `<projet>/.tmrw/config.toml` ;
-  - objectif : `[objectif.<id>]` dans le fichier du projet.
-- La vue « Fichier » montre le TOML des seules valeurs modifiées à la portée choisie.
+- **Portées servies** (décidé le 2026-12-03) : celles de `/config`, qui existent déjà : utilisateur → projet →
+  local. La valeur la plus proche gagne. Hôte, objectif et session s'ajoutent quand le remote et les objectifs
+  existent (chaîne cible : utilisateur → hôte → projet → objectif → session).
+- **Affichage :** chaque réglage dit « hérité de X » ou « modifié ici · rétablir ». Le schéma est celui de
+  `tmrw-config`, le même que `/config`.
+- **Stockage, en JSONC :**
+  - utilisateur : `~/.config/tmrw/tmrw.jsonc` ;
+  - projet : `<projet>/.tmrw/tmrw.jsonc` ;
+  - local (personnel, hors git) : `<projet>/.tmrw/tmrw.local.jsonc`.
+- La vue « Fichier » montre le JSONC de la portée choisie. L'écriture passe par le code de `/config`, qui garde
+  les commentaires.
 
 ## 4. Navigation
 
@@ -470,22 +491,31 @@ La page répond à : que fait l'agent, ça avance, comment le réorienter ou l'a
   - worktree, journal, hôte, ticket.
 - **Démarrage :**
   - une session lancée depuis la Vue ou depuis Nouvelle session s'ouvre sur sa demande ;
-  - en Équilibré, ses questions de cadrage partent dans T'attend ;
-  - sinon, un plan éditable s'affiche avant l'exécution.
+  - elle part dans `permissions.defaultMode` (§ 3.5) ; en mode plan, le plan s'affiche pour approbation avant
+    l'exécution ;
+  - en Équilibré, ses questions de cadrage partent dans T'attend (quand l'autonomie existe, § 3.5).
+- **Touches** (décidé le 2026-12-03, mêmes lettres que le TUI) :
+  - hors du champ de saisie : `o` ouvre le récit en mode inspection (Ctrl-O du TUI), `t` le plan et l'équipe
+    (Ctrl-T), Échap Échap le rewind ;
+  - dans l'inspection : j/k, `[` `]` (tours), n/N (échecs), Entrée (replier ou déplier), `e` (fichier à sa ligne
+    dans Code), `y` (copier), `r` (relancer le prompt du tour), `d` (revue du tour) ;
+  - la file stricte passe par Alt-Entrée et par le bouton « Mettre en file » ;
+  - une barre d'aide en pied liste les touches du contexte.
 
 ### 5.7 Nouvelle session
 
 - Page centrée façon accueil de chat : « Bonsoir. On attaque quoi ? ».
 - Le **même composant de saisie** que la Vue, déplié.
-- **Pastilles :** Projet, Objectif, Autonomie (défaut du projet, dérogeable pour la session), Compte
-  (auto = Router).
+- **Pastilles :** Projet, Objectif, Mode (modes du core, `permissions.defaultMode` par défaut), Compte
+  (auto = Router). La pastille Autonomie (défaut du projet, dérogeable pour la session) revient avec l'inbox et le
+  moteur (§ 3.5).
 - **Menu « plus » :**
   - modèle et effort ;
   - « Arrêter au-delà de » (budget de la session) ;
   - worktree neuf ou branche courante ;
   - quand : maintenant, cette nuit ou après la session en cours du ticket.
-- **Ligne « ce qui va se passer » :** elle dit si le niveau d'autonomie est hérité ou propre à la
-  session. Si le plafond est atteint : « elle démarre dès qu'une place se libère ».
+- **Ligne « ce qui va se passer » :** elle dit le mode de départ, puis, quand l'autonomie existe, si son niveau
+  est hérité ou propre à la session. Si le plafond est atteint : « elle démarre dès qu'une place se libère ».
 - **Départs suggérés :** reprendre une session en pause, ticket en file, échec récent. Un clic remplit
   le champ sans lancer.
 - La page est gardée malgré la saisie de la Vue : c'est le point d'entrée « Lancer » sur téléphone, et
@@ -619,9 +649,17 @@ toujours globale.
   - nettoyage des worktrees de sessions fusionnées ;
   - un hôte hors ligne garde ses sessions en pause, sans rien perdre ;
   - ajout par `tmrw daemon --join` et un code à 6 chiffres.
-- **Appareils :**
-  - appairage par QR code à usage unique, valable 5 min (`tmrw web pair` sans écran) ;
-  - révocation d'un appareil, sauf de l'appareil courant.
+- **Appareils** (authentification décidée le 2026-12-03) :
+  - `tmrw web` ouvre `http://127.0.0.1:<port>/pair#<code>` : lien d'appairage à usage unique, valable 5 min ;
+  - le téléphone suit le même chemin par QR code (`tmrw web pair` dans le terminal, ou ici) ;
+  - le code s'échange contre un jeton d'appareil de 256 bits posé en cookie `HttpOnly`, `SameSite=Strict`,
+    `Secure` hors localhost ; le même cookie sert pour fetch, SSE et WebSocket, toujours avec vérification
+    d'`Origin` et de `Host` (localhost, 127.0.0.1, plus `web.allowedHosts`), sans CORS ; 401 sinon, et le front
+    montre la page d'appairage ;
+  - le daemon ne garde que le haché du jeton (SHA-256), avec nom, type d'appareil, date d'ajout et dernier usage,
+    en 0600 dans `~/.local/share/tmrw/devices.json` ;
+  - pas d'expiration : l'appareil vit jusqu'à sa révocation, possible pour tout appareil sauf le courant ; elle
+    coupe ses flux ouverts.
 - **Maintenance :**
   - mise à jour au repos, sans couper les terminaux ;
   - sauvegarde nocturne du journal, vérifiée ;
@@ -674,6 +712,9 @@ Chaque page prévoit cinq états :
 - **erreur du daemon :** bandeau, données conservées, « Réessayer » ;
 - **hors ligne :** bandeau, dernier état grisé, actions désactivées, reconnexion automatique ;
 - **charge extrême :** 50 sessions, 36 décisions, 30 jours d'historique.
+
+Une page dont la donnée vient d'un autre chantier montre son état vide, avec une ligne qui nomme ce qui
+l'activera (décidé le 2026-12-03) : `tmrw-web` ne sert que ce que le core et le journal savent.
 
 Dans les maquettes, ces états se simulent par `?etat=chargement|vide|erreur|hors-ligne|charge` ou depuis
 la palette.
@@ -830,7 +871,9 @@ sont dans `web/mockups/archive/`.
   deltas JSON compacts `{seq, topic, op}`, un flux par client, filtré par contexte côté serveur. Coupure ou
   onglet caché : reprise par `Last-Event-ID`, sinon nouvel instantané.
 - **Faux serveur :** Node/TS dans `web/app/dev`, données reprises de `data.js`, scénarios rejouables (50
-  sessions, 36 décisions, hors ligne, erreur, latence et coupures injectées). Remplacé par `tmrw-web`.
+  sessions, 36 décisions, hors ligne, erreur, latence et coupures injectées). Gardé comme banc d'essai (décidé le
+  2026-12-03) : il sert `pnpm dev`, `pnpm e2e:load` et `pnpm bench`, n'est jamais servi par le binaire, et suit le
+  contrat généré, qui casse le typage s'il diverge. Le binaire sert `tmrw-web`, avec les seules données réelles.
 - **Outillage :** pnpm, Biome (lint et format), Vitest, `scripts/budget.ts`. Pas de Playwright : tests e2e et
   latences avec Obscura (CDP). Spike W0 (Obscura 0.2.7) : il exécute l'app Solid, les flux SSE, le proxy Vite,
   la mise en page (`getBoundingClientRect`), les styles calculés et les captures. Il ne fournit ni entrées
