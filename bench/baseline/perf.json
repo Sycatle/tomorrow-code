@@ -326,7 +326,7 @@
     "idle_server_kib": 256.0,
     "client_kib": 80.64,
     "slow_growth_kib": 192.0,
-    "resynced": 0.0
+    "resynced": 1.0
   },
   "daemon": {
     "sessions": 50,

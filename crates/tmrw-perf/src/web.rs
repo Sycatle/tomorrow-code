@@ -151,10 +151,7 @@ pub fn run_point() -> Result<WebFootprint, String> {
 
 /// A client resuming from a `seq` the backend no longer holds is told to take a snapshot.
 fn resync_seen(address: SocketAddr, token: &str) -> Result<bool, String> {
-    let mut stream = open_clients(address, token, 1, "/api/events?since=0")?
-        .pop()
-        .ok_or("no stream")?;
-    let mut seen = Vec::new();
+    let (mut stream, mut seen) = open_client(address, token, "/api/events?since=0")?;
     let mut chunk = [0; 512];
     while !String::from_utf8_lossy(&seen).contains("event: resync") {
         match stream.read(&mut chunk) {
@@ -172,33 +169,40 @@ fn open_clients(
     path: &str,
 ) -> Result<Vec<TcpStream>, String> {
     (0..count)
-        .map(|_| {
-            let mut stream = TcpStream::connect(address).map_err(|error| error.to_string())?;
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .map_err(|error| error.to_string())?;
-            stream
-                .write_all(
-                    format!(
-                        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: tmrw_device={token}\r\n\r\n"
-                    )
-                    .as_bytes(),
-                )
-                .map_err(|error| error.to_string())?;
-            let mut seen = Vec::new();
-            let mut chunk = [0; 512];
-            while !String::from_utf8_lossy(&seen).contains(": open") {
-                let read = stream
-                    .read(&mut chunk)
-                    .map_err(|error| format!("event stream did not open: {error}"))?;
-                if read == 0 {
-                    return Err("event stream closed before it opened".into());
-                }
-                seen.extend_from_slice(&chunk[..read]);
-            }
-            Ok(stream)
-        })
+        .map(|_| open_client(address, token, path).map(|(stream, _)| stream))
         .collect()
+}
+
+/// One client on `path`, with what it read up to and including `: open`.
+fn open_client(
+    address: SocketAddr,
+    token: &str,
+    path: &str,
+) -> Result<(TcpStream, Vec<u8>), String> {
+    let mut stream = TcpStream::connect(address).map_err(|error| error.to_string())?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .map_err(|error| error.to_string())?;
+    stream
+        .write_all(
+            format!(
+                "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: tmrw_device={token}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .map_err(|error| error.to_string())?;
+    let mut seen = Vec::new();
+    let mut chunk = [0; 512];
+    while !String::from_utf8_lossy(&seen).contains(": open") {
+        let read = stream
+            .read(&mut chunk)
+            .map_err(|error| format!("event stream did not open: {error}"))?;
+        if read == 0 {
+            return Err("event stream closed before it opened".into());
+        }
+        seen.extend_from_slice(&chunk[..read]);
+    }
+    Ok((stream, seen))
 }
 
 async fn settle() {
