@@ -775,6 +775,22 @@ impl SessionHost for Switcher {
             .map_err(|error| format!("cannot write the journal: {error}"))
     }
 
+    fn fork(&self, id: &str, prompt: &str) -> Result<String, String> {
+        let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
+        let paths = crate::daemon::DaemonPaths::from_dirs(&dirs, None);
+        let (id, prompt) = (id.to_owned(), prompt.to_owned());
+        // The screen runs inside a runtime: the call goes through the daemon on its own thread.
+        std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| error.to_string())?
+                .block_on(crate::daemon::sessions::fork_off(&paths, &id, Some(&prompt)))
+        })
+        .join()
+        .map_err(|_| "the fork panicked".to_owned())?
+    }
+
     fn title(&self, id: &str) -> Option<String> {
         let journal = Journal::open(&self.inner.journal).ok()?;
         [TitleKind::Custom, TitleKind::Ai]

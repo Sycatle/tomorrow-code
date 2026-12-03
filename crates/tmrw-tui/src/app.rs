@@ -1186,6 +1186,11 @@ impl App {
         self.host.clone()
     }
 
+    /// The id of the session on the screen.
+    pub(crate) fn session_id(&self) -> &str {
+        &self.header.session_id
+    }
+
     /// Asks to go to another session; the loop of the screen does it.
     pub(crate) fn request(&mut self, switch: Switch) {
         self.switch = Some(switch);

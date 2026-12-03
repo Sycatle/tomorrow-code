@@ -185,6 +185,15 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         Err("/rename is not available in this session.".to_owned())
     }
 
+    /// Copies the session `id` into a new background session that starts with `prompt`, and
+    /// returns its id (`/fork`).
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn fork(&self, _id: &str, _prompt: &str) -> Result<String, String> {
+        Err("/fork is not available in this session.".to_owned())
+    }
+
     /// The title the session `id` was given, by the person or else by the small model.
     fn title(&self, _id: &str) -> Option<String> {
         None

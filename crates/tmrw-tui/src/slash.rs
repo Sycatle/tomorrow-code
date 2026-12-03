@@ -44,6 +44,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Resume,
     &Rename,
     &Branch,
+    &Fork,
     &Cost,
     &Usage,
     &Status,
@@ -1388,15 +1389,39 @@ impl SlashCommand for Branch {
         "create a branch of the current conversation at this point"
     }
 
-    fn aliases(&self) -> &'static [&'static str] {
-        &["fork"]
-    }
-
     fn run(&self, app: &mut App, args: &str) {
         if app.refuses_to_switch("/branch") {
             return;
         }
         app.request(Switch::Branch(args.to_owned()));
+    }
+}
+
+/// `/fork [prompt]`: copies the conversation into a new background session that starts with the
+/// prompt, and goes on here.
+struct Fork;
+
+impl SlashCommand for Fork {
+    fn name(&self) -> &'static str {
+        "fork"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Copy this conversation into a new background session and keep working here"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        let Some(host) = app.host() else {
+            app.notice(Level::Warning, "/fork is not available in this session.");
+            return;
+        };
+        match host.fork(app.session_id(), args) {
+            Ok(id) => {
+                let short = &id[..id.len().min(8)];
+                app.notice(Level::Info, format!("Forked into background session {short}: tmrw attach {short}"));
+            }
+            Err(message) => app.notice(Level::Error, message),
+        }
     }
 }
 

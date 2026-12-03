@@ -312,6 +312,31 @@ pub async fn hand_off(
         .map_err(|error| error.to_string())
 }
 
+/// `/fork [prompt]`: a copy of the session `from` as of now starts in a worker of the daemon
+/// under a new id, and the prompt reaches it as its first message. `from` goes on where it is.
+///
+/// # Errors
+/// The daemon refuses the worker, or cannot be started.
+pub async fn fork_off(paths: &DaemonPaths, from: &str, prompt: Option<&str>) -> Result<String, String> {
+    let mut client = ensure(paths).await?;
+    let id = crate::session::uuid();
+    let launch = Launch {
+        id: id.clone(),
+        name: None,
+        cwd: std::env::current_dir().unwrap_or_default(),
+        exe: std::env::current_exe().unwrap_or_default(),
+        args: worker_args(std::env::args().skip(1), None),
+        prompt: prompt.map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned),
+        env: std::env::vars().filter(|(name, _)| name != "TMRW_JOB_ID").collect(),
+        resume_from: Some(from.to_owned()),
+    };
+    client
+        .call(super::protocol::JOB_SPAWN, json!(launch))
+        .await
+        .map(|_| id)
+        .map_err(|error| error.to_string())
+}
+
 /// Stops the background session `id` that runs this process.
 pub async fn stop_own(paths: &DaemonPaths, id: &str) {
     let _ = call(paths, super::protocol::JOB_STOP, json!({ "target": id })).await;
