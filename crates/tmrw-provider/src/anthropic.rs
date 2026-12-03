@@ -437,13 +437,24 @@ impl Inner {
     ) -> Result<Opened, Failure> {
         let name = account.map_or("", |(_, account)| account.name.as_str());
         let mut refused = self.refused_by(name);
-        let mut declined: Vec<Feature> = wanted(request)
+        let mut request = request.clone();
+        let mut declined: Vec<Feature> = wanted(&request)
             .into_iter()
             .filter(|feature| refused.contains(feature))
             .collect();
         loop {
-            match self.send_once(request, credential, account, &refused).await {
+            match self.send_once(&request, credential, account, &refused).await {
                 Ok((response, turn, quota)) => return Ok((response, turn, declined, quota)),
+                Err(Failure { error, .. })
+                    if undecryptable_search(&error.message)
+                        && let Some(stripped) = without_web_searches(&request) =>
+                {
+                    tracing::warn!(
+                        target: "tmrw_provider::context",
+                        "the API cannot read an earlier web search: sent again without them"
+                    );
+                    request = Arc::new(stripped);
+                }
                 Err(Failure {
                     declined: Some(feature),
                     ..
@@ -555,6 +566,42 @@ impl Inner {
             declined,
         })
     }
+}
+
+/// The API refused the request because it cannot decrypt the `encrypted_content` of an earlier
+/// web search result (another key, another account or an expired result).
+fn undecryptable_search(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("encrypted_content")
+        || (message.contains("web_search") && message.contains("decrypt"))
+}
+
+/// `request` without the web searches of its history, the calls and their results, or `None`
+/// when it holds none (Claude Code's `[web-search-strip]`).
+fn without_web_searches(request: &Request) -> Option<Request> {
+    let searched = |block: &crate::ContentBlock| match block {
+        crate::ContentBlock::ServerToolUse { name, .. } => name == "web_search",
+        crate::ContentBlock::WebSearchToolResult { .. } => true,
+        _ => false,
+    };
+    let messages = request.messages.messages();
+    if !messages
+        .iter()
+        .any(|message| message.message().content.iter().any(searched))
+    {
+        return None;
+    }
+    let kept: Transcript = messages
+        .iter()
+        .filter_map(|message| {
+            let recorded = crate::shared::Recorded::new(message.message());
+            recorded.without(searched).map(|kept| kept.into_shared())
+        })
+        .collect();
+    Some(Request {
+        messages: kept,
+        ..request.clone()
+    })
 }
 
 fn failed(error: ProviderError) -> Failure {
