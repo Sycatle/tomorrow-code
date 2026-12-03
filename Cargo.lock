@@ -4163,6 +4163,7 @@ dependencies = [
  "tmrw-hooks",
  "tmrw-policy",
  "tmrw-provider",
+ "tmrw-repl",
  "tmrw-tools",
  "tokio",
  "ts-rs",

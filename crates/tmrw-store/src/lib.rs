@@ -11,6 +11,7 @@ mod route;
 mod stagnation;
 mod transfer;
 mod work;
+mod workflow;
 mod writer;
 
 use std::path::Path;
@@ -1253,6 +1254,7 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     conn.execute_batch(stagnation::SCHEMA)?;
     conn.execute_batch(graph::SCHEMA)?;
     conn.execute_batch(mission::SCHEMA)?;
+    conn.execute_batch(workflow::SCHEMA)?;
     migrate(&mut conn)?;
     Ok(conn)
 }
