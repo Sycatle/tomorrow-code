@@ -12,6 +12,8 @@ pub(super) struct Line {
     pub ticket: Ticket,
     /// The first line of its text, normalized: what a `git log -p` of the file shows of it.
     pub first_line: String,
+    /// Its line in the file, from 0.
+    pub at: usize,
 }
 
 /// Reads `text` into its objectives and ticket lines, in their order.
@@ -40,7 +42,7 @@ pub(super) fn parse(text: &str) -> (Vec<Objective>, Vec<Line>) {
             lines.push(line);
         };
 
-    for raw in text.lines() {
+    for (at, raw) in text.lines().enumerate() {
         let trimmed = raw.trim_start();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
             fence = !fence;
@@ -81,6 +83,7 @@ pub(super) fn parse(text: &str) -> (Vec<Objective>, Vec<Line>) {
                 done,
                 text: rest.trim().to_owned(),
                 first_line: normalize(rest),
+                at,
                 objective: objective.clone(),
                 section: section.clone(),
             });
@@ -113,6 +116,7 @@ struct Pending {
     done: bool,
     text: String,
     first_line: String,
+    at: usize,
     objective: Option<String>,
     section: Option<String>,
 }
@@ -157,6 +161,7 @@ impl Pending {
             Line {
                 ticket,
                 first_line: self.first_line,
+                at: self.at,
             },
         )
     }

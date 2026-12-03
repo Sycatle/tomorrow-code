@@ -94,6 +94,10 @@ pub struct Cli {
     #[arg(long)]
     pub fork_session: bool,
 
+    /// Work on a ticket of the project's backlog (`#87`): the session is linked to it
+    #[arg(long, value_name = "REF")]
+    pub ticket: Option<String>,
+
     /// Keep the session out of the journal on disk: it cannot be resumed once tmrw exits
     #[arg(long, alias = "ephemeral")]
     pub no_session_persistence: bool,

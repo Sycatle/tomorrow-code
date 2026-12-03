@@ -287,6 +287,9 @@ impl Harness {
         };
         let opened = plan.open(&env, &boards)?;
         let session_id = opened.id;
+        if let Some(ticket) = options.ticket() {
+            link_ticket(&env, &session_id, ticket);
+        }
         if let Some(log) = crate::debug_log::DebugLog::get() {
             log.name_session(&session_id);
         }
@@ -1583,4 +1586,24 @@ fn skill_overrides(
             .iter()
             .filter_map(|settings| settings.get("skillOverrides")),
     )
+}
+
+/// Links the session to the ticket `--ticket` names, in the backlog of the project. A ticket
+/// that is not a reference, or a project without a backlog, links nothing.
+fn link_ticket(env: &Env, session_id: &str, ticket: &str) {
+    let Some(reference) = tmrw_work::TicketRef::parse(ticket.trim()) else {
+        return;
+    };
+    let Some(backlog) = tmrw_work::BacklogFile::locate(&env.cwd, None) else {
+        return;
+    };
+    let Ok(journal) = tmrw_store::Journal::open(&env.journal) else {
+        return;
+    };
+    let _ = journal.record_session_work(&tmrw_store::SessionWork {
+        session_id: session_id.to_owned(),
+        source: Some(tmrw_work::TicketSource::id(&backlog).to_owned()),
+        reference: Some(reference.to_string()),
+        objective: None,
+    });
 }
