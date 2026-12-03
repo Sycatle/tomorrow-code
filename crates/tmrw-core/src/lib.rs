@@ -61,7 +61,7 @@ pub use cost::{BudgetStage, TreeCost};
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use gauge::{Gauge, QuotaWindow, Severity, WindowPace};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
-pub use hooked::{ModelSwitch, PromptStop, SessionStart};
+pub use hooked::{ModelSwitch, PromptStop, SessionStart, SwitchCall};
 pub use inbox::{
     DEFAULT_DELAY, INBOX_PAGE, Inbox, InboxEntry, InboxKind, InboxPage, InboxState, InboxStore,
     Parked, SettledBy,

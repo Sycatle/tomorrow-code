@@ -911,6 +911,41 @@ impl Usage {
     }
 }
 
+/// What a model charges, in USD per million tokens, as `PreModelSwitch` hooks read it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pricing {
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: f64,
+    pub cache_write_5m: f64,
+    pub cache_write_1h: f64,
+}
+
+impl Pricing {
+    /// The list prices of `model`, `None` when they are unknown.
+    pub fn of(model: &str) -> Option<Self> {
+        let (input, output, cached) = list_prices(model)?;
+        let (short, long) = cache_write_prices(model);
+        Some(Self {
+            input,
+            output,
+            cache_read: input * cached,
+            cache_write_5m: input * short,
+            cache_write_1h: input * long,
+        })
+    }
+
+    /// What writing `tokens` to the cache costs, for the long lifetime or the short one.
+    pub fn cache_write_usd(&self, tokens: u64, long: bool) -> f64 {
+        let price = if long {
+            self.cache_write_1h
+        } else {
+            self.cache_write_5m
+        };
+        price * tokens as f64 / 1_000_000.0
+    }
+}
+
 impl Usage {
     /// What the cache saved, in USD, against the same call without a cache: the cached tokens read
     /// at their share of the input price instead of all of it, less the premium of the ones

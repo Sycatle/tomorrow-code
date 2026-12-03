@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::future::BoxFuture;
 use tmrw_context::{Environment, Family, Instructions, Profile};
 use tmrw_core::{
-    AgentConfig, ContextPolicy, Core, ModelSwitch, ReminderFactory, SessionId, SessionStart,
-    ToolFactory, ToolOutputBudget,
+    AgentConfig, ContextPolicy, Core, Event, ModelSwitch, ReminderFactory, SessionId, SessionStart,
+    SwitchCall, ToolFactory, ToolOutputBudget,
 };
 use tmrw_provider::{
     ANTHROPIC, COMPAT, ContentBlock, Effort, GEMINI, OPENAI, Provider, route, split_endpoint,
@@ -385,6 +385,8 @@ struct Inner {
     current: Mutex<Current>,
     titler: Arc<super::titles::Titler>,
     prompts: super::prompt_history::PromptHistory,
+    /// The last call to the model of the conversation on the screen, and when it ended.
+    last_call: Mutex<Option<(SwitchCall, std::time::Instant)>>,
 }
 
 /// The [`SessionHost`] of a harness.
@@ -415,6 +417,7 @@ impl Switcher {
     pub(super) fn new(setup: Setup) -> Self {
         Self {
             inner: Arc::new(Inner {
+                last_call: Mutex::new(None),
                 prompts: super::prompt_history::PromptHistory::new(
                     setup.journal.clone(),
                     setup.cwd.clone(),
@@ -446,6 +449,39 @@ impl Switcher {
     /// The core of the session the client starts on.
     pub(super) fn core(&self, model: &str, opening: Opening) -> Core {
         self.inner.template.core(model, opening)
+    }
+
+    /// `events`, with what each call to the model weighs noted on the way, for the hooks that
+    /// judge the cost of a model switch.
+    pub(super) fn watch(
+        &self,
+        mut events: tokio::sync::mpsc::Receiver<Event>,
+    ) -> tokio::sync::mpsc::Receiver<Event> {
+        let (sender, receiver) = tokio::sync::mpsc::channel(1024);
+        let inner = self.inner.clone();
+        tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                if let Event::CacheTurn { turn, .. } = &event {
+                    let long_ttl = turn.written_1h > 0
+                        || inner.template.context_policy.cache_ttl.session()
+                            == Some(tmrw_provider::PromptCacheTtl::OneHour);
+                    let call = SwitchCall {
+                        context_tokens: turn.read + turn.written + turn.input,
+                        warm: true,
+                        long_ttl,
+                    };
+                    *inner
+                        .last_call
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) =
+                        Some((call, std::time::Instant::now()));
+                }
+                if sender.send(event).await.is_err() {
+                    return;
+                }
+            }
+        });
+        receiver
     }
 
     /// The session on the screen.
@@ -517,6 +553,19 @@ struct Prepared {
 }
 
 impl Inner {
+    /// The last call to the model, its cache warm or not by the time that has gone since.
+    fn last_call(&self) -> Option<SwitchCall> {
+        let (call, at) = (*self
+            .last_call
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner))?;
+        let life = if call.long_ttl { 3600 } else { 300 };
+        Some(SwitchCall {
+            warm: at.elapsed().as_secs() < life,
+            ..call
+        })
+    }
+
     fn current(&self) -> std::sync::MutexGuard<'_, Current> {
         self.current.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -567,7 +616,8 @@ impl Inner {
         };
         let to = self.target(name)?;
         let from = self.current().model.clone();
-        Ok(ModelSwitch::new(&from, &to, name.trim()))
+        Ok(ModelSwitch::new(&from, &to, name.trim())
+            .map(|switch| switch.with_call(self.last_call())))
     }
 
     /// Opens a branch of the session `from` at its last message, and returns its id.
@@ -790,6 +840,10 @@ impl SessionHost for Switcher {
                 (None, None) => core,
             };
             let (commands, events) = core.open(SessionId(id.clone()), history);
+            let events = Switcher {
+                inner: inner.clone(),
+            }
+            .watch(events);
             let left = std::mem::replace(
                 &mut *inner.current(),
                 Current {

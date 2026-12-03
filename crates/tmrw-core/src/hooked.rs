@@ -41,6 +41,19 @@ pub struct ModelSwitch {
     to: String,
     /// The name the person gave: an alias such as `opus`, or a model id.
     requested: String,
+    /// What the conversation weighs and whether its cache is still warm, when a call was made.
+    call: Option<SwitchCall>,
+}
+
+/// The last call to the model, as `PreModelSwitch` hooks weigh the cost of a switch by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SwitchCall {
+    /// Input tokens of the call: what the new model would write to its own cache.
+    pub context_tokens: u64,
+    /// The cache of the call has not expired yet.
+    pub warm: bool,
+    /// The call wrote its end for an hour, not five minutes.
+    pub long_ttl: bool,
 }
 
 impl ModelSwitch {
@@ -50,7 +63,15 @@ impl ModelSwitch {
             from: from.to_owned(),
             to: to.to_owned(),
             requested: requested.to_owned(),
+            call: None,
         })
+    }
+
+    /// This switch, weighed by the last call to the model.
+    #[must_use]
+    pub fn with_call(mut self, call: Option<SwitchCall>) -> Self {
+        self.call = call;
+        self
     }
 
     /// The model the session switches to.
@@ -61,11 +82,40 @@ impl ModelSwitch {
     /// `fire` with the fields of the switch, its matchers comparing the model it switches to,
     /// without a `[1m]` suffix.
     pub fn describe(&self, fire: Fire) -> Fire {
-        fire.target(self.to.trim_end_matches("[1m]"))
+        let fire = fire
+            .target(self.to.trim_end_matches("[1m]"))
             .field("from_model", self.from.as_str())
             .field("to_model", self.to.as_str())
             .field("requested_model", self.requested.as_str())
-            .field("source", "command")
+            .field("source", "command");
+        let pricing = tmrw_provider::Pricing::of(&self.to);
+        let fire = match pricing {
+            Some(p) => fire.field(
+                "pricing",
+                serde_json::json!({
+                    "input_per_mtok": p.input,
+                    "output_per_mtok": p.output,
+                    "cache_read_per_mtok": p.cache_read,
+                    "cache_write_5m_per_mtok": p.cache_write_5m,
+                    "cache_write_1h_per_mtok": p.cache_write_1h,
+                }),
+            ),
+            None => fire,
+        };
+        let Some(call) = self.call else {
+            return fire;
+        };
+        let fire = fire
+            .field("context_tokens", call.context_tokens)
+            .field("prompt_cache_warm", call.warm)
+            .field("cache_ttl", if call.long_ttl { "1h" } else { "5m" });
+        match pricing {
+            Some(p) => fire.field(
+                "estimated_cache_write_usd",
+                p.cache_write_usd(call.context_tokens, call.long_ttl),
+            ),
+            None => fire,
+        }
     }
 }
 

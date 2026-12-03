@@ -1113,6 +1113,7 @@ impl Harness {
             .core(&model, opening)
             .with_session_start(start)
             .open(SessionId(session_id.clone()), opened.history);
+        let events = switcher.watch(events);
         // Only the screen shows the lines of a message as they come.
         let events = match audience {
             Audience::Terminal => {
