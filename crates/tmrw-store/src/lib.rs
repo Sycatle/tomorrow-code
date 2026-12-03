@@ -5,6 +5,7 @@
 //! retention come later.
 
 mod graph;
+mod mission;
 mod inbox;
 mod route;
 mod stagnation;
@@ -22,6 +23,7 @@ pub use tmrw_core::INTERRUPTED;
 use tmrw_core::{
     ContextEdit, Decision, JournaledEdit, JournaledMessage, SecurityEvent, SubagentEnd,
 };
+pub use mission::{Criterion, LedgerEntry, LedgerKind, MissionLedger, MissionReport};
 pub use graph::{NewNode, NodeId, NodeKind, NodeState, TaskGraph, TaskNode, TaskRun};
 pub use transfer::{EXPORT_VERSION, SessionFile};
 pub use work::{ObservedTicket, SessionWork, SessionsCost, TicketObservation};
@@ -1212,6 +1214,7 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     conn.execute_batch(route::SCHEMA)?;
     conn.execute_batch(stagnation::SCHEMA)?;
     conn.execute_batch(graph::SCHEMA)?;
+    conn.execute_batch(mission::SCHEMA)?;
     migrate(&mut conn)?;
     Ok(conn)
 }
@@ -1329,6 +1332,10 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
     if version < 19 {
         // The tables of the task graph are created with the schema.
         conn.pragma_update(None, "user_version", 19)?;
+    }
+    if version < 20 {
+        // The tables of the mission registry and ledger are created with the schema.
+        conn.pragma_update(None, "user_version", 20)?;
     }
     // `session_prs` is created with the schema.
     // `--continue` looks the sessions of a directory up, without the subagents.
