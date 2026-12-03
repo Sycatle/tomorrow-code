@@ -2,14 +2,15 @@
 //! asks for. Each says when the run must stop, and with which error.
 
 use serde_json::Value;
+use tmrw_core::TreeCost;
 use tmrw_provider::Usage;
 
-/// `--max-budget-usd`: what the API calls of the run have cost, subagents included, at the list
-/// prices of the model of each call (a price tier is judged on each call).
+/// `--max-budget-usd`: what the API calls of the run have cost, subagents and the calls made for
+/// them included, as the core counts the tree of the session ([`TreeCost`]), at the list prices
+/// of the model of each call.
 pub struct Budget {
     limit: f64,
     model: String,
-    spent_usd: f64,
 }
 
 impl Budget {
@@ -17,7 +18,6 @@ impl Budget {
         Self {
             limit,
             model: model.to_owned(),
-            spent_usd: 0.0,
         }
     }
 
@@ -27,14 +27,9 @@ impl Budget {
         Usage::default().call_cost_usd(&self.model).is_some()
     }
 
-    /// Counts a call to `model`; true once the run has cost the limit or more, as Claude Code
-    /// checks it after each call. A model without a known price costs nothing.
-    pub fn spend(&mut self, model: &str, usage: Usage) -> bool {
-        let Some(cost) = usage.call_cost_usd(model) else {
-            return false;
-        };
-        self.spent_usd += cost;
-        self.spent_usd >= self.limit
+    /// True once the run has cost the limit or more, as Claude Code checks it after each call.
+    pub fn reached(&self, cost: &TreeCost) -> bool {
+        cost.spent_usd() >= self.limit
     }
 
     /// The `errors` entry of the result.
@@ -125,20 +120,13 @@ mod tests {
 
     #[test]
     fn the_budget_is_reached_at_its_limit_and_never_without_a_price() {
-        let usage = Usage {
-            input_tokens: 1_000_000,
-            ..Usage::default()
-        };
-        let mut budget = Budget::new(0.5, "claude-sonnet-4-5");
+        let budget = Budget::new(0.5, "claude-sonnet-4-5");
         assert!(budget.priced());
-        assert!(budget.spend("claude-sonnet-4-5", usage));
+        assert!(!budget.reached(&TreeCost::new(0.49, None)));
+        assert!(budget.reached(&TreeCost::new(0.5, None)));
         assert_eq!(budget.error(), "Reached maximum budget ($0.5)");
         assert_eq!(budget.text(), "Error: Exceeded USD budget (0.5)");
-        let mut unpriced = Budget::new(0.5, "local-model");
-        assert!(!unpriced.priced());
-        assert!(!unpriced.spend("local-model", usage));
-        // A subagent's call is priced at its own model.
-        assert!(unpriced.spend("claude-sonnet-4-5", usage));
+        assert!(!Budget::new(0.5, "local-model").priced());
     }
 
     #[test]

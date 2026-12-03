@@ -19,6 +19,7 @@ use crate::allowed::AllowedTools;
 use crate::aside::Asides;
 use crate::checkout::{CheckoutWatch, Repository};
 use crate::context::{CachedTail, ContextBudget};
+use crate::cost::{BudgetStage, CostCounter, NOT_RUN};
 use crate::desk::Desk;
 use crate::effort::EffortState;
 use crate::fork::ForkBase;
@@ -112,6 +113,8 @@ pub struct Core {
     /// Where [`Command::Decide`] settles the decisions of the sessions this opens; `None`
     /// ignores it.
     inbox: Option<Inbox>,
+    /// The budget, in dollars, of each session this opens with its subagents; `None` sets none.
+    budget_usd: Option<f64>,
 }
 
 impl Core {
@@ -131,12 +134,21 @@ impl Core {
             skill_turns: None,
             forker: None,
             inbox: None,
+            budget_usd: None,
         }
     }
 
     /// The inbox the decisions of the sessions this opens wait in.
     pub fn with_inbox(mut self, inbox: Inbox) -> Self {
         self.inbox = Some(inbox);
+        self
+    }
+
+    /// The budget, in dollars at list prices, of each session this opens, subagents and the
+    /// calls made for it included: at 100 % the session concludes in a turn without tools, at
+    /// 120 % it stops.
+    pub fn with_budget(mut self, usd: Option<f64>) -> Self {
+        self.budget_usd = usd;
         self
     }
 
@@ -260,9 +272,16 @@ impl Core {
             config.context.as_deref(),
         )
         .cache_key();
-        let asides = Asides::new(config.provider.clone(), event_tx.clone(), id.clone());
+        let cost = CostCounter::new(self.budget_usd);
+        let asides = Asides::new(
+            config.provider.clone(),
+            event_tx.clone(),
+            id.clone(),
+            cost.clone(),
+        );
         let session = Session {
             spending: None,
+            cost: cost.clone(),
             asides: Some(asides.clone()),
             reminders: self
                 .reminders
@@ -319,7 +338,7 @@ impl Core {
         if let (Some(journal), Some(version)) = (&session.journal, &self.prompt_version) {
             tokio::spawn(journal.prompt_version(&session.id, version));
         }
-        let spending = Spending::new(session.id.clone(), session.events.clone());
+        let spending = Spending::new(session.id.clone(), session.events.clone(), cost);
         let session_prompts = session.prompts.clone();
         let background = session.tools.background().cloned();
         let session_id = session.id.clone();
@@ -353,6 +372,8 @@ pub(crate) struct Session {
     /// Where a subagent counts what its calls cost; `None` for the main conversation, whose
     /// calls are in its own events.
     pub(crate) spending: Option<Spending>,
+    /// What the tree of the session spent, against its budget.
+    pub(crate) cost: CostCounter,
     /// Who answers the questions of the tool calls; `None` when the session has nobody to ask.
     pub(crate) approver: Option<Arc<dyn Approver>>,
     /// Runs the skills of `context: fork` the person types; `None` for a subagent.
@@ -1060,6 +1081,12 @@ async fn run_session(
             }
         }
         let sent = match outcome {
+            // The summary `/compact` asked for counts in what the tree spent.
+            Some(Ok(event @ Event::Compacted { usage, .. })) => {
+                let sent = session.emit(event).await.is_ok();
+                session.spent(usage).await;
+                sent
+            }
             Some(Ok(event)) => session.emit(event).await.is_ok(),
             Some(Err(Closed)) => false,
             // Nothing is truncated: the next request answers the calls that never finished, as a
@@ -1128,6 +1155,8 @@ impl Session {
         let mut usage = Usage::default();
         // The model called tools since a `Stop` hook last sent it back.
         let mut tools_since_stop = false;
+        // The budget of the tree is spent: this turn concludes, without tools.
+        let mut concluding = false;
         loop {
             // What background hooks said since reaches the model with this call.
             for text in self.hooks.take_late() {
@@ -1143,6 +1172,18 @@ impl Session {
                     usage = usage + summary_usage
                 }
                 Err(error) => return Ok(error),
+            }
+            let cost = self.cost.now();
+            match cost.stage() {
+                BudgetStage::Stop => {
+                    return Ok(self.error(ErrorKind::InvalidRequest, cost.stopped()));
+                }
+                BudgetStage::Conclude if !concluding => {
+                    concluding = true;
+                    self.notice(SystemNotice::text(cost.conclusion(), ClearAt::Never))
+                        .await;
+                }
+                _ => {}
             }
             self.calls += 1;
             self.refresh_specs();
@@ -1247,7 +1288,6 @@ impl Session {
             };
             let api_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             usage = usage + call_usage;
-            self.spent(call_usage).await;
 
             let tool_uses = message
                 .content
@@ -1288,6 +1328,7 @@ impl Session {
                 api_ms,
             })
             .await?;
+            self.spent(call_usage).await;
             // The provider compacted the conversation on its own side, within this call.
             if !compaction.is_empty() {
                 let event = self.adopt_compaction(compaction).await?;
@@ -1303,6 +1344,27 @@ impl Session {
             // the history as it is, assistant message last, resumes it.
             if stop_reason == StopReason::PauseTurn && tool_uses.is_empty() {
                 continue;
+            }
+            // The concluding turn runs no tool: each call is answered unrun, and the turn ends.
+            if concluding && !tool_uses.is_empty() {
+                let content = tool_uses
+                    .iter()
+                    .map(|(id, _, _)| ContentBlock::ToolResult {
+                        tool_use_id: id.to_string(),
+                        content: NOT_RUN.into(),
+                        is_error: true,
+                    })
+                    .collect();
+                self.record(Message {
+                    role: Role::User,
+                    content,
+                })
+                .await;
+                return Ok(Event::TurnEnd {
+                    session_id: self.id.clone(),
+                    stop_reason: StopReason::EndTurn,
+                    usage,
+                });
             }
             if stop_reason != StopReason::ToolUse || tool_uses.is_empty() {
                 match self
@@ -1979,12 +2041,24 @@ impl Session {
         }
     }
 
-    /// A subagent counts a call that cost `usage` with the main conversation.
+    /// Counts a call that cost `usage` in what the tree spent; a subagent tells it to the main
+    /// conversation.
     async fn spent(&self, usage: Usage) {
-        if let Some(spending) = &self.spending
-            && usage != Usage::default()
-        {
-            spending.report(&self.model, usage).await;
+        if usage == Usage::default() {
+            return;
+        }
+        match &self.spending {
+            Some(spending) => spending.report(&self.model, usage).await,
+            None => {
+                if let Some(cost) = self.cost.add(&self.model, usage) {
+                    let _ = self
+                        .emit(Event::Cost {
+                            session_id: self.id.clone(),
+                            cost,
+                        })
+                        .await;
+                }
+            }
         }
     }
 

@@ -10,6 +10,7 @@ mod chapter;
 mod checkout;
 mod clock;
 mod context;
+mod cost;
 mod desk;
 mod edit;
 mod effort;
@@ -51,6 +52,7 @@ pub use tmrw_tools::{
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use chapter::chapter_text;
 pub use checkout::{Checkout, Repository};
+pub use cost::{BudgetStage, TreeCost};
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use gauge::{Gauge, QuotaWindow, Severity, WindowPace};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
@@ -597,6 +599,13 @@ pub enum Event {
         session_id: SessionId,
         model: String,
         usage: Usage,
+    },
+    /// What the session and its subagents, at any depth, have spent at list prices, and its
+    /// budget when one is set: sent after each call that counts, the session's own after its
+    /// `AssistantMessage`. Hosts show it from [`TreeCost::severity`] on.
+    Cost {
+        session_id: SessionId,
+        cost: TreeCost,
     },
     /// Where the windows of the subscription that served the last call stand, at their pace.
     Quota {

@@ -11,6 +11,8 @@ use tmrw_provider::{
 };
 use tokio::sync::mpsc;
 
+use crate::cost::CostCounter;
+use crate::subagent::Spending;
 use crate::{Event, SessionId};
 
 /// Claude Code's frame of a side question.
@@ -53,6 +55,8 @@ pub(crate) struct Asides {
     seen: Arc<Mutex<Option<Request>>>,
     events: mpsc::Sender<Event>,
     session: SessionId,
+    /// Where its calls count, as a subagent's.
+    spending: Spending,
 }
 
 impl Asides {
@@ -60,10 +64,12 @@ impl Asides {
         provider: Arc<dyn Provider>,
         events: mpsc::Sender<Event>,
         session: SessionId,
+        cost: CostCounter,
     ) -> Self {
         Self {
             provider,
             seen: Arc::default(),
+            spending: Spending::new(session.clone(), events.clone(), cost),
             events,
             session,
         }
@@ -182,12 +188,7 @@ impl Asides {
     }
 
     async fn bill(&self, model: &str, usage: Usage) {
-        let event = Event::SubagentUsage {
-            session_id: self.session.clone(),
-            model: model.to_owned(),
-            usage,
-        };
-        let _ = self.events.send(event).await;
+        self.spending.report(model, usage).await;
     }
 }
 

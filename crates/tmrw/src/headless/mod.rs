@@ -517,21 +517,6 @@ impl Turns {
         }
     }
 
-    /// Counts what a call to `model` cost; true when that reaches the budget.
-    fn spend(&mut self, model: &str, usage: Usage) -> bool {
-        self.budget
-            .as_mut()
-            .is_some_and(|budget| budget.spend(model, usage))
-    }
-
-    /// Counts what a call of the session cost; true when that reaches the budget.
-    fn spend_own(&mut self, usage: Usage) -> bool {
-        let Self { budget, model, .. } = self;
-        budget
-            .as_mut()
-            .is_some_and(|budget| budget.spend(model, usage))
-    }
-
     /// Prints the `stream_event` lines `events` gives of the message being given, with
     /// `--include-partial-messages`.
     fn partial(
@@ -714,9 +699,6 @@ impl Turns {
                         self.assistant(ended.id(), block, &usage, out)?;
                     }
                     turn.stats.stop_reason = Some(stop_reason);
-                    if self.spend_own(usage) {
-                        limit = Some(Subtype::ErrorMaxBudgetUsd);
-                    }
                 }
                 // The summary request is billed like any call.
                 Event::Compacted { usage, .. } => {
@@ -725,17 +707,20 @@ impl Turns {
                         emit(out, &output::status(&self.session_id, None, done))?;
                     }
                     turn.billed(usage, &self.model);
-                    if self.spend_own(usage) {
-                        limit = Some(Subtype::ErrorMaxBudgetUsd);
-                    }
                 }
                 // The calls of subagents count in the result and in the budget, at the prices of
                 // their own model. Those of a background subagent count in the turn that launched
                 // it: a headless turn waits for its subagents, which tell their calls before they
                 // end, so before its `TurnEnd`.
-                Event::SubagentUsage { model, usage, .. } => {
-                    turn.billed(usage, &model);
-                    if self.spend(&model, usage) {
+                Event::SubagentUsage { model, usage, .. } => turn.billed(usage, &model),
+                // The budget reads what the core counted of the whole tree, after the call that
+                // reaches it.
+                Event::Cost { cost, .. } => {
+                    if self
+                        .budget
+                        .as_ref()
+                        .is_some_and(|budget| budget.reached(&cost))
+                    {
                         limit = Some(Subtype::ErrorMaxBudgetUsd);
                     }
                 }

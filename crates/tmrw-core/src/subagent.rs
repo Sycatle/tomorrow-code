@@ -24,6 +24,7 @@ use tokio::sync::mpsc;
 use crate::agent::Session;
 use crate::allowed::AllowedTools;
 use crate::context::ContextBudget;
+use crate::cost::CostCounter;
 use crate::effort::EffortState;
 use crate::fork::ForkBase;
 use crate::history::History;
@@ -46,11 +47,22 @@ tokio::task_local! {
 pub(crate) struct Spending {
     session: SessionId,
     events: mpsc::Sender<Event>,
+    /// What the tree of that session spent, against its budget.
+    cost: CostCounter,
 }
 
 impl Spending {
-    pub(crate) fn new(session: SessionId, events: mpsc::Sender<Event>) -> Self {
-        Self { session, events }
+    pub(crate) fn new(session: SessionId, events: mpsc::Sender<Event>, cost: CostCounter) -> Self {
+        Self {
+            session,
+            events,
+            cost,
+        }
+    }
+
+    /// The counter of the tree.
+    pub(crate) fn cost(&self) -> &CostCounter {
+        &self.cost
     }
 
     /// Runs `task`, in which the subagents that start report to this session. Not an `async fn`:
@@ -65,8 +77,8 @@ impl Spending {
         SPENDING.try_with(Clone::clone).ok()
     }
 
-    /// Tells the session that a call of a subagent to `model` cost `usage`. A session nobody
-    /// listens to any more has nobody to tell.
+    /// Tells the session that a call of a subagent to `model` cost `usage`, and counts it in
+    /// what the tree spent. A session nobody listens to any more has nobody to tell.
     pub(crate) async fn report(&self, model: &str, usage: Usage) {
         let event = Event::SubagentUsage {
             session_id: self.session.clone(),
@@ -74,6 +86,13 @@ impl Spending {
             usage,
         };
         let _ = self.events.send(event).await;
+        if let Some(cost) = self.cost.add(model, usage) {
+            let event = Event::Cost {
+                session_id: self.session.clone(),
+                cost,
+            };
+            let _ = self.events.send(event).await;
+        }
     }
 }
 
@@ -410,6 +429,10 @@ impl Subagents {
         let specs = tools.shared_specs();
         let prefix = PrefixKey::of(&model, &system, &specs, context.as_deref());
         let mut session = Session {
+            cost: spending
+                .as_ref()
+                .map(|spending| spending.cost().clone())
+                .unwrap_or_default(),
             spending: spending.clone(),
             reminders: run
                 .agent

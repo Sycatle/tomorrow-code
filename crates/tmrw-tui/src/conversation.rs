@@ -1004,9 +1004,10 @@ impl Conversation {
             Event::MessageStart { .. } | Event::BlockDone { .. } => {}
             // The summary of a turn counts the calls of the conversation, not of its subagents.
             Event::SubagentUsage { .. } => {}
-            // The queue stands over the input, the quota in the status row.
+            // The queue stands over the input, the quota and the cost in the status row.
             Event::Queue { .. }
             | Event::Quota { .. }
+            | Event::Cost { .. }
             | Event::Checkout { .. }
             | Event::Waiting { .. }
             | Event::Plan { .. } => {}
