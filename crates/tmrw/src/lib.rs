@@ -13,6 +13,7 @@ pub mod import;
 pub mod interactive;
 pub mod jev;
 pub mod login;
+pub mod mcp_serve;
 pub mod options;
 pub mod peers;
 pub mod schedule_host;

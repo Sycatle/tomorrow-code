@@ -861,11 +861,44 @@ pub enum McpCommand {
     },
     /// Clear stored OAuth credentials for an MCP server
     Logout { name: String },
+    /// Offer the tools of tmrw to an MCP client, over stdio or HTTP (127.0.0.1 only)
+    Serve {
+        #[arg(long, value_enum, default_value_t)]
+        transport: ServeTransport,
+        /// Port of the HTTP transport; 0 picks a free one
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Whether results carry the raw text too, or only what the model would read
+        #[arg(long, value_enum, default_value_t)]
+        result_format: ServeResultFormat,
+        /// Enable debug mode
+        #[arg(short, long)]
+        debug: bool,
+        /// Override verbose mode setting from config
+        #[arg(long)]
+        verbose: bool,
+    },
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ServeTransport {
+    #[default]
+    Stdio,
+    Http,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ServeResultFormat {
+    #[default]
+    Raw,
+    Rendered,
 }
 
 impl McpCommand {
-    pub fn into_command(self) -> tmrw_mcp::Command {
-        match self {
+    /// `None` for `serve`, which is not a management command.
+    pub fn into_command(self) -> Option<tmrw_mcp::Command> {
+        Some(match self {
+            Self::Serve { .. } => return None,
             Self::Add {
                 name,
                 command_or_url,
@@ -901,7 +934,7 @@ impl McpCommand {
                 open_browser: !no_browser,
             },
             Self::Logout { name } => tmrw_mcp::Command::Logout { name },
-        }
+        })
     }
 }
 

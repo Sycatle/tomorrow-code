@@ -110,19 +110,42 @@ async fn run() -> ExitCode {
             ExitCode::from(code as u8)
         }
         Some(Command::Bench(args)) => tmrw::bench::run(*args),
+        Some(Command::Mcp(tmrw::cli::McpCommand::Serve {
+            transport,
+            port,
+            result_format,
+            debug,
+            verbose,
+        })) => {
+            let vars = tmrw_config::Env::from_process().into_vars();
+            let serve = tmrw::mcp_serve::Serve {
+                transport,
+                port,
+                result_format,
+                verbose: verbose || debug,
+            };
+            match serve
+                .run(std::env::current_dir().unwrap_or_default(), vars)
+                .await
+            {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("mcp serve: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(Command::Mcp(command)) => {
+            let Some(command) = command.into_command() else {
+                return ExitCode::FAILURE;
+            };
             let settings = tmrw_mcp::Settings::new(
                 std::env::current_dir().unwrap_or_default(),
                 tmrw_config::Env::from_process().into_vars(),
             );
-            let code = tmrw_mcp::run(
-                command.into_command(),
-                settings,
-                &mut io::stdout(),
-                &mut io::stderr(),
-            )
-            .await
-            .unwrap_or(1);
+            let code = tmrw_mcp::run(command, settings, &mut io::stdout(), &mut io::stderr())
+                .await
+                .unwrap_or(1);
             ExitCode::from(code as u8)
         }
         Some(Command::Plugin(command)) => {

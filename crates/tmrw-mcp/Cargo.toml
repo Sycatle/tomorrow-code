@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
+axum.workspace = true
 fs4.workspace = true
 base64.workspace = true
 futures.workspace = true
@@ -22,7 +23,7 @@ serde.workspace = true
 serde_json.workspace = true
 tmrw-tools.workspace = true
 tmrw-provider.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "process", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-std", "io-util", "net", "process", "rt", "sync", "time"] }
 
 # A stdio MCP server for the tests of this crate.
 [[bin]]
