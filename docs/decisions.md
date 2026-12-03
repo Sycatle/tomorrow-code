@@ -1167,3 +1167,17 @@ chevauchent : une file unique des sous-lots des phases 2 à 6, ordonnée par dé
 démarre dès que ses dépendances sont livrées. La garde complète (fmt, clippy du workspace, suite) passe toutes les 3 h
 sans arrêter les pistes, et corrige ce qu'elle trouve ; `bench/perf.sh` et la synchronisation de la matrice passent à
 la clôture de chaque phase.
+
+### Coût des agents (2026-12-03)
+
+Le premier passage en 12 pistes a consommé environ 7 M de tokens de sortie pour environ 140 commits. Il y avait trois
+causes : la réflexion d'Opus à chaque tour (environ 125 tours par agent), un contexte moyen de 160 000 tokens (chaque
+agent lisait decisions.md, parity.md et le cadrage) et des relances qui tuaient des agents en plein travail. Décisions :
+- les agents qui codent tournent sur Sonnet, effort `low` ; une tâche qui échoue deux fois repasse sur Opus ; Opus est
+  réservé aux clôtures de phase et à ces cas durs ;
+- chaque tâche a une fiche de 1 à 7 Ko, extraite du cadrage par script sans token : l'agent ne lit que sa fiche, le code
+  utile et la consigne de cycle, avec des sorties de cargo et de git filtrées ;
+- 6 pistes, 3 éléments par agent au plus ;
+- la garde périodique est un script sans LLM ; un agent Sonnet n'est lancé que si elle est rouge, avec les seules erreurs ;
+- le travail interrompu dans un slot est repris par sa tâche, et on ne tue plus d'agent en cours pour changer de stratégie ;
+- suivi par un script compact toutes les heures, avec un message seulement en cas d'échec ou de clôture.

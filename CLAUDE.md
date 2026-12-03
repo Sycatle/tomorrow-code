@@ -19,17 +19,18 @@ Build : `mold` et `clang` sont requis (`.cargo/config.toml`) ; le profil dev ne 
 
 Pas de CI GitHub. Livraison rapide (décision du 2026-12-03, toutes les phases) : push direct sur `main`, un commit
 par élément, garde réduite à `cargo check` des crates touchées ; ni PR, ni fmt, ni clippy, ni tests, ni relecture en
-chemin. La garde complète passe toutes les 3 h et à la clôture de chaque phase, et on corrige jusqu'au vert. Les
+chemin. La garde complète passe toutes les 3 h (script sans LLM, agent seulement si rouge) et à la clôture de chaque phase. Les
 commandes lourdes passent sous `nice`.
 
 ## Méthode de travail (systématique)
 
-- **Slots :** 12 pistes en parallèle, dans des worktrees permanents `~/.cache/tmrw-work/slot-{1..12}`, détachés sur
+- **Slots :** 6 pistes en parallèle, dans des worktrees permanents `~/.cache/tmrw-work/slot-{1..12}`, détachés sur
   `origin/main` et réutilisés (l'incrémental reste chaud). `cargo clean` si `target` dépasse 20 Go.
 - **Attente :** jamais de boucle `until pgrep -f …` : le motif se trouve dans la boucle elle-même, qui ne s'arrête
   jamais (28 boucles mortes le 2026-12-03). Lancer la commande en arrière-plan et attendre sa notification.
-- **Ordonnancement :** un workflow, avec un agent neuf par sous-lot de 6 éléments au plus, pris dans une file
-  unique ordonnée par dépendances (`docs/cadrage/`). Les phases se chevauchent.
+- **Ordonnancement :** un workflow, avec un agent neuf (Sonnet, effort `low` ; Opus après deux échecs) par tâche de
+  3 éléments au plus, pris dans une file unique ordonnée par dépendances. L'agent ne lit que la fiche de sa tâche, extraite
+  du cadrage par script (décision « Coût des agents »). Les phases se chevauchent.
 - **Matrice :** un commit ne touche ni `docs/parity.md` ni les issues ; sa dernière ligne cite les lignes livrées
   (`parity: …`, `Reste: …`). Une synchro d'après `git log` les met à jour à la clôture de phase ; les totaux
   sortent de `docs/parity-totals.sh`.
