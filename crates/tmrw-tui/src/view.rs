@@ -890,7 +890,7 @@ fn entry_lines(
             let mut text = format!(
                 "  ── {} {} · {} → {} tokens (−{share}%)",
                 if *manual {
-                    "Compacted"
+                    "Compacted (ctrl+o to see full summary)"
                 } else {
                     "Auto-compacted"
                 },
@@ -901,7 +901,9 @@ fn entry_lines(
             if !kept.is_empty() {
                 text.push_str(&format!(" · kept: {}", kept.join(", ")));
             }
-            text.push_str(" · ctrl+o for history");
+            if !*manual {
+                text.push_str(" · ctrl+o for history");
+            }
             lines.push(dim(text, theme));
         }
         Entry::Chapter {

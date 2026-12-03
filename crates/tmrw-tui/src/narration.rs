@@ -17,6 +17,8 @@ const EDITING: Localized = Localized::new("Modifie {}", "Editing {}");
 const FETCHING: Localized = Localized::new("Récupère {}", "Fetching {}");
 const DELEGATING: Localized = Localized::new("Délègue : {}", "Delegating: {}");
 const USING: Localized = Localized::new("Utilise {}", "Using {}");
+const COMPACTING: Localized =
+    Localized::new("Compacte la conversation", "Compacting conversation");
 const THINKING: Localized = Localized::new("Réfléchit", "Thinking");
 const WRITING: Localized = Localized::new("Écrit", "Writing");
 const WAITING: Localized = Localized::new("Attend le modèle", "Waiting for the model");
@@ -115,6 +117,7 @@ pub fn doing(lang: Lang, doing: Doing<'_>, asking: bool) -> String {
         Doing::Thinking => THINKING.get(lang).to_owned(),
         Doing::Writing => WRITING.get(lang).to_owned(),
         Doing::Waiting => WAITING.get(lang).to_owned(),
+        Doing::Compacting => COMPACTING.get(lang).to_owned(),
     }
 }
 

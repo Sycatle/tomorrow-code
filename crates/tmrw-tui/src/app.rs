@@ -308,6 +308,8 @@ pub struct App {
     saved_draft: String,
     /// The command a slash command asks of the core, taken by the submission that ran it.
     asked: Option<Command>,
+    /// The next `/context` page shows every section unfolded: `/context all`.
+    context_all: bool,
     /// The recap that greets the person after an absence.
     away: AwayRecap,
     theme: Theme,
@@ -457,6 +459,7 @@ impl App {
             browsing: None,
             saved_draft: String::new(),
             asked: None,
+            context_all: false,
             away: AwayRecap::default(),
             theme: Theme::default(),
             lang: Lang::En,
@@ -1407,6 +1410,20 @@ impl App {
         self.editing = Some(Place::file(&path.to_string_lossy()));
     }
 
+    /// `/compact [instructions]`: the core summarizes the conversation, the spinner says so.
+    pub(crate) fn compact(&mut self, instructions: Option<String>) {
+        self.turn_started = Some(Instant::now());
+        self.conversation.compacting();
+        self.viewport.follow();
+        self.ask(Command::Compact { instructions });
+    }
+
+    /// `/context` or `/context all`: the page that answers shows its sections folded or not.
+    pub(crate) fn ask_context(&mut self, all: bool) {
+        self.context_all = all;
+        self.ask(Command::Context);
+    }
+
     /// Asks `command` of the core: the submission of the slash command that asked returns it.
     pub(crate) fn ask(&mut self, command: Command) {
         self.asked = Some(command);
@@ -1980,6 +1997,9 @@ impl App {
                 self.status_line.invalidate();
             }
             Event::Compacted { tokens_after, .. } => {
+                if self.conversation.is_compacting() {
+                    self.turn_started = None;
+                }
                 self.context.update(*tokens_after, self.window());
                 self.status_line.invalidate();
             }
@@ -2101,6 +2121,7 @@ impl App {
                 let page = ContextPage {
                     report,
                     model: &self.header.model,
+                    all: std::mem::take(&mut self.context_all),
                 };
                 self.show(Pager::new("Context", &page.to_string()));
             }

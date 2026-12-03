@@ -48,6 +48,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Keybindings,
     &TerminalSetup,
     &Context,
+    &Compact,
     &Autocompact,
     &Pin,
     &Rewind,
@@ -1492,7 +1493,15 @@ impl SlashCommand for Context {
         "how the context divides, the prompt cache rate and the cost it avoided"
     }
 
-    fn run(&self, app: &mut App, _args: &str) {
+    fn run(&self, app: &mut App, args: &str) {
+        let all = match args {
+            "" => false,
+            "all" => true,
+            _ => {
+                app.notice(Level::Error, "Usage: /context [all]");
+                return;
+            }
+        };
         if app.is_running() {
             app.notice(
                 Level::Warning,
@@ -1500,7 +1509,32 @@ impl SlashCommand for Context {
             );
             return;
         }
-        app.ask(Command::Context);
+        app.ask_context(all);
+    }
+}
+
+/// `/compact [instructions]` summarizes the conversation so far, as Claude Code 2.1.330: what
+/// follows the name tells the summary what to keep.
+struct Compact;
+
+impl SlashCommand for Compact {
+    fn name(&self) -> &'static str {
+        "compact"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Free up context by summarizing the conversation so far"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        if app.is_running() {
+            app.notice(
+                Level::Warning,
+                "A turn is running: wait for it, or press Esc, before /compact.",
+            );
+            return;
+        }
+        app.compact((!args.is_empty()).then(|| args.to_owned()));
     }
 }
 

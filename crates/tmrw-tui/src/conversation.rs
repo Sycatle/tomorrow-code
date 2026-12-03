@@ -332,6 +332,8 @@ pub enum Doing<'a> {
     Writing,
     /// Waits for the model to answer.
     Waiting,
+    /// `/compact` runs.
+    Compacting,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -416,6 +418,8 @@ pub struct Conversation {
     focus: bool,
     /// The colours the agents' definitions name, by agent.
     colors: std::collections::HashMap<String, ratatui::style::Color>,
+    /// `/compact` was asked and its answer has not come yet.
+    compacting: bool,
 }
 
 impl Conversation {
@@ -437,7 +441,18 @@ impl Conversation {
             detailed: false,
             focus: false,
             colors: std::collections::HashMap::new(),
+            compacting: false,
         }
+    }
+
+    /// `/compact` was asked of the core: the spinner says so until its answer.
+    pub fn compacting(&mut self) {
+        self.compacting = true;
+    }
+
+    /// Whether a `/compact` waits for its answer.
+    pub fn is_compacting(&self) -> bool {
+        self.compacting
     }
 
     /// The `color` of each agent's definition, by agent: their names show in it.
@@ -507,6 +522,7 @@ impl Conversation {
             _ => None,
         });
         match (running, self.open) {
+            (None, _) if self.compacting => Doing::Compacting,
             (Some(activity), _) => Doing::Tool(activity),
             (None, Open::Thinking) => Doing::Thinking,
             (None, Open::Text) => Doing::Writing,
@@ -953,6 +969,7 @@ impl Conversation {
                 tokens_after,
                 ..
             } => {
+                self.compacting = false;
                 let mut kept = Vec::new();
                 if self.plan.is_some() {
                     kept.push("plan");
@@ -1101,6 +1118,14 @@ impl Conversation {
             Event::HookWarning { message, .. } => self.notice(Level::Warning, message.clone()),
             Event::Stagnation { stuck, .. } => {
                 self.notice(Level::Info, format!("stuck: {} · replanning", stuck.reason()))
+            }
+            // As Claude Code: no turn was open, the person is told the compaction failed.
+            Event::Error { message, .. } if self.compacting => {
+                self.compacting = false;
+                self.notice(
+                    Level::Error,
+                    format!("Error compacting conversation: {message}"),
+                );
             }
             Event::Error { kind, message, .. } => {
                 self.close_turn();

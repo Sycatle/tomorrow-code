@@ -9,7 +9,12 @@ use tmrw_core::{Action, Autocompact, Candidate, ContextReport, Decision};
 pub(crate) struct ContextPage<'a> {
     pub(crate) report: &'a ContextReport,
     pub(crate) model: &'a str,
+    /// `/context all`: the sections that fold by default show whole.
+    pub(crate) all: bool,
 }
+
+/// The decisions of the cost model a folded page shows, the latest.
+const FOLDED_DECISIONS: usize = 3;
 
 /// A lifetime in seconds: `30 min`, `12 h`.
 fn lifetime(secs: u64) -> String {
@@ -155,8 +160,16 @@ impl fmt::Display for ContextPage<'_> {
         if !decisions.is_empty() {
             writeln!(f)?;
             writeln!(f, "Last decisions on the context")?;
-            for decision in decisions {
+            let shown = match self.all {
+                true => decisions.len(),
+                false => decisions.len().min(FOLDED_DECISIONS),
+            };
+            for decision in &decisions[decisions.len() - shown..] {
                 writeln!(f, "  {}", decision_line(decision))?;
+            }
+            if shown < decisions.len() {
+                writeln!(f)?;
+                writeln!(f, "/context all to expand")?;
             }
         }
         Ok(())
@@ -277,6 +290,7 @@ mod tests {
         ContextPage {
             report,
             model: "claude-sonnet-4-5",
+            all: false,
         }
         .to_string()
     }
@@ -289,7 +303,12 @@ mod tests {
                 last.written_1h = written_1h;
             }
         };
-        let page = |report: &ContextReport, model| ContextPage { report, model }.to_string();
+        let page = |report: &ContextReport, model| ContextPage {
+            report,
+            model,
+            all: false,
+        }
+        .to_string();
 
         assert!(page(&report, "gpt-6-luna").contains("Entry written for: 30 min"));
         write(&mut report, 4_000);
