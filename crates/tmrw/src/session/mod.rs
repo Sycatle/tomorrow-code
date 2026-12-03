@@ -1229,6 +1229,13 @@ impl Harness {
                 // `-p` keeps Claude Code's `--max-budget-usd` alone.
                 ticket_budget: ticket_budget
                     .map(|budget| (budget, tmrw_core::Inbox::new(Arc::new(writer.clone())))),
+                unattended: (audience == Audience::Inbox).then(|| {
+                    let project = env
+                        .cwd
+                        .file_name()
+                        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                    (project, tmrw_core::Inbox::new(Arc::new(writer.clone())))
+                }),
                 missions: Arc::new(mission::JournalMission::new(env.journal.clone())),
                 plan_b: tmrw_config::Dirs::from_vars(&judge_vars).ok().map(|dirs| {
                     let registry = dirs.accounts_registry();

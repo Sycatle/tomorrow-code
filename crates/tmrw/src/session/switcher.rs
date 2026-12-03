@@ -326,6 +326,8 @@ pub(super) struct Template {
     pub budget_usd: Option<f64>,
     /// The budget of the ticket the session works on, with the inbox its 80 % entry goes to.
     pub ticket_budget: Option<(tmrw_core::TicketBudget, tmrw_core::Inbox)>,
+    /// The project and inbox of a session nobody attends: its questions park there.
+    pub unattended: Option<(String, tmrw_core::Inbox)>,
     /// The task graph the mission commands of the sessions read and drive.
     pub missions: Arc<dyn tmrw_core::MissionBoard>,
     /// The decision the sessions park in when the OAuth credit is refused.
@@ -366,6 +368,12 @@ impl Template {
             Some((budget, inbox)) => core
                 .with_ticket_budget(Some(budget.clone()))
                 .with_inbox(inbox.clone()),
+            None => core,
+        };
+        let core = match &self.unattended {
+            Some((project, inbox)) => core
+                .with_inbox(inbox.clone())
+                .with_unattended(project.clone()),
             None => core,
         };
         let core = match &self.plan_b {
