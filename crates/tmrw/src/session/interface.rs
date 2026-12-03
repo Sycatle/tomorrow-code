@@ -11,7 +11,7 @@ use serde_json::Value;
 use tmrw_config::{Lang, Origin, Scope, SettingsStore};
 
 use crate::trust::FolderTrust;
-use tmrw_tui::{Keymap, NotifChannel, StatusCommand, Theme};
+use tmrw_tui::{Keymap, NotifChannel, Spinner, StatusCommand, Theme};
 
 /// What the screen is given at the start.
 pub struct Interface {
@@ -30,6 +30,9 @@ pub struct Interface {
     pub away_recap: bool,
     /// `preferredNotifChannel` of `~/.claude.json`: how a notification reaches the person.
     pub notif_channel: NotifChannel,
+    /// The verbs, tips and motion of the wait (`spinnerVerbs`, `spinnerTipsEnabled`,
+    /// `spinnerTipsOverride`, `prefersReducedMotion`, `CLAUDE_CODE_ACCESSIBILITY`).
+    pub spinner: Spinner,
     /// `editorMode: "vim"` of tmrw, else of `~/.claude.json`: the input starts in vim mode.
     pub vim: bool,
     /// `hideVimModeIndicator`: no `-- INSERT --` under the input.
@@ -143,6 +146,35 @@ impl Interface {
             .and_then(|file| file.get("preferredNotifChannel")?.as_str())
             .and_then(NotifChannel::named)
             .unwrap_or_default();
+        let claude_setting = |key: &str| {
+            [
+                Some(cwd.join(".claude").join("settings.local.json")),
+                Some(cwd.join(".claude").join("settings.json")),
+                claude.dir.as_ref().map(|dir| dir.join("settings.json")),
+            ]
+            .into_iter()
+            .flatten()
+            .find_map(|file| read_json(&file).ok().flatten()?.get(key).cloned())
+        };
+        let mut setting = |key: &str| own(key, &mut warnings).or_else(|| claude_setting(key));
+        let truthy = |var: &str| {
+            vars.get(var)
+                .is_some_and(|value| !matches!(value.as_str(), "" | "0" | "false"))
+        };
+        let spinner = Spinner::default()
+            .with_verbs(setting("spinnerVerbs").as_ref())
+            .with_tips(
+                setting("spinnerTipsEnabled")
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(true),
+                setting("spinnerTipsOverride").as_ref(),
+            )
+            .with_motion(
+                setting("prefersReducedMotion")
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false),
+                truthy("CLAUDE_CODE_ACCESSIBILITY"),
+            );
         let vim = own("editorMode", &mut warnings)
             .or_else(|| global.as_ref()?.get("editorMode").cloned())
             .as_ref()
@@ -166,6 +198,7 @@ impl Interface {
             verbose,
             away_recap,
             notif_channel,
+            spinner,
             vim,
             hide_vim_indicator,
             warnings,
@@ -206,6 +239,11 @@ impl Interface {
             verbose: false,
             away_recap: true,
             notif_channel: NotifChannel::default(),
+            spinner: Spinner::default().with_motion(
+                false,
+                vars.get("CLAUDE_CODE_ACCESSIBILITY")
+                    .is_some_and(|value| !matches!(value.as_str(), "" | "0" | "false")),
+            ),
             vim: false,
             hide_vim_indicator: false,
             warnings: Vec::new(),

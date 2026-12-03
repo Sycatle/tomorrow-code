@@ -45,6 +45,7 @@ mod skills;
 mod skills_panel;
 mod slash;
 mod snapshots;
+mod spinner;
 mod statusline;
 mod suggest;
 mod tasks;
@@ -77,6 +78,7 @@ pub use permission::{
 pub use run::run;
 pub use shell::{Shell, ShellOutput};
 pub use skills::{Expanded, MenuCommand, Origin, Shown, SkillRow, SlashCommands};
+pub use spinner::Spinner;
 pub use statusline::StatusCommand;
 pub use theme::{Theme, custom_file};
 pub use code_mode::{CodeModeAnswer, ask_code_mode};

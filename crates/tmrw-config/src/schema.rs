@@ -470,7 +470,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 17] = [
+static SETTINGS: [Setting; 21] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -687,6 +687,56 @@ static SETTINGS: [Setting; 17] = [
         Localized::new(
             "Pas de `-- INSERT --` sous la saisie en mode vim.",
             "No `-- INSERT --` under the input in vim mode.",
+        ),
+    ),
+    Setting::new(
+        "spinnerVerbs",
+        Group::Interface,
+        Kind::Object,
+        USER_AND_PROJECT,
+        Localized::new("Verbes du spinner", "Spinner verbs"),
+        Localized::new(
+            "Verbes d'une attente que rien n'explique, comme Claude Code : `{ \"mode\": \
+             \"append\" | \"replace\", \"verbs\": [\"…\"] }`.",
+            "Verbs of a wait nothing explains, as in Claude Code: `{ \"mode\": \"append\" | \
+             \"replace\", \"verbs\": [\"…\"] }`.",
+        ),
+    ),
+    Setting::new(
+        "spinnerTipsEnabled",
+        Group::Interface,
+        Kind::Bool { default: true },
+        USER_AND_PROJECT,
+        Localized::new("Astuces", "Tips"),
+        Localized::new(
+            "Une astuce sur tmrw sous le spinner pendant un tour.",
+            "A tip about tmrw under the spinner while a turn runs.",
+        ),
+    ),
+    Setting::new(
+        "spinnerTipsOverride",
+        Group::Interface,
+        Kind::Object,
+        USER_AND_PROJECT,
+        Localized::new("Astuces personnalisées", "Custom tips"),
+        Localized::new(
+            "`{ \"tips\": [\"…\"], \"excludeDefault\": true }` : les astuces ajoutées, sans \
+             celles de tmrw si `excludeDefault`.",
+            "`{ \"tips\": [\"…\"], \"excludeDefault\": true }`: tips added, without tmrw's own \
+             with `excludeDefault`.",
+        ),
+    ),
+    Setting::new(
+        "prefersReducedMotion",
+        Group::Interface,
+        Kind::Bool { default: false },
+        USER_AND_PROJECT,
+        Localized::new("Sans animation", "Reduced motion"),
+        Localized::new(
+            "Le spinner reste immobile. `CLAUDE_CODE_ACCESSIBILITY=1` y ajoute un rendu plat \
+             pour lecteur d'écran.",
+            "The spinner stays still. `CLAUDE_CODE_ACCESSIBILITY=1` adds a flat rendering for \
+             screen readers.",
         ),
     ),
     Setting::new(

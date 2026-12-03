@@ -53,6 +53,7 @@ use crate::suggest::Suggestions;
 use crate::tasks::Tasks;
 use crate::theme::Theme;
 use crate::transcript::Transcript;
+use crate::spinner::Spinner;
 use crate::viewport::Viewport;
 use crate::vim::{Vim, VimMode};
 use crate::welcome_panel::{Choice as WelcomeChoice, WelcomePanel};
@@ -331,6 +332,8 @@ pub struct App {
     shell_run: ShellRun,
     /// The status line the user wrote, and what it printed last.
     status_line: StatusLine,
+    /// The sign of the wait, its verbs and its tips.
+    spinner: Spinner,
     /// The theme's name, and where the custom themes are, the first one tmrw's own.
     theme_name: String,
     theme_dirs: Vec<std::path::PathBuf>,
@@ -467,6 +470,7 @@ impl App {
             awaiting_code: false,
             shell_run: ShellRun::default(),
             status_line: StatusLine::default(),
+            spinner: Spinner::default(),
             theme_name: "dark".to_owned(),
             theme_dirs: Vec::new(),
             vim: None,
@@ -611,6 +615,17 @@ impl App {
         let path = crate::theme::custom_file(dir, name, base).map_err(|error| error.to_string())?;
         self.editing = Some(Place::file(&path.to_string_lossy()));
         Ok(path)
+    }
+
+    /// The verbs, the tips and the motion of the wait.
+    #[must_use]
+    pub fn with_spinner(mut self, spinner: Spinner) -> Self {
+        self.spinner = spinner;
+        self
+    }
+
+    pub(crate) fn spinner(&self) -> &Spinner {
+        &self.spinner
     }
 
     /// The language of the words of the screen.
@@ -1720,6 +1735,9 @@ impl App {
     }
 
     pub fn tick(&mut self) {
+        if self.spinner.still() {
+            return;
+        }
         self.frame = self.frame.wrapping_add(1);
     }
 

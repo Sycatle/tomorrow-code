@@ -14,7 +14,9 @@ use unicode_width::UnicodeWidthStr;
 use crate::agents_panel::Drawn;
 use crate::app::{App, Hint};
 use crate::config_panel::{Emphasis, Screen};
-use crate::conversation::{Denial, Entry, Level, Outcome, Shown, ToolCall, ToolState, Turn};
+use crate::conversation::{
+    Denial, Doing, Entry, Level, Outcome, Shown, ToolCall, ToolState, Turn,
+};
 use crate::inquiry::{self, Form, Page};
 use crate::links::Link;
 use crate::mode::ModeBadge;
@@ -2196,6 +2198,16 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
     rows.extend(task_rows(app, width));
     if waits {
         rows.push(wait_line(app, width));
+        if let Some(tip) = app.spinner().tip(conversation.turn_count()) {
+            let tip = match app.spinner().flat() {
+                true => format!("  Tip: {tip}"),
+                false => format!("  ⎿ Tip: {tip}"),
+            };
+            rows.push(Line::styled(
+                wrap::truncate(&tip, width.max(1)),
+                Style::new().fg(theme.dim),
+            ));
+        }
     }
     rows
 }
@@ -2258,23 +2270,30 @@ fn plan_line(plan: &tmrw_core::Plan, width: usize, theme: Theme, lang: Lang) -> 
     Line::from(spans)
 }
 
-/// The sign of the wait, turning.
-const WAITING: [&str; 4] = ["◐", "◓", "◑", "◒"];
-
 /// What the agent is doing while the turn runs: `◒ Running the tests · 1m 12s · esc to
 /// interrupt`.
 fn wait_line(app: &App, width: usize) -> Line<'static> {
     let theme = app.theme();
     let lang = app.lang();
-    let doing = narration::doing(lang, app.conversation().doing(), app.dialog().is_open());
+    let spinner = app.spinner();
+    let turn = app.conversation().turn_count();
+    let known = app.conversation().doing();
+    // The verbs stand for a wait nothing explains only (decision L11-6).
+    let verb = match known {
+        Doing::Waiting | Doing::Thinking if !app.dialog().is_open() => {
+            spinner.verb(turn, lang == Lang::En)
+        }
+        _ => None,
+    };
+    let doing = match verb {
+        Some(verb) => format!("{verb}…"),
+        None => narration::doing(lang, known, app.dialog().is_open()),
+    };
     let elapsed = app.elapsed().map(narration::precise).unwrap_or_default();
     let tail = format!(" · {elapsed} · {}", words::footer::interrupt(lang));
     let room = width.saturating_sub(tail.width() + 2).max(1);
     Line::from(vec![
-        Span::styled(
-            WAITING[app.frame() % WAITING.len()],
-            Style::new().fg(theme.working),
-        ),
+        Span::styled(spinner.sign(app.frame()), Style::new().fg(theme.working)),
         Span::raw(format!(" {}", wrap::truncate(&clean(&doing), room))),
         Span::styled(tail, Style::new().fg(theme.dim)),
     ])
