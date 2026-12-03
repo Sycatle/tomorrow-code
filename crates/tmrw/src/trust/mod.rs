@@ -15,7 +15,7 @@ use tmrw_policy::SettingsFiles;
 use tmrw_tui::{TrustChange, TrustGroup, TrustItem, TrustPrompt};
 
 pub use inventory::{Inventory, Key, Kind, PROJECT_RULES, Runnable};
-pub use store::{Record, TrustStore, claude_accepted};
+pub use store::{Record, TrustStore, claude_accepted, project_trusted};
 
 /// What of the folder's runnable content the session lets run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +135,7 @@ pub struct Folder {
     home: Option<PathBuf>,
     store: Option<TrustStore>,
     claude_json: Option<PathBuf>,
+    settings: Option<PathBuf>,
 }
 
 /// What opening a folder at the terminal needs: nothing, or the person's answer.
@@ -158,15 +159,16 @@ impl Folder {
         let claude_json = set("CLAUDE_CONFIG_DIR")
             .or_else(|| home.clone())
             .map(|dir| dir.join(".claude.json"));
-        let store = tmrw_config::Dirs::from_vars(vars)
-            .ok()
-            .map(|dirs| TrustStore::in_dir(dirs.config()));
+        let dirs = tmrw_config::Dirs::from_vars(vars).ok();
+        let store = dirs.as_ref().map(|dirs| TrustStore::in_dir(dirs.config()));
+        let settings = dirs.map(|dirs| dirs.config().join("settings.json"));
         Self {
             root: tmrw_config::project_root(cwd, home.as_deref()),
             cwd: cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf()),
             home,
             store,
             claude_json,
+            settings,
         }
     }
 
@@ -180,6 +182,10 @@ impl Folder {
         self.claude_json
             .as_deref()
             .is_some_and(|file| claude_accepted(file, &self.cwd))
+            || self
+                .settings
+                .as_deref()
+                .is_some_and(|file| project_trusted(file, &self.cwd))
     }
 
     fn record(&self) -> Option<Record> {

@@ -110,3 +110,22 @@ pub fn claude_accepted(claude_json: &Path, folder: &Path) -> bool {
             == Some(true)
     })
 }
+
+/// Whether the `projects` of tmrw's `settings.json` (Codex's `projects`, `trust_level`) mark
+/// `folder`, or a folder above it, as `"trusted"`. Read only.
+pub fn project_trusted(settings: &Path, folder: &Path) -> bool {
+    let Some(projects) = std::fs::read_to_string(settings)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|root| root.get("projects").cloned())
+    else {
+        return false;
+    };
+    folder.ancestors().any(|dir| {
+        projects
+            .get(dir.to_string_lossy().as_ref())
+            .and_then(|project| project.get("trust_level"))
+            .and_then(Value::as_str)
+            == Some("trusted")
+    })
+}
