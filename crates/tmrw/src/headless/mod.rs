@@ -320,6 +320,9 @@ async fn drive(
         }
         let expansion = match options.disable_slash_commands() {
             true => Expansion::Prompt(request.input.text),
+            false if request.input.text.trim() == "/recap" => {
+                Expansion::Local(recap(&commands, &mut events).await)
+            }
             false => harness.expand(&request.input.text, &info.id).await,
         };
         let outcome = match expansion {
@@ -563,7 +566,9 @@ impl Turns {
                 | Event::Diff { .. }
                 | Event::Review { .. }
                 | Event::TurnSnapshot { .. }
-                | Event::BackgroundStopped { .. } => {}
+                | Event::BackgroundStopped { .. }
+                | Event::AsideAnswer { .. }
+                | Event::Recap { .. } => {}
                 // The quota goes to the accounts file; `claude -p` prints none.
                 Event::Quota { .. } => {}
                 Event::CacheTurn { turn: cached, .. } => {
@@ -767,4 +772,21 @@ fn emit(out: &mut impl Write, value: &Value) -> io::Result<()> {
 fn fail(err: &mut impl Write, message: &str) -> io::Result<i32> {
     writeln!(err, "Error: {message}")?;
     Ok(1)
+}
+
+/// `/recap` in `-p`: the one-line recap of the session, as Claude Code 2.1.330 prints it.
+async fn recap(
+    commands: &tokio::sync::mpsc::Sender<Command>,
+    events: &mut tokio::sync::mpsc::Receiver<Event>,
+) -> String {
+    const NONE: &str = "No recap: the conversation is empty, or the model gave none.";
+    if commands.send(Command::Recap { away: false }).await.is_err() {
+        return NONE.to_owned();
+    }
+    while let Some(event) = events.recv().await {
+        if let Event::Recap { recap, .. } = event {
+            return recap.unwrap_or_else(|| NONE.to_owned());
+        }
+    }
+    NONE.to_owned()
 }

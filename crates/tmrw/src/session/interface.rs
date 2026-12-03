@@ -22,6 +22,8 @@ pub struct Interface {
     pub status_command: Option<StatusCommand>,
     /// `verbose` of `~/.claude.json`: the turns that end stay open on the screen.
     pub verbose: bool,
+    /// `awaySummaryEnabled` of Claude Code's settings: a recap greets the person who comes back.
+    pub away_recap: bool,
     /// What could not be read: a file that is not JSON, a key that is not one, an unknown theme.
     pub warnings: Vec<String>,
 }
@@ -112,14 +114,37 @@ impl Interface {
             .and_then(|global| read_json(global).ok().flatten())
             .and_then(|file| file.get("verbose")?.as_bool())
             .unwrap_or(false);
+        let away_recap = Self::away_recap(cwd, &claude);
         Self {
             lang,
             theme,
             keymap,
             status_command,
             verbose,
+            away_recap,
             warnings,
         }
+    }
+
+    /// `awaySummaryEnabled` of the first of Claude Code's settings that sets it (the project's
+    /// local file, the project's, the user's); on by default, as in Claude Code.
+    fn away_recap(cwd: &Path, claude: &ClaudeFiles) -> bool {
+        let files = [
+            Some(cwd.join(".claude").join("settings.local.json")),
+            Some(cwd.join(".claude").join("settings.json")),
+            claude.dir.as_ref().map(|dir| dir.join("settings.json")),
+        ];
+        files
+            .into_iter()
+            .flatten()
+            .find_map(|file| {
+                read_json(&file)
+                    .ok()
+                    .flatten()?
+                    .get("awaySummaryEnabled")?
+                    .as_bool()
+            })
+            .unwrap_or(true)
     }
 
     /// No customization (`--safe-mode`): the language of the run, the dark theme, the default
@@ -131,6 +156,7 @@ impl Interface {
             keymap: Keymap::default(),
             status_command: None,
             verbose: false,
+            away_recap: true,
             warnings: Vec::new(),
         }
     }

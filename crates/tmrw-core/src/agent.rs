@@ -16,6 +16,7 @@ use tmrw_tools::{
 use tokio::sync::mpsc;
 
 use crate::allowed::AllowedTools;
+use crate::aside::Asides;
 use crate::checkout::{CheckoutWatch, Repository};
 use crate::context::{CachedTail, ContextBudget};
 use crate::desk::Desk;
@@ -247,8 +248,10 @@ impl Core {
             config.context.as_deref(),
         )
         .cache_key();
+        let asides = Asides::new(config.provider.clone(), event_tx.clone(), id.clone());
         let session = Session {
             spending: None,
+            asides: Some(asides.clone()),
             reminders: self
                 .reminders
                 .as_ref()
@@ -321,6 +324,7 @@ impl Core {
                 background,
                 events,
                 session: session_id,
+                asides,
             },
             self.start.clone(),
             checkout,
@@ -400,6 +404,9 @@ pub(crate) struct Session {
     /// What the commands of the host changed that the model learns with the next prompt: a
     /// hunk the person took back.
     pub(crate) told: Vec<String>,
+    /// What `/btw` and `/recap` read: the conversation as the model last read it; `None` for a
+    /// subagent.
+    pub(crate) asides: Option<Asides>,
 }
 
 /// The turns that reports of monitors may start with no prompt in between; past them the
@@ -472,6 +479,8 @@ impl Queued {
             } => Some(Queued::Revert(path, hunk, snapshot)),
             Command::Interrupt
             | Command::StopBackground
+            | Command::Aside { .. }
+            | Command::Recap { .. }
             | Command::Permission { .. }
             | Command::Enqueue { .. }
             | Command::Unqueue { .. }
@@ -512,6 +521,14 @@ impl Queued {
             }
             Command::StopBackground => {
                 routes.stop_background().await?;
+                Ok(None)
+            }
+            Command::Aside { question } => {
+                routes.asides.ask(question);
+                Ok(None)
+            }
+            Command::Recap { away } => {
+                routes.asides.recap(away);
                 Ok(None)
             }
             Command::Permission { id, answer } => {
@@ -558,6 +575,8 @@ struct Routes {
     background: Option<Arc<Background>>,
     events: mpsc::Sender<Event>,
     session: SessionId,
+    /// Where `/btw` and `/recap` go.
+    asides: Asides,
 }
 
 impl Routes {
@@ -717,7 +736,10 @@ async fn run_session(
         let next = match queued.pop_front() {
             Some(next) => next,
             None if !commands_open => return,
-            None => match rest(&mut session, &mut commands, &mut working).await {
+            None => match {
+                session.show_asides();
+                rest(&mut session, &mut commands, &mut working).await
+            } {
                 Err(Reported) => Queued::Reported,
                 Ok(Waited::Woken) => Queued::Woken,
                 Ok(Waited::Command(None)) => return,
@@ -1095,6 +1117,9 @@ impl Session {
             let mut request = self.request(self.history.request(), compaction);
             if let Some(model) = self.steering.model() {
                 model.clone_into(&mut request.model);
+            }
+            if let Some(asides) = &self.asides {
+                asides.saw(&request);
             }
             let sent = CachedTail {
                 bytes: self.history.bytes(),

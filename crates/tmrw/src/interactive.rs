@@ -145,6 +145,7 @@ pub async fn run(
         .with_theme(interface.theme)
         .with_verbose(options.verbose() || interface.verbose)
         .with_keymap(interface.keymap)
+        .with_away_recap(interface.away_recap)
         .with_shell(harness.shell())
         .with_commands(harness.commands())
         .with_agent_colors(&info.agent_colors);

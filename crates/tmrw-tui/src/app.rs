@@ -13,6 +13,7 @@ use tmrw_core::{
 };
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
+use crate::away::AwayRecap;
 use crate::cache::LineCache;
 use crate::composer::Composer;
 use crate::config_panel::{ConfigPanel, Outcome};
@@ -300,6 +301,8 @@ pub struct App {
     saved_draft: String,
     /// The command a slash command asks of the core, taken by the submission that ran it.
     asked: Option<Command>,
+    /// The recap that greets the person after an absence.
+    away: AwayRecap,
     theme: Theme,
     /// The language of the words of the screen.
     lang: Lang,
@@ -434,6 +437,7 @@ impl App {
             browsing: None,
             saved_draft: String::new(),
             asked: None,
+            away: AwayRecap::default(),
             theme: Theme::default(),
             lang: Lang::En,
             keymap: Keymap::default(),
@@ -628,6 +632,20 @@ impl App {
     pub fn with_lang(mut self, lang: Lang) -> Self {
         self.lang = lang;
         self
+    }
+
+    /// Whether a recap greets the person who comes back after an absence
+    /// (`awaySummaryEnabled`, on by default).
+    #[must_use]
+    pub fn with_away_recap(mut self, enabled: bool) -> Self {
+        self.away.set_enabled(enabled);
+        self
+    }
+
+    /// `/recap`: asks the core for the recap of the session now.
+    pub(crate) fn ask_recap(&mut self) {
+        self.away.recapped(self.conversation.turn_count());
+        self.ask(Command::Recap { away: false });
     }
 
     /// Gives `/config` the settings files to work on, and the language of their labels.
@@ -1703,6 +1721,23 @@ impl App {
                 self.dialog.end_turn();
                 self.offer(Choices::of(interruption));
             }
+            Event::AsideAnswer {
+                question, answer, ..
+            } => self.show(Pager::new(
+                format!("/btw {question}"),
+                answer.as_deref().unwrap_or(
+                    "(No answer available for this side question. Try again, or ask in the main \
+                     conversation.)",
+                ),
+            )),
+            Event::Recap { recap, away, .. } => match (recap, away) {
+                (Some(recap), _) => self.notice(Level::Info, format!("※ recap: {recap}")),
+                (None, false) => self.notice(
+                    Level::Warning,
+                    "No recap: the conversation is empty, or the model gave none.",
+                ),
+                (None, true) => {}
+            },
             Event::BackgroundStopped { count, .. } => {
                 if let Some((mut choices, _)) = self.interrupted.take() {
                     choices.stopped();
@@ -1778,11 +1813,20 @@ impl App {
     /// Does what the user asked. Returns the commands for the core: none or one, but one per
     /// agent answered when the form of their questions sends.
     pub fn commands(&mut self, action: Action) -> Vec<Command> {
-        if self.dialog.form().is_some() && !self.shows_transcript() && !passes_dialog(&action) {
-            self.hint = None;
-            return self.fill(action);
-        }
-        self.step(action).into_iter().collect()
+        let back = self
+            .away
+            .key(self.conversation.turn_count(), self.is_running())
+            .then_some(Command::Recap { away: true });
+        let mut commands: Vec<Command> =
+            if self.dialog.form().is_some() && !self.shows_transcript() && !passes_dialog(&action)
+            {
+                self.hint = None;
+                self.fill(action)
+            } else {
+                self.step(action).into_iter().collect()
+            };
+        commands.extend(back);
+        commands
     }
 
     /// [`App::commands`] for an action that gives at most one command.

@@ -6,6 +6,7 @@
 
 mod agents_panel;
 mod app;
+mod away;
 mod cache;
 mod composer;
 mod config_panel;

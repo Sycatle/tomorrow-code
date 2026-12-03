@@ -358,34 +358,7 @@ impl History {
     /// The conversation as a model hook reads it: each message with its role, its text, its
     /// calls and its results, the oldest first. The most recent end of a long one: the start goes.
     pub(crate) fn transcript_text(&self) -> String {
-        const KEPT: usize = 200_000;
-        let mut text = String::new();
-        for message in self.transcript.messages() {
-            let message = message.message();
-            let role = match message.role {
-                Role::User => "User",
-                Role::Assistant => "Assistant",
-                Role::System => "System",
-            };
-            for block in &message.content {
-                let line = match block {
-                    ContentBlock::Text { text, .. } => text.clone(),
-                    ContentBlock::ToolUse { name, input, .. } => format!("[called {name} {input}]"),
-                    ContentBlock::ToolResult { content, .. } => {
-                        format!("[result] {}", content.text())
-                    }
-                    _ => continue,
-                };
-                text.push_str(role);
-                text.push_str(": ");
-                text.push_str(&line);
-                text.push_str("\n\n");
-            }
-        }
-        match text.char_indices().rev().nth(KEPT) {
-            Some((at, _)) => text.split_off(at),
-            None => text,
-        }
+        crate::aside::conversation_text(&self.transcript, 200_000)
     }
 
     /// The text of the last assistant message, its text blocks joined by newlines.

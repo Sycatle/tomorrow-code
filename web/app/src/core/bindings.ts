@@ -12,6 +12,8 @@ export const bindings: Record<CoreCommand["type"], string> = {
   resume: "Session page: Go on, on a turn that was interrupted",
   fork: "Session composer: /skill of a skill that runs in its own agent",
   stop_background: "Session page: stop the background tasks",
+  aside: "Session composer: /btw <question>",
+  recap: "Session composer: /recap, and the recap on coming back",
   enqueue: "Session composer while a turn runs: steer, or queue for the end of the turn",
   unqueue: "Session queue: edit, drop or move a queued prompt",
   autocompact: "Session context panel: automatic compaction",

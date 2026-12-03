@@ -988,6 +988,14 @@ impl Session {
         }
     }
 
+    /// The session waits: `/btw` and `/recap` read the conversation as it now stands, its last
+    /// answer included.
+    pub(crate) fn show_asides(&self) {
+        if let Some(asides) = &self.asides {
+            asides.saw(&self.request(self.history.request(), Compaction::Off));
+        }
+    }
+
     /// The provider turned a feature the request asked for down and went on without it: the
     /// session does not ask for it again.
     pub(crate) fn declined(&mut self, feature: Feature) {

@@ -748,6 +748,11 @@ impl Conversation {
         }
     }
 
+    /// How many turns ended.
+    pub(crate) fn turn_count(&self) -> usize {
+        self.turns.len()
+    }
+
     pub fn notice(&mut self, level: Level, text: impl Into<String>) {
         self.push(Entry::Notice {
             level,
@@ -1021,6 +1026,8 @@ impl Conversation {
                 self.end_turn(Outcome::Interrupted);
             }
             Event::BackgroundStopped { .. } => {}
+            // The screen shows them over the conversation, out of it.
+            Event::AsideAnswer { .. } | Event::Recap { .. } => {}
             // The report of a skill the person typed answers in place of the model.
             Event::SkillForked {
                 report, is_error, ..

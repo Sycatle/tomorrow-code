@@ -5,6 +5,7 @@
 mod agent;
 mod allowed;
 mod ansi;
+mod aside;
 mod chapter;
 mod checkout;
 mod clock;
@@ -136,6 +137,19 @@ pub enum Command {
     /// [`Event::BackgroundStopped`]; each task tells the model it was stopped with the next turn,
     /// and starts none of its own.
     StopBackground,
+    /// A question on the side of the conversation (`/btw`): answered at once with
+    /// [`Event::AsideAnswer`], on the conversation as the model last read it, without waiting for
+    /// the turn that runs. Neither the question nor its answer joins the conversation.
+    Aside {
+        question: String,
+    },
+    /// Writes the one-line recap of the session (`/recap`), answered with [`Event::Recap`] by the
+    /// small model, without waiting for the turn that runs. `away`: the person comes back after
+    /// an absence.
+    Recap {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        away: bool,
+    },
     /// A prompt sent while a turn runs: it waits in the queue the host shows
     /// ([`Event::Queue`]) and steers the turn at its next safe point, between two tool calls; one
     /// with images, or one the turn ends before, is the prompt of the next turn. Either way
@@ -615,6 +629,20 @@ pub enum Event {
     BackgroundStopped {
         session_id: SessionId,
         count: usize,
+    },
+    /// The answer to [`Command::Aside`]; `None` when the model gave none.
+    AsideAnswer {
+        session_id: SessionId,
+        question: String,
+        answer: Option<String>,
+    },
+    /// The answer to [`Command::Recap`]; `None` when the model gave none, or the conversation is
+    /// empty.
+    Recap {
+        session_id: SessionId,
+        recap: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        away: bool,
     },
     Error {
         session_id: SessionId,

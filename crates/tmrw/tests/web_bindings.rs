@@ -15,6 +15,8 @@ fn tag(command: &Command) -> &'static str {
         Command::Resume => "resume",
         Command::Fork { .. } => "fork",
         Command::StopBackground => "stop_background",
+        Command::Aside { .. } => "aside",
+        Command::Recap { .. } => "recap",
         Command::Enqueue { .. } => "enqueue",
         Command::Unqueue { .. } => "unqueue",
         Command::Autocompact { .. } => "autocompact",
@@ -51,6 +53,10 @@ fn every() -> Vec<Command> {
             queued: false,
         },
         Command::StopBackground,
+        Command::Aside {
+            question: "why?".into(),
+        },
+        Command::Recap { away: false },
         Command::Enqueue {
             text: "hi".into(),
             images: Vec::new(),

@@ -21,7 +21,7 @@ images?: Array<ImageSource>, } | { "type": "compact", instructions: string | nul
  * Sent while a turn ran: [`Event::Delivered`] says when it opens its own, as for a
  * queued prompt.
  */
-queued?: boolean, } | { "type": "stop_background" } | { "type": "enqueue", 
+queued?: boolean, } | { "type": "stop_background" } | { "type": "aside", question: string, } | { "type": "recap", away?: boolean, } | { "type": "enqueue", 
 /**
  * What the user typed: the queue, the recall and [`Event::Delivered`] show it.
  */

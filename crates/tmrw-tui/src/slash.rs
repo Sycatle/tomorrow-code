@@ -52,6 +52,8 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Diff,
     &Export,
     &Copy,
+    &Btw,
+    &Recap,
     &Full,
     &Tasks,
     &Mcp,
@@ -372,6 +374,48 @@ pub(crate) fn export_to_file(app: &mut App, name: &str) {
 }
 
 /// `/copy [N]`: the last answer, or the one N answers back, to the clipboard (OSC 52).
+/// `/btw <question>`: a question on the side, as Claude Code 2.1.330. The turn that runs goes
+/// on; the answer shows over the conversation and stays out of it.
+struct Btw;
+
+impl SlashCommand for Btw {
+    fn name(&self) -> &'static str {
+        "btw"
+    }
+
+    fn summary(&self) -> &'static str {
+        "ask a side question without interrupting Claude"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        if args.is_empty() {
+            app.notice(Level::Error, "Usage: /btw <question>");
+            return;
+        }
+        app.show(Pager::new(format!("/btw {args}"), "Answering…"));
+        app.ask(Command::Aside {
+            question: args.to_owned(),
+        });
+    }
+}
+
+/// `/recap`: the session in one line, written by the small model.
+struct Recap;
+
+impl SlashCommand for Recap {
+    fn name(&self) -> &'static str {
+        "recap"
+    }
+
+    fn summary(&self) -> &'static str {
+        "generate a one-line session recap now"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        app.ask_recap();
+    }
+}
+
 struct Copy;
 
 impl SlashCommand for Copy {
