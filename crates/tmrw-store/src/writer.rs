@@ -205,9 +205,15 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
             Op::Edit { session, edit } => {
                 tx.prepare_cached(
                     "INSERT INTO context_edits (session_id, after_messages, edit, created_at)
-                     VALUES (?1, (SELECT COUNT(*) FROM messages WHERE session_id = ?1), ?2, ?3)",
+                     VALUES (?1, (SELECT COUNT(*) FROM messages WHERE session_id = ?1) + ?4,
+                             ?2, ?3)",
                 )?
-                .execute(params![session, edit_json(edit), now_ms()])?;
+                .execute(params![
+                    session,
+                    edit_json(edit),
+                    now_ms(),
+                    crate::inherited(&tx, session)?
+                ])?;
             }
             Op::Output {
                 session,

@@ -516,6 +516,15 @@ impl Inner {
         Ok(ModelSwitch::new(&from, &to, name.trim()))
     }
 
+    /// Opens a branch of the session `from` at its last message, and returns its id.
+    fn branch(&self, from: &str) -> Result<String, String> {
+        let id = super::uuid();
+        Journal::open(&self.journal)
+            .and_then(|journal| journal.open_fork(&id, from, &self.cwd, self.account.as_deref()))
+            .map_err(|error| format!("cannot write the journal: {error}"))?;
+        Ok(id)
+    }
+
     /// Reads what `switch` leads to from the journal and records the session in it. Blocking.
     fn prepare(&self, switch: Switch) -> Result<Prepared, String> {
         let (here, model) = {
@@ -525,15 +534,20 @@ impl Inner {
         // What `SessionStart` hooks read; `/model` goes on with the same conversation.
         let start = match &switch {
             Switch::New => Some(SessionStart::Clear),
-            Switch::Resume(_) => Some(SessionStart::Resume),
+            Switch::Resume(_) | Switch::Branch(_) => Some(SessionStart::Resume),
             Switch::Model(_) => None,
         };
         let (model, id) = match &switch {
             Switch::New => (model, None),
             Switch::Resume(id) => (model, Some(id.clone())),
             Switch::Model(name) => (self.target(name)?, Some(here)),
+            Switch::Branch(_) => (model, Some(self.branch(&here)?)),
         };
-        let plan = SessionPlan::for_switch(&self.journal, &self.cwd, id.as_deref())?;
+        let name = match &switch {
+            Switch::Branch(name) => Some(name.as_str()).filter(|name| !name.trim().is_empty()),
+            _ => None,
+        };
+        let plan = SessionPlan::for_switch(&self.journal, &self.cwd, id.as_deref())?.with_name(name);
         // A conversation that goes on shows what it already shows.
         let past = if matches!(switch, Switch::Model(_)) {
             Vec::new()
@@ -610,6 +624,8 @@ impl SessionHost for Switcher {
         let ending = match &switch {
             Switch::New => Some("clear"),
             Switch::Resume(_) => Some("resume"),
+            // The conversation goes on in the branch; the one it left stays in `/resume`.
+            Switch::Branch(_) => None,
             Switch::Model(_) => None,
         };
         Box::pin(async move {

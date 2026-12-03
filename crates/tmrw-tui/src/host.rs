@@ -20,6 +20,9 @@ pub enum Switch {
     Resume(String),
     /// The same conversation, answered by another model from the next turn on (`/model`).
     Model(String),
+    /// A branch of the conversation at this point, named when the name is not empty (`/branch`):
+    /// the original stays in the journal for `/resume`.
+    Branch(String),
 }
 
 /// A past session of the project, as the selector lists it.

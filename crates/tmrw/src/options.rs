@@ -34,6 +34,9 @@ pub struct RunOptions {
     session: SessionChoice,
     name: Option<String>,
     persist: bool,
+    /// `--fork-session` with `-r` or `-c`: the resumed session goes on in a branch, under the id
+    /// `--session-id` gives when it gives one.
+    fork: Option<Option<String>>,
     allowed_tools: Vec<String>,
     disallowed_tools: Vec<String>,
     tools: Option<Vec<String>>,
@@ -100,6 +103,8 @@ impl RunOptions {
             session,
             name: cli.name.filter(|name| !name.trim().is_empty()),
             persist: !cli.no_session_persistence,
+            fork: (cli.fork_session && (cli.resume.is_some() || cli.continue_session))
+                .then(|| cli.session_id.clone()),
             prompt: cli.prompt,
             output_format: cli.output_format,
             input_format: cli.input_format,
@@ -192,7 +197,7 @@ impl RunOptions {
             if !is_uuid(id) {
                 return Err("Invalid session ID. Must be a valid UUID.".into());
             }
-            if cli.resume.is_some() || cli.continue_session {
+            if (cli.resume.is_some() || cli.continue_session) && !cli.fork_session {
                 return Err(
                     "--session-id can only be used with --continue or --resume if \
                      --fork-session is also specified."
@@ -210,6 +215,11 @@ impl RunOptions {
     /// The name `--name` gives the session.
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
+    }
+
+    /// `--fork-session`: the id of the branch the resumed session goes on in, if one was given.
+    pub fn fork(&self) -> Option<Option<&str>> {
+        self.fork.as_ref().map(Option::as_deref)
     }
 
     /// Whether the session goes to the journal on disk (`--no-session-persistence` says no).

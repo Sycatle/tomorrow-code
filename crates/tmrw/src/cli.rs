@@ -75,6 +75,11 @@ pub struct Cli {
     #[arg(long, value_name = "UUID")]
     pub session_id: Option<String>,
 
+    /// When resuming (-r or -c), go on in a new session branched from the resumed one, which
+    /// stays as it was
+    #[arg(long)]
+    pub fork_session: bool,
+
     /// Keep the session out of the journal on disk: it cannot be resumed once tmrw exits
     #[arg(long, alias = "ephemeral")]
     pub no_session_persistence: bool,

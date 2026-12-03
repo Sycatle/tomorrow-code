@@ -1136,3 +1136,21 @@ async fn the_last_permission_mode_of_a_session_is_read_back_after_its_messages()
     );
     assert!(raw.execute("DELETE FROM permission_modes", []).is_err());
 }
+
+#[test]
+fn a_branch_reads_its_source_up_to_the_fork_then_its_own_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    journal.open_session("source", "/work").unwrap();
+    let first = user("first");
+    journal.append("source", &first).unwrap();
+    journal.open_fork("branch", "source", "/work", None).unwrap();
+    let later = user("later in the source");
+    journal.append("source", &later).unwrap();
+    let own = user("in the branch");
+    journal.append("branch", &own).unwrap();
+
+    assert_eq!(journal.messages("branch").unwrap(), [row(&first), row(&own)]);
+    assert_eq!(journal.messages("source").unwrap(), [row(&first), row(&later)]);
+    assert_eq!(journal.forked_from("branch").unwrap().as_deref(), Some("source"));
+}

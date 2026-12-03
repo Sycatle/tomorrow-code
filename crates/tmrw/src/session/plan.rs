@@ -27,6 +27,8 @@ pub struct SessionPlan {
     left_mode: Option<PermissionMode>,
     /// The name `--name` gives the session, recorded once it opens.
     name: Option<String>,
+    /// The session this one branches from (`--fork-session`), recorded once it opens.
+    forked_from: Option<String>,
 }
 
 fn open_journal(path: &std::path::Path) -> Result<Journal, String> {
@@ -67,7 +69,7 @@ impl SessionPlan {
                     .into(),
             );
         }
-        Self::from_flags(options.session(), env, open_journal(&env.journal)?)
+        Self::from_flags(options, env, open_journal(&env.journal)?)
             .map(|plan| plan.with_name(options.name()))
     }
 
@@ -107,14 +109,14 @@ impl SessionPlan {
         };
         let plan = match search {
             Some(_) => Self::fresh(journal, env, None)?,
-            None => Self::from_flags(options.session(), env, journal)?,
+            None => Self::from_flags(options, env, journal)?,
         };
         Ok((plan.with_name(options.name()), search))
     }
 
-    fn from_flags(choice: &SessionChoice, env: &Env, journal: Journal) -> Result<Self, String> {
+    fn from_flags(options: &RunOptions, env: &Env, journal: Journal) -> Result<Self, String> {
         let cwd = env.cwd.to_string_lossy().into_owned();
-        let id = match choice {
+        let id = match options.session() {
             SessionChoice::Resume(term) => Self::lookup(&journal, &cwd, term)?
                 .ok_or_else(|| format!("No conversation found with session ID: {term}"))?,
             SessionChoice::Continue => journal
@@ -126,6 +128,17 @@ impl SessionPlan {
         let rows = journal.messages(&id).map_err(store_error)?;
         let edits = journal.context_edits(&id).map_err(store_error)?;
         let left_mode = left_mode(&journal, &id)?;
+        // `--fork-session`: the conversation goes on in a branch; the resumed one stays.
+        let (id, forked_from) = match options.fork() {
+            None => (id, None),
+            Some(fork) => {
+                let fork = fork.map_or_else(uuid, str::to_owned);
+                if journal.has_session(&fork).map_err(store_error)? {
+                    return Err(format!("Session ID {fork} is already in use."));
+                }
+                (fork, Some(id))
+            }
+        };
         Ok(Self {
             id,
             cwd,
@@ -134,6 +147,7 @@ impl SessionPlan {
             edits,
             left_mode,
             name: None,
+            forked_from,
         })
     }
 
@@ -151,6 +165,7 @@ impl SessionPlan {
             edits: Vec::new(),
             left_mode: None,
             name: None,
+            forked_from: None,
         })
     }
 
@@ -176,6 +191,7 @@ impl SessionPlan {
                 edits: Vec::new(),
                 left_mode: None,
                 name: None,
+            forked_from: None,
             });
         };
         let id = Self::lookup(&journal, cwd, id)?
@@ -191,6 +207,7 @@ impl SessionPlan {
             edits,
             left_mode,
             name: None,
+            forked_from: None,
         })
     }
 
@@ -281,6 +298,7 @@ impl SessionPlan {
             rows,
             edits,
             name,
+            forked_from,
             ..
         } = self;
         let calls = task_calls(&rows);
@@ -297,9 +315,11 @@ impl SessionPlan {
             .cache_turns(&id)
             .map_err(|error| format!("cannot read the journal: {error}"))?;
         let history = history.with_cache_turns(cache_turns);
-        journal
-            .open_session_as(&id, &cwd, account)
-            .map_err(|error| format!("cannot write the journal: {error}"))?;
+        match &forked_from {
+            Some(from) => journal.open_fork(&id, from, &cwd, account),
+            None => journal.open_session_as(&id, &cwd, account),
+        }
+        .map_err(|error| format!("cannot write the journal: {error}"))?;
         if let Some(name) = name {
             journal
                 .record_title(&id, tmrw_store::TitleKind::Custom, name.trim())

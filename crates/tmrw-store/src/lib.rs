@@ -49,7 +49,10 @@ pub enum Error {
 /// adds `permission_modes`, the permission mode of a session at each opening and each change,
 /// which a resume takes back: `after_messages` counts as in `context_edits`. Version 12 adds
 /// `session_titles`, the names a session was given: `custom` by the person (`--name`, `/rename`),
-/// `ai` by the small model after the first prompt; the last of each kind wins.
+/// `ai` by the small model after the first prompt; the last of each kind wins. Version 13 adds
+/// `sessions.forked_from` and `sessions.fork_seq`: a branch (`/branch`, `--fork-session`) reads the
+/// messages of the session it came from up to `fork_seq`, then its own, without copying anything.
+/// From then on `after_messages` counts the messages of the whole chain.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -348,39 +351,77 @@ impl Journal {
     pub fn messages(&self, session_id: &str) -> Result<Vec<JournaledMessage>, Error> {
         let mut statement = self.conn.prepare_cached(
             "SELECT seq, role, content FROM messages WHERE session_id = ?1 AND seq > ?2
-             ORDER BY seq LIMIT ?3",
+             AND seq <= ?4 ORDER BY seq LIMIT ?3",
         )?;
         let mut messages = Vec::new();
-        let mut after = 0_i64;
-        loop {
-            let mut rows = statement.query(params![session_id, after, PAGE])?;
-            let mut read = 0;
-            while let Some(row) = rows.next()? {
-                read += 1;
-                after = row.get(0)?;
-                let role = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
-                let content = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
-                messages.push(JournaledMessage {
-                    role: match role {
-                        "assistant" => Role::Assistant,
-                        "system" => Role::System,
-                        _ => Role::User,
-                    },
-                    json: content.to_owned(),
-                });
-            }
-            if read < PAGE {
-                return Ok(messages);
+        // A branch reads the session it came from up to the point it left it, then its own.
+        for (segment, bound) in lineage(&self.conn, session_id)? {
+            let mut after = 0_i64;
+            loop {
+                let mut rows = statement.query(params![segment, after, PAGE, bound])?;
+                let mut read = 0;
+                while let Some(row) = rows.next()? {
+                    read += 1;
+                    after = row.get(0)?;
+                    let role = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+                    let content = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+                    messages.push(JournaledMessage {
+                        role: match role {
+                            "assistant" => Role::Assistant,
+                            "system" => Role::System,
+                            _ => Role::User,
+                        },
+                        json: content.to_owned(),
+                    });
+                }
+                if read < PAGE {
+                    break;
+                }
             }
         }
+        Ok(messages)
+    }
+
+    /// Opens `id` as a branch of `from` at its last message: it reads the conversation of `from`
+    /// so far, then its own (`/branch`, `--fork-session`). `from` stays as it is, resumable.
+    pub fn open_fork(
+        &self,
+        id: &str,
+        from: &str,
+        cwd: &str,
+        account: Option<&str>,
+    ) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO sessions (id, cwd, created_at, account, forked_from, fork_seq)
+             VALUES (?1, ?2, ?3, ?4, ?5,
+                     (SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?5))",
+            params![id, cwd, now_ms(), account, from],
+        )?;
+        Ok(())
+    }
+
+    /// The session `id` is a branch of, when it is one.
+    pub fn forked_from(&self, id: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .conn
+            .query_row("SELECT forked_from FROM sessions WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .flatten())
     }
 
     /// Records a change of the projection of the conversation, after the messages written so far.
     pub fn record_edit(&self, session_id: &str, edit: &ContextEdit) -> Result<(), Error> {
         self.conn.execute(
             "INSERT INTO context_edits (session_id, after_messages, edit, created_at)
-             VALUES (?1, (SELECT COUNT(*) FROM messages WHERE session_id = ?1), ?2, ?3)",
-            params![session_id, edit_json(edit), now_ms()],
+             VALUES (?1, (SELECT COUNT(*) FROM messages WHERE session_id = ?1) + ?4, ?2, ?3)",
+            params![
+                session_id,
+                edit_json(edit),
+                now_ms(),
+                inherited(&self.conn, session_id)?
+            ],
         )?;
         Ok(())
     }
@@ -389,15 +430,29 @@ impl Journal {
     /// resume replays them over the messages (`ResumedHistory::replay` in `tmrw-core`).
     pub fn context_edits(&self, session_id: &str) -> Result<Vec<JournaledEdit>, Error> {
         let mut statement = self.conn.prepare_cached(
-            "SELECT after_messages, edit FROM context_edits WHERE session_id = ?1 ORDER BY seq",
+            "SELECT after_messages, edit FROM context_edits WHERE session_id = ?1
+             AND after_messages <= ?2 ORDER BY seq",
         )?;
-        let rows = statement.query_map([session_id], |row| {
-            Ok(JournaledEdit {
-                after_messages: usize::try_from(row.get::<_, i64>(0)?).unwrap_or(usize::MAX),
-                json: row.get(1)?,
-            })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let chain = lineage(&self.conn, session_id)?;
+        let mut edits = Vec::new();
+        let mut position = 0_i64;
+        for (segment, bound) in &chain {
+            // A session the chain leaves at `bound` brings the edits made up to there.
+            position += match *bound {
+                i64::MAX => i64::MAX - position,
+                bound => count_upto(&self.conn, segment, bound)?,
+            };
+            let rows = statement.query_map(params![segment, position], |row| {
+                Ok(JournaledEdit {
+                    after_messages: usize::try_from(row.get::<_, i64>(0)?).unwrap_or(usize::MAX),
+                    json: row.get(1)?,
+                })
+            })?;
+            for row in rows {
+                edits.push(row?);
+            }
+        }
+        Ok(edits)
     }
 
     /// Keeps the full text of a tool result the model was shown cut, and returns the number of
@@ -413,14 +468,21 @@ impl Journal {
     /// The full output `id` of a session, as it was kept. Another session's output is not
     /// found.
     pub fn output(&self, session_id: &str, id: u64) -> Result<Option<String>, Error> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT content FROM tool_outputs WHERE seq = ?1 AND session_id = ?2",
-                params![i64::try_from(id).unwrap_or(i64::MAX), session_id],
-                |row| row.get(0),
-            )
-            .optional()?)
+        // A branch reads the outputs of the sessions it came from.
+        for (segment, _) in lineage(&self.conn, session_id)?.iter().rev() {
+            let found = self
+                .conn
+                .query_row(
+                    "SELECT content FROM tool_outputs WHERE seq = ?1 AND session_id = ?2",
+                    params![i64::try_from(id).unwrap_or(i64::MAX), segment],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if found.is_some() {
+                return Ok(found);
+            }
+        }
+        Ok(None)
     }
 
     /// Records the version of the system prompt the session was opened with.
@@ -494,14 +556,22 @@ impl Journal {
 
     /// The permission mode `session` was last in, if it recorded one.
     pub fn permission_mode(&self, session_id: &str) -> Result<Option<String>, Error> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT mode FROM permission_modes WHERE session_id = ?1 ORDER BY seq DESC LIMIT 1",
-                [session_id],
-                |row| row.get(0),
-            )
-            .optional()?)
+        // A branch without a mode of its own is in the one its source was left in.
+        for (segment, _) in lineage(&self.conn, session_id)?.iter().rev() {
+            let mode = self
+                .conn
+                .query_row(
+                    "SELECT mode FROM permission_modes WHERE session_id = ?1
+                     ORDER BY seq DESC LIMIT 1",
+                    [segment],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if mode.is_some() {
+                return Ok(mode);
+            }
+        }
+        Ok(None)
     }
 
     /// The cache turns of a session, oldest first. A cause this version does not know reads as
@@ -787,6 +857,18 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
         // `session_titles` is created with the schema.
         conn.pragma_update(None, "user_version", 12)?;
     }
+    if version < 13 {
+        for column in ["forked_from TEXT", "fork_seq INTEGER"] {
+            let name = column.split(' ').next().unwrap_or_default();
+            let has = conn
+                .prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = ?1")?
+                .exists([name])?;
+            if !has {
+                conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {column}"), [])?;
+            }
+        }
+        conn.pragma_update(None, "user_version", 13)?;
+    }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(
         "CREATE INDEX IF NOT EXISTS sessions_by_cwd ON sessions(cwd, parent_id)",
@@ -810,10 +892,56 @@ fn insert_prompt_version(conn: &Connection, session_id: &str, version: &str) -> 
 fn insert_permission_mode(conn: &Connection, session_id: &str, mode: &str) -> Result<(), Error> {
     conn.prepare_cached(
         "INSERT INTO permission_modes (session_id, after_messages, mode, created_at)
-         VALUES (?1, (SELECT COUNT(*) FROM messages WHERE session_id = ?1), ?2, ?3)",
+         VALUES (?1, (SELECT COUNT(*) FROM messages WHERE session_id = ?1) + ?4, ?2, ?3)",
     )?
-    .execute(params![session_id, mode, now_ms()])?;
+    .execute(params![
+        session_id,
+        mode,
+        now_ms(),
+        inherited(conn, session_id)?
+    ])?;
     Ok(())
+}
+
+/// The sessions whose messages `id` reads, the first one first, each with the last `seq` it
+/// brings: `i64::MAX` for `id` itself, the fork point for the sessions it branched from.
+fn lineage(conn: &Connection, id: &str) -> Result<Vec<(String, i64)>, Error> {
+    /// More branches of branches than anyone makes: a loop in the journal stops here.
+    const DEEPEST: usize = 256;
+    let mut chain = vec![(id.to_owned(), i64::MAX)];
+    let mut statement =
+        conn.prepare_cached("SELECT forked_from, fork_seq FROM sessions WHERE id = ?1")?;
+    while chain.len() < DEEPEST {
+        let current = &chain[chain.len() - 1].0;
+        let parent = statement
+            .query_row([current], |row| {
+                Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<i64>>(1)?))
+            })
+            .optional()?;
+        match parent {
+            Some((Some(from), Some(seq))) => chain.push((from, seq)),
+            _ => break,
+        }
+    }
+    chain.reverse();
+    Ok(chain)
+}
+
+/// The messages of `session` up to `bound`.
+fn count_upto(conn: &Connection, session: &str, bound: i64) -> Result<i64, Error> {
+    Ok(conn
+        .prepare_cached("SELECT COUNT(*) FROM messages WHERE session_id = ?1 AND seq <= ?2")?
+        .query_row(params![session, bound], |row| row.get(0))?)
+}
+
+/// The messages a branch reads from the sessions it came from: what its positions start after.
+pub(crate) fn inherited(conn: &Connection, id: &str) -> Result<i64, Error> {
+    let chain = lineage(conn, id)?;
+    let mut count = 0;
+    for (segment, bound) in &chain[..chain.len() - 1] {
+        count += count_upto(conn, segment, *bound)?;
+    }
+    Ok(count)
 }
 
 /// Inserts a cache turn: what [`Journal::record_cache_turn`] and the writer thread both do.

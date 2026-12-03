@@ -838,7 +838,7 @@ impl App {
                 self.context.set_window(self.window());
                 self.status_line.invalidate();
             }
-            Switch::New | Switch::Resume(_) => {
+            Switch::New | Switch::Resume(_) | Switch::Branch(_) => {
                 self.conversation = Conversation::new(&header.model);
                 self.lines = LineCache::default();
                 self.viewport = Viewport::default();
@@ -855,6 +855,10 @@ impl App {
                 self.status_line.reset();
                 let note = match switch {
                     Switch::New => format!("New session {}.", header.session_id),
+                    Switch::Branch(_) => format!(
+                        "Branched into session {}. The original conversation stays in /resume.",
+                        header.session_id
+                    ),
                     _ => format!("Resumed session {}.", header.session_id),
                 };
                 self.header = header;

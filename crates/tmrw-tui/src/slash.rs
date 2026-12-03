@@ -41,6 +41,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Effort,
     &Resume,
     &Rename,
+    &Branch,
     &Cost,
     &Usage,
     &Status,
@@ -474,6 +475,31 @@ impl SlashCommand for Resume {
             return;
         }
         pick_session(app, args);
+    }
+}
+
+/// `/branch [name]`: goes on in a branch of the conversation at this point; the original stays
+/// in `/resume`.
+struct Branch;
+
+impl SlashCommand for Branch {
+    fn name(&self) -> &'static str {
+        "branch"
+    }
+
+    fn summary(&self) -> &'static str {
+        "create a branch of the current conversation at this point"
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        &["fork"]
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        if app.refuses_to_switch("/branch") {
+            return;
+        }
+        app.request(Switch::Branch(args.to_owned()));
     }
 }
 
