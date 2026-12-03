@@ -17,6 +17,14 @@ pub enum HookLine {
         /// `statusMessage` of the hook.
         status: Option<String>,
     },
+    /// What the hook has printed so far, heard once before its end.
+    Progress {
+        id: String,
+        name: String,
+        event: HookEvent,
+        stdout: String,
+        stderr: String,
+    },
     Response {
         id: String,
         name: String,
@@ -65,8 +73,31 @@ pub(crate) fn run_id() -> String {
     )
 }
 
+/// Tells `observer` how run `id` ended: its output so far, then its end.
+pub(crate) fn finish(
+    observer: &dyn HookObserver,
+    id: String,
+    name: String,
+    event: HookEvent,
+    response: &Response,
+) {
+    let ended = self::response(id.clone(), name.clone(), event, response);
+    if let HookLine::Response { stdout, stderr, .. } = &ended
+        && !(stdout.is_empty() && stderr.is_empty())
+    {
+        observer.observe(HookLine::Progress {
+            id,
+            name,
+            event,
+            stdout: stdout.clone(),
+            stderr: stderr.clone(),
+        });
+    }
+    observer.observe(ended);
+}
+
 /// The line that ends run `id` with `response`.
-pub(crate) fn response(
+fn response(
     id: String,
     name: String,
     event: HookEvent,
@@ -123,6 +154,7 @@ impl HookObserver for HookStatus {
                 status: Some(text),
                 ..
             } => running.push((id, text)),
+            HookLine::Progress { .. } => {}
             HookLine::Response { id, .. } => running.retain(|(run, _)| *run != id),
             HookLine::Started { .. } => {}
         }

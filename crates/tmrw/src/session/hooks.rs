@@ -78,7 +78,9 @@ impl HookLog {
 impl HookObserver for HookLog {
     fn observe(&self, line: HookLine) {
         let event = match &line {
-            HookLine::Started { event, .. } | HookLine::Response { event, .. } => *event,
+            HookLine::Started { event, .. }
+            | HookLine::Progress { event, .. }
+            | HookLine::Response { event, .. } => *event,
         };
         if self.all || matches!(event, HookEvent::SessionStart | HookEvent::Setup) {
             self.lines

@@ -591,7 +591,7 @@ impl Hooks {
         let responses = futures::future::join_all(runs).await;
         for ((hook, response), id) in blocking.iter().zip(responses).zip(ids) {
             if let (Some(observer), Some(id)) = (&engine.observer, id) {
-                observer.observe(observe::response(id, name.clone(), event, &response));
+                observe::finish(observer.as_ref(), id, name.clone(), event, &response);
             }
             if hook.once
                 && let Some(scope) = &scope
@@ -737,7 +737,7 @@ impl Engine {
                 .await
                 .unwrap_or(Response::TimedOut);
             if let (Some(observer), Some(id)) = (&engine.observer, id) {
-                observer.observe(observe::response(id, name.clone(), event, &response));
+                observe::finish(observer.as_ref(), id, name.clone(), event, &response);
             }
             if !matches!(response, Response::TimedOut) {
                 if let Some(scope) = &scope
