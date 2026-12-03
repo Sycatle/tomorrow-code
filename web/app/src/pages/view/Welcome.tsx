@@ -2,6 +2,7 @@ import { createResource, For, type JSX, Show } from "solid-js";
 import { send, state } from "../../data";
 import type { Welcome as WelcomeData } from "../../gen/Welcome";
 import { t } from "../../i18n";
+import { navigate } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { setNewProjectOpen, toast } from "../../ui";
 
@@ -50,7 +51,11 @@ export default function Welcome() {
                 done
                 title={t("onb.s2")}
                 text={t("onb.s2d", { skills: h().skills, agents: h().agents, mcp: h().mcp })}
-              />
+              >
+                <button class="btn sm ghost" type="button" onClick={() => navigate("/reglages")}>
+                  {t("onb.adjust")}
+                </button>
+              </Step>
             )}
           </Show>
           <Step

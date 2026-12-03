@@ -9,6 +9,7 @@ use tmrw_config::{Dirs, Schema, SettingsStore};
 use tmrw_mcp::Control;
 use tmrw_provider::AccountRegistry;
 use tmrw_tools::{ExtensionRoots, Glob, Grep, Skills, Tool, load_agents};
+use tmrw_web_types::{Habits, ImportedAccount, Welcome};
 use tokio::process::Command;
 
 /// The aliases of the models, beside the default one.
@@ -77,6 +78,46 @@ impl Workspace {
                 value
             })
             .collect())
+    }
+
+    /// First launch: the account and the habits already on the machine, and the repositories next
+    /// to the working directory.
+    pub fn welcome(&self) -> Welcome {
+        let count = |value: Value| value.as_array().map_or(0, Vec::len) as u32;
+        let home = self.user_roots.first().and_then(|root| root.parent());
+        let has = |name: &str| home.is_some_and(|home| home.join(name).exists());
+        let account = AccountRegistry::new(self.dirs.accounts_registry())
+            .load()
+            .ok()
+            .and_then(|registry| registry.accounts.into_iter().next())
+            .map(|account| ImportedAccount {
+                name: account.name,
+                plan: format!("{:?}", account.method).to_lowercase(),
+                path: account.path.display().to_string(),
+            });
+        let habits = Habits {
+            skills: count(self.skills(false)),
+            agents: count(self.agents()),
+            mcp: count(self.mcp()),
+            claude_md: has("CLAUDE.md"),
+            rules: has("rules"),
+        };
+        let mut found: Vec<String> = self
+            .cwd
+            .parent()
+            .and_then(|parent| std::fs::read_dir(parent).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.path().join(".git").exists())
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect();
+        found.sort();
+        Welcome {
+            account,
+            habits: Some(habits),
+            found,
+        }
     }
 
     pub fn accounts(&self) -> Result<Value, String> {

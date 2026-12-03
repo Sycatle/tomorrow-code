@@ -118,6 +118,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/pairing", get(pairing))
         .route("/api/devices", get(devices))
         .route("/api/access", get(access))
+        .route("/api/welcome", get(welcome))
         .route("/share/{token}", get(share))
         .route("/api/artifacts", get(artifacts))
         .route("/a/{id}", get(artifact))
@@ -225,6 +226,14 @@ async fn pairing(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
 /// How a phone reaches this machine, read from the `tailscale` CLI each time.
 async fn access(State(app): State<Arc<App>>) -> Response {
     Json(access::detect(app.port).await).into_response()
+}
+
+/// What the welcome page shows: the account and habits found on the machine.
+async fn welcome(State(app): State<Arc<App>>) -> Response {
+    match app.backend.workspace() {
+        Some(workspace) => Json(workspace.welcome()).into_response(),
+        None => StatusCode::NOT_IMPLEMENTED.into_response(),
+    }
 }
 
 /// The published pages, the newest first, for the list of the cockpit.

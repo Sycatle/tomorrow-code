@@ -14,6 +14,7 @@ export const fr = {
   "onb.s3d": "{n} dépôts trouvés dans {dir}",
   "onb.s3d_none": "Un dossier neuf, un dossier existant ou un dépôt à cloner",
   "onb.other": "Autre…",
+  "onb.adjust": "Ajuster",
   "onb.s4": "Lancer une première session",
   "onb.s4d":
     "Décris un travail ; tmrw choisit le modèle et le compte, et te rend la main seulement quand il le faut",
@@ -73,6 +74,7 @@ export const en: Record<keyof typeof fr, string> = {
   "onb.s3d": "{n} repositories found in {dir}",
   "onb.s3d_none": "A new folder, an existing folder or a repository to clone",
   "onb.other": "Other…",
+  "onb.adjust": "Adjust",
   "onb.s4": "Start a first session",
   "onb.s4d": "Describe a job; tmrw picks the model and the account, and hands back only when it must",
   "onb.nothing": "Nothing yet",
