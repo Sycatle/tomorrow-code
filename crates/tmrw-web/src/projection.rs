@@ -1152,6 +1152,7 @@ fn event_session(event: &Event) -> Option<&SessionId> {
         Cost,
         Quota,
         Stagnation,
+        WorktreeConflict,
         Plan,
         Findings,
         Checkout,

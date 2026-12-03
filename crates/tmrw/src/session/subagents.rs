@@ -779,6 +779,8 @@ impl SubagentHost for Host {
                 );
                 hooks.hold(&overlap.first, told.clone());
                 hooks.hold(&overlap.second, told);
+                tmrw_core::report_worktree_conflict(&overlap.file, &overlap.first, &overlap.second)
+                    .await;
             }
             self.worktrees.finish(child).await
         })

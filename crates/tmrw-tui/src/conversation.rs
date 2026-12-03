@@ -1234,6 +1234,10 @@ impl Conversation {
                 findings: Box::new(findings.clone()),
                 zoom: FindingsZoom::Lines,
             }),
+            Event::WorktreeConflict { file, .. } => self.notice(
+                Level::Warning,
+                format!("{file} changed by two agents in separate worktrees: expect a merge conflict"),
+            ),
             Event::Stagnation { stuck, .. } => self.notice(
                 Level::Info,
                 format!("stuck: {} · replanning", stuck.reason()),

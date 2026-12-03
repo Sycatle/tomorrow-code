@@ -114,7 +114,7 @@ pub use router::{Beta, Occupation, Router, RouterMode, Situation};
 pub use signals::{DeferredBrief, FirstStep, MaskCandidate, RouterSignals, Signal};
 pub use snapshots::{DiffScope, SnapshotError, Undo};
 pub use stagnation::{StagnationSignal, StagnationThresholds, Stuck};
-pub use subagent::{Child, Inherited, SubagentHost, Subagents, bill_side_call};
+pub use subagent::{Child, Inherited, SubagentHost, Subagents, bill_side_call, report_worktree_conflict};
 pub use telemetry::{CacheSummary, ContextParts, ContextReport, RelaysLost};
 pub use tmrw_context::{
     Action, Autocompact, Candidate, ContextPolicy, CostInputs, Decision, Reason, RelayPolicy,
@@ -792,6 +792,14 @@ pub enum Event {
         windows: Vec<WindowPace>,
         /// The headers as the response gave them: `-p` prints them as a `rate_limit_event`.
         quota: Box<tmrw_provider::Quota>,
+    },
+    /// Two agents of the repository changed `file` in separate worktrees: expect a merge conflict.
+    /// Both agents are told in their own conversation; the person sees it here.
+    WorktreeConflict {
+        session_id: SessionId,
+        file: String,
+        first: String,
+        second: String,
     },
     /// The session reached a threshold of stagnation: the model is told to rewrite its plan or
     /// its todos, in a system message cleared after one step.

@@ -79,6 +79,17 @@ impl Spending {
         SPENDING.try_with(Clone::clone).ok()
     }
 
+    /// Tells the session that two agents changed `file` in separate worktrees.
+    async fn conflict(&self, file: &str, first: &str, second: &str) {
+        let event = Event::WorktreeConflict {
+            session_id: self.session.clone(),
+            file: file.to_owned(),
+            first: first.to_owned(),
+            second: second.to_owned(),
+        };
+        let _ = self.events.send(event).await;
+    }
+
     /// Tells the session that a call of a subagent to `model` cost `usage`, and counts it in
     /// what the tree spent. A session nobody listens to any more has nobody to tell.
     pub(crate) async fn report(&self, model: &str, usage: Usage) {
@@ -103,6 +114,14 @@ impl Spending {
 pub async fn bill_side_call(model: &str, usage: tmrw_provider::Usage) {
     if let Some(spending) = Spending::current() {
         spending.report(model, usage).await;
+    }
+}
+
+/// Tells the session whose task this is that the agents `first` and `second` both changed `file`
+/// in separate worktrees; nothing outside the task of a session.
+pub async fn report_worktree_conflict(file: &str, first: &str, second: &str) {
+    if let Some(spending) = Spending::current() {
+        spending.conflict(file, first, second).await;
     }
 }
 

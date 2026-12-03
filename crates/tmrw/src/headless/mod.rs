@@ -800,6 +800,7 @@ impl Turns {
                 | Event::Checkout { .. }
                 | Event::Waiting { .. }
                 | Event::Plan { .. }
+                | Event::WorktreeConflict { .. }
                 | Event::Stagnation { .. } => {}
                 // A headless run keeps no snapshots and asks for none.
                 Event::Undone { .. }
