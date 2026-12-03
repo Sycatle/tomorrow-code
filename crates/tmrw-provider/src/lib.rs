@@ -22,6 +22,7 @@ mod openai;
 #[cfg(test)]
 mod prepare_cost;
 mod quota;
+mod retry;
 mod secret;
 mod shared;
 mod sse;
@@ -52,6 +53,7 @@ pub use fallback::FallbackProvider;
 pub use gemini::{GeminiConfig, GeminiProvider};
 pub use key_helper::{ApiKeyHelper, DEFAULT_HELPER_TTL};
 pub use openai::{CacheTtl, ExplicitCache, OpenAiConfig, OpenAiProvider, effort_update};
+pub use retry::{RetryPolicy, RetryProvider};
 pub use secret::Secret;
 pub use shared::{Recorded, SharedMessage, ToolSpecs, Transcript};
 

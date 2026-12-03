@@ -17,7 +17,7 @@ use tmrw_config::{Probe, Schema, SettingsStore};
 use tmrw_provider::{
     ANTHROPIC, AccountRegistry, AnthropicConfig, AnthropicProvider, COMPAT, CompatConfig,
     CompatProvider, FallbackProvider, GEMINI, GeminiConfig, GeminiProvider, OPENAI, OpenAiConfig,
-    OpenAiProvider, Provider,
+    OpenAiProvider, Provider, RetryPolicy, RetryProvider,
 };
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::{Layer, SubscriberExt};
@@ -423,6 +423,19 @@ fn wire(
     let provider: Arc<dyn Provider> = match fallbacks.is_empty() {
         true => provider,
         false => Arc::new(FallbackProvider::new(provider, fallbacks)),
+    };
+    let retry = RetryPolicy::from_vars(|name| {
+        let alias = name
+            .strip_prefix("CLAUDE_CODE_")
+            .map(|rest| format!("TMRW_{rest}"));
+        alias
+            .and_then(|alias| vars.get(&alias))
+            .or_else(|| vars.get(name))
+            .cloned()
+    });
+    let provider: Arc<dyn Provider> = match retry.is_off() {
+        true => provider,
+        false => Arc::new(RetryProvider::new(provider, retry)),
     };
     let env = Env {
         cwd,
