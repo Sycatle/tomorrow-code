@@ -178,6 +178,7 @@ mod tests {
             call: "toolu_1".into(),
             prompt_id: None,
             effort: None,
+            agent_type: None,
         };
         let asking = desk.clone();
         let call_question = question.clone();

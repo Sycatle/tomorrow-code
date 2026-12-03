@@ -171,6 +171,20 @@ impl SessionHooks {
         }
     }
 
+    /// What hook runs told the person since, taken; a subagent takes none, the main
+    /// conversation does.
+    pub(crate) fn take_notices(&self) -> Vec<String> {
+        match self.agent {
+            Some(_) => Vec::new(),
+            None => self.hooks.take_notices(),
+        }
+    }
+
+    /// The type of the agent the conversation is, in a subagent.
+    pub(crate) fn agent_type(&self) -> Option<&str> {
+        self.agent.as_ref().map(|agent| agent.kind.as_str())
+    }
+
     /// What background hooks of the main conversation answered since, taken; a subagent takes
     /// none, its parent's turn does.
     pub(crate) fn take_late(&self) -> Vec<String> {

@@ -267,6 +267,11 @@ impl CallHooks<'_> {
         if let Some(effort) = self.caller.effort {
             fire = fire.field("effort", json!({ "level": effort.as_str() }));
         }
+        if let Some(kind) = &self.caller.agent_type {
+            fire = fire
+                .field("agent_id", self.caller.session.to_string())
+                .field("agent_type", kind.to_string());
+        }
         match event {
             HookEvent::PermissionRequest => fire,
             _ => fire.field("tool_use_id", self.caller.call.to_string()),
@@ -318,9 +323,13 @@ impl CallHooks<'_> {
         edits: Option<&BashEditDiff>,
         duration: Duration,
     ) -> Outcome {
+        let absolute = self.absolute_paths(input);
         let fire = self
             .tool_event(HookEvent::PostToolUse, tool, input)
-            .field("tool_response", tool_response(tool, response, edits))
+            .field(
+                "tool_response",
+                tool_response(tool, &absolute, response, edits, duration),
+            )
             .field("duration_ms", millis(duration));
         self.hooks.hooks.fire(fire).await
     }
@@ -378,13 +387,23 @@ fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// What `PostToolUse` hooks read as `tool_response`: the output object of Bash, with the files
-/// the command changed when the diff is on (`bashEditDiff`), the text of the other tools.
-fn tool_response(tool: &str, content: &ToolContent, edits: Option<&BashEditDiff>) -> Value {
+/// What `PostToolUse` hooks read as `tool_response`, in the shapes of Claude Code 2.1.330: the
+/// output object of Bash (with the files the command changed when the diff is on), of Read,
+/// Write, Edit, Grep and Glob as far as the call and its text tell them, the text of the others.
+fn tool_response(
+    tool: &str,
+    input: &Value,
+    content: &ToolContent,
+    edits: Option<&BashEditDiff>,
+    duration: Duration,
+) -> Value {
+    let text = content.text();
+    let field = |key: &str| input.get(key).cloned().unwrap_or(Value::Null);
+    let lines = || text.lines().filter(|line| !line.is_empty()).collect::<Vec<_>>();
     match tool {
         "Bash" => {
             let mut response = json!({
-                "stdout": content.text(),
+                "stdout": text,
                 "stderr": "",
                 "interrupted": false,
                 "isImage": false,
@@ -395,7 +414,77 @@ fn tool_response(tool: &str, content: &ToolContent, edits: Option<&BashEditDiff>
             }
             response
         }
-        _ => content.text().into(),
+        "Read" => {
+            // The text numbers its lines: `<number>\t<line>`.
+            let numbered = text
+                .lines()
+                .filter_map(|line| {
+                    let (number, rest) = line.split_once('\t')?;
+                    number.trim().parse::<usize>().ok().map(|_| rest)
+                })
+                .collect::<Vec<_>>();
+            let start = input.get("offset").and_then(Value::as_u64).unwrap_or(1);
+            let count = numbered.len() as u64;
+            json!({
+                "type": "text",
+                "file": {
+                    "filePath": field("file_path"),
+                    "content": numbered.join("\n"),
+                    "numLines": count,
+                    "startLine": start,
+                    "totalLines": start.saturating_sub(1) + count,
+                },
+            })
+        }
+        "Write" => json!({
+            "type": if text.contains("updated") { "update" } else { "create" },
+            "filePath": field("file_path"),
+            "content": field("content"),
+            "structuredPatch": [],
+            "originalFile": null,
+        }),
+        "Edit" => json!({
+            "filePath": field("file_path"),
+            "oldString": field("old_string"),
+            "newString": field("new_string"),
+            "originalFile": null,
+            "structuredPatch": [],
+            "userModified": false,
+            "replaceAll": input.get("replace_all").and_then(Value::as_bool).unwrap_or(false),
+        }),
+        "Glob" => {
+            let filenames = lines();
+            json!({
+                "filenames": filenames,
+                "durationMs": millis(duration),
+                "numFiles": filenames.len(),
+                "truncated": false,
+            })
+        }
+        "Grep" => {
+            let mode = input
+                .get("output_mode")
+                .and_then(Value::as_str)
+                .unwrap_or("files_with_matches");
+            match mode {
+                "content" => json!({
+                    "mode": mode,
+                    "numFiles": 0,
+                    "filenames": [],
+                    "content": text,
+                    "numLines": text.lines().count(),
+                }),
+                _ => {
+                    let filenames = lines();
+                    json!({
+                        "mode": mode,
+                        "numFiles": filenames.len(),
+                        "filenames": filenames,
+                    })
+                }
+            }
+        }
+        _ => text.into(),
     }
 }
 

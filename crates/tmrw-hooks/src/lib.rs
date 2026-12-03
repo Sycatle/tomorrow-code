@@ -170,6 +170,8 @@ struct Engine {
     observer: Option<Arc<dyn HookObserver>>,
     /// What background hooks answered, for the next turn of their session.
     inbox: Inbox,
+    /// What the runs told the person, until the host shows it.
+    notices: Mutex<Vec<String>>,
     stop_continuations: u32,
     transcript: String,
     cwd: String,
@@ -216,6 +218,7 @@ impl Hooks {
             any_scoped: AtomicBool::new(false),
             observer: env.observer.clone(),
             inbox: Inbox::default(),
+            notices: Mutex::default(),
             stop_continuations: env.stop_continuations,
             transcript: env
                 .transcript
@@ -265,6 +268,19 @@ impl Hooks {
         self.0
             .as_ref()
             .map_or_else(Vec::new, |engine| engine.inbox.take(session))
+    }
+
+    /// What hook runs told the person since the last time (`systemMessage`, non-blocking errors,
+    /// a tool event's `continue: false`), taken: the host shows them.
+    pub fn take_notices(&self) -> Vec<String> {
+        self.0.as_ref().map_or_else(Vec::new, |engine| {
+            std::mem::take(
+                &mut *engine
+                    .notices
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner),
+            )
+        })
     }
 
     /// Whether some hook is an `asyncRewake` one, which may wake an idle session.
@@ -444,6 +460,14 @@ impl Hooks {
             let block_on_failure = hook.block_on_failure && event.honors_on_failure();
             let reply = reply::read(event, response, label, block_on_failure);
             outcome.absorb(label, reply, &engine.spill);
+        }
+        let notices = outcome.notices();
+        if !notices.is_empty() {
+            engine
+                .notices
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend(notices);
         }
         if let Some(paths) = outcome.watch_paths() {
             *engine

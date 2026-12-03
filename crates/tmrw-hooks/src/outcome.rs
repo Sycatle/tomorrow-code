@@ -87,6 +87,8 @@ pub struct Outcome {
     updated_output: Option<Value>,
     /// `continue: false`, with its `stopReason`.
     stop: Option<String>,
+    /// The non-blocking errors, as the person reads them: `PreToolUse:Bash hook error: ...`.
+    errors: Vec<String>,
     /// The plain stdout of `PreCompact` hooks: instructions for the summary.
     instructions: Vec<String>,
     /// The `watchPaths` of `SessionStart`, `CwdChanged` and `FileChanged` hooks, together;
@@ -116,6 +118,7 @@ impl Outcome {
             request: None,
             updated_output: None,
             stop: None,
+            errors: Vec::new(),
             instructions: Vec::new(),
             watch_paths: None,
             #[cfg(test)]
@@ -180,7 +183,11 @@ impl Outcome {
                     self.decide(Strictness::Deny, None);
                 }
             }
-            Reply::Error(message) => tracing::warn!("{} hook error: {message}", self.name),
+            Reply::Error(message) => {
+                let error = format!("{} hook error: {message}", self.name);
+                tracing::warn!("{error}");
+                self.errors.push(error);
+            }
         }
         // A `PermissionRequest` hook that blocks, by exit code 2 or `decision: "block"`, denies:
         // a guard that fails must not leave the question to the person.
@@ -477,6 +484,30 @@ impl Outcome {
     /// for them (`DirectoryAdded`).
     pub fn system_messages(&self) -> &[String] {
         &self.system_messages
+    }
+
+    /// What the person is told of this run, as Claude Code shows it: each `systemMessage`, each
+    /// non-blocking error, and the `stopReason` of a tool event's `continue: false`.
+    pub(crate) fn notices(&self) -> Vec<String> {
+        if self.event == HookEvent::DirectoryAdded {
+            // `/add-dir` tells them itself.
+            return self.errors.clone();
+        }
+        let tool_event = matches!(
+            self.event,
+            HookEvent::PreToolUse | HookEvent::PostToolUse | HookEvent::PostToolUseFailure
+        );
+        let stopped = self
+            .stop
+            .as_ref()
+            .filter(|reason| tool_event && !reason.is_empty())
+            .map(|reason| format!("{} hook stopped continuation: {reason}", self.name));
+        self.system_messages
+            .iter()
+            .cloned()
+            .chain(self.errors.iter().cloned())
+            .chain(stopped)
+            .collect()
     }
 
     /// The reasons of the blocking errors, one per line.

@@ -130,7 +130,8 @@ impl Handler for McpToolHook {
         Box::pin(async move {
             let event = serde_json::from_str::<Value>(call.input).unwrap_or_default();
             let name = event["hook_event_name"].as_str().unwrap_or_default();
-            if let Some(refusal) = self.refusal(HookEvent::parse(name), call.subagent) {
+            let subagent = call.subagent || event.get("agent_id").is_some();
+            if let Some(refusal) = self.refusal(HookEvent::parse(name), subagent) {
                 tracing::warn!("Hooks: mcp_tool hook refused \u{2014} {refusal}");
                 return Response::Failed(refusal);
             }

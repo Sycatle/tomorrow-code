@@ -55,6 +55,7 @@ impl Session {
             call: format!("forked-command-{}", skill.typed).into(),
             prompt_id: self.hooks.prompt_id().cloned(),
             effort: self.effort.in_force(),
+            agent_type: self.hooks.agent_type().map(Into::into),
         };
         let ForkedSkill {
             typed,

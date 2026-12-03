@@ -101,6 +101,9 @@ pub struct Caller {
     pub prompt_id: Option<Arc<str>>,
     /// The effort the model works at, which hooks read as `effort.level`.
     pub effort: Option<tmrw_provider::Effort>,
+    /// In a subagent, the type of its agent: hooks read `agent_id` (the session) and
+    /// `agent_type`.
+    pub agent_type: Option<Arc<str>>,
 }
 
 /// A subagent definition: a built-in one or a Markdown file of an `agents` folder of `.tmrw`,

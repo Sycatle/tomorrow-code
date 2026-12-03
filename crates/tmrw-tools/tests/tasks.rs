@@ -33,6 +33,7 @@ async fn call(session: &str, tool: &impl Tool, input: Value) -> String {
         call: "toolu_test".into(),
         prompt_id: None,
         effort: None,
+        agent_type: None,
     };
     CALLER.scope(caller, tool.call(input)).await.unwrap()
 }

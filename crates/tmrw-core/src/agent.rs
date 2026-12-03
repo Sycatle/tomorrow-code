@@ -725,6 +725,9 @@ async fn run_session(
                             &routes,
                         )
                         .await;
+                        if session.tell_hook_notices().await.is_err() {
+                            return;
+                        }
                         match checked {
                             None => None,
                             Some(Err((message, stop))) => Some(Ok(Event::PromptStopped {
@@ -1225,6 +1228,7 @@ impl Session {
                 results.extend(text_blocks(reminders));
                 stops |= stop;
             }
+            self.tell_hook_notices().await?;
             // Background results that arrived meanwhile follow the tool results in the same message.
             let finished = match self.tools.background() {
                 Some(background) => background.drain(&self.id.0),
@@ -1271,6 +1275,18 @@ impl Session {
         }
     }
 
+    /// Shows the person what hook runs told them since, as warnings.
+    async fn tell_hook_notices(&self) -> Result<(), Closed> {
+        for message in self.hooks.take_notices() {
+            self.emit(Event::HookWarning {
+                session_id: self.id.clone(),
+                message,
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
     /// Ends the turn, unless subagents running in the background still belong to it: the model
     /// then gets their results and answers again before the turn ends (`None`).
     async fn end_turn(
@@ -1279,6 +1295,7 @@ impl Session {
         usage: Usage,
         tools_since_stop: &mut bool,
     ) -> Result<Option<Event>, Closed> {
+        self.tell_hook_notices().await?;
         let finished = match self.tools.background() {
             // A main session that takes reports between turns does not wait for its monitors.
             Some(background) => {
@@ -1725,6 +1742,7 @@ impl Session {
             call: id.clone(),
             prompt_id: self.hooks.prompt_id().cloned(),
             effort: self.effort.in_force(),
+            agent_type: self.hooks.agent_type().map(Arc::from),
         };
         let fork = ForkBase::asked(name, &input).then(|| ForkBase::of(self));
         let call = CALLER.scope(caller, tool.call_reported(input));
