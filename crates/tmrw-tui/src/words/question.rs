@@ -6,10 +6,7 @@ use tmrw_config::{Lang, Localized};
 const ASKS_ONE: Localized = Localized::new("{} pose 1 question", "{} asks 1 question");
 const ASKS_TO_USE: Localized = Localized::new("{} demande à utiliser {}", "{} asks to use {}");
 const ASKS: Localized = Localized::new("{} pose {} questions", "{} asks {} questions");
-const OPEN_QUESTIONS: Localized = Localized::new(
-    "entrée pour répondre",
-    "enter to answer",
-);
+const OPEN_QUESTIONS: Localized = Localized::new("entrée pour répondre", "enter to answer");
 const ASKED_BY: Localized = Localized::new("Demandé par", "Asked by");
 const SUBAGENT: Localized = Localized::new("(sous-agent)", "(subagent)");
 const THE_SESSION: Localized = Localized::new("la session", "the session");

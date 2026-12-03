@@ -15,7 +15,9 @@ pub(crate) enum Choice {
     Command(String),
     /// The folded row of the sessions finished today: the list opens again with them, in the
     /// palette or in `/resume`.
-    Unfold { palette: bool },
+    Unfold {
+        palette: bool,
+    },
     /// `/rewind`: the prompt to go back before, counted from the last one (1).
     RewindPoint(usize),
     /// `/rewind`: what to restore from before that prompt.

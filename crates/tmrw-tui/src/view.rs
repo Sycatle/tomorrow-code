@@ -79,7 +79,12 @@ pub fn render(app: &mut App, frame: &mut Frame) {
             let inner = block.inner(panel);
             let mut rows = crate::side_panel::rows(app, inner.width.saturating_sub(1) as usize);
             rows.truncate(inner.height as usize);
-            let inner = Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(1), inner.height);
+            let inner = Rect::new(
+                inner.x + 1,
+                inner.y,
+                inner.width.saturating_sub(1),
+                inner.height,
+            );
             frame.render_widget(block, panel);
             frame.render_widget(Paragraph::new(rows), inner);
             main
@@ -786,6 +791,32 @@ fn entry_lines(
         }
         // Drawn from its turn.
         Entry::TurnEnd(_) => {}
+        Entry::Compacted {
+            at,
+            manual,
+            tokens_before,
+            tokens_after,
+            kept,
+        } => {
+            let saved = tokens_before.saturating_sub(*tokens_after);
+            let share = (saved * 100).checked_div(*tokens_before).unwrap_or(0);
+            let mut text = format!(
+                "  ── {} {} · {} → {} tokens (−{share}%)",
+                if *manual {
+                    "Compacted"
+                } else {
+                    "Auto-compacted"
+                },
+                narration::clock(*at),
+                tokens_before,
+                tokens_after,
+            );
+            if !kept.is_empty() {
+                text.push_str(&format!(" · kept: {}", kept.join(", ")));
+            }
+            text.push_str(" · ctrl+o for history");
+            lines.push(dim(text, theme));
+        }
         Entry::Chapter {
             chapter,
             tokens_before,

@@ -196,7 +196,10 @@ mod tests {
         assert_eq!(labels(&narrowed), ["/resume"]);
         assert_eq!(narrowed.items()[0].detail, "reopen a session");
 
-        assert_eq!(Suggestions::compute(&typed("/zzz"), &commands(), None), None);
+        assert_eq!(
+            Suggestions::compute(&typed("/zzz"), &commands(), None),
+            None
+        );
         assert_eq!(Suggestions::compute(&typed("/Mo"), &commands(), None), None);
     }
 
@@ -206,7 +209,10 @@ mod tests {
             Suggestions::compute(&typed("/model x"), &commands(), None),
             None
         );
-        assert_eq!(Suggestions::compute(&typed("a\n/mo"), &commands(), None), None);
+        assert_eq!(
+            Suggestions::compute(&typed("a\n/mo"), &commands(), None),
+            None
+        );
         assert_eq!(
             Suggestions::compute(&typed("path /mo"), &commands(), None),
             None
@@ -290,7 +296,8 @@ mod tests {
     #[test]
     fn the_cursor_moves_in_the_list_and_stays_in_it() {
         let files = index();
-        let mut suggestions = Suggestions::compute(&typed("@s"), &commands(), Some(&files)).unwrap();
+        let mut suggestions =
+            Suggestions::compute(&typed("@s"), &commands(), Some(&files)).unwrap();
         assert_eq!(suggestions.selected(), 0);
 
         suggestions.down();

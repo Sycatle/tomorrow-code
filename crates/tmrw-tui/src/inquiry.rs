@@ -484,12 +484,12 @@ impl Form {
                     .iter()
                     .filter(|tab| tab.ask == at)
                     .map(|tab| {
-                        let mut lines = vec![format!(
-                            "- \"{}\"",
-                            ask.questions[tab.index].question
-                        )];
+                        let mut lines =
+                            vec![format!("- \"{}\"", ask.questions[tab.index].question)];
                         lines.push(match &tab.answer {
-                            Some(Reply::Picked(labels)) => format!("  Answer: {}", labels.join(", ")),
+                            Some(Reply::Picked(labels)) => {
+                                format!("  Answer: {}", labels.join(", "))
+                            }
                             Some(Reply::Wrote(text)) => format!("  Answer: {text}"),
                             None => "  (No answer provided)".to_owned(),
                         });

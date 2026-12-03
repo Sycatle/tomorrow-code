@@ -369,7 +369,10 @@ impl Keymap {
     fn key_for(&self, action: &Action) -> Option<String> {
         self.bindings
             .iter()
-            .filter(|(keys, bound)| bound.as_ref() == Some(action) && self.bound(keys).flatten().as_ref() == Some(action))
+            .filter(|(keys, bound)| {
+                bound.as_ref() == Some(action)
+                    && self.bound(keys).flatten().as_ref() == Some(action)
+            })
             .map(|(keys, _)| label(keys))
             .next()
     }
@@ -523,10 +526,7 @@ mod tests {
         let ctrl = KeyModifiers::CONTROL;
         let none = KeyModifiers::NONE;
         assert_eq!(press(&mut map, KeyCode::Enter, none), Some(Action::Submit));
-        assert_eq!(
-            press(&mut map, KeyCode::Enter, ctrl),
-            Some(Action::SendNow)
-        );
+        assert_eq!(press(&mut map, KeyCode::Enter, ctrl), Some(Action::SendNow));
         assert_eq!(
             press(&mut map, KeyCode::Enter, KeyModifiers::SHIFT),
             Some(Action::Newline)
@@ -535,9 +535,18 @@ mod tests {
             press(&mut map, KeyCode::Enter, KeyModifiers::ALT),
             Some(Action::Newline)
         );
-        assert_eq!(press(&mut map, KeyCode::Char('j'), ctrl), Some(Action::Newline));
-        assert_eq!(press(&mut map, KeyCode::Char('c'), ctrl), Some(Action::Quit));
-        assert_eq!(press(&mut map, KeyCode::Char('C'), ctrl), Some(Action::Quit));
+        assert_eq!(
+            press(&mut map, KeyCode::Char('j'), ctrl),
+            Some(Action::Newline)
+        );
+        assert_eq!(
+            press(&mut map, KeyCode::Char('c'), ctrl),
+            Some(Action::Quit)
+        );
+        assert_eq!(
+            press(&mut map, KeyCode::Char('C'), ctrl),
+            Some(Action::Quit)
+        );
         assert_eq!(
             press(&mut map, KeyCode::Char('d'), ctrl),
             Some(Action::EndOfInput)
@@ -633,7 +642,10 @@ mod tests {
 
         assert!(warnings.is_empty(), "{warnings:?}");
         let ctrl = KeyModifiers::CONTROL;
-        assert_eq!(press(&mut map, KeyCode::Char('s'), ctrl), Some(Action::Submit));
+        assert_eq!(
+            press(&mut map, KeyCode::Char('s'), ctrl),
+            Some(Action::Submit)
+        );
         assert_eq!(press(&mut map, KeyCode::Char('d'), ctrl), None, "freed");
         assert_eq!(
             press(&mut map, KeyCode::Char('q'), KeyModifiers::ALT),

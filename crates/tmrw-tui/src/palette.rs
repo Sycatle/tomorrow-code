@@ -175,7 +175,11 @@ mod tests {
             Lang::En,
             "here",
             &[WaitingSession::new("fix the parser".into(), 0)],
-            vec![entry("here", "this one"), entry("a", "docs"), entry("b", "fix the parser")],
+            vec![
+                entry("here", "this one"),
+                entry("a", "docs"),
+                entry("b", "fix the parser"),
+            ],
             Unfold::default(),
         );
         let items = items(
@@ -190,7 +194,10 @@ mod tests {
             vec!["opus".into(), "haiku".into()],
         );
         let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
-        assert_eq!(labels, ["fix the parser", "/model", "docs", "opus", "haiku"]);
+        assert_eq!(
+            labels,
+            ["fix the parser", "/model", "docs", "opus", "haiku"]
+        );
         assert!(items[3].current);
     }
 
@@ -203,8 +210,9 @@ mod tests {
             last_active_ms: now - ago_ms,
         };
         let sessions = || {
-            let mut today: Vec<SessionEntry> =
-                (3..7).map(|at| entry(&format!("t{at}"), at * 60_000)).collect();
+            let mut today: Vec<SessionEntry> = (3..7)
+                .map(|at| entry(&format!("t{at}"), at * 60_000))
+                .collect();
             today.insert(0, entry("live", 1_000));
             today.push(entry("old", 3 * 86_400_000));
             today
@@ -214,8 +222,16 @@ mod tests {
         // Right after midnight they may be yesterday's: then they are older and not folded.
         if labels.len() == 3 {
             assert_eq!(labels, ["live", "4 finished today", "old"]);
-            let open = Unfold { open: true, palette: false };
-            assert_eq!(Sessions::group(Lang::En, "", &[], sessions(), open).into_items().len(), 6);
+            let open = Unfold {
+                open: true,
+                palette: false,
+            };
+            assert_eq!(
+                Sessions::group(Lang::En, "", &[], sessions(), open)
+                    .into_items()
+                    .len(),
+                6
+            );
         }
     }
 }

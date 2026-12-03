@@ -87,9 +87,16 @@ impl Shown {
 
     /// The next one, toward `off` when `forward`, around.
     pub(crate) fn step(self, forward: bool) -> Self {
-        let at = Self::ALL.iter().position(|shown| *shown == self).unwrap_or(0);
+        let at = Self::ALL
+            .iter()
+            .position(|shown| *shown == self)
+            .unwrap_or(0);
         let len = Self::ALL.len();
-        Self::ALL[if forward { (at + 1) % len } else { (at + len - 1) % len }]
+        Self::ALL[if forward {
+            (at + 1) % len
+        } else {
+            (at + len - 1) % len
+        }]
     }
 }
 

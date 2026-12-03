@@ -60,7 +60,10 @@ pub(crate) fn rows(app: &App, width: usize) -> Vec<Line<'static>> {
             StepState::Running => ("◒ ", bold),
             StepState::Pending => ("☐ ", Style::new()),
         };
-        rows.push(Line::styled(fit(&format!("{mark}{}", clean(step.text()))), style));
+        rows.push(Line::styled(
+            fit(&format!("{mark}{}", clean(step.text()))),
+            style,
+        ));
     }
 
     let team: Vec<(&str, &str)> = app.conversation().team().collect();
@@ -81,7 +84,10 @@ pub(crate) fn rows(app: &App, width: usize) -> Vec<Line<'static>> {
     }
     rows.push(Line::raw(fit(&model)));
     if let Some(context) = app.context_gauge() {
-        rows.push(Line::styled(fit(&format!("ctx {}%", context.percent())), dim));
+        rows.push(Line::styled(
+            fit(&format!("ctx {}%", context.percent())),
+            dim,
+        ));
     }
     if !app.quota().is_empty() {
         section(&mut rows, words::side::account(lang));

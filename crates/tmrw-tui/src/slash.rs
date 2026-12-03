@@ -6,14 +6,13 @@
 use tmrw_core::{Autocompact as Setting, Command, DiffScope, SnapshotError, Undo as Undone};
 use tmrw_provider::Effort as Reasoning;
 
-
 use crate::app::App;
 use crate::conversation::{Entry, Level};
 use crate::host::Switch;
 use crate::pager::Pager;
 use crate::picker::{Choice, Item, Picker};
-use crate::snapshots::FilesRequest;
 use crate::skills::Origin;
+use crate::snapshots::FilesRequest;
 use crate::suggest::CommandInfo;
 
 pub(crate) trait SlashCommand: Sync {
@@ -164,10 +163,7 @@ impl SlashCommand for Tasks {
             Item::new(
                 Choice::Task(at),
                 format!("{} · {}", task.name, task.label),
-                format!(
-                    "{kind} · {state} · {}",
-                    crate::narration::short(task.ran())
-                ),
+                format!("{kind} · {state} · {}", crate::narration::short(task.ran())),
             )
         };
         let mut items: Vec<Item> = tasks
@@ -241,7 +237,10 @@ impl SlashCommand for Keybindings {
 
     fn run(&self, app: &mut App, _args: &str) {
         let Some(path) = app.keymap().file().map(std::path::Path::to_path_buf) else {
-            app.notice(Level::Warning, "/keybindings: no folder of Claude Code to keep the file in.");
+            app.notice(
+                Level::Warning,
+                "/keybindings: no folder of Claude Code to keep the file in.",
+            );
             return;
         };
         if !path.exists() {
@@ -252,14 +251,20 @@ impl SlashCommand for Keybindings {
             if let Err(error) = written {
                 app.notice(
                     Level::Error,
-                    format!("/keybindings: {} cannot be written: {error}", path.display()),
+                    format!(
+                        "/keybindings: {} cannot be written: {error}",
+                        path.display()
+                    ),
                 );
                 return;
             }
         }
         app.notice(
             Level::Info,
-            format!("Opened {}; the keys apply at the next start.", path.display()),
+            format!(
+                "Opened {}; the keys apply at the next start.",
+                path.display()
+            ),
         );
         app.open_in_editor(&path);
     }
@@ -335,7 +340,11 @@ pub(crate) fn open_rewind(app: &mut App) {
                 .find(|line| !line.is_empty())
                 .unwrap_or_default();
             let item = Item::new(Choice::RewindPoint(count - at), line, "");
-            if at + 1 == count { item.current() } else { item }
+            if at + 1 == count {
+                item.current()
+            } else {
+                item
+            }
         })
         .collect();
     app.pick(Picker::new("Rewind to before a prompt", items));
@@ -409,9 +418,10 @@ pub(crate) fn finish_rewind(
     };
     match code {
         None => {}
-        Some(Ok(Undone::Nothing)) => {
-            app.notice(Level::Info, "No file changed since that prompt: nothing to restore.")
-        }
+        Some(Ok(Undone::Nothing)) => app.notice(
+            Level::Info,
+            "No file changed since that prompt: nothing to restore.",
+        ),
         Some(Ok(Undone::Restored { paths })) => {
             let mut shown = paths.iter().take(LISTED).cloned().collect::<Vec<_>>();
             if paths.len() > LISTED {
@@ -420,7 +430,10 @@ pub(crate) fn finish_rewind(
             let shown = shown.join(", ");
             app.notice(
                 Level::Info,
-                format!("Restored {} file(s) to their state before that prompt: {shown}.", paths.len()),
+                format!(
+                    "Restored {} file(s) to their state before that prompt: {shown}.",
+                    paths.len()
+                ),
             );
             if !restored_conversation {
                 app.tell_model(format!(
@@ -1849,7 +1862,11 @@ mod tests {
         assert!(app.picker().is_none());
         assert!(last_notice(&app).contains("No other session"));
         submit(&mut app, "/resume 0123");
-        assert_eq!(app.take_switch(), None, "no session is 0123: the list opens filtered");
+        assert_eq!(
+            app.take_switch(),
+            None,
+            "no session is 0123: the list opens filtered"
+        );
         submit(&mut app, "/continue current");
         assert_eq!(app.take_switch(), Some(Switch::Resume("current".into())));
     }
@@ -1872,8 +1889,16 @@ mod tests {
         .into_items();
 
         assert_eq!(items[0].label, "fix the build");
-        assert!(items[0].detail.starts_with("done · "), "{}", items[0].detail);
-        assert!(items[0].detail.ends_with(" · abcdef01"), "{}", items[0].detail);
+        assert!(
+            items[0].detail.starts_with("done · "),
+            "{}",
+            items[0].detail
+        );
+        assert!(
+            items[0].detail.ends_with(" · abcdef01"),
+            "{}",
+            items[0].detail
+        );
         assert_eq!(narration::age(Lang::En, 10_000, 0), "just now");
         assert_eq!(narration::age(Lang::En, 5 * 60_000, 0), "5 min ago");
         assert_eq!(narration::age(Lang::En, 2 * 86_400_000, 0), "2 d ago");

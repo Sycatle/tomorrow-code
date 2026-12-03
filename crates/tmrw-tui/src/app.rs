@@ -37,12 +37,12 @@ use crate::permission::{
     CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
 };
 use crate::picker::{Choice as Picked, Item, Picker};
-use crate::skills_panel::SkillsPanel;
 use crate::resume_point::ResumePoint;
 use crate::review::{Asked, Review};
 use crate::rewrite::Rewrite;
 use crate::shell::{self, Shell, ShellOutput, ShellRun};
 use crate::skills::{self, Expanded, SlashCommands};
+use crate::skills_panel::SkillsPanel;
 use crate::slash::{self, Dispatch};
 use crate::snapshots::FilesRequest;
 use crate::statusline::{Context, Snapshot, StatusCommand, StatusLine, Styled};
@@ -485,7 +485,8 @@ impl App {
 
     /// Whether the side panel shows: as the user set it, else from 180 columns on.
     pub fn shows_side(&self) -> bool {
-        self.side.unwrap_or(self.width >= crate::side_panel::OPEN_FROM)
+        self.side
+            .unwrap_or(self.width >= crate::side_panel::OPEN_FROM)
     }
 
     /// The width of the terminal, for the frame about to be drawn.
@@ -817,7 +818,11 @@ impl App {
     /// `/skills` with a host that has the dialog: it opens, or says how to make a skill when
     /// there is none, as Claude Code 2.1.330 does. `false` leaves `/skills` to the host's text.
     fn open_skills(&mut self) -> bool {
-        let Some(rows) = self.commands.as_ref().and_then(|commands| commands.skill_rows()) else {
+        let Some(rows) = self
+            .commands
+            .as_ref()
+            .and_then(|commands| commands.skill_rows())
+        else {
             return false;
         };
         self.composer.take();
@@ -949,7 +954,10 @@ impl App {
                     && let Some(host) = &self.host
                     && let Err(message) = host.rename(&self.header.session_id, &name)
                 {
-                    self.notice(Level::Error, format!("/clear could not name the session: {message}"));
+                    self.notice(
+                        Level::Error,
+                        format!("/clear could not name the session: {message}"),
+                    );
                 }
             }
         }
@@ -1948,7 +1956,10 @@ impl App {
             slash::catalog(hosted),
             models,
         );
-        self.pick(Picker::new(crate::words::keys::palette_title(self.lang), items));
+        self.pick(Picker::new(
+            crate::words::keys::palette_title(self.lang),
+            items,
+        ));
     }
 
     /// A command chosen in the palette: one of the screen runs; a skill or a command of the
@@ -2563,11 +2574,8 @@ impl App {
             .as_ref()
             .map(|commands| commands.menu())
             .unwrap_or_default();
-        self.suggestions = Suggestions::compute(
-            &self.composer,
-            &slash::catalog(hosted),
-            self.files.as_ref(),
-        );
+        self.suggestions =
+            Suggestions::compute(&self.composer, &slash::catalog(hosted), self.files.as_ref());
     }
 
     /// Enter, or Ctrl+Q (`after_turn`): during a turn, the input waits for its end instead of

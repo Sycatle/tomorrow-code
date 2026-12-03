@@ -338,6 +338,15 @@ pub enum Entry {
         tokens_after: u64,
         opaque: bool,
     },
+    /// The conversation was replaced by a summary, at `at` (Unix seconds): by `/compact` when
+    /// `manual`, and what the summary carried over.
+    Compacted {
+        at: u64,
+        manual: bool,
+        tokens_before: u64,
+        tokens_after: u64,
+        kept: Vec<&'static str>,
+    },
     /// A turn was cut short: what it kept and what still runs, as the core told, and the calls
     /// it cut by their summary.
     Interrupted {
@@ -853,13 +862,34 @@ impl Conversation {
                 ),
             ),
             Event::Compacted {
+                trigger,
                 tokens_before,
                 tokens_after,
                 ..
-            } => self.notice(
-                Level::Info,
-                format!("Conversation compacted: {tokens_before} tokens down to {tokens_after}"),
-            ),
+            } => {
+                let mut kept = Vec::new();
+                if self.plan.is_some() {
+                    kept.push("plan");
+                }
+                if !self.changed_files().is_empty() {
+                    kept.push("files");
+                }
+                if self.entries.iter().any(|entry| {
+                    matches!(entry, Entry::Tool(call) if call.tests().is_some_and(|tests| tests.failed() > 0))
+                }) {
+                    kept.push("failing tests");
+                }
+                let at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs());
+                self.push(Entry::Compacted {
+                    at,
+                    manual: *trigger == tmrw_core::CompactTrigger::Manual,
+                    tokens_before: *tokens_before,
+                    tokens_after: *tokens_after,
+                    kept,
+                });
+            }
             Event::Chapter {
                 chapter,
                 tokens_before,
@@ -978,7 +1008,11 @@ impl Conversation {
             Event::HookWarning { message, .. } => self.notice(Level::Warning, message.clone()),
             Event::Error { kind, message, .. } => {
                 self.close_turn();
-                self.notice(Level::Error, format!("{kind:?}: {message}"));
+                match wait_reason(*kind) {
+                    // A wait of the API or of the quota is no fault: why, and until when, in amber.
+                    Some(why) => self.notice(Level::Warning, format!("{why}: {message}")),
+                    None => self.notice(Level::Error, format!("{kind:?}: {message}")),
+                }
                 self.end_turn(Outcome::Failed);
             }
         }
@@ -1179,6 +1213,16 @@ fn first_line(text: &str) -> String {
         .find(|line| !line.is_empty())
         .unwrap_or_default()
         .to_owned()
+}
+
+/// Why the API made the turn wait, for the errors that are a wait rather than a fault.
+fn wait_reason(kind: tmrw_provider::ErrorKind) -> Option<&'static str> {
+    match kind {
+        tmrw_provider::ErrorKind::RateLimited => Some("Rate limited"),
+        tmrw_provider::ErrorKind::QuotaExhausted => Some("Usage limit reached"),
+        tmrw_provider::ErrorKind::Overloaded => Some("The API is overloaded"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

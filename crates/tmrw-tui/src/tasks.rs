@@ -147,7 +147,11 @@ impl Tasks {
                     .iter_mut()
                     .find(|task| task.ended.is_none() && task.id == *id)
                 {
-                    let ending = if *is_error { Ending::Failed } else { Ending::Done };
+                    let ending = if *is_error {
+                        Ending::Failed
+                    } else {
+                        Ending::Done
+                    };
                     task.ended = Some((Instant::now(), ending));
                     task.report = content.text();
                 }

@@ -158,7 +158,11 @@ mod tests {
             row("big", 40, false),
             row("tool:x", 9, true),
         ]);
-        let names: Vec<_> = panel.window(9).iter().map(|(r, _)| r.name.clone()).collect();
+        let names: Vec<_> = panel
+            .window(9)
+            .iter()
+            .map(|(r, _)| r.name.clone())
+            .collect();
         assert_eq!(names, ["big", "tool:x", "small"]);
 
         panel.cycle(true);
