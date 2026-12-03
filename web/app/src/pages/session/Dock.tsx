@@ -8,13 +8,14 @@ import type { SessionDetail } from "../../gen/SessionDetail";
 import type { SessionState } from "../../gen/SessionState";
 import { t } from "../../i18n";
 import { NEW_SESSION } from "../../nav";
-import { navigate } from "../../router";
+import { href, navigate } from "../../router";
 import { Icon, ProviderLogo } from "../../shell/Icon";
 import type { IconName } from "../../shell/icons";
 import { toast } from "../../ui";
-import { Foot, UsageCard } from "./Foot";
-import { setDiffOpen } from "./previewState";
 import { branchSession } from "./branch";
+import { exitSession } from "./exit";
+import { Foot, UsageCard } from "./Foot";
+import { panelAsk, setDiffOpen, setPanelAsk } from "./previewState";
 import { parseSlash } from "./slash";
 
 const ST: Record<SessionState, string> = {
@@ -180,12 +181,16 @@ export function SessionComposer(props: { d: SessionDetail }) {
     const h = props.d.head;
     const slash = parseSlash(value, {
       cost: `${t("session.cost")} ${h.cost}`,
-      status: `${h.model} · ${h.permission} · ${t("session.context_pct")} ${h.context_pct} %`,
       help: t("session.slash.help"),
       usage: t("session.slash.usage"),
     });
     if (slash) {
       if ("fresh" in slash) navigate(NEW_SESSION.path);
+      else if ("panel" in slash) {
+        setPanelAsk(panelAsk() + 1);
+        toast(`${h.model} · ${h.permission} · ${t("session.context_pct")} ${h.context_pct} %`, { ms: 4000 });
+      } else if ("config" in slash) navigate(href("/reglages", h.project));
+      else if ("exit" in slash) exitSession(props.d);
       else if ("branch" in slash) void branchSession(id());
       else if ("find" in slash) {
         const q = slash.find.toLowerCase();

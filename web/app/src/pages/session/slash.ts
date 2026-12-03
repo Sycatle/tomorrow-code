@@ -10,6 +10,9 @@ export type SlashResult =
   | { find: string }
   | { branch: true }
   | { command: CoreCommand; diff?: boolean }
+  | { panel: true }
+  | { config: true }
+  | { exit: true }
   | { say: string }
   | null;
 
@@ -32,6 +35,9 @@ export const SLASH_COMMANDS = [
   "clear",
   "reset",
   "new",
+  "config",
+  "exit",
+  "quit",
 ] as const;
 
 function autocompact(arg: string): Autocompact | null {
@@ -41,10 +47,7 @@ function autocompact(arg: string): Autocompact | null {
 }
 
 /** Parses `/name args`; `null` when the text is not one of the commands the web carries. */
-export function parseSlash(
-  text: string,
-  say: { cost: string; status: string; help: string; usage: string },
-): SlashResult {
+export function parseSlash(text: string, say: { cost: string; help: string; usage: string }): SlashResult {
   const m = /^\/([a-z-]+)\s*([\s\S]*)$/.exec(text.trim());
   const name = m?.[1] ?? "";
   if (!m || !(SLASH_COMMANDS as readonly string[]).includes(name)) return null;
@@ -85,7 +88,12 @@ export function parseSlash(
     case "cost":
       return { say: say.cost };
     case "status":
-      return { say: say.status };
+      return { panel: true };
+    case "config":
+      return { config: true };
+    case "exit":
+    case "quit":
+      return { exit: true };
     default:
       return { say: say.help };
   }

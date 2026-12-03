@@ -19,12 +19,13 @@ import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
 import { Resume } from "../shared/Resume";
 import { AskForm } from "./AskForm";
-import { PermissionCard } from "./PermissionCard";
 import { Queued, SessionComposer, Team } from "./Dock";
+import { exitSession } from "./exit";
 import { ExitCard, TurnView } from "./Feed";
 import { type Overlay, Overlays } from "./Inspect";
 import { Panel } from "./Panel";
-import { diffOpen, previewPath, setDiffOpen, setPreviewPath } from "./previewState";
+import { PermissionCard } from "./PermissionCard";
+import { diffOpen, panelAsk, previewPath, setDiffOpen, setPreviewPath } from "./previewState";
 import { createSessionDetail } from "./store";
 import "./session.css";
 
@@ -65,6 +66,8 @@ export default function SessionPage() {
       localStorage.setItem(PANEL_KEY, open ? "1" : "0");
     } catch {}
   };
+
+  createEffect(on(panelAsk, (n) => n > 0 && setPanel(true), { defer: true }));
 
   // The tab bar gives way to the input on this page (mockup rule on `body[data-page="session"]`).
   onMount(() => {
@@ -184,6 +187,14 @@ export default function SessionPage() {
                       onClick={() => setOverlay("review")}
                     >
                       <span class="txt-sm">{t("session.review.btn")}</span>
+                    </button>
+                    <button
+                      class="btn"
+                      type="button"
+                      title={t("session.exit_title")}
+                      onClick={() => exitSession(detail())}
+                    >
+                      <span class="txt-sm">{t("session.exit")}</span>
                     </button>
                     <button
                       class="btn icon"
