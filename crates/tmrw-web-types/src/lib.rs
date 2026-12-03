@@ -887,6 +887,17 @@ pub enum Block {
     },
 }
 
+/// A prompt waiting in the session's queue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct QueuedItem {
+    /// What `unqueue` names it by.
+    pub id: u64,
+    pub text: String,
+    /// It waits for the end of the turn instead of steering it.
+    pub after_turn: bool,
+}
+
 /// Where a window of the subscription stands, at its pace.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -1089,7 +1100,7 @@ pub struct SessionDetail {
     pub todos: Vec<Todo>,
     pub files: Vec<ChangedFile>,
     pub context: ContextMap,
-    pub queued: Vec<String>,
+    pub queued: Vec<QueuedItem>,
     pub waiting: Option<Waiting>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1137,7 +1148,7 @@ pub enum DetailChange {
         context: ContextMap,
     },
     QueuedSet {
-        queued: Vec<String>,
+        queued: Vec<QueuedItem>,
     },
     WaitingSet {
         waiting: Option<Waiting>,

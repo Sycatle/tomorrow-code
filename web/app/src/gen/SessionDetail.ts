@@ -4,6 +4,7 @@ import type { CheckoutInfo } from "./CheckoutInfo";
 import type { ContextMap } from "./ContextMap";
 import type { Mate } from "./Mate";
 import type { MissionNode } from "./MissionNode";
+import type { QueuedItem } from "./QueuedItem";
 import type { QuotaPace } from "./QuotaPace";
 import type { ReviewSummary } from "./ReviewSummary";
 import type { SessionHead } from "./SessionHead";
@@ -14,4 +15,4 @@ import type { Waiting } from "./Waiting";
 /**
  * Full state of one session at `seq`; its deltas continue from `seq + 1`.
  */
-export type SessionDetail = { seq: number, head: SessionHead, turns: Array<Turn>, team: Array<Mate>, todos: Array<Todo>, files: Array<ChangedFile>, context: ContextMap, queued: Array<string>, waiting: Waiting | null, quota?: Array<QuotaPace>, checkout?: CheckoutInfo, review?: ReviewSummary, mission: Array<MissionNode>, };
+export type SessionDetail = { seq: number, head: SessionHead, turns: Array<Turn>, team: Array<Mate>, todos: Array<Todo>, files: Array<ChangedFile>, context: ContextMap, queued: Array<QueuedItem>, waiting: Waiting | null, quota?: Array<QuotaPace>, checkout?: CheckoutInfo, review?: ReviewSummary, mission: Array<MissionNode>, };

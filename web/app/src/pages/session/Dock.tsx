@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { send, state } from "../../data";
+import type { CoreCommand } from "../../gen/CoreCommand";
 import type { Effort } from "../../gen/Effort";
 import type { Mate } from "../../gen/Mate";
 import type { PermissionMode } from "../../gen/PermissionMode";
@@ -9,7 +10,7 @@ import { t } from "../../i18n";
 import { Icon, ProviderLogo } from "../../shell/Icon";
 import type { IconName } from "../../shell/icons";
 import { toast } from "../../ui";
-import { Foot } from "./Foot";
+import { Foot, UsageCard } from "./Foot";
 import { parseSlash } from "./slash";
 
 const ST: Record<SessionState, string> = {
@@ -133,8 +134,22 @@ export function SessionComposer(props: { d: SessionDetail }) {
     void send({ cmd: "set_permission", id: id(), mode: next });
   };
   const [mode, setMode] = createSignal<SendMode>("steer");
+  const [usage, setUsage] = createSignal(false);
   let field: HTMLTextAreaElement | undefined;
   const id = () => props.d.head.id;
+
+  /** ↑ on an empty input takes the last queued prompt back to edit it; Alt-↑ moves it first. */
+  const recall = (alt: boolean) => {
+    const last = props.d.queued[props.d.queued.length - 1];
+    if (!last) return false;
+    if (alt) {
+      void send({ cmd: "session", session: id(), command: { type: "unqueue", id: last.id, to: 0 } });
+      return true;
+    }
+    void send({ cmd: "session", session: id(), command: { type: "unqueue", id: last.id } });
+    setText(last.text);
+    return true;
+  };
 
   const models = (): Option[] => MODELS.map((m) => ({ label: m, value: m }));
   const accounts = (): Option[] =>
@@ -172,6 +187,11 @@ export function SessionComposer(props: { d: SessionDetail }) {
       if (field) field.style.height = "";
       return;
     }
+    if (value === "/usage") {
+      setUsage(!usage());
+      setText("");
+      return;
+    }
     const queue = strict || mode() === "queue";
     void send({
       cmd: "session",
@@ -192,6 +212,9 @@ export function SessionComposer(props: { d: SessionDetail }) {
         submit();
       }}
     >
+      <Show when={usage()}>
+        <UsageCard quota={props.d.quota ?? []} />
+      </Show>
       <textarea
         ref={field}
         rows="2"
@@ -210,6 +233,8 @@ export function SessionComposer(props: { d: SessionDetail }) {
           } else if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             submit(e.altKey);
+          } else if (e.key === "ArrowUp" && (e.altKey || text() === "") && recall(e.altKey)) {
+            e.preventDefault();
           }
         }}
       />
@@ -271,6 +296,9 @@ export function SessionComposer(props: { d: SessionDetail }) {
             {t("session.mode.queue")}
           </button>
         </div>
+        <button class="btn" type="button" onClick={() => submit(true)}>
+          {t("session.enqueue")}
+        </button>
         <button class="ib" type="button" title={t("cmp.mic")} disabled>
           <Icon name="mic" />
         </button>
@@ -283,14 +311,37 @@ export function SessionComposer(props: { d: SessionDetail }) {
   );
 }
 
-export function Queued(props: { items: string[] }) {
+export function Queued(props: { d: SessionDetail }) {
+  const id = () => props.d.head.id;
+  const act = (command: CoreCommand) => void send({ cmd: "session", session: id(), command });
   return (
     <div class="queued">
-      <For each={props.items}>
-        {(s) => (
+      <For each={props.d.queued}>
+        {(q, i) => (
           <span class="tag">
             <Icon name="right" />
-            {s.length > 48 ? `${s.slice(0, 48)}…` : s}
+            {q.text.length > 48 ? `${q.text.slice(0, 48)}…` : q.text}
+            <Show when={q.after_turn}>
+              <small>{t("session.after_turn")}</small>
+            </Show>
+            <Show when={i() > 0}>
+              <button
+                type="button"
+                class="ib"
+                title={t("session.queue.first")}
+                onClick={() => act({ type: "unqueue", id: q.id, to: 0 })}
+              >
+                <Icon name="up" />
+              </button>
+            </Show>
+            <button
+              type="button"
+              class="ib"
+              title={t("session.queue.drop")}
+              onClick={() => act({ type: "unqueue", id: q.id })}
+            >
+              <Icon name="x" />
+            </button>
           </span>
         )}
       </For>

@@ -31,6 +31,24 @@ function Gauge(props: { label: string; pct: number; mark?: number; note?: string
 const paceNote = (q: QuotaPace) =>
   q.limit_at !== null && q.limit_at > 0 ? `${t("session.limit_at")} ${hour(q.limit_at)}` : undefined;
 
+/** `/usage`: each window of the subscription with the use, the expected pace and the limit date. */
+export function UsageCard(props: { quota: QuotaPace[] }) {
+  return (
+    <div class="usage-card">
+      <For each={props.quota} fallback={<small>{t("session.usage.none")}</small>}>
+        {(q) => (
+          <div>
+            <Gauge label={q.window} pct={q.used_pct} mark={q.expected_pct} note={paceNote(q)} />
+            <small>
+              {t("session.usage.expected")} {q.expected_pct} % · {t("session.usage.reset")} {hour(q.reset)}
+            </small>
+          </div>
+        )}
+      </For>
+    </div>
+  );
+}
+
 /** The foot of the input: mode, effort, the gauges of the context and of the windows, the keys. */
 export function Foot(props: { d: SessionDetail; effort?: string }) {
   return (

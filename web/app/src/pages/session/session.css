@@ -293,6 +293,22 @@
   margin-bottom: 6px;
 }
 
+.pg-session .queued .tag {
+  gap: 6px;
+  align-items: center;
+}
+.pg-session .queued .tag .ib {
+  width: 18px;
+  height: 18px;
+}
+.pg-session .usage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
 .pg-session .panel {
   border-left: 1px solid var(--border);
   background: var(--bg);

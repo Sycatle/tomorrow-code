@@ -11,7 +11,7 @@ use tmrw_core::{
 use tmrw_provider::{ContentBlock, ResultBlock, ToolContent, Usage};
 use tmrw_web_types::{
     Block, BodyPart, ChangedFile, CheckoutInfo, ContextGroup, ContextItem, ContextMap,
-    DetailChange, DetailDelta, DiffKind, DiffLine, Mate, PermissionMode, QuotaPace, Recap,
+    DetailChange, DetailDelta, DiffKind, DiffLine, Mate, PermissionMode, QuotaPace, QueuedItem, Recap,
     ReviewSummary, Session, SessionDetail, SessionHead, SessionState, Step, StepKind, StepStatus,
     TermKind, TermLine, Timestamp, Todo, Turn, UserMessage, Waiting,
 };
@@ -60,7 +60,7 @@ pub struct SessionProjection {
     cache_pct: u8,
     cost: String,
     budget_pct: Option<u16>,
-    queued: Vec<String>,
+    queued: Vec<QueuedItem>,
     waiting: Option<Waiting>,
     quota: Option<Vec<QuotaPace>>,
     checkout: Option<CheckoutInfo>,
@@ -311,7 +311,14 @@ impl SessionProjection {
                 out.push(DetailChange::HeadSet { head: self.head() });
             }
             Event::Queue { prompts, .. } => {
-                self.queued = prompts.iter().map(|p| p.text().to_owned()).collect();
+                self.queued = prompts
+                    .iter()
+                    .map(|p| QueuedItem {
+                        id: p.id(),
+                        text: p.text().to_owned(),
+                        after_turn: p.after_turn(),
+                    })
+                    .collect();
                 out.push(DetailChange::QueuedSet {
                     queued: self.queued.clone(),
                 });

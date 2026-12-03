@@ -385,7 +385,10 @@ const server = createServer(async (req, res) => {
       const { text, after_turn } = cmd.command;
       const stream = detailStream(cmd.session);
       if (stream && after_turn) {
-        const change: DetailChange = { op: "queued_set", queued: [...stream.detail.queued, text] };
+        const change: DetailChange = {
+          op: "queued_set",
+          queued: [...stream.detail.queued, { id: stream.detail.seq + 1, text, after_turn }],
+        };
         const delta: DetailDelta = { seq: stream.detail.seq + 1, change };
         applyDetailChange(stream.detail, change);
         stream.detail.seq = delta.seq;

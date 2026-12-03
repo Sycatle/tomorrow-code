@@ -253,7 +253,7 @@ export default function SessionPage() {
                 <div class="dock">
                   <div class="dock-in">
                     <Team team={detail().team} />
-                    <Queued items={detail().queued} />
+                    <Queued d={detail()} />
                     <SessionComposer d={detail()} />
                   </div>
                 </div>
