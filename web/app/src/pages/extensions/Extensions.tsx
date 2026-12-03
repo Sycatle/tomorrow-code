@@ -1,4 +1,4 @@
-import { createMemo, createResource, For, Show } from "solid-js";
+import { createMemo, createResource, createSignal, For, Show } from "solid-js";
 import { send } from "../../data";
 import type { Extension } from "../../gen/Extension";
 import type { ExtensionKind } from "../../gen/ExtensionKind";
@@ -22,6 +22,9 @@ async function load(p: string): Promise<Extensions> {
   const res = await fetch(`/api/extensions?p=${encodeURIComponent(p)}`);
   return res.ok ? ((await res.json()) as Extensions) : { items: [], suggestion: null };
 }
+
+/** The cost of a skill in the prompt: its listing line, about four characters a token. */
+const tokens = (x: Extension): number => Math.ceil((x.name.length + x.description.length) / 4);
 
 function source(x: Extension): string {
   if (x.scope === "user") return "~/.claude";
@@ -47,6 +50,9 @@ function Row(props: { x: Extension; prefix: string; onToggle: (on: boolean) => v
         </Show>
         <small>{x().description}</small>
       </span>
+      <Show when={x().kind === "skill"}>
+        <span class="use">~{tokens(x())} tok</span>
+      </Show>
       <span class="src">
         <Show when={isRepo()} fallback={source(x())}>
           <a href={href("/code")}>{source(x())}</a>
@@ -72,7 +78,12 @@ function Row(props: { x: Extension; prefix: string; onToggle: (on: boolean) => v
 
 export default function ExtensionsPage() {
   const [data, { mutate }] = createResource(() => project(), load);
+  const [query, setQuery] = createSignal("");
   const items = () => data()?.items ?? [];
+  const found = (x: Extension) => {
+    const q = query().trim().toLowerCase();
+    return !q || x.name.toLowerCase().includes(q) || x.description.toLowerCase().includes(q);
+  };
   const repoCount = createMemo(() => items().filter((x) => !!project() && x.scope === project()).length);
   const toggle = (x: Extension, on: boolean) => {
     mutate((d) => (d ? { ...d, items: d.items.map((y) => (y === x ? { ...y, enabled: on } : y)) } : d));
@@ -109,6 +120,14 @@ export default function ExtensionsPage() {
           </button>
         </div>
       </header>
+      <input
+        class="input"
+        type="search"
+        placeholder={t("ext.search")}
+        aria-label={t("ext.search")}
+        value={query()}
+        onInput={(e) => setQuery(e.currentTarget.value)}
+      />
       <Show when={data()?.suggestion}>
         {(s) => (
           <div class="sugg">
@@ -126,7 +145,7 @@ export default function ExtensionsPage() {
       <div>
         <For each={SECTIONS}>
           {(sec) => {
-            const xs = () => items().filter((x) => x.kind === sec.kind);
+            const xs = () => items().filter((x) => x.kind === sec.kind && found(x));
             return (
               <Show when={xs().length > 0}>
                 <section class="sec">

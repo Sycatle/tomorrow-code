@@ -24,6 +24,7 @@ export const fr = {
   "ext.off": "{name} désactivé {where}",
   "ext.in": "dans {p}",
   "ext.everywhere": "partout",
+  "ext.search": "Chercher une extension",
 } as const;
 
 export const en: Record<keyof typeof fr, string> = {
@@ -52,4 +53,5 @@ export const en: Record<keyof typeof fr, string> = {
   "ext.off": "{name} disabled {where}",
   "ext.in": "in {p}",
   "ext.everywhere": "everywhere",
+  "ext.search": "Search extensions",
 };
