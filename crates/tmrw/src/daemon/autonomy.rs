@@ -306,12 +306,21 @@ impl Executor {
             };
             return self.retry(&pr, card, &format!("The cold reviewer blocked:\n{body}"));
         }
+        let worktree = pr.worktree.as_ref().map(PathBuf::from).unwrap_or_default();
+        let failed = review::run_proofs(&ledger, &mission, &worktree)?;
+        if !failed.is_empty() {
+            let report = failed
+                .iter()
+                .map(|criterion| format!("- {}: {} (proof failed)", criterion.id, criterion.text))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return self.retry(&pr, card, &format!("Delivery refused, a proof is red:\n{report}"));
+        }
         for criterion in ledger.criteria(&mission)? {
             if criterion.proof_command.is_none() {
                 ledger.record_proof(&mission, &criterion.id, true)?;
             }
         }
-        let worktree = pr.worktree.as_ref().map(PathBuf::from).unwrap_or_default();
         if review::adds_dependency(&worktree) {
             return self.ask_merge(&pr, &mission, "adds a dependency");
         }
