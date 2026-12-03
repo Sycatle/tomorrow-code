@@ -66,8 +66,11 @@
 //!   runs as between two: `initialize`, `interrupt`, `end_session`, `set_permission_mode` (told by
 //!   a `system/status` line with `permissionMode`), `set_model` (from the next turn on),
 //!   `set_max_thinking_tokens` (the nearest effort: tmrw sets no budget), `stop_task` and
-//!   `cancel_async_message` (a message read during a turn waits for the next one). Another
-//!   subtype is refused with Claude Code's error.
+//!   `cancel_async_message` (a message read during a turn waits for the next one),
+//!   `mcp_status`, `mcp_reconnect`, `mcp_toggle`, `get_settings` and `get_context_usage` (the
+//!   core's measure by category). `mcp_set_servers`, `reload_plugins`, `apply_flag_settings`,
+//!   `rewind_files`, `seed_read_state`, `hook_callback` and `mcp_message` are refused with Claude
+//!   Code's error, as is any other subtype.
 //! - `stream-json` prints a `system/status` line as each request goes (`requesting`) and when a
 //!   compaction ends (`compact_result`, `compact_error`), and a `rate_limit_event` from the
 //!   `anthropic-ratelimit-unified-*` headers of each response that has them.
@@ -493,6 +496,16 @@ async fn drive(
                     if reply == host::Reply::End {
                         break None;
                     }
+                    // No turn reads the events: the answer to `get_context_usage` is waited for here.
+                    while link.host.awaits_context() {
+                        match link.events.recv().await {
+                            Some(Event::Context { report, .. }) => {
+                                link.host.context(&report, &turns.model, out)?;
+                            }
+                            Some(_) => {}
+                            None => break,
+                        }
+                    }
                 }
                 Ok(None) => break None,
                 Err(message) => return fail(err, &message),
@@ -740,8 +753,8 @@ impl Turns {
                         emit(out, &line)?;
                     }
                 }
-                // Only a host that sends `Command::Context` gets the answer.
-                Event::Context { .. } => {}
+                // The answer to the `get_context_usage` of an SDK client.
+                Event::Context { report, .. } => link.host.context(&report, &self.model, out)?,
                 // The decisions are in the journal; a run has no one to tell, and no command that
                 // changes the settings.
                 Event::ContextDecision { .. } | Event::ContextChanged { .. } => {}

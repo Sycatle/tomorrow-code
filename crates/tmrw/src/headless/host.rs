@@ -1,11 +1,13 @@
 //! The SDK client that drives a `stream-json` run: its `control_request` lines, answered with a
 //! `control_response` as Claude Code answers them, while a turn runs or between two.
 
+use std::collections::VecDeque;
 use std::io::{self, Write};
 
 use clap::ValueEnum;
 use serde_json::{Value, json};
-use tmrw_core::Command;
+use tmrw_core::{Command, ContextReport};
+use tmrw_policy::Source;
 use tmrw_provider::Effort;
 use tokio::sync::mpsc;
 
@@ -31,6 +33,8 @@ pub struct Host<'a> {
     effort: Option<Effort>,
     /// `set_model`: the model of the next turn.
     model: Option<String>,
+    /// The `get_context_usage` requests waiting for the core's answer, by `request_id`.
+    context: VecDeque<Value>,
 }
 
 impl<'a> Host<'a> {
@@ -40,6 +44,7 @@ impl<'a> Host<'a> {
             session_id: session_id.to_owned(),
             effort,
             model: None,
+            context: VecDeque::new(),
         }
     }
 
@@ -97,10 +102,111 @@ impl<'a> Host<'a> {
                     false => json!({ "cancelled": false }),
                 }))
             }
+            "mcp_status" => Ok(Some(json!({ "mcpServers": self.harness.mcp_servers() }))),
+            "mcp_reconnect" => self.reconnect(request).await,
+            "mcp_toggle" => self.toggle(request).await,
+            "get_settings" => Ok(Some(self.settings())),
+            // Answered once the core tells how the context divides.
+            "get_context_usage" => {
+                if commands.send(Command::Context).await.is_ok() {
+                    self.context.push_back(line["request_id"].clone());
+                    return Ok(reply);
+                }
+                Err("the session has ended".into())
+            }
             other => Err(format!("Unsupported control request subtype: {other}")),
         };
         input::respond(out, &line["request_id"], answer)?;
         Ok(reply)
+    }
+
+    /// Whether a `get_context_usage` waits for the core's [`tmrw_core::Event::Context`].
+    pub fn awaits_context(&self) -> bool {
+        !self.context.is_empty()
+    }
+
+    /// Answers the oldest `get_context_usage` with `report`, as Claude Code counts the context:
+    /// by category, against the window of `model`.
+    pub fn context(
+        &mut self,
+        report: &ContextReport,
+        model: &str,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        let Some(request_id) = self.context.pop_front() else {
+            return Ok(());
+        };
+        let parts = &report.parts;
+        let total = report.measured.unwrap_or_else(|| parts.total());
+        let percentage = match report.window {
+            0 => 0.0,
+            window => (total as f64 * 100.0 / window as f64).round(),
+        };
+        let categories = [
+            ("System prompt", parts.system),
+            ("Memory files", parts.instructions),
+            ("System tools", parts.tools),
+            ("Messages", parts.history),
+            ("Tool results", parts.tool_outputs),
+        ]
+        .map(|(name, tokens)| json!({ "name": name, "tokens": tokens }));
+        let usage = json!({
+            "categories": categories,
+            "totalTokens": total,
+            "maxTokens": report.window,
+            "rawMaxTokens": report.window,
+            "percentage": percentage,
+            "model": model,
+        });
+        input::respond(out, &request_id, Ok(Some(usage)))
+    }
+
+    /// `mcp_reconnect`: closes the server's connection and opens it again.
+    async fn reconnect(&self, request: &Value) -> Result<Option<Value>, String> {
+        let name = server_name(request)?;
+        match self.harness.mcp_control().reconnect(name).await {
+            Some(_) => Ok(None),
+            None => Err(format!("Server not found: {name}")),
+        }
+    }
+
+    /// `mcp_toggle`: enables or disables the server, for this session and the next ones.
+    async fn toggle(&self, request: &Value) -> Result<Option<Value>, String> {
+        let name = server_name(request)?;
+        let Some(enabled) = request["enabled"].as_bool() else {
+            return Err("mcp_toggle: enabled must be a boolean".into());
+        };
+        let control = self.harness.mcp_control();
+        let found = match enabled {
+            true => control.enable(name).await?.is_some(),
+            false => control.disable(name)?,
+        };
+        match found {
+            true => Ok(None),
+            false => Err(format!("Server not found: {name}")),
+        }
+    }
+
+    /// `get_settings`: the settings files, the least specific first, and what they come to.
+    fn settings(&self) -> Value {
+        let mut effective = Value::Object(serde_json::Map::new());
+        let sources = self
+            .harness
+            .permissions()
+            .settings_sources()
+            .into_iter()
+            .map(|(source, settings)| {
+                merge(&mut effective, &settings);
+                let name = match source {
+                    Source::User => "userSettings",
+                    Source::Project => "projectSettings",
+                    Source::Local => "localSettings",
+                    Source::Cli => "flagSettings",
+                };
+                json!({ "source": name, "settings": settings })
+            })
+            .collect::<Vec<_>>();
+        json!({ "effective": effective, "sources": sources })
     }
 
     /// `set_permission_mode`: the mode of the session from its next call on, told by a
@@ -161,5 +267,24 @@ impl<'a> Host<'a> {
             let _ = commands.send(Command::Effort { effort }).await;
         }
         Ok(None)
+    }
+}
+
+/// The `serverName` of an MCP request.
+fn server_name(request: &Value) -> Result<&str, String> {
+    request["serverName"]
+        .as_str()
+        .ok_or_else(|| "serverName must be a string".to_owned())
+}
+
+/// Lays `over` on `base`, object by object, as the settings levels apply.
+fn merge(base: &mut Value, over: &Value) {
+    match (base, over) {
+        (Value::Object(base), Value::Object(over)) => {
+            for (key, value) in over {
+                merge(base.entry(key.clone()).or_insert(Value::Null), value);
+            }
+        }
+        (base, over) => *base = over.clone(),
     }
 }

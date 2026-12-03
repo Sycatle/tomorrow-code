@@ -1083,6 +1083,11 @@ impl Harness {
             .stop(id)
     }
 
+    /// What reconnects, enables and disables the MCP servers of the session.
+    pub fn mcp_control(&self) -> tmrw_mcp::Control {
+        self.services.mcp_control()
+    }
+
     /// The `mcp_servers` of the session as they stand now: name, status and source of each.
     pub fn mcp_servers(&self) -> Vec<serde_json::Value> {
         self.services.mcp_servers()

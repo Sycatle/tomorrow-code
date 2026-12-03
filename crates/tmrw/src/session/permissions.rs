@@ -131,6 +131,8 @@ pub struct Permissions {
     hosts: Arc<HostQuestions>,
     /// The judge of the calls no rule settles, once the provider is known (#73).
     judge: Arc<OnceLock<Arc<GrayZone>>>,
+    /// `~/.claude`, or `$CLAUDE_CONFIG_DIR`: where the user's settings are.
+    config_dir: Option<PathBuf>,
 }
 
 /// What the `sandbox` settings came to on this machine.
@@ -261,6 +263,7 @@ impl Permissions {
         refused.extend(permissions.read().policy.rule_warnings());
         permissions.user = user_dir.as_deref().map(RuleFile::user);
         permissions.warnings = refused;
+        permissions.config_dir.clone_from(&config_dir);
         permissions.start_sandbox(cwd, home.as_deref(), config_dir.as_deref());
         permissions
     }
@@ -297,6 +300,7 @@ impl Permissions {
             user: None,
             dirs: Arc::new(WorkingDirs::new(cwd.to_path_buf())),
             planning,
+            config_dir: None,
             roots: Arc::default(),
             skill_turns: SkillTurns::default(),
             hosts: Arc::default(),
@@ -595,6 +599,19 @@ impl Permissions {
             return;
         }
         live.switch(left);
+    }
+
+    /// The settings files of Claude Code and tmrw as they are now, the least specific first,
+    /// each with its level: what `get_settings` of an SDK client lists.
+    pub fn settings_sources(&self) -> Vec<(tmrw_policy::Source, serde_json::Value)> {
+        let Some(config_dir) = &self.config_dir else {
+            return Vec::new();
+        };
+        SettingsFiles::read(&self.project_root(), config_dir)
+            .files()
+            .iter()
+            .filter_map(|file| Some((file.source(), serde_json::from_str(file.json()).ok()?)))
+            .collect()
     }
 
     /// Switches to `mode` at the SDK client's request (`set_permission_mode`), as Claude Code
