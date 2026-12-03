@@ -320,6 +320,22 @@ impl CallHooks<'_> {
         self.hooks.hooks.fire(fire).await.request_verdict().cloned()
     }
 
+    /// `PermissionDenied`, after a refusal that no person or rule gave: the judge's in mode `on`.
+    /// What the model reads after the refusal: a hook's `retry: true` and its context.
+    pub async fn permission_denied(&self, tool: &str, input: &Value, reason: &str) -> Vec<String> {
+        let mut fire = self
+            .tool_event(HookEvent::PermissionDenied, tool, input)
+            .field("reason", reason);
+        if let Some(server) = tool
+            .strip_prefix("mcp__")
+            .and_then(|rest| rest.split_once("__"))
+            .map(|(server, _)| server)
+        {
+            fire = fire.field("mcp_server", json!({ "name": server, "source": "dynamic" }));
+        }
+        self.hooks.hooks.fire(fire).await.reminders()
+    }
+
     pub async fn post_tool_use(
         &self,
         tool: &str,

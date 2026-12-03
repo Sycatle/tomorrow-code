@@ -1498,12 +1498,29 @@ impl Tool for Guarded {
             // What the hooks after the call read: the input before the sandbox flag is set.
             let asked_escape = input.get(SANDBOX_FLAG).cloned();
             let mut decided = Vec::new();
+            // What a `PermissionDenied` hook reads, kept only when one listens.
+            let asked = hooks
+                .listens(HookEvent::PermissionDenied)
+                .then(|| input.clone());
             let input = match permissions
                 .admit(&name, input, &verdict, &hooks, &mut decided)
                 .await
             {
                 Ok(admitted) => admitted.told(&mut reminders),
                 Err(refusal) => {
+                    let refusal = match refusal.refusal() {
+                        Some(Refusal::Judge { reason })
+                            if let Some(asked) = &asked =>
+                        {
+                            let told = hooks.permission_denied(&name, asked, reason).await;
+                            let (content, refusal) = refusal.into_parts();
+                            Failure::denied(
+                                with_reminders(content, told),
+                                refusal.unwrap_or(Refusal::Hook),
+                            )
+                        }
+                        _ => refusal,
+                    };
                     return Reported::new(Err(refusal))
                         .with_security(decided)
                         .with_stop(stop);

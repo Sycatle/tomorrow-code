@@ -10,6 +10,9 @@ use crate::update::PermissionUpdate;
 /// The longest instructions a `PreCompact` hook gives the summary.
 const COMPACT_INSTRUCTIONS: usize = 10_000;
 
+/// What the model reads when a `PermissionDenied` hook answers `retry: true`.
+const RETRY: &str = "The PermissionDenied hook indicated you may retry this tool call.";
+
 /// A permission decision of `PreToolUse`, from the most lenient to the strictest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Strictness {
@@ -94,6 +97,8 @@ pub struct Outcome {
     /// The `watchPaths` of `SessionStart`, `CwdChanged` and `FileChanged` hooks, together;
     /// `None` when none gave any.
     watch_paths: Option<Vec<String>>,
+    /// A `PermissionDenied` hook told the model it may retry the call.
+    retry: bool,
     #[cfg(test)]
     ran: usize,
 }
@@ -121,6 +126,7 @@ impl Outcome {
             errors: Vec::new(),
             instructions: Vec::new(),
             watch_paths: None,
+            retry: false,
             #[cfg(test)]
             ran: 0,
         }
@@ -240,6 +246,9 @@ impl Outcome {
                 }
             }
             HookEvent::PermissionRequest => self.apply_permission_request(&output),
+            HookEvent::PermissionDenied => {
+                self.retry |= output.specific.get("retry").and_then(Value::as_bool) == Some(true);
+            }
             HookEvent::PostToolUse => {
                 let replaced = output
                     .specific
@@ -403,6 +412,7 @@ impl Outcome {
         });
         blocks
             .chain(self.context())
+            .chain(self.retry.then(|| RETRY.to_owned()))
             .map(|text| system_reminder(&text))
             .collect()
     }
