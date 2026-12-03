@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use tmrw_core::{
     CellTally, ContextEdit, ContextParts, Decision, InboxEntry, InboxPage, InboxStore,
     JournaledEdit, JournaledMessage, RouteDecision, SecurityEvent, SessionId, StepOutcome, Stuck,
@@ -199,7 +199,10 @@ impl Writer {
 }
 
 fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
-    let tx = conn.transaction()?;
+    // Immediate: the write lock is taken first, under the busy timeout. A deferred transaction
+    // whose first statement reads (`INSERT … SELECT`) gets `SQLITE_BUSY` at once when another
+    // connection wrote since its snapshot.
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // The numbers of the outputs, sent once the transaction holds: a row that is not committed
     // has no reference.
     let mut numbered = Vec::new();
