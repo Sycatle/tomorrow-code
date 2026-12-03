@@ -71,6 +71,9 @@
 //!   core's measure by category). `mcp_set_servers`, `reload_plugins`, `apply_flag_settings`,
 //!   `rewind_files`, `seed_read_state`, `hook_callback` and `mcp_message` are refused with Claude
 //!   Code's error, as is any other subtype.
+//! - `stream-json` says the run is alive: a `tool_progress` line (`heartbeat: true`) every 30 s for
+//!   each call that runs without output, a `keep_alive` line when nothing was printed for as long.
+//!   A run left open after its last turn says on a terminal's stderr that it waits for stdin.
 //! - `stream-json` prints a `system/status` line as each request goes (`requesting`) and when a
 //!   compaction ends (`compact_result`, `compact_error`), and a `rate_limit_event` from the
 //!   `anthropic-ratelimit-unified-*` headers of each response that has them.
@@ -125,9 +128,10 @@ mod input;
 mod limits;
 mod output;
 mod partial;
+mod pulse;
 mod turn;
 
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -150,6 +154,7 @@ use input::{Incoming, Prompts, Request};
 use limits::Budget;
 use output::{Outcome, Subtype};
 use partial::{Kind, Partial, Reply};
+use pulse::Pulse;
 use turn::Turn;
 
 pub use crate::session::Env;
@@ -485,8 +490,20 @@ async fn drive(
             break;
         }
         started = Instant::now();
+        let mut told = false;
         next = loop {
-            match link.prompts.next().await {
+            let incoming = tokio::select! {
+                incoming = link.prompts.next() => incoming,
+                // A run left open after its last turn says what it waits for, to a person only.
+                () = tokio::time::sleep(STDIN_WAIT), if !told && link.reading => {
+                    told = true;
+                    if io::stderr().is_terminal() {
+                        writeln!(err, "{STDIN_WAITING}")?;
+                    }
+                    continue;
+                }
+            };
+            match incoming {
                 Ok(Some(Incoming::Prompt(request))) => break Some(request),
                 Ok(Some(Incoming::Control(request))) => {
                     let reply = link
@@ -520,6 +537,12 @@ async fn drive(
     turns.conclude(&outcome, out, err)?;
     Ok(i32::from(outcome.subtype.is_error()))
 }
+
+/// How often a turn checks whether it was quiet for a heartbeat's [`pulse::PERIOD`].
+const PULSE_CHECK: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a `stream-json` run waits for the next message before it says so on a terminal.
+const STDIN_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const STDIN_WAITING: &str = "tmrw -p is waiting for the next stream-json message on stdin; close stdin (Ctrl-D) or send end_session to end the run.";
 
 /// What a turn reads and writes besides the output: the channels of the core, the questions of
 /// `--permission-prompt-tool stdio`, and what the SDK client sends on stdin meanwhile.
@@ -660,12 +683,23 @@ impl Turns {
     ) -> io::Result<Outcome> {
         let stream = self.format == OutputFormat::StreamJson;
         let mut turn = Turn::new(&self.model, self.structured);
+        let mut pulse = Pulse::new(&self.session_id);
+        let mut ticker = tokio::time::interval_at(
+            tokio::time::Instant::now() + PULSE_CHECK,
+            PULSE_CHECK,
+        );
         loop {
             let event = tokio::select! {
                 event = link.events.recv() => match event {
                     Some(event) => event,
                     None => break,
                 },
+                _ = ticker.tick(), if stream => {
+                    for line in pulse.beat() {
+                        emit(out, &line)?;
+                    }
+                    continue;
+                }
                 request = control::next_request(&mut link.control) => {
                     emit(out, &request)?;
                     continue;
@@ -676,6 +710,7 @@ impl Turns {
                 }
             };
             let commands = &link.commands;
+            pulse.heard();
             // The hook runs heard before this event come before it.
             self.print_hooks(harness, out)?;
             let mut limit = None;
@@ -716,8 +751,8 @@ impl Turns {
                 Event::DecisionParked { .. } | Event::DecisionSettled { .. } => {}
                 // The diff is the screen's; `claude -p` prints none, and the hooks have it.
                 Event::BashEditDiff { .. } => {}
-                // The live tail of a command is for the screens.
-                Event::ToolProgress { .. } => {}
+                // The live tail of a command is for the screens; the heartbeat hears it.
+                Event::ToolProgress { id, .. } => pulse.progressed(&id),
                 // `claude -p` has no such event; it queues no prompt either.
                 Event::TurnStarted { .. }
                 | Event::Queue { .. }
@@ -830,6 +865,7 @@ impl Turns {
                 Event::ToolCall {
                     id, name, input, ..
                 } => {
+                    pulse.started(&id, &name);
                     turn.tool_calls.insert(id, (name, input));
                     // Text before a tool call is commentary, not the answer.
                     turn.text.clear();
@@ -841,6 +877,7 @@ impl Turns {
                     refusal,
                     ..
                 } => {
+                    pulse.ended(&id);
                     if turn.tool_result(&id, &content, is_error, refusal) {
                         limit = Some(Subtype::ErrorMaxStructuredOutputRetries);
                     }
