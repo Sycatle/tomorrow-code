@@ -157,6 +157,11 @@ pub(crate) struct PlanClock {
 }
 
 impl PlanClock {
+    /// Whether no list was ever written.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.todos.is_empty()
+    }
+
     /// The steps after the call `name` with `input` at `now` (Unix seconds), when it changes them.
     pub(crate) fn called(&mut self, name: &str, input: &Value, now: u64) -> Option<Vec<PlanStep>> {
         match name {

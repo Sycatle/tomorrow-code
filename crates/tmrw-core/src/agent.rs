@@ -460,6 +460,7 @@ impl Core {
                 approver: Some(Arc::new(desk.clone())),
                 forker: self.forker.clone(),
                 reviews: 0,
+                todo_required: self.unattended.is_some(),
                 frozen_head: history.opens_with_context(),
                 cache: CacheLedger::resumed(
                     &config.model,
@@ -575,6 +576,8 @@ pub(crate) struct Session {
     pub(crate) forker: Option<Weak<dyn Forker>>,
     /// How many times in a row the cold reviewers sent the model back to work.
     pub(crate) reviews: u32,
+    /// An unattended session must keep a todo list: told once when a turn that did work ends without one.
+    pub(crate) todo_required: bool,
     /// The conversation the requests send; the journal keeps the messages as they were produced.
     pub(crate) history: History,
     /// 0 for the main conversation, 1 for a subagent of it, and so on.
@@ -1480,6 +1483,9 @@ async fn run_session(
     }
 }
 
+/// What an unattended session is told when it works with no todo list.
+const NO_TODO: &str = "This session runs unattended: keep a todo list with the TodoWrite tool. Write the list of steps of the work and mark each one as it is done, then finish.";
+
 impl Session {
     /// Reads the specs again when a deferred tool joined since they were read. They go after the
     /// cache breakpoint: the cached prefix does not change.
@@ -2008,6 +2014,16 @@ impl Session {
                 .await;
             match verdict {
                 StopVerdict::End => {
+                    if self.todo_required && *tools_since_stop && self.plan.is_empty() {
+                        self.todo_required = false;
+                        *tools_since_stop = false;
+                        self.record(Message {
+                            role: Role::User,
+                            content: vec![reminder_block(NO_TODO)],
+                        })
+                        .await;
+                        return Ok(None);
+                    }
                     if let Some(report) = self.cold_review(*tools_since_stop).await {
                         *tools_since_stop = false;
                         self.record(Message {
