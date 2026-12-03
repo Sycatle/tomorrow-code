@@ -138,7 +138,9 @@ impl Journal {
             .workflow_run_stopped(session_id, run_id)
             .map_err(|e| e.to_string())?
         {
-            return Err(format!("run {run_id} is still running: stop it before resuming"));
+            return Err(format!(
+                "run {run_id} is still running: stop it before resuming"
+            ));
         }
         self.workflow_calls(session_id, run_id)
             .map_err(|e| e.to_string())

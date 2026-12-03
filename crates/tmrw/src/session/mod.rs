@@ -1265,9 +1265,12 @@ impl Harness {
                         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
                     (project, tmrw_core::Inbox::new(Arc::new(writer.clone())))
                 }),
-                postmortem: auto_memory
-                    .as_ref()
-                    .map(|memory| (memory.dir().to_path_buf(), judge.clone() as Arc<dyn tmrw_hooks::Judge>)),
+                postmortem: auto_memory.as_ref().map(|memory| {
+                    (
+                        memory.dir().to_path_buf(),
+                        judge.clone() as Arc<dyn tmrw_hooks::Judge>,
+                    )
+                }),
                 missions: Arc::new(mission::JournalMission::new(env.journal.clone())),
                 worktrees: Arc::new(worktree::PoolCleaner::new(
                     worktrees.clone(),

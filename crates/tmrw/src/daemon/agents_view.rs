@@ -28,6 +28,22 @@ impl Host<'_> {
         Scheduler::new("agents", &project, TimeZone::system(), Jitter::default())
     }
 
+    /// A routine call to the daemon, which owns the routines of the project.
+    async fn routine(&self, op: &str, id: &str) -> Result<Value, String> {
+        let root = self
+            .args
+            .cwd
+            .clone()
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default();
+        call(
+            self.paths,
+            protocol::ROUTINE,
+            json!({ "op": op, "id": id, "root": root }),
+        )
+        .await
+    }
+
     async fn start(&self, prompt: String) -> Result<String, String> {
         if self.paths.host().is_some() {
             return Err("Starting a session on a remote host is not available here".to_owned());
@@ -145,22 +161,14 @@ impl AgentsHost for Host<'_> {
                 call(self.paths, protocol::JOB_STOP, json!({ "target": id })).await,
                 format!("Stopped {}", short(&id)),
             ),
-            AgentsAction::RunRoutine(id) => {
-                let prompt = self
-                    .scheduler()
-                    .list()
-                    .ok()
-                    .and_then(|jobs| jobs.into_iter().find(|job| job.id() == id))
-                    .map(|job| job.prompt().to_owned());
-                match prompt {
-                    Some(prompt) => self.start(prompt).await.unwrap_or_else(|message| message),
-                    None => format!("No routine {id}"),
-                }
-            }
-            AgentsAction::RemoveRoutine(id) => match self.scheduler().delete(&id) {
-                Ok(()) => format!("Removed routine {id}"),
-                Err(refusal) => refusal.message(),
-            },
+            AgentsAction::RunRoutine(id) => done(
+                self.routine("run", &id).await,
+                format!("Started routine {id}"),
+            ),
+            AgentsAction::RemoveRoutine(id) => done(
+                self.routine("rm", &id).await,
+                format!("Removed routine {id}"),
+            ),
             AgentsAction::Remove(id) => done(
                 call(self.paths, protocol::JOB_RM, json!({ "target": id })).await,
                 format!("Removed {}", short(&id)),

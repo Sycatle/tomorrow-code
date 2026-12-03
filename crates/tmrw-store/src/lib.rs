@@ -11,6 +11,7 @@ mod insights;
 mod mission;
 mod package;
 mod route;
+mod routine;
 mod share;
 mod stagnation;
 mod transfer;
@@ -29,6 +30,7 @@ pub use graph::{NewNode, NodeId, NodeKind, NodeState, TaskGraph, TaskNode, TaskR
 pub use insights::{SessionInsight, render_html as insights_html};
 pub use mission::{Criterion, LedgerEntry, LedgerKind, MissionLedger, MissionReport};
 pub use package::{PACKAGE_VERSION, SessionPackage};
+pub use routine::{RoutineLog, Stored, Subject};
 pub use share::SHARE_TTL_MS;
 pub use tmrw_core::INTERRUPTED;
 use tmrw_core::{
@@ -1411,6 +1413,7 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     conn.execute_batch(graph::SCHEMA)?;
     conn.execute_batch(mission::SCHEMA)?;
     conn.execute_batch(workflow::SCHEMA)?;
+    conn.execute_batch(routine::SCHEMA)?;
     migrate(&mut conn)?;
     Ok(conn)
 }

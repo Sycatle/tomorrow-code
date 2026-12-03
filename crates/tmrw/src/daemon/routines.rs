@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 use tmrw_schedule::{Fire, Jitter, LoopTicks, Scheduler};
-use tmrw_store::{NewNode, NodeId, NodeKind, TaskGraph, TaskRun};
+use tmrw_store::{NewNode, NodeId, NodeKind, RoutineLog, Subject, TaskGraph, TaskRun};
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
@@ -58,6 +58,19 @@ impl Routines {
         let mut projects = self.lock();
         if projects.contains_key(&root) {
             return;
+        }
+        let stored = RoutineLog::open(&journal)
+            .and_then(|log| log.current(&root.to_string_lossy(), Subject::Trigger))
+            .unwrap_or_default();
+        for (id, body) in Triggers::entries(&root) {
+            if !stored
+                .iter()
+                .any(|entry| entry.id == id && entry.body == body)
+            {
+                self.store(&root, |log, project| {
+                    log.put(project, Subject::Trigger, &id, &body)
+                });
+            }
         }
         let (triggers, mut firings) = Triggers::new(root.clone());
         let jobs = self.jobs.clone();
@@ -106,26 +119,78 @@ impl Routines {
                 let job = scheduler
                     .create(cron, prompt, recurring, true)
                     .map_err(refuse)?;
+                self.store(&root, |log, project| {
+                    log.put(
+                        project,
+                        Subject::Routine,
+                        job.id(),
+                        &json!({ "cron": cron, "prompt": prompt, "recurring": recurring })
+                            .to_string(),
+                    )
+                });
                 json!({ "id": job.id(), "cron": job.cron().human() })
             }
-            Some("list") => Value::Array(
+            Some("list") => {
+                let paused = self.paused(&root);
+                Value::Array(
+                    scheduler
+                        .list()
+                        .map_err(refuse)?
+                        .iter()
+                        .map(|job| {
+                            json!({
+                                "id": job.id(),
+                                "cron": job.cron().human(),
+                                "recurring": job.recurring(),
+                                "prompt": job.prompt(),
+                                "paused": paused.iter().any(|id| id == job.id()),
+                            })
+                        })
+                        .collect(),
+                )
+            }
+            Some("rm") => {
+                let id = id?;
+                scheduler.delete(id).map_err(refuse)?;
+                self.store(&root, |log, project| {
+                    log.remove(project, Subject::Routine, id)
+                });
+                json!({})
+            }
+            Some(op @ ("pause" | "resume")) => {
+                let id = id?;
                 scheduler
                     .list()
                     .map_err(refuse)?
                     .iter()
-                    .map(|job| {
+                    .find(|job| job.id() == id)
+                    .ok_or_else(|| format!("no routine {id}"))?;
+                let paused = op == "pause";
+                self.store(&root, |log, project| {
+                    log.put(project, Subject::Routine, id, "{}")?;
+                    log.pause(project, Subject::Routine, id, paused)
+                });
+                json!({})
+            }
+            Some("history") => {
+                let id = id?;
+                let journal = self.journal.as_ref().ok_or("no journal")?;
+                let graph = TaskGraph::open(journal).map_err(|error| error.to_string())?;
+                let mark = format!("routine:{id}");
+                let runs: Vec<Value> = graph
+                    .nodes()
+                    .filter(|node| node.kind == NodeKind::Routine)
+                    .flat_map(|node| graph.runs(node.id).unwrap_or_default())
+                    .filter(|run| run.proofs.contains(&mark))
+                    .map(|run| {
                         json!({
-                            "id": job.id(),
-                            "cron": job.cron().human(),
-                            "recurring": job.recurring(),
-                            "prompt": job.prompt(),
+                            "session": run.session_id,
+                            "issue": run.issue,
+                            "proofs": run.proofs,
                         })
                     })
-                    .collect(),
-            ),
-            Some("rm") => {
-                scheduler.delete(id?).map_err(refuse)?;
-                json!({})
+                    .collect();
+                Value::Array(runs)
             }
             Some("run") => {
                 let id = id?;
@@ -151,7 +216,11 @@ impl Routines {
                 )?;
                 json!({})
             }
-            _ => return Err("routine: op is add, list, rm or run".to_owned()),
+            _ => {
+                return Err(
+                    "routine: op is add, list, rm, run, pause, resume or history".to_owned(),
+                );
+            }
         };
         self.watch(root);
         Ok(answer)
@@ -188,6 +257,7 @@ impl Routines {
                     node.id,
                     session,
                     "resumed".to_owned(),
+                    String::new(),
                 ));
             }
         }
@@ -197,6 +267,41 @@ impl Routines {
         for (_, project) in self.lock().drain() {
             project.task.abort();
         }
+    }
+
+    /// Writes to the routine log of the journal; a journal that cannot be written loses the
+    /// history, not the routine.
+    fn store(
+        &self,
+        root: &Path,
+        write: impl FnOnce(&RoutineLog, &str) -> Result<(), tmrw_store::Error>,
+    ) {
+        if let Some(log) = self
+            .journal
+            .as_ref()
+            .and_then(|path| RoutineLog::open(path).ok())
+        {
+            let _ = write(&log, &root.to_string_lossy());
+        }
+    }
+
+    /// The routines of the project that are paused.
+    fn paused(&self, root: &Path) -> Vec<String> {
+        Self::paused_in(self.journal.as_deref(), root)
+    }
+
+    fn paused_in(journal: Option<&Path>, root: &Path) -> Vec<String> {
+        journal
+            .and_then(|path| RoutineLog::open(path).ok())
+            .and_then(|log| log.current(&root.to_string_lossy(), Subject::Routine).ok())
+            .map(|stored| {
+                stored
+                    .into_iter()
+                    .filter(|entry| entry.paused)
+                    .map(|entry| entry.id)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Project>> {
@@ -236,7 +341,11 @@ impl Routines {
             } else {
                 "scheduled"
             };
+            let paused = Self::paused_in(Some(&journal), &root);
             for fire in scheduler.due(now) {
+                if paused.contains(&fire.id) {
+                    continue;
+                }
                 let _ = Self::run(&jobs, &journal, &root, &mut ticks, fire, reason);
             }
         }
@@ -287,7 +396,11 @@ impl Routines {
             resume_from: None,
         };
         if let Err(error) = jobs.spawn(launch) {
-            let _ = graph.finish(node, false, run(node, &session, "refused", reason));
+            let _ = graph.finish(
+                node,
+                false,
+                run(node, &session, "refused", reason, &fire.id),
+            );
             return Err(error.message().to_owned());
         }
         graph
@@ -299,6 +412,7 @@ impl Routines {
             node,
             session,
             reason.to_owned(),
+            fire.id,
         ));
         Ok(())
     }
@@ -310,6 +424,7 @@ impl Routines {
         node: NodeId,
         session: String,
         reason: String,
+        routine: String,
     ) {
         let issue = loop {
             sleep(RUN_POLL).await;
@@ -323,18 +438,22 @@ impl Routines {
             }
         };
         if let Ok(mut graph) = TaskGraph::open(journal) {
-            let _ = graph.finish(node, issue == "ok", run(node, &session, issue, &reason));
+            let _ = graph.finish(
+                node,
+                issue == "ok",
+                run(node, &session, issue, &reason, &routine),
+            );
         }
     }
 }
 
-fn run(node: NodeId, session: &str, issue: &str, reason: &str) -> TaskRun {
+fn run(node: NodeId, session: &str, issue: &str, reason: &str, routine: &str) -> TaskRun {
     TaskRun {
         node,
         session_id: session.to_owned(),
         issue: issue.to_owned(),
         cost_micro_usd: None,
-        proofs: vec![format!("reason:{reason}")],
+        proofs: vec![format!("reason:{reason}"), format!("routine:{routine}")],
     }
 }
 

@@ -319,7 +319,11 @@ impl Executor {
                 }
             }
             if self.mechanics.decides(review::size(&worktree)) {
-                return self.ask_merge(node, &mission, "is of a size the plugin leaves to a person");
+                return self.ask_merge(
+                    node,
+                    &mission,
+                    "is of a size the plugin leaves to a person",
+                );
             }
             return self.merge(node, &card.id);
         }

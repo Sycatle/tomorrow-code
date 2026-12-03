@@ -67,6 +67,16 @@ impl Triggers {
         (Self { root, tx }, rx)
     }
 
+    /// The triggers of the file as (id, JSON body), for the journal.
+    pub(super) fn entries(root: &Path) -> Vec<(String, String)> {
+        let text = std::fs::read_to_string(root.join(FILE)).unwrap_or_default();
+        let triggers: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap_or_default();
+        triggers
+            .into_iter()
+            .filter_map(|trigger| Some((trigger["id"].as_str()?.to_owned(), trigger.to_string())))
+            .collect()
+    }
+
     fn read(root: &Path) -> (String, Vec<Trigger>) {
         let text = std::fs::read_to_string(root.join(FILE)).unwrap_or_default();
         let triggers = serde_json::from_str(&text).unwrap_or_default();
