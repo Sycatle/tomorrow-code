@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 37] = [
+static SETTINGS: [Setting; 39] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -625,6 +625,32 @@ static SETTINGS: [Setting; 37] = [
             "Ceiling of the task graph nodes the engine runs at once. With no value: the smaller \
              of 4 and a quarter of the cores. A node starts only if the load, the memory, the \
              disk and the subscription windows allow it.",
+        ),
+    ),
+    Setting::new(
+        "executorModel",
+        Group::Agents,
+        Kind::Text { default: None },
+        INHERITED,
+        Localized::new("Modèle de l'exécutant", "Executor model"),
+        Localized::new(
+            "Modèle des sessions qui exécutent un nœud du graphe (moyen, effort bas). Sans \
+             valeur : `sonnet`. Après deux échecs, le nœud passe au modèle fort.",
+            "Model of the sessions that run a graph node (medium, low effort). With no value: \
+             `sonnet`. After two failures the node moves to the strong model.",
+        ),
+    ),
+    Setting::new(
+        "strongModel",
+        Group::Agents,
+        Kind::Text { default: None },
+        INHERITED,
+        Localized::new("Modèle fort du moteur", "Engine strong model"),
+        Localized::new(
+            "Modèle du planificateur, du relecteur, des clôtures et de l'exécutant après deux \
+             échecs. Sans valeur : `opus`.",
+            "Model of the planner, the reviewer, the closings and the executor after two \
+             failures. With no value: `opus`.",
         ),
     ),
     Setting::new(

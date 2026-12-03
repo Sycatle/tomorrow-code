@@ -54,6 +54,17 @@ CREATE TRIGGER IF NOT EXISTS task_runs_no_update BEFORE UPDATE ON task_runs
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS task_runs_no_delete BEFORE DELETE ON task_runs
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TABLE IF NOT EXISTS task_cards (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    node_id INTEGER NOT NULL,
+    card TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_cards_by_node ON task_cards(node_id, seq);
+CREATE TRIGGER IF NOT EXISTS task_cards_no_update BEFORE UPDATE ON task_cards
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS task_cards_no_delete BEFORE DELETE ON task_cards
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 ";
 
 /// The nodes one rebuild reads, at most: the projection stays bounded.
@@ -404,6 +415,34 @@ impl TaskGraph {
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Stores the card of a node: its only task instruction. A later card replaces the earlier.
+    pub fn set_card(&mut self, id: NodeId, card: &str) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT INTO task_cards (node_id, card, created_at) VALUES (?1, ?2, ?3)",
+            params![id.0, card, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// The last card stored for a node.
+    pub fn card(&self, id: NodeId) -> Result<Option<String>, Error> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT card FROM task_cards WHERE node_id = ?1 ORDER BY seq DESC LIMIT 1",
+        )?;
+        let mut rows = statement.query_map([id.0], |row| row.get(0))?;
+        Ok(rows.next().transpose()?)
+    }
+
+    /// What the runs of a node cost so far, in millionths of a dollar; runs without a figure
+    /// count for nothing.
+    pub fn cost_micro_usd(&self, id: NodeId) -> Result<i64, Error> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(SUM(cost_micro_usd), 0) FROM task_runs WHERE node_id = ?1",
+            [id.0],
+            |row| row.get(0),
+        )?)
     }
 
     /// Writes the node as `edit` leaves it, then keeps it in the projection.

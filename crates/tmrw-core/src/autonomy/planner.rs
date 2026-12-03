@@ -30,7 +30,104 @@ pub struct PlannedPr {
     /// Keys of the questions whose answer this PR waits for.
     #[serde(default)]
     pub after_questions: Vec<String>,
+    /// Decisions already taken that the PR must respect.
+    #[serde(default)]
+    pub decisions: Vec<String>,
+    /// Files the PR aims at.
+    #[serde(default)]
+    pub files: Vec<String>,
     pub criteria: Vec<PlannedCriterion>,
+}
+
+/// Most bytes of a node card.
+pub const CARD_MAX_BYTES: usize = 4096;
+
+/// What a fresh executor reads as its only task instruction: spec, decisions, files aimed at and
+/// proofs, in at most [`CARD_MAX_BYTES`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeCard(String);
+
+impl NodeCard {
+    pub fn new(
+        spec: &str,
+        decisions: &[String],
+        files: &[String],
+        proofs: &[String],
+    ) -> Self {
+        let mut card = format!("# Task\n{}\n", spec.trim());
+        for (title, items) in [
+            ("Decisions", decisions),
+            ("Files", files),
+            ("Proofs", proofs),
+        ] {
+            if !items.is_empty() {
+                card.push_str(&format!("\n## {title}\n"));
+                for item in items {
+                    card.push_str(&format!("- {}\n", item.trim()));
+                }
+            }
+        }
+        if card.len() > CARD_MAX_BYTES {
+            let mut end = CARD_MAX_BYTES;
+            while !card.is_char_boundary(end) {
+                end -= 1;
+            }
+            card.truncate(end);
+        }
+        Self(card)
+    }
+
+    /// The card of a planned PR.
+    pub fn of(pr: &PlannedPr) -> Self {
+        let proofs: Vec<String> = pr
+            .criteria
+            .iter()
+            .map(|criterion| match &criterion.proof_command {
+                Some(command) => format!("{} (`{command}`)", criterion.text),
+                None => criterion.text.clone(),
+            })
+            .collect();
+        Self::new(
+            &format!("{}\n{}", pr.title, pr.scope),
+            &pr.decisions,
+            &pr.files,
+            &proofs,
+        )
+    }
+
+    /// One card per numbered section (`1. title`, `## 2. title`, `### 3) title`) of a backlog or
+    /// a framing that is already cut; no model is called. The text before the first section and
+    /// text of no section are dropped.
+    pub fn from_numbered_sections(source: &str) -> Vec<(String, Self)> {
+        let mut sections: Vec<(String, String)> = Vec::new();
+        for line in source.lines() {
+            if let Some(title) = Self::section_title(line) {
+                sections.push((title, String::new()));
+            } else if let Some((_, body)) = sections.last_mut() {
+                body.push_str(line);
+                body.push('\n');
+            }
+        }
+        sections
+            .into_iter()
+            .map(|(title, body)| {
+                let card = Self::new(&format!("{title}\n{body}"), &[], &[], &[]);
+                (title, card)
+            })
+            .collect()
+    }
+
+    fn section_title(line: &str) -> Option<String> {
+        let line = line.trim_start_matches('#').trim_start().trim_start_matches("**");
+        let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+        let rest = line[digits..].strip_prefix(['.', ')'])?;
+        (digits > 0).then(|| rest.trim().trim_matches('*').trim().to_string())
+            .filter(|title| !title.is_empty())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// A question for the person, grouped with the others of the plan.
@@ -89,6 +186,7 @@ impl GoalPlan {
                     "properties": {
                         "key": text, "title": text, "scope": text,
                         "depends_on": keys, "after_questions": keys,
+                        "decisions": keys, "files": keys,
                         "criteria": { "type": "array", "items": {
                             "type": "object",
                             "required": ["text"],

@@ -9,11 +9,13 @@ use crate::gauge::WindowPace;
 mod estimate;
 mod method;
 mod planner;
+mod roles;
 mod supervisor;
 
 pub use estimate::{Estimate, Phase, PhaseEstimate};
 pub use method::{Method, MethodPhase, PluginMethod};
-pub use planner::{GoalPlan, PlanError, PlannedCriterion, PlannedPr, PlannedQuestion};
+pub use roles::{FAILURES_BEFORE_STRONG, ModelTier, RoleModels, Role};
+pub use planner::{CARD_MAX_BYTES, GoalPlan, NodeCard, PlanError, PlannedCriterion, PlannedPr, PlannedQuestion};
 pub use supervisor::{
     SupervisorBrief, SupervisorDecision, SupervisorDecisionError, SupervisorEvent,
 };

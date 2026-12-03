@@ -596,10 +596,24 @@ struct Settings {
     channels: Result<ChannelSettings, ConfigError>,
     router_mode: Result<Option<String>, ConfigError>,
     max_concurrent: Result<Option<usize>, ConfigError>,
+    executor_model: Result<Option<String>, ConfigError>,
+    strong_model: Result<Option<String>, ConfigError>,
     ssh_command: Result<Option<String>, ConfigError>,
 }
 
 impl Settings {
+    fn model_from(file: &Path, value: &Value, field: &str) -> Result<Option<String>, ConfigError> {
+        match value {
+            Value::Null => Ok(None),
+            Value::String(name) if !name.trim().is_empty() => Ok(Some(name.clone())),
+            _ => Err(ConfigError::Context {
+                file: file.into(),
+                field: field.into(),
+                expected: "a non-empty model name",
+            }),
+        }
+    }
+
     /// A top level that is not an object says nothing.
     fn from_value(file: &Path, value: &Value) -> Self {
         Self {
@@ -626,6 +640,8 @@ impl Settings {
                         expected: "a whole number from 1 to 64",
                     }),
             },
+            executor_model: Self::model_from(file, &value["executorModel"], "executorModel"),
+            strong_model: Self::model_from(file, &value["strongModel"], "strongModel"),
             ssh_command: match &value["remote"]["ssh_command"] {
                 Value::Null => Ok(None),
                 Value::String(command) if !command.trim().is_empty() => Ok(Some(command.clone())),
@@ -905,6 +921,28 @@ impl Config {
         for layer in &self.layers {
             if let Some(count) = layer.settings()?.max_concurrent.as_ref()? {
                 return Ok(Some(*count));
+            }
+        }
+        Ok(None)
+    }
+
+    /// `executorModel` of the nearest file that sets it: the model of the sessions that run a
+    /// graph node; `None` leaves it to the engine.
+    pub fn executor_model(&self) -> Result<Option<&str>, &ConfigError> {
+        for layer in &self.layers {
+            if let Some(name) = layer.settings()?.executor_model.as_ref()? {
+                return Ok(Some(name.as_str()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// `strongModel` of the nearest file that sets it: the model of the planner, the reviewer,
+    /// the closings and the executor after two failures; `None` leaves it to the engine.
+    pub fn strong_model(&self) -> Result<Option<&str>, &ConfigError> {
+        for layer in &self.layers {
+            if let Some(name) = layer.settings()?.strong_model.as_ref()? {
+                return Ok(Some(name.as_str()));
             }
         }
         Ok(None)
