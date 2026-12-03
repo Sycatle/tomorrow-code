@@ -46,6 +46,7 @@ mod skill;
 mod structured_output;
 mod task;
 mod tasks;
+mod team;
 mod todo;
 mod tool_search;
 mod walk;
@@ -122,6 +123,7 @@ pub use tasks::{
     CompletionGate, CreationGate, TaskBoards, TaskCreate, TaskGet, TaskList, TaskSummary,
     TaskUpdate,
 };
+pub use team::{TeamCreate, TeamDelete, Teams};
 pub use tmrw_sandbox::{EnvScrub, MemoryCap, ProcessClass};
 pub use todo::{Todo, TodoList, TodoStatus, TodoWrite};
 pub use tool_search::ToolSearch;

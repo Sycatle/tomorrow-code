@@ -1809,6 +1809,7 @@ pub struct Task {
     background: Arc<Background>,
     runner: Arc<dyn SubagentRunner>,
     agents: Vec<AgentDef>,
+    teams: Option<Arc<crate::Teams>>,
 }
 
 impl Task {
@@ -1821,7 +1822,15 @@ impl Task {
             background,
             runner,
             agents,
+            teams: None,
         }
+    }
+
+    /// Also launches teammates of the team `teams` leads.
+    #[must_use]
+    pub fn with_teams(mut self, teams: Arc<crate::Teams>) -> Self {
+        self.teams = Some(teams);
+        self
     }
 
     fn description(&self) -> String {
@@ -1865,7 +1874,15 @@ impl Task {
 
     /// Starts the agent `input` asks for: the report of one in the foreground, or the ID of one
     /// that works in the background.
-    async fn start(&self, input: Input) -> Result<Launched, String> {
+    async fn start(&self, mut input: Input) -> Result<Launched, String> {
+        if let (Some(team), Some(teams)) = (input.team_name.take(), &self.teams) {
+            let Some(name) = input.name.clone().filter(|name| !name.trim().is_empty()) else {
+                return Err("A teammate needs a `name` besides its `team_name`.".into());
+            };
+            let kind = input.subagent_type.as_deref().unwrap_or(GENERAL_PURPOSE);
+            teams.join(&team, &name, kind)?;
+            input.run_in_background = Some(true);
+        }
         let name = input.subagent_type.as_deref().unwrap_or(GENERAL_PURPOSE);
         let fork = (name == FORK).then(|| AgentDef::fork(&input));
         let Some(agent) = fork
@@ -2001,6 +2018,7 @@ impl Forker for Task {
             effort: steering.effort,
             run_in_background: Some(false),
             isolation: None,
+            team_name: None,
             name: None,
         };
         Box::pin(self.launch(input))
@@ -2016,6 +2034,7 @@ impl Forker for Task {
             effort: None,
             run_in_background: Some(true),
             isolation: None,
+            team_name: None,
             name: Some(name.clone()),
         };
         Box::pin(async move {
@@ -2054,6 +2073,9 @@ struct Input {
     /// parameter, which the schema it sends leaves out, as this one does.
     #[serde(default)]
     name: Option<String>,
+    /// The team the agent joins as a teammate, named by `name`.
+    #[serde(default)]
+    team_name: Option<String>,
 }
 
 impl Tool for Task {
@@ -2062,7 +2084,7 @@ impl Tool for Task {
     }
 
     fn spec(&self) -> ToolSpec {
-        ToolSpec {
+        let mut spec = ToolSpec {
             defer_loading: false,
             name: "Task".into(),
             description: self.description(),
@@ -2120,7 +2142,20 @@ impl Tool for Task {
                 "required": ["description", "prompt"],
                 "additionalProperties": false
             }),
+        };
+        if self.teams.is_some()
+            && let Some(properties) = spec.input_schema["properties"].as_object_mut()
+        {
+            properties.insert("name".into(), json!({
+                "description": "Name of the agent: how SendMessage and TaskStop address it. Required with team_name.",
+                "type": "string"
+            }));
+            properties.insert("team_name".into(), json!({
+                "description": "Team to join as a teammate (created with TeamCreate). The teammate shares the team's task list and runs in the background.",
+                "type": "string"
+            }));
         }
+        spec
     }
 
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
