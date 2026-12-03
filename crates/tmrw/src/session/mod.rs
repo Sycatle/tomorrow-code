@@ -821,7 +821,12 @@ impl Harness {
             permissions.clone(),
             guard.hooks().clone(),
         ))
-        .with_rules(permission_rules::PermissionRules::new(permissions.clone()));
+        .with_rules(permission_rules::PermissionRules::new(permissions.clone()))
+        .with_new_init(
+            judge_vars
+                .get("CLAUDE_CODE_NEW_INIT")
+                .is_some_and(|value| truthy(value)),
+        );
         let slash_commands = match audience {
             Audience::Terminal => match judge_vars
                 .get("DISABLE_DOCTOR_COMMAND")

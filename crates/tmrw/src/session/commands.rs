@@ -149,6 +149,14 @@ fn debug(args: &str) -> Expansion {
 /// The prompt of `/init`.
 const INIT_PROMPT: &str = include_str!("init.md");
 
+/// The prompt of `/init` with `CLAUDE_CODE_NEW_INIT`: questions, `CLAUDE.local.md`, skills and
+/// hooks, as Claude Code 2.1.330 asks it when `/import` is not offered to the model.
+const NEW_INIT_PROMPT: &str = include_str!("init-new.md");
+
+/// What the `/` menu says of `/init` with `CLAUDE_CODE_NEW_INIT`.
+const NEW_INIT_SUMMARY: &str =
+    "Initialize new CLAUDE.md file(s) and optional skills/hooks with codebase documentation";
+
 /// The prompt of `/statusline`, `{request}` what the person asks.
 const STATUSLINE_PROMPT: &str = include_str!("statusline.md");
 
@@ -320,6 +328,8 @@ pub struct SessionCommands {
     /// What `/import` brings in: `None` in `-p`.
     importer: Option<crate::import::Importer>,
     agents: Option<AgentFiles>,
+    /// `CLAUDE_CODE_NEW_INIT`: `/init` asks, then sets up `CLAUDE.md`, skills and hooks.
+    new_init: bool,
 }
 
 impl SessionCommands {
@@ -349,6 +359,15 @@ impl SessionCommands {
             checkup: None,
             importer: None,
             agents: None,
+            new_init: false,
+        }
+    }
+
+    /// The same commands, with the interactive `/init` of `CLAUDE_CODE_NEW_INIT` when `on`.
+    pub fn with_new_init(self, on: bool) -> Self {
+        Self {
+            new_init: on,
+            ..self
         }
     }
 
@@ -493,7 +512,15 @@ impl SessionCommands {
             return match own {
                 Own::List => Expansion::Local(listing(&self.skills, &self.root)),
                 Own::Reload => Expansion::Local(self.source.reload(&self.skills)),
-                Own::Init => Expansion::framed(own.name(), args, INIT_PROMPT),
+                Own::Init => Expansion::framed(
+                    own.name(),
+                    args,
+                    if self.new_init {
+                        NEW_INIT_PROMPT
+                    } else {
+                        INIT_PROMPT
+                    },
+                ),
                 Own::Doctor => Expansion::Local(self.doctor(session)),
                 Own::Debug => debug(args),
                 Own::Statusline => statusline(args),
@@ -658,7 +685,10 @@ impl SlashCommands for SessionCommands {
     fn menu(&self) -> Vec<MenuCommand> {
         let own = Own::ALL
             .into_iter()
-            .map(|own| (own.name(), own.summary()))
+            .map(|own| match own {
+                Own::Init if self.new_init => (own.name(), NEW_INIT_SUMMARY),
+                own => (own.name(), own.summary()),
+            })
             .chain(
                 self.memory
                     .as_ref()
