@@ -34,11 +34,11 @@ impl UsageReport {
         self.sessions.iter().map(field).sum()
     }
 
-    /// One line per session, then the totals; `route` adds the decisions of the Router.
+    /// One line per session, then the totals; `route` adds the decisions of the Router, `jev` its signals and their cost.
     ///
     /// # Errors
     /// The output cannot be written.
-    pub fn usage(&self, route: bool, out: &mut impl Write) -> std::io::Result<()> {
+    pub fn usage(&self, route: bool, jev: bool, out: &mut impl Write) -> std::io::Result<()> {
         for s in &self.sessions {
             let title = s.title.as_deref().unwrap_or("");
             write!(
@@ -53,6 +53,14 @@ impl UsageReport {
             )?;
             if route {
                 write!(out, "\troute {}", s.route_decisions)?;
+            }
+            if jev {
+                write!(
+                    out,
+                    "\tjev {}\t${:.4}",
+                    s.signals,
+                    s.signals_cost_micro_usd as f64 / 1_000_000.0
+                )?;
             }
             writeln!(out)?;
         }
@@ -96,7 +104,7 @@ pub fn run(
     if stats_only {
         report.stats(out)
     } else {
-        report.usage(args.route, out)
+        report.usage(args.route, args.jev, out)
     }
     .map_err(|error| error.to_string())
 }

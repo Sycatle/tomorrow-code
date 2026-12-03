@@ -23,6 +23,10 @@ pub struct SessionInsight {
     pub cache_written_tokens: u64,
     /// The decisions of the Router in the session.
     pub route_decisions: u64,
+    /// The decisions of the Router that carry a signal of the classifier (Jev, or the small model).
+    pub signals: u64,
+    /// What those signals cost, in micro-dollars.
+    pub signals_cost_micro_usd: u64,
     /// What the small model made of the session in a few words (`bug fix`, `feature`…).
     pub facet: Option<String>,
 }
@@ -55,7 +59,11 @@ impl Journal {
                               WHERE u.session_id = s.id), 0),
                     COALESCE((SELECT SUM(u.cache_written_tokens) FROM turn_usage u
                               WHERE u.session_id = s.id), 0),
-                    (SELECT COUNT(*) FROM route_decisions r WHERE r.session_id = s.id)
+                    (SELECT COUNT(*) FROM route_decisions r WHERE r.session_id = s.id),
+                    (SELECT COUNT(*) FROM route_decisions r WHERE r.session_id = s.id
+                              AND json_extract(r.decision, '$.calculation.signals') IS NOT NULL),
+                    CAST(COALESCE((SELECT SUM(json_extract(r.decision, '$.calculation.signals.cost_usd'))
+                              FROM route_decisions r WHERE r.session_id = s.id), 0) * 1000000 AS INTEGER)
              FROM sessions s WHERE s.parent_id IS NULL AND last >= ?1
              ORDER BY last DESC LIMIT ?2 OFFSET ?3",
         )?;
@@ -75,6 +83,8 @@ impl Journal {
                 cache_read_tokens: count(row, 8)?,
                 cache_written_tokens: count(row, 9)?,
                 route_decisions: count(row, 10)?,
+                signals: count(row, 11)?,
+                signals_cost_micro_usd: count(row, 12)?,
                 facet: None,
             })
         })?;

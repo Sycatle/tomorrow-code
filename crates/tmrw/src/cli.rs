@@ -776,6 +776,9 @@ pub struct UsageArgs {
     /// Add the decisions of the Router per session
     #[arg(long)]
     pub route: bool,
+    /// Add the signals the classifier (Jev) gave the Router per session, and what they cost
+    #[arg(long)]
+    pub jev: bool,
 }
 
 #[derive(Debug, Subcommand)]

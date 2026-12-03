@@ -5,14 +5,14 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tmrw_core::WaitingSession;
+use tmrw_core::{Inbox, InboxKind, Parked, SessionId, WaitingSession};
 use tokio::sync::{broadcast, mpsc, watch};
 
 use super::protocol::{REFUSED, RpcError};
@@ -220,6 +220,8 @@ pub struct Jobs {
     inner: Mutex<Inner>,
     /// Touched on each change of a card, for the web server's Vue.
     changed: watch::Sender<()>,
+    /// Where the end of a background session is parked, once the daemon has a journal.
+    ends: OnceLock<Inbox>,
 }
 
 impl std::fmt::Debug for Jobs {
@@ -248,6 +250,7 @@ impl Jobs {
             dir,
             inner: Mutex::default(),
             changed: watch::channel(()).0,
+            ends: OnceLock::new(),
         });
         let entries = std::fs::read_dir(&jobs.dir).into_iter().flatten().flatten();
         let mut inner = jobs.lock();
@@ -447,6 +450,30 @@ impl Jobs {
         })
     }
 
+    /// The end of a background session parks a notice in `inbox`.
+    pub fn notify_ends(&self, inbox: Inbox) {
+        let _ = self.ends.set(inbox);
+    }
+
+    fn notice_end(&self, card: &Card, success: bool) {
+        let Some(inbox) = self.ends.get().cloned() else {
+            return;
+        };
+        let what = if success { "finished" } else { "failed" };
+        let notice = format!("Background session {} {what}.", card.name);
+        let parked = Parked {
+            session: SessionId(card.id.clone()),
+            project: card.cwd.to_string_lossy().into_owned(),
+            kind: InboxKind::Notice,
+            question: json!({"notice": notice}),
+            recommendation: None,
+            reversible: false,
+        };
+        tokio::spawn(async move {
+            let _ = inbox.park(parked).await;
+        });
+    }
+
     fn exited(&self, id: &str, pid: u32, success: bool) {
         let mut inner = self.lock();
         if let Some(job) = inner.jobs.get_mut(id)
@@ -461,6 +488,9 @@ impl Jobs {
                 job.card.crashes = 0;
             } else if !job.stopping {
                 job.card.crashes += 1;
+            }
+            if job.card.kind == Kind::Background && !job.stopping {
+                self.notice_end(&job.card, success);
             }
             job.stopping = false;
             self.write_card(&job.card);

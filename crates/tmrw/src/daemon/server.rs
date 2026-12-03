@@ -117,6 +117,11 @@ impl Supervisor {
             paths.socket().display()
         ));
         let jobs = Jobs::open(paths.jobs());
+        if let Some(journal) = &paths.journal
+            && let Ok(writer) = tmrw_store::Writer::start(journal)
+        {
+            jobs.notify_ends(tmrw_core::Inbox::new(Arc::new(writer)));
+        }
         let paths_journal = paths.journal.clone();
         let work = Work::new(paths.journal.clone(), paths.visits());
         let routines = Routines::new(paths.journal.clone(), jobs.clone());
