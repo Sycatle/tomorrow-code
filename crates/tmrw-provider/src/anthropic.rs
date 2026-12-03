@@ -275,6 +275,7 @@ impl Inner {
         let chain = &plan.chain;
         let start = self.active.load(Ordering::Relaxed) % chain.len();
         let mut hits = Vec::new();
+        let mut resets: Vec<u64> = Vec::new();
         for step in 0..chain.len() {
             let index = (start + step) % chain.len();
             let account = &chain[index];
@@ -302,14 +303,20 @@ impl Inner {
                     reason: reason.clone(),
                 });
             }
+            resets.extend(hit.reset);
             hits.push(format!("{}: {reason}", account.name));
         }
-        Err(ProviderError {
+        let soonest = resets.iter().copied().min();
+        let error = ProviderError {
             kind: ErrorKind::QuotaExhausted,
             message: format!(
                 "every account of the Claude subscription is out of quota ({})",
                 hits.join("; ")
             ),
+        };
+        Err(match soonest {
+            Some(reset) if resets.len() == hits.len() => error.with_reset_at(reset),
+            _ => error,
         })
     }
 

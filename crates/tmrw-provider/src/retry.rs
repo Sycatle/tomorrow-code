@@ -100,6 +100,13 @@ impl RetryPolicy {
         if let Some(watchdog) = watchdog {
             let (delay, budget) = match error.kind {
                 ErrorKind::QuotaExhausted => {
+                    if let Some(reset) = error.reset_at() {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |since| since.as_secs());
+                        let wait = Duration::from_secs(reset.saturating_sub(now) + 5);
+                        return (waited + wait <= watchdog.usage_limit_max_wait).then_some(wait);
+                    }
                     (watchdog.usage_limit_recheck, watchdog.usage_limit_max_wait)
                 }
                 _ => (

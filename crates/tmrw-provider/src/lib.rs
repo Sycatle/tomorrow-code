@@ -1309,6 +1309,22 @@ pub struct ProviderError {
     pub message: String,
 }
 
+impl ProviderError {
+    const RESET_MARKER: &'static str = "resets at ";
+
+    /// The error with the Unix second at which the quota window opens again.
+    pub fn with_reset_at(mut self, reset: u64) -> Self {
+        self.message = format!("{} ({}{reset})", self.message, Self::RESET_MARKER);
+        self
+    }
+
+    /// The Unix second a quota error says its window opens again, if it does.
+    pub fn reset_at(&self) -> Option<u64> {
+        let (_, tail) = self.message.rsplit_once(Self::RESET_MARKER)?;
+        tail.trim_end_matches(')').parse().ok()
+    }
+}
+
 /// `UnauthorizedClient` is the subscription block that triggers the API-key fallback (ADR 0004).
 /// `QuotaExhausted` is a subscription window (5 h or 7 d) that rejected the request, with no
 /// account left to move to; `RateLimited` is any other 429, which is transient.
