@@ -1665,8 +1665,10 @@ fn context_policy(
                             }),
                     },
                 },
-                stagger: settings
-                    .stagger_ms
+                stagger: std::env::var("CLAUDE_CODE_WORKFLOW_PREFIX_STAGGER_MS")
+                    .ok()
+                    .and_then(|ms| ms.trim().parse::<u64>().ok())
+                    .or(settings.stagger_ms)
                     .map_or(defaults.stagger, Duration::from_millis),
                 cache_ttl: defaults.cache_ttl,
             },
