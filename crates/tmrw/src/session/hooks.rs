@@ -148,7 +148,17 @@ impl ToolHooks {
             Source::Project => 1,
             Source::Local | Source::Cli => 2,
         });
+        let managed = std::fs::read_to_string(tmrw_context::managed_dir().join("managed-settings.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        // `allowManagedHooksOnly`: only the managed hooks and the plugins it enables run.
+        let managed_only = managed
+            .as_ref()
+            .is_some_and(|managed| managed["allowManagedHooksOnly"].as_bool() == Some(true));
         let mut set = HookSet::default();
+        if managed_only {
+            files.clear();
+        }
         for file in files {
             let Ok(settings) = serde_json::from_str::<Value>(file.json()) else {
                 // The policy refuses every call over a file it cannot read, and says so.
@@ -158,8 +168,20 @@ impl ToolHooks {
                 warnings.push(format!("{}: {warning}", file.path().display()));
             }
         }
+        if let Some(managed) = &managed {
+            // The most specific level: it wins over the files above.
+            for warning in set.add_settings(Origin::Settings(Source::Cli), managed) {
+                warnings.push(format!("managed-settings.json: {warning}"));
+            }
+        }
         // The hooks of the enabled plugins come after those of the settings.
         for (plugin, files) in sources.plugins {
+            let imposed = managed.as_ref().is_some_and(|managed| {
+                managed["enabledPlugins"][plugin.id()].as_bool() == Some(true)
+            });
+            if managed_only && !imposed {
+                continue;
+            }
             for hooks in files {
                 warnings.extend(set.add_plugin(plugin, hooks));
             }

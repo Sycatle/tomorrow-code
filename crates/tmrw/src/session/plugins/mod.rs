@@ -179,6 +179,12 @@ impl Plugins {
         for file in files {
             choices.add(file.json());
         }
+        // The machine's administrator imposes plugins: the most specific level.
+        if let Ok(managed) =
+            std::fs::read_to_string(tmrw_context::managed_dir().join("managed-settings.json"))
+        {
+            choices.add(&managed);
+        }
         choices
     }
 
