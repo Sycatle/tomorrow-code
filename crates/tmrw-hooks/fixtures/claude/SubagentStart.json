@@ -1,0 +1,9 @@
+{
+ "session_id": "s1",
+ "transcript_path": "/home/user/.claude/projects/-tmp-rec-proj/s1.jsonl",
+ "cwd": "/work",
+ "prompt_id": "b4ed9977-90ee-4329-b314-7fbd4ae66fd7",
+ "agent_id": "ab7c2c675c6acf050",
+ "agent_type": "general-purpose",
+ "hook_event_name": "SubagentStart"
+}

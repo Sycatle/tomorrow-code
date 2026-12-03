@@ -1,0 +1,26 @@
+{
+ "session_id": "s1",
+ "transcript_path": "/home/user/.claude/projects/-tmp-rec-proj/s1.jsonl",
+ "cwd": "/work",
+ "prompt_id": "b4ed9977-90ee-4329-b314-7fbd4ae66fd7",
+ "permission_mode": "default",
+ "agent_id": "ab7c2c675c6acf050",
+ "agent_type": "general-purpose",
+ "effort": {
+  "level": "medium"
+ },
+ "hook_event_name": "SubagentStop",
+ "stop_hook_active": false,
+ "agent_transcript_path": "/home/user/.claude/projects/-tmp-rec-proj/s1/subagents/agent-ab7c2c675c6acf050.jsonl",
+ "last_assistant_message": "ok",
+ "background_tasks": [
+  {
+   "id": "ab7c2c675c6acf050",
+   "type": "subagent",
+   "status": "running",
+   "description": "Reply ok",
+   "agent_type": "general-purpose"
+  }
+ ],
+ "session_crons": []
+}

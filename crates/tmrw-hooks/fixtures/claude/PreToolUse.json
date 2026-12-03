@@ -1,0 +1,17 @@
+{
+ "session_id": "s1",
+ "transcript_path": "/home/user/.claude/projects/-tmp-rec-proj/s1.jsonl",
+ "cwd": "/work",
+ "prompt_id": "b4ed9977-90ee-4329-b314-7fbd4ae66fd7",
+ "permission_mode": "default",
+ "effort": {
+  "level": "medium"
+ },
+ "hook_event_name": "PreToolUse",
+ "tool_name": "Bash",
+ "tool_input": {
+  "command": "echo hi",
+  "description": "Print hi"
+ },
+ "tool_use_id": "toolu_1"
+}

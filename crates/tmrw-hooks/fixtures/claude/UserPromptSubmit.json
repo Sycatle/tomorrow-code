@@ -1,0 +1,9 @@
+{
+ "session_id": "s1",
+ "transcript_path": "/home/user/.claude/projects/-tmp-rec-proj/s1.jsonl",
+ "cwd": "/work",
+ "prompt_id": "b4ed9977-90ee-4329-b314-7fbd4ae66fd7",
+ "permission_mode": "default",
+ "hook_event_name": "UserPromptSubmit",
+ "prompt": "Do these in order: 1) run bash 'echo hi' 2) run bash 'cat /nonexistent_zz' 3) run bash 'rm -rf /tmp/rec/zz' 4) use the Task tool with subagent general-purpose to reply 'ok'. Then answer done."
+}

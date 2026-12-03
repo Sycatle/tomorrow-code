@@ -1,0 +1,8 @@
+{
+ "session_id": "s1",
+ "transcript_path": "/home/user/.claude/projects/-tmp-rec-proj/s1.jsonl",
+ "cwd": "/work",
+ "prompt_id": "d1161e67-0f46-49df-9341-c23d5ddc4adb",
+ "hook_event_name": "SessionEnd",
+ "reason": "other"
+}

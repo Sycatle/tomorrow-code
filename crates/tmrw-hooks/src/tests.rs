@@ -890,3 +890,99 @@ async fn watch_paths_that_are_not_strings_fail_validation() {
         .await;
     assert!(hooks.watched_files().is_empty());
 }
+
+/// Inputs recorded from a real `claude` (2.1.332, the nearest to 2.1.330 installed), one per event.
+const RECORDED: &[(&str, &str)] = &[
+    (
+        "SessionStart",
+        include_str!("../fixtures/claude/SessionStart.json"),
+    ),
+    (
+        "UserPromptSubmit",
+        include_str!("../fixtures/claude/UserPromptSubmit.json"),
+    ),
+    (
+        "PreToolUse",
+        include_str!("../fixtures/claude/PreToolUse.json"),
+    ),
+    (
+        "PermissionRequest",
+        include_str!("../fixtures/claude/PermissionRequest.json"),
+    ),
+    (
+        "PostToolUse",
+        include_str!("../fixtures/claude/PostToolUse.json"),
+    ),
+    (
+        "PostToolBatch",
+        include_str!("../fixtures/claude/PostToolBatch.json"),
+    ),
+    (
+        "SubagentStart",
+        include_str!("../fixtures/claude/SubagentStart.json"),
+    ),
+    (
+        "SubagentStop",
+        include_str!("../fixtures/claude/SubagentStop.json"),
+    ),
+    ("Stop", include_str!("../fixtures/claude/Stop.json")),
+    (
+        "SessionEnd",
+        include_str!("../fixtures/claude/SessionEnd.json"),
+    ),
+    (
+        "InstructionsLoaded",
+        include_str!("../fixtures/claude/InstructionsLoaded.json"),
+    ),
+];
+
+/// Fields the session adds around the event's own, which the replay does not feed.
+const SESSION_FIELDS: &[&str] = &[
+    "session_id",
+    "transcript_path",
+    "cwd",
+    "hook_event_name",
+    "prompt_id",
+    "permission_mode",
+    "effort",
+    "tool_name",
+    "tool_input",
+];
+
+#[tokio::test]
+async fn the_inputs_recorded_from_claude_code_come_back_whole_on_stdin() {
+    for (name, text) in RECORDED {
+        let recorded: Value = serde_json::from_str(text).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("input.json");
+        let settings = json!({"hooks": {*name: [{"hooks": [{"type": "command",
+            "command": format!("cat > {}", out.display())}]}]}});
+        let hooks = hooks(dir.path(), &[(Source::Project, settings)]);
+        let mut fire = Fire::new(HookEvent::parse(name).unwrap(), "s1");
+        if let Some(tool) = recorded["tool_name"].as_str() {
+            fire = fire.tool_call(tool, &recorded["tool_input"]);
+        }
+        for (key, value) in recorded.as_object().unwrap() {
+            if !SESSION_FIELDS.contains(&key.as_str()) {
+                fire = fire.field(key, value.clone());
+            }
+        }
+        assert_eq!(hooks.fire(fire).await.ran(), 1, "{name}");
+        let input: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        for (key, value) in recorded.as_object().unwrap() {
+            if matches!(
+                key.as_str(),
+                "prompt_id"
+                    | "effort"
+                    | "transcript_path"
+                    | "cwd"
+                    | "agent_transcript_path"
+                    | "background_tasks"
+                    | "session_crons"
+            ) {
+                continue;
+            }
+            assert_eq!(input.get(key), Some(value), "{name}.{key}");
+        }
+    }
+}
