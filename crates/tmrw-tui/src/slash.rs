@@ -49,6 +49,8 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Pin,
     &Rewind,
     &Diff,
+    &Export,
+    &Copy,
     &Full,
     &Tasks,
     &Mcp,
@@ -280,6 +282,109 @@ fn parse(line: &str) -> Option<(&str, &str)> {
         && name.starts_with(|ch: char| ch.is_ascii_lowercase())
         && name.chars().all(|ch| ch.is_ascii_lowercase() || ch == '-');
     valid.then(|| (name, args.trim()))
+}
+
+/// `/export [filename]`: the conversation as text, to a file of the project when named, else
+/// to the clipboard or a file, as chosen.
+struct Export;
+
+impl SlashCommand for Export {
+    fn name(&self) -> &'static str {
+        "export"
+    }
+
+    fn summary(&self) -> &'static str {
+        "export the current conversation to a file or clipboard"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        if app.conversation().is_empty() {
+            app.notice(Level::Info, "Nothing to export: the conversation is empty.");
+            return;
+        }
+        if !args.is_empty() {
+            export_to_file(app, args);
+            return;
+        }
+        let file = crate::export::file(
+            std::path::Path::new(&app.header().cwd),
+            "",
+            app.conversation(),
+        );
+        let name = file
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let items = vec![
+            Item::new(Choice::ExportClipboard, "Copy to clipboard", ""),
+            Item::new(Choice::ExportFile, "Save to file", name),
+            Item::new(Choice::NeverMind, "Cancel", ""),
+        ];
+        app.pick(Picker::new("Export conversation", items));
+    }
+}
+
+/// `/export`: the conversation to the clipboard.
+pub(crate) fn export_to_clipboard(app: &mut App) {
+    let text = crate::export::text(app.conversation());
+    app.copy(text);
+    app.notice(Level::Info, "Conversation copied to clipboard");
+}
+
+/// `/export`: the conversation to the file `name` of the project, or the one named after it.
+pub(crate) fn export_to_file(app: &mut App, name: &str) {
+    let path = crate::export::file(
+        std::path::Path::new(&app.header().cwd),
+        name,
+        app.conversation(),
+    );
+    match std::fs::write(&path, crate::export::text(app.conversation())) {
+        Ok(()) => app.notice(
+            Level::Info,
+            format!("Conversation exported to: {}", path.display()),
+        ),
+        Err(error) => app.notice(
+            Level::Error,
+            format!("Failed to export conversation: {error}"),
+        ),
+    }
+}
+
+/// `/copy [N]`: the last answer, or the one N answers back, to the clipboard (OSC 52).
+struct Copy;
+
+impl SlashCommand for Copy {
+    fn name(&self) -> &'static str {
+        "copy"
+    }
+
+    fn summary(&self) -> &'static str {
+        "copy the last response to clipboard (/copy 2 for the one before)"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        let back = match args {
+            "" => 1,
+            n => match n.parse::<usize>() {
+                Ok(n) if n > 0 => n,
+                _ => {
+                    app.notice(Level::Error, "Usage: /copy [N]");
+                    return;
+                }
+            },
+        };
+        let Some(answer) = crate::export::answer(app.conversation(), back).map(str::to_owned)
+        else {
+            app.notice(Level::Info, "No response to copy.");
+            return;
+        };
+        let (chars, lines) = (answer.chars().count(), answer.lines().count());
+        app.copy(answer);
+        app.notice(
+            Level::Info,
+            format!("Copied to clipboard ({chars} characters, {lines} lines)"),
+        );
+    }
 }
 
 /// How many paths `/undo` names.

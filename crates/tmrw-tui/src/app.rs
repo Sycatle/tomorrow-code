@@ -1146,6 +1146,11 @@ impl App {
         self.transcript.is_some()
     }
 
+    /// `text` goes to the clipboard of the terminal.
+    pub(crate) fn copy(&mut self, text: String) {
+        self.clipboard = Some(text);
+    }
+
     /// What the user copied, once: the loop of the screen hands it to the terminal.
     pub fn take_clipboard(&mut self) -> Option<String> {
         self.clipboard.take()
@@ -2325,6 +2330,8 @@ impl App {
                     }
                     Some(Picked::Task(at)) => slash::show_task(self, at),
                     Some(Picked::StopTasks) => self.ask(Command::StopBackground),
+                    Some(Picked::ExportClipboard) => slash::export_to_clipboard(self),
+                    Some(Picked::ExportFile) => slash::export_to_file(self, ""),
                     Some(Picked::NeverMind) | None => {}
                 }
             }

@@ -12,6 +12,7 @@ mod context_page;
 mod controller;
 mod conversation;
 mod editor;
+mod export;
 mod files;
 mod fuzzy;
 mod host;

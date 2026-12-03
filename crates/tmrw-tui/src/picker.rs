@@ -32,6 +32,10 @@ pub(crate) enum Choice {
     Task(usize),
     /// `/tasks`: stop every background task.
     StopTasks,
+    /// `/export`: the conversation to the clipboard.
+    ExportClipboard,
+    /// `/export`: the conversation to a file of the project.
+    ExportFile,
     /// Leave things as they are.
     NeverMind,
     /// A prompt typed earlier, back into the input (Ctrl+R).
