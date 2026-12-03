@@ -18,6 +18,8 @@ export const bindings: Record<CoreCommand["type"], string> = {
   agent_write: "None: the agent view is a terminal screen (TUI)",
   agent_stop: "None: the agent view is a terminal screen (TUI)",
   clean_worktrees: "System page: Clean worktrees on the worktree pool",
+  title: "Session header: the title the core names, asked when a turn ends",
+  history: "Session composer: ↑ and Ctrl+R recall the prompts typed before",
   insights: "Session composer: /insights [days], the report of the recent sessions",
   commands: "Session composer: the `/` menu lists the commands, skills and MCP prompts the core carries",
   skill_shown: "Session composer: /skill-shown <name> <on|name-only|user-invocable-only|off>",

@@ -227,6 +227,18 @@ export function SessionComposer(props: { d: SessionDetail }) {
   };
   const id = () => props.d.head.id;
   createEffect(on(id, (session) => void send({ cmd: "session", session, command: { type: "commands" } })));
+  createEffect(
+    on(
+      id,
+      (session) => void send({ cmd: "session", session, command: { type: "history", everywhere: false } }),
+    ),
+  );
+  createEffect(
+    on(
+      () => props.d.head.state,
+      () => void send({ cmd: "session", session: id(), command: { type: "title" } }),
+    ),
+  );
 
   const store = (k: string): string | null => {
     try {

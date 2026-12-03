@@ -53,7 +53,7 @@ use crate::telemetry::CacheLedger;
 use crate::{
     Autocompact, Command, CompactTrigger, ContextChange, Event, Gesture, Inbox, Interruption,
     Journal, MissionBoard, ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace,
-    WorktreePool, CommandCatalog, InsightsReport, ansi, interruption, masking,
+    WorktreePool, CommandCatalog, InsightsReport, Recall, ansi, interruption, masking,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -132,6 +132,8 @@ pub struct Core {
     worktrees: Option<Arc<dyn WorktreePool>>,
     /// The report [`Command::Insights`] writes; `None` ignores it.
     insights: Option<Arc<dyn InsightsReport>>,
+    /// The titles and the prompt history [`Command::Title`] and [`Command::History`] read.
+    recall: Option<Arc<dyn Recall>>,
     /// The commands [`Command::Commands`] lists; `None` lists none.
     catalog: Option<Arc<dyn CommandCatalog>>,
     /// The project of the sessions this opens without a client: their questions go to the inbox.
@@ -182,6 +184,7 @@ impl Core {
             missions: None,
             worktrees: None,
             insights: None,
+            recall: None,
             catalog: None,
             plan_b: None,
             unattended: None,
@@ -243,6 +246,13 @@ impl Core {
     /// The report the sessions this opens write on [`Command::Insights`].
     pub fn with_insights(mut self, report: Arc<dyn InsightsReport>) -> Self {
         self.insights = Some(report);
+        self
+    }
+
+    /// The titles and prompts the sessions this opens read on [`Command::Title`] and
+    /// [`Command::History`].
+    pub fn with_recall(mut self, recall: Arc<dyn Recall>) -> Self {
+        self.recall = Some(recall);
         self
     }
 
@@ -586,6 +596,7 @@ impl Core {
                 missions: self.missions.clone(),
                 worktrees: self.worktrees.clone(),
                 insights: self.insights.clone(),
+                recall: self.recall.clone(),
                 catalog: self.catalog.clone(),
                 parking,
                 plan_b: self.plan_b.clone().map(|plan| Seat {
@@ -819,6 +830,8 @@ impl Queued {
             | Command::StopBackground
             | Command::CleanWorktrees
             | Command::Insights { .. }
+            | Command::Title
+            | Command::History { .. }
             | Command::Commands
             | Command::SkillShown { .. }
             | Command::AgentView { .. }
@@ -887,6 +900,14 @@ impl Queued {
                     None => Some("no commands in this session".to_owned()),
                 };
                 routes.commands(saved).await?;
+                Ok(None)
+            }
+            Command::Title => {
+                routes.title().await?;
+                Ok(None)
+            }
+            Command::History { everywhere } => {
+                routes.history(everywhere).await?;
                 Ok(None)
             }
             Command::Insights { days } => {
@@ -983,6 +1004,8 @@ struct Routes {
     worktrees: Option<Arc<dyn WorktreePool>>,
     /// The report of the recent sessions.
     insights: Option<Arc<dyn InsightsReport>>,
+    /// The titles and the prompt history.
+    recall: Option<Arc<dyn Recall>>,
     /// The commands [`Command::Commands`] lists; `None` lists none.
     catalog: Option<Arc<dyn CommandCatalog>>,
     /// Where the answer of a decision of an unattended session goes back to it.
@@ -1066,6 +1089,29 @@ impl Routes {
             session_id: self.session.clone(),
             entries,
             error,
+        };
+        self.events.send(listed).await.map_err(|_| Closed)
+    }
+
+    /// Says the title of the session.
+    async fn title(&self) -> Result<(), Closed> {
+        let title = self.recall.as_ref().and_then(|r| r.title(&self.session.0));
+        let named = Event::Title {
+            session_id: self.session.clone(),
+            title,
+        };
+        self.events.send(named).await.map_err(|_| Closed)
+    }
+
+    /// Lists the prompts typed before.
+    async fn history(&self, everywhere: bool) -> Result<(), Closed> {
+        let prompts = self
+            .recall
+            .as_ref()
+            .map_or_else(Vec::new, |r| r.prompts(everywhere));
+        let listed = Event::History {
+            session_id: self.session.clone(),
+            prompts,
         };
         self.events.send(listed).await.map_err(|_| Closed)
     }

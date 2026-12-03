@@ -59,6 +59,7 @@ mod work;
 mod workflow_run;
 mod catalog;
 mod insights;
+mod recall;
 mod worktree_pool;
 
 use futures::future::BoxFuture;
@@ -135,6 +136,7 @@ pub use workflow_run::{
 };
 pub use catalog::{CommandCatalog, CommandEntry, CommandKind, SkillShown};
 pub use insights::InsightsReport;
+pub use recall::Recall;
 pub use worktree_pool::WorktreePool;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -252,6 +254,13 @@ pub enum Command {
     SkillShown {
         name: String,
         shown: SkillShown,
+    },
+    /// Asks the title of the session. Answered at once with [`Event::Title`].
+    Title,
+    /// Asks the prompts typed before, in this directory or in all when `everywhere`. Answered at
+    /// once with [`Event::History`].
+    History {
+        everywhere: bool,
     },
     /// A question on the side of the conversation (`/btw`): answered at once with
     /// [`Event::AsideAnswer`], on the conversation as the model last read it, without waiting for
@@ -1021,6 +1030,16 @@ pub enum Event {
         session_id: SessionId,
         entries: Vec<CommandEntry>,
         error: Option<String>,
+    },
+    /// The answer to [`Command::Title`]; `None` before the session has one.
+    Title {
+        session_id: SessionId,
+        title: Option<String>,
+    },
+    /// The answer to [`Command::History`]: the prompts, newest first.
+    History {
+        session_id: SessionId,
+        prompts: Vec<String>,
     },
     /// The answer to [`Command::Insights`]: where the report was written, `None` when no session
     /// qualified; `error` says why none was written.

@@ -73,6 +73,7 @@ pub struct SessionProjection {
     launching: BTreeMap<String, tmrw_web_types::BackgroundTask>,
     tasks: Vec<tmrw_web_types::BackgroundTask>,
     commands: Vec<tmrw_core::CommandEntry>,
+    history: Vec<String>,
 }
 
 impl SessionProjection {
@@ -118,6 +119,7 @@ impl SessionProjection {
             launching: BTreeMap::new(),
             tasks: Vec::new(),
             commands: Vec::new(),
+            history: Vec::new(),
         }
     }
 
@@ -192,6 +194,7 @@ impl SessionProjection {
             mission: self.mission.clone(),
             tasks: self.tasks.clone(),
             commands: self.commands.clone(),
+            history: self.history.clone(),
         }
     }
 
@@ -534,6 +537,20 @@ impl SessionProjection {
                 if let Some(error) = error {
                     self.notice("error", format!("/skills : {error}"), out);
                 }
+            }
+            Event::Title { title, .. } => {
+                if let Some(title) = title
+                    && *title != self.identity.title
+                {
+                    self.identity.title = title.clone();
+                    out.push(DetailChange::HeadSet { head: self.head() });
+                }
+            }
+            Event::History { prompts, .. } => {
+                self.history = prompts.clone();
+                out.push(DetailChange::HistorySet {
+                    history: prompts.clone(),
+                });
             }
             Event::Insights { path, error, .. } => {
                 let (level, text) = match (path, error) {
@@ -1170,6 +1187,8 @@ fn event_session(event: &Event) -> Option<&SessionId> {
                 | Event::BackgroundStopped { session_id, .. }
                 | Event::WorktreesCleaned { session_id, .. }
                 | Event::Insights { session_id, .. }
+                | Event::Title { session_id, .. }
+                | Event::History { session_id, .. }
                 | Event::Commands { session_id, .. }
                 | Event::TaskEstimated { session_id, .. } => Some(session_id),
                 Event::TaskCreated { .. }

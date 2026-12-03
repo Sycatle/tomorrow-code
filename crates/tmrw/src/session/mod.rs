@@ -44,6 +44,7 @@ pub(crate) use plugins::method_of;
 mod injection;
 mod insights;
 mod prompt_history;
+mod recall;
 mod prompt_tool;
 mod reminders;
 mod router_signals;
@@ -1287,6 +1288,11 @@ impl Harness {
                 }),
                 missions: Arc::new(mission::JournalMission::new(env.journal.clone())),
                 insights: Arc::new(insights::JournalReport::new(env.journal.clone())),
+                recall: Arc::new(recall::JournalRecall::new(
+                    env.journal.clone(),
+                    env.cwd.to_string_lossy().into_owned(),
+                    config_dir.clone(),
+                )),
                 catalog: Arc::new(slash_commands.clone()),
                 worktrees: Arc::new(worktree::PoolCleaner::new(
                     worktrees.clone(),

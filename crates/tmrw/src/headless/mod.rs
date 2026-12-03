@@ -832,6 +832,8 @@ impl Turns {
                 | Event::AgentWritten { .. }
                 | Event::WorktreesCleaned { .. }
             | Event::Insights { .. }
+                | Event::Title { .. }
+                | Event::History { .. }
                 | Event::Commands { .. }
                 | Event::MissionView { .. }
                 | Event::TaskCreated { .. }

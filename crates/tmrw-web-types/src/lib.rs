@@ -1262,6 +1262,9 @@ pub struct SessionDetail {
     /// The commands, skills and MCP prompts the `/` menu offers, as the core listed them.
     #[serde(default)]
     pub commands: Vec<tmrw_core::CommandEntry>,
+    /// The prompts typed before, newest first, as the core listed them.
+    #[serde(default)]
+    pub history: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1328,6 +1331,9 @@ pub enum DetailChange {
     },
     CommandsSet {
         commands: Vec<tmrw_core::CommandEntry>,
+    },
+    HistorySet {
+        history: Vec<String>,
     },
 }
 

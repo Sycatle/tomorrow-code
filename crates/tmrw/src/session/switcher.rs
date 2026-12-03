@@ -335,6 +335,8 @@ pub(super) struct Template {
     pub missions: Arc<dyn tmrw_core::MissionBoard>,
     /// The report `Insights` writes.
     pub insights: Arc<dyn tmrw_core::InsightsReport>,
+    /// The titles and prompts `Title` and `History` read.
+    pub recall: Arc<dyn tmrw_core::Recall>,
     /// The commands `Commands` lists.
     pub catalog: Arc<dyn tmrw_core::CommandCatalog>,
     /// The worktree pool `CleanWorktrees` shrinks.
@@ -376,6 +378,7 @@ impl Template {
         .with_missions(self.missions.clone())
         .with_worktrees(self.worktrees.clone())
         .with_insights(self.insights.clone())
+        .with_recall(self.recall.clone())
         .with_catalog(self.catalog.clone())
         .with_executors(self.executors.clone())
         .with_budget(self.budget_usd);

@@ -36,4 +36,8 @@ tasks: Array<BackgroundTask>,
 /**
  * The commands, skills and MCP prompts the `/` menu offers, as the core listed them.
  */
-commands: Array<CommandEntry>, };
+commands: Array<CommandEntry>, 
+/**
+ * The prompts typed before, newest first, as the core listed them.
+ */
+history: Array<string>, };

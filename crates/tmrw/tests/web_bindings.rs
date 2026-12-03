@@ -22,6 +22,8 @@ fn tag(command: &Command) -> &'static str {
         Command::AgentStop { .. } => "agent_stop",
         Command::CleanWorktrees => "clean_worktrees",
         Command::Insights { .. } => "insights",
+        Command::Title => "title",
+        Command::History { .. } => "history",
         Command::Commands => "commands",
         Command::SkillShown { .. } => "skill_shown",
         Command::Aside { .. } => "aside",
@@ -86,6 +88,8 @@ fn every() -> Vec<Command> {
         Command::AgentStop { id: "a1".into() },
         Command::CleanWorktrees,
         Command::Insights { days: 30 },
+        Command::Title,
+        Command::History { everywhere: false },
         Command::Commands,
         Command::SkillShown {
             name: "review".into(),

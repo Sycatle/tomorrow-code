@@ -32,6 +32,7 @@ const empty = (): SessionDetail => ({
   mission: [],
   tasks: [],
   commands: [],
+  history: [],
   asks: [],
   permissions: [],
 });
