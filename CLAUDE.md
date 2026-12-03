@@ -25,7 +25,7 @@ commandes lourdes passent sous `nice`.
 
 ## Méthode de travail (systématique)
 
-- **Slots :** 6 pistes en parallèle, dans des worktrees permanents `~/.cache/tmrw-work/slot-{1..12}`, détachés sur
+- **Slots :** 6 pistes en parallèle, dans des worktrees permanents `~/.cache/tmrw-work/slot-{1..6}`, détachés sur
   `origin/main` et réutilisés (l'incrémental reste chaud). `cargo clean` si `target` dépasse 20 Go.
 - **Attente :** jamais de boucle `until pgrep -f …` : le motif se trouve dans la boucle elle-même, qui ne s'arrête
   jamais (28 boucles mortes le 2026-12-03). Lancer la commande en arrière-plan et attendre sa notification.
