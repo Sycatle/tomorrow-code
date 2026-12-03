@@ -18,6 +18,7 @@ mod context_management;
 mod fallback;
 mod gemini;
 mod key_helper;
+mod loopback;
 mod network;
 mod openai;
 #[cfg(test)]
@@ -32,10 +33,24 @@ mod stream;
 pub use accounts::{
     ANTHROPIC, Account, AccountPlan, AccountRegistry, GEMINI, Imported, LoggedOut, Method, OPENAI,
     Registry, Source, TokenState, import, import_account, is_valid_name, login_account,
-    login_account_api_key, login_account_api_key_for, login_account_default, logout,
+    login_account_api_key, login_account_api_key_for, login_account_default, login_account_native,
+    logout,
     logout_account,
 };
 pub use quota::{Quota, Window};
+
+/// Signs in to ChatGPT (`openai`) or Google (`gemini`) natively and saves the login in tmrw's own
+/// auth file. Experimental. `paste` gets the URL to open and returns the code, if the redirect
+/// does not come first.
+///
+/// # Errors
+/// The redirect fails, or the code is refused.
+pub async fn login_native(
+    provider: &str,
+    paste: impl FnOnce(&str) -> std::io::Result<String> + Send + 'static,
+) -> Result<(), ProviderError> {
+    loopback::login(provider, &AuthStore::default_path(), paste).await
+}
 
 pub use anthropic::{AnthropicConfig, AnthropicProvider};
 pub use auth::{
@@ -1008,7 +1023,7 @@ fn call_prices(model: &str, context_tokens: u64) -> Option<(f64, f64, f64)> {
     };
     claude_prices(model, context_tokens)
         .or_else(|| gpt_prices(model))
-        .or_else(|| gemini_prices(model))
+        .or_else(|| gemini_prices(model, context_tokens))
         .or_else(|| mistral_prices(model))
         .or_else(|| deepseek_prices(model))
 }
@@ -1095,14 +1110,14 @@ fn gpt_prices(model: &str) -> Option<(f64, f64, f64)> {
     })
 }
 
-/// Gemini list prices up to 200k tokens of prompt; a longer prompt of 2.5 Pro, 3 Pro and 3.1 Pro
-/// costs more, which the usage sum cannot tell. Thinking tokens are billed as output. Cached
+/// Gemini list prices; a prompt over 200k tokens of 2.5 Pro, 3 Pro and 3.1 Pro costs more. Thinking tokens are billed as output. Cached
 /// input is 10 % of the price (5 % for Gemini 4). Text, image and video prices: audio costs more.
 ///
 /// Source: <https://ai.google.dev/gemini-api/docs/pricing>, seen 2026-11-29. Time-bounded prices
 /// carry the one in force that day. Gemini 2.0 Flash and Flash-Lite are not priced: they were shut
 /// down on 2026-06-01 (<https://ai.google.dev/gemini-api/docs/deprecations>).
-fn gemini_prices(model: &str) -> Option<(f64, f64, f64)> {
+fn gemini_prices(model: &str, context_tokens: u64) -> Option<(f64, f64, f64)> {
+    let long = context_tokens > 200_000;
     let model = model.to_ascii_lowercase();
     let model = model.strip_prefix("models/").unwrap_or(&model);
     // A dated or preview suffix (`-preview-09-2025`, `-001`) costs what its family does.
@@ -1114,10 +1129,12 @@ fn gemini_prices(model: &str) -> Option<(f64, f64, f64)> {
         // From 2026-12-01 the API routes `gemini-2.5-pro` to `gemini-3.8-flash` and
         // `gemini-2.5-flash` to `gemini-3.5-flash-lite`, and bills them at the rates of those
         // models (deprecations page): these two prices end on 2026-11-30.
+        "gemini-2.5-pro" if long => (2.5, 15.0, 0.1),
         "gemini-2.5-pro" => (1.25, 10.0, 0.1),
         "gemini-2.5-flash" => (0.30, 2.50, 0.1),
         "gemini-2.5-flash-lite" => (0.10, 0.40, 0.1),
         // `gemini-3-pro-preview` was shut down on 2026-03-09 in favour of 3.1 Pro.
+        "gemini-3-pro" | "gemini-3.1-pro" if long => (4.0, 18.0, 0.1),
         "gemini-3-pro" => (2.0, 12.0, 0.1),
         "gemini-3-flash" => (0.50, 3.0, 0.1),
         "gemini-3.1-pro" => (2.0, 12.0, 0.1),

@@ -51,6 +51,15 @@ pub(crate) fn api_key_body(request: &crate::Request) -> Body {
 /// again with the Gemini CLI.
 const CLIENT_ID: &str = "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com";
 const CLIENT_SECRET: &str = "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";
+/// The client of the Gemini CLI, which the native Google login runs on.
+pub(crate) fn oauth_app() -> crate::loopback::OAuthApp {
+    crate::loopback::OAuthApp::google(
+        GeminiConfig::default().token_url,
+        CLIENT_ID,
+        CLIENT_SECRET,
+    )
+}
+
 /// Refresh only when the access token expires within this long.
 const REFRESH_MARGIN_MS: u64 = 60_000;
 

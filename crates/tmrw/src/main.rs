@@ -61,21 +61,20 @@ async fn run() -> ExitCode {
     init_logging();
     start_debug(&cli);
     match cli.command.take() {
-        // The ChatGPT and Google sign-in flows are not implemented: such a login is imported from
-        // Codex CLI or Gemini CLI, and an API key is stored in an account of its own.
+        // The ChatGPT and Google logins are native and experimental, like the Gemini CLI one.
         Some(Command::Login {
             provider: provider @ (LoginProvider::Openai | LoginProvider::Gemini),
-            api_key,
+            api_key: false,
             account,
-        }) if !api_key || account.is_none() => {
-            let (service, cli, source) = match provider {
-                LoginProvider::Gemini => ("Google", "Gemini CLI (experimental)", "gemini-cli"),
-                _ => ("ChatGPT", "Codex CLI", "codex"),
-            };
+        }) => login_native(provider, account.as_deref()).await,
+        Some(Command::Login {
+            provider: provider @ (LoginProvider::Openai | LoginProvider::Gemini),
+            api_key: true,
+            account: None,
+        }) => {
             eprintln!(
-                "Login failed: tmrw cannot sign in to {service} yet. Import the login of {cli} \
-                 with `tmrw auth import --source {source}`, or store an API key with \
-                 `tmrw login --provider {} --api-key --account <name>`.",
+                "Login failed: an API key of {} is stored in a named account: \
+                 `tmrw login --provider {0} --api-key --account <name>`.",
                 provider.name(),
             );
             ExitCode::FAILURE
@@ -653,6 +652,45 @@ async fn login(api_key: bool) -> ExitCode {
 }
 
 /// `tmrw login --account <name>`: the login becomes a named account with tokens of its own.
+/// The ChatGPT or Google login: the browser comes back to this machine, or the user pastes the code.
+async fn login_native(provider: LoginProvider, account: Option<&str>) -> ExitCode {
+    let paste = |url: &str| {
+        println!("Open this URL in your browser and authorize access:\n\n{url}\n");
+        println!("Waiting for the browser; if it cannot reach this machine, paste the code or the address it shows:");
+        let mut code = String::new();
+        io::stdin().read_line(&mut code)?;
+        Ok(code)
+    };
+    let result = match account {
+        None => tmrw_provider::login_native(provider.name(), paste).await,
+        Some(name) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let registry = AccountRegistry::new(dirs.accounts_registry());
+            tmrw_provider::login_account_native(
+                &registry,
+                provider.name(),
+                &dirs.accounts_dir(),
+                name,
+                paste,
+            )
+            .await
+            .map(|_| ())
+        }
+    };
+    match result {
+        Ok(()) => {
+            println!("Logged in.");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("Login failed: {}", error.message);
+            ExitCode::FAILURE
+        }
+    }
+}
+
 async fn login_account(provider: LoginProvider, name: &str, api_key: bool) -> ExitCode {
     let Some(dirs) = dirs() else {
         return ExitCode::FAILURE;

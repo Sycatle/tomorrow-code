@@ -407,6 +407,20 @@ pub async fn login_account(
     register(registry, ANTHROPIC, name, Method::Oauth, path).await
 }
 
+/// Signs in to ChatGPT or Google natively (OAuth with a redirect to this machine, or the code
+/// pasted) and registers the account. `paste` gets the URL to open.
+pub async fn login_account_native(
+    registry: &AccountRegistry,
+    provider: &str,
+    accounts_dir: &Path,
+    name: &str,
+    paste: impl FnOnce(&str) -> io::Result<String> + Send + 'static,
+) -> Result<Account, ProviderError> {
+    let path = store_path(registry, provider, accounts_dir, name)?;
+    crate::loopback::login(provider, &path, paste).await?;
+    register(registry, provider, name, Method::Oauth, path).await
+}
+
 /// [`login_account`] against Anthropic's real OAuth endpoints.
 pub async fn login_account_default(
     registry: &AccountRegistry,
