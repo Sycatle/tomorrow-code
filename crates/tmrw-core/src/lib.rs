@@ -32,6 +32,7 @@ mod pace;
 mod parking;
 mod peers;
 mod planb;
+mod postmortem;
 mod proposal;
 mod queue;
 mod relay;
@@ -91,6 +92,7 @@ pub use narrative::{
 pub use outputs::BoundedOutputs;
 pub use peers::{CrossSessionMessage, Directory, PeerCard, PeerState, peer_name};
 pub use planb::{Choices, PlanB, ProviderChoice};
+pub use postmortem::{Failure, Motif, Postmortem};
 pub use proposal::Proposal;
 pub use queue::{Delivery, QueuedPrompt};
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
@@ -391,6 +393,16 @@ pub trait Journal: Send + Sync {
     /// Records how a step of `session` ended, after the messages committed so far, and counts it
     /// in its cell. A journal that keeps none is the default.
     fn step_outcome(&self, _session: &SessionId, _outcome: &StepOutcome) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+    /// Records that the post-mortem of a PR wrote `file` to the memory of the project, for the
+    /// motif `motif`. A journal that keeps none is the default.
+    fn memory_written(
+        &self,
+        _session: &SessionId,
+        _file: &str,
+        _motif: &str,
+    ) -> BoxFuture<'static, ()> {
         Box::pin(async {})
     }
     /// Records a decision of the Router with its calculation. Resolves, once it is committed, to

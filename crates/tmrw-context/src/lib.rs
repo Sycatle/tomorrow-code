@@ -32,7 +32,7 @@ pub use changes::Changes;
 pub use dream::{Dream, EXTRACT_EVERY};
 pub use environment::{Environment, GitHead, Surroundings};
 pub use instructions::{Instructions, Loaded, MAX_IMPORT_DEPTH, Sources, managed_dir};
-pub use memory::{AgentMemory, AutoMemory};
+pub use memory::{AgentMemory, AutoMemory, INDEX};
 pub use nested::{AddedRules, LazyLoad, Nested};
 pub use output_style::{
     DEFAULT_STYLE, OutputStyle, OutputStyles, PluginStyles, StyleFolders, StyleTeller,

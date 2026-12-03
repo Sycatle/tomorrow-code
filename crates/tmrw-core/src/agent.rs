@@ -412,97 +412,96 @@ impl Core {
             id.clone(),
             cost.clone(),
         );
-        let session = Session {
-            spending: None,
-            cost: cost.clone(),
-            ticket: self.ticket_budget.clone().map(|budget| TicketWatch {
-                budget,
-                inbox: self.inbox.clone(),
-                warned: AtomicBool::new(false),
-            }),
-            asides: Some(asides.clone()),
-            reminders: self
-                .reminders
-                .as_ref()
-                .map(|make| make(&id, &history.recalled())),
-            outputs: ToolOutputs::new(
-                id.clone(),
-                self.tool_output.clone(),
-                config.journal.clone(),
-                Some(asides.clone()),
-            ),
-            hooks: SessionHooks::new(self.hooks.clone(), id.0.clone(), None, None),
-            prompts: PromptQueue::new(id.clone(), event_tx.clone()),
-            plan: PlanClock::default(),
-            told: Vec::new(),
-            steps: StepLog::default(),
-            router: self.router,
-            signals: self.signals.clone(),
-            prompt_text: String::new(),
-            preloaded: Vec::new(),
-            plan_hinted: false,
-            occupation: None,
-            decision: None,
-            id,
-            events: event_tx,
-            approver: Some(Arc::new(desk.clone())),
-            forker: self.forker.clone(),
-            frozen_head: history.opens_with_context(),
-            cache: CacheLedger::resumed(
-                &config.model,
-                &capabilities,
-                &cache_turns,
-                !history.is_empty(),
-            ),
-            history,
-            depth: 0,
-            specs,
-            specs_version,
-            tools,
-            provider: config.provider.clone(),
-            model: config.model.clone(),
-            system: config.system.clone(),
-            context: config.context.clone(),
-            environment: self.environment.clone(),
-            role: None,
-            cache_key,
-            effort,
-            journal: config.journal.clone(),
-            max_turns: config.max_turns,
-            calls: 0,
-            budget: ContextBudget::new(
-                &config.model,
-                capabilities.max_context,
-                (*self.context).clone(),
-            )
-            .with_provider(&capabilities)
-            .with_frozen(frozen_bytes),
-            reads_images: capabilities.images,
-            relay: Relay::new(&self.context.relay),
-            warmer: None,
-            caller,
-            reported: 0,
-            turn_results: 0,
-            steering: TurnSteering::new(self.skill_turns.clone()),
-            delegation: Delegation::new(self.executors.clone()),
-            pacer: Pacer::new(&config.model),
-            stagnation: Some(Stagnation::new(self.stagnation)),
-            escalation: Some(Escalation::new(
-                self.inbox
-                    .clone()
-                    .zip(
-                        self.unattended.clone().or_else(|| {
-                            self.ticket_budget.as_ref().map(|t| t.project().to_owned())
-                        }),
-                    )
-                    .map(|(inbox, project)| Escalating { inbox, project }),
-                self.ticket_budget
+        let session =
+            Session {
+                spending: None,
+                cost: cost.clone(),
+                ticket: self.ticket_budget.clone().map(|budget| TicketWatch {
+                    budget,
+                    inbox: self.inbox.clone(),
+                    warned: AtomicBool::new(false),
+                }),
+                asides: Some(asides.clone()),
+                reminders: self
+                    .reminders
                     .as_ref()
-                    .map(|t| t.reference().to_owned()),
-            )),
-            thinking: self.thinking,
-            fast: self.fast && config.provider.fast_mode(&config.model),
-        };
+                    .map(|make| make(&id, &history.recalled())),
+                outputs: ToolOutputs::new(
+                    id.clone(),
+                    self.tool_output.clone(),
+                    config.journal.clone(),
+                    Some(asides.clone()),
+                ),
+                hooks: SessionHooks::new(self.hooks.clone(), id.0.clone(), None, None),
+                prompts: PromptQueue::new(id.clone(), event_tx.clone()),
+                plan: PlanClock::default(),
+                told: Vec::new(),
+                steps: StepLog::default(),
+                router: self.router,
+                signals: self.signals.clone(),
+                prompt_text: String::new(),
+                preloaded: Vec::new(),
+                plan_hinted: false,
+                occupation: None,
+                decision: None,
+                id,
+                events: event_tx,
+                approver: Some(Arc::new(desk.clone())),
+                forker: self.forker.clone(),
+                frozen_head: history.opens_with_context(),
+                cache: CacheLedger::resumed(
+                    &config.model,
+                    &capabilities,
+                    &cache_turns,
+                    !history.is_empty(),
+                ),
+                history,
+                depth: 0,
+                specs,
+                specs_version,
+                tools,
+                provider: config.provider.clone(),
+                model: config.model.clone(),
+                system: config.system.clone(),
+                context: config.context.clone(),
+                environment: self.environment.clone(),
+                role: None,
+                cache_key,
+                effort,
+                journal: config.journal.clone(),
+                max_turns: config.max_turns,
+                calls: 0,
+                budget: ContextBudget::new(
+                    &config.model,
+                    capabilities.max_context,
+                    (*self.context).clone(),
+                )
+                .with_provider(&capabilities)
+                .with_frozen(frozen_bytes),
+                reads_images: capabilities.images,
+                relay: Relay::new(&self.context.relay),
+                warmer: None,
+                caller,
+                reported: 0,
+                turn_results: 0,
+                steering: TurnSteering::new(self.skill_turns.clone()),
+                delegation: Delegation::new(self.executors.clone()),
+                pacer: Pacer::new(&config.model),
+                stagnation: Some(Stagnation::new(self.stagnation)),
+                escalation: Some(Escalation::new(
+                    self.inbox
+                        .clone()
+                        .zip(self.unattended.clone().or_else(|| {
+                            self.ticket_budget.as_ref().map(|t| t.project().to_owned())
+                        }))
+                        .map(|(inbox, project)| Escalating { inbox, project }),
+                    self.ticket_budget
+                        .as_ref()
+                        .map(|t| t.reference().to_owned()),
+                )),
+                thinking: self.thinking,
+                fast: self.fast && config.provider.fast_mode(&config.model),
+            };
         if let (Some(journal), Some(version)) = (&session.journal, &self.prompt_version) {
             tokio::spawn(journal.prompt_version(&session.id, version));
         }
