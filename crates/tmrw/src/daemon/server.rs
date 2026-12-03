@@ -504,6 +504,12 @@ impl Connection {
                 .as_str()
                 .map(|client| json!({ "previous": state.work.visit(client) }))
                 .ok_or_else(|| RpcError::new(INVALID_REQUEST, "work.visit needs a client")),
+            protocol::TELEPORT_EXPORT => {
+                super::teleport::export(state.journal.as_deref(), params).await
+            }
+            protocol::TELEPORT_IMPORT => {
+                super::teleport::import(state.journal.as_deref(), params).await
+            }
             method => Err(RpcError::new(
                 METHOD_NOT_FOUND,
                 format!("unknown method: {method}"),

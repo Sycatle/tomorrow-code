@@ -28,6 +28,8 @@ pub(crate) const WORK_SYNC: &str = "work.sync";
 pub(crate) const TRIGGER_FIRE: &str = "trigger.fire";
 pub(crate) const ROUTINE: &str = "routine";
 pub(crate) const WORK_VISIT: &str = "work.visit";
+pub(crate) const TELEPORT_EXPORT: &str = "teleport.export";
+pub(crate) const TELEPORT_IMPORT: &str = "teleport.import";
 
 /// JSON-RPC's codes, and the one of the daemon's own refusals.
 pub(crate) const METHOD_NOT_FOUND: i64 = -32601;

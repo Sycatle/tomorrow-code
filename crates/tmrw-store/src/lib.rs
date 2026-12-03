@@ -7,6 +7,7 @@
 mod graph;
 mod inbox;
 mod mission;
+mod package;
 mod route;
 mod stagnation;
 mod transfer;
@@ -22,6 +23,7 @@ use tmrw_provider::{AccountSwitch, CacheTurn, MissCause, Role, SharedMessage};
 
 pub use graph::{NewNode, NodeId, NodeKind, NodeState, TaskGraph, TaskNode, TaskRun};
 pub use mission::{Criterion, LedgerEntry, LedgerKind, MissionLedger, MissionReport};
+pub use package::{PACKAGE_VERSION, SessionPackage};
 pub use tmrw_core::INTERRUPTED;
 use tmrw_core::{
     ContextEdit, Decision, JournaledEdit, JournaledMessage, SecurityEvent, SubagentEnd,
@@ -285,7 +287,10 @@ impl Journal {
         let tx = self.conn.unchecked_transaction()?;
         for session in &doomed {
             for table in &tables {
-                tx.execute(&format!("DELETE FROM \"{table}\" WHERE session_id = ?1"), [session])?;
+                tx.execute(
+                    &format!("DELETE FROM \"{table}\" WHERE session_id = ?1"),
+                    [session],
+                )?;
             }
             tx.execute("DELETE FROM sessions WHERE id = ?1", [session])?;
         }
