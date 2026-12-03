@@ -594,6 +594,22 @@ async fn run() -> ExitCode {
                 }
             }
         }
+        Some(command @ (Command::Usage(_) | Command::Stats(_))) => {
+            let (Command::Usage(args) | Command::Stats(args)) = &command else {
+                return ExitCode::FAILURE;
+            };
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let stats_only = matches!(command, Command::Stats(_));
+            match tmrw::usage_cli::run(args, stats_only, &dirs.journal(), &mut io::stdout()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("Error: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(Command::Agent(command)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;

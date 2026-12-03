@@ -4,6 +4,7 @@
 pub mod accounts;
 pub mod acp;
 pub mod agent_cli;
+pub mod usage_cli;
 pub mod auto_mode_cli;
 pub mod app_server;
 pub mod apply;

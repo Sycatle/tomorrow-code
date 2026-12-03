@@ -608,6 +608,10 @@ pub enum Command {
     /// List the subagent definitions, or create one
     #[command(subcommand)]
     Agent(AgentCommand),
+    /// Tokens, cost and routing per session, read from the journal
+    Usage(UsageArgs),
+    /// Totals of the recent sessions, read from the journal
+    Stats(UsageArgs),
     /// The rules of the classifier of the auto mode: show the defaults, or drop your own
     #[command(subcommand)]
     AutoMode(AutoModeCommand),
@@ -731,6 +735,16 @@ pub enum AgentScope {
     Project,
     /// `agents` of the configuration directory
     User,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct UsageArgs {
+    /// Sessions touched in the last this many days
+    #[arg(long, default_value_t = 30)]
+    pub days: u32,
+    /// Add the decisions of the Router per session
+    #[arg(long)]
+    pub route: bool,
 }
 
 #[derive(Debug, Subcommand)]
