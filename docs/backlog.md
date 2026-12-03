@@ -97,17 +97,17 @@ matrice T1-T3 à zéro.
 
 Ouverture : cadrage et élagage.
 
-- [ ] Daemon : `tmrw daemon install` (systemd utilisateur), socket Unix, reprise après coupure, `--bg`, `attach`,
+- [x] Daemon : `tmrw daemon install` (systemd utilisateur), socket Unix, reprise après coupure, `--bg`, `attach`,
   `logs`, `stop`, état publié.
-- [ ] `tmrw-web` (axum) branché sur le core à la place du faux serveur.
-- [ ] Objectifs, epics, tickets ; cockpit et digest.
-- [ ] Inbox : recommandation, questions asynchrones, frontière de l'irréversible, confirmation destructive.
-- [ ] Budgets (ticket 80 et 100 %, arbre 100 et 120 %) ; plan B OAuth.
-- [ ] Router : coût espéré journalisé, frontières, sous-agents routés, escalade, advisor, quotas 5 h et 7 j,
+- [x] `tmrw-web` (axum) branché sur le core à la place du faux serveur.
+- [x] Objectifs, epics, tickets ; cockpit et digest.
+- [x] Inbox : recommandation, questions asynchrones, frontière de l'irréversible, confirmation destructive.
+- [x] Budgets (ticket 80 et 100 %, arbre 100 et 120 %) ; plan B OAuth.
+- [x] Router : coût espéré journalisé, frontières, sous-agents routés, escalade, advisor, quotas 5 h et 7 j,
   wrap-up 85 et 95 %, Jev.
-- [ ] Stagnation ; messagerie entre sessions, `/fork`, `/subtask`, file de messages.
-- [ ] Adaptateur GitHub ; `db`, rétention, purge ; `/fewer-permission-prompts`.
-- [ ] Fermeture : banc à 50 sessions, critères T4.
+- [x] Stagnation ; messagerie entre sessions, `/fork`, `/subtask`, file de messages.
+- [x] Adaptateur GitHub ; `db`, rétention, purge ; `/fewer-permission-prompts`.
+- [x] Fermeture : banc à 50 sessions, critères T4.
 
 ## Phase 4 : tranche 5
 
