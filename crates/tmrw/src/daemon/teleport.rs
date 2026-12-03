@@ -154,6 +154,13 @@ pub(super) async fn export(journal: Option<&Path>, params: &Value) -> Result<Val
         .ok_or_else(|| refused(format!("unknown session {id}")))?;
     package.mask(|text| SecretScanner::shared().mask(text));
     let cwd = PathBuf::from(package.cwd().unwrap_or_default());
+    let code = export_code(&cwd, &params["have"]).await?;
+    Ok(json!({ "journal": package.to_json(), "code": code }))
+}
+
+/// `teleport.code_export`: the code of the working directory `cwd` alone, for a node that has no
+/// session of its own yet.
+pub(super) async fn export_code(cwd: &Path, have_params: &Value) -> Result<Value, RpcError> {
     let top = PathBuf::from(text(&cwd, &["rev-parse", "--show-toplevel"]).await?);
     let head = text(&top, &["rev-parse", "HEAD"]).await?;
     let branch = text(&top, &["rev-parse", "--abbrev-ref", "HEAD"])
@@ -165,7 +172,7 @@ pub(super) async fn export(journal: Option<&Path>, params: &Value) -> Result<Val
         .unwrap_or_default();
 
     let mut have = Vec::new();
-    for commit in params["have"]
+    for commit in have_params
         .as_array()
         .into_iter()
         .flatten()
@@ -220,17 +227,14 @@ pub(super) async fn export(journal: Option<&Path>, params: &Value) -> Result<Val
         untracked.push(json!({"path": name, "data": BASE64.encode(data)}));
     }
     Ok(json!({
-        "journal": package.to_json(),
-        "code": {
-            "origin": origin,
-            "branch": branch,
-            "head": head,
-            "subdir": cwd.strip_prefix(&top).unwrap_or(Path::new("")),
-            "top": top,
-            "bundle": BASE64.encode(bundle),
-            "diff": BASE64.encode(diff),
-            "untracked": untracked,
-        },
+        "origin": origin,
+        "branch": branch,
+        "head": head,
+        "subdir": cwd.strip_prefix(&top).unwrap_or(Path::new("")),
+        "top": top,
+        "bundle": BASE64.encode(bundle),
+        "diff": BASE64.encode(diff),
+        "untracked": untracked,
     }))
 }
 
@@ -264,10 +268,6 @@ pub(super) async fn import(journal: Option<&Path>, params: &Value) -> Result<Val
     let exported = &params["package"];
     let mut package = SessionPackage::from_json(exported["journal"].as_str().unwrap_or_default())
         .map_err(invalid)?;
-    let code = &exported["code"];
-    let head = code["head"]
-        .as_str()
-        .ok_or_else(|| invalid("no head".to_owned()))?;
     let journal_path = journal.ok_or_else(|| refused("the daemon has no journal"))?;
     let store = open(journal)?;
     if store
@@ -289,6 +289,31 @@ pub(super) async fn import(journal: Option<&Path>, params: &Value) -> Result<Val
             .map_err(|error| refused(error.to_string()))?;
     }
     let data = journal_path.parent().unwrap_or(Path::new("."));
+    let session = package.root().to_owned();
+    let (cwd, branch, repo) = import_code(data, &exported["code"], &session).await?;
+    if let Some(from) = package.cwd().map(str::to_owned) {
+        package.move_cwd(&from, &cwd.to_string_lossy());
+    }
+    store
+        .import_package(&package)
+        .map_err(|error| refused(error.to_string()))?;
+    Departures::beside(journal_path)
+        .set(&session, None)
+        .map_err(|error| refused(error.to_string()))?;
+    Ok(json!({"session": session, "cwd": cwd, "branch": branch, "repository": repo}))
+}
+
+/// Lays the `code` of an export out in a worktree named `session` under `data/repos`: the
+/// working directory, the branch and the repository.
+pub(super) async fn import_code(
+    data: &Path,
+    code: &Value,
+    session: &str,
+) -> Result<(PathBuf, String, PathBuf), RpcError> {
+    let invalid = |message: String| RpcError::new(INVALID_REQUEST, message);
+    let head = code["head"]
+        .as_str()
+        .ok_or_else(|| invalid("no head".to_owned()))?;
     let key = repository_key(
         code["origin"].as_str().unwrap_or_default(),
         code["top"].as_str().unwrap_or_default(),
@@ -326,14 +351,13 @@ pub(super) async fn import(journal: Option<&Path>, params: &Value) -> Result<Val
         )
         .await?;
     }
-    let session = package.root().to_owned();
     let branch = code["branch"]
         .as_str()
         .map_or_else(|| format!("teleport/{session}"), str::to_owned);
     let worktree = data
         .join("repos")
         .join(format!("{key}.worktrees"))
-        .join(&session);
+        .join(session);
     if !worktree.exists() {
         std::fs::create_dir_all(worktree.parent().unwrap_or(data))
             .map_err(|error| refused(error.to_string()))?;
@@ -380,14 +404,54 @@ pub(super) async fn import(journal: Option<&Path>, params: &Value) -> Result<Val
             .map_err(|error| refused(error.to_string()))?;
     }
     let cwd = worktree.join(code["subdir"].as_str().unwrap_or_default());
-    if let Some(from) = package.cwd().map(str::to_owned) {
-        package.move_cwd(&from, &cwd.to_string_lossy());
+    Ok((cwd, branch, repo))
+}
+
+/// The commit a working directory stands on.
+pub(super) async fn head(dir: &Path) -> Result<String, RpcError> {
+    text(dir, &["rev-parse", "HEAD"]).await
+}
+
+/// `teleport.code_export`: the code of `cwd` alone, the commits `have` names left out.
+pub(super) async fn code_export(params: &Value) -> Result<Value, RpcError> {
+    let cwd = params["cwd"]
+        .as_str()
+        .ok_or_else(|| RpcError::new(INVALID_REQUEST, "teleport.code_export needs a cwd"))?;
+    export_code(Path::new(cwd), &params["have"]).await
+}
+
+/// `teleport.code_import`: the `code` of an export laid out in a worktree named `name`.
+pub(super) async fn code_import(journal: Option<&Path>, params: &Value) -> Result<Value, RpcError> {
+    let data = journal
+        .and_then(Path::parent)
+        .ok_or_else(|| refused("the daemon has no journal"))?;
+    let name = params["name"]
+        .as_str()
+        .ok_or_else(|| RpcError::new(INVALID_REQUEST, "teleport.code_import needs a name"))?;
+    let (cwd, branch, _) = import_code(data, &params["code"], name).await?;
+    Ok(json!({"cwd": cwd, "branch": branch}))
+}
+
+/// Brings the commits of an export back into `worktree`, which stands on them afterwards: the
+/// branch a remote worker made returns to the engine that merges it.
+pub(super) async fn land(worktree: &Path, code: &Value) -> Result<(), RpcError> {
+    let head = code["head"]
+        .as_str()
+        .ok_or_else(|| RpcError::new(INVALID_REQUEST, "no head"))?;
+    let spec = format!("{head}^{{commit}}");
+    if git(worktree, &["rev-parse", "--verify", "-q", &spec], &[])
+        .await
+        .is_err()
+    {
+        let bundle = decode(&code["bundle"])?;
+        if bundle.is_empty() {
+            return Err(refused(format!("the commit {head} did not come back")));
+        }
+        let dir = tempfile::tempdir().map_err(|error| refused(error.to_string()))?;
+        let file = dir.path().join("code.bundle");
+        std::fs::write(&file, bundle).map_err(|error| refused(error.to_string()))?;
+        git(worktree, &["fetch", "-q", &file.to_string_lossy(), "HEAD"], &[]).await?;
     }
-    store
-        .import_package(&package)
-        .map_err(|error| refused(error.to_string()))?;
-    Departures::beside(journal_path)
-        .set(&session, None)
-        .map_err(|error| refused(error.to_string()))?;
-    Ok(json!({"session": session, "cwd": cwd, "branch": branch, "repository": repo}))
+    git(worktree, &["reset", "-q", "--hard", head], &[]).await?;
+    Ok(())
 }

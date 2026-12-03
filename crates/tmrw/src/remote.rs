@@ -15,7 +15,7 @@ use tokio::process::Command;
 use crate::daemon::{CallError, Client};
 
 /// Where the binary lands on a host, relative to its home (ssh starts there).
-const REMOTE_BIN: &str = ".local/bin/tmrw";
+pub(crate) const REMOTE_BIN: &str = ".local/bin/tmrw";
 /// The extensions of `~/.claude` that follow `remote add`; never a settings or secrets file.
 const EXTENSIONS: [&str; 6] = [
     "CLAUDE.md",
@@ -52,6 +52,11 @@ enum RemoteCommand {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Remotes {
     hosts: Vec<String>,
+}
+
+/// The hosts `remotes.json` lists.
+pub(crate) fn hosts(file: &Path) -> Vec<String> {
+    RemoteStore(file.to_path_buf()).load().hosts
 }
 
 /// The file of the hosts, `remotes.json` of the config folder.
@@ -137,7 +142,7 @@ impl Ssh {
     }
 
     /// The output of a remote command, trimmed; `None` when it fails.
-    async fn output(&self, host: &str, remote: &[&str]) -> Option<String> {
+    pub(crate) async fn output(&self, host: &str, remote: &[&str]) -> Option<String> {
         let output = self
             .command(host, remote)
             .stdin(Stdio::null())

@@ -210,6 +210,11 @@ impl Supervisor {
         for warning in warnings {
             self.state.log.line(&format!("[daemon] {warning}"));
         }
+        let federation = super::federation::Federation::new(
+            crate::remote::Ssh::from_config(&dirs),
+            dirs.config().join("remotes.json"),
+            journal.with_file_name("remote-nodes.json"),
+        );
         let executor = super::autonomy::Executor::new(
             journal.clone(),
             graph,
@@ -218,6 +223,7 @@ impl Supervisor {
             tmrw_core::Admission::new(cores, configured),
             tmrw_provider::AccountRegistry::new(dirs.accounts_registry()),
             method,
+            federation,
         );
         Some(tokio::spawn(executor.run()))
     }
@@ -500,6 +506,10 @@ impl Connection {
                 .as_str()
                 .map(|client| json!({ "previous": state.work.visit(client) }))
                 .ok_or_else(|| RpcError::new(INVALID_REQUEST, "work.visit needs a client")),
+            protocol::TELEPORT_CODE_EXPORT => super::teleport::code_export(params).await,
+            protocol::TELEPORT_CODE_IMPORT => {
+                super::teleport::code_import(state.journal.as_deref(), params).await
+            }
             protocol::TELEPORT_EXPORT => {
                 super::teleport::export(state.journal.as_deref(), params).await
             }
@@ -561,8 +571,13 @@ impl Connection {
     }
 
     fn spawn(state: &State, params: &Value) -> Result<Value, RpcError> {
-        let launch: Launch = serde_json::from_value(params.clone())
+        let mut launch: Launch = serde_json::from_value(params.clone())
             .map_err(|error| RpcError::new(INVALID_REQUEST, error.to_string()))?;
+        // A placement from another host does not know this machine's binary or environment.
+        if launch.exe.as_os_str().is_empty() {
+            launch.exe = std::env::current_exe().unwrap_or_default();
+            launch.env = std::env::vars().collect();
+        }
         let card = state.jobs.spawn(launch)?;
         state.log.line(&format!(
             "[daemon] session {} started pid={}",

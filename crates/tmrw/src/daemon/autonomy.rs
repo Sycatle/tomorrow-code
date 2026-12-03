@@ -22,6 +22,7 @@ use tmrw_store::{
 use tmrw_worktree::{Request, WorktreeSettings, Worktrees, repository};
 use tokio::sync::broadcast;
 
+use super::federation::Federation;
 use super::jobs::{Card, JobState, Jobs, Launch};
 use super::pilot::Pilot;
 use super::planning::Planning;
@@ -50,6 +51,8 @@ pub(super) struct Executor {
     pilot: Pilot,
     /// The method of the plugins, or the built-in one: which skill each phase calls.
     method: Method,
+    /// The hosts that take the PR nodes the local machine has no room for.
+    federation: Federation,
 }
 
 impl Executor {
@@ -61,6 +64,7 @@ impl Executor {
         admission: Admission,
         registry: AccountRegistry,
         method: Method,
+        federation: Federation,
     ) -> Self {
         Self {
             journal,
@@ -74,6 +78,7 @@ impl Executor {
             waits: BTreeMap::new(),
             places: BTreeMap::new(),
             method,
+            federation,
         }
     }
 
@@ -84,6 +89,14 @@ impl Executor {
             if let Ok(graph) = TaskGraph::open(&self.journal) {
                 self.graph = graph;
             }
+            self.federation.refresh().await;
+            let trees = self
+                .graph
+                .running()
+                .into_iter()
+                .filter_map(|node| Some((node.id.0, PathBuf::from(node.worktree.clone()?))))
+                .collect();
+            self.federation.bring_back(&trees).await;
             self.settle();
             let journal = self.journal.clone();
             let _ = Planning::new(&mut self.graph, &journal).open_answered();
@@ -105,7 +118,8 @@ impl Executor {
 
     /// Settles the nodes a session carries, and wakes the parked ones whose session answers again.
     fn settle(&mut self) {
-        let cards = self.jobs.list();
+        let mut cards = self.jobs.list();
+        cards.extend(self.federation.cards());
         let carried: Vec<TaskNode> = self
             .graph
             .nodes()
@@ -462,7 +476,12 @@ impl Executor {
     }
 
     async fn start_ready(&mut self, load: &Load) {
-        let mut running = self.graph.running().len();
+        // The ceiling counts the places of this machine; the nodes on a host have theirs there.
+        let mut running = self
+            .graph
+            .running()
+            .len()
+            .saturating_sub(self.federation.placed());
         let ready: Vec<TaskNode> = self
             .graph
             .ready()
@@ -474,7 +493,11 @@ impl Executor {
             .retain(|id, _| ready.iter().any(|node| node.id == *id));
         for node in ready {
             if let Err(wait) = self.admission.admit(running, load) {
-                self.waits.insert(node.id, wait.to_string());
+                if node.kind == NodeKind::Pr && self.place_remote(&node).await {
+                    self.waits.remove(&node.id);
+                } else {
+                    self.waits.insert(node.id, wait.to_string());
+                }
                 continue;
             }
             self.waits.remove(&node.id);
@@ -528,13 +551,59 @@ impl Executor {
     /// Starts `node` on a fresh session, in its worktree, linked to its ticket so that the ticket
     /// budget applies to it.
     fn launch(&mut self, node: &TaskNode) -> Result<(), tmrw_store::Error> {
+        self.federation.forget(node.id);
         let id = crate::session::uuid();
         let place = self.places.remove(&node.id);
-        let cwd = node
-            .worktree
+        let cwd = Self::cwd_of(node, place.as_ref(), &self.root);
+        let launch = self.spec(node, &id, cwd);
+        if let Err(error) = self.jobs.spawn(launch) {
+            self.publish(&Event::TaskParked {
+                node: node.id.0,
+                reason: error.message().to_owned(),
+            });
+            return Ok(());
+        }
+        let (path, branch) = place.unzip();
+        self.graph.start(node.id, &id, path.as_deref(), branch.as_deref())?;
+        self.publish(&Event::TaskStarted {
+            node: node.id.0,
+            session_id: SessionId(id),
+        });
+        Ok(())
+    }
+}
+
+impl Executor {
+    fn cwd_of(node: &TaskNode, place: Option<&(String, String)>, root: &std::path::Path) -> PathBuf {
+        node.worktree
             .clone()
-            .or_else(|| place.as_ref().map(|(path, _)| path.clone()))
-            .map_or_else(|| self.root.clone(), PathBuf::from);
+            .or_else(|| place.map(|(path, _)| path.clone()))
+            .map_or_else(|| root.to_path_buf(), PathBuf::from)
+    }
+
+    /// Gives a ready PR node to a host with room: the session runs there, its worktree stays here.
+    async fn place_remote(&mut self, node: &TaskNode) -> bool {
+        if node.worktree.is_none() && !self.places.contains_key(&node.id) {
+            self.place(node).await;
+        }
+        let place = self.places.get(&node.id).cloned();
+        let cwd = Self::cwd_of(node, place.as_ref(), &self.root);
+        let id = crate::session::uuid();
+        let launch = self.spec(node, &id, cwd.clone());
+        if !self.federation.place(node.id, &cwd, launch).await {
+            return false;
+        }
+        self.places.remove(&node.id);
+        let (path, branch) = place.unzip();
+        let started = self.graph.start(node.id, &id, path.as_deref(), branch.as_deref());
+        if started.is_ok() {
+            self.publish(&Event::TaskStarted { node: node.id.0, session_id: SessionId(id) });
+        }
+        true
+    }
+
+    /// How a session for `node` starts in `cwd`.
+    fn spec(&self, node: &TaskNode, id: &str, cwd: PathBuf) -> Launch {
         let mut args: Vec<String> = node
             .ticket
             .iter()
@@ -577,8 +646,8 @@ impl Executor {
             }
             _ => {}
         }
-        let launch = Launch {
-            id: id.clone(),
+        Launch {
+            id: id.to_owned(),
             name: node.title.lines().next().map(str::to_owned),
             cwd,
             exe: std::env::current_exe().unwrap_or_default(),
@@ -588,26 +657,9 @@ impl Executor {
                 .filter(|(name, _)| name != "TMRW_JOB_ID")
                 .collect(),
             resume_from: None,
-        };
-        if let Err(error) = self.jobs.spawn(launch) {
-            self.publish(&Event::TaskParked {
-                node: node.id.0,
-                reason: error.message().to_owned(),
-            });
-            return Ok(());
         }
-        let (path, branch) = place.unzip();
-        self.graph
-            .start(node.id, &id, path.as_deref(), branch.as_deref())?;
-        self.publish(&Event::TaskStarted {
-            node: node.id.0,
-            session_id: SessionId(id),
-        });
-        Ok(())
     }
-}
 
-impl Executor {
     fn directive(&self, phase: MethodPhase) -> String {
         self.method.directive(phase).unwrap_or_default()
     }

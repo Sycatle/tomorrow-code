@@ -31,6 +31,8 @@ pub(crate) const WORK_VISIT: &str = "work.visit";
 pub(crate) const TELEPORT_EXPORT: &str = "teleport.export";
 pub(crate) const TELEPORT_IMPORT: &str = "teleport.import";
 pub(crate) const TELEPORT_FREEZE: &str = "teleport.freeze";
+pub(crate) const TELEPORT_CODE_EXPORT: &str = "teleport.code_export";
+pub(crate) const TELEPORT_CODE_IMPORT: &str = "teleport.code_import";
 
 /// JSON-RPC's codes, and the one of the daemon's own refusals.
 pub(crate) const METHOD_NOT_FOUND: i64 = -32601;
