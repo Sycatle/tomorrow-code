@@ -121,7 +121,11 @@ pub(super) enum Opening {
 pub(super) struct SystemPrompt {
     replacement: Option<String>,
     cwd: String,
+    /// `--append-system-prompt[-file]`: part of the prompt's version.
+    addition: Option<String>,
     appended: Vec<String>,
+    /// `--append-subagent-system-prompt[-file]`: after the prompt of every subagent.
+    subagent_addition: Option<String>,
 }
 
 impl SystemPrompt {
@@ -131,8 +135,22 @@ impl SystemPrompt {
         Self {
             replacement,
             cwd: cwd.to_owned(),
+            addition: None,
             appended,
+            subagent_addition: None,
         }
+    }
+
+    /// What the user adds after the prompt, before `appended`; a version of its own.
+    pub fn with_addition(mut self, addition: Option<String>) -> Self {
+        self.addition = addition;
+        self
+    }
+
+    /// What the user adds after the prompt of every subagent.
+    pub fn with_subagent_addition(mut self, addition: Option<String>) -> Self {
+        self.subagent_addition = addition;
+        self
     }
 
     /// `layer` is the family's addition to the default prompt.
@@ -152,9 +170,19 @@ impl SystemPrompt {
                 ),
             }
         });
-        for part in &self.appended {
+        for part in self.addition.iter().chain(&self.appended) {
             system.push_str("\n\n");
             system.push_str(part);
+        }
+        system
+    }
+
+    /// [`Self::render`] for a subagent, with what the user adds to every subagent's prompt.
+    pub fn render_subagent(&self, layer: &str, opening: Opening) -> String {
+        let mut system = self.render(layer, opening);
+        if let Some(addition) = &self.subagent_addition {
+            system.push_str("\n\n");
+            system.push_str(addition);
         }
         system
     }
@@ -162,9 +190,10 @@ impl SystemPrompt {
     /// The version of the prompt of a model of `family`, whose layer is `layer`: a fingerprint
     /// of the core and one of the layer, `core-1a2b3c4d/gemini-5e6f7a8b`, so that any change of
     /// either text is a new version. `--system-prompt` replaces both: `custom-<fingerprint>`.
-    /// What is appended (`--append-system-prompt`, the MCP note) is the run's, not the prompt's.
+    /// `--append-system-prompt` completes it: `+append-<fingerprint>` follows. The MCP note is
+    /// the run's, not the prompt's.
     pub fn version(&self, family: Family, layer: &str) -> String {
-        match &self.replacement {
+        let base = match &self.replacement {
             Some(text) => format!("custom-{}", fingerprint(text)),
             None => format!(
                 "core-{}/{}-{}",
@@ -172,6 +201,10 @@ impl SystemPrompt {
                 family.name(),
                 fingerprint(layer)
             ),
+        };
+        match &self.addition {
+            Some(addition) => format!("{base}+append-{}", fingerprint(addition)),
+            None => base,
         }
     }
 }
@@ -198,6 +231,12 @@ impl Framing {
     pub fn system(&self, model: &str, opening: Opening) -> String {
         self.system
             .render(self.profiles.of(model).system_layer(), opening)
+    }
+
+    /// The system prompt of a subagent on `model`.
+    pub fn subagent_system(&self, model: &str, opening: Opening) -> String {
+        self.system
+            .render_subagent(self.profiles.of(model).system_layer(), opening)
     }
 
     /// The version of the system prompt of `model` ([`SystemPrompt::version`]).

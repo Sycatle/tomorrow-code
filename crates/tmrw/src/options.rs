@@ -1,8 +1,9 @@
 //! The options of a session, read once from the command line and checked: the headless run and
 //! the terminal client read them, never the `clap` parse (#95).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use tmrw_context::Autocompact;
 use tmrw_provider::Effort;
 
 use crate::cli::{Cli, InputFormat, LoginProvider, OutputFormat, PermissionMode, PermissionPrompts};
@@ -44,6 +45,8 @@ pub struct RunOptions {
     account: Option<String>,
     system_prompt: Option<String>,
     append_system_prompt: Option<String>,
+    append_subagent_system_prompt: Option<String>,
+    autocompact: Option<Autocompact>,
     max_turns: Option<u32>,
     max_budget_usd: Option<f64>,
     permission_prompt_tool: Option<String>,
@@ -68,6 +71,24 @@ impl RunOptions {
         }
         let session = Self::session_choice(&cli)?;
         let fallback_models = cli.fallback_models()?;
+        let system_prompt = Self::text_or_file(
+            cli.system_prompt.clone(),
+            cli.system_prompt_file.as_deref(),
+            "system-prompt",
+            "System prompt",
+        )?;
+        let append_system_prompt = Self::text_or_file(
+            cli.append_system_prompt.clone(),
+            cli.append_system_prompt_file.as_deref(),
+            "append-system-prompt",
+            "Append system prompt",
+        )?;
+        let append_subagent_system_prompt = Self::text_or_file(
+            cli.append_subagent_system_prompt.clone(),
+            cli.append_subagent_system_prompt_file.as_deref(),
+            "append-subagent-system-prompt",
+            "Append subagent system prompt",
+        )?;
         Ok(Self {
             print: cli.print,
             mode: cli.mode(),
@@ -89,8 +110,10 @@ impl RunOptions {
             provider: cli.provider,
             effort: cli.effort,
             account: cli.account,
-            system_prompt: cli.system_prompt,
-            append_system_prompt: cli.append_system_prompt,
+            system_prompt,
+            append_system_prompt,
+            append_subagent_system_prompt,
+            autocompact: cli.autocompact,
             max_turns: cli.max_turns,
             max_budget_usd: cli.max_budget_usd,
             permission_prompt_tool: cli.permission_prompt_tool,
@@ -102,6 +125,30 @@ impl RunOptions {
             agents: cli.agents,
             plugin_dir: cli.plugin_dir,
             add_dir: cli.add_dir,
+        })
+    }
+
+    /// The text of `--<flag>` or of the file of `--<flag>-file`, which exclude each other; the
+    /// messages are Claude Code's.
+    fn text_or_file(
+        text: Option<String>,
+        file: Option<&Path>,
+        flag: &str,
+        what: &str,
+    ) -> Result<Option<String>, String> {
+        let Some(file) = file else {
+            return Ok(text);
+        };
+        if text.is_some() {
+            return Err(format!(
+                "Cannot use both --{flag} and --{flag}-file. Please use only one."
+            ));
+        }
+        if !file.exists() {
+            return Err(format!("{what} file not found: {}", file.display()));
+        }
+        std::fs::read_to_string(file).map(Some).map_err(|error| {
+            format!("Failed to read {} file: {error}", what.to_lowercase())
         })
     }
 
@@ -241,6 +288,16 @@ impl RunOptions {
 
     pub fn append_system_prompt(&self) -> Option<&str> {
         self.append_system_prompt.as_deref()
+    }
+
+    /// `--append-subagent-system-prompt[-file]`.
+    pub fn append_subagent_system_prompt(&self) -> Option<&str> {
+        self.append_subagent_system_prompt.as_deref()
+    }
+
+    /// `--autocompact`, over the `context.autocompact` setting.
+    pub fn autocompact(&self) -> Option<Autocompact> {
+        self.autocompact
     }
 
     pub fn max_turns(&self) -> Option<u32> {

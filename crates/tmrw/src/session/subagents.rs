@@ -564,7 +564,7 @@ impl SubagentHost for Host {
     fn system(&self, model: &str) -> Option<String> {
         // The working directory is in the environment block the child opens with.
         let framing = self.framing.as_ref()?;
-        Some(framing.system(model, Opening::Environment))
+        Some(framing.subagent_system(model, Opening::Environment))
     }
 
     fn memory(&self, agent: &AgentDef) -> Option<String> {

@@ -170,9 +170,30 @@ pub struct Cli {
     #[arg(long)]
     pub system_prompt: Option<String>,
 
+    /// Read the system prompt from a file, replacing the default one
+    #[arg(long, value_name = "FILE")]
+    pub system_prompt_file: Option<PathBuf>,
+
     /// Add text to the end of the system prompt
     #[arg(long)]
     pub append_system_prompt: Option<String>,
+
+    /// Read text from a file and add it to the end of the system prompt
+    #[arg(long, value_name = "FILE")]
+    pub append_system_prompt_file: Option<PathBuf>,
+
+    /// Add text to the end of the system prompt of every subagent
+    #[arg(long, value_name = "PROMPT")]
+    pub append_subagent_system_prompt: Option<String>,
+
+    /// Read text from a file and add it to the end of the system prompt of every subagent
+    #[arg(long, value_name = "FILE")]
+    pub append_subagent_system_prompt_file: Option<PathBuf>,
+
+    /// Automatic compaction for this session: `auto`, or the number of tokens at which the
+    /// context starts to be rewritten
+    #[arg(long, value_name = "auto|TOKENS", value_parser = parse_autocompact)]
+    pub autocompact: Option<tmrw_context::Autocompact>,
 
     /// Stop after this many model turns
     #[arg(long, value_name = "N")]
@@ -224,6 +245,20 @@ pub struct Cli {
     /// More directories the model can access, beside the working directory
     #[arg(long, value_name = "DIRECTORIES", num_args = 1..)]
     pub add_dir: Vec<PathBuf>,
+}
+
+/// `--autocompact`: `auto` lets the cost model decide; a number of tokens above 0 starts the
+/// quality zone there.
+fn parse_autocompact(value: &str) -> Result<tmrw_context::Autocompact, String> {
+    if value.eq_ignore_ascii_case("auto") {
+        return Ok(tmrw_context::Autocompact::On);
+    }
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|tokens| *tokens > 0)
+        .map(tmrw_context::Autocompact::Quality)
+        .ok_or_else(|| "--autocompact must be \"auto\" or a number of tokens greater than 0".to_owned())
 }
 
 /// A budget is a number of dollars above 0, as Claude Code requires.

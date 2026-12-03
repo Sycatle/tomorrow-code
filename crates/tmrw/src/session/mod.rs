@@ -525,7 +525,7 @@ impl Harness {
             }
         };
         let tool_output = tool_output_budget(&env.cwd, tmrw_dir.as_deref(), bash_chars, warnings);
-        let context_policy = ContextPolicy {
+        let mut context_policy = ContextPolicy {
             cache_ttl,
             ..context_policy(
                 &env.cwd,
@@ -534,6 +534,10 @@ impl Harness {
                 warnings,
             )
         };
+        // `--autocompact` wins over `context.autocompact` for this session.
+        if let Some(autocompact) = options.autocompact() {
+            context_policy.autocompact = autocompact;
+        }
         // The commands the user types are theirs: no hook runs on them.
         let shell = UserShell::new(Guarded::new(
             bash.clone(),
@@ -644,11 +648,10 @@ impl Harness {
                     Some(agent.prompt(config_dir.as_deref(), &env.cwd))
                 }),
                 &cwd,
-                [options.append_system_prompt().map(str::to_owned), services.note()]
-                    .into_iter()
-                    .flatten()
-                    .collect(),
-            ),
+                services.note().into_iter().collect(),
+            )
+            .with_addition(options.append_system_prompt().map(str::to_owned))
+            .with_subagent_addition(options.append_subagent_system_prompt().map(str::to_owned)),
             effort: options.effort(),
         });
         let tools = subagents::registry(
