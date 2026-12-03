@@ -3,6 +3,7 @@
 
 pub mod accounts;
 pub mod acp;
+pub mod app_server;
 pub mod apply;
 pub mod audit;
 pub mod bench;

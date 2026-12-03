@@ -248,7 +248,8 @@ async fn run() -> ExitCode {
                 }
             }
         }
-        Some(Command::Acp) => acp(cli).await,
+        Some(Command::Acp) => acp(cli, false).await,
+        Some(Command::AppServer) => acp(cli, true).await,
         Some(Command::Models) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
@@ -629,7 +630,7 @@ fn in_tmux(
 }
 
 /// `tmrw acp`: the sessions of this process, opened by an ACP client on stdio.
-async fn acp(cli: Cli) -> ExitCode {
+async fn acp(cli: Cli, json_rpc: bool) -> ExitCode {
     let options = match RunOptions::from_cli(cli) {
         Ok(options) => options,
         Err(message) => {
@@ -645,7 +646,15 @@ async fn acp(cli: Cli) -> ExitCode {
         }
     };
     let launch = Arc::new(tmrw::acp::agent::Local::new(options, env, provider));
-    match tmrw::acp::agent::serve(launch).await {
+    let served = match json_rpc {
+        true => tmrw::app_server::AppServer::serve(launch, tmrw::app_server::StdioTransport::new())
+            .await
+            .map_err(|error| error.to_string()),
+        false => tmrw::acp::agent::serve(launch)
+            .await
+            .map_err(|error| error.to_string()),
+    };
+    match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("Error: {error}");

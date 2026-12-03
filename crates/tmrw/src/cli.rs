@@ -482,6 +482,8 @@ pub enum Command {
     Config(ConfigCommand),
     /// Serve the Agent Client Protocol on stdio, for Zed and the other ACP clients
     Acp,
+    /// Serve the core as JSON-RPC 2.0 on stdio: `session/start`, `session/command`, `session/event`
+    AppServer,
     /// List the models of each provider that the settings allow
     Models,
     /// Check the machine, the logins and the settings files, and tell what is wrong
