@@ -226,6 +226,7 @@ impl PeerHost {
         Ok(Published {
             host: self.clone(),
             card,
+            journal: None,
         })
     }
 
@@ -394,6 +395,8 @@ impl tmrw_tools::Peers for PeerRoster {
 pub struct Published {
     host: Arc<PeerHost>,
     card: PeerCard,
+    /// The journal whose title of the session the card follows.
+    journal: Option<PathBuf>,
 }
 
 impl Published {
@@ -414,6 +417,9 @@ impl Published {
                 if let Some(state) = Self::state_after(&event) {
                     self.set_state(state);
                 }
+                if matches!(event, Event::TurnEnd { .. }) {
+                    self.follow_title();
+                }
                 if sender.send(event).await.is_err() {
                     break;
                 }
@@ -429,6 +435,28 @@ impl Published {
                 Some(PeerState::Idle)
             }
             _ => None,
+        }
+    }
+
+    /// Names the card after the title the journal now holds: the person's, else the generated one.
+    #[must_use]
+    pub fn following(mut self, journal: PathBuf) -> Self {
+        self.journal = Some(journal);
+        self
+    }
+
+    fn follow_title(&mut self) {
+        let Some(journal) = &self.journal else {
+            return;
+        };
+        let id = &self.card.session_id().0;
+        let title = tmrw_store::Journal::open(journal).ok().and_then(|journal| {
+            [tmrw_store::TitleKind::Custom, tmrw_store::TitleKind::Ai]
+                .into_iter()
+                .find_map(|kind| journal.title(id, kind).ok().flatten())
+        });
+        if title.is_some_and(|title| self.card.retitle(&title)) {
+            let _ = self.host.directory.publish(&self.card);
         }
     }
 
@@ -467,7 +495,9 @@ pub fn publish_session(
             permission_mode,
             host.socket().to_owned(),
         );
-        let published = host.publish(card, commands.clone())?;
+        let published = host
+            .publish(card, commands.clone())?
+            .following(dirs.journal());
         Ok((host.desk(), published))
     });
     match published {
