@@ -247,6 +247,10 @@ impl Bash {
             }
         };
         command.current_dir(cwd);
+        // `CLAUDE_EFFORT`: the effort the model works at, as the commands of Claude Code read it.
+        if let Some(effort) = CALLER.try_with(|caller| caller.effort).ok().flatten() {
+            command.env("CLAUDE_EFFORT", effort.as_str());
+        }
         // `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` withholds the credentials of tmrw's environment.
         EnvScrub::process().apply(&mut command);
         let command = match &self.memory {

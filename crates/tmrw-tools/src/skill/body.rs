@@ -135,6 +135,12 @@ impl Body {
             None => self.text,
         };
         let mut text = text.replace("${CLAUDE_SESSION_ID}", session);
+        let effort = crate::task::CALLER
+            .try_with(|caller| caller.effort)
+            .ok()
+            .flatten()
+            .map_or("", |effort| effort.as_str());
+        text = text.replace("${CLAUDE_EFFORT}", effort);
         if let Some(dir) = dir {
             text = text.replace("${CLAUDE_SKILL_DIR}", dir);
         }
