@@ -136,7 +136,6 @@ impl Handler for CommandHook {
 
     fn run<'a>(&'a self, call: Call<'a>, launch: &'a Launch) -> BoxFuture<'a, Response> {
         let input = call.input;
-        let call = call;
         Box::pin(async move {
             let mut child = match self.command(launch).spawn() {
                 Ok(child) => child,

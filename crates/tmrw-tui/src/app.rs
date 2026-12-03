@@ -2833,11 +2833,10 @@ impl App {
             Event::AgentTranscript {
                 id, lines, running, ..
             } => self.fill_agent_page(id, lines, *running),
-            Event::AgentWritten { error, .. } => {
-                if let Some(error) = error {
-                    self.notice(Level::Warning, error.clone());
-                }
-            }
+            Event::AgentWritten {
+                error: Some(error), ..
+            } => self.notice(Level::Warning, error.clone()),
+            Event::AgentWritten { .. } => {}
             Event::BackgroundStopped { count, .. } => {
                 if let Some((mut choices, _)) = self.interrupted.take() {
                     choices.stopped();

@@ -2173,6 +2173,16 @@ fn added(rule: &str, key: &str, scope: RuleScope, file: Option<&Path>) -> String
     }
 }
 
+/// What the model reads of a call the classifier refused, as Claude Code 2.1.330 words it.
+fn denial_text(tool: &str, reason: &str) -> String {
+    format!(
+        "{DENIED_PREFIX} the auto mode classifier denied this {tool} call. Reason: {reason}. If \
+         you have other tasks that do not depend on this action, continue working on those. Do \
+         not try to get around this denial with another tool or command that has the same effect; \
+         stop and tell the user what you needed instead."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -3277,14 +3287,4 @@ mod tests {
         assert_eq!(permissions.working_directories(), expected);
         assert_eq!(roots.dirs(), expected);
     }
-}
-
-/// What the model reads of a call the classifier refused, as Claude Code 2.1.330 words it.
-fn denial_text(tool: &str, reason: &str) -> String {
-    format!(
-        "{DENIED_PREFIX} the auto mode classifier denied this {tool} call. Reason: {reason}. If \
-         you have other tasks that do not depend on this action, continue working on those. Do \
-         not try to get around this denial with another tool or command that has the same effect; \
-         stop and tell the user what you needed instead."
-    )
 }
