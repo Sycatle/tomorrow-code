@@ -25,7 +25,10 @@ pub enum WorkEvent {
         seen: String,
     },
     /// The objectives of the source are not the ones of the last synchronisation.
-    ObjectivesChanged { source: String, objectives: Vec<String> },
+    ObjectivesChanged {
+        source: String,
+        objectives: Vec<String>,
+    },
     /// The source could not be read.
     SyncFailed { source: String, message: String },
 }

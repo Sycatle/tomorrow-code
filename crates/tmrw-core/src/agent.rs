@@ -1771,6 +1771,9 @@ impl Session {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |since| since.as_secs());
                 for (_, name, input) in &tool_uses {
+                    if let Some(plan) = crate::narrative::Plan::of(name, input) {
+                        self.budget.task_boundary(plan.is_none());
+                    }
                     if let Some(steps) = self.plan.called(name, input, now) {
                         self.emit(Event::Plan {
                             session_id: self.id.clone(),

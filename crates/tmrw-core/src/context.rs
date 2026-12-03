@@ -118,6 +118,8 @@ pub(crate) struct ContextBudget {
     /// The cache went cold and the look it called for was made: the next one waits for a call to
     /// warm it.
     cold_seen: bool,
+    /// The last task list closed every task: the end of a task, a moment to compact at.
+    boundary: bool,
     /// The bytes of the conversation when a compaction was last tried, done or failed: a window
     /// too small for its own summary, or a model that cannot write one, costs one attempt, not
     /// one at each call.
@@ -166,6 +168,7 @@ impl ContextBudget {
             fixed_bytes: None,
             looked_at: 0,
             cold_seen: false,
+            boundary: false,
             compacted_at: None,
             server_compaction: false,
             threshold_compaction: false,
@@ -426,6 +429,14 @@ impl ContextBudget {
         }
         history_bytes >= self.looked_at.saturating_add(self.batch_bytes())
             || (cold && !self.cold_seen && history_bytes >= self.batch_bytes())
+            || (self.boundary
+                && history_bytes >= self.looked_at.saturating_add(self.batch_bytes() / 4))
+    }
+
+    /// The task list was written: `closed` when no task is left open. A look at the end of a task
+    /// weighs a compaction that keeps only what the next task needs.
+    pub(crate) fn task_boundary(&mut self, closed: bool) {
+        self.boundary = closed;
     }
 
     /// The conversation was looked at, at `history_bytes` bytes, the cache cold or not.
@@ -433,6 +444,7 @@ impl ContextBudget {
         self.looked_at = history_bytes;
         self.cold_seen = cold;
         self.whole = false;
+        self.boundary = false;
     }
 
     /// The sizes a decision is made from, in tokens. `plan` is what masking would do, if it may;
@@ -456,7 +468,7 @@ impl ContextBudget {
             true => tokens,
             false => (summary + carried).min(tokens),
         };
-        CostInputs {
+        let inputs = CostInputs {
             prompt: tokens,
             tail: plan.map_or(0, |plan| self.meter.tokens_of(plan.tail)),
             freed: plan.map_or(0, |plan| self.meter.tokens_of(plan.freed)),
@@ -471,6 +483,10 @@ impl ContextBudget {
             cold,
             quality: self.window.quality(),
             hard: self.ceiling(),
+        };
+        match self.boundary {
+            true => inputs.at_task_boundary(CARRIED_FLOOR_TOKENS),
+            false => inputs,
         }
     }
 
@@ -517,6 +533,7 @@ impl ContextBudget {
         self.observed_bytes = 0;
         self.looked_at = history_bytes;
         self.compacted_at = Some(history_bytes);
+        self.boundary = false;
     }
 
     /// The conversation was put back as it was before a summary replaced it, and is

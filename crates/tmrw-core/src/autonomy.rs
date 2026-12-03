@@ -66,7 +66,10 @@ impl Admission {
     /// What the node waits for.
     pub fn admit(&self, running: usize, load: &Load) -> Result<(), Wait> {
         if running >= self.ceiling {
-            return Err(Wait::because(format_args!("{running} of {} running", self.ceiling)));
+            return Err(Wait::because(format_args!(
+                "{running} of {} running",
+                self.ceiling
+            )));
         }
         if let Some(current) = load.load
             && current >= MAX_LOAD_PER_CORE * load.cores.max(1) as f64
@@ -115,8 +118,14 @@ mod tests {
         let admission = Admission::new(16, None);
         assert_eq!(admission.ceiling(), 4);
         assert!(admission.admit(0, &roomy()).is_ok());
-        let tight = Load { free_disk_mb: Some(3 * 1024), ..roomy() };
-        assert_eq!(admission.admit(0, &tight).unwrap_err().to_string(), "waits: 3 GB free disk");
+        let tight = Load {
+            free_disk_mb: Some(3 * 1024),
+            ..roomy()
+        };
+        assert_eq!(
+            admission.admit(0, &tight).unwrap_err().to_string(),
+            "waits: 3 GB free disk"
+        );
         assert!(admission.admit(4, &roomy()).is_err());
     }
 }

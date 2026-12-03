@@ -6,6 +6,7 @@ mod agent;
 mod allowed;
 mod ansi;
 mod aside;
+mod autonomy;
 mod chapter;
 mod checkout;
 mod clock;
@@ -18,10 +19,10 @@ mod escalation;
 mod executor;
 mod fork;
 mod forked;
-mod autonomy;
 mod gauge;
 mod history;
 mod hooked;
+mod inbound;
 mod inbox;
 mod interruption;
 mod masking;
@@ -29,7 +30,6 @@ mod narrative;
 mod outputs;
 mod pace;
 mod parking;
-mod inbound;
 mod peers;
 mod planb;
 mod proposal;
@@ -65,6 +65,7 @@ pub use tmrw_tools::{
 };
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
+pub use autonomy::{Admission, Load, Wait};
 pub use chapter::chapter_text;
 pub use checkout::{Checkout, Repository};
 pub use cost::{BudgetStage, TicketBudget, TreeCost};
@@ -74,10 +75,10 @@ pub use executor::{
     Executor, ExecutorEnd, ExecutorFactory, ExecutorSpec, RESERVED as EXECUTOR_PREFIXES, TurnIo,
     executor_of,
 };
-pub use autonomy::{Admission, Load, Wait};
 pub use gauge::{Gauge, QuotaWindow, Severity, WindowPace};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
 pub use hooked::{ModelSwitch, PromptStop, SessionStart, SwitchCall};
+pub use inbound::{InboundAnswer, InboundDesk, Outcome as InboundOutcome};
 pub use inbox::{
     DEFAULT_DELAY, INBOX_PAGE, Inbox, InboxEntry, InboxKind, InboxPage, InboxState, InboxStore,
     Parked, SettledBy,
@@ -88,7 +89,6 @@ pub use narrative::{
     TestReport, TurnRecap,
 };
 pub use outputs::BoundedOutputs;
-pub use inbound::{InboundAnswer, InboundDesk, Outcome as InboundOutcome};
 pub use peers::{CrossSessionMessage, Directory, PeerCard, PeerState, peer_name};
 pub use planb::{Choices, PlanB, ProviderChoice};
 pub use proposal::Proposal;
@@ -465,13 +465,26 @@ pub enum ContextChange {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     /// A node entered the task graph.
-    TaskCreated { node: i64, kind: String, title: String },
+    TaskCreated {
+        node: i64,
+        kind: String,
+        title: String,
+    },
     /// The engine started a node on a session.
-    TaskStarted { node: i64, session_id: SessionId },
+    TaskStarted {
+        node: i64,
+        session_id: SessionId,
+    },
     /// A node ended, done or failed.
-    TaskFinished { node: i64, success: bool },
+    TaskFinished {
+        node: i64,
+        success: bool,
+    },
     /// A node was set aside, or waits: `reason` says why.
-    TaskParked { node: i64, reason: String },
+    TaskParked {
+        node: i64,
+        reason: String,
+    },
     TextDelta {
         session_id: SessionId,
         text: String,

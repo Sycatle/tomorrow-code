@@ -116,6 +116,17 @@ pub struct CostInputs {
     pub hard: u64,
 }
 
+impl CostInputs {
+    /// The sizes at the end of a task: the work behind is done, so a summary of it needs to carry
+    /// no more than `floor` tokens of the context besides itself.
+    pub fn at_task_boundary(self, floor: u64) -> Self {
+        Self {
+            kept: self.kept.min(self.summary + floor).min(self.prompt),
+            ..self
+        }
+    }
+}
+
 /// What a person can set of the decision.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CostParams {
