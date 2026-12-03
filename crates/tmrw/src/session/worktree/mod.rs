@@ -14,7 +14,9 @@ use tmrw_provider::ToolSpec;
 use tmrw_sandbox::Worktree;
 use tmrw_tools::{CALLER, Tool};
 
-use super::agent_worktree::{WORKTREES, base, git, repository};
+use tmrw_worktree::{Request, WorktreeSettings, Worktrees, repository};
+
+use super::agent_worktree::{WORKTREES, git};
 use super::permissions::Permissions;
 
 const ENTER: &str = "EnterWorktree";
@@ -24,8 +26,8 @@ const ALREADY_IN: &str = "Already in a worktree session. Pass `path` to switch i
 existing worktree, or use ExitWorktree to leave this one before creating a new worktree.";
 
 const NOT_IN_A_REPOSITORY: &str = "Cannot create worktree: not in a git repository and no \
-WorktreeCreate hooks are configured. Configure WorktreeCreate/WorktreeRemove hooks in \
-settings.json to use worktree isolation with other VCS systems.";
+WorktreeCreate hooks are configured. Configure WorktreeCreate and WorktreeRemove hooks in \
+settings.json for another version-control system.";
 
 const NOW_WORKING: &str = "The session is now working in the worktree. Use ExitWorktree to leave \
 mid-session, or exit the session to be prompted.";
@@ -64,14 +66,16 @@ struct Entered {
 #[derive(Clone)]
 pub(crate) struct SessionWorktrees {
     permissions: Permissions,
+    service: Worktrees,
     entered: Arc<Mutex<HashMap<String, Entered>>>,
     shown: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl SessionWorktrees {
-    pub(crate) fn new(permissions: Permissions) -> Self {
+    pub(crate) fn new(permissions: Permissions, service: Worktrees) -> Self {
         Self {
             permissions,
+            service,
             entered: Arc::default(),
             shown: Arc::default(),
         }
@@ -112,10 +116,8 @@ impl SessionWorktrees {
             .get(&session)
             .map(|entered| entered.original.clone());
         let launch = self.permissions.launch_dir().to_path_buf();
-        let (root, git_dir) = repository(&launch)
-            .await
-            .ok_or_else(|| NOT_IN_A_REPOSITORY.to_owned())?;
-        let (path, branch, base, verb) = match (input.name, input.path) {
+        let repo = repository(&launch).await;
+        let (root, git_dir, path, branch, base, verb) = match (input.name, input.path) {
             (Some(_), Some(_)) => {
                 return Err("Pass either `name` or `path`, not both.".into());
             }
@@ -123,32 +125,36 @@ impl SessionWorktrees {
             (name, None) => {
                 let name = name.unwrap_or_else(random_name);
                 check_name(&name)?;
-                let launch = std::fs::canonicalize(&launch).map_err(|error| error.to_string())?;
-                if !root.starts_with(&launch) {
-                    return Err(format!(
-                        "Cannot create worktree: the root of the repository, {}, lies outside the \
-                         folder this session was launched in, {}.",
-                        root.display(),
-                        launch.display()
-                    ));
-                }
-                let path = root.join(WORKTREES).join(&name);
                 let branch = format!("worktree-{}", name.replace('/', "+"));
-                if path.is_dir() {
-                    let base = git(&path, &["rev-parse", "HEAD"]).await.ok();
-                    (path, Some(branch), base, "Resumed")
-                } else {
-                    let base = base(&root)
-                        .await
-                        .map_err(|error| format!("Cannot create worktree: {error}"))?;
-                    let target = path.to_string_lossy().into_owned();
-                    git(&root, &["worktree", "add", "-b", &branch, &target, &base])
-                        .await
-                        .map_err(|error| format!("Cannot create worktree: {error}"))?;
-                    (path, Some(branch), Some(base), "Created")
+                let existing = repo
+                    .as_ref()
+                    .map(|(root, git_dir)| (root, git_dir, root.join(WORKTREES).join(&name)))
+                    .filter(|(_, _, path)| path.is_dir());
+                match existing {
+                    Some((root, git_dir, path)) => {
+                        let base = git(&path, &["rev-parse", "HEAD"]).await.ok();
+                        (root.clone(), git_dir.clone(), path, Some(branch), base, "Resumed")
+                    }
+                    None => {
+                        let made = self
+                            .service
+                            .create(Request {
+                                owner: &session,
+                                session: &session,
+                                launch: &launch,
+                                name: &name,
+                                branch: &branch,
+                                what: "worktree",
+                                pooled: false,
+                            })
+                            .await?;
+                        let git_dir = made.git_dir.unwrap_or_else(|| made.path.join(".git"));
+                        (made.root, git_dir, made.path, made.branch, made.base, "Created")
+                    }
                 }
             }
             (None, Some(given)) => {
+                let (root, git_dir) = repo.ok_or_else(|| NOT_IN_A_REPOSITORY.to_owned())?;
                 let path = std::fs::canonicalize(launch.join(&given))
                     .map_err(|_| format!("{given} is not a worktree of this repository."))?;
                 let listed = git(&root, &["worktree", "list", "--porcelain"]).await?;
@@ -166,7 +172,7 @@ impl SessionWorktrees {
                     .await
                     .ok()
                     .filter(|branch| !branch.is_empty());
-                (path, branch, None, "Entered")
+                (root, git_dir, path, branch, None, "Entered")
             }
         };
         let original = current.unwrap_or_else(|| self.permissions.current_dir(&session));
@@ -256,8 +262,10 @@ impl SessionWorktrees {
             ));
         }
         let back = self.leave(&session);
-        let target = path.to_string_lossy().into_owned();
-        let removed = git(&root, &["worktree", "remove", "--force", &target]).await;
+        let removed = self
+            .service
+            .remove(&session, &root, &path, branch.as_deref())
+            .await;
         if let Err(error) = removed {
             return Ok(format!(
                 "Exited worktree but could not remove it. It is kept at {}: {error}. Session is \
@@ -265,9 +273,6 @@ impl SessionWorktrees {
                 path.display(),
                 back.display()
             ));
-        }
-        if let Some(branch) = &branch {
-            let _ = git(&root, &["branch", "-D", branch]).await;
         }
         let discarded = match work.is_empty() {
             true => String::new(),
@@ -335,6 +340,7 @@ pub struct LaunchWorktree {
     branch: String,
     /// The commit it was made from; `None` when it was there before.
     base: Option<String>,
+    service: Worktrees,
 }
 
 impl LaunchWorktree {
@@ -352,19 +358,28 @@ impl LaunchWorktree {
             name => name.to_owned(),
         };
         check_name(&name)?;
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let service = Worktrees::new(
+            tmrw_hooks::Hooks::default(),
+            WorktreeSettings::load(&root, home.as_deref()),
+        );
         let path = root.join(WORKTREES).join(&name);
         let branch = format!("worktree-{}", name.replace('/', "+"));
         let base = match path.is_dir() {
             true => None,
             false => {
-                let base = base(&root)
-                    .await
-                    .map_err(|error| format!("Cannot create worktree: {error}"))?;
-                let target = path.to_string_lossy().into_owned();
-                git(&root, &["worktree", "add", "-b", &branch, &target, &base])
-                    .await
-                    .map_err(|error| format!("Cannot create worktree: {error}"))?;
-                Some(base)
+                let made = service
+                    .create(Request {
+                        owner: &name,
+                        session: &name,
+                        launch,
+                        name: &name,
+                        branch: &branch,
+                        what: "worktree",
+                        pooled: false,
+                    })
+                    .await?;
+                made.base
             }
         };
         Ok(Self {
@@ -373,6 +388,7 @@ impl LaunchWorktree {
             name,
             branch,
             base,
+            service,
         })
     }
 
@@ -399,10 +415,12 @@ impl LaunchWorktree {
                 described(files, commits).join(", ")
             );
         }
-        let target = self.path.to_string_lossy().into_owned();
-        match git(&self.root, &["worktree", "remove", "--force", &target]).await {
-            Ok(_) => {
-                let _ = git(&self.root, &["branch", "-D", &self.branch]).await;
+        let removed = self
+            .service
+            .remove(&self.name, &self.root, &self.path, Some(&self.branch))
+            .await;
+        match removed {
+            Ok(()) => {
                 format!("Worktree {} removed: no changes", self.name)
             }
             Err(error) => format!(

@@ -1,7 +1,8 @@
 //! The git worktrees of the subagents whose definition or call says `isolation: "worktree"`, as
 //! Claude Code 2.1.330 makes them: `agent-<agentId>` under `.claude/worktrees/` of the
 //! repository, on the branch `worktree-agent-<agentId>`, from `origin/HEAD` when the repository
-//! has it, else from `HEAD`. At the end of its task, a worktree the agent changed nothing in goes
+//! has it, else from `HEAD`. The [`Worktrees`] service makes and removes them (hooks, base ref,
+//! sparse paths, warm pool). At the end of its task, a worktree the agent changed nothing in goes
 //! with its branch; one it changed stays, and its report names it.
 //!
 //! The subagent's Bash commands, its sandbox, its file tools and its permissions work in the
@@ -11,64 +12,16 @@
 //! those of the launch.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tmrw_sandbox::Worktree;
 use tmrw_tools::KeptWorktree;
+use tmrw_worktree::{Made, Request, Worktrees, WorktreeSettings};
+
+pub(super) use tmrw_worktree::{WORKTREES, git};
 
 use super::permissions::Permissions;
-
-/// Where the worktrees are made, under the root of the repository.
-pub(super) const WORKTREES: &str = ".claude/worktrees";
-
-const NOT_IN_A_REPOSITORY: &str = "Cannot create agent worktree: not in a git repository and no \
-WorktreeCreate hooks are configured. Configure WorktreeCreate/WorktreeRemove hooks in \
-settings.json to use worktree isolation with other VCS systems.";
-
-/// Runs git in `dir`; its stdout, trimmed, or its stderr as the error.
-pub(super) async fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = tokio::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .map_err(|error| format!("cannot run git: {error}"))?;
-    match output.status.success() {
-        true => Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned()),
-        false => Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()),
-    }
-}
-
-/// The root of the main checkout of the repository that holds `dir`, and its git directory, both
-/// free of symbolic links; `None` out of a repository with a working tree.
-pub(super) async fn repository(dir: &Path) -> Option<(PathBuf, PathBuf)> {
-    let common = git(
-        dir,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )
-    .await
-    .ok()?;
-    let git_dir = std::fs::canonicalize(common).ok()?;
-    let root = git_dir
-        .parent()
-        .filter(|_| git_dir.file_name().is_some_and(|name| name == ".git"))?
-        .to_path_buf();
-    Some((root, git_dir))
-}
-
-/// The commit a new worktree starts from: the default branch of `origin` when the repository has
-/// one, else the local `HEAD`.
-pub(super) async fn base(root: &Path) -> Result<String, String> {
-    let remote = ["rev-parse", "--verify", "--quiet", "origin/HEAD^{commit}"];
-    match git(root, &remote).await {
-        Ok(commit) if !commit.is_empty() => Ok(commit),
-        _ => git(root, &["rev-parse", "--verify", "HEAD^{commit}"]).await,
-    }
-}
 
 /// Claude Code's id of an agent, `a` and 16 hexadecimal digits, taken from the id of its session.
 fn agent_id(child: &str) -> String {
@@ -85,56 +38,22 @@ fn agent_id(child: &str) -> String {
 /// The worktree of one subagent.
 #[derive(Debug)]
 struct AgentWorktree {
-    /// The root of the main checkout, where git runs to remove it.
-    root: PathBuf,
-    git_dir: PathBuf,
-    path: PathBuf,
-    branch: String,
-    /// The commit it was made from, to count the commits made in it.
-    base: String,
+    made: Made,
+    session: String,
 }
 
 impl AgentWorktree {
-    /// A new worktree for the subagent `child` of the repository whose root is `launch` or lies
-    /// in it.
-    async fn create(launch: &Path, child: &str) -> Result<Self, String> {
-        let (root, git_dir) = repository(launch)
-            .await
-            .ok_or_else(|| NOT_IN_A_REPOSITORY.to_owned())?;
-        let launch = std::fs::canonicalize(launch).map_err(|error| error.to_string())?;
-        if !root.starts_with(&launch) {
-            return Err(format!(
-                "Cannot create agent worktree: the root of the repository, {}, lies outside the \
-                 folder this session was launched in, {}.",
-                root.display(),
-                launch.display()
-            ));
-        }
-        let name = format!("agent-{}", agent_id(child));
-        let branch = format!("worktree-{name}");
-        let path = root.join(WORKTREES).join(&name);
-        let base = base(&root)
-            .await
-            .map_err(|error| format!("Cannot create agent worktree: {error}"))?;
-        let target = path.to_string_lossy().into_owned();
-        git(&root, &["worktree", "add", "-b", &branch, &target, &base])
-            .await
-            .map_err(|error| format!("Cannot create agent worktree: {error}"))?;
-        Ok(Self {
-            root,
-            git_dir,
-            path,
-            branch,
-            base,
-        })
-    }
-
     /// Whether the agent changed something: a file, or a commit. When git cannot tell, it did:
     /// nothing is removed that might hold work.
     async fn changed(&self) -> bool {
-        let status = git(&self.path, &["status", "--porcelain"]).await;
-        let range = format!("{}..HEAD", self.base);
-        let commits = git(&self.path, &["rev-list", "--count", &range]).await;
+        let status = git(&self.made.path, &["status", "--porcelain"]).await;
+        let commits = match &self.made.base {
+            Some(base) => {
+                let range = format!("{base}..HEAD");
+                git(&self.made.path, &["rev-list", "--count", &range]).await
+            }
+            None => Ok("0".to_owned()),
+        };
         match (status, commits) {
             (Ok(status), Ok(commits)) => !status.is_empty() || commits != "0",
             _ => true,
@@ -143,32 +62,84 @@ impl AgentWorktree {
 
     /// Removes the worktree and its branch when the agent changed nothing; else keeps both and
     /// says where they are.
-    async fn finish(self) -> Option<KeptWorktree> {
+    async fn finish(self, worktrees: &Worktrees) -> Option<KeptWorktree> {
+        let made = &self.made;
         if self.changed().await {
-            return Some(KeptWorktree::new(&self.path, &self.branch));
+            let branch = made.branch.clone().unwrap_or_default();
+            return Some(KeptWorktree::new(&made.path, &branch));
         }
-        let path = self.path.to_string_lossy().into_owned();
-        let removed = git(&self.root, &["worktree", "remove", "--force", &path]).await;
-        if let Err(error) = removed.and(git(&self.root, &["branch", "-D", &self.branch]).await) {
-            tracing::warn!("the worktree {path} of an agent stays: {error}");
+        let branch = made.branch.as_deref();
+        let removed = worktrees
+            .remove(&self.session, &made.root, &made.path, branch)
+            .await;
+        if let Err(error) = removed {
+            tracing::warn!(
+                "the worktree {} of an agent stays: {error}",
+                made.path.display()
+            );
         }
         None
     }
 }
 
 /// The worktrees of the running subagents, by subagent, until each finishes or ends.
-#[derive(Clone, Default)]
-pub(crate) struct AgentWorktrees(Arc<Mutex<HashMap<String, AgentWorktree>>>);
+#[derive(Clone)]
+pub(crate) struct AgentWorktrees {
+    service: Worktrees,
+    open: Arc<Mutex<HashMap<String, AgentWorktree>>>,
+}
+
+impl Default for AgentWorktrees {
+    fn default() -> Self {
+        Self::new(Worktrees::new(
+            tmrw_hooks::Hooks::default(),
+            WorktreeSettings::default(),
+        ))
+    }
+}
 
 impl AgentWorktrees {
-    /// Makes a worktree for the subagent `child` and moves its calls into it.
-    pub(crate) async fn open(&self, child: &str, permissions: &Permissions) -> Result<(), String> {
-        let worktree = AgentWorktree::create(permissions.launch_dir(), child).await?;
-        let entered = Worktree::new(&worktree.path, &worktree.git_dir)
+    pub(crate) fn new(service: Worktrees) -> Self {
+        Self {
+            service,
+            open: Arc::default(),
+        }
+    }
+
+    /// Makes a worktree for the subagent `child` of `session` and moves its calls into it.
+    pub(crate) async fn open(
+        &self,
+        child: &str,
+        session: &str,
+        permissions: &Permissions,
+    ) -> Result<(), String> {
+        let name = format!("agent-{}", agent_id(child));
+        let branch = format!("worktree-{name}");
+        let made = self
+            .service
+            .create(Request {
+                owner: child,
+                session,
+                launch: permissions.launch_dir(),
+                name: &name,
+                branch: &branch,
+                what: "agent worktree",
+                pooled: true,
+            })
+            .await?;
+        let git_dir = made
+            .git_dir
+            .clone()
+            .unwrap_or_else(|| made.path.join(".git"));
+        let entered = Worktree::new(&made.path, &git_dir)
             .map_err(|error| error.to_string())
             .and_then(|sandboxed| permissions.enter_worktree(child, sandboxed));
+        let worktree = AgentWorktree {
+            made,
+            session: session.to_owned(),
+        };
         if let Err(error) = entered {
-            worktree.finish().await;
+            worktree.finish(&self.service).await;
             return Err(format!("Cannot create agent worktree: {error}"));
         }
         self.lock().insert(child.to_owned(), worktree);
@@ -177,13 +148,13 @@ impl AgentWorktrees {
 
     /// Where the subagent `child` works, if it has a worktree.
     pub(crate) fn path_of(&self, child: &str) -> Option<PathBuf> {
-        self.lock().get(child).map(|worktree| worktree.path.clone())
+        self.lock().get(child).map(|worktree| worktree.made.path.clone())
     }
 
     /// The subagent `child` finished its task: its worktree goes, or stays when it changed it.
     pub(crate) async fn finish(&self, child: &str) -> Option<KeptWorktree> {
         let worktree = self.lock().remove(child)?;
-        worktree.finish().await
+        worktree.finish(&self.service).await
     }
 
     /// The run of `child` is over without [`Self::finish`]: it was stopped or failed. Its
@@ -194,23 +165,25 @@ impl AgentWorktrees {
         };
         match tokio::runtime::Handle::try_current() {
             Ok(runtime) => {
-                runtime.spawn(worktree.finish());
+                let service = self.service.clone();
+                runtime.spawn(async move { worktree.finish(&service).await });
             }
             Err(_) => tracing::warn!(
                 "the worktree {} of an agent stays: no runtime to remove it",
-                worktree.path.display()
+                worktree.made.path.display()
             ),
         }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, AgentWorktree>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use crate::cli::PermissionMode;
     use crate::session::Audience;
 
@@ -263,7 +236,7 @@ mod tests {
         let (_dir, root, permissions) = repository();
         let worktrees = AgentWorktrees::default();
 
-        worktrees.open(CHILD, &permissions).await.unwrap();
+        worktrees.open(CHILD, "s", &permissions).await.unwrap();
         let path = worktrees.path_of(CHILD).unwrap();
         assert_eq!(path, root.join(".claude/worktrees/agent-a0123abcd456789ef"));
         assert!(path.join("a.txt").is_file());
@@ -288,7 +261,7 @@ mod tests {
         let worktrees = AgentWorktrees::default();
         let branch = "worktree-agent-a0123abcd456789ef";
 
-        worktrees.open(CHILD, &permissions).await.unwrap();
+        worktrees.open(CHILD, "s", &permissions).await.unwrap();
         let path = worktrees.path_of(CHILD).unwrap();
         std::fs::write(path.join("a.txt"), "changed\n").unwrap();
         assert_eq!(
@@ -298,7 +271,7 @@ mod tests {
         assert!(path.join("a.txt").is_file());
 
         let other = "fedcba98-7654-3210-fedc-ba9876543210";
-        worktrees.open(other, &permissions).await.unwrap();
+        worktrees.open(other, "s", &permissions).await.unwrap();
         let committed = worktrees.path_of(other).unwrap();
         std::fs::write(committed.join("b.txt"), "b\n").unwrap();
         run_git(&committed, &["add", "b.txt"]);
@@ -314,10 +287,14 @@ mod tests {
         let permissions =
             Permissions::bare(dir.path(), PermissionMode::Default, Audience::Headless);
         let error = AgentWorktrees::default()
-            .open(CHILD, &permissions)
+            .open(CHILD, "s", &permissions)
             .await
             .unwrap_err();
-        assert_eq!(error, NOT_IN_A_REPOSITORY);
+        assert!(
+            error.starts_with("Cannot create agent worktree: not in a git repository"),
+            "{error}"
+        );
+        assert!(error.contains("Configure WorktreeCreate and WorktreeRemove hooks"));
         assert!(!dir.path().join(".claude").exists());
     }
 
@@ -331,7 +308,7 @@ mod tests {
             Audience::Headless,
         );
         let error = AgentWorktrees::default()
-            .open(CHILD, &permissions)
+            .open(CHILD, "s", &permissions)
             .await
             .unwrap_err();
         assert!(error.contains("lies outside the folder"), "{error}");

@@ -79,6 +79,7 @@ tmrw-config = { path = "crates/tmrw-config" }
 tmrw-context = { path = "crates/tmrw-context" }
 tmrw-core = { path = "crates/tmrw-core" }
 tmrw-hooks = { path = "crates/tmrw-hooks" }
+tmrw-worktree = { path = "crates/tmrw-worktree" }
 tmrw-mcp = { path = "crates/tmrw-mcp" }
 tmrw-policy = { path = "crates/tmrw-policy" }
 tmrw-provider = { path = "crates/tmrw-provider" }

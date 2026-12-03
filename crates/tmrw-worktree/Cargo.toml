@@ -1,0 +1,22 @@
+[package]
+name = "tmrw-worktree"
+description = "The one service that makes and removes git worktrees: hooks, base ref, sparse paths, warm pool, overlap of files between agents (ADR 0017)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json.workspace = true
+tmrw-hooks.workspace = true
+tokio = { workspace = true, features = ["fs", "process", "rt", "sync"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

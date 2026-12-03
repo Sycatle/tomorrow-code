@@ -41,6 +41,7 @@ tmrw-config.workspace = true
 tmrw-context.workspace = true
 tmrw-core.workspace = true
 tmrw-hooks.workspace = true
+tmrw-worktree.workspace = true
 tmrw-mcp.workspace = true
 tmrw-policy.workspace = true
 tmrw-provider.workspace = true

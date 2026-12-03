@@ -112,6 +112,9 @@ pub struct Outcome {
     elicitation: Option<(String, Option<Value>)>,
     /// `displayContent` of `MessageDisplay`: the last hook's.
     display: Option<String>,
+    /// The directory a `WorktreeCreate` hook made: the last line of its stdout, or its
+    /// `worktreePath`.
+    worktree_path: Option<String>,
     #[cfg(test)]
     ran: usize,
 }
@@ -146,6 +149,7 @@ impl Outcome {
             reload_skills: false,
             elicitation: None,
             display: None,
+            worktree_path: None,
             #[cfg(test)]
             ran: 0,
         }
@@ -160,7 +164,11 @@ impl Outcome {
         }
         match reply {
             Reply::Success { output, plain } => {
-                if !plain.is_empty() && event.reads_plain_stdout() {
+                if event == HookEvent::WorktreeCreate
+                    && let Some(path) = plain.lines().rev().map(str::trim).find(|l| !l.is_empty())
+                {
+                    self.worktree_path = Some(path.to_owned());
+                } else if !plain.is_empty() && event.reads_plain_stdout() {
                     self.successes.push(spill.bound(plain));
                 } else if !plain.is_empty() && event == HookEvent::PreCompact {
                     // Each is cut at 10,000 characters: the summary has no file to read.
@@ -307,6 +315,13 @@ impl Outcome {
                         let content = output.specific.get("content").cloned();
                         self.elicitation = Some((action.to_owned(), content));
                     }
+                }
+            }
+            HookEvent::WorktreeCreate => {
+                if let Some(path) = output.specific_str("worktreePath")
+                    && !path.trim().is_empty()
+                {
+                    self.worktree_path = Some(path.trim().to_owned());
                 }
             }
             HookEvent::MessageDisplay => {
@@ -609,6 +624,11 @@ impl Outcome {
     /// The title a hook gave the session (`sessionTitle`).
     pub fn session_title(&self) -> Option<&str> {
         self.session_title.as_deref()
+    }
+
+    /// The directory a `WorktreeCreate` hook made.
+    pub fn worktree_path(&self) -> Option<&str> {
+        self.worktree_path.as_deref()
     }
 
     /// The first message of the session a `SessionStart` hook gave (`initialUserMessage`).

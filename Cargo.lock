@@ -4380,6 +4380,7 @@ dependencies = [
  "tmrw-web",
  "tmrw-web-types",
  "tmrw-work",
+ "tmrw-worktree",
  "tokio",
  "toml",
  "tracing",
@@ -4672,6 +4673,17 @@ dependencies = [
  "thiserror 2.0.21",
  "tmrw-policy",
  "tokio",
+]
+
+[[package]]
+name = "tmrw-worktree"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "tmrw-hooks",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

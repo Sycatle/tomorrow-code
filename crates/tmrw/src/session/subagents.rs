@@ -90,6 +90,8 @@ pub struct Target {
     pub code_mode: bool,
     /// Routes `PushNotification`, and `SendUserFile` when `remote` says a device is paired.
     pub notifier: Option<(Arc<dyn tmrw_tools::Notifier>, bool)>,
+    /// The one service that makes the worktrees of the session and of its subagents.
+    pub worktrees: tmrw_worktree::Worktrees,
 }
 
 /// What Claude Code's variables give the subagents whose call and definition name no model or
@@ -276,7 +278,7 @@ pub fn registry(
         glob: target.glob,
         config_dir: target.config_dir,
         servers: AgentServers::default(),
-        worktrees: AgentWorktrees::default(),
+        worktrees: AgentWorktrees::new(target.worktrees),
         lsp: target.lsp.as_ref().map(Lsp::diagnostics),
     });
     // Deferred as in Claude Code: a monitor runs its script as Bash runs a command, in the same
@@ -693,7 +695,9 @@ impl SubagentHost for Host {
             let permissions = self.guard.permissions();
             // Before anything else: a worktree that cannot be made fails the call.
             if run.agent.isolation == Some(Isolation::Worktree) {
-                self.worktrees.open(&id, permissions).await?;
+                self.worktrees
+                    .open(&id, &run.parent.session, permissions)
+                    .await?;
             }
             // Opened within the call of its parent: it shares the parent's task board.
             if let Ok(parent) = CALLER.try_with(|caller| caller.session.clone()) {

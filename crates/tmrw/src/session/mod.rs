@@ -967,7 +967,12 @@ impl Harness {
         let plans_dir = tmrw_dir.as_ref().map(|dir| dir.join("plans"));
         let plans = Arc::new(planning::Plans::new(plans_dir, permissions.clone()));
         // Deferred as in Claude Code: the session moves into a git worktree and back.
-        let session_worktrees = worktree::SessionWorktrees::new(permissions.clone());
+        let worktrees = tmrw_worktree::Worktrees::new(
+            guard.hooks().clone(),
+            tmrw_worktree::WorktreeSettings::load(&project_root, home.as_deref()),
+        );
+        let session_worktrees =
+            worktree::SessionWorktrees::new(permissions.clone(), worktrees.clone());
         services.deferred().add([
             Arc::new(Guarded::new(session_worktrees.enter_tool(), &guard)) as Arc<dyn Tool>,
             Arc::new(Guarded::new(session_worktrees.exit_tool(), &guard)),
@@ -1108,6 +1113,7 @@ impl Harness {
                 config_dir: config_dir.clone(),
                 lsp,
                 code_mode,
+                worktrees,
                 notifier: Some((
                     Arc::new(crate::notifier::SessionNotifier::new(
                         tmrw_core::Inbox::new(Arc::new(writer.clone())),
