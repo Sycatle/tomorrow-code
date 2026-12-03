@@ -7,22 +7,42 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::timeout;
 
-use crate::credentials::{Secret, replace_all};
+use super::aws;
+use crate::credentials::{Secret, Signer, Sigv4Shapes, replace_all};
 
 /// The secrets of `sandbox.credentials` and whether they may travel in cleartext.
 #[derive(Debug, Default)]
 pub(crate) struct Injector {
     secrets: Vec<Secret>,
     plaintext: bool,
+    signers: Vec<Signer>,
+    sigv4: Sigv4Shapes,
 }
 
-/// The sentinels to replace on one connection, each with its real value.
+/// The sentinels to replace on one connection, each with its real value, and the AWS keys to
+/// re-sign the requests of.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct Swaps(Vec<(Vec<u8>, Vec<u8>)>);
+pub(crate) struct Swaps {
+    pairs: Vec<(Vec<u8>, Vec<u8>)>,
+    pub(super) aws: Option<aws::Resigner>,
+}
 
 impl Injector {
     pub fn new(secrets: Vec<Secret>, plaintext: bool) -> Self {
-        Self { secrets, plaintext }
+        Self {
+            secrets,
+            plaintext,
+            ..Self::default()
+        }
+    }
+
+    /// The AWS keys of `awsPairs` and the shapes of `sigv4`.
+    pub fn with_signers(self, signers: Vec<Signer>, sigv4: Sigv4Shapes) -> Self {
+        Self {
+            signers,
+            sigv4,
+            ..self
+        }
     }
 
     /// The swaps for a connection to `host`: TLS-terminated, or plain HTTP when
@@ -31,35 +51,43 @@ impl Injector {
         if !encrypted && !self.plaintext {
             return Swaps::default();
         }
-        Swaps(
-            self.secrets
+        let allowed = |hosts: &Option<Vec<String>>| {
+            hosts
+                .as_ref()
+                .is_none_or(|hosts| hosts.iter().any(|pattern| host_matches(pattern, host)))
+        };
+        let signers: Vec<_> = self
+            .signers
+            .iter()
+            .filter(|signer| allowed(&signer.hosts))
+            .cloned()
+            .collect();
+        Swaps {
+            pairs: self
+                .secrets
                 .iter()
-                .filter(|secret| {
-                    secret
-                        .hosts
-                        .as_ref()
-                        .is_none_or(|hosts| hosts.iter().any(|pattern| host_matches(pattern, host)))
-                })
+                .filter(|secret| allowed(&secret.hosts))
                 .map(|secret| (secret.sentinel.clone(), secret.real.clone()))
                 .collect(),
-        )
+            aws: (!signers.is_empty()).then(|| aws::Resigner::new(host, signers, self.sigv4)),
+        }
     }
 }
 
 impl Swaps {
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.pairs.is_empty() && self.aws.is_none()
     }
 
     pub fn apply(&self, bytes: &mut [u8]) {
-        for (sentinel, real) in &self.0 {
+        for (sentinel, real) in &self.pairs {
             replace_all(bytes, sentinel, real);
         }
     }
 
     /// How many bytes at the end of `bytes` may begin a sentinel, to wait for the rest.
     fn pending(&self, bytes: &[u8]) -> usize {
-        self.0
+        self.pairs
             .iter()
             .map(|(sentinel, _)| {
                 (1..sentinel.len().min(bytes.len() + 1))
@@ -114,6 +142,9 @@ where
     C: AsyncRead + AsyncWrite + Unpin,
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    if let Some(resigner) = &swaps.aws {
+        return resigner.relay(swaps, client, server).await;
+    }
     let (client_read, mut client_write) = tokio::io::split(client);
     let (server_read, server_write) = tokio::io::split(server);
     let upload = swaps.pump(client_read, server_write);
@@ -147,7 +178,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_sentinel_split_across_reads_is_swapped() {
-        let swaps = Swaps(vec![(b"SENTINEL".to_vec(), b"realreal".to_vec())]);
+        let swaps = Swaps {
+            pairs: vec![(b"SENTINEL".to_vec(), b"realreal".to_vec())],
+            aws: None,
+        };
         let (mut write, read) = tokio::io::duplex(64);
         let (out_write, mut out_read) = tokio::io::duplex(64);
         let pump = tokio::spawn(async move { swaps.pump(read, out_write).await });

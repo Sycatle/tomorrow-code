@@ -12,7 +12,9 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use tmrw_sandbox::{CredentialEntry, CredentialMode, CredentialTarget, OnNoMatch};
+use tmrw_sandbox::{
+    AwsPair, CredentialEntry, CredentialMode, CredentialTarget, OnNoMatch, Sigv4Shapes,
+};
 
 use crate::rule::Source;
 
@@ -240,6 +242,9 @@ pub(crate) struct SandboxSettings {
     pub(crate) credentials: Vec<CredentialEntry>,
     /// `credentials.allowPlaintextInject`, from the user's settings alone.
     pub(crate) allow_plaintext_inject: bool,
+    /// `credentials.awsPairs` and `credentials.sigv4`: the last file that sets one owns it.
+    pub(crate) aws_pairs: Vec<AwsPair>,
+    pub(crate) sigv4: Sigv4Shapes,
     /// The entries left out, each as `` key `entry` is ignored: why ``: a path the sandbox cannot
     /// mount, or a repository loosening the sandbox. A deny rule among them opens what it was to
     /// close, so whoever applies the settings tells them.
@@ -265,6 +270,8 @@ impl Default for SandboxSettings {
             tls_terminate: None,
             credentials: Vec::new(),
             allow_plaintext_inject: false,
+            aws_pairs: Vec::new(),
+            sigv4: Sigv4Shapes::default(),
             unapplied: Vec::new(),
         }
     }
@@ -493,6 +500,48 @@ impl SandboxSettings {
                     )),
                 }
             }
+        }
+        if let Some(pairs) = block.get("awsPairs") {
+            let pairs = match pairs {
+                Value::Array(pairs) => pairs.clone(),
+                pair => vec![pair.clone()],
+            };
+            self.aws_pairs = pairs
+                .iter()
+                .filter_map(|pair| {
+                    let var = |key: &str| pair.get(key).and_then(Value::as_str).map(str::to_owned);
+                    let read = var("accessKeyIdVar").zip(var("secretAccessKeyVar"));
+                    if read.is_none() {
+                        self.unapplied.push(
+                            "sandbox.credentials.awsPairs[]: Invalid pair was ignored: it needs \
+                             accessKeyIdVar and secretAccessKeyVar. SigV4 re-signing stays \
+                             unconfigured for this pair until it is fixed."
+                                .to_owned(),
+                        );
+                    }
+                    let (key_id, secret) = read?;
+                    Some(AwsPair::new(key_id, secret, var("sessionTokenVar")))
+                })
+                .collect();
+        }
+        if let Some(shapes) = block.get("sigv4") {
+            let mut passthrough = |key: &str| match shapes.get(key).and_then(Value::as_str) {
+                Some("passthrough") => true,
+                None | Some("deny") => false,
+                Some(_) => {
+                    self.unapplied.push(format!(
+                        "sandbox.credentials.sigv4.{key}: \"{key}\" must be \"deny\" or \
+                         \"passthrough\"; this SigV4 request shape stays denied until it is fixed."
+                    ));
+                    false
+                }
+            };
+            let (streaming, presigned, sigv4a) = (
+                passthrough("streaming"),
+                passthrough("presigned"),
+                passthrough("sigv4a"),
+            );
+            self.sigv4 = Sigv4Shapes::new(streaming, presigned, sigv4a);
         }
         if let Some(value) = block.get("allowPlaintextInject") {
             match (source.loosens_sandbox(), value) {

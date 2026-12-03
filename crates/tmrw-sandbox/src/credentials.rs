@@ -127,11 +127,64 @@ impl CredentialEntry {
     }
 }
 
+/// `credentials.awsPairs[]`: the masked variables of one AWS key, whose requests the proxy
+/// re-signs with the real secret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AwsPair {
+    access_key_id: String,
+    secret_access_key: String,
+    session_token: Option<String>,
+}
+
+impl AwsPair {
+    pub fn new(
+        access_key_id: String,
+        secret_access_key: String,
+        session_token: Option<String>,
+    ) -> Self {
+        Self {
+            access_key_id,
+            secret_access_key,
+            session_token,
+        }
+    }
+
+    /// `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, paired when masked.
+    fn conventional() -> Self {
+        Self::new(
+            "AWS_ACCESS_KEY_ID".into(),
+            "AWS_SECRET_ACCESS_KEY".into(),
+            Some("AWS_SESSION_TOKEN".into()),
+        )
+    }
+}
+
+/// `credentials.sigv4`: the request shapes the proxy cannot re-sign, passed through (`true`) or
+/// denied (`false`, the default).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sigv4Shapes {
+    pub(crate) streaming: bool,
+    pub(crate) presigned: bool,
+    pub(crate) sigv4a: bool,
+}
+
+impl Sigv4Shapes {
+    pub fn new(streaming: bool, presigned: bool, sigv4a: bool) -> Self {
+        Self {
+            streaming,
+            presigned,
+            sigv4a,
+        }
+    }
+}
+
 /// The whole `sandbox.credentials` block.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Credentials {
     entries: Vec<CredentialEntry>,
     allow_plaintext_inject: bool,
+    aws_pairs: Vec<AwsPair>,
+    sigv4: Sigv4Shapes,
 }
 
 impl Credentials {
@@ -139,6 +192,17 @@ impl Credentials {
         Self {
             entries,
             allow_plaintext_inject,
+            aws_pairs: Vec::new(),
+            sigv4: Sigv4Shapes::default(),
+        }
+    }
+
+    /// `awsPairs` and `sigv4`.
+    pub fn with_aws(self, aws_pairs: Vec<AwsPair>, sigv4: Sigv4Shapes) -> Self {
+        Self {
+            aws_pairs,
+            sigv4,
+            ..self
         }
     }
 
@@ -155,6 +219,25 @@ pub(crate) struct Secret {
     pub hosts: Option<Vec<String>>,
 }
 
+/// An AWS key the proxy re-signs for: the sentinel and real access key id, the real secret,
+/// the session token's sentinel and real value, and the hosts of the access key id's entry.
+#[derive(Debug, Clone)]
+pub(crate) struct Signer {
+    pub key_id: (Vec<u8>, Vec<u8>),
+    pub secret: Vec<u8>,
+    pub token: Option<(Vec<u8>, Vec<u8>)>,
+    pub hosts: Option<Vec<String>>,
+}
+
+/// A variable masked whole: its name, sentinel, real value and hosts.
+#[derive(Debug, Clone)]
+struct WholeVar {
+    name: String,
+    sentinel: Vec<u8>,
+    real: Vec<u8>,
+    hosts: Option<Vec<String>>,
+}
+
 /// What the credentials come to for the commands of one sandbox.
 #[derive(Debug, Default)]
 pub(crate) struct Prepared {
@@ -168,6 +251,9 @@ pub(crate) struct Prepared {
     /// An `onExtractNoMatch: "error"` that matched nothing: every command fails with it.
     pub failure: Option<String>,
     pub plaintext: bool,
+    pub signers: Vec<Signer>,
+    pub sigv4: Sigv4Shapes,
+    whole_vars: Vec<WholeVar>,
 }
 
 impl Prepared {
@@ -176,6 +262,7 @@ impl Prepared {
     pub fn new(credentials: &Credentials, dir: &Path, terminates: bool) -> Self {
         let mut prepared = Self {
             plaintext: credentials.allow_plaintext_inject,
+            sigv4: credentials.sigv4,
             ..Self::default()
         };
         let copies = dir.join("credentials");
@@ -193,6 +280,7 @@ impl Prepared {
                 }
             }
         }
+        prepared.pair_aws(&credentials.aws_pairs);
         if !empty_hosts.is_empty() {
             prepared.notes.push(format!(
                 "sandbox.credentials mask entries ({}) have an empty injectHosts \u{2014} \
@@ -287,9 +375,18 @@ impl Prepared {
         }
         let value = value.to_string_lossy().into_owned();
         match self.mask(entry, value.as_bytes()) {
-            Some(masked) => self
-                .set_vars
-                .push((name.to_owned(), String::from_utf8_lossy(&masked).into_owned())),
+            Some(masked) => {
+                if entry.extract.is_none() && entry.jwt.is_none() {
+                    self.whole_vars.push(WholeVar {
+                        name: name.to_owned(),
+                        sentinel: masked.clone(),
+                        real: value.as_bytes().to_vec(),
+                        hosts: entry.inject_hosts.clone(),
+                    });
+                }
+                self.set_vars
+                    .push((name.to_owned(), String::from_utf8_lossy(&masked).into_owned()));
+            }
             None => match entry.on_no_match {
                 OnNoMatch::Warn => self.notes.push(format!(
                     "sandbox.credentials.envVars `{name}`: {}, the variable passes through \
@@ -300,6 +397,49 @@ impl Prepared {
                 OnNoMatch::Error => self.fail(name),
             },
         }
+    }
+
+    /// The AWS keys masked whole: those of `awsPairs`, and the conventional trio unless a pair
+    /// names its access key id. A paired secret goes to no host unless its entry names some:
+    /// the proxy signs with it, the commands never send it.
+    fn pair_aws(&mut self, pairs: &[AwsPair]) {
+        let mut pairs = pairs.to_vec();
+        if !pairs
+            .iter()
+            .any(|pair| pair.access_key_id == "AWS_ACCESS_KEY_ID")
+        {
+            pairs.push(AwsPair::conventional());
+        }
+        let find = |name: &str| self.whole_vars.iter().find(|var| var.name == name).cloned();
+        let mut signers = Vec::new();
+        let mut kept_secrets = Vec::new();
+        for pair in &pairs {
+            let (Some(key_id), Some(secret)) =
+                (find(&pair.access_key_id), find(&pair.secret_access_key))
+            else {
+                continue;
+            };
+            let token = pair
+                .session_token
+                .as_deref()
+                .and_then(find)
+                .map(|token| (token.sentinel, token.real));
+            if secret.hosts.is_none() {
+                kept_secrets.push(secret.real.clone());
+            }
+            signers.push(Signer {
+                key_id: (key_id.sentinel, key_id.real),
+                secret: secret.real,
+                token,
+                hosts: key_id.hosts,
+            });
+        }
+        for secret in &mut self.secrets {
+            if kept_secrets.contains(&secret.real) {
+                secret.hosts = Some(Vec::new());
+            }
+        }
+        self.signers = signers;
     }
 
     fn fail(&mut self, name: &str) {

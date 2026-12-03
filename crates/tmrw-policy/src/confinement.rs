@@ -51,6 +51,7 @@ impl SandboxPolicy {
             self.settings.credentials.clone(),
             self.settings.allow_plaintext_inject,
         )
+        .with_aws(self.settings.aws_pairs.clone(), self.settings.sigv4)
     }
 
     /// `network.tlsTerminate`, when the user's settings turn it on.

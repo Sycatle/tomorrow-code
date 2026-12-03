@@ -3,6 +3,7 @@
 //! ports. Each target is checked by the [`Gate`] before anything connects.
 
 mod blocked;
+mod aws;
 mod http;
 mod inject;
 mod socks;

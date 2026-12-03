@@ -37,7 +37,8 @@ pub use scope::{NotAbsolute, Worktree};
 use mounts::{Layout, Plan, Stubs};
 use proxy::{Injector, Mark, Proxy, Terminator};
 pub use credentials::{
-    CredentialEntry, CredentialMode, CredentialTarget, Credentials, OnNoMatch,
+    AwsPair, CredentialEntry, CredentialMode, CredentialTarget, Credentials, OnNoMatch,
+    Sigv4Shapes,
 };
 use credentials::Prepared;
 pub use proxy::TlsTerminate;
@@ -209,7 +210,8 @@ impl Sandbox {
             proxy: Proxy::new(
                 gate,
                 terminator,
-                Injector::new(prepared.secrets, prepared.plaintext),
+                Injector::new(prepared.secrets, prepared.plaintext)
+                    .with_signers(prepared.signers, prepared.sigv4),
             ),
             environment,
             removed_vars: prepared.removed_vars,
