@@ -1113,6 +1113,7 @@ fn event_session(event: &Event) -> Option<&SessionId> {
                 Event::TaskCreated { .. }
                 | Event::TaskStarted { .. }
                 | Event::TaskFinished { .. }
+                | Event::TaskEstimated { .. }
                 | Event::TaskParked { .. } => None,
             }
         };

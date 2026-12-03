@@ -814,6 +814,7 @@ impl Turns {
                 | Event::TaskCreated { .. }
                 | Event::TaskStarted { .. }
                 | Event::TaskFinished { .. }
+                | Event::TaskEstimated { .. }
                 | Event::TaskParked { .. }
                 | Event::Subtask { .. }
                 | Event::AsideAnswer { .. }

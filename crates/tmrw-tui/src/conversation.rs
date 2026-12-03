@@ -1206,6 +1206,7 @@ impl Conversation {
             Event::TaskCreated { .. }
             | Event::TaskStarted { .. }
             | Event::TaskFinished { .. }
+                | Event::TaskEstimated { .. }
             | Event::TaskParked { .. } => {}
             // The screen tells it in a notice.
             Event::Subtask { .. } => {}

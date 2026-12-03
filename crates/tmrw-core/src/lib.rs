@@ -543,6 +543,13 @@ pub enum Event {
         node: i64,
         session_id: SessionId,
     },
+    /// The plan of a goal was estimated before its launch: the announcement line, and whether it
+    /// goes past the budget left (a decision then waits in the inbox).
+    TaskEstimated {
+        session_id: SessionId,
+        announcement: String,
+        over_budget: bool,
+    },
     /// A node ended, done or failed.
     TaskFinished {
         node: i64,

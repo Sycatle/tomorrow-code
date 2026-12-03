@@ -627,14 +627,14 @@ impl Executor {
             .materialize(&plan, &mission, &session, &project)
             .is_ok();
         if made {
-            self.journal_estimate(&plan, &session);
+            self.journal_estimate(&plan, &session, node.ticket.as_deref());
         }
         made
     }
 
-    /// Estimates the plan from what the journal counted, journals the calculation; no budget is
-    /// known here, so no decision goes to the inbox yet.
-    fn journal_estimate(&self, plan: &GoalPlan, session: &str) {
+    /// Estimates the plan from what the journal counted, journals the calculation, announces it;
+    /// past the budget the ticket has left, a decision goes to the inbox.
+    fn journal_estimate(&self, plan: &GoalPlan, session: &str, ticket: Option<&str>) {
         let Ok(journal) = tmrw_store::Journal::open(&self.journal) else {
             return;
         };
@@ -648,6 +648,54 @@ impl Executor {
             return;
         };
         let _ = journal.record_route_decision(session, &estimate.journaled());
+        let remaining = ticket.and_then(|ticket| self.remaining_budget(&journal, ticket));
+        let over_budget = estimate.exceeds(remaining);
+        self.publish(&Event::TaskEstimated {
+            session_id: SessionId(session.to_owned()),
+            announcement: estimate.announcement(),
+            over_budget,
+        });
+        if over_budget {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_millis() as i64);
+            let _ = journal.record_inbox(&InboxEntry {
+                id: crate::session::uuid(),
+                session: SessionId(session.to_owned()),
+                project: self.root.to_string_lossy().into_owned(),
+                kind: InboxKind::Budget,
+                question: json!({
+                    "text": format!(
+                        "{}; ${:.2} left of the budget. Launch anyway?",
+                        estimate.announcement(),
+                        remaining.unwrap_or_default()
+                    ),
+                }),
+                recommendation: Some(json!("hold")),
+                reversible: true,
+                due_at: None,
+                state: InboxState::Pending,
+                answer: None,
+                settled_by: None,
+                created_at: now,
+                updated_at: now,
+            });
+        }
+    }
+
+    /// The budget the ticket sets (`budget:<usd>` label) less what its sessions already cost.
+    fn remaining_budget(&self, journal: &tmrw_store::Journal, ticket: &str) -> Option<f64> {
+        let reference = tmrw_work::TicketRef::parse(ticket.trim())?;
+        let backlog = tmrw_work::BacklogFile::locate(&self.root, None)?;
+        let source = tmrw_work::TicketSource::id(&backlog).to_owned();
+        let limit = journal.ticket_budget_usd(&source, reference.as_str()).ok()??;
+        let earlier = journal
+            .ticket_sessions(&source, reference.as_str(), 500)
+            .unwrap_or_default();
+        let spent = journal
+            .sessions_cost(&earlier)
+            .map_or(0, |cost| cost.cost_micro_usd);
+        Some(limit - spent as f64 / 1e6)
     }
 
     /// A parked node whose session beats again runs again.
