@@ -12,6 +12,7 @@ use tokio::sync::{Notify, watch};
 use crate::config::Scope;
 use crate::connect::{Client, Failure, connect};
 use crate::handler::{Handler, Roots, Sink};
+use crate::options::Options;
 use crate::transport::ServerTransport;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +119,7 @@ pub(crate) struct Server {
     /// request cannot say which call it belongs to, so with two calls at once (two subagents), it
     /// goes to the person of the latest.
     askers: Mutex<Vec<Arc<dyn Approver>>>,
+    options: Options,
 }
 
 impl Server {
@@ -156,7 +158,18 @@ impl Server {
             changes,
             prompts: Mutex::default(),
             askers: Mutex::default(),
+            options: Options::default(),
         }
+    }
+
+    /// The same server with the options of its entry.
+    pub(crate) fn with_options(mut self, options: Options) -> Self {
+        self.options = options;
+        self
+    }
+
+    pub(crate) fn options(&self) -> &Options {
+        &self.options
     }
 
     pub(crate) fn name(&self) -> &str {

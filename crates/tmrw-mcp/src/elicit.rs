@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
+use futures::future::BoxFuture;
 use rmcp::model::{ElicitRequestParams, ElicitResult, ElicitationAction};
 use serde_json::{Map, Value};
 use tmrw_tools::{
@@ -22,8 +23,142 @@ const DECLINE: &str = "Decline";
 /// `AskUserQuestion`.
 const PER_DIALOG: usize = 4;
 
-/// The answer to `request` of `server`, asked of `asker`.
+/// A request of a server, as the `Elicitation` and `ElicitationResult` hooks read it.
+#[derive(Debug, Clone)]
+pub struct ElicitationRequest {
+    pub server: String,
+    /// `form` or `url`.
+    pub mode: &'static str,
+    pub message: String,
+    pub url: Option<String>,
+    pub id: Option<String>,
+    /// `requestedSchema` of a form.
+    pub schema: Option<Value>,
+}
+
+impl ElicitationRequest {
+    fn of(server: &str, request: &ElicitRequestParams) -> Self {
+        let mut asked = Self {
+            server: server.to_owned(),
+            mode: "form",
+            message: String::new(),
+            url: None,
+            id: None,
+            schema: None,
+        };
+        match request {
+            ElicitRequestParams::FormElicitationParams {
+                message,
+                requested_schema,
+                ..
+            } => {
+                asked.message = message.clone();
+                asked.schema = serde_json::to_value(requested_schema).ok();
+            }
+            ElicitRequestParams::UrlElicitationParams {
+                message,
+                url,
+                elicitation_id,
+                ..
+            } => {
+                asked.mode = "url";
+                asked.message = message.clone();
+                asked.url = Some(url.clone());
+                asked.id = Some(elicitation_id.clone()).filter(|id| !id.is_empty());
+            }
+            #[allow(unreachable_patterns)]
+            _ => {}
+        }
+        asked
+    }
+}
+
+/// An answer to a request: `accept`, `decline` or `cancel`, and what was filled in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ElicitationAnswer {
+    pub action: String,
+    pub content: Option<Value>,
+}
+
+impl ElicitationAnswer {
+    fn of(result: &ElicitResult) -> Self {
+        let action = match result.action {
+            ElicitationAction::Accept => "accept",
+            ElicitationAction::Cancel => "cancel",
+            _ => "decline",
+        };
+        Self {
+            action: action.into(),
+            content: result.content.clone(),
+        }
+    }
+
+    /// The result sent to the server: an accepted form whose content does not fit `schema` is
+    /// declined rather than sent wrong, and only an accepted one carries content.
+    fn result(self, schema: Option<&Value>) -> ElicitResult {
+        match self.action.as_str() {
+            "accept" => match (schema, self.content) {
+                (Some(schema), content) => {
+                    let content = content.unwrap_or_else(|| Value::Object(Map::new()));
+                    match fits(schema, &content) {
+                        Ok(()) => result(ElicitationAction::Accept, Some(content)),
+                        Err(_) => result(ElicitationAction::Decline, None),
+                    }
+                }
+                (None, _) => result(ElicitationAction::Accept, None),
+            },
+            "cancel" => result(ElicitationAction::Cancel, None),
+            _ => result(ElicitationAction::Decline, None),
+        }
+    }
+}
+
+/// What runs the `Elicitation` and `ElicitationResult` hooks: the host, which holds them.
+pub trait ElicitationHooks: Send + Sync {
+    /// The answer a hook of `Elicitation` gives in place of the person, if any.
+    fn before<'a>(
+        &'a self,
+        request: &'a ElicitationRequest,
+    ) -> BoxFuture<'a, Option<ElicitationAnswer>>;
+
+    /// The answer once the `ElicitationResult` hooks have read, and may have changed, it.
+    fn after<'a>(
+        &'a self,
+        request: &'a ElicitationRequest,
+        answer: ElicitationAnswer,
+    ) -> BoxFuture<'a, ElicitationAnswer>;
+}
+
+/// The answer to `request` of `server`: from a hook of `Elicitation`, or asked of `asker`; then
+/// read by the hooks of `ElicitationResult`. A form's content is checked against its schema.
 pub(crate) async fn elicit(
+    server: &str,
+    asker: Option<Arc<dyn Approver>>,
+    browser: &dyn Browser,
+    hooks: Option<&dyn ElicitationHooks>,
+    request: ElicitRequestParams,
+) -> ElicitResult {
+    let asked = ElicitationRequest::of(server, &request);
+    let schema = asked.schema.as_ref();
+    let by_hook = match hooks {
+        Some(hooks) => hooks.before(&asked).await,
+        None => None,
+    };
+    let answered = match by_hook {
+        Some(answer) => answer.result(schema),
+        None => ask_person(server, asker, browser, request).await,
+    };
+    let answered = ElicitationAnswer::of(&answered).result(schema);
+    match hooks {
+        Some(hooks) => hooks
+            .after(&asked, ElicitationAnswer::of(&answered))
+            .await
+            .result(schema),
+        None => answered,
+    }
+}
+
+async fn ask_person(
     server: &str,
     asker: Option<Arc<dyn Approver>>,
     browser: &dyn Browser,
@@ -47,6 +182,80 @@ pub(crate) async fn elicit(
         #[allow(unreachable_patterns)]
         _ => result(ElicitationAction::Decline, None),
     }
+}
+
+/// Whether `content` fits the flat schema of a form: the required fields are there, no other
+/// field is, and each value has its type, its bounds and one of its choices.
+fn fits(schema: &Value, content: &Value) -> Result<(), String> {
+    let Some(content) = content.as_object() else {
+        return Err("content must be an object".into());
+    };
+    let empty = Map::new();
+    let properties = schema["properties"].as_object().unwrap_or(&empty);
+    for name in schema["required"].as_array().into_iter().flatten() {
+        if let Some(name) = name.as_str()
+            && !content.contains_key(name)
+        {
+            return Err(format!("missing required field \"{name}\""));
+        }
+    }
+    for (name, value) in content {
+        let Some(field) = properties.get(name) else {
+            return Err(format!("unknown field \"{name}\""));
+        };
+        fits_field(field, value).map_err(|why| format!("field \"{name}\": {why}"))?;
+    }
+    Ok(())
+}
+
+fn fits_field(field: &Value, value: &Value) -> Result<(), String> {
+    if let Some(listed) = choices(field)
+        && !listed.iter().any(|(choice, _)| choice == value)
+    {
+        return Err("not one of the choices".into());
+    }
+    let bound = |key: &str| field[key].as_f64();
+    match field["type"].as_str() {
+        Some("string") => {
+            let text = value.as_str().ok_or("expected a string")?;
+            let length = text.chars().count() as f64;
+            if bound("minLength").is_some_and(|min| length < min)
+                || bound("maxLength").is_some_and(|max| length > max)
+            {
+                return Err("length out of bounds".into());
+            }
+        }
+        Some(kind @ ("number" | "integer")) => {
+            let number = value.as_f64().ok_or("expected a number")?;
+            if kind == "integer" && !(value.is_i64() || value.is_u64()) {
+                return Err("expected an integer".into());
+            }
+            if bound("minimum").is_some_and(|min| number < min)
+                || bound("maximum").is_some_and(|max| number > max)
+            {
+                return Err("out of bounds".into());
+            }
+        }
+        Some("boolean") if !value.is_boolean() => return Err("expected a boolean".into()),
+        Some("array") => {
+            let items = value.as_array().ok_or("expected an array")?;
+            if let Some(listed) = choices(&field["items"])
+                && !items
+                    .iter()
+                    .all(|item| listed.iter().any(|(choice, _)| choice == item))
+            {
+                return Err("not one of the choices".into());
+            }
+            let count = items.len() as f64;
+            if bound("minItems").is_some_and(|min| count < min)
+                || bound("maxItems").is_some_and(|max| count > max)
+            {
+                return Err("number of items out of bounds".into());
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn result(action: ElicitationAction, content: Option<Value>) -> ElicitResult {

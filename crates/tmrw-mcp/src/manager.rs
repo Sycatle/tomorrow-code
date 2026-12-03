@@ -9,6 +9,7 @@ use tokio::task::JoinHandle;
 use crate::cache::{ListingCache, Remembered};
 use crate::config::{self, Choices, ConfigError, Declared, Paths, Scope};
 use crate::connect::{Failure, connect};
+use crate::elicit::ElicitationHooks;
 use crate::handler::{Handler, Roots, Sink};
 use crate::oauth::{Browser, SignIn, SystemBrowser, incomplete, unsupported};
 use crate::output;
@@ -39,6 +40,8 @@ pub struct Settings {
     pub reconnect_delays: Vec<Duration>,
     /// Where a sign-in sends the user to authorize.
     pub browser: Arc<dyn Browser>,
+    /// What runs the `Elicitation` and `ElicitationResult` hooks of the session.
+    pub elicitation_hooks: Option<Arc<dyn ElicitationHooks>>,
     /// What the servers read with `roots/list`: the working directory unless set.
     pub roots: Roots,
     /// A stdio server whose tools are known from its last connection starts on first use, as in
@@ -65,6 +68,7 @@ impl Settings {
             roots: Roots::new(vec![cwd.clone()]),
             connect_on_use: false,
             browser: Arc::new(SystemBrowser),
+            elicitation_hooks: None,
             withheld: std::collections::BTreeSet::new(),
         }
     }
@@ -148,6 +152,7 @@ struct Connections {
     paths: Paths,
     /// Where `/mcp login` sends the user to authorize.
     browser: Arc<dyn Browser>,
+    elicitation_hooks: Option<Arc<dyn ElicitationHooks>>,
     roots: Roots,
     /// Where what the servers list is kept for the next sessions.
     listings: Option<ListingCache>,
@@ -181,6 +186,7 @@ impl Manager {
             name,
             scope,
             transport,
+            options,
         } in config.servers
         {
             let prefix = normalize(&name);
@@ -219,7 +225,7 @@ impl Manager {
                 first.push(name.clone());
                 Server::connecting(name.clone(), scope, changes.clone())
             };
-            servers.insert(name.clone(), Arc::new(server));
+            servers.insert(name.clone(), Arc::new(server.with_options(options)));
             entries.insert(name, entry);
         }
         let pending = first.len();
@@ -248,6 +254,7 @@ impl Manager {
                 delays: settings.reconnect_delays.into(),
                 paths: settings.paths,
                 browser: settings.browser,
+                elicitation_hooks: settings.elicitation_hooks,
                 roots: settings.roots.clone(),
                 listings,
             }),
@@ -478,6 +485,7 @@ impl Control {
                 inner.limits,
                 remembered,
                 inner.browser.clone(),
+                inner.elicitation_hooks.clone(),
             )),
             roots: inner.roots.clone(),
             server,

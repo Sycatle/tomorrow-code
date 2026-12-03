@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+use crate::options::Options;
 use crate::transport::{self, ServerTransport};
 
 /// Where a server is declared. A later scope overrides an earlier one of the same name:
@@ -114,6 +115,7 @@ pub(crate) struct Declared {
     pub(crate) scope: Scope,
     /// `Err` is why the entry cannot be used: the server is then reported as failed.
     pub(crate) transport: Result<Box<dyn ServerTransport>, String>,
+    pub(crate) options: Options,
 }
 
 #[derive(Debug, Default)]
@@ -213,6 +215,7 @@ pub(crate) fn load(
                 transport,
                 name,
                 scope,
+                options: Options::of(&raw),
             }
         })
         .collect();

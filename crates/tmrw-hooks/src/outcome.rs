@@ -107,6 +107,9 @@ pub struct Outcome {
     initial_message: Option<String>,
     /// `reloadSkills` of `SessionStart`.
     reload_skills: bool,
+    /// The `action` and `content` of `Elicitation` or `ElicitationResult`: what answers the
+    /// server in place of the person, or of their answer. A `cancel` of any hook wins.
+    elicitation: Option<(String, Option<Value>)>,
     #[cfg(test)]
     ran: usize,
 }
@@ -139,6 +142,7 @@ impl Outcome {
             suppress_prompt: false,
             initial_message: None,
             reload_skills: false,
+            elicitation: None,
             #[cfg(test)]
             ran: 0,
         }
@@ -283,6 +287,20 @@ impl Outcome {
                 self.suppress_prompt |=
                     output.specific.get("suppressOriginalPrompt").and_then(Value::as_bool)
                         == Some(true);
+            }
+            HookEvent::Elicitation | HookEvent::ElicitationResult => {
+                if let Some(action @ ("accept" | "decline" | "cancel")) =
+                    output.specific_str("action")
+                {
+                    let cancelled = self
+                        .elicitation
+                        .as_ref()
+                        .is_some_and(|(kept, _)| kept == "cancel");
+                    if !cancelled {
+                        let content = output.specific.get("content").cloned();
+                        self.elicitation = Some((action.to_owned(), content));
+                    }
+                }
             }
             HookEvent::PermissionDenied => {
                 self.retry |= output.specific.get("retry").and_then(Value::as_bool) == Some(true);
@@ -561,6 +579,14 @@ impl Outcome {
     /// How many hooks failed: a non-blocking error or a blocking one each.
     pub fn failures(&self) -> usize {
         self.errors.len() + self.blocks.len()
+    }
+
+    /// The `action` (`accept`, `decline` or `cancel`) and `content` a hook of `Elicitation` or
+    /// `ElicitationResult` gave.
+    pub fn elicitation(&self) -> Option<(&str, Option<&Value>)> {
+        self.elicitation
+            .as_ref()
+            .map(|(action, content)| (action.as_str(), content.as_ref()))
     }
 
     /// The title a hook gave the session (`sessionTitle`).

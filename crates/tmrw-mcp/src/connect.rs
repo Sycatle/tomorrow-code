@@ -54,7 +54,29 @@ impl std::fmt::Display for Failure {
     }
 }
 
+/// What Claude Code says of a server that rejects the fields of the elicitation capability.
+const BARE_ELICITATION: &str = "This server (Java MCP SDK 0.17.0 or older) rejected Claude \
+Code's elicitation capability. Set \"bareElicitationCapability\": true for it, or upgrade to \
+Java MCP SDK 0.17.1+ (Spring AI 1.0.7+ or 1.1.6+).";
+
 impl Failure {
+    /// A handshake that the server refused over `form` or `url` of the elicitation capability
+    /// (`Unrecognized field "form" (class ...ClientCapabilities$Elicitation)`): what to set.
+    fn elicitation_rejected(self) -> Self {
+        match self {
+            Self::Failed(why)
+                if why.contains("ClientCapabilities$Elicitation")
+                    && (why.contains("Unrecognized field \"form\"")
+                        || why.contains("Unrecognized field \"url\"")
+                        || why.contains("Unrecognized field \\\"form\\\"")
+                        || why.contains("Unrecognized field \\\"url\\\"")) =>
+            {
+                Self::Failed(format!("{BARE_ELICITATION}\n{why}"))
+            }
+            other => other,
+        }
+    }
+
     /// A handshake that failed: a 401 anywhere in its causes, or in those of the transport,
     /// asks for a sign-in.
     fn of(error: &ClientInitializeError) -> Self {
@@ -104,6 +126,7 @@ pub(crate) async fn connect(
             timeout.as_millis()
         ))
     })?
+    .map_err(Failure::elicitation_rejected)
 }
 
 pub(crate) async fn list_prompts(peer: &rmcp::service::Peer<RoleClient>) -> Vec<Prompt> {

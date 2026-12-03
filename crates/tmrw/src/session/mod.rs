@@ -12,6 +12,7 @@ mod agent_files;
 mod agent_worktree;
 mod cache_ttl;
 mod cd;
+mod elicitation_hooks;
 mod checkout;
 mod commands;
 mod permission_rules;
@@ -544,6 +545,7 @@ impl Harness {
             &extensions,
             warnings,
         );
+        let session_hooks = hooks.hooks().clone();
         let guard = Guard::new(&permissions, hooks);
         // The hooks of the main conversation's agent run for the whole session.
         if let Some(agent_hooks) = main_agent
@@ -623,6 +625,9 @@ impl Harness {
         settings.connect_on_use = true;
         settings.plugins = plugins.mcp_servers(warnings);
         settings.withheld = env.trust.withheld_servers();
+        settings.elicitation_hooks = Some(Arc::new(
+            elicitation_hooks::SessionElicitationHooks::new(session_hooks, session_id.clone()),
+        ));
         let (mut services, mcp_warnings) =
             Services::start(settings, &guard, startup, subagents).await?;
         hook_mcp.install(services.mcp_control().roster());

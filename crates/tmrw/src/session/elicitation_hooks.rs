@@ -1,0 +1,95 @@
+//! The `Elicitation` and `ElicitationResult` hooks of a session, run for its MCP servers.
+
+use futures::future::BoxFuture;
+use serde_json::Value;
+use tmrw_hooks::{Fire, HookEvent, Hooks};
+use tmrw_mcp::{ElicitationAnswer, ElicitationHooks, ElicitationRequest};
+
+/// The hooks of the session that opened the servers; they match on the name of the server.
+pub struct SessionElicitationHooks {
+    hooks: Hooks,
+    session: String,
+}
+
+impl SessionElicitationHooks {
+    pub fn new(hooks: Hooks, session: String) -> Self {
+        Self { hooks, session }
+    }
+
+    fn fire(&self, event: HookEvent, request: &ElicitationRequest) -> Fire {
+        let mut fire = Fire::new(event, &self.session)
+            .target(request.server.as_str())
+            .field("mcp_server_name", request.server.as_str())
+            .field("mode", request.mode);
+        if let Some(id) = &request.id {
+            fire = fire.field("elicitation_id", id.as_str());
+        }
+        fire
+    }
+}
+
+impl ElicitationHooks for SessionElicitationHooks {
+    fn before<'a>(
+        &'a self,
+        request: &'a ElicitationRequest,
+    ) -> BoxFuture<'a, Option<ElicitationAnswer>> {
+        Box::pin(async move {
+            if !self.hooks.listens(HookEvent::Elicitation) {
+                return None;
+            }
+            let mut fire = self
+                .fire(HookEvent::Elicitation, request)
+                .field("message", request.message.as_str());
+            if let Some(url) = &request.url {
+                fire = fire.field("url", url.as_str());
+            }
+            if let Some(schema) = &request.schema {
+                fire = fire.field("requested_schema", schema.clone());
+            }
+            let outcome = self.hooks.fire(fire).await;
+            // A hook that blocks declines, as Claude Code's "Elicitation blocked by hook".
+            if outcome.blocked() {
+                return Some(ElicitationAnswer {
+                    action: "decline".into(),
+                    content: None,
+                });
+            }
+            outcome
+                .elicitation()
+                .map(|(action, content)| ElicitationAnswer {
+                    action: action.to_owned(),
+                    content: content.cloned(),
+                })
+        })
+    }
+
+    fn after<'a>(
+        &'a self,
+        request: &'a ElicitationRequest,
+        answer: ElicitationAnswer,
+    ) -> BoxFuture<'a, ElicitationAnswer> {
+        Box::pin(async move {
+            if !self.hooks.listens(HookEvent::ElicitationResult) {
+                return answer;
+            }
+            let fire = self
+                .fire(HookEvent::ElicitationResult, request)
+                .field("action", answer.action.as_str())
+                .field("content", answer.content.clone().unwrap_or(Value::Null));
+            let outcome = self.hooks.fire(fire).await;
+            if outcome.blocked() {
+                return ElicitationAnswer {
+                    action: "decline".into(),
+                    content: None,
+                };
+            }
+            match outcome.elicitation() {
+                Some((action, content)) => ElicitationAnswer {
+                    action: action.to_owned(),
+                    content: content.cloned().or(answer.content),
+                },
+                None => answer,
+            }
+        })
+    }
+}

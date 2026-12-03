@@ -16,7 +16,7 @@ use tokio::sync::watch;
 
 use crate::cache::Remembered;
 use crate::connect::{Connected, list_prompts};
-use crate::elicit::elicit;
+use crate::elicit::{ElicitationHooks, elicit};
 use crate::manager::{Limits, Roster};
 use crate::oauth::Browser;
 use crate::server::Server;
@@ -82,6 +82,7 @@ pub(crate) struct Sink {
     remembered: Option<Remembered>,
     /// Where a page the server asks the user to open goes.
     browser: Arc<dyn Browser>,
+    hooks: Option<Arc<dyn ElicitationHooks>>,
 }
 
 impl Sink {
@@ -91,6 +92,7 @@ impl Sink {
         limits: Limits,
         remembered: Option<Remembered>,
         browser: Arc<dyn Browser>,
+        hooks: Option<Arc<dyn ElicitationHooks>>,
     ) -> Self {
         Self {
             roster,
@@ -98,6 +100,7 @@ impl Sink {
             limits,
             remembered,
             browser,
+            hooks,
         }
     }
 
@@ -147,12 +150,14 @@ impl ClientHandler for Handler {
         roots.list_changed = Some(true);
         let mut capabilities = ClientCapabilities::default();
         capabilities.roots = Some(roots);
-        if self.sink.is_some() {
-            capabilities.elicitation = Some(
-                ElicitationCapability::new()
+        if let Some(sink) = &self.sink {
+            // A bare capability, `{}`, for a server that rejects the fields it does not know.
+            capabilities.elicitation = Some(match sink.server.options().bare_elicitation {
+                true => ElicitationCapability::new(),
+                false => ElicitationCapability::new()
                     .with_form(FormElicitationCapability::default())
                     .with_url(UrlElicitationCapability::new()),
-            );
+            });
         }
         ClientConfig::new(
             capabilities,
@@ -190,7 +195,7 @@ impl ClientHandler for Handler {
         let asker = sink.server.asker();
         // A request the server cancels, or a call stopped meanwhile, closes the dialog.
         tokio::select! {
-            answer = elicit(sink.server.name(), asker, &*sink.browser, request) => Ok(answer),
+            answer = elicit(sink.server.name(), asker, &*sink.browser, sink.hooks.as_deref(), request) => Ok(answer),
             () = context.ct.cancelled() => Ok(ElicitResult::new(ElicitationAction::Cancel)),
         }
     }

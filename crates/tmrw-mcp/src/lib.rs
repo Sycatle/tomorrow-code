@@ -13,6 +13,7 @@ mod handler;
 mod manage;
 mod manager;
 mod oauth;
+mod options;
 mod output;
 mod panel;
 mod prompts;
@@ -24,6 +25,7 @@ mod transport;
 mod wait;
 
 pub use config::{ConfigError, Paths, Scope};
+pub use elicit::{ElicitationAnswer, ElicitationHooks, ElicitationRequest};
 pub use handler::Roots;
 pub use manage::{Command, Kind, run};
 pub use manager::{Control, Manager, Roster, ServerInfo, Settings, Status};
