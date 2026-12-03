@@ -212,6 +212,22 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         Err("/rename is not available in this session.".to_owned())
     }
 
+    /// Hides the session `id` from the listings (`/archive`).
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn archive(&self, _id: &str) -> Result<(), String> {
+        Err("/archive is not available in this session.".to_owned())
+    }
+
+    /// Erases the session `id` from the journal (`/delete`).
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn delete(&self, _id: &str) -> Result<(), String> {
+        Err("/delete is not available in this session.".to_owned())
+    }
+
     /// Copies the session `id` into a new background session that starts with `prompt`, and
     /// returns its id (`/fork`).
     ///

@@ -820,6 +820,20 @@ impl SessionHost for Switcher {
             .map_err(|error| format!("cannot write the journal: {error}"))
     }
 
+    fn archive(&self, id: &str) -> Result<(), String> {
+        Journal::open(&self.inner.journal)
+            .and_then(|journal| journal.archive_session(id, true))
+            .map(|_| ())
+            .map_err(|error| format!("cannot write the journal: {error}"))
+    }
+
+    fn delete(&self, id: &str) -> Result<(), String> {
+        Journal::open(&self.inner.journal)
+            .and_then(|journal| journal.delete_session(id))
+            .map(|_| ())
+            .map_err(|error| format!("cannot write the journal: {error}"))
+    }
+
     fn fork(&self, id: &str, prompt: &str) -> Result<String, String> {
         let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
         let paths = crate::daemon::DaemonPaths::from_dirs(&dirs, None);

@@ -46,6 +46,8 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Advisor,
     &Resume,
     &Rename,
+    &Archive,
+    &Delete,
     &Branch,
     &Fork,
     &Cost,
@@ -1538,6 +1540,56 @@ impl SlashCommand for Rename {
         match host.rename(&id, &name) {
             Ok(()) => app.notice(Level::Info, format!("Session renamed to: {name}")),
             Err(message) => app.notice(Level::Error, format!("/rename failed: {message}")),
+        }
+    }
+}
+
+/// `/archive`: hides this session from the listings and leaves.
+struct Archive;
+
+impl SlashCommand for Archive {
+    fn name(&self) -> &'static str {
+        "archive"
+    }
+
+    fn summary(&self) -> &'static str {
+        "hide this session from the listings and leave"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let Some(host) = app.host() else {
+            app.notice(Level::Warning, "/archive is not available in this session.");
+            return;
+        };
+        let id = app.header().session_id.clone();
+        match host.archive(&id) {
+            Ok(()) => app.leave(),
+            Err(message) => app.notice(Level::Error, format!("/archive failed: {message}")),
+        }
+    }
+}
+
+/// `/delete`: erases this session from the journal and leaves.
+struct Delete;
+
+impl SlashCommand for Delete {
+    fn name(&self) -> &'static str {
+        "delete"
+    }
+
+    fn summary(&self) -> &'static str {
+        "erase this session from the journal and leave"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let Some(host) = app.host() else {
+            app.notice(Level::Warning, "/delete is not available in this session.");
+            return;
+        };
+        let id = app.header().session_id.clone();
+        match host.delete(&id) {
+            Ok(()) => app.leave(),
+            Err(message) => app.notice(Level::Error, format!("/delete failed: {message}")),
         }
     }
 }

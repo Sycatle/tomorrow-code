@@ -321,6 +321,33 @@ impl Journal {
         Ok(true)
     }
 
+    /// Hides the session from the listings (`archive`) or shows it again; `false` when the
+    /// journal holds no such session.
+    pub fn archive_session(&self, id: &str, archive: bool) -> Result<bool, Error> {
+        let at = archive.then(now_ms);
+        Ok(self
+            .conn
+            .execute("UPDATE sessions SET archived_at = ?2 WHERE id = ?1", params![id, at])?
+            > 0)
+    }
+
+    /// The id a user typed: a session id, or the name given by `/rename` (the latest session
+    /// of that name).
+    pub fn resolve_session(&self, term: &str) -> Result<Option<String>, Error> {
+        if self.has_session(term)? {
+            return Ok(Some(term.to_owned()));
+        }
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT t.session_id FROM session_titles t
+                 WHERE t.kind = 'custom' AND t.title = ?1 ORDER BY t.seq DESC LIMIT 1",
+                [term],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// Records a session once; opening a known id again changes nothing.
     pub fn open_session(&self, id: &str, cwd: &str) -> Result<(), Error> {
         self.open_session_as(id, cwd, None)
@@ -1111,6 +1138,7 @@ impl Journal {
                         (SELECT m.created_at FROM messages m WHERE m.session_id = s.id
                          ORDER BY m.seq DESC LIMIT 1) AS last_ms
                  FROM sessions s WHERE s.cwd = ?1 AND s.parent_id IS NULL
+                      AND s.archived_at IS NULL
              ) WHERE last IS NOT NULL ORDER BY last DESC LIMIT ?2",
         )?;
         // Only the `text` blocks leave SQLite: the base64 of an image, or a large tool result, is
@@ -1443,6 +1471,15 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
             }
         }
         conn.pragma_update(None, "user_version", 21)?;
+    }
+    if version < 22 {
+        let has = conn
+            .prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'archived_at'")?
+            .exists([])?;
+        if !has {
+            conn.execute("ALTER TABLE sessions ADD COLUMN archived_at INTEGER", [])?;
+        }
+        conn.pragma_update(None, "user_version", 22)?;
     }
     // `session_prs` is created with the schema.
     // `--continue` looks the sessions of a directory up, without the subagents.

@@ -611,6 +611,16 @@ pub enum Command {
     Resume(ResumeArgs),
     /// Continue a session in a branch of its own, as `codex fork`
     Fork(ResumeArgs),
+    /// Hide a session from the listings, as `codex archive`
+    Archive {
+        /// The session id or name
+        session: String,
+    },
+    /// Show an archived session again, as `codex unarchive`
+    Unarchive {
+        /// The session id or name
+        session: String,
+    },
     /// Print the completion script of a shell
     Completion {
         #[arg(value_enum, default_value_t = Shell::Bash)]
@@ -636,8 +646,19 @@ pub enum SessionCommand {
         max_count: usize,
     },
     /// Erase a session of the journal, with its subagent sessions
+    #[command(visible_alias = "rm")]
     Delete {
-        /// The session id
+        /// The session id or name
+        session: String,
+    },
+    /// Hide a session from the listings and the resume picker
+    Archive {
+        /// The session id or name
+        session: String,
+    },
+    /// Show an archived session again
+    Unarchive {
+        /// The session id or name
         session: String,
     },
 }

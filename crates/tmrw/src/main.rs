@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use clap::Parser;
 use tmrw::accounts;
-use tmrw::cli::{Cli, Command, InputFormat, LoginProvider};
+use tmrw::cli::{Cli, Command, InputFormat, LoginProvider, SessionCommand};
 use tmrw::debug_log::{DebugFilter, DebugLog};
 use tmrw::headless::{self, Env, Stdin};
 use tmrw::interactive;
@@ -553,7 +553,13 @@ async fn run() -> ExitCode {
                 }
             }
         }
-        Some(Command::Session(command)) => {
+        Some(command @ (Command::Session(_) | Command::Archive { .. } | Command::Unarchive { .. })) => {
+            let command = match command {
+                Command::Session(command) => command,
+                Command::Archive { session } => SessionCommand::Archive { session },
+                Command::Unarchive { session } => SessionCommand::Unarchive { session },
+                _ => return ExitCode::FAILURE,
+            };
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
             };

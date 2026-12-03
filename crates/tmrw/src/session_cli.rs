@@ -40,10 +40,33 @@ pub fn run(
             }
             Ok(())
         }
-        SessionCommand::Delete { session } => match journal.delete_session(session) {
-            Ok(true) => writeln!(out, "Deleted {session}").map_err(|error| error.to_string()),
-            Ok(false) => Err(format!("no session {session}")),
-            Err(error) => Err(error.to_string()),
-        },
+        SessionCommand::Delete { session } => {
+            let id = resolve(&journal, session)?;
+            journal.delete_session(&id).map_err(|error| error.to_string())?;
+            writeln!(out, "Deleted {id}").map_err(|error| error.to_string())
+        }
+        SessionCommand::Archive { session } => archive(&journal, session, true, out),
+        SessionCommand::Unarchive { session } => archive(&journal, session, false, out),
     }
+}
+
+fn resolve(journal: &Journal, term: &str) -> Result<String, String> {
+    journal
+        .resolve_session(term)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("no session {term}"))
+}
+
+fn archive(
+    journal: &Journal,
+    term: &str,
+    archive: bool,
+    out: &mut impl Write,
+) -> Result<(), String> {
+    let id = resolve(journal, term)?;
+    journal
+        .archive_session(&id, archive)
+        .map_err(|error| error.to_string())?;
+    let verb = if archive { "Archived" } else { "Unarchived" };
+    writeln!(out, "{verb} {id}").map_err(|error| error.to_string())
 }
