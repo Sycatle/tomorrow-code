@@ -1936,7 +1936,8 @@ async fn effort_and_provider_options_reach_the_request_and_claude_keeps_edit_and
         "{names:?}"
     );
     assert!(!names.contains(&"apply_patch"));
-    assert_eq!(request.effort, None);
+    // No level chosen: the table gives a first attempt its effort (decision L12-1).
+    assert_eq!(request.effort, Some(Effort::Medium));
     assert!(!request.system.contains("apply_patch"));
 }
 

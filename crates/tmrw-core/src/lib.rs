@@ -14,6 +14,7 @@ mod cost;
 mod desk;
 mod edit;
 mod effort;
+mod pace;
 mod fork;
 mod forked;
 mod gauge;
@@ -212,6 +213,9 @@ pub enum Command {
     Effort {
         effort: Effort,
     },
+    /// `/effort auto`: no level is chosen any more, and the table of the kinds of step decides
+    /// the effort of each call (decision L12-1). Queued like a prompt, answered with nothing.
+    AutoEffort,
     /// Asks how the context of the session divides and what the prompt cache did: answered with
     /// [`Event::Context`]. Queued like a prompt, and cheap: it changes nothing.
     Context,

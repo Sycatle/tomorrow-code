@@ -954,16 +954,26 @@ impl SlashCommand for Effort {
                     }
                 })
                 .collect();
-            app.pick(Picker::new("Effort for the next calls", items));
+            app.pick(Picker::new(
+                "Effort for the next calls · Enter to remember · s for this session only",
+                items,
+            ));
+            return;
+        }
+        if args.eq_ignore_ascii_case("auto") {
+            app.auto_effort();
             return;
         }
         match args.parse::<Reasoning>() {
-            Ok(level) if levels.contains(&level) => app.set_effort(level),
+            Ok(level) if levels.contains(&level) => app.choose_effort(level, true),
             Ok(level) => app.notice(
                 Level::Error,
                 format!("{model} has no {} effort: use {names}.", level.as_str()),
             ),
-            Err(_) => app.notice(Level::Error, format!("Usage: /effort [{names}]")),
+            Err(_) => app.notice(
+                Level::Error,
+                format!("Usage: /effort <{}|auto>", names.replace(", ", "|")),
+            ),
         }
     }
 }
@@ -2221,7 +2231,7 @@ mod tests {
         assert_eq!(submit(&mut app, "/effort max"), None);
         assert!(last_notice(&app).contains("no max effort: use low, medium"));
         assert_eq!(submit(&mut app, "/effort loud"), None);
-        assert!(last_notice(&app).contains("Usage: /effort [low, medium]"));
+        assert!(last_notice(&app).contains("Usage: /effort <low|medium|auto>"));
         assert_eq!(app.header().effort, Some(Reasoning::Medium), "unchanged");
     }
 

@@ -428,11 +428,13 @@ impl Subagents {
         let spending = Spending::current();
         let specs = tools.shared_specs();
         let prefix = PrefixKey::of(&model, &system, &specs, context.as_deref());
+        let pacer = crate::pace::Pacer::new(&model);
         let mut session = Session {
             cost: spending
                 .as_ref()
                 .map(|spending| spending.cost().clone())
                 .unwrap_or_default(),
+            pacer,
             spending: spending.clone(),
             reminders: run
                 .agent

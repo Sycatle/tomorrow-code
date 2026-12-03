@@ -70,6 +70,15 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         Vec::new()
     }
 
+    /// `/effort <level>` remembers the level of `model` in the user's settings; `None` is
+    /// `auto`, which hands the effort back to the table of the core.
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn remember_effort(&self, _model: &str, _effort: Option<Effort>) -> Result<(), String> {
+        Err("the effort cannot be remembered in this session".to_owned())
+    }
+
     /// The tokens `model` can hold in a request, when the host knows it: the status line shows
     /// how much of it the conversation uses.
     fn context_window(&self, _model: &str) -> Option<u64> {

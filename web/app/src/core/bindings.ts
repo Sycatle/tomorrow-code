@@ -20,6 +20,7 @@ export const bindings: Record<CoreCommand["type"], string> = {
   autocompact: "Session context panel: automatic compaction",
   pin: "Session composer: /pin <fact>",
   effort: "Session composer: effort picker",
+  auto_effort: "Session composer: effort picker, auto (the table decides)",
   context: "Session page: context panel",
   full: "Session page: back to the full history of a chapter",
   permission: "Session page: answer to a permission request, a plan or a question",

@@ -250,6 +250,8 @@ pub(super) struct Framing {
     pub system: SystemPrompt,
     /// What `--effort` asked for.
     pub effort: Option<Effort>,
+    /// What the settings choose, and where `/effort` remembers a level.
+    pub settings: Arc<super::effort_settings::EffortSettings>,
 }
 
 impl Framing {
@@ -271,8 +273,18 @@ impl Framing {
             .version(profile.family(), profile.system_layer())
     }
 
+    /// The effort of a session on `model`: `--effort`, else the settings' level, else the
+    /// profile's; brought down to the ceiling of the settings.
     fn effort(&self, model: &str) -> Option<Effort> {
-        self.effort.or(self.profiles.of(model).effort())
+        self.chosen(model)
+            .or(self.profiles.of(model).effort())
+            .map(|effort| self.settings.capped(model, effort))
+    }
+
+    /// The level `--effort` or the settings choose for `model`: none hands the effort to the
+    /// table of the core (decision L12-1).
+    pub fn chosen(&self, model: &str) -> Option<Effort> {
+        self.effort.or_else(|| self.settings.chosen(model))
     }
 }
 
@@ -320,6 +332,7 @@ impl Template {
         })
         .with_tool_output(self.tool_output.clone())
         .with_context(self.context_policy.clone())
+        .with_effort_table(self.framing.chosen(model).is_none())
         .with_prompt_version(&self.framing.prompt_version(model))
         .with_reminders(self.reminders.clone())
         .with_skill_turns(self.skill_turns.clone())
@@ -613,6 +626,10 @@ impl SessionHost for Switcher {
         self.inner.template.provider.efforts(model)
     }
 
+    fn remember_effort(&self, model: &str, effort: Option<Effort>) -> Result<(), String> {
+        self.inner.template.framing.settings.remember(model, effort)
+    }
+
     fn context_window(&self, model: &str) -> Option<u64> {
         Some(self.inner.template.provider.capabilities(model).max_context)
     }
@@ -851,6 +868,7 @@ mod tests {
             profiles: ProfileRule::new(None, false),
             system: SystemPrompt::new(None, "/work", vec!["MCP note".to_owned()]),
             effort,
+            settings: Default::default(),
         }
     }
 

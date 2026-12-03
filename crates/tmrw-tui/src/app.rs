@@ -1258,6 +1258,39 @@ impl App {
         );
     }
 
+    /// `/effort <level>`: the session reasons with `effort`, and, when `remember`, the level of
+    /// the model is written into the user's settings for the sessions to come.
+    pub(crate) fn choose_effort(&mut self, effort: Effort, remember: bool) {
+        self.set_effort(effort);
+        if !remember {
+            self.notice(Level::Info, "Effort kept for this session only.");
+            return;
+        }
+        let model = self.header.model.clone();
+        if let Some(host) = self.host()
+            && let Err(error) = host.remember_effort(&model, Some(effort))
+        {
+            self.notice(Level::Warning, format!("Effort not saved: {error}"));
+        }
+    }
+
+    /// `/effort auto`: no level is chosen any more, the table of the core decides each call, and
+    /// the settings forget the level of the model.
+    pub(crate) fn auto_effort(&mut self) {
+        self.header.effort = None;
+        self.ask(Command::AutoEffort);
+        let model = self.header.model.clone();
+        if let Some(host) = self.host()
+            && let Err(error) = host.remember_effort(&model, None)
+        {
+            self.notice(Level::Warning, format!("Effort not saved: {error}"));
+        }
+        self.notice(
+            Level::Info,
+            "Effort: auto, each call reasons as its kind of step needs.",
+        );
+    }
+
     /// Has the model told `note` with the next prompt.
     pub(crate) fn tell_model(&mut self, note: String) {
         self.notes.push(note);
@@ -2553,6 +2586,13 @@ impl App {
         };
         match action {
             Action::Quit | Action::EndOfInput => return false,
+            // `s` in `/effort`: the level for this session only, as in Claude Code.
+            Action::Insert('s') if matches!(picker.chosen(), Some(Picked::Effort(_))) => {
+                if let Some(Picked::Effort(effort)) = picker.chosen().cloned() {
+                    self.picker = None;
+                    self.choose_effort(effort, false);
+                }
+            }
             Action::Insert(ch) => picker.type_char(*ch),
             Action::Paste(text) => text.chars().for_each(|ch| picker.type_char(ch)),
             Action::Backspace => picker.backspace(),
@@ -2576,7 +2616,7 @@ impl App {
                         self.request(Switch::Model(name));
                     }
                     Some(Picked::Session(id)) => self.request(Switch::Resume(id)),
-                    Some(Picked::Effort(effort)) => self.set_effort(effort),
+                    Some(Picked::Effort(effort)) => self.choose_effort(effort, true),
                     Some(Picked::Command(name)) => return self.run_from_palette(&name),
                     Some(Picked::Unfold { palette: true }) => self.open_palette_with(true),
                     Some(Picked::Unfold { palette: false }) => {

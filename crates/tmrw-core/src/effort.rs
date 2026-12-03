@@ -17,6 +17,13 @@ pub(crate) struct EffortState {
     in_force: Option<Effort>,
     /// What the skills invoked in the turn ask for, over `wanted`, until the next prompt.
     turn: Option<Effort>,
+    /// No level is chosen (decision L12-1): the table of the kinds of step decides, over
+    /// `wanted`.
+    auto: bool,
+    /// What the table chose for the next call.
+    paced: Option<Effort>,
+    /// `ultrathink` was typed in the prompt: the turn reasons at xhigh at least.
+    deeper: bool,
 }
 
 impl EffortState {
@@ -28,7 +35,30 @@ impl EffortState {
             wanted: configured,
             in_force: noticed.or(configured),
             turn: None,
+            auto: false,
+            paced: None,
+            deeper: false,
         }
+    }
+
+    /// No level is chosen: the table of the kinds of step decides from now on.
+    pub(crate) fn automatic(&mut self) {
+        self.auto = true;
+    }
+
+    /// Whether the table decides.
+    pub(crate) fn is_automatic(&self) -> bool {
+        self.auto
+    }
+
+    /// The table chose `effort` for the next call.
+    pub(crate) fn paced(&mut self, effort: Effort) {
+        self.paced = Some(effort);
+    }
+
+    /// `ultrathink` was typed (`true`) in the prompt of the turn that begins.
+    pub(crate) fn deeper(&mut self, deeper: bool) {
+        self.deeper = deeper;
     }
 
     /// The effort the model works at now.
@@ -44,6 +74,7 @@ impl EffortState {
     /// The person asks for `effort`.
     pub(crate) fn ask(&mut self, effort: Effort) {
         self.wanted = Some(effort);
+        self.auto = false;
     }
 
     /// The skills of the turn ask for `effort` until the next prompt; `None` goes back to the one
@@ -54,7 +85,15 @@ impl EffortState {
 
     /// The effort asked for, by a skill of the turn or else by the person.
     fn asked(&self) -> Option<Effort> {
-        self.turn.or(self.wanted)
+        let base = match self.auto {
+            true => self.paced.or(self.wanted),
+            false => self.wanted,
+        };
+        let asked = self.turn.or(base);
+        match self.deeper {
+            true => asked.max(Some(Effort::XHigh)),
+            false => asked,
+        }
     }
 
     /// The effort asked for, when the model does not work at it yet.
@@ -148,6 +187,19 @@ mod tests {
         assert_eq!(state.in_force(), Some(Effort::Max));
         state.for_turn(None);
         assert_eq!(state.due(), Some(Effort::Low));
+    }
+
+    #[test]
+    fn the_table_decides_only_without_a_level_and_ultrathink_raises_the_turn_to_xhigh() {
+        let mut state = EffortState::new(Some(Effort::Medium), None);
+        state.automatic();
+        state.paced(Effort::Low);
+        assert_eq!(state.due(), Some(Effort::Low));
+        state.deeper(true);
+        assert_eq!(state.due(), Some(Effort::XHigh));
+        state.deeper(false);
+        state.ask(Effort::High);
+        assert_eq!(state.due(), Some(Effort::High), "a level chosen wins over the table");
     }
 
     #[test]

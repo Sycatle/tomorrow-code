@@ -35,6 +35,7 @@ use crate::reminders::{ReminderFactory, Reminders, Step};
 use crate::route::{StepEnd, StepLog};
 use crate::snapshots::Snapshots;
 use crate::stagger::{PrefixKey, Warmer};
+use crate::pace::Pacer;
 use crate::steering::TurnSteering;
 use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
@@ -115,6 +116,9 @@ pub struct Core {
     inbox: Option<Inbox>,
     /// The budget, in dollars, of each session this opens with its subagents; `None` sets none.
     budget_usd: Option<f64>,
+    /// No level is chosen: the table of the kinds of step decides the effort of each call
+    /// (decision L12-1, #81).
+    effort_table: bool,
 }
 
 impl Core {
@@ -135,7 +139,15 @@ impl Core {
             forker: None,
             inbox: None,
             budget_usd: None,
+            effort_table: false,
         }
+    }
+
+    /// With `on`, no level is chosen for the sessions this opens: the effort of each call comes
+    /// from the table of the kinds of step until a level is asked for (decision L12-1).
+    pub fn with_effort_table(mut self, on: bool) -> Self {
+        self.effort_table = on;
+        self
     }
 
     /// The inbox the decisions of the sessions this opens wait in.
@@ -261,7 +273,10 @@ impl Core {
         let specs_version = tools.deferred_version();
         let desk = Desk::new(id.clone(), event_tx.clone());
         let snapshots = Snapshots::new(self.checkpoints.clone(), id.clone(), event_tx.clone());
-        let effort = EffortState::new(config.effort, history.noticed());
+        let mut effort = EffortState::new(config.effort, history.noticed());
+        if self.effort_table {
+            effort.automatic();
+        }
         let frozen_bytes = history.frozen_bytes();
         let caller = (id.0.as_str().into(), config.model.as_str().into());
         let specs = tools.shared_specs();
@@ -334,6 +349,7 @@ impl Core {
             reported: 0,
             turn_results: 0,
             steering: TurnSteering::new(self.skill_turns.clone()),
+            pacer: Pacer::new(&config.model),
         };
         if let (Some(journal), Some(version)) = (&session.journal, &self.prompt_version) {
             tokio::spawn(journal.prompt_version(&session.id, version));
@@ -432,6 +448,8 @@ pub(crate) struct Session {
     pub(crate) turn_results: u32,
     /// The effort and the model the skills invoked in the turn ask for.
     pub(crate) steering: TurnSteering,
+    /// The kind of each step, whose effort the table gives when no level is chosen.
+    pub(crate) pacer: Pacer,
     /// The prompts sent while a turn runs, until they reach the model.
     pub(crate) prompts: PromptQueue,
     /// Times the steps of the plan, for the host.
@@ -461,6 +479,8 @@ enum Queued {
     Autocompact(Autocompact),
     Pin(String),
     Effort(Effort),
+    /// No level is chosen any more: the table decides.
+    AutoEffort,
     /// `cut`: it interrupted the turn that ran, whose prompt it asks again.
     Full {
         cut: bool,
@@ -498,6 +518,7 @@ impl Queued {
             Command::Autocompact { setting } => Some(Queued::Autocompact(setting)),
             Command::Pin { text } => Some(Queued::Pin(text)),
             Command::Effort { effort } => Some(Queued::Effort(effort)),
+            Command::AutoEffort => Some(Queued::AutoEffort),
             Command::Full => Some(Queued::Full { cut: false }),
             Command::Undo => Some(Queued::Undo),
             Command::Rewind {
@@ -1063,6 +1084,10 @@ async fn run_session(
                 session.set_effort(effort).await;
                 continue;
             }
+            Queued::AutoEffort => {
+                session.effort.automatic();
+                continue;
+            }
             Queued::Full { cut } => match session.go_full().await {
                 Err(Closed) => return,
                 Ok(Some(error)) => Some(Ok(error)),
@@ -1428,6 +1453,10 @@ impl Session {
                     }
                 }
             }
+            let made = tool_uses
+                .iter()
+                .map(|(_, name, input)| (name.to_string(), input.clone()))
+                .collect::<Vec<_>>();
             let room = self.output_room();
             let (mut results, tool_stop, deferred) = self.run_tools(tool_uses, room).await?;
             // A hook deferred a call: the turn ends with it unanswered, for `-p --resume`.
@@ -1502,6 +1531,7 @@ impl Session {
             }
             // A skill loaded by these calls asks for its effort from the next call on.
             self.steer();
+            self.pace(made, failed);
             self.sync_effort().await;
             if asked_to_end
                 && !failed
@@ -1667,6 +1697,11 @@ impl Session {
         // asks for its own.
         self.steering.prompted(&self.id.0);
         self.steer();
+        // `ultrathink` typed in the prompt raises this turn to xhigh; the table, when no level
+        // is chosen, gives the effort of its first call.
+        self.effort.deeper(asks_deeper(&text));
+        let paced = self.pacer.prompted(&text);
+        self.effort.paced(paced);
         // A resumed conversation comes back with the effort its journal ended on, and the
         // session starts from the one it is asked for.
         self.sync_effort().await;
@@ -1747,6 +1782,19 @@ impl Session {
     /// The model learns `note` with the next prompt: a change the host made to the files.
     pub(crate) fn tell(&mut self, note: String) {
         self.told.push(note);
+    }
+
+    /// The table gives the effort of the next call, after calls `made` of which one `failed` or
+    /// none. Within a turn it changes only where a message of the conversation can tell the
+    /// model: elsewhere the requests would carry it and their prefix would change.
+    fn pace(&mut self, made: Vec<(String, serde_json::Value)>, failed: bool) {
+        let paced = self.pacer.stepped(made, failed);
+        if self.effort.is_automatic()
+            && (self.provider.effort_notice(&self.model, paced).is_some()
+                || self.provider.effort_update(&self.model, paced).is_some())
+        {
+            self.effort.paced(paced);
+        }
     }
 
     /// Reads what the skills of the turn ask for: their effort is due from the next call on.
@@ -2185,4 +2233,11 @@ impl Session {
             message,
         }
     }
+}
+
+/// `ultrathink` stands as a word of `text` (`\bultrathink\b`, in any case), as Claude Code reads
+/// it.
+fn asks_deeper(text: &str) -> bool {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|word| word.eq_ignore_ascii_case("ultrathink"))
 }
