@@ -105,6 +105,18 @@
     "count": 1
   },
   {
+    "type": "commands",
+    "session_id": "s1",
+    "entries": [],
+    "error": null
+  },
+  {
+    "type": "insights",
+    "session_id": "s1",
+    "path": null,
+    "error": null
+  },
+  {
     "type": "aside_answer",
     "session_id": "s1",
     "question": "q",
@@ -114,6 +126,114 @@
     "type": "recap",
     "session_id": "s1",
     "recap": "r"
+  },
+  {
+    "type": "message_start",
+    "session_id": "s1",
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0,
+      "cache_creation_1h_input_tokens": 0,
+      "web_search_requests": 0,
+      "reasoning_tokens": 0,
+      "compaction_input_tokens": 0,
+      "compaction_output_tokens": 0
+    }
+  },
+  {
+    "type": "tool_result",
+    "session_id": "s1",
+    "id": "c1",
+    "content": "ok",
+    "is_error": false,
+    "refusal": null,
+    "masked": 0
+  },
+  {
+    "type": "turn_end",
+    "session_id": "s1",
+    "stop_reason": "end_turn",
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0,
+      "cache_creation_1h_input_tokens": 0,
+      "web_search_requests": 0,
+      "reasoning_tokens": 0,
+      "compaction_input_tokens": 0,
+      "compaction_output_tokens": 0
+    }
+  },
+  {
+    "type": "background_result",
+    "session_id": "s1",
+    "id": "a",
+    "content": "done",
+    "is_error": false
+  },
+  {
+    "type": "compacted",
+    "session_id": "s1",
+    "trigger": "auto",
+    "tokens_before": 10,
+    "tokens_after": 5,
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0,
+      "cache_creation_1h_input_tokens": 0,
+      "web_search_requests": 0,
+      "reasoning_tokens": 0,
+      "compaction_input_tokens": 0,
+      "compaction_output_tokens": 0
+    }
+  },
+  {
+    "type": "chapter",
+    "session_id": "s1",
+    "chapter": 2,
+    "tokens_before": 10,
+    "tokens_after": 5,
+    "opaque": false
+  },
+  {
+    "type": "compaction_failed",
+    "session_id": "s1",
+    "kind": "network",
+    "message": "m"
+  },
+  {
+    "type": "subagent_usage",
+    "session_id": "s1",
+    "model": "m",
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0,
+      "cache_creation_1h_input_tokens": 0,
+      "web_search_requests": 0,
+      "reasoning_tokens": 0,
+      "compaction_input_tokens": 0,
+      "compaction_output_tokens": 0
+    }
+  },
+  {
+    "type": "worktree_conflict",
+    "session_id": "s1",
+    "file": "f",
+    "first": "a",
+    "second": "b"
+  },
+  {
+    "type": "delivered",
+    "session_id": "s1",
+    "text": "t",
+    "delivery": "turn"
   },
   {
     "type": "agent_written",

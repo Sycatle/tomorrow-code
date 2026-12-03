@@ -1,7 +1,8 @@
-//! The wire form of the `Event`s whose payload is plain data, as clients receive them. A changed
+//! The wire form of the `Event`s whose payload is plain data or a small structure, as clients receive them. A changed
 //! shape fails here; `UPDATE_SNAPSHOT=1` rewrites `fixtures/events.json`.
 
-use tmrw_core::{Event, SessionId, WaitingSession};
+use tmrw_core::{CompactTrigger, Event, SessionId, WaitingSession};
+use tmrw_provider::{ErrorKind, StopReason, ToolContent, Usage};
 
 fn session() -> SessionId {
     SessionId("s1".into())
@@ -115,6 +116,64 @@ fn events() -> Vec<Event> {
             session_id: session(),
             recap: Some("r".into()),
             away: false,
+        },
+        Event::MessageStart {
+            session_id: session(),
+            usage: Usage::default(),
+        },
+        Event::ToolResult {
+            session_id: session(),
+            id: "c1".into(),
+            content: ToolContent::Text("ok".into()),
+            is_error: false,
+            refusal: None,
+            masked: 0,
+        },
+        Event::TurnEnd {
+            session_id: session(),
+            stop_reason: StopReason::EndTurn,
+            usage: Usage::default(),
+        },
+        Event::BackgroundResult {
+            session_id: session(),
+            id: "a".into(),
+            content: ToolContent::Text("done".into()),
+            is_error: false,
+        },
+        Event::Compacted {
+            session_id: session(),
+            trigger: CompactTrigger::Auto,
+            tokens_before: 10,
+            tokens_after: 5,
+            usage: Usage::default(),
+        },
+        Event::Chapter {
+            session_id: session(),
+            chapter: 2,
+            tokens_before: 10,
+            tokens_after: 5,
+            opaque: false,
+        },
+        Event::CompactionFailed {
+            session_id: session(),
+            kind: ErrorKind::Network,
+            message: "m".into(),
+        },
+        Event::SubagentUsage {
+            session_id: session(),
+            model: "m".into(),
+            usage: Usage::default(),
+        },
+        Event::WorktreeConflict {
+            session_id: session(),
+            file: "f".into(),
+            first: "a".into(),
+            second: "b".into(),
+        },
+        Event::Delivered {
+            session_id: session(),
+            text: "t".into(),
+            delivery: tmrw_core::Delivery::Turn,
         },
         Event::AgentWritten {
             session_id: session(),
