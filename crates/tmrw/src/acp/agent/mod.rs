@@ -169,7 +169,10 @@ struct Live {
 
 impl Live {
     fn commands(&self) -> mpsc::Sender<Command> {
-        self.commands.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.commands
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// What opening the session answers.

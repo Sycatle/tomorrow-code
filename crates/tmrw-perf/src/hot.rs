@@ -243,9 +243,13 @@ pub fn run_all() -> Result<Vec<Micro>, String> {
         black_box(glob.find());
     }));
     let pool = PoolCase::new()?;
-    out.push(time("worktree/pool_take_give_back", &mut instructions, || {
-        pool.cycle();
-    }));
+    out.push(time(
+        "worktree/pool_take_give_back",
+        &mut instructions,
+        || {
+            pool.cycle();
+        },
+    ));
     let mut mask = MaskCase::new();
     out.push(time("secrets/mask_28kb_none", &mut instructions, || {
         black_box(mask.clean());
@@ -273,7 +277,15 @@ impl PoolCase {
         for args in [
             &["init", "-q"][..],
             &["add", "."],
-            &["-c", "user.name=perf", "-c", "user.email=perf@localhost", "commit", "-qm", "base"],
+            &[
+                "-c",
+                "user.name=perf",
+                "-c",
+                "user.email=perf@localhost",
+                "commit",
+                "-qm",
+                "base",
+            ],
         ] {
             let status = std::process::Command::new("git")
                 .args(args)

@@ -293,16 +293,15 @@ impl Executor {
                 .join("\n");
             return self.retry(node, card, &format!("The proof commands failed:\n{report}"));
         }
-        if !self.supervised(node.id) {
-            if let Some((spent, limit)) = self.budget_use(node) {
-                if spent * 5.0 >= limit * 4.0 {
-                    let event = SupervisorEvent::BudgetAt80 {
-                        spent_usd: format!("{spent:.2}"),
-                        limit_usd: format!("{limit:.2}"),
-                    };
-                    return self.call_supervisor(node, &card.id, event, "Budget at 80 %");
-                }
-            }
+        if !self.supervised(node.id)
+            && let Some((spent, limit)) = self.budget_use(node)
+            && spent * 5.0 >= limit * 4.0
+        {
+            let event = SupervisorEvent::BudgetAt80 {
+                spent_usd: format!("{spent:.2}"),
+                limit_usd: format!("{limit:.2}"),
+            };
+            return self.call_supervisor(node, &card.id, event, "Budget at 80 %");
         }
         let base = review::merge_base(&worktree).unwrap_or_else(|| review::BASE.to_owned());
         if let Some(command) = review::first_failing(&self.mechanics.proofs(&base), &worktree) {

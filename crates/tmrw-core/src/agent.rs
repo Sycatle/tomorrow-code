@@ -37,10 +37,10 @@ use crate::outputs::{OutputRoom, ToolOutputs};
 use crate::pace::{Pacer, Wrap};
 use crate::parking::Parking;
 use crate::planb::PlanB;
+use crate::postmortem::{Failure as StepFailure, Postmortem};
 use crate::queue::{Delivery, PromptQueue, Sent};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
-use crate::postmortem::{Failure as StepFailure, Postmortem};
 use crate::route::{RouteCell, RouteDecision, StepEnd, StepLog};
 use crate::router::{Cooldown, Occupation, Router, RouterMode, Situation};
 use crate::signals::{self, DeferredBrief, RouterSignals};
@@ -3169,7 +3169,9 @@ impl Session {
     /// the memory, each one told to the journal.
     async fn conclude_postmortem(&mut self) {
         if let (Some((postmortem, judge)), Some(journal)) = (&self.postmortem, &self.journal) {
-            postmortem.conclude(judge.as_ref(), &self.id, journal.as_ref()).await;
+            postmortem
+                .conclude(judge.as_ref(), &self.id, journal.as_ref())
+                .await;
         }
     }
 
