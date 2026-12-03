@@ -156,6 +156,15 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         Err("the journal is not available".to_owned())
     }
 
+    /// The cockpit (`/cockpit`): to decide, in progress, delivered, cost, progress by objective,
+    /// cache hit rate and the digest since the last visit, as lines of text.
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn cockpit(&self) -> Result<String, String> {
+        Err("the journal is not available".to_owned())
+    }
+
     /// A new read-only link to the session, or, with `revoke`, the revocation of its links.
     ///
     /// # Errors

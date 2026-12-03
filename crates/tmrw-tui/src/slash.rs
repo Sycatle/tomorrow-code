@@ -52,6 +52,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Fork,
     &Cost,
     &Stats,
+    &Cockpit,
     &Usage,
     &RateLimitOptions,
     &Insights,
@@ -2132,6 +2133,29 @@ impl SlashCommand for Stats {
         match host.stats(days) {
             Ok(text) => app.notice(Level::Info, text),
             Err(message) => app.notice(Level::Error, format!("/stats failed: {message}")),
+        }
+    }
+}
+
+/// `/cockpit` shows what waits for a decision, what runs, what was delivered and what it cost.
+struct Cockpit;
+
+impl SlashCommand for Cockpit {
+    fn name(&self) -> &'static str {
+        "cockpit"
+    }
+
+    fn summary(&self) -> &'static str {
+        "to decide, in progress, delivered, cost, progress by objective, and the digest since your last visit"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let Some(host) = app.host() else {
+            return;
+        };
+        match host.cockpit() {
+            Ok(text) => app.notice(Level::Info, text),
+            Err(message) => app.notice(Level::Error, format!("/cockpit failed: {message}")),
         }
     }
 }

@@ -12,6 +12,7 @@ mod agent_files;
 mod agent_worktree;
 mod cache_ttl;
 mod cd;
+mod cockpit;
 mod channel_inbox;
 mod checkout;
 pub(crate) mod code_mode;

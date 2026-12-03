@@ -858,6 +858,32 @@ impl SessionHost for Switcher {
         ))
     }
 
+    fn cockpit(&self) -> Result<String, String> {
+        let journal = Journal::open(&self.inner.journal)
+            .map_err(|error| format!("cannot open the journal: {error}"))?;
+        let cockpit = super::cockpit::Cockpit::read(&journal)?;
+        let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
+        let paths = crate::daemon::DaemonPaths::from_dirs(&dirs, None);
+        let params = serde_json::json!({ "client": "tui" });
+        // The screen runs inside a runtime: the call goes through the daemon on its own thread.
+        let digest = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| error.to_string())?
+                .block_on(crate::daemon::sessions::call(
+                    &paths,
+                    crate::daemon::protocol::WORK_VISIT,
+                    params,
+                ))
+        })
+        .join()
+        .ok()
+        .and_then(Result::ok)
+        .map(|answer| answer["digest"].clone());
+        Ok(cockpit.render(&journal, digest.as_ref()))
+    }
+
     fn share(&self, session_id: &str, revoke: bool) -> Result<String, String> {
         let journal = Journal::open(&self.inner.journal)
             .map_err(|error| format!("cannot open the journal: {error}"))?;
