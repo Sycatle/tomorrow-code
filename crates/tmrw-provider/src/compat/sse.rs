@@ -23,8 +23,46 @@ pub(crate) struct Decoder {
     finish: Option<String>,
     usage: Usage,
     done: bool,
+    /// Where the inline tags of a small model put the text being read.
+    inline: Inline,
+    /// The end of the content that may be the start of a tag, kept until the next chunk.
+    held: String,
+    /// The body of the `<tool_call>` being read.
+    written_call: String,
     /// Anything at all came from the server: a stream that ends with nothing is an error.
     seen: bool,
+}
+
+/// What the content stream is inside of: local models write `<think>…</think>` and
+/// `<tool_call>{…}</tool_call>` in the text.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Inline {
+    #[default]
+    Text,
+    Think,
+    ToolCall,
+}
+
+impl Inline {
+    const TAGS: [(&'static str, Inline); 2] = [
+        ("<think>", Inline::Think),
+        ("<tool_call>", Inline::ToolCall),
+    ];
+
+    fn close(self) -> &'static str {
+        match self {
+            Inline::Think => "</think>",
+            _ => "</tool_call>",
+        }
+    }
+}
+
+/// The length of the longest suffix of `text` that starts `tag`.
+fn partial_tag(text: &str, tag: &str) -> usize {
+    (1..tag.len().min(text.len() + 1))
+        .rev()
+        .find(|&len| text.is_char_boundary(text.len() - len) && tag.starts_with(&text[text.len() - len..]))
+        .unwrap_or(0)
 }
 
 #[derive(Default)]
@@ -45,8 +83,8 @@ impl Decoder {
 
     fn delta(&mut self, delta: &Value, events: &mut Vec<StreamEvent>) {
         if let Some(text) = delta["content"].as_str().filter(|text| !text.is_empty()) {
-            self.text.push_str(text);
-            events.push(StreamEvent::TextDelta { text: text.into() });
+            self.held.push_str(text);
+            self.read_inline(false, events);
         }
         let reasoning = ["reasoning_content", "reasoning"]
             .iter()
@@ -57,6 +95,93 @@ impl Decoder {
         for call in delta["tool_calls"].as_array().into_iter().flatten() {
             self.call(call);
         }
+    }
+
+    /// Splits the held content into text, thinking and written tool calls. At the end of the
+    /// stream (`last`) what is held is no tag any more and goes out as it is.
+    fn read_inline(&mut self, last: bool, events: &mut Vec<StreamEvent>) {
+        loop {
+            let held = std::mem::take(&mut self.held);
+            let (tags, end): (Vec<(&str, Inline)>, Option<&str>) = match self.inline {
+                Inline::Text => (Inline::TAGS.to_vec(), None),
+                mode => (Vec::new(), Some(mode.close())),
+            };
+            let found = match end {
+                Some(close) => held.find(close).map(|at| (at, close.len(), Inline::Text)),
+                None => tags
+                    .iter()
+                    .filter_map(|&(tag, mode)| held.find(tag).map(|at| (at, tag.len(), mode)))
+                    .min_by_key(|(at, ..)| *at),
+            };
+            let (body, rest, next) = match found {
+                Some((at, len, next)) => (&held[..at], &held[at + len..], Some(next)),
+                None => {
+                    let keep = match last {
+                        true => 0,
+                        false => match end {
+                            Some(close) => partial_tag(&held, close),
+                            None => tags
+                                .iter()
+                                .map(|(tag, _)| partial_tag(&held, tag))
+                                .max()
+                                .unwrap_or(0),
+                        },
+                    };
+                    let split = held.len() - keep;
+                    (&held[..split], &held[split..], None)
+                }
+            };
+            self.emit_inline(body, events);
+            let closed = next.is_some();
+            if let Some(next) = next {
+                if self.inline == Inline::ToolCall {
+                    self.finish_written_call();
+                }
+                self.inline = next;
+            }
+            self.held = rest.into();
+            if !closed || self.held.is_empty() {
+                if last && self.inline == Inline::ToolCall {
+                    self.finish_written_call();
+                }
+                return;
+            }
+        }
+    }
+
+    fn emit_inline(&mut self, body: &str, events: &mut Vec<StreamEvent>) {
+        if body.is_empty() {
+            return;
+        }
+        match self.inline {
+            Inline::Text => {
+                self.text.push_str(body);
+                events.push(StreamEvent::TextDelta { text: body.into() });
+            }
+            Inline::Think => events.push(StreamEvent::ThinkingDelta { text: body.into() }),
+            Inline::ToolCall => self.written_call.push_str(body),
+        }
+    }
+
+    /// Turns the written `{"name": …, "arguments": {…}}` into a call; a body that is no JSON
+    /// object with a name stays as text, as the model wrote it.
+    fn finish_written_call(&mut self) {
+        let body = std::mem::take(&mut self.written_call);
+        let parsed = repair::parse_arguments(body.trim()).filter(|value| value["name"].is_string());
+        let Some(value) = parsed else {
+            self.text.push_str(&body);
+            return;
+        };
+        self.calls.push(Call {
+            index: self.calls.iter().map(|call| call.index + 1).max().unwrap_or(0),
+            id: String::new(),
+            name: value["name"].as_str().unwrap_or_default().into(),
+            arguments: match &value["arguments"] {
+                Value::String(text) => text.clone(),
+                Value::Null => value["parameters"].to_string(),
+                arguments => arguments.to_string(),
+            },
+        });
     }
 
     /// Adds a fragment to the call it belongs to: the last one of the same `index`, unless the
@@ -104,6 +229,8 @@ impl Decoder {
             });
         }
         self.done = true;
+        let mut events = Vec::new();
+        self.read_inline(true, &mut events);
         let mut content = Vec::new();
         if !self.text.is_empty() {
             content.push(ContentBlock::text(std::mem::take(&mut self.text)));
@@ -135,14 +262,15 @@ impl Decoder {
             _ if has_call => StopReason::ToolUse,
             _ => StopReason::EndTurn,
         };
-        Ok(vec![StreamEvent::MessageDone {
+        events.push(StreamEvent::MessageDone {
             message: Message {
                 role: Role::Assistant,
                 content,
             },
             usage: self.usage,
             stop_reason,
-        }])
+        });
+        Ok(events)
     }
 }
 

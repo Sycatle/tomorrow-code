@@ -1414,7 +1414,11 @@ fn items(message: &Message, updates: bool) -> Vec<Value> {
                     "type": "function_call",
                     "call_id": id,
                     "name": name,
-                    "arguments": input.to_string(),
+                    // The API refuses a call with no arguments: `{}` stands for them.
+                    "arguments": match input {
+                        serde_json::Value::Null => "{}".into(),
+                        input => input.to_string(),
+                    },
                 }));
             }
             ContentBlock::ToolResult {

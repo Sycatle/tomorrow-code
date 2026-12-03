@@ -46,6 +46,8 @@ pub struct Endpoint {
     pub local: bool,
     /// An Ollama server: `/api/show` tells the context window of a model.
     pub ollama: bool,
+    /// An LM Studio server: its REST API tells the context a model is loaded with.
+    pub lmstudio: bool,
     /// The server caches the prompt prefix by itself and says so in its usage.
     pub cache: bool,
     /// The server wants tool call ids of nine letters and digits (Mistral).
@@ -94,6 +96,7 @@ fn presets() -> Vec<Endpoint> {
             name: "lmstudio".into(),
             base_url: "http://localhost:1234/v1".into(),
             local: true,
+            lmstudio: true,
             ..Endpoint::default()
         },
     ]
@@ -210,25 +213,32 @@ impl CompatProvider {
     /// request then reports the problem.
     pub async fn probe(&self, model: &str) -> Option<Probed> {
         let (endpoint, name) = self.inner.resolve(model).ok()?;
-        if !endpoint.ollama {
+        if !endpoint.ollama && !endpoint.lmstudio {
             return None;
         }
         let base = endpoint.base_url.trim_end_matches('/');
         let origin = base.strip_suffix("/v1").unwrap_or(base);
-        let response = self
-            .inner
-            .http
-            .post(format!("{origin}/api/show"))
+        let request = match endpoint.lmstudio {
+            true => self.inner.http.get(format!("{origin}/api/v0/models/{name}")),
+            false => self
+                .inner
+                .http
+                .post(format!("{origin}/api/show"))
+                .header("content-type", "application/json")
+                .body(json!({ "model": name }).to_string()),
+        };
+        let response = request
             .timeout(Duration::from_secs(5))
-            .header("content-type", "application/json")
-            .body(json!({ "model": name }).to_string())
             .send()
             .await
             .ok()?
             .error_for_status()
             .ok()?;
         let show: Value = serde_json::from_str(&response.text().await.ok()?).ok()?;
-        let probed = read_show(&show);
+        let probed = match endpoint.lmstudio {
+            true => read_lmstudio(&show),
+            false => read_show(&show),
+        };
         self.inner
             .probed
             .lock()
@@ -241,6 +251,22 @@ impl CompatProvider {
 impl Default for CompatProvider {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The reply of LM Studio's `/api/v0/models/<id>`: `loaded_context_length` is the context the
+/// model is loaded with, `max_context_length` the one it could hold, `capabilities` lists
+/// `tool_use`.
+fn read_lmstudio(model: &Value) -> Probed {
+    Probed {
+        context: model["loaded_context_length"]
+            .as_u64()
+            .or(model["max_context_length"].as_u64()),
+        num_ctx_set: true,
+        tools: model["capabilities"]
+            .as_array()
+            .map(|all| all.iter().any(|name| name == "tool_use")),
+        vision: model["type"].as_str().map(|kind| kind == "vlm"),
     }
 }
 
