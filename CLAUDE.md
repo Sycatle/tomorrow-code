@@ -10,7 +10,7 @@ Conception : tout le code suit l'ADR 0017 (objet, SOLID, encapsulation) ; un age
 cargo fmt --all --check
 nice cargo clippy -p <crates du diff> -p tmrw --all-targets -- -D warnings       # avant chaque PR
 nice cargo clippy --workspace --all-targets -- -D warnings                       # une fois par lot de fusions
-nice cargo test -p <crates du diff> -p tmrw --no-fail-fast -- --test-threads=4   # avant chaque PR
+nice cargo nextest run -p <crates du diff> --no-fail-fast                       # avant chaque PR (+ -p tmrw, voir plus bas)
 nice cargo test --workspace --no-fail-fast -- --test-threads=4                   # une fois par lot de fusions
 bench/perf.sh                                                                    # une fois par lot de fusions
 pnpm -C web/app check && git diff --exit-code web/app/src/gen  # si web/ ou tmrw-web-types change
@@ -18,8 +18,9 @@ pnpm -C web/app check && git diff --exit-code web/app/src/gen  # si web/ ou tmrw
 
 Build : `mold` et `clang` sont requis (`.cargo/config.toml`) ; le profil dev ne garde que les numéros de ligne.
 
-Pas de CI GitHub : la garde de fusion est locale (décision du 2026-12-02). Par PR : fmt, clippy et tests des crates
-touchées et de `tmrw`, relecture ADR 0017 du diff seul. Par lot de fusions : clippy du workspace, suite complète et `perf.sh`. Les
+Pas de CI GitHub : la garde de fusion est locale (décision du 2026-12-02). Par PR : fmt, clippy des crates touchées et
+de `tmrw`, nextest des crates touchées, relecture ADR 0017 du diff seul. Les tests de `tmrw` ne s'y ajoutent que si le
+diff touche `crates/tmrw` ou si un texte, une valeur ou un champ changé est cité par `git grep` dans `crates/tmrw/tests`. Par lot de fusions : clippy du workspace, suite complète et `perf.sh`. Les
 commandes lourdes passent sous `nice`, sans limiter `-j`.
 
 ## Méthode de travail (systématique)
@@ -27,6 +28,8 @@ commandes lourdes passent sous `nice`, sans limiter `-j`.
 - **Slots :** 4 lots en parallèle au plus, dans 4 worktrees permanents `~/.cache/tmrw-work/slot-{1..4}`, réutilisés
   d'un lot à l'autre (`git switch -c <branche> origin/main`) : l'incrémental reste chaud. Il grossit à chaque
   branche : après une fusion, `cargo clean` si `target` dépasse 20 Go (4 slots à 24 Go ont rempli le disque).
+- **Attente :** jamais de boucle `until pgrep -f …` : le motif se trouve dans la boucle elle-même, qui ne s'arrête
+  jamais (28 boucles mortes le 2026-12-03). Lancer la commande en arrière-plan et attendre sa notification.
 - **Lot :** une section de `docs/parity.md` ; l'agent du lot code, fait relire son diff contre l'ADR 0017 par un
   sous-agent, corrige, se remet sur `origin/main`, passe la garde de PR et fusionne (squash) lui-même.
 - **Matrice :** une PR ne touche que ses lignes ; les totaux sortent de `docs/parity-totals.sh`.
