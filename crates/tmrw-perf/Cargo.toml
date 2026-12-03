@@ -16,6 +16,7 @@ name = "hot_paths"
 harness = false
 
 [dependencies]
+async-trait.workspace = true
 clap.workspace = true
 futures.workspace = true
 perf-event2.workspace = true
@@ -28,7 +29,9 @@ tmrw-policy.workspace = true
 tmrw-provider = { workspace = true, features = ["bench"] }
 tmrw-store.workspace = true
 tmrw-tools.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tmrw-web.workspace = true
+tmrw-web-types.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 
 [dev-dependencies]
 divan.workspace = true

@@ -13,7 +13,7 @@ use tmrw_perf::instr::Instructions;
 use tmrw_perf::report::{
     FirstInput, Meta, Report, SCHEMA, Status, compare, render_hot, render_rows, render_summary,
 };
-use tmrw_perf::{hot, load};
+use tmrw_perf::{hot, load, web};
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
@@ -58,6 +58,9 @@ enum Command {
         #[arg(long)]
         turns: usize,
     },
+    /// One measure of the web server in this process; run by the others, which read its JSON
+    #[command(hide = true)]
+    WebPoint,
 }
 
 #[derive(Args, Clone)]
@@ -104,6 +107,14 @@ fn run(command: Command) -> Result<ExitCode, String> {
             println!(
                 "{}",
                 serde_json::to_string(&point).map_err(|error| error.to_string())?
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::WebPoint => {
+            let footprint = web::run_point()?;
+            println!(
+                "{}",
+                serde_json::to_string(&footprint).map_err(|error| error.to_string())?
             );
             Ok(ExitCode::SUCCESS)
         }
@@ -199,6 +210,8 @@ fn collect(measure: &Measure) -> Result<Report, String> {
             eprintln!("{line}");
         },
     )?;
+    eprintln!("web server");
+    let web = web::run_points(measure.runs)?;
     eprintln!("micro-benches");
     let micro = hot::run_all()?;
     let peaks = hot::peaks();
@@ -215,6 +228,7 @@ fn collect(measure: &Measure) -> Result<Report, String> {
         load,
         micro,
         peaks,
+        web: Some(web),
         not_measurable: not_measurable(),
         known_misses: Default::default(),
     })

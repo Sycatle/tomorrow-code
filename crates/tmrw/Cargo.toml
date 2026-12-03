@@ -11,6 +11,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Embeds the built web client (`pnpm -C web/app build` first). Without it the daemon serves a page
+# that says how to build it, so `cargo build` never needs Node.
+web = ["tmrw-web/front"]
+
 [dependencies]
 clap.workspace = true
 clap_complete.workspace = true
@@ -37,6 +42,7 @@ tmrw-sandbox.workspace = true
 tmrw-store.workspace = true
 tmrw-tools.workspace = true
 tmrw-tui.workspace = true
+tmrw-web.workspace = true
 tmrw-work.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing.workspace = true

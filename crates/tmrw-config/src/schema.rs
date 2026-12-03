@@ -453,7 +453,7 @@ const USER: &[ScopeKind] = &[ScopeKind::User];
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 12] = [
+static SETTINGS: [Setting; 13] = [
     Setting::new(
         "account",
         Group::Accounts,
@@ -653,6 +653,23 @@ static SETTINGS: [Setting; 12] = [
             "Key → action, for example `{ \"ctrl+e\": \"chat:lineEnd\", \"ctrl+d\": null }` \
              (`null` frees the key). Same action names as Claude Code's `keybindings.json`, which \
              is read too; these settings override it. Read at the next start.",
+        ),
+    ),
+    Setting::new(
+        "web",
+        Group::Interface,
+        Kind::Section,
+        USER,
+        Localized::new("Client web", "Web client"),
+        Localized::new(
+            "Serveur web du daemon, sur 127.0.0.1 seulement. `port` (7420 par défaut) reste fixe \
+             pour garder l'origine de la PWA et de ses cookies ; `allowedHosts` ajoute des noms \
+             d'hôte admis en plus de `localhost` et `127.0.0.1`, comme le nom Tailscale de la \
+             machine. Utilisateur seulement : un dépôt ne l'ouvre jamais.",
+            "Web server of the daemon, on 127.0.0.1 only. `port` (7420 by default) stays fixed to \
+             keep the origin of the PWA and of its cookies; `allowedHosts` admits host names \
+             besides `localhost` and `127.0.0.1`, such as the Tailscale name of the machine. User \
+             only: a repository never opens it.",
         ),
     ),
 ];

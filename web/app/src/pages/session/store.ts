@@ -45,6 +45,7 @@ export function createSessionDetail(id: () => string) {
         );
         source.onopen = () => setConnected(true);
         source.onerror = () => setConnected(false);
+        source.addEventListener("resync", () => void start());
         source.onmessage = (e) => {
           const delta: DetailDelta = JSON.parse(e.data);
           let ok = true;

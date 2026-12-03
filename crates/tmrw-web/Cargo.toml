@@ -1,0 +1,36 @@
+[package]
+name = "tmrw-web"
+description = "Web server of the daemon: axum, embedded front, snapshot and numbered deltas over SSE"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Embeds `web/app/dist`, compressed in brotli at build. Without it, or with an empty `dist`, every
+# page says how to build the front: `cargo build` never needs Node.
+front = []
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+brotli-decompressor.workspace = true
+bytes.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tmrw-web-types.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "sync", "macros"] }
+tracing.workspace = true
+
+[build-dependencies]
+brotli.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }

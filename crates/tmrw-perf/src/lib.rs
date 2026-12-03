@@ -10,6 +10,7 @@
 //! - [`load`]: N sessions resumed with T turns of history, then one live turn each;
 //! - [`hot`]: request preparation, journal append and SSE decoding;
 //! - [`report`]: the JSON report, the targets, the tolerance and the comparison;
+//! - [`web`]: the memory of the web server, idle and per connected client;
 //! - [`alloc`]: the counting allocator both benches read.
 
 pub mod alloc;
@@ -17,4 +18,5 @@ pub mod hot;
 pub mod instr;
 pub mod load;
 pub mod report;
+pub mod web;
 pub mod workload;

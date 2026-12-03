@@ -173,6 +173,53 @@ pub struct KeepaliveSettings {
     pub max_pings: Option<u64>,
 }
 
+/// `web` of the user file: the web server of the daemon. A field left out keeps its default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WebSettings {
+    pub port: Option<u16>,
+    /// Host names admitted besides `localhost` and `127.0.0.1` (`allowedHosts`).
+    pub allowed_hosts: Vec<String>,
+}
+
+impl WebSettings {
+    fn from_value(file: &Path, value: &Value) -> Result<Self, ConfigError> {
+        let invalid = |field: &str, expected| ConfigError::Context {
+            file: file.into(),
+            field: field.to_owned(),
+            expected,
+        };
+        let section = match &value["web"] {
+            Value::Null => return Ok(Self::default()),
+            Value::Object(section) => section,
+            _ => return Err(invalid("web", "an object")),
+        };
+        let port = match section.get("port") {
+            None | Some(Value::Null) => None,
+            Some(port) => Some(
+                port.as_u64()
+                    .and_then(|port| u16::try_from(port).ok())
+                    .filter(|port| *port > 0)
+                    .ok_or_else(|| invalid("web.port", "a port from 1 to 65535"))?,
+            ),
+        };
+        let allowed_hosts = match section.get("allowedHosts") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(hosts)) => hosts
+                .iter()
+                .map(|host| match host {
+                    Value::String(host) if !host.trim().is_empty() => Ok(host.trim().to_owned()),
+                    _ => Err(invalid("web.allowedHosts", "a list of host names")),
+                })
+                .collect::<Result<_, _>>()?,
+            Some(_) => return Err(invalid("web.allowedHosts", "a list of host names")),
+        };
+        Ok(Self {
+            port,
+            allowed_hosts,
+        })
+    }
+}
+
 /// The `context` settings besides `tool_output` (ADR 0018). A field left out keeps its default.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ContextSettings {
@@ -390,6 +437,7 @@ struct Settings {
     endpoints: Result<Vec<Endpoint>, ConfigError>,
     tool_output: Result<ToolOutputSettings, ConfigError>,
     context: Result<ContextSettings, ConfigError>,
+    web: Result<WebSettings, ConfigError>,
 }
 
 impl Settings {
@@ -404,6 +452,7 @@ impl Settings {
             endpoints: Self::endpoints_from(file, &value["endpoints"]),
             tool_output: ToolOutputSettings::from_value(file, value),
             context: ContextSettings::from_value(file, value),
+            web: WebSettings::from_value(file, value),
         }
     }
 
@@ -529,6 +578,8 @@ pub(crate) fn project_file(cwd: &Path) -> PathBuf {
 pub struct Config {
     /// By priority: the project files first.
     layers: Vec<Layer>,
+    /// The last layer is the user file.
+    user: bool,
     warnings: Vec<String>,
 }
 
@@ -551,9 +602,23 @@ impl Config {
             }
             files.extend([project.local, project.shared, project.legacy]);
         }
-        files.push(user_dir.join(FILE));
-        let layers = files.iter().filter_map(|file| Layer::read(file)).collect();
-        Self { layers, warnings }
+        let mut layers: Vec<Layer> = files.iter().filter_map(|file| Layer::read(file)).collect();
+        let user = Layer::read(&user_dir.join(FILE));
+        let has_user = user.is_some();
+        layers.extend(user);
+        Self {
+            layers,
+            user: has_user,
+            warnings,
+        }
+    }
+
+    /// The web server of the daemon, from the user file only: a repository never opens it.
+    pub fn web(&self) -> Result<WebSettings, &ConfigError> {
+        match self.layers.last().filter(|_| self.user) {
+            None => Ok(WebSettings::default()),
+            Some(layer) => layer.settings()?.web.as_ref().cloned(),
+        }
     }
 
     /// What the person should know about the files read: a `tmrw.jsonc` that sits where it no

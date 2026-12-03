@@ -12,7 +12,12 @@ publish = false
 
 [workspace.dependencies]
 async-trait = "0.1.89"
+# The web server of the daemon, on the runtime of the core; only what it serves.
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.23.1"
+# The front compressed at build, decompressed only for a client without `br`.
+brotli = "8.0.4"
+brotli-decompressor = "5.0.3"
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive"] }
 clap_complete = "4.6.12"
@@ -76,6 +81,8 @@ tmrw-sandbox = { path = "crates/tmrw-sandbox" }
 tmrw-store = { path = "crates/tmrw-store" }
 tmrw-tools = { path = "crates/tmrw-tools" }
 tmrw-tui = { path = "crates/tmrw-tui" }
+tmrw-web = { path = "crates/tmrw-web" }
+tmrw-web-types = { path = "crates/tmrw-web-types" }
 tmrw-work = { path = "crates/tmrw-work" }
 tokio = "1.54.1"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }

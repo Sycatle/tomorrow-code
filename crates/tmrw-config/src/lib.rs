@@ -12,7 +12,7 @@ mod tuning;
 
 pub use config::{
     AutocompactSetting, Config, ConfigError, ContextSettings, KeepaliveSettings, PriceSettings,
-    RelaySettings, ToolOutputSettings, project_root,
+    RelaySettings, ToolOutputSettings, WebSettings, project_root,
 };
 pub use dirs::{Dirs, NoHome};
 pub use jsonc::to_json as jsonc_to_json;

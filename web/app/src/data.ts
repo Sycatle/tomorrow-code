@@ -77,6 +77,8 @@ function openStream(): void {
   source = new EventSource(`/api/events?since=${state.seq}`);
   source.onopen = () => setConnected(true);
   source.onerror = () => setConnected(false);
+  // The daemon no longer holds our `seq`: start over from a snapshot.
+  source.addEventListener("resync", () => void start());
   source.onmessage = (e) => {
     const delta: Delta = JSON.parse(e.data);
     let ok = true;

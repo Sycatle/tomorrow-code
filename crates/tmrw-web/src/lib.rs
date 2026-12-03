@@ -1,0 +1,14 @@
+//! The web server of the daemon (spec 2-web § 1, ADR 0002): axum on the runtime of the core, the
+//! front embedded in the binary, the state of a page as a snapshot then numbered deltas over SSE,
+//! commands in POST. It listens on 127.0.0.1 only, on a fixed port so that the origin of the PWA and
+//! of its cookies stays the same, and admits only requests whose `Host` and `Origin` name it.
+
+mod assets;
+mod backend;
+mod gate;
+mod outbox;
+mod server;
+mod sse;
+
+pub use backend::{Backend, Follow, Rejected};
+pub use server::{DEFAULT_PORT, WebServer, WebSettings};

@@ -1,0 +1,58 @@
+//! What the server asks of the daemon: the state of a page, its deltas from a `seq`, and the
+//! execution of a command. The daemon implements it on its registry of sessions; the tests on a
+//! fake.
+
+use std::fmt;
+
+use async_trait::async_trait;
+use tmrw_web_types::{Command, Delta, DetailDelta, Reply, SessionDetail, Snapshot};
+use tokio::sync::broadcast;
+
+/// The deltas a client missed since its `seq`, then the live ones.
+pub enum Follow<D> {
+    /// The deltas after `since` that the backend still holds, in order, then the live feed. The
+    /// two may overlap: the server drops what it already sent.
+    From {
+        missed: Vec<D>,
+        live: broadcast::Receiver<D>,
+    },
+    /// `since` is older than what the backend keeps: the client starts over from a snapshot.
+    Lost,
+}
+
+/// A command the backend refused, with why, for the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejected(String);
+
+impl Rejected {
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self(reason.into())
+    }
+}
+
+impl fmt::Display for Rejected {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Rejected {}
+
+#[async_trait]
+pub trait Backend: Send + Sync + 'static {
+    /// The Vue at its current `seq`.
+    fn snapshot(&self) -> Snapshot;
+
+    /// The deltas of the Vue after `since`; with no `since`, the live ones only.
+    fn follow(&self, since: Option<u64>) -> Follow<Delta>;
+
+    /// One session at its current `seq`; `None` for an unknown session.
+    fn session(&self, id: &str) -> Option<SessionDetail>;
+
+    /// The deltas of one session after `since`; `None` for an unknown session.
+    fn follow_session(&self, id: &str, since: Option<u64>) -> Option<Follow<DetailDelta>>;
+
+    /// Runs a command; a reply when it answers in place (`Reply`), `None` when its effect comes
+    /// back as deltas.
+    async fn execute(&self, command: Command) -> Result<Option<Reply>, Rejected>;
+}

@@ -23,6 +23,7 @@ use tmrw::bench::perf::Perf;
 
 use crate::hot::{Micro, Peak};
 use crate::load::Point;
+use crate::web::WebFootprint;
 
 /// Spec target: first input of `tmrw -p`, in ms.
 pub const TARGET_START_MS: f64 = 50.0;
@@ -37,6 +38,11 @@ pub const TARGET_PEAK_RATIO: f64 = 1.5;
 /// Target: the heap peak of the concurrent turns of a load point, as a multiple of what that many
 /// solo turns peak at side by side (`sessions` x `solo_turn_peak_heap_kib`).
 pub const TARGET_CONCURRENT_PEAK_RATIO: f64 = 1.5;
+
+/// Spec target (2-web § 1): what the idle web server adds to the daemon, in KiB.
+pub const TARGET_WEB_IDLE_KIB: f64 = 2.0 * 1024.0;
+/// Spec target (2-web § 1): what one connected web client costs, in KiB.
+pub const TARGET_WEB_CLIENT_KIB: f64 = 256.0;
 
 /// Format version of the report; the committed baseline must match it.
 pub const SCHEMA: u32 = 2;
@@ -57,6 +63,9 @@ pub struct Report {
     /// The memory a first request holds, per adapter.
     #[serde(default)]
     pub peaks: Vec<Peak>,
+    /// The web server's memory, idle and per client.
+    #[serde(default)]
+    pub web: Option<WebFootprint>,
     /// What the current architecture cannot measure yet, and why.
     #[serde(default)]
     pub not_measurable: Vec<String>,
@@ -243,6 +252,20 @@ impl Report {
                 micro.bytes as f64,
                 Unit::Count,
                 None,
+            );
+        }
+        if let Some(web) = &self.web {
+            push(
+                "web.idle_server_kib".into(),
+                web.idle_server_kib,
+                Unit::Kib,
+                Some(TARGET_WEB_IDLE_KIB),
+            );
+            push(
+                "web.client_kib".into(),
+                web.client_kib,
+                Unit::Kib,
+                Some(TARGET_WEB_CLIENT_KIB),
             );
         }
         for peak in &self.peaks {
@@ -432,6 +455,13 @@ pub fn render_summary(report: &Report) -> String {
             TARGET_IDLE_KIB
         );
     }
+    if let Some(web) = &report.web {
+        let _ = writeln!(
+            out,
+            "web server: {:.0} KiB idle, {:.0} KiB per client (targets {} KiB, {} KiB)",
+            web.idle_server_kib, web.client_kib, TARGET_WEB_IDLE_KIB, TARGET_WEB_CLIENT_KIB
+        );
+    }
     let _ = writeln!(
         out,
         "\nMemory per session (RssAnon growth / sessions), by turns of history:"
@@ -536,6 +566,7 @@ mod tests {
                 bytes: 0,
             }],
             peaks: Vec::new(),
+            web: None,
             not_measurable: Vec::new(),
             known_misses: BTreeMap::new(),
         }
