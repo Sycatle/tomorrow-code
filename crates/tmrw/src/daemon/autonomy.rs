@@ -33,7 +33,6 @@ use super::review::{self, ATTEMPTS, Verdict};
 const BEAT: Duration = Duration::from_secs(5);
 /// The provider whose windows pace the engine.
 /// The model of the planner sessions: the strong one.
-const PLANNER_MODEL: &str = "opus";
 /// The model of the supervisor sessions.
 const SUPERVISOR_MODEL: &str = "opus";
 /// The title of a supervision node starts with this, then the id of the PR node it looks at.
@@ -62,6 +61,8 @@ pub(super) struct Executor {
     federation: Federation,
     /// The fast guard profile: a node whose proofs are green merges without the cold reviewer.
     fast: bool,
+    /// The model of each role of the engine.
+    models: tmrw_core::RoleModels,
 }
 
 impl Executor {
@@ -123,6 +124,7 @@ impl Executor {
             mechanics,
             federation,
             fast: true,
+            models: tmrw_core::RoleModels::default(),
         }
     }
 
@@ -1012,7 +1014,7 @@ impl Executor {
             args.extend([
                 "-p".to_owned(),
                 "--model".to_owned(),
-                PLANNER_MODEL.to_owned(),
+                self.models.tier(tmrw_core::Role::Planner, 0).model,
                 "--json-schema".to_owned(),
                 GoalPlan::schema().to_string(),
                 "-o".to_owned(),
@@ -1040,11 +1042,10 @@ impl Executor {
                 ]);
             }
             NodeKind::Pr => {
-                if let Ok(model) =
+                let model =
                     std::fs::read_to_string(review::side_file(&self.journal, "model", node.id.0))
-                {
-                    args.extend(["--model".to_owned(), model]);
-                }
+                        .unwrap_or_else(|_| self.models.tier(tmrw_core::Role::Executor, 0).model);
+                args.extend(["--model".to_owned(), model]);
                 prompt = self.executor_prompt(node, &cwd);
             }
             NodeKind::Review => {

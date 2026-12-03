@@ -81,7 +81,7 @@ impl<'a> Planning<'a> {
                 .collect();
             let id = self.graph.add(NewNode {
                 kind: NodeKind::Pr,
-                title: format!("{}\n\n{}", pr.title, pr.scope),
+                title: tmrw_core::NodeCard::of(pr).as_str().to_owned(),
                 ticket: Some(mission.to_owned()),
                 depends_on,
                 branch: None,
