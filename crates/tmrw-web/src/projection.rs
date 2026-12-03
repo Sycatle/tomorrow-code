@@ -511,6 +511,15 @@ impl SessionProjection {
                 ),
                 out,
             ),
+            Event::TaskEstimated {
+                announcement,
+                over_budget,
+                ..
+            } => self.notice(
+                if *over_budget { "warn" } else { "info" },
+                announcement.clone(),
+                out,
+            ),
             Event::WorktreesCleaned { count, .. } => {
                 self.notice("info", format!("{count} worktrees du pool purgés"), out)
             }
@@ -1139,11 +1148,11 @@ fn event_session(event: &Event) -> Option<&SessionId> {
                 $(Event::$variant { session_id, .. } => Some(session_id),)*
                 Event::BackgroundResult { session_id, .. }
                 | Event::BackgroundStopped { session_id, .. }
-                | Event::WorktreesCleaned { session_id, .. } => Some(session_id),
+                | Event::WorktreesCleaned { session_id, .. }
+                | Event::TaskEstimated { session_id, .. } => Some(session_id),
                 Event::TaskCreated { .. }
                 | Event::TaskStarted { .. }
                 | Event::TaskFinished { .. }
-                | Event::TaskEstimated { .. }
                 | Event::TaskParked { .. } => None,
             }
         };

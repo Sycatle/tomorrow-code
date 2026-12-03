@@ -1209,8 +1209,18 @@ impl Conversation {
             Event::TaskCreated { .. }
             | Event::TaskStarted { .. }
             | Event::TaskFinished { .. }
-            | Event::TaskEstimated { .. }
             | Event::TaskParked { .. } => {}
+            Event::TaskEstimated {
+                announcement,
+                over_budget,
+                ..
+            } => self.notice(
+                match over_budget {
+                    true => Level::Warning,
+                    false => Level::Info,
+                },
+                announcement.clone(),
+            ),
             // The screen tells it in a notice.
             Event::Subtask { .. } => {}
             // The screen shows them over the conversation, out of it.
