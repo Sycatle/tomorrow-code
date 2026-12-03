@@ -32,6 +32,10 @@ pub fn init(info: &SessionInfo) -> Value {
         "plugins": info.plugins,
         "uuid": crate::session::uuid(),
     });
+    // Claude Code leaves the key out when every plugin loaded.
+    if !info.plugin_errors.is_empty() {
+        line["plugin_errors"] = json!(info.plugin_errors);
+    }
     if !info.mcp_server_errors.is_empty() {
         line["mcp_server_errors"] = json!(info.mcp_server_errors);
     }

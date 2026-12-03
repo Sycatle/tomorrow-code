@@ -137,6 +137,8 @@ pub struct SessionInfo {
     pub slash_commands: Vec<String>,
     /// The plugins loaded, as the `system/init` line lists them.
     pub plugins: Vec<serde_json::Value>,
+    /// The `plugin_errors` of the `system/init` line: the plugins that did not load.
+    pub plugin_errors: Vec<serde_json::Value>,
     /// The output style the settings choose at the start.
     pub output_style: String,
     /// The `additional_directories` of the `system/init` line.
@@ -1000,6 +1002,7 @@ impl Harness {
             skills: skills.skill_names(),
             slash_commands: skills.command_names(),
             plugins: plugins.describe(),
+            plugin_errors: plugins.errors(),
             output_style: style.chosen(),
             additional_directories: add_dir::told_directories(
                 &permissions.additional_directories(),

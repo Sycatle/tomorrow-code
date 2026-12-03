@@ -45,6 +45,48 @@ pub struct PluginSources<'a> {
 #[derive(Debug, Default)]
 pub struct Plugins {
     loaded: Vec<LoadedPlugin>,
+    /// The plugins that did not load: the `plugin_errors` of the `system/init` line.
+    errors: Vec<PluginError>,
+}
+
+/// A plugin that did not load, as the `plugin_errors` of Claude Code's `system/init` line give
+/// it: its source (`name@marketplace`, or `inline[N]` for a `--plugin-dir` entry that did not
+/// load at all, with its `path`), the kind of error and its message.
+#[derive(Debug, Clone)]
+pub struct PluginError {
+    plugin: String,
+    kind: &'static str,
+    message: String,
+    path: Option<PathBuf>,
+}
+
+impl PluginError {
+    fn new(plugin: &str, kind: &'static str, message: String) -> Self {
+        Self {
+            plugin: plugin.to_owned(),
+            kind,
+            message,
+            path: None,
+        }
+    }
+
+    /// The `--plugin-dir` entry that did not load, resolved against the working directory.
+    fn at(mut self, path: &Path) -> Self {
+        self.path = Some(path.to_path_buf());
+        self
+    }
+
+    fn describe(&self) -> Value {
+        let mut line = json!({
+            "plugin": self.plugin,
+            "type": self.kind,
+            "message": self.message,
+        });
+        if let Some(path) = &self.path {
+            line["path"] = path.display().to_string().into();
+        }
+        line
+    }
 }
 
 impl Plugins {
@@ -60,11 +102,13 @@ impl Plugins {
             || std::env::temp_dir().join("tmrw-plugins"),
             |dir| dir.join("plugins"),
         );
+        let mut errors = Vec::new();
         let mut loaded = catalog::inline(
             sources.dirs,
             sources.cwd,
             &plugins_dir.join("data"),
             warnings,
+            &mut errors,
         );
         if sources.config_dir.is_some() {
             let taken = loaded
@@ -73,7 +117,7 @@ impl Plugins {
                 .collect::<HashSet<_>>();
             let choices = Self::choices(sources, trust, warnings);
             let installed = catalog::Installed::new(&plugins_dir, sources.root);
-            loaded.extend(installed.load(&choices, &taken, warnings));
+            loaded.extend(installed.load(&choices, &taken, warnings, &mut errors));
         }
         for plugin in &loaded {
             let data = plugin.hooks_plugin().data();
@@ -85,7 +129,7 @@ impl Plugins {
                 ));
             }
         }
-        Self { loaded }
+        Self { loaded, errors }
     }
 
     /// The plugin choices of the settings files, the least specific first, as far as the folder
@@ -197,6 +241,11 @@ impl Plugins {
     pub fn describe(&self) -> Vec<Value> {
         self.loaded.iter().map(LoadedPlugin::describe).collect()
     }
+
+    /// The `plugin_errors` of the `system/init` line: the plugins that did not load.
+    pub fn errors(&self) -> Vec<Value> {
+        self.errors.iter().map(PluginError::describe).collect()
+    }
 }
 
 /// A plugin the session loads: where it is, its data folder, and its manifest.
@@ -213,18 +262,28 @@ struct LoadedPlugin {
 impl LoadedPlugin {
     /// The plugin `id` at `root`, its data in `data_dir`; `None`, with a warning, when its
     /// manifest cannot be read or its root is not an absolute folder.
-    fn open(id: &str, root: &Path, data_dir: &Path, warnings: &mut Vec<String>) -> Option<Self> {
+    fn open(
+        id: &str,
+        root: &Path,
+        data_dir: &Path,
+        warnings: &mut Vec<String>,
+        errors: &mut Vec<PluginError>,
+    ) -> Option<Self> {
         if !root.is_dir() {
             warnings.push(format!(
                 "plugin {id}: its folder {} is missing",
                 root.display()
             ));
+            let message = format!("Path not found: {}", root.display());
+            errors.push(PluginError::new(id, "path-not-found", message));
             return None;
         }
         let manifest = match read_json(&root.join(".claude-plugin/plugin.json")) {
             Ok(manifest) => manifest.unwrap_or_default(),
             Err(error) => {
                 warnings.push(format!("plugin {id}: {error}"));
+                let message = format!("Manifest parse error: {error}");
+                errors.push(PluginError::new(id, "manifest-parse-error", message));
                 return None;
             }
         };
@@ -232,6 +291,7 @@ impl LoadedPlugin {
             Ok(plugin) => plugin,
             Err(error) => {
                 warnings.push(format!("plugin {id}: {error}"));
+                errors.push(PluginError::new(id, "generic-error", error.to_string()));
                 return None;
             }
         };

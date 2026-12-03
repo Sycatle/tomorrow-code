@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::archive::PluginArchive;
 use super::choices::PluginChoices;
-use super::{LoadedPlugin, read_json};
+use super::{LoadedPlugin, PluginError, read_json};
 
 /// The plugins of `--plugin-dir`: a folder, or a `.zip`, that is a plugin or a folder of plugins
 /// (each child that has a manifest), each named by its manifest, else by its folder.
@@ -17,21 +17,27 @@ pub(super) fn inline(
     cwd: &Path,
     data_dir: &Path,
     warnings: &mut Vec<String>,
+    errors: &mut Vec<PluginError>,
 ) -> Vec<LoadedPlugin> {
     let mut loaded = Vec::new();
-    for dir in dirs {
+    for (index, dir) in dirs.iter().enumerate() {
         let mut dir = cwd.join(dir);
+        let entry = dir.clone();
+        let tag = format!("inline[{index}]");
         if dir.is_file() && PluginArchive::names(&dir) {
             match PluginArchive::folder_of(&dir) {
                 Ok(folder) => dir = folder,
                 Err(error) => {
                     warnings.push(format!("--plugin-dir: {}: {error}", dir.display()));
+                    errors.push(PluginError::new(&tag, "generic-error", error).at(&entry));
                     continue;
                 }
             }
         }
         if !dir.is_dir() {
+            let message = format!("Plugin path not found: {}", dir.display());
             warnings.push(format!("--plugin-dir: Path not found: {}", dir.display()));
+            errors.push(PluginError::new(&tag, "path-not-found", message).at(&entry));
             continue;
         }
         let roots = match has_manifest(&dir) {
@@ -54,7 +60,7 @@ pub(super) fn inline(
                 _ => folder,
             };
             let id = format!("{name}@inline");
-            loaded.extend(LoadedPlugin::open(&id, &root, data_dir, warnings));
+            loaded.extend(LoadedPlugin::open(&id, &root, data_dir, warnings, errors));
         }
     }
     loaded
@@ -102,6 +108,7 @@ impl Installed {
         choices: &PluginChoices,
         taken: &HashSet<String>,
         warnings: &mut Vec<String>,
+        errors: &mut Vec<PluginError>,
     ) -> Vec<LoadedPlugin> {
         let ids = choices
             .ids()
@@ -120,6 +127,7 @@ impl Installed {
                     ids.join(", "),
                     path.display()
                 ));
+                errors.extend(ids.iter().map(|id| not_installed(id)));
                 return Vec::new();
             }
             Err(error) => {
@@ -131,10 +139,12 @@ impl Installed {
         let blocklist = self.optional("blocklist.json", warnings);
         let mut loaded = Vec::new();
         for id in ids {
-            if blocked(&blocklist, id, warnings) || !known_market(&known, choices, id, warnings) {
+            if blocked(&blocklist, id, warnings, errors)
+                || !known_market(&known, choices, id, warnings, errors)
+            {
                 continue;
             }
-            loaded.extend(self.plugin(&installed, &known, id, warnings));
+            loaded.extend(self.plugin(&installed, &known, id, warnings, errors));
         }
         loaded
     }
@@ -156,9 +166,11 @@ impl Installed {
         known: &Value,
         id: &str,
         warnings: &mut Vec<String>,
+        errors: &mut Vec<PluginError>,
     ) -> Option<LoadedPlugin> {
         let Some(installs) = installed["plugins"][id].as_array() else {
             warnings.push(format!("plugin {id} is enabled but not installed"));
+            errors.push(not_installed(id));
             return None;
         };
         let for_root = |install: &&Value| {
@@ -173,20 +185,32 @@ impl Installed {
             Some(root) => root,
             None => {
                 let Some(path) = install["installPath"].as_str() else {
-                    warnings.push(format!(
-                        "plugin {id} has no installPath in installed_plugins.json"
-                    ));
+                    let message = format!("plugin {id} has no installPath in installed_plugins.json");
+                    warnings.push(message.clone());
+                    errors.push(PluginError::new(id, "generic-error", message));
                     return None;
                 };
                 PathBuf::from(path)
             }
         };
-        LoadedPlugin::open(id, &root, &self.dir.join("data"), warnings)
+        LoadedPlugin::open(id, &root, &self.dir.join("data"), warnings, errors)
     }
 }
 
+/// `plugin-not-found`: `id` is enabled, but no install of it is recorded.
+fn not_installed(id: &str) -> PluginError {
+    let (name, market) = id.split_once('@').unwrap_or((id, ""));
+    let message = format!("Plugin {name} not found in marketplace {market}");
+    PluginError::new(id, "plugin-not-found", message)
+}
+
 /// Whether `id` is on the blocklist; if so, says so.
-fn blocked(blocklist: &Value, id: &str, warnings: &mut Vec<String>) -> bool {
+fn blocked(
+    blocklist: &Value,
+    id: &str,
+    warnings: &mut Vec<String>,
+    errors: &mut Vec<PluginError>,
+) -> bool {
     let Some(entry) = blocklist["plugins"]
         .as_array()
         .and_then(|entries| entries.iter().find(|entry| entry["plugin"] == id))
@@ -198,7 +222,9 @@ fn blocked(blocklist: &Value, id: &str, warnings: &mut Vec<String>) -> bool {
         .filter_map(Value::as_str)
         .collect::<Vec<_>>()
         .join(": ");
-    warnings.push(format!("plugin {id} is not loaded: it is blocked ({why})"));
+    let message = format!("plugin {id} is not loaded: it is blocked ({why})");
+    warnings.push(message.clone());
+    errors.push(PluginError::new(id, "generic-error", message));
     true
 }
 
@@ -209,6 +235,7 @@ fn known_market(
     choices: &PluginChoices,
     id: &str,
     warnings: &mut Vec<String>,
+    errors: &mut Vec<PluginError>,
 ) -> bool {
     let Some((_, market)) = id.split_once('@') else {
         return true;
@@ -222,6 +249,8 @@ fn known_market(
          nor declared with a directory or file source under extraKnownMarketplaces in an enabled \
          settings source; `claude plugin marketplace add <path-or-repo>` registers it"
     ));
+    let message = format!("Marketplace '{market}' not found");
+    errors.push(PluginError::new(id, "marketplace-not-found", message));
     false
 }
 
