@@ -57,6 +57,7 @@ export const fr = {
   "session.context_pct": "contexte",
   "session.cache_pct": "cache",
   "session.cost": "coût",
+  "session.budget": "du budget",
 } as const;
 
 export const en: Record<keyof typeof fr, string> = {
@@ -118,4 +119,5 @@ export const en: Record<keyof typeof fr, string> = {
   "session.context_pct": "context",
   "session.cache_pct": "cache",
   "session.cost": "cost",
+  "session.budget": "of the budget",
 };

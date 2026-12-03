@@ -14,6 +14,7 @@ const empty = (): SessionDetail => ({
     context_pct: 0,
     cache_pct: 0,
     cost: "",
+    budget_pct: null,
     model: "",
     account: "",
     permission: "ask",

@@ -2420,8 +2420,9 @@ fn effort_label(app: &App) -> Option<String> {
     Some(format!("● {} · /effort", effort.as_str()))
 }
 
-/// The right of the status row: the context and the windows of the subscription, each only once
-/// the core says it is worth showing, in the colour of its severity.
+/// The right of the status row: the context, the windows of the subscription and the cost
+/// against the budget, each only once the core says it is worth showing, in the colour of its
+/// severity.
 fn gauges(app: &App) -> Vec<Span<'static>> {
     let theme = app.theme();
     let mut spans = Vec::new();
@@ -2447,6 +2448,14 @@ fn gauges(app: &App) -> Vec<Span<'static>> {
             text.push_str(&narration::pace(app.lang(), limit_at, pace.reset()));
         }
         push(text, pace.severity());
+    }
+    if let Some(cost) = app.tree_cost()
+        && let Some(limit) = cost.limit_usd()
+    {
+        push(
+            format!("${:.2}/${limit:.2}", cost.spent_usd()),
+            cost.severity(),
+        );
     }
     spans
 }

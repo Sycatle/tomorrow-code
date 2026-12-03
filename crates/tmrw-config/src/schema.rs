@@ -207,6 +207,8 @@ pub enum Kind {
     Section,
     /// A list of texts. The scopes add up: the more specific one only adds to it.
     List,
+    /// An amount of dollars, more than 0; nothing by default.
+    Usd,
 }
 
 /// Why a value is not acceptable for a setting.
@@ -229,7 +231,7 @@ impl Kind {
             Self::Bool { default } => Some(Value::from(default)),
             Self::Integer { default, .. } => Some(Value::from(default)),
             Self::Choice { default, .. } => Some(Value::from(default)),
-            Self::Table | Self::Object | Self::Section | Self::List => None,
+            Self::Table | Self::Object | Self::Section | Self::List | Self::Usd => None,
             Self::AutoInteger { .. } | Self::AutoText => Some(Value::from(AUTO)),
         }
     }
@@ -253,6 +255,7 @@ impl Kind {
             Self::AutoText => "auto or a text".to_owned(),
             Self::Object | Self::Section => "a JSON object".to_owned(),
             Self::List => "a JSON list of texts".to_owned(),
+            Self::Usd => "an amount of dollars, more than 0".to_owned(),
         }
     }
 
@@ -281,6 +284,9 @@ impl Kind {
             (Self::AutoText, Value::String(text)) => !text.is_empty(),
             (Self::Object | Self::Section, Value::Object(_)) => true,
             (Self::List, Value::Array(items)) => items.iter().all(Value::is_string),
+            (Self::Usd, Value::Number(number)) => number
+                .as_f64()
+                .is_some_and(|usd| usd.is_finite() && usd > 0.0),
             _ => false,
         };
         if accepted {
@@ -304,6 +310,7 @@ impl Kind {
             | Self::Object
             | Self::Section
             | Self::List
+            | Self::Usd
             | Self::AutoInteger { .. } => serde_json::from_str(raw)
                 .map_err(|_| ValueError(format!("expected {}", self.expects())))?,
         };
@@ -459,10 +466,28 @@ fn merge_fields(
 
 const USER_AND_PROJECT: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project];
 const USER: &[ScopeKind] = &[ScopeKind::User];
+const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind::Objective];
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 16] = [
+static SETTINGS: [Setting; 17] = [
+    Setting::new(
+        "budget",
+        Group::Agents,
+        Kind::Usd,
+        INHERITED,
+        Localized::new("Budget de session ($)", "Session budget ($)"),
+        Localized::new(
+            "Dollars au prix catalogue qu'une session dépense avec ses sous-agents. À 100 % elle \
+             conclut, sans outils ; à 120 % elle s'arrête. Le pied montre le coût dès 50 %. \
+             L'objectif l'emporte sur le projet, le projet sur l'utilisateur ; « Arrêter au-delà \
+             de » d'une nouvelle session l'emporte sur tous. Sans valeur, aucun budget.",
+            "Dollars at list prices a session spends with its subagents. At 100% it concludes, \
+             without tools; at 120% it stops. The footer shows the cost from 50%. The objective \
+             overrides the project, the project the user; \"Stop beyond\" of a new session \
+             overrides them all. With no value, no budget.",
+        ),
+    ),
     Setting::new(
         "boundary",
         Group::Agents,

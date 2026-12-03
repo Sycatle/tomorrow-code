@@ -5,4 +5,9 @@ import type { SessionState } from "./SessionState";
 /**
  * The header and the settings of a session.
  */
-export type SessionHead = { id: string, title: string, state: SessionState, branch: string, project: string, ticket: string | null, context_pct: number, cache_pct: number, cost: string, model: string, account: string, permission: PermissionMode, worktree: string, journal: string, host: string, };
+export type SessionHead = { id: string, title: string, state: SessionState, branch: string, project: string, ticket: string | null, context_pct: number, cache_pct: number, cost: string, 
+/**
+ * What the session and its subagents spent of its budget, in percent, past 100 once it is
+ * exceeded; `None` without a budget. Shown from 50.
+ */
+budget_pct: number | null, model: string, account: string, permission: PermissionMode, worktree: string, journal: string, host: string, };

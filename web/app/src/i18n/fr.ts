@@ -128,7 +128,7 @@ export const fr = {
   "cmp.more.effort": "Effort",
   "cmp.more.adaptive": "Adaptatif",
   "cmp.more.budget": "Arrêter au-delà de",
-  "cmp.more.budget_rule": "Règle du projet (20 % de 5 h)",
+  "cmp.more.budget_rule": "Budget hérité",
   "cmp.more.no_limit": "Sans limite",
   "cmp.more.worktree": "Worktree",
   "cmp.more.wt_new": "Neuf depuis main",

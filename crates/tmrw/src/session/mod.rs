@@ -1012,6 +1012,13 @@ impl Harness {
                 )),
                 checkpoints: checkpoints.clone(),
                 forker: tools.forker,
+                // `-p` keeps Claude Code's `--max-budget-usd` alone.
+                budget_usd: match (audience, &tmrw_dir) {
+                    (Audience::Terminal, Some(dir)) => {
+                        crate::settings::session_budget(&env.cwd, dir, None)
+                    }
+                    _ => None,
+                },
             },
             journal: env.journal.clone(),
             cwd: cwd.clone(),

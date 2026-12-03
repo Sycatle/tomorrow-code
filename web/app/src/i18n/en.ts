@@ -129,7 +129,7 @@ export const en: Record<CoreKey, string> = {
   "cmp.more.effort": "Effort",
   "cmp.more.adaptive": "Adaptive",
   "cmp.more.budget": "Stop beyond",
-  "cmp.more.budget_rule": "Project rule (20 % of 5 h)",
+  "cmp.more.budget_rule": "Inherited budget",
   "cmp.more.no_limit": "No limit",
   "cmp.more.worktree": "Worktree",
   "cmp.more.wt_new": "New from main",

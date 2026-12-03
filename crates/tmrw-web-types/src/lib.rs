@@ -488,8 +488,9 @@ pub struct NewSession {
     pub account: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
-    /// Stops the session beyond this share of the 5 h window, in percent; `None` follows the project rule.
-    pub budget_pct: Option<u32>,
+    /// « Arrêter au-delà de »: the budget of the session with its subagents, in cents of dollars
+    /// at list prices; `0` sets none, `None` keeps the inherited `budget` setting.
+    pub budget_cents: Option<u64>,
     pub new_worktree: bool,
     pub when: StartWhen,
     /// Ids returned by `POST /api/upload?name=` (the file as the request body), one per attachment.
@@ -884,6 +885,9 @@ pub struct SessionHead {
     pub context_pct: u8,
     pub cache_pct: u8,
     pub cost: String,
+    /// What the session and its subagents spent of its budget, in percent, past 100 once it is
+    /// exceeded; `None` without a budget. Shown from 50.
+    pub budget_pct: Option<u16>,
     pub model: String,
     pub account: String,
     pub permission: PermissionMode,

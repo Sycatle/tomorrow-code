@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use tmrw_config::{Lang, Report, SettingsStore};
 use tmrw_core::{
     Answer, ApprovedMode, Checkout, Command, Delivery, DiffScope, EditDiff, Event, Gauge, PlanStep,
-    Proposal, QueuedPrompt, RuleScope, SnapshotError, Topic, TurnReview, WaitingSession,
-    WindowPace,
+    Proposal, QueuedPrompt, RuleScope, SnapshotError, Topic, TreeCost, TurnReview,
+    WaitingSession, WindowPace,
 };
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
@@ -212,6 +212,8 @@ pub struct App {
     queue: Vec<QueuedPrompt>,
     /// Where the windows of the subscription stand, as the last call reported them.
     quota: Vec<WindowPace>,
+    /// What the session and its subagents spent, against its budget, as the core last told it.
+    tree_cost: Option<TreeCost>,
     /// The worktree and the branch the session works in, as the core last told them.
     checkout: Option<Checkout>,
     /// The other sessions that wait for the user, as the core last told them.
@@ -398,6 +400,7 @@ impl App {
             turn_started: None,
             queue: Vec::new(),
             quota: Vec::new(),
+            tree_cost: None,
             checkout: None,
             waiting: Vec::new(),
             resume_point: None,
@@ -1479,6 +1482,11 @@ impl App {
         self.turn_started.is_some()
     }
 
+    /// What the session and its subagents spent, against its budget.
+    pub fn tree_cost(&self) -> Option<&TreeCost> {
+        self.tree_cost.as_ref()
+    }
+
     /// Where the windows of the subscription stand.
     pub fn quota(&self) -> &[WindowPace] {
         &self.quota
@@ -1902,6 +1910,7 @@ impl App {
             }
             Event::Queue { prompts, .. } => prompts.clone_into(&mut self.queue),
             Event::Quota { windows, .. } => windows.clone_into(&mut self.quota),
+            Event::Cost { cost, .. } => self.tree_cost = Some(*cost),
             Event::Checkout { checkout, .. } => self.checkout = Some(checkout.clone()),
             Event::Waiting { sessions, .. } => sessions.clone_into(&mut self.waiting),
             Event::Plan { steps, .. } => steps.clone_into(&mut self.steps),

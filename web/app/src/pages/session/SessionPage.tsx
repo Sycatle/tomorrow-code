@@ -35,6 +35,11 @@ const ST: Record<SessionState, string> = {
 const PANEL_KEY = "tmrw-panel";
 const Preview = lazy(() => import("./Preview"));
 
+/** The share of the budget spent, once it is worth showing: from 50 %. */
+const budgetShown = (pct: number | null) => (pct !== null && pct >= 50 ? pct : null);
+/** Amber from 85 %, red from 100 %, as the footer of the TUI. */
+const budgetClass = (pct: number) => (pct >= 100 ? "bad" : pct >= 85 ? "warn" : "");
+
 export default function SessionPage() {
   const session = createSessionDetail(() => param("s") ?? "");
   onCleanup(() => session.dispose());
@@ -179,6 +184,14 @@ export default function SessionPage() {
                       </span>
                       <span>
                         {t("session.cost")} <b>{detail().head.cost}</b>
+                        <Show when={budgetShown(detail().head.budget_pct)}>
+                          {(pct) => (
+                            <>
+                              {" · "}
+                              <b class={budgetClass(pct())}>{pct()} %</b> {t("session.budget")}
+                            </>
+                          )}
+                        </Show>
                       </span>
                     </span>
                   </div>

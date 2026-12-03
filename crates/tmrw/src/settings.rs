@@ -30,6 +30,16 @@ pub fn startup_tuning(cwd: &Path, dirs: Option<&Dirs>) -> Tuning {
     }
 }
 
+/// The budget of a session with its subagents, in dollars: `budget` of the objective, else of
+/// the project, else of the user. Files that cannot be read set none.
+pub fn session_budget(cwd: &Path, config_dir: &Path, objective: Option<&str>) -> Option<f64> {
+    SettingsStore::open(Schema::builtin(), cwd, config_dir)
+        .get("budget", objective)
+        .ok()?
+        .value()?
+        .as_f64()
+}
+
 /// How many subagents a session lets run at once, for the files that its variables point to.
 pub fn subagent_limit(cwd: &Path, vars: &HashMap<String, String>) -> usize {
     startup_tuning(cwd, Dirs::from_vars(vars).ok().as_ref()).subagents()

@@ -143,7 +143,7 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
             id: "budget",
             icon: "more" as const,
             title: t("cmp.more.budget"),
-            options: [t("cmp.more.budget_rule"), "15 %", "30 %", t("cmp.more.no_limit")].map((label) => ({
+            options: [t("cmp.more.budget_rule"), "5 $", "20 $", t("cmp.more.no_limit")].map((label) => ({
               label,
             })),
           },
@@ -374,7 +374,7 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
           pick.effort > 0
             ? (more().find((m) => m.id === "effort")?.options[pick.effort]?.label ?? null)
             : null,
-        budget_pct: pick.budget === 1 ? 15 : pick.budget === 2 ? 30 : null,
+        budget_cents: ([null, 500, 2000, 0] as const)[pick.budget] ?? null,
         new_worktree: pick.wt === 0,
         when: (["now", "night", "after_current"] as const)[pick.when] ?? "now",
         attachments: files().flatMap((f) => (f.id ? [f.id] : [])),

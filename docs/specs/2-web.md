@@ -538,7 +538,9 @@ La page répond à : que fait l'agent, ça avance, comment le réorienter ou l'a
   moteur (§ 3.5).
 - **Menu « plus » :**
   - modèle et effort ;
-  - « Arrêter au-delà de » (budget de la session) ;
+  - « Arrêter au-delà de » (budget de la session et de ses sous-agents, en dollars au prix catalogue : budget hérité
+    de `budget` de tmrw.jsonc, 5 $, 20 $ ou sans limite ; conclusion sans outils à 100 %, arrêt à 120 %, part du
+    budget dans l'en-tête de la session dès 50 %) ;
   - worktree neuf ou branche courante ;
   - quand : maintenant, cette nuit ou après la session en cours du ticket.
 - **Ligne « ce qui va se passer » :** elle dit le mode de départ, puis, quand l'autonomie existe, si son niveau

@@ -11,9 +11,10 @@ export type NewSession = { text: string, project: string, objective: string | nu
  */
 account: string | null, model: string | null, effort: string | null, 
 /**
- * Stops the session beyond this share of the 5 h window, in percent; `None` follows the project rule.
+ * « Arrêter au-delà de »: the budget of the session with its subagents, in cents of dollars
+ * at list prices; `0` sets none, `None` keeps the inherited `budget` setting.
  */
-budget_pct: number | null, new_worktree: boolean, when: StartWhen, 
+budget_cents: number | null, new_worktree: boolean, when: StartWhen, 
 /**
  * Ids returned by `POST /api/upload?name=` (the file as the request body), one per attachment.
  */
