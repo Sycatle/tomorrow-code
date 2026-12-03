@@ -109,6 +109,9 @@ async fn drive<W: Write>(
     // The status line's `refreshInterval`, when it has one.
     let refresh = app.status_refresh();
     let mut refreshes = tokio::time::interval(refresh.unwrap_or(TICK));
+    // The story in the view of a running subagent is read again from the journal.
+    let mut viewed = tokio::time::interval(std::time::Duration::from_secs(1));
+    viewed.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     refreshes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut agent_open = true;
     let mut host_open = true;
@@ -206,6 +209,9 @@ async fn drive<W: Write>(
             _ = hangup.recv() => return Ok(()),
             _ = ticks.tick(), if app.is_running() => app.tick(),
             _ = refreshes.tick(), if refresh.is_some() => app.refresh_status(),
+            _ = viewed.tick(), if agent_open && app.watches_agent() => {
+                commands.extend(app.refresh_agent_page());
+            }
         }
         for command in commands {
             if !agent_open {

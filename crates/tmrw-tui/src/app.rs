@@ -1919,6 +1919,8 @@ impl App {
                 self.header = header;
                 self.refresh_session_name();
                 self.context.set_window(self.window());
+                self.tasks = Tasks::default();
+                self.tasks.replay(past);
                 self.conversation.replay(past);
                 self.notice(Level::Info, note);
                 if let Some(name) = self.next_name.take()
@@ -3563,6 +3565,19 @@ impl App {
         self.pager = Some(Pager::new(page.title(), "Reading the story of the agent…"));
         self.agent_page = Some(page);
         Command::AgentView { id: id.to_owned() }
+    }
+
+    /// Whether the view of a subagent that still runs is open.
+    pub(crate) fn watches_agent(&self) -> bool {
+        self.pager.is_some() && self.agent_page.as_ref().is_some_and(|page| page.running)
+    }
+
+    /// Asks again for the story of the subagent the view shows.
+    pub(crate) fn refresh_agent_page(&self) -> Option<Command> {
+        let page = self.agent_page.as_ref().filter(|_| self.pager.is_some())?;
+        Some(Command::AgentView {
+            id: page.id.clone(),
+        })
     }
 
     /// Whether the pager shows a subagent: its title carries its own keys.

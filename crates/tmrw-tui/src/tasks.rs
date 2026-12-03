@@ -166,6 +166,41 @@ impl Tasks {
         }
     }
 
+    /// The tasks of the runs before this one, found in the messages of the journal: none of them
+    /// runs any more, and the report of those that finished is the result they left.
+    pub fn replay(&mut self, messages: &[tmrw_provider::Message]) {
+        use tmrw_provider::{ContentBlock, Role};
+        for message in messages {
+            for block in &message.content {
+                match (message.role, block) {
+                    (Role::Assistant, ContentBlock::ToolUse { id, name, input }) => {
+                        if let Some(task) = Task::of(name, input) {
+                            self.launching.insert(id.clone(), task);
+                        }
+                    }
+                    (
+                        Role::User,
+                        ContentBlock::ToolResult {
+                            tool_use_id,
+                            content,
+                            is_error: false,
+                        },
+                    ) => {
+                        if let Some(mut task) = self.launching.remove(tool_use_id)
+                            && let Some(id) = launched_id(&content.text())
+                        {
+                            task.id = id;
+                            task.ended = Some((task.started, Ending::Stopped));
+                            self.tasks.push(task);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.launching.clear();
+    }
+
     pub fn all(&self) -> &[Task] {
         &self.tasks
     }
