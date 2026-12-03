@@ -68,11 +68,7 @@ impl UsageReport {
             self.sum(|s| s.input_tokens),
             self.sum(|s| s.cache_read_tokens),
         );
-        let cache = if input + read == 0 {
-            0
-        } else {
-            read * 100 / (input + read)
-        };
+        let cache = (read * 100).checked_div(input + read).unwrap_or(0);
         writeln!(
             out,
             "Last {} days: {} sessions, {} prompts, {input} in, {} out, cache {cache}%, {} routed, ${:.2}",
