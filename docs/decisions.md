@@ -1198,3 +1198,21 @@ agent lisait decisions.md, parity.md et le cadrage) et des relances qui tuaient 
 - la garde périodique est un script sans LLM ; un agent Sonnet n'est lancé que si elle est rouge, avec les seules erreurs ;
 - le travail interrompu dans un slot est repris par sa tâche, et on ne tue plus d'agent en cours pour changer de stratégie ;
 - suivi par un script compact toutes les heures, avec un message seulement en cas d'échec ou de clôture.
+
+## Plan de fin (2026-12-03)
+
+Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans le mode de « Coût des agents » :
+
+- la file vient de `docs/parity.md` après la passe précise (d4b9b649) : 157 lignes de tranche et 57 lignes « TUI → web »,
+  en paquets de 3 lignes d'une même section, une ligne seule quand rien n'en est livré ; plus les relances L15e, P5-1b et
+  les PR 12 à 15 de P4-1. Aucun élagage : tout est livré ;
+- les doutes de la passe ne sont pas retranchés : l'exécutant saute ce qui est déjà livré, la campagne de vérification
+  attrape les faux `fait` ;
+- 4 pistes Rust et 2 pistes web (garde `pnpm -C web/app check`) ; une piste dont la file est vide emprunte l'autre ;
+- clôtures P2 à P6 sur Opus : garde, `bench/perf.sh`, matrice, issues livrées fermées avec le commit en preuve, retours
+  de `docs/retours.md` changés en rattrapages ;
+- puis campagne `bench/verif` (hors ligne, lourde, live) et banc contre `claude -p`, en local ; ses échecs font une vague
+  de rattrapages ;
+- bascule déclarée par le workflow si tout est vert : 0 ligne à faire, garde et perf vertes, critères automatiques verts,
+  banc T2.17 tenu. Sinon, rapport de ce qui manque ;
+- plafond de 4 M de tokens de sortie : au-delà, plus de nouvelle tâche, on fait le point ; statut compact toutes les heures.
