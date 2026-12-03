@@ -294,6 +294,13 @@ impl Backend for DaemonBackend {
     fn terminals(&self) -> Option<Arc<dyn Terminals>> {
         Some(self.terminals.clone())
     }
+
+    fn shared_page(&self, token: &str) -> Option<String> {
+        tmrw_store::Journal::open(self.data.join("journal.db"))
+            .and_then(|journal| journal.shared_page(token))
+            .ok()
+            .flatten()
+    }
 }
 
 /// The rows of the sessions, numbered as they change.
