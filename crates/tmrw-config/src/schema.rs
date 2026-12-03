@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 35] = [
+static SETTINGS: [Setting; 36] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -841,6 +841,19 @@ static SETTINGS: [Setting; 35] = [
              \"append\" | \"replace\", \"verbs\": [\"…\"] }`.",
             "Verbs of a wait nothing explains, as in Claude Code: `{ \"mode\": \"append\" | \
              \"replace\", \"verbs\": [\"…\"] }`.",
+        ),
+    ),
+    Setting::new(
+        "fastMode",
+        Group::Models,
+        Kind::Bool { default: false },
+        &[ScopeKind::User],
+        Localized::new("Mode rapide", "Fast mode"),
+        Localized::new(
+            "Les sessions démarrent au niveau rapide du fournisseur, comme `/fast on` : sortie \
+             plus rapide du même modèle, avec son propre cache.",
+            "Sessions start in the provider's fast tier, as `/fast on`: faster output from the \
+             same model, with its own cache.",
         ),
     ),
     Setting::new(
