@@ -36,6 +36,10 @@ fn tag(command: &Command) -> &'static str {
         Command::Review { .. } => "review",
         Command::Revert { .. } => "revert",
         Command::Decide { .. } => "decide",
+        Command::MissionView => "mission_view",
+        Command::TaskPause { .. } => "task_pause",
+        Command::TaskResume { .. } => "task_resume",
+        Command::TaskStop { .. } => "task_stop",
     }
 }
 
@@ -112,6 +116,10 @@ fn every() -> Vec<Command> {
             id: "d1".into(),
             answer: serde_json::json!("A"),
         },
+        Command::MissionView,
+        Command::TaskPause { node: None },
+        Command::TaskResume { node: Some(1) },
+        Command::TaskStop { node: None },
     ]
 }
 

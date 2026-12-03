@@ -989,6 +989,20 @@ pub struct Todo {
     pub state: SessionState,
 }
 
+/// A node of the mission as the task graph stands: its state, what it waits for, its cost.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MissionNode {
+    pub node: u32,
+    pub kind: String,
+    pub title: String,
+    /// `pending`, `ready`, `running`, `waiting_decision`, `done`, `failed` or `parked`.
+    pub state: String,
+    pub depends_on: Vec<u32>,
+    pub attempt: u32,
+    pub cost_micro_usd: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ChangedFile {
@@ -1086,6 +1100,8 @@ pub struct SessionDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub review: Option<ReviewSummary>,
+    #[serde(default)]
+    pub mission: Vec<MissionNode>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1134,6 +1150,9 @@ pub enum DetailChange {
     },
     ReviewSet {
         review: ReviewSummary,
+    },
+    MissionSet {
+        mission: Vec<MissionNode>,
     },
 }
 

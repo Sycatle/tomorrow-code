@@ -31,5 +31,10 @@ export const bindings: Record<CoreCommand["type"], string> = {
   diff: "Session page: changes of the session or of the last turn",
   review: "Session page: review of a turn, file by file",
   revert: "Session review: take back a hunk or a file",
+  compact_preview: "Session composer: /compact preview",
+  mission_view: "Session panel: the mission opens with the panel",
+  task_pause: "Session panel, mission: pause a node",
+  task_resume: "Session panel, mission: resume a paused node",
+  task_stop: "Session panel, mission: stop a node, or the whole mission",
   decide: "Inbox: settle a parked decision, with its recommendation or another answer",
 };

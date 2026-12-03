@@ -12,6 +12,7 @@ mod agent_files;
 mod agent_worktree;
 mod cache_ttl;
 mod cd;
+mod mission;
 mod channel_inbox;
 mod checkout;
 pub(crate) mod code_mode;
@@ -1176,6 +1177,7 @@ impl Harness {
                 // `-p` keeps Claude Code's `--max-budget-usd` alone.
                 ticket_budget: ticket_budget
                     .map(|budget| (budget, tmrw_core::Inbox::new(Arc::new(writer.clone())))),
+                missions: Arc::new(mission::JournalMission::new(env.journal.clone())),
                 plan_b: tmrw_config::Dirs::from_vars(&judge_vars).ok().map(|dirs| {
                     let registry = dirs.accounts_registry();
                     tmrw_core::PlanB::new(

@@ -41,6 +41,9 @@ export function applyDetailChange(d: SessionDetail, c: DetailChange): void {
     case "waiting_set":
       d.waiting = c.waiting;
       break;
+    case "mission_set":
+      d.mission = c.mission;
+      break;
   }
 }
 

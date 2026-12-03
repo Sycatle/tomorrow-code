@@ -218,6 +218,7 @@ export function detailFor(s: Session): SessionDetail {
   const isMain = s.id === "sse";
   return {
     seq: 1,
+    mission: [],
     head: {
       id: s.id,
       budget_pct: null,

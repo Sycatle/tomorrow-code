@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use tmrw_config::{Lang, Report, Scope, SettingsStore};
 use tmrw_core::{
     Answer, ApprovedMode, Checkout, Command, Delivery, DiffScope, EditDiff, Event, Gauge,
-    InboxKind, PlanStep, Proposal, Question, QueuedPrompt, RuleScope, SnapshotError, Topic,
+    InboxKind, MissionNode, PlanStep, Proposal, Question, QueuedPrompt, RuleScope, SnapshotError, Topic,
     TreeCost, TurnReview, WaitingSession, WindowPace,
 };
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
@@ -249,6 +249,8 @@ pub struct App {
     steps: Vec<PlanStep>,
     /// The team and the detailed plan stand over the conversation (Ctrl+T).
     details: bool,
+    /// The nodes of the mission, as the last [`Event::MissionView`] told them.
+    mission: Vec<MissionNode>,
     /// The cursor of Ctrl+O, while the whole story shows.
     transcript: Option<Transcript>,
     /// Text the user copied, for the loop of the screen to hand to the terminal.
@@ -457,6 +459,7 @@ impl App {
             interrupted: None,
             steps: Vec::new(),
             details: false,
+            mission: Vec::new(),
             transcript: None,
             clipboard: None,
             editing: None,
@@ -2504,6 +2507,12 @@ impl App {
                 };
                 self.notice(level, message.clone());
             }
+            Event::MissionView { nodes, error, .. } => {
+                self.mission.clone_from(nodes);
+                if let Some(error) = error {
+                    self.notice(Level::Error, error.clone());
+                }
+            }
             Event::BackgroundStopped { count, .. } => {
                 if let Some((mut choices, _)) = self.interrupted.take() {
                     choices.stopped();
@@ -2594,6 +2603,11 @@ impl App {
         }
         self.tasks.apply(event);
         self.conversation.apply(event, elapsed);
+    }
+
+    /// The nodes of the mission.
+    pub(crate) fn mission(&self) -> &[MissionNode] {
+        &self.mission
     }
 
     /// The work of the session in the background.
@@ -2880,7 +2894,12 @@ impl App {
             Action::SidePanel => self.side = Some(!self.shows_side()),
             Action::Palette if self.composer.is_empty() => self.open_palette(),
             Action::Palette => self.composer.kill_to_end(),
-            Action::Details => self.details = !self.details,
+            Action::Details => {
+                self.details = !self.details;
+                if self.details {
+                    return Some(Command::MissionView);
+                }
+            }
             Action::Transcript => self.transcript = Transcript::open(&mut self.conversation),
             Action::Backspace => self.composer.backspace(),
             Action::Delete => self.composer.delete(),

@@ -326,6 +326,8 @@ pub(super) struct Template {
     pub budget_usd: Option<f64>,
     /// The budget of the ticket the session works on, with the inbox its 80 % entry goes to.
     pub ticket_budget: Option<(tmrw_core::TicketBudget, tmrw_core::Inbox)>,
+    /// The task graph the mission commands of the sessions read and drive.
+    pub missions: Arc<dyn tmrw_core::MissionBoard>,
     /// The decision the sessions park in when the OAuth credit is refused.
     pub plan_b: Option<tmrw_core::PlanB>,
 }
@@ -358,6 +360,7 @@ impl Template {
         .with_repository(self.repository.clone())
         .with_hooks(self.hooks.clone())
         .with_forker(self.forker.clone())
+        .with_missions(self.missions.clone())
         .with_budget(self.budget_usd);
         let core = match &self.ticket_budget {
             Some((budget, inbox)) => core

@@ -49,7 +49,7 @@ use crate::steering::TurnSteering;
 use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
 use crate::{
-    Autocompact, Command, CompactTrigger, ContextChange, Event, Inbox, Interruption, Journal,
+    Autocompact, Command, CompactTrigger, Gesture, MissionBoard, ContextChange, Event, Inbox, Interruption, Journal,
     ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace, ansi, interruption,
     masking,
 };
@@ -124,6 +124,8 @@ pub struct Core {
     /// Where [`Command::Decide`] settles the decisions of the sessions this opens; `None`
     /// ignores it.
     inbox: Option<Inbox>,
+    /// The task graph the mission commands drive; `None` ignores them.
+    missions: Option<Arc<dyn MissionBoard>>,
     /// The project of the sessions this opens without a client: their questions go to the inbox.
     unattended: Option<String>,
     /// What parks the sessions when the OAuth credit of their provider is refused.
@@ -166,6 +168,7 @@ impl Core {
             skill_turns: None,
             forker: None,
             inbox: None,
+            missions: None,
             plan_b: None,
             unattended: None,
             budget_usd: None,
@@ -202,6 +205,12 @@ impl Core {
     /// The sessions this opens start in the fast tier of the provider when `on` (`fastMode`).
     pub fn with_fast(mut self, on: bool) -> Self {
         self.fast = on;
+        self
+    }
+
+    /// The task graph the mission commands of the sessions this opens read and drive.
+    pub fn with_missions(mut self, board: Arc<dyn MissionBoard>) -> Self {
+        self.missions = Some(board);
         self
     }
 
@@ -522,6 +531,7 @@ impl Core {
                 snapshots,
                 background,
                 inbox: self.inbox.clone(),
+                missions: self.missions.clone(),
                 parking,
                 plan_b: self.plan_b.clone().map(|plan| Seat {
                     plan,
@@ -742,6 +752,10 @@ impl Queued {
             | Command::Recap { .. }
             | Command::Permission { .. }
             | Command::Decide { .. }
+            | Command::MissionView
+            | Command::TaskPause { .. }
+            | Command::TaskResume { .. }
+            | Command::TaskStop { .. }
             | Command::Enqueue { .. }
             | Command::Unqueue { .. }
             | Command::Diff { .. }
@@ -795,6 +809,22 @@ impl Queued {
                 routes.desk.answer(&id, answer);
                 Ok(None)
             }
+            Command::MissionView => {
+                routes.mission(None).await?;
+                Ok(None)
+            }
+            Command::TaskPause { node } => {
+                routes.mission(Some((node, Gesture::Pause))).await?;
+                Ok(None)
+            }
+            Command::TaskResume { node } => {
+                routes.mission(Some((node, Gesture::Resume))).await?;
+                Ok(None)
+            }
+            Command::TaskStop { node } => {
+                routes.mission(Some((node, Gesture::Stop))).await?;
+                Ok(None)
+            }
             Command::Decide { id, answer } => {
                 routes.decide(&id, answer).await?;
                 Ok(None)
@@ -839,6 +869,8 @@ struct Routes {
     background: Option<Arc<Background>>,
     /// Where the decisions that wait for a person are settled.
     inbox: Option<Inbox>,
+    /// The task graph the mission commands drive.
+    missions: Option<Arc<dyn MissionBoard>>,
     /// Where the answer of a decision of an unattended session goes back to it.
     parking: Option<Parking>,
     /// Where the session parks when its OAuth credit is refused.
@@ -895,6 +927,27 @@ impl Routes {
         if let Some(seat) = &self.plan_b {
             seat.plan.deliver(settled);
         }
+        self.events.send(event).await.map_err(|_| Closed)
+    }
+
+    /// Applies `gesture` to the graph of the mission, then says how it stands.
+    async fn mission(&self, gesture: Option<(Option<i64>, Gesture)>) -> Result<(), Closed> {
+        let Some(board) = &self.missions else {
+            return Ok(());
+        };
+        let error = match gesture {
+            Some((node, gesture)) => board.apply(node, gesture).await.err(),
+            None => None,
+        };
+        let (nodes, viewed) = match board.view().await {
+            Ok(nodes) => (nodes, None),
+            Err(message) => (Vec::new(), Some(message)),
+        };
+        let event = Event::MissionView {
+            session_id: self.session.clone(),
+            nodes,
+            error: error.or(viewed),
+        };
         self.events.send(event).await.map_err(|_| Closed)
     }
 

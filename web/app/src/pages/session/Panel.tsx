@@ -1,4 +1,6 @@
-import { For, Show } from "solid-js";
+import { createEffect, For, Show } from "solid-js";
+import { send } from "../../data";
+import type { MissionNode } from "../../gen/MissionNode";
 import type { ContextMap } from "../../gen/ContextMap";
 import type { Mate } from "../../gen/Mate";
 import type { SessionDetail } from "../../gen/SessionDetail";
@@ -75,7 +77,78 @@ function ContextView(props: { c: ContextMap }) {
   );
 }
 
+const GROUPS = [
+  { key: "session.mission_running", states: ["running"] },
+  { key: "session.mission_ready", states: ["ready"] },
+  { key: "session.mission_waiting", states: ["pending", "waiting_decision", "parked", "failed"] },
+  { key: "session.mission_done", states: ["done"] },
+] as const;
+
+function Mission(props: { session: string; nodes: MissionNode[] }) {
+  const act = (type: "task_pause" | "task_resume" | "task_stop", node: number | null) =>
+    void send({
+      cmd: "session",
+      session: props.session,
+      command: node === null ? { type } : { type, node },
+    });
+  return (
+    <section>
+      <div class="label">{t("session.mission")}</div>
+      <For each={GROUPS}>
+        {(group) => {
+          const members = () => props.nodes.filter((n) => (group.states as readonly string[]).includes(n.state));
+          return (
+            <Show when={members().length > 0}>
+              <div class="label">
+                {t(group.key)} <span class="n">{members().length}</span>
+              </div>
+              <Show when={group.key !== "session.mission_done"}>
+                <For each={members()}>
+                  {(n) => (
+                    <div class="todo">
+                      <span class={`st ${n.state === "running" ? "run" : n.state === "parked" ? "pause" : "wait"}`} />
+                      #{n.node} {n.title}
+                      <Show when={n.depends_on.length > 0}>
+                        <span class="dim"> ← {n.depends_on.map((id) => `#${id}`).join(" ")}</span>
+                      </Show>
+                      <Show when={n.cost_micro_usd > 0}>
+                        <span class="dim"> ${(n.cost_micro_usd / 1_000_000).toFixed(2)}</span>
+                      </Show>
+                      <Show
+                        when={n.state === "parked"}
+                        fallback={
+                          <button class="btn ghost" type="button" onClick={() => act("task_pause", n.node)}>
+                            {t("session.mission_pause")}
+                          </button>
+                        }
+                      >
+                        <button class="btn ghost" type="button" onClick={() => act("task_resume", n.node)}>
+                          {t("session.mission_resume")}
+                        </button>
+                      </Show>
+                      <button class="btn ghost" type="button" onClick={() => act("task_stop", n.node)}>
+                        {t("session.mission_stop")}
+                      </button>
+                    </div>
+                  )}
+                </For>
+              </Show>
+            </Show>
+          );
+        }}
+      </For>
+      <button class="btn ghost" type="button" onClick={() => act("task_stop", null)}>
+        {t("session.mission_stop_all")}
+      </button>
+    </section>
+  );
+}
+
 export function Panel(props: { d: SessionDetail; open: boolean; onClose: () => void }) {
+  createEffect(() => {
+    if (props.open)
+      void send({ cmd: "session", session: props.d.head.id, command: { type: "mission_view" } });
+  });
   const todoClass = (s: SessionState) => (s === "done" ? "done" : s === "working" ? "now" : "");
   return (
     <aside class="panel" aria-label={t("session.panel")} hidden={!props.open}>
@@ -98,6 +171,9 @@ export function Panel(props: { d: SessionDetail; open: boolean; onClose: () => v
           </For>
         </div>
       </section>
+      <Show when={(props.d.mission?.length ?? 0) > 0}>
+        <Mission session={props.d.head.id} nodes={props.d.mission ?? []} />
+      </Show>
       <Show when={props.d.team.length > 0}>
         <section>
           <div class="label">{t("session.team")}</div>

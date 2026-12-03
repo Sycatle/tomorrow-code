@@ -74,7 +74,7 @@ pub enum NodeKind {
 }
 
 impl NodeKind {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Plan => "plan",
             Self::Pr => "pr",
@@ -108,7 +108,7 @@ pub enum NodeState {
 }
 
 impl NodeState {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Pending => "pending",
             Self::Ready => "ready",
@@ -297,6 +297,11 @@ impl TaskGraph {
 
     pub fn nodes(&self) -> impl Iterator<Item = &TaskNode> {
         self.nodes.values()
+    }
+
+    /// The nodes `id` waits for.
+    pub fn depends_on(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        self.deps.get(&id).into_iter().flatten().copied()
     }
 
     /// The nodes that can start: pending or ready, with every dependency done, oldest first.

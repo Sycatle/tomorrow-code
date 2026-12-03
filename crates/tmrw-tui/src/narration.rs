@@ -80,6 +80,13 @@ const PACE: Localized = Localized::new(
     "at this pace: limit at {}, {} before the reset",
 );
 const MAIN: Localized = Localized::new("principal", "main");
+const MISSION: Localized = Localized::new("Mission", "Mission");
+const MISSION_GROUPS: [Localized; 4] = [
+    Localized::new("En cours", "Running"),
+    Localized::new("Prêtes", "Ready"),
+    Localized::new("Attendent", "Waiting"),
+    Localized::new("Livrées", "Delivered"),
+];
 const TEAM: Localized = Localized::new("Équipe", "Team");
 const DETAILS_CLOSE: Localized = Localized::new("ctrl+t ferme", "ctrl+t closes");
 const NO_PLAN: Localized = Localized::new("Pas de plan pour l'instant.", "No plan yet.");
@@ -329,6 +336,16 @@ pub fn window(lang: Lang, pace: &WindowPace) -> String {
         line.push_str(&self::pace(lang, limit_at, pace.reset()));
     }
     line
+}
+
+/// The title of the mission in the detailed plan.
+pub fn mission(lang: Lang) -> &'static str {
+    MISSION.get(lang)
+}
+
+/// The groups of the mission: running, ready, waiting, delivered.
+pub fn mission_group(lang: Lang, group: usize) -> &'static str {
+    MISSION_GROUPS[group].get(lang)
 }
 
 /// The title of the detailed plan.

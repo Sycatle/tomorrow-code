@@ -65,6 +65,7 @@ pub struct SessionProjection {
     quota: Option<Vec<QuotaPace>>,
     checkout: Option<CheckoutInfo>,
     review: Option<ReviewSummary>,
+    mission: Vec<tmrw_web_types::MissionNode>,
 }
 
 impl SessionProjection {
@@ -103,6 +104,7 @@ impl SessionProjection {
             quota: None,
             checkout: None,
             review: None,
+            mission: Vec::new(),
         }
     }
 
@@ -171,6 +173,7 @@ impl SessionProjection {
             quota: self.quota.clone(),
             checkout: self.checkout.clone(),
             review: self.review.clone(),
+            mission: self.mission.clone(),
         }
     }
 
@@ -310,6 +313,23 @@ impl SessionProjection {
                 self.queued = prompts.iter().map(|p| p.text().to_owned()).collect();
                 out.push(DetailChange::QueuedSet {
                     queued: self.queued.clone(),
+                });
+            }
+            Event::MissionView { nodes, .. } => {
+                self.mission = nodes
+                    .iter()
+                    .map(|node| tmrw_web_types::MissionNode {
+                        node: node.node as u32,
+                        kind: node.kind.clone(),
+                        title: node.title.clone(),
+                        state: node.state.clone(),
+                        depends_on: node.depends_on.iter().map(|id| *id as u32).collect(),
+                        attempt: node.attempt,
+                        cost_micro_usd: node.cost_micro_usd.clamp(0, i64::from(u32::MAX)) as u32,
+                    })
+                    .collect();
+                out.push(DetailChange::MissionSet {
+                    mission: self.mission.clone(),
                 });
             }
             Event::Review {
@@ -851,6 +871,7 @@ fn event_session(event: &Event) -> Option<&SessionId> {
         TurnSnapshot,
         Interrupted,
         BackgroundStopped,
+        MissionView,
         AsideAnswer,
         Recap,
         Error,

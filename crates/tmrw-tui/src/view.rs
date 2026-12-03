@@ -310,8 +310,96 @@ fn draw_details(app: &App, frame: &mut Frame, area: Rect) {
         ]);
         rows.push(beside(line, right, width, theme));
     }
+    rows.extend(mission_rows(app, width));
     rows.truncate(area.height as usize);
     frame.render_widget(Paragraph::new(rows), area);
+}
+
+/// The mission under the plan: the nodes grouped by state (running, ready, waiting, delivered
+/// folded to a count), each with what it costs and, for the ones that wait, the nodes in grey
+/// it waits for.
+fn mission_rows(app: &App, width: usize) -> Vec<Line<'static>> {
+    let nodes = app.mission();
+    if nodes.is_empty() {
+        return Vec::new();
+    }
+    let theme = app.theme();
+    let lang = app.lang();
+    let dim = Style::new().fg(theme.dim);
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let group_of = |state: &str| match state {
+        "running" => 0,
+        "ready" => 1,
+        "done" => 3,
+        _ => 2,
+    };
+    let mut rows = vec![
+        Line::default(),
+        Line::styled(narration::mission(lang), bold),
+    ];
+    for group in 0..4 {
+        let members: Vec<_> = nodes
+            .iter()
+            .filter(|node| group_of(&node.state) == group)
+            .collect();
+        if members.is_empty() {
+            continue;
+        }
+        let head = format!("{} ({})", narration::mission_group(lang, group), members.len());
+        rows.push(Line::styled(head, bold));
+        if group == 3 {
+            continue;
+        }
+        for node in members {
+            let waits = match node.depends_on.is_empty() {
+                true => String::new(),
+                false => {
+                    let ids: Vec<String> =
+                        node.depends_on.iter().map(|id| format!("#{id}")).collect();
+                    format!(" ← {}", ids.join(" "))
+                }
+            };
+            let cost = match node.cost_micro_usd {
+                0 => String::new(),
+                micro => format!("${:.2}", micro as f64 / 1_000_000.0),
+            };
+            let left = format!("  #{} {}", node.node, clean(&node.title));
+            let room = width.saturating_sub(cost.width() + waits.width() + 2).max(1);
+            let line = Line::from(vec![
+                Span::raw(wrap::truncate(&left, room)),
+                Span::styled(waits, dim),
+            ]);
+            rows.push(beside(line, cost, width, theme));
+        }
+    }
+    rows
+}
+
+/// The mission in one line over the input: how many nodes run, are ready, wait and are delivered.
+fn mission_line(app: &App, width: usize) -> Option<Line<'static>> {
+    let nodes = app.mission();
+    if nodes.is_empty() {
+        return None;
+    }
+    let lang = app.lang();
+    let count = |states: &[&str]| nodes.iter().filter(|n| states.contains(&n.state.as_str())).count();
+    let counts = [
+        count(&["running"]),
+        count(&["ready"]),
+        count(&["pending", "waiting_decision", "parked", "failed"]),
+        count(&["done"]),
+    ];
+    let mut text = narration::mission(lang).to_owned();
+    for (group, n) in counts.iter().enumerate().filter(|(_, n)| **n > 0) {
+        text.push_str(&format!(
+            " · {n} {}",
+            narration::mission_group(lang, group).to_lowercase()
+        ));
+    }
+    Some(Line::styled(
+        wrap::truncate(&text, width.max(1)),
+        Style::new().fg(app.theme().dim),
+    ))
 }
 
 /// The list of `/model` or `/resume` over the conversation: a title row, what is typed to narrow
@@ -2343,6 +2431,7 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
         }
     }
     rows.extend(task_rows(app, width));
+    rows.extend(mission_line(app, width));
     if waits {
         rows.push(wait_line(app, width));
         if let Some(tip) = app.spinner().tip(conversation.turn_count(), app.lang() == Lang::En) {

@@ -29,6 +29,7 @@ const empty = (): SessionDetail => ({
   context: { total_k: 0, free_k: 0, compaction_k: 0, groups: [] },
   queued: [],
   waiting: null,
+  mission: [],
 });
 
 describe("applyDetailDelta", () => {

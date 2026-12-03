@@ -27,6 +27,7 @@ mod inbound;
 mod inbox;
 mod interruption;
 mod masking;
+mod mission_board;
 mod narrative;
 mod outputs;
 mod pace;
@@ -74,6 +75,7 @@ pub use autonomy::{
 };
 pub use workflow_run::{AgentLauncher, CallLog, CallStatus, LaunchFailure, RecordedCall, WorkflowRunner};
 pub use chapter::chapter_text;
+pub use mission_board::{Gesture, MissionBoard, MissionNode};
 pub use checkout::{Checkout, Repository};
 pub use cost::{BudgetStage, TicketBudget, TreeCost};
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
@@ -326,6 +328,27 @@ pub enum Command {
     Decide {
         id: String,
         answer: Value,
+    },
+    /// Asks for the nodes of the mission: answered at once with [`Event::MissionView`], even
+    /// while a turn runs.
+    MissionView,
+    /// Sets aside the node `node`, or every node still open of the mission when `None`; its
+    /// session keeps what it did. Answered with [`Event::MissionView`].
+    TaskPause {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<i64>,
+    },
+    /// Puts a paused node, or every paused node of the mission when `None`, back in line.
+    /// Answered with [`Event::MissionView`].
+    TaskResume {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<i64>,
+    },
+    /// Ends the node `node` as failed, or every node still open of the mission when `None`.
+    /// Answered with [`Event::MissionView`].
+    TaskStop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<i64>,
     },
 }
 
@@ -839,6 +862,14 @@ pub enum Event {
     Interrupted {
         session_id: SessionId,
         interruption: Interruption,
+    },
+    /// The answer to [`Command::MissionView`] and to the gestures on a node: the graph as it
+    /// stands now. `error` says why a gesture was refused.
+    MissionView {
+        session_id: SessionId,
+        nodes: Vec<MissionNode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     /// The answer to [`Command::StopBackground`]: how many tasks ran in the background and were
     /// stopped.

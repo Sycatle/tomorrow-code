@@ -800,6 +800,7 @@ impl Turns {
                 | Event::Review { .. }
                 | Event::TurnSnapshot { .. }
                 | Event::BackgroundStopped { .. }
+                | Event::MissionView { .. }
                 | Event::TaskCreated { .. }
                 | Event::TaskStarted { .. }
                 | Event::TaskFinished { .. }

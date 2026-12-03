@@ -1148,7 +1148,7 @@ impl Conversation {
                 });
                 self.end_turn(Outcome::Interrupted);
             }
-            Event::BackgroundStopped { .. } => {}
+            Event::BackgroundStopped { .. } | Event::MissionView { .. } => {}
             Event::TaskCreated { .. }
             | Event::TaskStarted { .. }
             | Event::TaskFinished { .. }
