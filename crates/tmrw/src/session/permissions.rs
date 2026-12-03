@@ -947,11 +947,13 @@ impl Permissions {
             // No answer of the prompt tool settles a protected path, nor a change in plan mode.
             return match self.prompter.get() {
                 Some(prompter) if !matches!(ask.kind(), AskKind::Protected | AskKind::Plan) => {
-                    let updated = prompter
-                        .ask(tool, input.clone())
+                    let granted = prompter
+                        .ask(tool, input.clone(), rule.as_deref(), ask.reason())
                         .await
                         .map_err(|text| Failure::denied(text, Refusal::PromptTool))?;
-                    self.recheck(tool, &input, updated).map(Admitted::asked)
+                    self.apply_updates(&granted.updates);
+                    self.recheck(tool, &input, granted.input)
+                        .map(Admitted::asked)
                 }
                 _ => Err(self.unanswered(ask)),
             };

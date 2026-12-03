@@ -332,7 +332,7 @@ impl CallHooks<'_> {
 
 /// An allow rule, `Tool(content)` or `Tool`, as a permission update entry that would keep it in
 /// the local settings.
-fn permission_suggestion(rule: &str) -> Value {
+pub(super) fn permission_suggestion(rule: &str) -> Value {
     let rule = match rule.split_once('(') {
         Some((tool, content)) => json!({
             "toolName": tool,

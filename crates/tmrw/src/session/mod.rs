@@ -70,7 +70,7 @@ pub use interface::Interface;
 pub use permissions::{Audience, Permissions};
 use permissions::{Guard, Guarded};
 pub use plan::SessionPlan;
-use prompt_tool::PromptTool;
+pub use prompt_tool::{PromptTool, STDIO};
 use selection::ToolSelection;
 pub use services::{Progress, Services, Startup};
 use shell::{SkillShell, UserShell};
@@ -458,6 +458,7 @@ impl Harness {
         warnings.extend(mcp_warnings);
         // Only a client without a person at the screen hands the questions to a tool.
         if let Some(name) = options.permission_prompt_tool()
+            && name != STDIO
             && audience == Audience::Headless
             && options.permission_prompts() == PermissionPrompts::Host
         {

@@ -22,6 +22,10 @@
 //!   puts such a call to that MCP tool instead, with Claude Code's contract (`{tool_name, input,
 //!   tool_use_id}` in, an `allow` with `updatedInput` or a `deny` with `message` out); a tool no
 //!   server has is refused before the prompt goes, where `claude -p` fails at the first question.
+//!   `--permission-prompt-tool stdio` (with `--input-format stream-json`) puts it to the SDK
+//!   client: a `control_request` `can_use_tool` on stdout, with `permission_suggestions`, answered
+//!   by a `control_response` on stdin whose `updatedInput` is checked again and whose
+//!   `updatedPermissions` apply as a `PermissionRequest` hook's do.
 //!   A call that would leave the sandbox is never put to it. Reads inside the working directory need no
 //!   rule; `acceptEdits` also allows file edits there but never Bash; `bypassPermissions` allows
 //!   everything no deny or ask rule names. `claude -p` approves some filesystem commands
@@ -102,6 +106,7 @@
 //! - Error results use `error_during_execution`, `terminal_reason: "error"` and an HTTP-like
 //!   `api_error_status` per error kind; Claude Code's exact values for them are not recorded.
 
+mod control;
 mod input;
 mod limits;
 mod output;
@@ -121,8 +126,10 @@ use tokio::sync::mpsc;
 use crate::cli::{Cli, OutputFormat};
 use crate::options::RunOptions;
 use crate::session::{
-    Audience, Connection, Ending, Harness, SessionInfo, SessionPlan, Started, Startup,
+    Audience, Connection, Ending, Harness, PromptTool, STDIO, SessionInfo, SessionPlan, Started,
+    Startup,
 };
+use control::Control;
 use input::{Prompts, Request};
 use limits::Budget;
 use output::{Outcome, Subtype};
@@ -130,6 +137,7 @@ use partial::{Kind, Partial, Reply};
 use turn::Turn;
 
 pub use crate::session::Env;
+pub use control::Asking;
 pub use input::Stdin;
 
 /// [`run`] with the options of a parsed command line; options that do not hold are an error.
@@ -155,7 +163,11 @@ pub async fn run(
     err: &mut impl Write,
 ) -> i32 {
     let started = Instant::now();
-    let (first, prompts) = match Prompts::open(options, env.stdin.take(), out).await {
+    // `--permission-prompt-tool stdio`: the SDK client answers the questions on stdin.
+    let mut control = (options.permission_prompt_tool() == Some(STDIO)).then(Control::new);
+    let asking = control.as_ref().map(Control::asking);
+    let (first, prompts) = match Prompts::open(options, env.stdin.take(), asking.clone(), out).await
+    {
         Ok(opened) => opened,
         Err(message) => return fail(err, &message).unwrap_or(1),
     };
@@ -190,6 +202,11 @@ pub async fn run(
         mut warnings,
         progress,
     } = session;
+    if let Some(asking) = asking
+        && options.permission_prompts() == crate::cli::PermissionPrompts::Host
+    {
+        harness.permissions().delegate(PromptTool::stdio(asking));
+    }
     let turns = Turns::new(options, &info);
     if let Some(budget) = &turns.budget
         && !budget.priced()
@@ -209,6 +226,7 @@ pub async fn run(
                 prompts,
                 started,
                 turns,
+                control: control.take(),
             };
             // Ctrl-C ends the run through the same way out: `SessionEnd` hooks, MCP servers.
             tokio::select! {
@@ -230,6 +248,8 @@ struct Job {
     prompts: Prompts,
     started: Instant,
     turns: Turns,
+    /// The questions of `--permission-prompt-tool stdio`, written as they come.
+    control: Option<Control>,
 }
 
 fn show_warnings(err: &mut impl Write, warnings: &[String]) -> io::Result<()> {
@@ -252,6 +272,7 @@ async fn drive(
         mut prompts,
         mut started,
         mut turns,
+        mut control,
     } = job;
     let Connection {
         commands,
@@ -283,7 +304,15 @@ async fn drive(
                     return fail(err, "the agent stopped before the run started");
                 }
                 turns
-                    .turn(harness, &commands, &mut events, started, out, err)
+                    .turn(
+                        harness,
+                        &commands,
+                        &mut events,
+                        &mut control,
+                        started,
+                        out,
+                        err,
+                    )
                     .await?
             }
             Expansion::Local(text) => {
@@ -299,7 +328,15 @@ async fn drive(
                     return fail(err, "the agent stopped before the run started");
                 }
                 turns
-                    .turn(harness, &commands, &mut events, started, out, err)
+                    .turn(
+                        harness,
+                        &commands,
+                        &mut events,
+                        &mut control,
+                        started,
+                        out,
+                        err,
+                    )
                     .await?
             }
         };
@@ -434,13 +471,24 @@ impl Turns {
         harness: &Harness,
         commands: &mpsc::Sender<Command>,
         events: &mut mpsc::Receiver<Event>,
+        control: &mut Option<Control>,
         started: Instant,
         out: &mut impl Write,
         err: &mut impl Write,
     ) -> io::Result<Outcome> {
         let stream = self.format == OutputFormat::StreamJson;
         let mut turn = Turn::new(&self.model, self.structured);
-        while let Some(event) = events.recv().await {
+        loop {
+            let event = tokio::select! {
+                event = events.recv() => match event {
+                    Some(event) => event,
+                    None => break,
+                },
+                request = control::next_request(control) => {
+                    emit(out, &request)?;
+                    continue;
+                }
+            };
             // The hook runs heard before this event come before it.
             self.print_hooks(harness, out)?;
             let mut limit = None;

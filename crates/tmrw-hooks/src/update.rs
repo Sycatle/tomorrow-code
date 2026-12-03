@@ -27,7 +27,8 @@ pub enum PermissionUpdate {
 }
 
 impl PermissionUpdate {
-    pub(crate) fn parse(entry: &Value) -> Option<Self> {
+    /// One entry as Claude Code writes it; `None` for one tmrw does not apply.
+    pub fn parse(entry: &Value) -> Option<Self> {
         let strings = |key: &str| -> Vec<String> {
             entry
                 .get(key)

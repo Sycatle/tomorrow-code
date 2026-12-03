@@ -6,7 +6,9 @@ use std::io::{self, Write};
 use serde_json::{Value, json};
 use tmrw_provider::ImageSource;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader, Lines};
+use tokio::sync::mpsc;
 
+use super::control::Asking;
 use crate::cli::InputFormat;
 use crate::options::RunOptions;
 
@@ -107,7 +109,63 @@ pub enum Prompts {
     Single,
     /// `--input-format stream-json`: a `user` message per line, read when the previous turn has
     /// ended.
-    Stream { lines: Lines<Reader>, read: usize },
+    Stream { lines: Source, read: usize },
+}
+
+/// Where the lines of a `stream-json` stdin come from.
+pub enum Source {
+    /// Read when a prompt is asked for.
+    Direct(Lines<Reader>),
+    /// Read as they come by a task that hands the `control_response` lines to the questions of
+    /// `--permission-prompt-tool stdio`, which a turn waits for, and the others here.
+    Routed(mpsc::UnboundedReceiver<io::Result<String>>),
+}
+
+impl Source {
+    /// `lines`, routed through `asking` when there is one.
+    fn new(lines: Lines<Reader>, asking: Option<Asking>) -> Self {
+        let Some(asking) = asking else {
+            return Self::Direct(lines);
+        };
+        let (sender, receiver) = mpsc::unbounded_channel();
+        tokio::spawn(route(lines, asking, sender));
+        Self::Routed(receiver)
+    }
+
+    async fn next_line(&mut self) -> io::Result<Option<String>> {
+        match self {
+            Self::Direct(lines) => lines.next_line().await,
+            Self::Routed(lines) => lines.recv().await.transpose(),
+        }
+    }
+}
+
+async fn route(
+    mut lines: Lines<Reader>,
+    asking: Asking,
+    others: mpsc::UnboundedSender<io::Result<String>>,
+) {
+    loop {
+        match lines.next_line().await {
+            Ok(Some(line)) => {
+                if let Ok(value) = serde_json::from_str::<Value>(&line)
+                    && value["type"] == "control_response"
+                {
+                    asking.resolve(&value);
+                    continue;
+                }
+                if others.send(Ok(line)).is_err() {
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(error) => {
+                let _ = others.send(Err(error));
+                break;
+            }
+        }
+    }
+    asking.close();
 }
 
 impl Prompts {
@@ -116,16 +174,18 @@ impl Prompts {
     ///
     /// # Errors
     /// A message for the user: no prompt at all, or a first message tmrw cannot take.
+    /// With `asking`, the answers of the SDK client go to its questions as they come.
     pub async fn open(
         options: &RunOptions,
         stdin: Option<Stdin>,
+        asking: Option<Asking>,
         out: &mut impl Write,
     ) -> Result<(Request, Self), String> {
         if options.input_format() == InputFormat::StreamJson {
             // The prompt comes from stdin, as in `claude -p`; an argument is not read.
             let stdin = stdin.unwrap_or_else(|| Stdin::from(String::new()));
             let mut prompts = Self::Stream {
-                lines: stdin.0.lines(),
+                lines: Source::new(stdin.0.lines(), asking),
                 read: 0,
             };
             let first = prompts.next(out).await?.ok_or(NO_INPUT)?;

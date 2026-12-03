@@ -158,6 +158,11 @@ impl RunOptions {
     fn check_print(cli: &Cli) -> Result<(), String> {
         let stream_out = cli.output_format == OutputFormat::StreamJson;
         let stream_in = cli.input_format == InputFormat::StreamJson;
+        if cli.permission_prompt_tool.as_deref() == Some(crate::session::STDIO) && !stream_in {
+            return Err(
+                "--permission-prompt-tool=stdio requires --input-format=stream-json".into(),
+            );
+        }
         if stream_out && !cli.verbose {
             return Err("When using --print, --output-format=stream-json requires --verbose".into());
         }
