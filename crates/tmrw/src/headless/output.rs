@@ -69,9 +69,11 @@ pub fn cache_turn(session_id: &str, turn: &CacheTurn) -> Value {
 
 /// A security decision about a call, after its result. Not a Claude Code line, ignored as
 /// `cache_turn` is: the bench counts the judge's opinions from it (#73).
-pub fn security(session_id: &str, event: &SecurityEvent) -> Value {
+/// A deferred call has none: the `result` says it.
+pub fn security(session_id: &str, event: &SecurityEvent) -> Option<Value> {
     match event {
-        SecurityEvent::Judge(opinion) => judge(session_id, opinion),
+        SecurityEvent::Judge(opinion) => Some(judge(session_id, opinion)),
+        SecurityEvent::Deferred(_) => None,
     }
 }
 
@@ -446,6 +448,10 @@ pub struct Outcome {
     pub permission_denials: Vec<Value>,
     /// An interrupt ended the turn.
     pub interrupted: bool,
+    /// The call a `PreToolUse` hook deferred, which ended the turn: `{id, name, input}`.
+    pub deferred_tool_use: Option<Value>,
+    /// The deferred call of a resumed session did not run: its tool is gone.
+    pub deferred_unavailable: bool,
 }
 
 impl Outcome {
@@ -466,6 +472,8 @@ impl Outcome {
             spent: Spent::new(model),
             permission_denials: Vec::new(),
             interrupted: false,
+            deferred_tool_use: None,
+            deferred_unavailable: false,
         }
     }
 }
@@ -505,6 +513,21 @@ pub fn result(outcome: &Outcome) -> Value {
     if !outcome.errors.is_empty() {
         value["errors"] = json!(outcome.errors);
     }
+    // Claude Code ends the turn of a deferred call with no text, for the host to run it.
+    if let Some(call) = &outcome.deferred_tool_use {
+        value["deferred_tool_use"] = call.clone();
+        match outcome.deferred_unavailable {
+            true => {
+                value["is_error"] = json!(true);
+                value["stop_reason"] = json!("tool_deferred_unavailable");
+                value["terminal_reason"] = json!("tool_deferred_unavailable");
+            }
+            false => {
+                value["stop_reason"] = json!("tool_deferred");
+                value["result"] = json!("");
+            }
+        }
+    }
     value
 }
 
@@ -540,7 +563,7 @@ mod tests {
             310,
             Some(0.0004),
         );
-        let line = security("s1", &SecurityEvent::Judge(allowed));
+        let line = security("s1", &SecurityEvent::Judge(allowed)).unwrap();
         assert_eq!(
             (&line["type"], &line["subtype"], &line["tool_use_id"]),
             (&json!("system"), &json!("judge"), &json!("toolu_1"))
@@ -570,7 +593,7 @@ mod tests {
             12,
             None,
         );
-        let line = security("s1", &SecurityEvent::Judge(failed));
+        let line = security("s1", &SecurityEvent::Judge(failed)).unwrap();
         assert_eq!(
             (&line["decision"], &line["error"], &line["cost_usd"]),
             (

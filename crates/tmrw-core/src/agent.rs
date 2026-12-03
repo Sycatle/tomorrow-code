@@ -468,6 +468,8 @@ enum Queued {
     Undo,
     /// Goes on with the turn an interrupt cut.
     Resume,
+    /// Runs the call a hook deferred, then goes on with the turn.
+    Deferred(String),
     /// Runs a skill the person typed in its agent; `.1`: it was sent while a turn ran.
     Fork(ForkedSkill, bool),
     /// Takes the conversation and the files back to before a prompt.
@@ -508,6 +510,7 @@ impl Queued {
                 code_since,
             }),
             Command::Resume => Some(Queued::Resume),
+            Command::RunDeferred { id } => Some(Queued::Deferred(id)),
             Command::Fork { skill, queued } => Some(Queued::Fork(skill, queued)),
             Command::Revert {
                 path,
@@ -969,6 +972,21 @@ async fn run_session(
                 )
                 .await
             }
+            Queued::Deferred(id) => {
+                if session.on_prompt().await.is_err() {
+                    return;
+                }
+                turn = true;
+                session.reported = 0;
+                until_interrupted(
+                    session.run_deferred(&id),
+                    &mut commands,
+                    &mut queued,
+                    &mut commands_open,
+                    &routes,
+                )
+                .await
+            }
             Queued::Fork(skill, waited) => {
                 if waited {
                     let delivered = Event::Delivered {
@@ -1411,7 +1429,22 @@ impl Session {
                 }
             }
             let room = self.output_room();
-            let (mut results, tool_stop) = self.run_tools(tool_uses, room).await?;
+            let (mut results, tool_stop, deferred) = self.run_tools(tool_uses, room).await?;
+            // A hook deferred a call: the turn ends with it unanswered, for `-p --resume`.
+            if deferred {
+                if !results.is_empty() {
+                    self.record(Message {
+                        role: Role::User,
+                        content: results,
+                    })
+                    .await;
+                }
+                return Ok(Event::TurnEnd {
+                    session_id: self.id.clone(),
+                    stop_reason: StopReason::EndTurn,
+                    usage,
+                });
+            }
             let asked_to_end = results.iter().any(|block| {
                 matches!(block, ContentBlock::ToolResult { tool_use_id, is_error: false, .. }
                     if ending.iter().any(|id| **id == **tool_use_id))
@@ -1812,9 +1845,10 @@ impl Session {
         &self,
         calls: Vec<(Arc<str>, String, Value)>,
         mut room: OutputRoom,
-    ) -> Result<(Vec<ContentBlock>, Option<String>), Closed> {
+    ) -> Result<(Vec<ContentBlock>, Option<String>, bool), Closed> {
         let mut results = Vec::with_capacity(calls.len());
         let mut stop: Option<String> = None;
+        let mut deferred = false;
         // A name off by case becomes the registered one: the budgets and the events know that.
         let mut calls = calls
             .into_iter()
@@ -1858,6 +1892,11 @@ impl Session {
             while let Some((id, name, limit, reported)) = outcomes.next().await {
                 if stop.is_none() {
                     stop = reported.stop().map(str::to_owned);
+                }
+                if reported.is_deferred() {
+                    deferred = true;
+                    self.defer(&id, &name).await?;
+                    continue;
                 }
                 let (result, edits, security) = reported.into_parts();
                 // One place for every tool, the MCP ones included: escape sequences and secrets
@@ -1906,7 +1945,80 @@ impl Session {
                 });
             }
         }
-        Ok((results, stop))
+        Ok((results, stop, deferred))
+    }
+
+    /// Journals call `id` of tool `name`, which a hook deferred, and tells the host.
+    async fn defer(&self, id: &Arc<str>, name: &str) -> Result<(), Closed> {
+        let input = self
+            .history
+            .transcript()
+            .last()
+            .and_then(|message| {
+                message.message().content.iter().find_map(|block| match block {
+                    ContentBlock::ToolUse { id: call, input, .. } if **call == **id => {
+                        Some(input.clone())
+                    }
+                    _ => None,
+                })
+            })
+            .unwrap_or_default();
+        let event = crate::SecurityEvent::Deferred(tmrw_tools::DeferredCall {
+            tool_use_id: id.to_string(),
+            tool_name: name.to_owned(),
+            tool_input: input,
+            hook_name: format!("PreToolUse:{name}"),
+        });
+        if let Some(journal) = &self.journal {
+            journal.security(&self.id, &event).await;
+        }
+        self.emit(Event::Security {
+            session_id: self.id.clone(),
+            id: id.to_string(),
+            event,
+        })
+        .await
+    }
+
+    /// Runs call `id`, which a hook deferred and the conversation left unanswered, then goes on
+    /// with the turn. A call that is no longer the last one waiting ends the turn at once.
+    pub(crate) async fn run_deferred(&mut self, id: &str) -> Result<Event, Closed> {
+        let call = self
+            .history
+            .pending()
+            .contains(&id.to_owned())
+            .then(|| self.history.transcript().last().cloned())
+            .flatten()
+            .and_then(|message| {
+                message.message().content.iter().find_map(|block| match block {
+                    ContentBlock::ToolUse { id: call, name, input } if call == id => {
+                        Some((Arc::<str>::from(id), name.clone(), input.clone()))
+                    }
+                    _ => None,
+                })
+            });
+        let Some(call) = call else {
+            return Ok(Event::TurnEnd {
+                session_id: self.id.clone(),
+                stop_reason: StopReason::EndTurn,
+                usage: Usage::default(),
+            });
+        };
+        let room = self.output_room();
+        let (results, _, deferred) = self.run_tools(vec![call], room).await?;
+        if deferred {
+            return Ok(Event::TurnEnd {
+                session_id: self.id.clone(),
+                stop_reason: StopReason::EndTurn,
+                usage: Usage::default(),
+            });
+        }
+        self.record(Message {
+            role: Role::User,
+            content: results,
+        })
+        .await;
+        self.run_turn().await
     }
 
     fn concurrent(&self, name: &str) -> bool {

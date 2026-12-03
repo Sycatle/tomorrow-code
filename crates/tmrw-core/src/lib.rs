@@ -46,7 +46,7 @@ use tmrw_provider::{
 pub use tmrw_tools::{
     Answer, ApprovedMode, BashEditDiff, Caution, FileDiff, ForkedSkill, Hunk, Inquiry, InquiryOption,
     InquiryQuestion, Question, Refusal, Reply, ReviewedFile, ReviewedHunk, RuleScope,
-    SecurityEvent, StoppedBy, SubagentEnd, Topic, TurnReview, security,
+    DeferredCall, SecurityEvent, StoppedBy, SubagentEnd, Topic, TurnReview, security,
 };
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
@@ -130,6 +130,9 @@ pub enum Command {
     /// Goes on with the turn an `Interrupt` cut, where it was cut: a turn opens on a prompt of the
     /// core that asks the model to go on. Queued like a prompt.
     Resume,
+    /// Runs the call `id` that a `PreToolUse` hook deferred, still unanswered at the end of the
+    /// conversation (`-p --resume`), then goes on with the turn. Queued like a prompt.
+    RunDeferred { id: String },
     /// Runs a skill of `context: fork` the person typed (`/name args`), as Claude Code 2.1.330
     /// does: its agent works as a call of `Task` would, asking the person through this session,
     /// and the conversation keeps what was typed and the report, without asking the model.

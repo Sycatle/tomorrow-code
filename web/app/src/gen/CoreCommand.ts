@@ -17,7 +17,7 @@ export type CoreCommand = { "type": "prompt", text: string,
  * sent (too big, not an image, a model that reads none) is refused with an
  * [`Event::Error`] and nothing is recorded.
  */
-images?: Array<ImageSource>, } | { "type": "compact", instructions: string | null, } | { "type": "interrupt" } | { "type": "resume" } | { "type": "fork", skill: ForkedSkill, 
+images?: Array<ImageSource>, } | { "type": "compact", instructions: string | null, } | { "type": "interrupt" } | { "type": "resume" } | { "type": "run_deferred", id: string, } | { "type": "fork", skill: ForkedSkill, 
 /**
  * Sent while a turn ran: [`Event::Delivered`] says when it opens its own, as for a
  * queued prompt.

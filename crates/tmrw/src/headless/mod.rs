@@ -188,6 +188,17 @@ pub async fn run(
         Ok(plan) => plan,
         Err(message) => return fail(err, &message).unwrap_or(1),
     };
+    // `CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME` keeps a deferred call from running on a resume;
+    // `CLAUDE_CODE_DROP_UNAVAILABLE_DEFERRED_TOOL` drops one whose tool is gone.
+    let switch = |name: &str| {
+        env.vars
+            .get(name)
+            .is_some_and(|value| crate::session::truthy(value))
+    };
+    let deferred_resume = DeferredResume {
+        disabled: switch("CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME"),
+        drop_unavailable: switch("CLAUDE_CODE_DROP_UNAVAILABLE_DEFERRED_TOOL"),
+    };
     // `-p` runs what the folder brings, as `claude -p` does, and says what was never approved.
     env.trust = crate::trust::Folder::new(&env.cwd, &env.vars).headless();
     // `claude -p` waits for the MCP servers it starts with: the run begins when they have answered.
@@ -243,6 +254,7 @@ pub async fn run(
                 started,
                 turns,
                 control: control.take(),
+                deferred_resume,
             };
             // Ctrl-C ends the run through the same way out: `SessionEnd` hooks, MCP servers.
             tokio::select! {
@@ -266,6 +278,14 @@ struct Job {
     turns: Turns,
     /// The questions of `--permission-prompt-tool stdio`, written as they come.
     control: Option<Control>,
+    deferred_resume: DeferredResume,
+}
+
+/// What a resumed session does with the call a `PreToolUse` hook deferred.
+#[derive(Clone, Copy)]
+struct DeferredResume {
+    disabled: bool,
+    drop_unavailable: bool,
 }
 
 fn show_warnings(err: &mut impl Write, warnings: &[String]) -> io::Result<()> {
@@ -314,6 +334,7 @@ async fn drive(
         mut started,
         mut turns,
         control,
+        deferred_resume,
     } = job;
     let Connection { commands, events } = connection;
     let mut link = Link {
@@ -329,6 +350,51 @@ async fn drive(
     if turns.format == OutputFormat::StreamJson {
         let init = output::init(info);
         emit(out, &init)?;
+    }
+    // The call a hook deferred runs first, and the turn it was in goes on.
+    if let Some(call) = info.deferred_call.as_ref().filter(|_| !deferred_resume.disabled) {
+        let available = info.tool_names.contains(&call.tool_name);
+        let outcome = match available {
+            true => {
+                let run = Command::RunDeferred {
+                    id: call.tool_use_id.clone(),
+                };
+                if link.commands.send(run).await.is_err() {
+                    return fail(err, "the agent stopped before the run started");
+                }
+                Some(turns.turn(harness, &mut link, started, out, err).await?)
+            }
+            false if deferred_resume.drop_unavailable => None,
+            false => {
+                let text = format!(
+                    "{} isn't available, so its deferred call didn't run. Reconnect the tool and resume, or resume with a prompt and CLAUDE_CODE_DROP_UNAVAILABLE_DEFERRED_TOOL=1 to drop the call and continue.",
+                    call.tool_name
+                );
+                let mut outcome =
+                    Outcome::local(&info.id, &info.model, text, started.elapsed().as_millis());
+                outcome.deferred_tool_use = Some(serde_json::json!({
+                    "id": call.tool_use_id,
+                    "name": call.tool_name,
+                    "input": call.tool_input,
+                }));
+                outcome.deferred_unavailable = true;
+                Some(outcome)
+            }
+        };
+        if let Some(outcome) = outcome {
+            if turns.format == OutputFormat::StreamJson {
+                emit(out, &output::result(&outcome))?;
+            }
+            // A run that could not go on, or a call deferred again, ends here.
+            if outcome.subtype.is_error() || outcome.deferred_tool_use.is_some() {
+                drop(link);
+                turns.conclude(&outcome, out, err)?;
+                return Ok(i32::from(
+                    outcome.subtype.is_error() || outcome.deferred_unavailable,
+                ));
+            }
+            started = Instant::now();
+        }
     }
     let mut next = Some(first);
     let mut last = None;
@@ -667,8 +733,11 @@ impl Turns {
                     }
                 }
                 Event::Security { event, .. } => {
-                    if stream {
-                        emit(out, &output::security(&self.session_id, &event))?;
+                    if let tmrw_core::SecurityEvent::Deferred(call) = &event {
+                        turn.deferred(call);
+                    }
+                    if stream && let Some(line) = output::security(&self.session_id, &event) {
+                        emit(out, &line)?;
                     }
                 }
                 // Only a host that sends `Command::Context` gets the answer.

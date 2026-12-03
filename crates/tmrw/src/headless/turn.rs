@@ -32,6 +32,8 @@ pub struct Turn {
     answered: bool,
     /// An interrupt ended the turn: the command that opened it was cancelled.
     pub interrupted: bool,
+    /// The call a `PreToolUse` hook deferred, as the result gives it.
+    deferred: Option<Value>,
     pub finished: bool,
 }
 
@@ -48,8 +50,18 @@ impl Turn {
             stopped: None,
             answered: false,
             interrupted: false,
+            deferred: None,
             finished: false,
         }
+    }
+
+    /// A `PreToolUse` hook deferred `call`: the turn ends without it.
+    pub fn deferred(&mut self, call: &tmrw_core::DeferredCall) {
+        self.deferred = Some(json!({
+            "id": call.tool_use_id,
+            "name": call.tool_name,
+            "input": call.tool_input,
+        }));
     }
 
     /// Counts a model call that gave `message`.
@@ -182,6 +194,8 @@ impl Turn {
             spent: self.stats.spent,
             permission_denials: self.denials,
             interrupted: self.interrupted,
+            deferred_tool_use: self.deferred,
+            deferred_unavailable: false,
         }
     }
 }

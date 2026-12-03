@@ -746,7 +746,9 @@ mod tests {
         assert_eq!(ruling, Ruling::Allow);
         let event = event.unwrap();
         assert_eq!(kept.events(), [("s1".to_owned(), event.clone())]);
-        let SecurityEvent::Judge(opinion) = &event;
+        let SecurityEvent::Judge(opinion) = &event else {
+            unreachable!()
+        };
         assert_eq!(
             (opinion.tool(), opinion.tool_use_id(), opinion.backend()),
             ("Bash", "toolu_1", "fixed")

@@ -10,6 +10,7 @@ export const bindings: Record<CoreCommand["type"], string> = {
   compact: "Session composer: /compact [instructions]",
   interrupt: "Session page: Interrupt, or Escape while a turn runs",
   resume: "Session page: Go on, on a turn that was interrupted",
+  run_deferred: "None: only `tmrw -p --resume` runs a call a hook deferred",
   fork: "Session composer: /skill of a skill that runs in its own agent",
   stop_background: "Session page: stop the background tasks",
   aside: "Session composer: /btw <question>",

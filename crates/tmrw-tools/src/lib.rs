@@ -89,7 +89,7 @@ pub use read::Read;
 pub use refusal::Refusal;
 pub use repl::{PART_CHARS as REPL_PART_CHARS, Repl, ReplTools};
 pub use review::{ReviewedFile, ReviewedHunk, TurnReview};
-pub use security::SecurityEvent;
+pub use security::{DeferredCall, SecurityEvent};
 pub use shadow::{ShadowError, ShadowRepo, ShadowTree};
 pub use send_message::SendMessage;
 pub use shell::{Shells, TaskStop};
@@ -219,6 +219,9 @@ pub struct Reported {
     security: Vec<SecurityEvent>,
     /// `continue: false` of a hook of the call: the turn ends after it, with this reason.
     stop: Option<String>,
+    /// A `PreToolUse` hook deferred the call: it did not run, it has no result, and the turn
+    /// ends.
+    deferred: bool,
 }
 
 impl Reported {
@@ -228,7 +231,21 @@ impl Reported {
             edits: None,
             security: Vec::new(),
             stop: None,
+            deferred: false,
         }
+    }
+
+    /// A call that a `PreToolUse` hook deferred (`-p` only): it did not run.
+    pub fn deferred() -> Self {
+        Self {
+            deferred: true,
+            ..Self::new(Err(Failure::error("The call was deferred by a hook.".to_owned())))
+        }
+    }
+
+    /// Whether a `PreToolUse` hook deferred the call.
+    pub fn is_deferred(&self) -> bool {
+        self.deferred
     }
 
     /// A hook of the call asked the turn to end (`continue: false`), for `reason`.

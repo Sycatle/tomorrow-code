@@ -1578,9 +1578,9 @@ impl Guarded {
         let stop = outcome.stop().map(str::to_owned);
         let admitted = match outcome.tool_verdict() {
             ToolVerdict::Deny(message) => Err(Failure::denied(message, Refusal::Hook)),
-            // tmrw cannot hand a call over to resume it later: the call goes through the
-            // permission flow, as Claude Code does when it cannot defer.
-            ToolVerdict::Defer => Ok((ToolVerdict::None, input, outcome.reminders())),
+            // `-p` hands the call over to resume it later; elsewhere it goes through the
+            // permission flow, as Claude Code does in interactive mode.
+            ToolVerdict::Defer => Ok((ToolVerdict::Defer, input, outcome.reminders())),
             verdict => {
                 let input = outcome.updated_input().cloned().unwrap_or(input);
                 Ok((verdict, input, outcome.reminders()))
@@ -1692,8 +1692,15 @@ impl Tool for Guarded {
                 false => (Caller::default(), None),
             };
             let hooks = self.guard.hooks.for_call(caller, cwd);
+            let main = CALLER.try_with(|caller| caller.depth == 0).unwrap_or(true);
             let (admitted, mut stop) = self.pre_tool_use(&hooks, &name, input).await;
             let (verdict, input, mut reminders) = match admitted {
+                Ok((ToolVerdict::Defer, _, _))
+                    if main && self.guard.permissions.audience == Audience::Headless =>
+                {
+                    return Reported::deferred().with_stop(stop);
+                }
+                Ok((ToolVerdict::Defer, input, reminders)) => (ToolVerdict::None, input, reminders),
                 Ok(admitted) => admitted,
                 Err(refusal) => return Reported::new(Err(refusal)).with_stop(stop),
             };

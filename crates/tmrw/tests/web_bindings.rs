@@ -13,6 +13,7 @@ fn tag(command: &Command) -> &'static str {
         Command::Compact { .. } => "compact",
         Command::Interrupt => "interrupt",
         Command::Resume => "resume",
+        Command::RunDeferred { .. } => "run_deferred",
         Command::Fork { .. } => "fork",
         Command::StopBackground => "stop_background",
         Command::Aside { .. } => "aside",
@@ -44,6 +45,7 @@ fn every() -> Vec<Command> {
         Command::Compact { instructions: None },
         Command::Interrupt,
         Command::Resume,
+        Command::RunDeferred { id: "t1".into() },
         Command::Fork {
             skill: ForkedSkill {
                 typed: "/review".into(),

@@ -155,6 +155,8 @@ pub struct SessionInfo {
     pub initial_prompt: Option<String>,
     /// The `color` of the agents that name one, by agent.
     pub agent_colors: Vec<(String, String)>,
+    /// The call a `PreToolUse` hook deferred in the resumed session, still unanswered.
+    pub deferred_call: Option<tmrw_core::DeferredCall>,
 }
 
 impl SessionInfo {
@@ -260,6 +262,7 @@ impl Harness {
         };
         let boards = TaskBoards::default();
         let left_mode = plan.left_mode();
+        let deferred_call = plan.deferred_call();
         let resumed = !matches!(options.session(), crate::options::SessionChoice::New(_));
         // A session started in Code Mode goes on only in it; one started without stays without.
         let code_mode = match plan.past_code_mode()? {
@@ -1041,6 +1044,7 @@ impl Harness {
             mcp_servers: services.mcp_servers(),
             mcp_server_errors: services.mcp_server_errors(),
             agent_colors,
+            deferred_call,
         };
         let progress = services.progress();
         let watch = file_watch::FileWatch::start(guard.hooks(), switcher.clone());
@@ -1374,7 +1378,7 @@ struct Followed {
 }
 
 /// Whether a variable holds a true value, as Claude Code reads its switches.
-fn truthy(value: &str) -> bool {
+pub(crate) fn truthy(value: &str) -> bool {
     matches!(
         value.trim().to_ascii_lowercase().as_str(),
         "1" | "true" | "yes" | "on"

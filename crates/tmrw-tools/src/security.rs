@@ -10,6 +10,19 @@ use serde::{Deserialize, Serialize};
 pub enum SecurityEvent {
     /// The judge of the gray zone gave its opinion of a call, or failed to.
     Judge(JudgeOpinion),
+    /// A `PreToolUse` hook deferred a call of `-p` (`permissionDecision: "defer"`): it did not
+    /// run, and `-p --resume` runs it.
+    Deferred(DeferredCall),
+}
+
+/// A call that a hook deferred, as `-p --resume` runs it again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeferredCall {
+    pub tool_use_id: String,
+    pub tool_name: String,
+    pub tool_input: serde_json::Value,
+    /// `PreToolUse:<tool>`.
+    pub hook_name: String,
 }
 
 impl SecurityEvent {
@@ -18,6 +31,7 @@ impl SecurityEvent {
     pub fn accord(&self) -> Option<&str> {
         match self {
             Self::Judge(opinion) => opinion.accord(),
+            Self::Deferred(_) => None,
         }
     }
 }

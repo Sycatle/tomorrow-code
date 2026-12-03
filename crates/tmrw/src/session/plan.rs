@@ -215,6 +215,28 @@ impl SessionPlan {
         &self.id
     }
 
+    /// The call a `PreToolUse` hook deferred that the resumed session ends on, unanswered: the
+    /// last one its journal holds, when the last message is the one that made it.
+    pub fn deferred_call(&self) -> Option<tmrw_core::DeferredCall> {
+        let id = self.forked_from.as_deref().unwrap_or(&self.id);
+        let last = self.rows.last().filter(|row| row.role == Role::Assistant)?;
+        let content = serde_json::from_str::<Vec<ContentBlock>>(&last.json).ok()?;
+        let call = self
+            .journal
+            .security_events(id)
+            .ok()?
+            .into_iter()
+            .rev()
+            .find_map(|event| match event {
+                tmrw_core::SecurityEvent::Deferred(call) => Some(call),
+                _ => None,
+            })?;
+        content
+            .iter()
+            .any(|block| matches!(block, ContentBlock::ToolUse { id, .. } if *id == call.tool_use_id))
+            .then_some(call)
+    }
+
     /// The permission mode the resumed session was left in; `None` for a new session, or one
     /// journaled before the modes were, or whose mode this version does not know.
     pub fn left_mode(&self) -> Option<PermissionMode> {
