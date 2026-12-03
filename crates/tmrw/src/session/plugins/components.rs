@@ -1,11 +1,12 @@
 //! What a plugin holds, as Claude Code finds it: the folders of its skills, commands and agents,
-//! its hooks files and its MCP servers, from its standard places and from its manifest.
+//! its hooks files, its MCP servers and its language servers, from its standard places and from
+//! its manifest.
 
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use tmrw_tools::{PluginFolders, PluginVars};
+use tmrw_tools::{LspServerConfig, PluginFolders, PluginVars};
 
 use super::{LoadedPlugin, read_json};
 
@@ -291,6 +292,123 @@ impl LoadedPlugin {
             }
             entry["env"] = Value::Object(env);
         }
+        entry
+    }
+
+    /// Its language servers, named `plugin:<plugin>:<server>`: those of its `.lsp.json`, then
+    /// those its manifest's `lspServers` gives (a file, the servers themselves, or a list of
+    /// both). As in Claude Code, the plugin's variables and `${VAR}` of `env` are put in the
+    /// command, its arguments, its environment and its workspace folder, and in the strings of
+    /// its options and settings; the server gets `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA` and
+    /// `CLAUDE_PROJECT_DIR`. A server Claude Code would refuse is left out with a warning.
+    pub(super) fn lsp_servers(
+        &self,
+        env: &HashMap<String, String>,
+        project: &Path,
+        warnings: &mut Vec<String>,
+    ) -> Vec<(String, LspServerConfig)> {
+        let mut declared = Map::new();
+        let mut read = |path: PathBuf, warnings: &mut Vec<String>| match read_json(&path) {
+            Ok(Some(Value::Object(servers))) => declared.extend(servers),
+            Ok(Some(_)) => warnings.push(format!(
+                "plugin {}: {} does not hold LSP servers by name",
+                self.id(),
+                path.display()
+            )),
+            Ok(None) => {}
+            Err(error) => warnings.push(format!("plugin {}: {error}", self.id())),
+        };
+        read(self.root().join(".lsp.json"), warnings);
+        let named = match &self.manifest["lspServers"] {
+            Value::Array(items) => items.clone(),
+            Value::Null => Vec::new(),
+            item => vec![item.clone()],
+        };
+        let mut inline = Map::new();
+        for item in named {
+            match item {
+                Value::String(path) => match self.hooks_plugin().inside(&path) {
+                    Some(full) => read(full, warnings),
+                    None => warnings.push(format!(
+                        "plugin {}: LSP servers file {path} specified in manifest but escapes \
+                         plugin directory",
+                        self.id()
+                    )),
+                },
+                Value::Object(servers) => inline.extend(servers),
+                _ => {}
+            }
+        }
+        declared.extend(inline);
+        let vars = self.vars();
+        let expand = |text: &str| tmrw_mcp::expand_vars(&vars.expand(text), env);
+        declared
+            .into_iter()
+            .filter_map(|(server, entry)| {
+                let entry = self.lsp_entry(entry, &expand, project);
+                match LspServerConfig::from_json(&entry) {
+                    Ok(config) => Some((format!("plugin:{}:{server}", self.name()), config)),
+                    Err(error) => {
+                        warnings.push(format!(
+                            "plugin {}: LSP server {server} is invalid: {error}",
+                            self.id()
+                        ));
+                        None
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// A language server's entry with its variables in place.
+    fn lsp_entry(
+        &self,
+        mut entry: Value,
+        expand: &impl Fn(&str) -> String,
+        project: &Path,
+    ) -> Value {
+        fn strings(value: &mut Value, expand: &impl Fn(&str) -> String) {
+            match value {
+                Value::String(text) => *text = expand(text),
+                Value::Array(items) => items.iter_mut().for_each(|item| strings(item, expand)),
+                Value::Object(fields) => fields.values_mut().for_each(|item| strings(item, expand)),
+                _ => {}
+            }
+        }
+        if !entry.is_object() {
+            return entry;
+        }
+        for key in [
+            "command",
+            "args",
+            "workspaceFolder",
+            "initializationOptions",
+            "settings",
+        ] {
+            if let Some(value) = entry.get_mut(key) {
+                strings(value, expand);
+            }
+        }
+        let mut env = Map::new();
+        env.insert(
+            "CLAUDE_PLUGIN_ROOT".into(),
+            self.root().display().to_string().into(),
+        );
+        env.insert(
+            "CLAUDE_PLUGIN_DATA".into(),
+            self.hooks_plugin().data().display().to_string().into(),
+        );
+        env.insert(
+            "CLAUDE_PROJECT_DIR".into(),
+            project.display().to_string().into(),
+        );
+        if let Some(Value::Object(own)) = entry.get_mut("env") {
+            for (key, value) in own.iter_mut() {
+                strings(value, expand);
+                env.insert(key.clone(), value.clone());
+            }
+        }
+        entry["env"] = Value::Object(env);
         entry
     }
 }

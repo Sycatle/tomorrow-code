@@ -17,7 +17,7 @@ use tmrw_mcp::{Manager, Settings, Status, WaitForMcpServers};
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools,
-    Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Monitor, NotebookEdit,
+    Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Lsp, Monitor, NotebookEdit,
     Preloaded, Read, Shells, Skill, Skills, SubagentRun, Task, TaskBoards, TaskCreate, TaskGet,
     TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch,
     agents_of_json, load_agents,
@@ -72,6 +72,8 @@ pub struct Target {
     pub glob: Glob,
     /// The user's configuration folder, where an agent of `memory: user` keeps its memory.
     pub config_dir: Option<PathBuf>,
+    /// `LSP` over the language servers of the plugins; `None` when they declare none.
+    pub lsp: Option<Lsp>,
 }
 
 /// What Claude Code's variables give the subagents whose call and definition name no model or
@@ -245,6 +247,13 @@ pub fn registry(
     services.deferred().add([Arc::new(
         host.changing(Monitor::new(host.bash.clone(), shells.clone())),
     ) as Arc<dyn Tool>]);
+    // Deferred too, and offered only when a plugin declares a language server, as in Claude
+    // Code; the main conversation and the subagents share the servers.
+    if let Some(lsp) = target.lsp {
+        services
+            .deferred()
+            .add([Arc::new(Guarded::new(lsp, guard)) as Arc<dyn Tool>]);
+    }
     // The subagents of `agent` hooks fire no hook themselves: one could start another without
     // end. They get the permissions, and no `Task`.
     // Nor do they read the project's instructions, and 50 calls bound each, as in Claude Code.

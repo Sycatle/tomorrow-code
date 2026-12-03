@@ -442,6 +442,12 @@ pub(crate) fn expand(
     ))
 }
 
+/// `text` with its `${VAR}` and `${VAR:-default}` read from `env`, as a server's command is: a
+/// variable that is unset and has no default stays as written.
+pub fn expand_vars(text: &str, env: &HashMap<String, String>) -> String {
+    expand_text(text, env, &mut Vec::new())
+}
+
 /// A variable that is unset and has no default stays as written and is recorded in `missing`.
 /// One that is set but empty expands to nothing, as in Claude Code: only `unset` takes the default.
 fn expand_text(text: &str, env: &HashMap<String, String>, missing: &mut Vec<String>) -> String {

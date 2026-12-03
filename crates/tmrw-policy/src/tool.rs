@@ -6,6 +6,8 @@ pub(crate) enum ReadTool {
     Read,
     Grep,
     Glob,
+    /// `LSP`, which reads the file `filePath` names to ask its language server.
+    Lsp,
 }
 
 /// A tool that edits files.
@@ -45,6 +47,7 @@ impl ToolKind {
             "Read" => Self::Read(ReadTool::Read),
             "Grep" => Self::Read(ReadTool::Grep),
             "Glob" => Self::Read(ReadTool::Glob),
+            "LSP" => Self::Read(ReadTool::Lsp),
             "Edit" => Self::Edit(EditTool::Edit),
             "Write" => Self::Edit(EditTool::Write),
             "MultiEdit" => Self::Edit(EditTool::MultiEdit),
@@ -75,7 +78,7 @@ impl ToolKind {
     pub(crate) fn ignores_path_specifier(self) -> bool {
         matches!(
             self,
-            Self::Read(ReadTool::Grep | ReadTool::Glob)
+            Self::Read(ReadTool::Grep | ReadTool::Glob | ReadTool::Lsp)
                 | Self::Edit(
                     EditTool::Write
                         | EditTool::MultiEdit

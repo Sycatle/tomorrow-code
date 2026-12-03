@@ -1,7 +1,7 @@
 //! The Claude Code plugins of a session: those of `--plugin-dir`, then the enabled ones that
 //! Claude Code installed (`enabledPlugins` of the settings, `~/.claude/plugins`). Each brings its
 //! skills, commands and agents (`plugin:name`), its hooks, its MCP servers
-//! (`plugin:<plugin>:<server>`) and its `bin` folder, which Bash adds to `PATH`. Its manifest may
+//! (`plugin:<plugin>:<server>`), its language servers (named the same way) and its `bin` folder, which Bash adds to `PATH`. Its manifest may
 //! hold other fields, `tomorrow.*` among them (spec 3): they are not read here, and say nothing.
 
 mod catalog;
@@ -10,7 +10,7 @@ mod components;
 mod manage;
 mod ordered;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
@@ -148,6 +148,21 @@ impl Plugins {
         self.loaded
             .iter()
             .flat_map(|plugin| plugin.mcp_servers(warnings))
+            .collect()
+    }
+
+    /// Their language servers, named `plugin:<plugin>:<server>`, in the order of the plugins
+    /// (those of one plugin by name);
+    /// `env` holds the variables their entries may name, `project` is `CLAUDE_PROJECT_DIR`.
+    pub fn lsp_servers(
+        &self,
+        env: &HashMap<String, String>,
+        project: &Path,
+        warnings: &mut Vec<String>,
+    ) -> Vec<(String, tmrw_tools::LspServerConfig)> {
+        self.loaded
+            .iter()
+            .flat_map(|plugin| plugin.lsp_servers(env, project, warnings))
             .collect()
     }
 

@@ -2133,3 +2133,23 @@ fn the_wall_asks_for_a_shell_read_outside_even_in_bypass_unless_a_read_rule_allo
     assert!(is_ask(&bash(&default, "cat /etc/passwd")));
     assert!(is_allow(&bash(&default, "git status")));
 }
+
+#[test]
+fn lsp_reads_the_file_it_names_as_read_does() {
+    let policy = make(
+        Mode::Default,
+        Rules {
+            deny: &["Read(private/**)"],
+            ..Rules::default()
+        },
+    );
+    let lsp = |path: &str| {
+        policy.check(
+            "LSP",
+            &json!({ "operation": "hover", "filePath": path, "line": 1, "character": 1 }),
+        )
+    };
+    assert!(is_allow(&lsp("src/a.rs")));
+    assert!(is_ask(&lsp("/etc/passwd")));
+    assert!(is_deny(&lsp("private/a.rs")));
+}

@@ -280,3 +280,66 @@ async fn plugin_dir_loads_a_plugin_for_the_session() {
             .is_dir()
     );
 }
+
+#[tokio::test]
+async fn a_plugin_language_server_brings_the_lsp_tool_which_starts_it_at_the_first_call() {
+    let home = Home::new();
+    let plugin = home.dir.path().join("lsp-demo");
+    std::fs::create_dir_all(plugin.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        plugin.join(".claude-plugin/plugin.json"),
+        json!({"name": "lsp-demo"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        plugin.join(".lsp.json"),
+        json!({"fake": {
+            "command": "/bin/sh",
+            "args": ["-c", "exit 7"],
+            "extensionToLanguage": {".fk": "fake"}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(home.dir.path().join("work/a.fk"), "x").unwrap();
+    let provider = Scripted::new(vec![
+        reply(
+            ContentBlock::ToolUse {
+                id: "toolu_1".into(),
+                name: "LSP".into(),
+                input: json!({"operation": "hover", "filePath": "a.fk", "line": 1, "character": 1}),
+            },
+            StopReason::ToolUse,
+        ),
+        done(),
+    ]);
+    let dir = plugin.display().to_string();
+
+    let (code, _, err) = home.run(&["--plugin-dir", &dir], &provider).await;
+
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        provider
+            .tool_descriptions()
+            .contains("Interact with Language Server Protocol (LSP) servers"),
+    );
+    assert_eq!(
+        provider.tool_result(),
+        "Error performing hover: LSP server plugin:lsp-demo:fake crashed with exit code 7"
+    );
+}
+
+#[tokio::test]
+async fn without_a_language_server_there_is_no_lsp_tool() {
+    let home = Home::new();
+    let provider = Scripted::new(vec![done()]);
+
+    let (code, _, err) = home.run(&[], &provider).await;
+
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        !provider
+            .tool_descriptions()
+            .contains("Language Server Protocol")
+    );
+}

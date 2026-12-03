@@ -107,7 +107,7 @@ impl Boundary {
             ToolKind::Read(_) if self.reads => READS_BLOCKED,
             _ => return None,
         };
-        let fields = ["file_path", "notebook_path", "path"]
+        let fields = ["file_path", "notebook_path", "path", "filePath"]
             .into_iter()
             .filter_map(|field| input.get(field).and_then(Value::as_str));
         let patch = input

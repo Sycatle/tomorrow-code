@@ -274,6 +274,66 @@ fn the_mcp_servers_are_named_by_the_plugin_and_get_its_variables() {
 }
 
 #[test]
+fn the_lsp_servers_are_named_by_the_plugin_and_get_its_variables() {
+    let dir = tempfile::tempdir().unwrap();
+    let claude = claude_with(
+        dir.path(),
+        &[(
+            "demo",
+            &[
+                (
+                    ".lsp.json",
+                    json!({"rust": {
+                        "command": "${CLAUDE_PLUGIN_ROOT}/ra",
+                        "args": ["--level", "${LEVEL:-info}"],
+                        "extensionToLanguage": {".rs": "rust"},
+                        "env": {"TOKEN": "${TOKEN}"},
+                        "settings": {"path": "${CLAUDE_PLUGIN_DATA}"}
+                    }}),
+                ),
+                ("more.json", json!({"bad": {"command": "x"}})),
+                (
+                    ".claude-plugin/plugin.json",
+                    json!({"name": "demo", "lspServers": [
+                        "./more.json",
+                        {"go": {"command": "gopls", "extensionToLanguage": {".go": "go"}}}
+                    ]}),
+                ),
+            ],
+        )],
+    );
+    let (plugins, mut warnings) = load(&claude, dir.path(), &[], &FolderTrust::default());
+    let env = std::collections::HashMap::from([("TOKEN".to_owned(), "t0k".to_owned())]);
+    let servers = plugins.lsp_servers(&env, Path::new("/project"), &mut warnings);
+    let root = claude.join("plugins/cache/market/demo/1.0.0");
+    let data = claude.join("plugins/data/demo-market");
+    let names = servers
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["plugin:demo:go", "plugin:demo:rust"]);
+    let rust = tmrw_tools::LspServerConfig::from_json(&json!({
+        "command": format!("{}/ra", root.display()),
+        "args": ["--level", "info"],
+        "extensionToLanguage": {".rs": "rust"},
+        "env": {
+            "CLAUDE_PLUGIN_ROOT": root.display().to_string(),
+            "CLAUDE_PLUGIN_DATA": data.display().to_string(),
+            "CLAUDE_PROJECT_DIR": "/project",
+            "TOKEN": "t0k",
+        },
+        "settings": {"path": data.display().to_string()},
+    }))
+    .unwrap();
+    assert_eq!(servers[1].1, rust);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].starts_with("plugin demo@market: LSP server bad is invalid: "),
+        "{warnings:?}"
+    );
+}
+
+#[test]
 fn the_standard_hooks_file_comes_first_then_the_manifest_and_a_file_is_read_once() {
     let dir = tempfile::tempdir().unwrap();
     let claude = claude_with(

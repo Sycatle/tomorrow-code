@@ -30,4 +30,5 @@ pub use oauth::{Browser, SystemBrowser};
 pub use prompts::PromptCommand;
 pub use resources::{ListMcpResources, ReadMcpResource};
 pub use tool::McpTool;
+pub use transport::expand_vars;
 pub use wait::WaitForMcpServers;

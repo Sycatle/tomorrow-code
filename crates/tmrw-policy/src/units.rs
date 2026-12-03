@@ -75,6 +75,9 @@ impl<'a> Cutter<'a> {
             ToolKind::Read(ReadTool::Read) => {
                 units(one(self.path_subject(Access::Read, field("file_path"))))
             }
+            ToolKind::Read(ReadTool::Lsp) => {
+                units(one(self.path_subject(Access::Read, field("filePath"))))
+            }
             ToolKind::Read(ReadTool::Grep | ReadTool::Glob) => units(one(
                 self.path_subject(Access::Read, Some(field("path").unwrap_or(".")))
             )),

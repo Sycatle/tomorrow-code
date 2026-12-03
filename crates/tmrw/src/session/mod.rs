@@ -425,6 +425,9 @@ impl Harness {
         let subagent_defaults = subagents::SubagentDefaults::from_vars(&env.vars);
         // The judge reads its mode and its key once `env.vars` has gone to the MCP settings.
         let judge_vars = env.vars.clone();
+        // The language servers of the plugins, each started at the first call on a file of its.
+        let lsp_servers = plugins.lsp_servers(&env.vars, &project_root, warnings);
+        let lsp = tmrw_tools::Lsp::new(env.cwd.clone(), env.vars.clone(), lsp_servers, warnings);
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         settings.config = cli.mcp_config.clone();
         settings.strict = cli.strict_mcp_config;
@@ -664,6 +667,7 @@ impl Harness {
                 boards: boards.clone(),
                 glob,
                 config_dir: config_dir.clone(),
+                lsp,
             },
             &guard,
             bash,
