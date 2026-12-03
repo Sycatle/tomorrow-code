@@ -30,13 +30,17 @@ pub enum SecurityEvent {
 }
 
 /// A call that a hook deferred, as `-p --resume` runs it again.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeferredCall {
     pub tool_use_id: String,
     pub tool_name: String,
     pub tool_input: serde_json::Value,
     /// `PreToolUse:<tool>`.
     pub hook_name: String,
+    /// The results of the other calls of the same message, which ran: `-p --resume` answers
+    /// the message with them and the result of this call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answered: Vec<tmrw_provider::ContentBlock>,
 }
 
 impl SecurityEvent {

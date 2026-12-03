@@ -692,7 +692,7 @@ enum Queued {
     /// Goes on with the turn an interrupt cut.
     Resume,
     /// Runs the call a hook deferred, then goes on with the turn.
-    Deferred(String),
+    Deferred(String, Vec<ContentBlock>),
     /// Runs a skill the person typed in its agent; `.1`: it was sent while a turn ran.
     Fork(ForkedSkill, bool),
     /// Sends a task off to a fork of the conversation, in the background (`/subtask`).
@@ -738,7 +738,7 @@ impl Queued {
                 code_since,
             }),
             Command::Resume => Some(Queued::Resume),
-            Command::RunDeferred { id } => Some(Queued::Deferred(id)),
+            Command::RunDeferred { id, answered } => Some(Queued::Deferred(id, answered)),
             Command::Fork { skill, queued } => Some(Queued::Fork(skill, queued)),
             Command::Subtask { task } => Some(Queued::Subtask(task)),
             Command::Revert {
@@ -1280,14 +1280,14 @@ async fn run_session(
                 )
                 .await
             }
-            Queued::Deferred(id) => {
+            Queued::Deferred(id, answered) => {
                 if session.on_prompt().await.is_err() {
                     return;
                 }
                 turn = true;
                 session.reported = 0;
                 until_interrupted(
-                    session.run_deferred(&id),
+                    session.run_deferred(&id, answered),
                     &mut commands,
                     &mut queued,
                     &mut commands_open,
@@ -1875,13 +1875,6 @@ impl Session {
             }
             // A hook deferred a call: the turn ends with it unanswered, for `-p --resume`.
             if deferred {
-                if !results.is_empty() {
-                    self.record(Message {
-                        role: Role::User,
-                        content: results,
-                    })
-                    .await;
-                }
                 return Ok(Event::TurnEnd {
                     session_id: self.id.clone(),
                     stop_reason: StopReason::EndTurn,
@@ -2431,7 +2424,7 @@ impl Session {
     ) -> Result<(Vec<ContentBlock>, Option<String>, bool), Closed> {
         let mut results = Vec::with_capacity(calls.len());
         let mut stop: Option<String> = None;
-        let mut deferred = false;
+        let mut held: Vec<(Arc<str>, String)> = Vec::new();
         // A name off by case becomes the registered one: the budgets and the events know that.
         let mut calls = calls
             .into_iter()
@@ -2477,8 +2470,7 @@ impl Session {
                     stop = reported.stop().map(str::to_owned);
                 }
                 if reported.is_deferred() {
-                    deferred = true;
-                    self.defer(&id, &name).await?;
+                    held.push((id, name));
                     continue;
                 }
                 let mut decided = reported.take_security();
@@ -2548,11 +2540,21 @@ impl Session {
                 });
             }
         }
+        let deferred = !held.is_empty();
+        for (id, name) in &held {
+            self.defer(id, name, &results).await?;
+        }
         Ok((results, stop, deferred))
     }
 
-    /// Journals call `id` of tool `name`, which a hook deferred, and tells the host.
-    async fn defer(&self, id: &Arc<str>, name: &str) -> Result<(), Closed> {
+    /// Journals call `id` of tool `name`, which a hook deferred, with the `answered` results of
+    /// the other calls of its message, and tells the host.
+    async fn defer(
+        &self,
+        id: &Arc<str>,
+        name: &str,
+        answered: &[ContentBlock],
+    ) -> Result<(), Closed> {
         let input = self
             .history
             .transcript()
@@ -2575,6 +2577,7 @@ impl Session {
             tool_name: name.to_owned(),
             tool_input: input,
             hook_name: format!("PreToolUse:{name}"),
+            answered: answered.to_vec(),
         });
         if let Some(journal) = &self.journal {
             journal.security(&self.id, &event).await;
@@ -2589,7 +2592,11 @@ impl Session {
 
     /// Runs call `id`, which a hook deferred and the conversation left unanswered, then goes on
     /// with the turn. A call that is no longer the last one waiting ends the turn at once.
-    pub(crate) async fn run_deferred(&mut self, id: &str) -> Result<Event, Closed> {
+    pub(crate) async fn run_deferred(
+        &mut self,
+        id: &str,
+        answered: Vec<ContentBlock>,
+    ) -> Result<Event, Closed> {
         let call = self
             .history
             .pending()
@@ -2628,6 +2635,25 @@ impl Session {
                 usage: Usage::default(),
             });
         }
+        let order = self
+            .history
+            .transcript()
+            .last()
+            .map(|message| {
+                message
+                    .tool_call_ids()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let mut results = answered.into_iter().chain(results).collect::<Vec<_>>();
+        results.sort_by_key(|block| match block {
+            ContentBlock::ToolResult { tool_use_id, .. } => order
+                .iter()
+                .position(|id| id == tool_use_id)
+                .unwrap_or(usize::MAX),
+            _ => usize::MAX,
+        });
         self.record(Message {
             role: Role::User,
             content: results,

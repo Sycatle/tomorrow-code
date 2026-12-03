@@ -179,6 +179,10 @@ pub enum Command {
     /// conversation (`-p --resume`), then goes on with the turn. Queued like a prompt.
     RunDeferred {
         id: String,
+        /// The results of the other calls of its message, which ran before the turn ended.
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(skip))]
+        answered: Vec<ContentBlock>,
     },
     /// Runs a skill of `context: fork` the person typed (`/name args`), as Claude Code 2.1.330
     /// does: its agent works as a call of `Task` would, asking the person through this session,

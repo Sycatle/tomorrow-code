@@ -53,7 +53,10 @@ fn every() -> Vec<Command> {
         Command::Compact { instructions: None },
         Command::Interrupt,
         Command::Resume,
-        Command::RunDeferred { id: "t1".into() },
+        Command::RunDeferred {
+            id: "t1".into(),
+            answered: Vec::new(),
+        },
         Command::Fork {
             skill: ForkedSkill {
                 typed: "/review".into(),

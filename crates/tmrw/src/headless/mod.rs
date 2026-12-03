@@ -396,6 +396,7 @@ async fn drive(
             true => {
                 let run = Command::RunDeferred {
                     id: call.tool_use_id.clone(),
+                    answered: call.answered.clone(),
                 };
                 if link.commands.send(run).await.is_err() {
                     return fail(err, "the agent stopped before the run started");

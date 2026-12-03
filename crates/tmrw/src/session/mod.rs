@@ -136,7 +136,7 @@ pub struct Connection {
 }
 
 /// What a client shows of a session it started.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SessionInfo {
     pub id: String,
     pub cwd: String,
