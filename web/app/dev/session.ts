@@ -228,7 +228,6 @@ export function detailFor(s: Session): SessionDetail {
       ticket: s.ticket,
       context_pct: 46,
       cache_pct: 91,
-      budget_pct: null,
       cost: "3 % de 5 h",
       model: "opus-5.5 · high",
       account: s.account,
