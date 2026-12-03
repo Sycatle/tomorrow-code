@@ -76,6 +76,7 @@ tmrw-sandbox = { path = "crates/tmrw-sandbox" }
 tmrw-store = { path = "crates/tmrw-store" }
 tmrw-tools = { path = "crates/tmrw-tools" }
 tmrw-tui = { path = "crates/tmrw-tui" }
+tmrw-work = { path = "crates/tmrw-work" }
 tokio = "1.54.1"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 # `Targets` filters without the regex engine that `env-filter` pulls in.

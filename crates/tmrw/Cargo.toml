@@ -37,6 +37,7 @@ tmrw-sandbox.workspace = true
 tmrw-store.workspace = true
 tmrw-tools.workspace = true
 tmrw-tui.workspace = true
+tmrw-work.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true

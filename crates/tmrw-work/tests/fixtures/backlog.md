@@ -1,0 +1,151 @@
+# Backlog
+
+Feuille de route cadrée le 2026-12-01, jusqu'à la bascule. « Fini » = matrice de parité à 100 % (fait,
+remplacé ou hors périmètre validé), critères d'acceptation des 7 tranches tenus, bascule proposée.
+
+Règles :
+- **Ordre :** stabiliser → banc → parité T1-2 et reste de T3 → T4 → T5 → T6 → T7 et bascule.
+- **Fusion :** automatique quand fmt, clippy, les tests des crates touchées et de `tmrw`, et la relecture
+  ADR 0017 du diff sont verts. Suite complète et `perf.sh` une fois par lot de fusions, en série. Garde locale
+  seule, pas de CI GitHub (décisions du 2026-12-02).
+- **Lot :** une section de la matrice ; ses lignes passent à `fait` avec leur preuve dans la même PR. L'agent du lot
+  fait sa relecture ADR 0017, se remet sur main et fusionne lui-même (décision du 2026-12-02).
+- **Lots indépendants :** en parallèle, 4 au plus, dans les worktrees permanents `slot-1` à `slot-4` (`CLAUDE.md`).
+- **Refonte ADR 0017 :** au fil de l'eau, une crate est refondue quand une fonctionnalité la touche.
+- **Matrice :** élaguée. Les lignes candidates au statut « hors périmètre » sont proposées avec leur
+  raison et tranchées par lots, au départ puis à l'ouverture de chaque tranche.
+- **Ouverture de tranche :** un lot de questions de cadrage (ce que ni la spec ni `decisions.md` ne
+  tranchent) et une passe d'élagage. **Fermeture :** critères d'acceptation vérifiés dans le vrai binaire.
+
+## Phase 0 : stabiliser (faite le 2026-12-01)
+
+- [x] Train web #105, W0-W13 : rebasé sur main et fusionné par avance rapide (`f57285d`), PR empilées fermées.
+- [x] #147 points d'arrêt écrits dans les octets, #149 messages système et effort par message (lot 5).
+- [x] #150 lot 7 de l'ADR 0018 (relais, chapitres, `/full`, maintien au chaud, échelonnement) ; l'héritage du
+  préfixe par les forks passe en tranche 4 (`/fork`, `/subtask`).
+- [x] #78 corrections Gemini et catalogue.
+- [x] Suites de refonte #151 (MCP, #94), #152 (sandbox, #91), #153 (`allowed_tools`, #98).
+- [x] #156 « database is locked » : `journal_mode = WAL` réessayé sur `SQLITE_BUSY` à l'ouverture.
+- [x] #157 garde de perf déterministe (provider scripté sans parcours de l'historique, `malloc_trim` avant
+  les fenêtres, pic du tour seul à 5 %, pic concurrent contre une cible absolue) ; base refaite au repos.
+- [x] Docs : backlog réécrit, `parity.md` à jour des fusions, totaux corrigés (#148).
+- [x] Élagage de la matrice (2026-12-01) : 62 lignes au statut `hors périmètre` (doublons, Codex et opencode,
+  entreprise, IDE et tiers), à faire 361 → 303 (tranche 1 : 16 → 10, 2 : 113 → 96, 3 : 109 → 91, 4 : 41 → 40,
+  5 : 24 → 23, 6 : 26 → 21, 7 : 32 → 22). Reste à trancher à l'ouverture de la tranche 6 : cloud et extras de
+  l'autonomie.
+- [x] CI GitHub en `startup_failure` depuis #145 : workflows retirés, garde locale seule (2026-12-02).
+
+## Phase 1 : banc contre `claude -p` (#87), porte avant T4 (franchie le 2026-12-01)
+
+- `claude -p` 2.1.330 : 16/21, 0,124 $ médian par réussite. `tmrw` après #162 : 18/21, 0,068 $ (−45 %).
+- Reste : valider les 9 tâches Rust du corpus (`bench/validate.sh --all`), refaire le banc à chaque tranche.
+
+## Phase 2 : fin de T1, T2 et T3 (en cours)
+
+Reste à faire : `docs/parity-totals.sh`. Un lot = une section de `docs/parity.md`, lignes T1 à T3, en commençant par
+ce qui sert au quotidien (décision du 2026-12-02 : tout garder, prioriser). 4 lots à la fois, pris dans l'ordre.
+Dans chaque section, les lignes propres à Codex ou au fork, et le cosmétique, attendent le balayage final (P2).
+Livraison rapide (décision du 2026-12-03) : push direct, garde `cargo check`, matrice synchronisée en fin de phase ;
+le lot 15 du cadrage passe après la phase 3.
+
+### Remise à plat
+
+- [x] Matrice synchronisée avec main, totaux recomptés ; plan de A à Z dans ce backlog.
+- [x] #179 (hooks 6) et #183 (hooks 7) fusionnés, après relecture ADR ; lot vérifié (suite complète, `perf.sh`).
+- [ ] #182 (worktrees) : tenu par une autre session.
+- [x] Issues ouvertes triées : aucune entièrement couverte, chacune rattachée à un lot ci-dessous.
+- [x] Tests : fuite des settings du développeur dans les tests (#185), #175 (#185), #161 (#186) ; issue du stub
+  « unchanged » de `Read` ouverte (#187).
+- [ ] Valider les 9 tâches Rust du corpus (`bench/validate.sh --all`) : sur `build-host`, injoignable le 2026-12-02.
+
+### Lots, par priorité
+
+Fait avant ce découpage : #190 (`stream-json`, budget des sous-agents), #189 (préfixe partagé, clé de cache), #191
+(ressources MCP). Les numéros d'issues rattachés restent ouverts jusqu'au lot qui les couvre.
+
+**P0 : la config Claude Code chargée telle quelle**
+- [ ] 1. Extensions : skills et commandes (#35, #36).
+- [ ] 2. Mémoire et instructions (CLAUDE.md, `@imports`, `rules/`, mémoire auto, #79).
+- [ ] 3. Extensions : MCP (CLI, OAuth, `/mcp`, `@ressources`, prompts, élicitation).
+- [x] 4. Extensions : plugins (#37) : plugins installés et `--plugin-dir` chargés tels quels (#207), `tmrw plugin`
+  (#214, #218). Reste, suivi dans `parity.md` : `/plugin`, `/reload-plugins`, `update`, dépendances,
+  `userConfig`, serveurs LSP, output styles.
+- [ ] 5. Extensions : hooks, le reste (#34).
+- [ ] 6. Contexte et cache (#59, #80, #83, #84, #86, TTL).
+- [ ] 7. Sous-agents et orchestration, T2 et T3 (#61, écarts de #45).
+- [ ] 8. Permissions et sandbox, T2 et T3 (#68 à #75).
+
+**P1 : le reste du quotidien**
+- [ ] 9. Outils (`ToolSearch`, LSP, Bash, Glob indexé, code mode #85, #187, #192).
+- [ ] 10. Sessions et historique, T2 et T3.
+- [ ] 11. TUI, T3 (ligne d'intention, palette, i18n, statusline, 100 000 fichiers) et mise en page du 2026-12-02
+  (`docs/decisions.md`, « Mise en page du TUI »).
+- [ ] 11b. Parité TUI → web : chaque fonction du TUI dans le web, test de liaison des commandes du core. Le serveur
+  `tmrw-web` branché sur le core (phase 3) en est la base.
+- [ ] 12. Pilotage et modèles, T2 et T3 (#81, #82).
+- [ ] 13. Entrées et CLI, T1 à T3.
+- [ ] 14. Config, auth et installation ; Headless et SDK ; Observabilité, T1 et T2.
+
+**P2 : balayage final**
+- [ ] 15. Lignes propres à Codex ou au fork, toutes sections (commandes du fork, `--json`, `-o`, `execpolicy`,
+  modes sandbox de Codex, login ChatGPT), et le cosmétique de la TUI.
+
+Sortie : critères T1 à T3 vérifiés dans le binaire, banc refait, refontes #93, #95, #97, #99 et qualité (#62) bouclées,
+matrice T1-T3 à zéro.
+
+## Phase 3 : tranche 4
+
+Ouverture : cadrage et élagage.
+
+- [ ] Daemon : `tmrw daemon install` (systemd utilisateur), socket Unix, reprise après coupure, `--bg`, `attach`,
+  `logs`, `stop`, état publié.
+- [ ] `tmrw-web` (axum) branché sur le core à la place du faux serveur.
+- [ ] Objectifs, epics, tickets ; cockpit et digest.
+- [ ] Inbox : recommandation, questions asynchrones, frontière de l'irréversible, confirmation destructive.
+- [ ] Budgets (ticket 80 et 100 %, arbre 100 et 120 %) ; plan B OAuth.
+- [ ] Router : coût espéré journalisé, frontières, sous-agents routés, escalade, advisor, quotas 5 h et 7 j,
+  wrap-up 85 et 95 %, Jev.
+- [ ] Stagnation ; messagerie entre sessions, `/fork`, `/subtask`, file de messages.
+- [ ] Adaptateur GitHub ; `db`, rétention, purge ; `/fewer-permission-prompts`.
+- [ ] Fermeture : banc à 50 sessions, critères T4.
+
+## Phase 4 : tranche 5
+
+- [ ] Méthode intégrée : cadrage groupé, plan court, registre de critères, une session par critère.
+- [ ] Moteur d'autonomie (décision du 2026-12-03) : graphe de tâches durable dans le daemon, planificateur, exécutant
+  neuf par PR, relecteur, superviseur sur événement, concurrence adaptative.
+- [ ] Tâches planifiées, ponctuelles et récurrentes, et déclencheurs (avancées de la tranche 6) : `CronCreate`,
+  `ScheduleWakeup`, `/loop`, `/schedule`, rattrapage au réveil, daemon distant.
+- [ ] Mission durable, ledger, reset au jalon, `/goal`, boucle `auto`.
+- [ ] Preuves, DoD, reviewer froid, merge autonome au vert.
+- [ ] Pool de worktrees chauds, conflits notifiés, isolation en worktree, hooks `WorktreeCreate`.
+- [ ] `/batch`, workflows, `/code-review`, `/security-review`, `ReportFindings`.
+- [ ] Backlog piloté, post-mortem, estimation et best-of-N, méthode de plugin `tomorrow.*`.
+
+## Phase 5 : tranche 6
+
+Élagage fait le 2026-12-02 : Remote Control, `/ultrareview` cloud, créneaux de quota, attache distante.
+
+- [ ] ACP dans les deux sens (agent pour Zed, Claude Code et Codex comme exécutants).
+- [ ] Canaux : adaptateurs JSON lignes, webhook sortant, `--channels`.
+- [ ] Remote : `remote add` par SSH, `attach`, `teleport`, workers distants.
+- [ ] Routines : surveillance de PR (le planificateur et les déclencheurs sont avancés en tranche 5).
+- [ ] `mcp serve`, `codex apply`.
+
+## Phase 6 : tranche 7 et bascule
+
+- [ ] Client web léger et Tailscale, coque desktop Linux.
+- [ ] API HTTP, SDK, Agent SDK TS et Python.
+- [ ] Intégrations retenues : VS Code, GitHub Actions et `tmrw github`/`pr`, OTel, dictée, agent teams,
+  navigateur par MCP, `Artifact`, export et partage, `update`, évals de skills et de plugins, `/insights`.
+- [ ] Matrice à 100 % : bascule proposée dans l'inbox.
+
+## Fait
+
+- 2026-11-30 :
+  - TUI quotidienne (#109, #111, #113, #123, #126, #127, #133, #135, #139, #140, #145) ;
+  - ADR 0018 lots 1 à 6 (#112, #130, #134, #141 à #144, #146) ;
+  - ADR 0019 (#116, #119, #121) ;
+  - refontes ADR 0017 de config, context, sandbox, policy et mcp (#100 à #104) ;
+  - relectures de sécurité et de revue (#136, #137).
+- Audit ADR 0017 par crate : issues #89 à #99. Isolation des sessions et historique partagé (#88, #96).

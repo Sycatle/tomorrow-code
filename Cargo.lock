@@ -3627,6 +3627,7 @@ dependencies = [
  "tmrw-store",
  "tmrw-tools",
  "tmrw-tui",
+ "tmrw-work",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -3859,6 +3860,14 @@ dependencies = [
  "serde_json",
  "tmrw-core",
  "ts-rs",
+]
+
+[[package]]
+name = "tmrw-work"
+version = "0.0.0"
+dependencies = [
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
