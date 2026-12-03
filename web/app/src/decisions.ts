@@ -8,9 +8,15 @@ import { toast } from "./ui";
 
 const LEAVE_MS = 280;
 
+/** The default quiet hours of the channels (22:00 to 08:00): no system notification inside them. */
+function quiet(): boolean {
+  const h = new Date().getHours();
+  return h >= 22 || h < 8;
+}
+
 /** In the desktop shell (a Chromium app window), a decision that arrives out of sight is a system notification. */
 function notifyShell(count: number): void {
-  if (!window.matchMedia("(display-mode: standalone)").matches || !document.hidden) return;
+  if (!window.matchMedia("(display-mode: standalone)").matches || !document.hidden || quiet()) return;
   if (!("Notification" in window)) return;
   if (Notification.permission === "default") void Notification.requestPermission();
   if (Notification.permission === "granted")
@@ -19,7 +25,7 @@ function notifyShell(count: number): void {
 
 /** A scheduled run that ends out of sight is a system notification; a click opens its session. */
 function notifyRun(prompt: string, session: string, outcome: "done" | "failed"): void {
-  if (!window.matchMedia("(display-mode: standalone)").matches || !document.hidden) return;
+  if (!window.matchMedia("(display-mode: standalone)").matches || !document.hidden || quiet()) return;
   if (!("Notification" in window)) return;
   if (Notification.permission === "default") void Notification.requestPermission();
   if (Notification.permission !== "granted") return;

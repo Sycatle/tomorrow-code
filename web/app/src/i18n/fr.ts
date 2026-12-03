@@ -20,6 +20,8 @@ export const fr = {
   "nav.journal": "Journal",
   "nav.artifacts": "Artefacts",
   "artifacts.empty": "Aucune page publiée.",
+  "artifacts.pin": "Épingler",
+  "artifacts.unpin": "Désépingler",
   "page.artifacts.q": "Quelles pages les agents ont-ils publiées ?",
   "nav.settings": "Réglages",
   "nav.system": "Système",

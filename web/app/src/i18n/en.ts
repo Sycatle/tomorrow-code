@@ -21,6 +21,8 @@ export const en: Record<CoreKey, string> = {
   "nav.journal": "Journal",
   "nav.artifacts": "Artifacts",
   "artifacts.empty": "No page published yet.",
+  "artifacts.pin": "Pin",
+  "artifacts.unpin": "Unpin",
   "page.artifacts.q": "Which pages did the agents publish?",
   "nav.settings": "Settings",
   "nav.system": "System",
