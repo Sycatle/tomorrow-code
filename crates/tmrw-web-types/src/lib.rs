@@ -940,6 +940,18 @@ pub struct ReviewSummary {
     pub earlier: bool,
 }
 
+/// The changes `/diff` asked for, as a unified diff.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DiffSheet {
+    pub scope: tmrw_core::DiffScope,
+    pub patch: String,
+    /// Why the diff could not be made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
 /// One finding of a code review.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -1115,6 +1127,9 @@ pub struct SessionDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub review: Option<ReviewSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub diff: Option<DiffSheet>,
     #[serde(default)]
     pub mission: Vec<MissionNode>,
 }
@@ -1165,6 +1180,9 @@ pub enum DetailChange {
     },
     ReviewSet {
         review: ReviewSummary,
+    },
+    DiffSet {
+        diff: DiffSheet,
     },
     MissionSet {
         mission: Vec<MissionNode>,

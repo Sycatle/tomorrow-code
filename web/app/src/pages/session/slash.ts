@@ -5,7 +5,7 @@ import type { Effort } from "../../gen/Effort";
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
 /** What a slash command of the input becomes: a command of the core, or a line to show. */
-export type SlashResult = { command: CoreCommand } | { say: string } | null;
+export type SlashResult = { command: CoreCommand; diff?: boolean } | { say: string } | null;
 
 export const SLASH_COMMANDS = [
   "compact",
@@ -20,6 +20,7 @@ export const SLASH_COMMANDS = [
   "fast",
   "resume",
   "undo",
+  "diff",
 ] as const;
 
 function autocompact(arg: string): Autocompact | null {
@@ -61,6 +62,8 @@ export function parseSlash(
       return { command: { type: "resume" } };
     case "undo":
       return { command: { type: "undo" } };
+    case "diff":
+      return { command: { type: "diff", scope: arg === "session" ? "session" : "last_turn" }, diff: true };
     case "cost":
       return { say: say.cost };
     case "status":

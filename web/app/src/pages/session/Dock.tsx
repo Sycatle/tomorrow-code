@@ -11,6 +11,7 @@ import { Icon, ProviderLogo } from "../../shell/Icon";
 import type { IconName } from "../../shell/icons";
 import { toast } from "../../ui";
 import { Foot, UsageCard } from "./Foot";
+import { setDiffOpen } from "./previewState";
 import { parseSlash } from "./slash";
 
 const ST: Record<SessionState, string> = {
@@ -181,8 +182,10 @@ export function SessionComposer(props: { d: SessionDetail }) {
       usage: t("session.slash.usage"),
     });
     if (slash) {
-      if ("command" in slash) void send({ cmd: "session", session: id(), command: slash.command });
-      else toast(slash.say, { ms: 4000 });
+      if ("command" in slash) {
+        void send({ cmd: "session", session: id(), command: slash.command });
+        if (slash.diff) setDiffOpen(true);
+      } else toast(slash.say, { ms: 4000 });
       setText("");
       if (field) field.style.height = "";
       return;

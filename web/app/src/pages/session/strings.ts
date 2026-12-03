@@ -100,7 +100,8 @@ export const fr = {
   "session.keys":
     "Entrée envoie · Maj-Tab mode · Alt-Entrée en file · / commandes · Échap interrompt · p panneau",
   "session.slash.usage": "Usage incorrect : /help liste les commandes",
-  "session.slash.help": "/compact /autocompact /context /full /pin /cost /status /effort /fast /resume /undo",
+  "session.slash.help":
+    "/compact /autocompact /context /full /pin /cost /status /effort /fast /resume /undo /diff",
   "session.insp.title": "Récit complet",
   "session.insp.btn": "Récit (o)",
   "session.insp.interrupted": "Tour interrompu",
@@ -108,6 +109,10 @@ export const fr = {
   "session.insp.rerun": "Prompt relancé",
   "session.insp.help":
     "j/k ligne · [ ] tour · n/N échec · Entrée ouvrir · e fichier · y copier · r relancer · d revue · Échap",
+  "session.diff.title": "Changements",
+  "session.diff.last": "Dernier tour",
+  "session.diff.session": "Session",
+  "session.diff.none": "Aucun changement",
   "session.review.title": "Revue du tour",
   "session.review.btn": "Revue",
   "session.review.none": "Rien changé dans ce tour",
@@ -237,7 +242,8 @@ export const en: Record<keyof typeof fr, string> = {
   "session.pill.effort": "Effort",
   "session.keys": "Enter sends · Shift-Tab mode · Alt-Enter queues · / commands · Esc interrupts · p panel",
   "session.slash.usage": "Wrong usage: /help lists the commands",
-  "session.slash.help": "/compact /autocompact /context /full /pin /cost /status /effort /fast /resume /undo",
+  "session.slash.help":
+    "/compact /autocompact /context /full /pin /cost /status /effort /fast /resume /undo /diff",
   "session.insp.title": "Full narrative",
   "session.insp.btn": "Narrative (o)",
   "session.insp.interrupted": "Turn interrupted",
@@ -245,6 +251,10 @@ export const en: Record<keyof typeof fr, string> = {
   "session.insp.rerun": "Prompt sent again",
   "session.insp.help":
     "j/k line · [ ] turn · n/N failure · Enter open · e file · y copy · r rerun · d review · Esc",
+  "session.diff.title": "Changes",
+  "session.diff.last": "Last turn",
+  "session.diff.session": "Session",
+  "session.diff.none": "No changes",
   "session.review.title": "Turn review",
   "session.review.btn": "Review",
   "session.review.none": "Nothing changed in this turn",

@@ -65,6 +65,7 @@ pub struct SessionProjection {
     quota: Option<Vec<QuotaPace>>,
     checkout: Option<CheckoutInfo>,
     review: Option<ReviewSummary>,
+    diff: Option<tmrw_web_types::DiffSheet>,
     mission: Vec<tmrw_web_types::MissionNode>,
 }
 
@@ -104,6 +105,7 @@ impl SessionProjection {
             quota: None,
             checkout: None,
             review: None,
+            diff: None,
             mission: Vec::new(),
         }
     }
@@ -173,6 +175,7 @@ impl SessionProjection {
             quota: self.quota.clone(),
             checkout: self.checkout.clone(),
             review: self.review.clone(),
+            diff: self.diff.clone(),
             mission: self.mission.clone(),
         }
     }
@@ -362,6 +365,24 @@ impl SessionProjection {
                 if let Some(review) = self.review.clone() {
                     out.push(DetailChange::ReviewSet { review });
                 }
+            }
+            Event::Diff { scope, patch, .. } => {
+                let (patch, error) = match patch {
+                    Ok(patch) => (patch.clone(), None),
+                    Err(tmrw_core::SnapshotError::Failed { message }) => {
+                        (String::new(), Some(message.clone()))
+                    }
+                    Err(tmrw_core::SnapshotError::Unavailable) => {
+                        (String::new(), Some("snapshots unavailable".to_owned()))
+                    }
+                };
+                let diff = tmrw_web_types::DiffSheet {
+                    scope: *scope,
+                    patch,
+                    error,
+                };
+                self.diff = Some(diff.clone());
+                out.push(DetailChange::DiffSet { diff });
             }
             Event::Interrupted { interruption, .. } => self.interrupted(interruption, out),
             Event::Error { message, .. } => {
