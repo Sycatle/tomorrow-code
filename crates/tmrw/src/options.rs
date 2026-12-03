@@ -551,17 +551,18 @@ impl RunOptions {
 
 /// `--chrome`: the browser server as an inline `--mcp-config` entry, ahead of the user's own so
 /// that a server of the same name wins. The backend is chrome-devtools unless
-/// `TMRW_CHROME_BACKEND=playwright`.
+/// `TMRW_CHROME_BACKEND=playwright`; `wayland` adds the computer-use server instead.
 fn chrome_config(enabled: bool) -> Option<String> {
     if !enabled {
         return None;
     }
     let (name, package) = match std::env::var("TMRW_CHROME_BACKEND").as_deref() {
+        Ok("wayland") => ("wayland", "wayland-mcp"),
         Ok("playwright") => ("playwright", "@playwright/mcp@latest"),
         _ => ("chrome-devtools", "chrome-devtools-mcp@latest"),
     };
     Some(
-        serde_json::json!({"mcpServers": {name: {"command": "npx", "args": ["-y", package]}}})
+        serde_json::json!({"mcpServers": {name: {"command": if name == "wayland" { "uvx" } else { "npx" }, "args": if name == "wayland" { vec![package] } else { vec!["-y", package] }}}})
             .to_string(),
     )
 }
