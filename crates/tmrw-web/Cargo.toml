@@ -30,7 +30,7 @@ sha2.workspace = true
 tmrw-core.workspace = true
 tmrw-provider.workspace = true
 tmrw-web-types.workspace = true
-tokio = { workspace = true, features = ["net", "rt", "sync", "macros"] }
+tokio = { workspace = true, features = ["net", "rt", "sync", "macros", "process"] }
 tracing.workspace = true
 
 [build-dependencies]

@@ -3,6 +3,7 @@
 //! commands in POST. It listens on 127.0.0.1 only, on a fixed port so that the origin of the PWA and
 //! of its cookies stays the same, and admits only requests whose `Host` and `Origin` name it.
 
+mod access;
 mod assets;
 mod backend;
 mod devices;

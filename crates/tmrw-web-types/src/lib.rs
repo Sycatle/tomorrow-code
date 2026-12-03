@@ -1632,6 +1632,33 @@ pub struct SystemReport {
     pub audit: Vec<AuditEvent>,
 }
 
+/// Where the phone stands to reach this machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum AccessState {
+    /// Tailscale Serve proxies the port of tmrw over HTTPS.
+    Served,
+    /// Tailscale runs, the port is not served yet.
+    NotServed,
+    /// No Tailscale: an SSH tunnel is the way.
+    Absent,
+}
+
+/// How a phone reaches the daemon: the HTTPS URL when served, else the command to copy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Access {
+    pub state: AccessState,
+    pub url: Option<String>,
+    pub qr_svg: Option<String>,
+    pub serve_command: String,
+    pub ssh_command: String,
+    pub install_url: String,
+    /// The port is open to the public Internet through Funnel: refused, shown in red.
+    pub funnel: bool,
+}
+
 /// A one-time pairing code, valid for five minutes, with the QR code drawn by the daemon.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]

@@ -18,6 +18,7 @@ use serde::Deserialize;
 use tmrw_web_types::{Command, DeviceKind};
 use tokio::net::TcpListener;
 
+use crate::access;
 use crate::assets::Front;
 use crate::backend::Backend;
 use crate::devices::{COOKIE, Devices, Identity};
@@ -69,7 +70,8 @@ impl WebServer {
         let app = Arc::new(App {
             backend,
             front: Front::embedded(),
-            gate: Gate::new(&settings.allowed_hosts),
+            gate: Gate::new(&settings.allowed_hosts, access::dns_name().await.as_deref()),
+            port: listener.local_addr()?.port(),
             devices,
         });
         Ok(Self {
@@ -98,6 +100,7 @@ struct App {
     front: Front,
     gate: Gate,
     devices: Devices,
+    port: u16,
 }
 
 fn router(app: Arc<App>) -> Router {
@@ -113,6 +116,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/pair", post(pair))
         .route("/api/pairing", get(pairing))
         .route("/api/devices", get(devices))
+        .route("/api/access", get(access))
         .fallback(front)
         .layer(middleware::from_fn_with_state(Arc::clone(&app), guard))
         .with_state(app)
@@ -191,6 +195,11 @@ async fn pairing(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
         Ok(pairing) => Json(pairing).into_response(),
         Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
     }
+}
+
+/// How a phone reaches this machine, read from the `tailscale` CLI each time.
+async fn access(State(app): State<Arc<App>>) -> Response {
+    Json(access::detect(app.port).await).into_response()
 }
 
 async fn devices(State(app): State<Arc<App>>, Extension(me): Extension<Identity>) -> Response {

@@ -11,7 +11,7 @@ pub(crate) struct Gate {
 
 impl Gate {
     /// `localhost` and `127.0.0.1`, plus `allowed`.
-    pub(crate) fn new(allowed: &[String]) -> Self {
+    pub(crate) fn new(allowed: &[String], tailnet: Option<&str>) -> Self {
         let mut hosts = vec!["localhost".to_owned(), "127.0.0.1".to_owned()];
         hosts.extend(
             allowed
@@ -19,12 +19,16 @@ impl Gate {
                 .map(|host| hostname(host.trim()).to_ascii_lowercase())
                 .filter(|host| !host.is_empty()),
         );
+        hosts.extend(tailnet.map(str::to_ascii_lowercase));
         Self { hosts }
     }
 
     /// A request whose `Host` is ours and whose `Origin`, required unless it reads, is the same
     /// host.
     pub(crate) fn admits(&self, method: &Method, headers: &HeaderMap) -> bool {
+        if headers.contains_key(crate::access::FUNNEL_HEADER) {
+            return false;
+        }
         let Some(host) = headers
             .get(header::HOST)
             .and_then(|value| value.to_str().ok())
@@ -81,7 +85,7 @@ mod tests {
 
     #[test]
     fn local_and_allowed_hosts_pass() {
-        let gate = Gate::new(&["box.tail1.ts.net".to_owned()]);
+        let gate = Gate::new(&["box.tail1.ts.net".to_owned()], None);
         assert!(gate.admits(&Method::GET, &headers("127.0.0.1:7420", None)));
         assert!(gate.admits(&Method::GET, &headers("localhost:7420", None)));
         assert!(gate.admits(
@@ -92,7 +96,7 @@ mod tests {
 
     #[test]
     fn foreign_host_or_origin_is_refused() {
-        let gate = Gate::new(&[]);
+        let gate = Gate::new(&[], None);
         assert!(!gate.admits(&Method::GET, &headers("evil.example:7420", None)));
         assert!(!gate.admits(
             &Method::POST,

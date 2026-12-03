@@ -3,6 +3,7 @@ import { isEmpty, send, state } from "../../data";
 import { ago, clock, nowSecs } from "../../format";
 import type { AuditKind } from "../../gen/AuditKind";
 import type { HostReport } from "../../gen/HostReport";
+import type { Access } from "../../gen/Access";
 import type { Pairing } from "../../gen/Pairing";
 import type { SystemReport } from "../../gen/SystemReport";
 import type { Key } from "../../i18n";
@@ -163,6 +164,10 @@ export default function Systeme() {
   const [skip, setSkip] = createSignal(false);
   const empty = () => isEmpty() && !skip();
   const [pair, setPair] = createSignal<Pairing | null>(null);
+  const [access] = createResource(async () => {
+    const res = await fetch("/api/access");
+    return res.ok ? ((await res.json()) as Access) : null;
+  });
   const [ttl, setTtl] = createSignal(299);
   const [filter, setFilter] = createSignal("all");
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -317,6 +322,43 @@ export default function Systeme() {
                     )}
                   </For>
                 </div>
+                <Show when={access()}>
+                  {(a) => (
+                    <div class="card pair">
+                      <Show when={a().qr_svg}>
+                        <div class="qr" aria-label={t("sys.qr")} innerHTML={a().qr_svg ?? ""} />
+                      </Show>
+                      <div>
+                        <h3>{t("sys.access")}</h3>
+                        <Show when={a().funnel}>
+                          <p style="color:var(--bad, #c0392b)">{t("sys.funnel")}</p>
+                        </Show>
+                        <Show when={a().state === "served"}>
+                          <p class="muted">
+                            {t("sys.served")} <code>{a().url}</code>
+                          </p>
+                        </Show>
+                        <Show when={a().state === "not_served"}>
+                          <p class="muted">{t("sys.not_served")}</p>
+                          <p>
+                            <code>{a().serve_command}</code>
+                          </p>
+                        </Show>
+                        <Show when={a().state === "absent"}>
+                          <p class="muted">{t("sys.absent")}</p>
+                          <p>
+                            <code>{a().ssh_command}</code>
+                          </p>
+                          <p class="muted">
+                            <a href={a().install_url} target="_blank" rel="noreferrer">
+                              {t("sys.install")}
+                            </a>
+                          </p>
+                        </Show>
+                      </div>
+                    </div>
+                  )}
+                </Show>
                 <Show when={pair()}>
                   {(p) => (
                     <div class="card pair">
