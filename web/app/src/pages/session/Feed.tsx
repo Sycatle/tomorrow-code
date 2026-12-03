@@ -8,6 +8,7 @@ import type { Turn } from "../../gen/Turn";
 import type { Waiting } from "../../gen/Waiting";
 import { t } from "../../i18n";
 import { Icon } from "../../shell/Icon";
+import { toast } from "../../ui";
 import { branchSession } from "./branch";
 import { Rich } from "./Rich";
 import { StepView } from "./Step";
@@ -122,7 +123,21 @@ function WaitingView(props: { w: Waiting }) {
   );
 }
 
-export function TurnView(props: { turn: Turn; session: string; last: boolean; waiting: Waiting | null }) {
+export function TurnView(props: {
+  turn: Turn;
+  session: string;
+  last: boolean;
+  waiting: Waiting | null;
+  back: number;
+}) {
+  const rewind = () => {
+    void send({
+      cmd: "session",
+      session: props.session,
+      command: { type: "rewind", back: props.back, conversation: true, code_since: props.back },
+    });
+    toast(t("session.rewind.done"));
+  };
   return (
     <div class="turn">
       <div class="you">
@@ -146,6 +161,10 @@ export function TurnView(props: { turn: Turn; session: string; last: boolean; wa
       </div>
       <div class="you-meta">
         {t("session.you")} · {clock(props.turn.user.at)}
+        {" · "}
+        <button class="linkish" type="button" onClick={rewind}>
+          {t("session.rewind.here")}
+        </button>
         <Show when={props.last}>
           {" · "}
           <button class="linkish" type="button" onClick={() => void branchSession(props.session)}>

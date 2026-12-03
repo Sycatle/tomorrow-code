@@ -113,6 +113,16 @@ export default function SessionPage() {
   onMount(() => document.addEventListener("keydown", onKey));
   onCleanup(() => document.removeEventListener("keydown", onKey));
 
+  const [picked, setPicked] = createSignal("");
+  const grabSelection = () => setPicked(window.getSelection()?.toString().trim() ?? "");
+  const pin = () => {
+    const id = d()?.head.id;
+    if (!id || !picked()) return;
+    void send({ cmd: "session", session: id, command: { type: "pin", text: picked() } });
+    toast(t("session.pinned"));
+    window.getSelection()?.removeAllRanges();
+    setPicked("");
+  };
   const interrupt = () => {
     const id = d()?.head.id;
     if (!id) return;
@@ -244,7 +254,7 @@ export default function SessionPage() {
                   </div>
                 </header>
 
-                <div class="feed" ref={feed} onScroll={onScroll}>
+                <div class="feed" ref={feed} onScroll={onScroll} onMouseUp={grabSelection}>
                   <Show when={detail().head.state === "done" || detail().head.state === "failed"}>
                     <ExitCard d={detail()} />
                   </Show>
@@ -263,6 +273,7 @@ export default function SessionPage() {
                           session={detail().head.id}
                           last={i() === detail().turns.length - 1}
                           waiting={detail().waiting}
+                          back={detail().turns.length - i()}
                         />
                       );
                       // Older turns are built when scrolled to: a long session opens on its last turns.
@@ -271,6 +282,11 @@ export default function SessionPage() {
                   </For>
                 </div>
 
+                <Show when={picked()}>
+                  <button class="btn pin-sel" type="button" onClick={pin}>
+                    {t("session.pin")}
+                  </button>
+                </Show>
                 <div class="dock">
                   <div class="dock-in">
                     <Team team={detail().team} />

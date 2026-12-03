@@ -354,12 +354,12 @@ function Plan(props: { d: SessionDetail; onClose: () => void }) {
 function Rewind(props: { d: SessionDetail; onClose: () => void }) {
   const [sel, setSel] = createSignal(0);
   const prompts = () => [...props.d.turns].reverse();
-  const go = (code: boolean) => {
+  const go = (code: boolean, conversation = true) => {
     const back = sel() + 1;
     void send({
       cmd: "session",
       session: props.d.head.id,
-      command: { type: "rewind", back, conversation: true, code_since: code ? back : null },
+      command: { type: "rewind", back, conversation, code_since: code ? back : null },
     });
     toast(t("session.rewind.done"));
     props.onClose();
@@ -396,6 +396,9 @@ function Rewind(props: { d: SessionDetail; onClose: () => void }) {
           </button>
           <button class="btn" type="button" onClick={() => go(false)}>
             {t("session.rewind.conv")}
+          </button>
+          <button class="btn" type="button" onClick={() => go(true, false)}>
+            {t("session.rewind.code")}
           </button>
         </div>
       </div>
