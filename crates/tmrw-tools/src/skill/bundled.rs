@@ -31,8 +31,62 @@ const RUN_EXAMPLES: [(&str, &str); 6] = [
     ("examples/tui.md", include_str!("bundled/run/examples/tui.md")),
 ];
 
+const VERIFY_EXAMPLES: [(&str, &str); 2] = [
+    (
+        "examples/cli.md",
+        include_str!("bundled/verify/examples/cli.md"),
+    ),
+    (
+        "examples/server.md",
+        include_str!("bundled/verify/examples/server.md"),
+    ),
+];
+
+const DATAVIZ_FILES: [(&str, &str); 5] = [
+    (
+        "references/color-formula.md",
+        include_str!("bundled/dataviz/references/color-formula.md"),
+    ),
+    (
+        "references/interaction.md",
+        include_str!("bundled/dataviz/references/interaction.md"),
+    ),
+    (
+        "references/palette.md",
+        include_str!("bundled/dataviz/references/palette.md"),
+    ),
+    (
+        "scripts/validate_palette.js",
+        include_str!("bundled/dataviz/scripts/validate_palette.js"),
+    ),
+    (
+        "scripts/validate_palette.py",
+        include_str!("bundled/dataviz/scripts/validate_palette.py"),
+    ),
+];
+
 /// Each bundled skill: its name, its `SKILL.md`, and the files beside it.
-const SKILLS: [(&str, &str, &[(&str, &str)]); 4] = [
+const SKILLS: [(&str, &str, &[(&str, &str)]); 8] = [
+    (
+        "simplify",
+        include_str!("bundled/simplify/SKILL.md"),
+        &[],
+    ),
+    (
+        "security-review",
+        include_str!("bundled/security-review/SKILL.md"),
+        &[],
+    ),
+    (
+        "verify",
+        include_str!("bundled/verify/SKILL.md"),
+        &VERIFY_EXAMPLES,
+    ),
+    (
+        "dataviz",
+        include_str!("bundled/dataviz/SKILL.md"),
+        &DATAVIZ_FILES,
+    ),
     (
         "update-config",
         include_str!("bundled/update-config/SKILL.md"),
