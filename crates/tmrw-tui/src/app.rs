@@ -233,6 +233,8 @@ pub struct App {
     switch: Option<Switch>,
     /// The session whose first prompt of this run went to the host, which titles it.
     titled: Option<String>,
+    /// The name `/clear <name>` gives the session it opens.
+    next_name: Option<String>,
     /// The command a slash command asks of the core, taken by the submission that ran it.
     asked: Option<Command>,
     theme: Theme,
@@ -343,6 +345,7 @@ impl App {
             dismissed: None,
             switch: None,
             titled: None,
+            next_name: None,
             asked: None,
             theme: Theme::default(),
             lang: Lang::En,
@@ -613,6 +616,11 @@ impl App {
         self.switch = Some(switch);
     }
 
+    /// The session `/clear` opens next gets `name`, unless it is empty.
+    pub(crate) fn name_next_session(&mut self, name: &str) {
+        self.next_name = Some(name.trim().to_owned()).filter(|name| !name.is_empty());
+    }
+
     /// The session the user asked to go to, once.
     pub fn take_switch(&mut self) -> Option<Switch> {
         self.switch.take()
@@ -729,6 +737,13 @@ impl App {
                 self.context.set_window(self.window());
                 self.conversation.replay(past);
                 self.notice(Level::Info, note);
+                if let Some(name) = self.next_name.take()
+                    && matches!(switch, Switch::New)
+                    && let Some(host) = &self.host
+                    && let Err(message) = host.rename(&self.header.session_id, &name)
+                {
+                    self.notice(Level::Error, format!("/clear could not name the session: {message}"));
+                }
             }
         }
     }
@@ -742,6 +757,7 @@ impl App {
 
     /// The host could not open the session.
     pub fn switch_failed(&mut self, message: &str) {
+        self.next_name = None;
         self.notice(Level::Error, message);
     }
 

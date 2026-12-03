@@ -265,7 +265,8 @@ impl SlashCommand for Help {
     }
 }
 
-/// `/clear` starts a new session; the old one stays in the journal for `/resume`.
+/// `/clear [name]` starts a new session, named when a name follows; the old one stays in the
+/// journal for `/resume`. Claude Code's aliases `/reset` and `/new` answer too.
 struct Clear;
 
 impl SlashCommand for Clear {
@@ -274,13 +275,18 @@ impl SlashCommand for Clear {
     }
 
     fn summary(&self) -> &'static str {
-        "start a new session (the old one stays for /resume)"
+        "start a new session, named if a name follows (the old one stays for /resume)"
     }
 
-    fn run(&self, app: &mut App, _args: &str) {
+    fn aliases(&self) -> &'static [&'static str] {
+        &["reset", "new"]
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
         if app.refuses_to_switch("/clear") {
             return;
         }
+        app.name_next_session(args);
         app.request(Switch::New);
     }
 }
@@ -388,7 +394,9 @@ impl SlashCommand for Effort {
     }
 }
 
-/// `/resume` opens one of the sessions of the project; `/resume id` goes straight to it.
+/// `/resume` opens one of the sessions of the project; `/resume id` goes straight to it, and any
+/// other word opens the list filtered by it (part of a name or of a title). `/continue` answers
+/// too, as in Claude Code.
 struct Resume;
 
 impl SlashCommand for Resume {
@@ -397,18 +405,27 @@ impl SlashCommand for Resume {
     }
 
     fn summary(&self) -> &'static str {
-        "reopen a past session of this project"
+        "reopen a past session of this project (/resume <id or search>)"
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        &["continue"]
     }
 
     fn run(&self, app: &mut App, args: &str) {
         if app.refuses_to_switch("/resume") {
             return;
         }
-        if !args.is_empty() {
+        let known = !args.is_empty()
+            && app.host().is_some_and(|host| {
+                host.sessions()
+                    .is_ok_and(|sessions| sessions.iter().any(|session| session.id == args))
+            });
+        if known {
             app.request(Switch::Resume(args.to_owned()));
             return;
         }
-        pick_session(app, "");
+        pick_session(app, args);
     }
 }
 
@@ -1509,7 +1526,9 @@ mod tests {
         assert!(app.picker().is_none());
         assert!(last_notice(&app).contains("No other session"));
         submit(&mut app, "/resume 0123");
-        assert_eq!(app.take_switch(), Some(Switch::Resume("0123".into())));
+        assert_eq!(app.take_switch(), None, "no session is 0123: the list opens filtered");
+        submit(&mut app, "/continue current");
+        assert_eq!(app.take_switch(), Some(Switch::Resume("current".into())));
     }
 
     #[test]
