@@ -1124,3 +1124,10 @@ bloquent quand elles arrivent au fil de l'eau.
 Les 63 décisions ouvertes des lots 1 à 15 sont arrêtées (toutes les recommandations de la planche
 `web/mockups/cadrage-phase-2.html`) et consignées, avec le travail restant de chaque lot en PR, dans
 `docs/cadrage/phase-2.md`, qui fait foi au même titre que ce fichier.
+
+### Cadrage des phases 3 à 6 (2026-12-03)
+
+Les 90 décisions ouvertes des chantiers des phases 3 à 6 (daemon, web, tickets, inbox, budgets et router, messagerie,
+moteur d'autonomie, tâches planifiées, preuves et worktrees, workflows, ACP, canaux et remote, client web, API et SDK,
+intégrations) sont arrêtées (toutes les recommandations de `web/mockups/cadrage-phases-3-6.html`) et consignées, avec
+le travail en PR de chaque chantier, dans `docs/cadrage/phases-3-6.md`, qui fait foi au même titre que ce fichier.
