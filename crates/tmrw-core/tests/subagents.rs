@@ -8,12 +8,12 @@ use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
 use serde_json::{Value, json};
 use tmrw_core::{
-    AgentConfig, Child, Command, ContextPolicy, Event, Inherited, ResumedHistory, SessionId,
-    SubagentHost, Subagents, ToolOutputBudget,
+    AgentConfig, Child, Command, ContextEdit, ContextPolicy, Event, Inherited, Journal,
+    ResumedHistory, SessionId, StoppedBy, SubagentEnd, SubagentHost, Subagents, ToolOutputBudget,
 };
 use tmrw_provider::{
-    CacheMode, Capabilities, ContentBlock, ErrorKind, Message, Provider, ProviderError, Request,
-    Role, SharedMessage, StopReason, StreamEvent, ToolSpec, Usage,
+    AccountSwitch, CacheMode, CacheTurn, Capabilities, ContentBlock, ErrorKind, Message, Provider,
+    ProviderError, Request, Role, SharedMessage, StopReason, StreamEvent, ToolSpec, Usage,
 };
 use tmrw_tools::{
     AgentDef, Answer, Background, CALLER, Caller, ExtensionRoots, InjectionFailure, Injector,
@@ -341,6 +341,75 @@ impl SubagentHost for TestHost {
     }
 }
 
+/// What a test session sets beyond the defaults.
+#[derive(Default)]
+struct Options {
+    /// The `allowed_tools` of the main session and of its subagents.
+    allowed_tools: Option<Vec<String>>,
+    journaled: Option<Journaled>,
+}
+
+/// A journal for the session tree, and the model calls each subagent may make.
+struct Journaled {
+    journal: Arc<dyn Journal>,
+    max_turns: Option<u32>,
+}
+
+/// Keeps how each subagent's run ended, as it is told.
+#[derive(Default)]
+struct Ends(Mutex<Vec<(String, SubagentEnd)>>);
+
+impl Ends {
+    fn of(&self, child: &str) -> Option<SubagentEnd> {
+        let ends = self.0.lock().unwrap();
+        ends.iter()
+            .find(|(id, _)| id == child)
+            .map(|(_, end)| end.clone())
+    }
+
+    /// The end of `child`, once its run journaled it.
+    async fn awaited(&self, child: &str) -> SubagentEnd {
+        for _ in 0..500 {
+            if let Some(end) = self.of(child) {
+                return end;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("no end journaled for {child}");
+    }
+}
+
+impl Journal for Ends {
+    fn append(&self, _: &SessionId, _: &SharedMessage) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+
+    fn open_child(&self, _: &SessionId, _: &SessionId) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+
+    fn subagent_end(&self, session: &SessionId, end: &SubagentEnd) -> BoxFuture<'static, ()> {
+        // Kept by the call, as the journal of a host queues it.
+        self.0
+            .lock()
+            .unwrap()
+            .push((session.0.clone(), end.clone()));
+        Box::pin(async {})
+    }
+
+    fn account_switch(&self, _: &SessionId, _: &AccountSwitch) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+
+    fn edit(&self, _: &SessionId, _: &ContextEdit) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+
+    fn cache_turn(&self, _: &SessionId, _: &CacheTurn) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+}
+
 struct Core {
     commands: mpsc::Sender<Command>,
     events: mpsc::Receiver<Event>,
@@ -374,7 +443,7 @@ impl Core {
             false,
             PARENT_MODEL,
             Background::new(),
-            None,
+            Options::default(),
         )
     }
 
@@ -387,7 +456,7 @@ impl Core {
             true,
             PARENT_MODEL,
             Background::new(),
-            None,
+            Options::default(),
         )
     }
 
@@ -406,7 +475,7 @@ impl Core {
             false,
             "claude-sonnet-5-5",
             Background::with_limit(subagents),
-            None,
+            Options::default(),
         )
     }
 
@@ -419,7 +488,7 @@ impl Core {
             false,
             PARENT_MODEL,
             Background::with_limits(limits),
-            None,
+            Options::default(),
         )
     }
 
@@ -433,7 +502,10 @@ impl Core {
             false,
             PARENT_MODEL,
             Background::new(),
-            Some(allowed),
+            Options {
+                allowed_tools: Some(allowed),
+                ..Options::default()
+            },
         )
     }
 
@@ -447,7 +519,7 @@ impl Core {
             false,
             PARENT_MODEL,
             Background::new(),
-            None,
+            Options::default(),
         )
     }
 
@@ -458,8 +530,16 @@ impl Core {
         asking: bool,
         model: &str,
         background: Arc<Background>,
-        allowed_tools: Option<Vec<String>>,
+        options: Options,
     ) -> Self {
+        let Options {
+            allowed_tools,
+            journaled,
+        } = options;
+        let (journal, max_turns) = match journaled {
+            Some(Journaled { journal, max_turns }) => (Some(journal), max_turns),
+            None => (None, None),
+        };
         let (context, shares) = match project {
             Project::Subagents(context) => (context, false),
             Project::Shared(context) => (Some(context), true),
@@ -479,11 +559,12 @@ impl Core {
         let runner = Subagents::new(
             host.clone(),
             background.clone(),
-            None,
+            journal.clone(),
             ToolOutputBudget::default(),
             ContextPolicy::default(),
             Inherited {
                 allowed_tools: allowed_tools.clone(),
+                max_turns,
                 ..Inherited::default()
             },
         );
@@ -507,7 +588,7 @@ impl Core {
             context: context.filter(|_| shares).map(str::to_owned),
             allowed_tools,
             effort: None,
-            journal: None,
+            journal,
             max_turns: None,
         })
         .open(SessionId("main".into()), ResumedHistory::default());
@@ -599,7 +680,7 @@ async fn the_session_tree_is_idle_only_while_its_sessions_wait_for_a_prompt() {
         false,
         PARENT_MODEL,
         background.clone(),
-        None,
+        Options::default(),
     );
     let idle = async {
         while background.idle_for().is_none() {
@@ -1270,4 +1351,115 @@ async fn the_skills_of_an_agent_follow_its_task_under_their_frame() {
     assert_eq!(texts[0], "look");
     assert!(texts[1].starts_with("<command-message>style</command-message>"));
     assert!(texts[2].ends_with("Use tabs.\n"), "{}", texts[2]);
+}
+
+/// The main conversation launches what its last prompt names; each subagent does what its prompt
+/// says: `finish`, `fail` with an API error, `loop` on a tool call, or `hang` without an answer.
+fn ending_router() -> Arc<Router> {
+    Router::new(|request| {
+        let seen = texts(request);
+        if &*request.system == "parent system" {
+            let task = |id: &str, prompt: &str| tool_use(id, "Task", task_input("Explore", prompt));
+            return Some(match seen.last().map_or("", String::as_str) {
+                "three" => reply(
+                    vec![task("a", "finish"), task("b", "fail"), task("c", "loop")],
+                    StopReason::ToolUse,
+                ),
+                "background" => {
+                    let mut input = task_input("Explore", "hang");
+                    input["run_in_background"] = json!(true);
+                    tool_call("d", "Task", input)
+                }
+                "foreground" => tool_call("e", "Task", task_input("Explore", "hang")),
+                _ => text("ok"),
+            });
+        }
+        match seen.first().map_or("", String::as_str) {
+            "finish" => Some(text("done")),
+            "fail" => Some(failure(ErrorKind::Overloaded, "overloaded_error")),
+            "loop" => Some(tool_call("g", "Glob", json!({ "pattern": "*.none" }))),
+            _ => None,
+        }
+    })
+}
+
+fn journaled(dir: &std::path::Path, background: Arc<Background>) -> (Core, Arc<Ends>) {
+    let ends = Arc::new(Ends::default());
+    let core = Core::build(
+        ending_router(),
+        dir,
+        Project::Subagents(None),
+        false,
+        PARENT_MODEL,
+        background,
+        Options {
+            allowed_tools: None,
+            journaled: Some(Journaled {
+                journal: ends.clone(),
+                max_turns: Some(1),
+            }),
+        },
+    );
+    (core, ends)
+}
+
+#[tokio::test]
+async fn how_each_subagent_ended_is_journaled_beside_its_transcript() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, ends) = journaled(dir.path(), Background::new());
+
+    core.prompt("three").await;
+    core.turn().await;
+
+    let mut seen = Vec::new();
+    for child in ["child-0", "child-1", "child-2"] {
+        seen.push(ends.awaited(child).await);
+    }
+    for end in [
+        SubagentEnd::Completed,
+        SubagentEnd::Error {
+            message: "overloaded_error".into(),
+        },
+        SubagentEnd::MaxTurns,
+    ] {
+        assert!(seen.contains(&end), "{end:?} in {seen:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_subagent_stopped_by_a_person_or_with_its_parent_journals_who_stopped_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let background = Background::new();
+    let (mut core, ends) = journaled(dir.path(), background.clone());
+
+    core.prompt("background").await;
+    loop {
+        if let Event::ToolResult { content, .. } = core.next().await {
+            assert!(content.text().contains("agentId: child-0"));
+            break;
+        }
+    }
+    assert_eq!(background.stop_all(), 1);
+    core.turn().await;
+    assert_eq!(
+        ends.awaited("child-0").await,
+        SubagentEnd::Stopped {
+            by: StoppedBy::Person
+        }
+    );
+
+    // A subagent the parent waits for goes with the turn a person interrupts.
+    core.prompt("foreground").await;
+    while core.host.opened.load(Ordering::SeqCst) < 2 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    core.commands.send(Command::Interrupt).await.unwrap();
+    core.turn().await;
+    assert_eq!(
+        ends.awaited("child-1").await,
+        SubagentEnd::Stopped {
+            by: StoppedBy::Parent
+        }
+    );
+    assert_eq!(*core.host.closed.lock().unwrap(), ["child-0", "child-1"]);
 }

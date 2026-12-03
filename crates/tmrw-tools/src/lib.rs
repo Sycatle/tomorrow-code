@@ -5,6 +5,7 @@
 //! per session.
 
 mod agent_memory;
+mod agent_runs;
 mod announcer;
 mod apply_patch;
 mod approval;
@@ -58,6 +59,7 @@ use serde_json::Value;
 use tmrw_provider::{ToolContent, ToolSpec, ToolSpecs};
 
 pub use agent_memory::MemoryScope;
+pub use agent_runs::{StopCause, StoppedBy, SubagentEnd};
 pub use announcer::DeferredAnnouncer;
 pub use apply_patch::ApplyPatch;
 pub use approval::{

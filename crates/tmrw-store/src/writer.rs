@@ -8,13 +8,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
 use rusqlite::{Connection, params};
-use tmrw_core::{ContextEdit, Decision, SecurityEvent, SessionId, chapter_text};
+use tmrw_core::{ContextEdit, Decision, SecurityEvent, SessionId, SubagentEnd, chapter_text};
 use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{
     Error, Journal, connect, edit_json, insert_cache_turn, insert_decision, insert_prompt_version,
-    insert_security, now_ms, role_name,
+    insert_security, insert_subagent_end, now_ms, role_name,
 };
 
 /// Rows waiting for the thread; a session that finds it full waits for room.
@@ -78,6 +78,10 @@ enum Op {
     Security {
         session: String,
         event: SecurityEvent,
+    },
+    SubagentEnd {
+        session: String,
+        end: SubagentEnd,
     },
     /// Writes nothing: resolves once what is queued before it is committed.
     Barrier,
@@ -230,6 +234,7 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
                 }
             }
             Op::Security { session, event } => insert_security(&tx, session, event)?,
+            Op::SubagentEnd { session, end } => insert_subagent_end(&tx, session, end)?,
             Op::Barrier => {}
         }
     }
@@ -253,6 +258,13 @@ impl tmrw_core::Journal for Writer {
         self.send(Op::Child {
             id: session.0.clone(),
             parent: parent.0.clone(),
+        })
+    }
+
+    fn subagent_end(&self, session: &SessionId, end: &SubagentEnd) -> BoxFuture<'static, ()> {
+        self.send(Op::SubagentEnd {
+            session: session.0.clone(),
+            end: end.clone(),
         })
     }
 

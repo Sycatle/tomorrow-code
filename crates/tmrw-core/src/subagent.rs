@@ -4,6 +4,7 @@
 //! for one turn by the same loop as the main conversation, journaled under the session that
 //! launched it.
 
+use std::convert::Infallible;
 use std::future::Future;
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -15,7 +16,8 @@ use tmrw_provider::{
 };
 use tmrw_tools::{
     AgentDef, Background, DeferredTools, KeptWorktree, OnBehalfOf, Preloaded, Report, SkillTurns,
-    Started, SubagentRun, SubagentRunner, Tool, ToolRegistry, current_approver,
+    Started, StopCause, SubagentEnd, SubagentRun, SubagentRunner, Tool, ToolRegistry,
+    current_approver,
 };
 use tokio::sync::mpsc;
 
@@ -31,7 +33,7 @@ use crate::relay::Relay;
 use crate::stagger::{PrefixKey, Stagger};
 use crate::steering::TurnSteering;
 use crate::telemetry::CacheLedger;
-use crate::{Event, Journal, SessionId, ToolOutputBudget};
+use crate::{Event, Journal, MAX_TURNS, SessionId, ToolOutputBudget};
 
 tokio::task_local! {
     static SPENDING: Spending;
@@ -393,19 +395,21 @@ impl Subagents {
         // A prefix that a cache keeps for a known time is written once for the siblings.
         let caches = capabilities.cache != CacheMode::None && session.budget.cache_expires();
         let stagger = caches.then(|| (self.stagger.clone(), prefix));
+        let cause = StopCause::default();
         let closing = Closing {
             host: self.host.clone(),
             child: id.clone(),
+            journal: None,
+            cause: cause.clone(),
         };
         let definition = run.agent.clone();
         let run = async move {
             let _scoped = scoped;
-            // Dropped with the run, which tells the host it is over.
-            let closing = closing;
-            // Nobody follows the events of a subagent: the parent only gets the report.
-            tokio::spawn(async move { while sink.recv().await.is_some() {} });
+            // Dropped with the run, which tells the host it is over and journals a stop.
+            let mut closing = closing;
             if let Some(journal) = &session.journal {
                 journal.open_child(&session.id, &parent).await;
+                closing.opened_in(journal.clone());
             }
             if let Some((stagger, key)) = stagger {
                 session.warmer = stagger.enter(key).await;
@@ -432,13 +436,41 @@ impl Subagents {
             // Its one turn is over: what the skills it loaded asked for ends with it.
             session.steering.prompted(&session.id.0);
             let text = session.history.last_text();
-            match outcome {
-                Ok(Event::TurnEnd { .. }) => Ok(Report {
-                    text,
-                    kept: closing.host.finish(&session.id.0).await,
-                }),
-                Ok(Event::Error { kind, message, .. }) => Err(api_error(kind, &message, &text)),
-                _ => Err("The agent stopped before it finished its task.".into()),
+            let (end, report) = match outcome {
+                Ok(Event::TurnEnd { .. }) => {
+                    let kept = closing.host.finish(&session.id.0).await;
+                    (SubagentEnd::Completed, Ok(Report { text, kept }))
+                }
+                Ok(Event::Error { kind, message, .. }) => {
+                    let end = match message == MAX_TURNS {
+                        true => SubagentEnd::MaxTurns,
+                        false => SubagentEnd::Error {
+                            message: message.clone(),
+                        },
+                    };
+                    (end, Err(api_error(kind, &message, &text)))
+                }
+                _ => {
+                    let error = "The agent stopped before it finished its task.";
+                    let end = SubagentEnd::Error {
+                        message: error.into(),
+                    };
+                    (end, Err(error.into()))
+                }
+            };
+            closing.ended(&end).await;
+            report
+        };
+        // Nobody follows the events of a subagent: the parent only gets the report. They are read
+        // and dropped while it runs, and no longer than it does.
+        let run = async move {
+            let drain = async move {
+                while sink.recv().await.is_some() {}
+                std::future::pending::<Infallible>().await
+            };
+            tokio::select! {
+                report = run => report,
+                never = drain => match never {},
             }
         };
         // The subagents it starts report where it does.
@@ -448,7 +480,7 @@ impl Subagents {
                 None => run.await,
             }
         });
-        Started { id, report }
+        Started { id, report, cause }
     }
 }
 
@@ -464,14 +496,42 @@ impl Drop for Scoped {
     }
 }
 
-/// A subagent's run, which tells its host when it ends, even when it is dropped.
+/// A subagent's run, which tells its host when it ends, even when it is dropped, and journals
+/// how it ended beside its transcript.
 struct Closing {
     host: Arc<dyn SubagentHost>,
     child: String,
+    /// The journal its session was opened in, until its end is recorded.
+    journal: Option<Arc<dyn Journal>>,
+    /// Who stopped it, when its run is dropped before its end.
+    cause: StopCause,
+}
+
+impl Closing {
+    /// Its session is open in `journal`, which records how it ends from now on.
+    fn opened_in(&mut self, journal: Arc<dyn Journal>) {
+        self.journal = Some(journal);
+    }
+
+    /// Records how the run ended, once it is committed.
+    async fn ended(&mut self, end: &SubagentEnd) {
+        if let Some(journal) = self.journal.take() {
+            journal
+                .subagent_end(&SessionId(self.child.clone()), end)
+                .await;
+        }
+    }
 }
 
 impl Drop for Closing {
     fn drop(&mut self) {
+        // Dropped before its end: stopped. The journal queues the row as it is called.
+        if let Some(journal) = self.journal.take() {
+            let by = self.cause.stopped_by();
+            drop(
+                journal.subagent_end(&SessionId(self.child.clone()), &SubagentEnd::Stopped { by }),
+            );
+        }
         self.host.close(&self.child);
     }
 }

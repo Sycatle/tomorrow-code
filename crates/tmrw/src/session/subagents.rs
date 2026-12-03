@@ -16,11 +16,11 @@ use tmrw_core::{
 use tmrw_mcp::{Manager, Settings, Status, WaitForMcpServers};
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
-    AgentDef, ApplyPatch, AskUserQuestion, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools,
-    Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Isolation, KeptWorktree, Lsp,
-    Monitor, NotebookEdit, Preloaded, Read, Shells, Skill, Skills, SubagentRun, Task, TaskBoards,
-    TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry,
-    WebFetch, WebSearch, agents_of_json, load_agents,
+    AgentDef, ApplyPatch, AskUserQuestion, Background, Bash, CALLER, Checkpointed, Checkpoints,
+    DeferredTools, Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Isolation,
+    KeptWorktree, Lsp, Monitor, NotebookEdit, Preloaded, Read, Shells, Skill, Skills, SubagentRun,
+    Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite,
+    Tool, ToolRegistry, WebFetch, WebSearch, agents_of_json, load_agents,
 };
 
 use super::agent_worktree::AgentWorktrees;
@@ -229,6 +229,7 @@ pub fn registry(
         guard: guard.clone(),
         bash: bash.with_shells(shells.clone()),
         shells: shells.clone(),
+        background: background.clone(),
         skills: extensions.skills,
         skill_shell,
         forker: Arc::default(),
@@ -380,6 +381,8 @@ struct Host {
     /// Built once from the permissions, so that subagents run in the parent's sandbox.
     bash: Bash,
     shells: Arc<Shells>,
+    /// Where the background subagents run, which `TaskStop` stops too.
+    background: Arc<Background>,
     skills: Skills,
     /// Runs the `!` commands of the skills' bodies.
     skill_shell: Arc<dyn Injector>,
@@ -492,7 +495,7 @@ impl Host {
         }
         tools.register(self.changing(NotebookEdit::new(files)));
         tools.register(Guarded::new(
-            TaskStop::new(self.shells.clone()),
+            TaskStop::new(self.shells.clone()).with_agents(self.background.clone()),
             &self.guard,
         ));
         if self.skills.offers_tool() && self.guard.permissions().offers("Skill") {

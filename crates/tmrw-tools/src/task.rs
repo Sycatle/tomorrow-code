@@ -17,6 +17,7 @@ use tmrw_provider::{Effort, PromptCacheTtl, ToolSpec};
 use tokio::sync::Notify;
 
 use crate::agent_memory::MemoryScope;
+use crate::agent_runs::{AgentRuns, AgentStop, StopCause, StoppedBy};
 use crate::isolation::{Isolation, Report};
 use crate::plugin::PluginParts;
 use crate::shell::MEMORY_PRESSURE;
@@ -893,10 +894,11 @@ pub struct SubagentRun {
 }
 
 /// A subagent whose session is open: `report` runs it and ends with its final report, or with the
-/// error that stopped it.
+/// error that stopped it. Whoever drops `report` before its end says why through `cause`.
 pub struct Started {
     pub id: String,
     pub report: BoxFuture<'static, Result<Report, String>>,
+    pub cause: StopCause,
 }
 
 /// Implemented by `tmrw-core`: opens the child session of a subagent, and makes the worktree its
@@ -920,6 +922,8 @@ pub struct Background {
     stops: std::sync::atomic::AtomicU64,
     /// Wakes the tasks when a person stops them all.
     stopping: Notify,
+    /// The subagents that run in the background, which `TaskStop` stops one by one.
+    agents: AgentRuns,
 }
 
 /// What a background task watches to end when a person stops them all ([`Background::stop_all`]).
@@ -1169,17 +1173,26 @@ impl Finished {
         }
     }
 
-    /// A subagent that a person stopped with every other task ([`Background::stop_all`]).
-    pub(crate) fn stopped_agent(id: String, description: String) -> Self {
+    /// A subagent stopped before its end: by a person with every other task
+    /// ([`Background::stop_all`]), by `TaskStop`, or with the subagent that launched it.
+    pub(crate) fn stopped_agent(id: String, description: String, by: StoppedBy) -> Self {
+        let (summary, outcome) = match by {
+            StoppedBy::Person => ("was stopped by the user", STOPPED_BY_USER),
+            StoppedBy::TaskStop => ("was stopped", STOPPED_BY_TASK_STOP),
+            StoppedBy::Parent => (
+                "was stopped with the agent that launched it",
+                STOPPED_WITH_PARENT,
+            ),
+        };
         let notification = format!(
             "<task-notification>\n<task-id>{id}</task-id>\n<status>killed</status>\n\
-             <summary>Agent \"{description}\" was stopped by the user</summary>\n\
+             <summary>Agent \"{description}\" {summary}</summary>\n\
              </task-notification>"
         );
         Self {
             id,
             description,
-            outcome: Err(STOPPED_BY_USER.into()),
+            outcome: Err(outcome.into()),
             notification,
             event: None,
             quiet: true,
@@ -1200,6 +1213,8 @@ impl Finished {
 
 /// What the host shows of a subagent a person stopped.
 pub(crate) const STOPPED_BY_USER: &str = "Stopped by the user";
+const STOPPED_BY_TASK_STOP: &str = "Stopped by TaskStop";
+const STOPPED_WITH_PARENT: &str = "Stopped with the agent that launched it";
 
 /// A session at work, from its start to its wait for a prompt and during each turn: the session
 /// tree is not idle until dropped.
@@ -1244,6 +1259,7 @@ impl Background {
             posted: Notify::new(),
             stops: std::sync::atomic::AtomicU64::new(0),
             stopping: Notify::new(),
+            agents: AgentRuns::default(),
         })
     }
 
@@ -1291,6 +1307,33 @@ impl Background {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.stopping.notify_waiters();
         running
+    }
+
+    /// The background subagent `id`, named `name` by its call, runs for `launcher` until
+    /// [`Self::delist`]; what it returns ends it when it is stopped on its own.
+    fn enlist(
+        &self,
+        id: &str,
+        name: Option<String>,
+        description: &str,
+        launcher: &str,
+    ) -> Arc<AgentStop> {
+        self.agents.enlist(id, name, description, launcher)
+    }
+
+    fn delist(&self, id: &str) {
+        self.agents.delist(id);
+    }
+
+    /// Stops the background subagent whose agent ID or name is `key`, with the ones it launched;
+    /// `None` when none answers to it.
+    pub(crate) fn stop_agent(&self, key: &str) -> Option<Result<String, String>> {
+        self.agents.stop(key)
+    }
+
+    /// The background subagents that run, by agent ID, with their names.
+    pub(crate) fn agents(&self) -> Vec<String> {
+        self.agents.listed()
     }
 
     /// What a task that starts now watches to end with the others.
@@ -1601,16 +1644,34 @@ impl Task {
         self.background.launch(&session);
         let background = self.background.clone();
         let halt = background.halt();
-        let id = started.id.clone();
+        let Started {
+            id,
+            mut report,
+            cause,
+        } = started;
+        let stop = background.enlist(&id, input.name, &input.description, &session);
+        let agent = id.clone();
+        // Not left to itself: a person (`halt`), `TaskStop` or the stop of the agent that launched
+        // it (`stop`) ends it, and its run stops where it stands.
         tokio::spawn(async move {
-            // Stopped by a person, the subagent's session is dropped where it stands.
-            let finished = tokio::select! {
-                outcome = started.report => Finished::agent(
-                    started.id,
+            let ended = tokio::select! {
+                outcome = &mut report => Ok(outcome),
+                () = halt.halted() => Err(StoppedBy::Person),
+                by = stop.requested() => Err(by),
+            };
+            background.delist(&agent);
+            let finished = match ended {
+                Ok(outcome) => Finished::agent(
+                    agent,
                     input.description,
                     outcome.map(finish_report).map_err(error_report),
                 ),
-                () = halt.halted() => Finished::stopped_agent(started.id, input.description),
+                Err(by) => {
+                    // Said before the run is dropped, which journals its end.
+                    cause.set(by);
+                    drop(report);
+                    Finished::stopped_agent(agent, input.description, by)
+                }
             };
             background.finish(&session, finished);
             drop(slot);
@@ -1657,6 +1718,7 @@ impl Forker for Task {
             effort: steering.effort,
             run_in_background: Some(false),
             isolation: None,
+            name: None,
         };
         Box::pin(self.launch(input))
     }
@@ -1678,6 +1740,10 @@ struct Input {
     /// Over the `isolation` of the agent's definition.
     #[serde(default)]
     isolation: Option<Isolation>,
+    /// What `TaskStop` may name a background agent by, besides its ID: Claude Code 2.1.330's
+    /// parameter, which the schema it sends leaves out, as this one does.
+    #[serde(default)]
+    name: Option<String>,
 }
 
 impl Tool for Task {
@@ -2414,6 +2480,7 @@ mod tests {
                 Ok(Started {
                     id: "a1".into(),
                     report: Box::pin(std::future::pending()),
+                    cause: StopCause::default(),
                 })
             })
         }
@@ -2435,6 +2502,7 @@ mod tests {
                 Ok(Started {
                     id: "a1".into(),
                     report: Box::pin(async move { Ok(report) }),
+                    cause: StopCause::default(),
                 })
             })
         }
@@ -2503,6 +2571,67 @@ mod tests {
         assert!(
             posted.await.is_err(),
             "a stop does not end the tasks that start after it"
+        );
+    }
+
+    /// Starts a subagent that never ends on its own and shares the cause of its stop.
+    struct Watched(StopCause);
+
+    impl SubagentRunner for Watched {
+        fn start(&self, _run: SubagentRun) -> BoxFuture<'_, Result<Started, String>> {
+            let cause = self.0.clone();
+            Box::pin(async move {
+                Ok(Started {
+                    id: "a1".into(),
+                    report: Box::pin(std::future::pending()),
+                    cause,
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn task_stop_ends_a_background_subagent_by_its_name_and_its_run_knows_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let background = Background::new();
+        let cause = StopCause::default();
+        let task = Task::new(
+            background.clone(),
+            Arc::new(Watched(cause.clone())),
+            builtin_agents(),
+        );
+        let caller = Caller {
+            session: "s".into(),
+            ..Caller::default()
+        };
+        let input = json!({"description": "dig", "prompt": "dig", "name": "scout"});
+        CALLER.scope(caller, task.run(input)).await.unwrap();
+        let stop = crate::TaskStop::new(crate::Shells::new(dir.path().join("tasks")))
+            .with_agents(background.clone());
+
+        let missing = stop.call(json!({"task_id": "nobody"})).await.unwrap_err();
+        assert_eq!(
+            missing,
+            "No running background task with ID: nobody. Running: a1 (scout)."
+        );
+        let stopped = stop.call(json!({"task_id": "scout"})).await.unwrap();
+        assert_eq!(stopped, "Successfully stopped task: a1 (dig)");
+
+        let finished = background.wait("s", true).await;
+        assert_eq!(finished[0].outcome, Err(STOPPED_BY_TASK_STOP.into()));
+        assert!(
+            finished[0]
+                .notification()
+                .contains("<status>killed</status>\n<summary>Agent \"dig\" was stopped</summary>"),
+            "{}",
+            finished[0].notification()
+        );
+        assert_eq!(cause.stopped_by(), StoppedBy::TaskStop);
+        assert_eq!(background.running("s"), 0);
+        let gone = stop.call(json!({"task_id": "a1"})).await.unwrap_err();
+        assert_eq!(
+            gone,
+            "No running background task with ID: a1. Nothing runs."
         );
     }
 

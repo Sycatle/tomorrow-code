@@ -39,8 +39,8 @@ use tmrw_provider::{
 };
 pub use tmrw_tools::{
     Answer, ApprovedMode, BashEditDiff, FileDiff, Hunk, Inquiry, InquiryOption, InquiryQuestion,
-    Question, Refusal, Reply, ReviewedFile, ReviewedHunk, RuleScope, SecurityEvent, Topic,
-    TurnReview, security,
+    Question, Refusal, Reply, ReviewedFile, ReviewedHunk, RuleScope, SecurityEvent, StoppedBy,
+    SubagentEnd, Topic, TurnReview, security,
 };
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
@@ -215,6 +215,12 @@ pub trait Journal: Send + Sync {
     fn append(&self, session: &SessionId, message: &SharedMessage) -> BoxFuture<'static, ()>;
     /// Records the session of a subagent under the session that launched it.
     fn open_child(&self, session: &SessionId, parent: &SessionId) -> BoxFuture<'static, ()>;
+    /// Records how the run of the subagent `session` ended, beside its transcript. The row is
+    /// queued by the call itself: a run dropped where it stands records its stop as it is
+    /// dropped, without waiting for the commit. A journal that keeps none is the default.
+    fn subagent_end(&self, _session: &SessionId, _end: &SubagentEnd) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
     fn account_switch(&self, session: &SessionId, switch: &AccountSwitch)
     -> BoxFuture<'static, ()>;
     /// Records a change of the projection of the conversation, after the messages committed so

@@ -2,7 +2,7 @@ use serde_json::json;
 use tmrw_core::security::{JudgeDecision, JudgeMode, JudgeOpinion, Verdict};
 use tmrw_core::{
     Action, Candidate, CompactTrigger, ContextEdit, CostInputs, Decision, Journal as _,
-    JournaledMessage, Reason, SecurityEvent, SessionId,
+    JournaledMessage, Reason, SecurityEvent, SessionId, StoppedBy, SubagentEnd,
 };
 use tmrw_provider::{
     AccountSwitch, CacheTurn, ContentBlock, ImageSource, Message, MissCause, Recorded, Role,
@@ -560,7 +560,7 @@ fn a_version_3_journal_gains_the_context_edits_and_keeps_its_rows() {
     let version: i64 = rusqlite_connection(&path)
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 9);
+    assert_eq!(version, 10);
     assert_eq!(
         Journal::open(&path).unwrap().output("old", 1).unwrap(),
         None,
@@ -579,6 +579,11 @@ fn a_version_3_journal_gains_the_context_edits_and_keeps_its_rows() {
             .unwrap()
             .is_empty(),
         "the security events table exists after the migration"
+    );
+    assert_eq!(
+        Journal::open(&path).unwrap().subagent_end("old").unwrap(),
+        None,
+        "the subagent ends table exists after the migration"
     );
 }
 
@@ -958,6 +963,64 @@ async fn the_writer_files_a_child_under_its_parent_and_a_switch_under_its_sessio
     assert_eq!(journal.messages("kid").unwrap(), [row(&user("hi"))]);
     assert_eq!(journal.account_switches("main").unwrap(), [switch]);
     assert_eq!(journal.latest_session("/work").unwrap().as_deref(), None);
+}
+
+#[tokio::test]
+async fn the_end_of_a_subagent_is_kept_beside_its_transcript_and_a_killed_one_has_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    journal.open_session("main", "/work").unwrap();
+    let writer = Writer::start(&path).unwrap();
+    let (done, stopped, killed) = (
+        SessionId("done".into()),
+        SessionId("stopped".into()),
+        SessionId("killed".into()),
+    );
+    for kid in [&done, &stopped, &killed] {
+        writer.open_child(kid, &SessionId("main".into())).await;
+        writer.append(kid, &user("work")).await;
+    }
+
+    writer.subagent_end(&done, &SubagentEnd::Completed).await;
+    // Queued by the call: a run dropped where it stands does not wait for the commit.
+    drop(writer.subagent_end(
+        &stopped,
+        &SubagentEnd::Stopped {
+            by: StoppedBy::TaskStop,
+        },
+    ));
+    writer.flush().await;
+
+    assert_eq!(
+        journal.subagent_end("done").unwrap(),
+        Some(SubagentEnd::Completed)
+    );
+    assert_eq!(
+        journal.subagent_end("stopped").unwrap(),
+        Some(SubagentEnd::Stopped {
+            by: StoppedBy::TaskStop
+        })
+    );
+    assert_eq!(journal.subagent_end("killed").unwrap(), None);
+    assert_eq!(journal.messages("killed").unwrap(), [row(&user("work"))]);
+    let raw = rusqlite_connection(&path);
+    let statuses = raw
+        .prepare("SELECT status FROM subagent_ends ORDER BY seq")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(statuses, ["completed", "stopped"]);
+    assert!(raw.execute("DELETE FROM subagent_ends", []).is_err());
+    journal
+        .record_subagent_end("killed", &SubagentEnd::MaxTurns)
+        .unwrap();
+    assert_eq!(
+        journal.subagent_end("killed").unwrap(),
+        Some(SubagentEnd::MaxTurns)
+    );
 }
 
 #[tokio::test]

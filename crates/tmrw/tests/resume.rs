@@ -130,13 +130,17 @@ fn message_start() -> Value {
 }
 
 fn tool_use_reply(id: &str, command: &str) -> Reply {
+    call_reply(id, "Bash", json!({ "command": command }))
+}
+
+fn call_reply(id: &str, tool: &str, input: Value) -> Reply {
     Reply::Sse(sse(&[
         message_start(),
         json!({ "type": "content_block_start", "index": 0, "content_block": {
-            "type": "tool_use", "id": id, "name": "Bash", "input": {} } }),
+            "type": "tool_use", "id": id, "name": tool, "input": {} } }),
         json!({ "type": "content_block_delta", "index": 0, "delta": {
             "type": "input_json_delta",
-            "partial_json": json!({ "command": command }).to_string() } }),
+            "partial_json": input.to_string() } }),
         json!({ "type": "content_block_stop", "index": 0 }),
         json!({ "type": "message_delta",
             "delta": { "stop_reason": "tool_use", "stop_sequence": null },
@@ -438,4 +442,74 @@ fn a_run_killed_while_the_answer_streams_keeps_its_prompt_and_resumes_cleanly() 
     );
     assert_eq!(texts[2..], ["first question"]);
     assert_eq!(sent[2]["content"][0]["text"], "are you there");
+}
+
+#[test]
+fn a_run_killed_during_a_subagent_keeps_its_transcript_and_no_end_for_it() {
+    let env = Env::new(vec![
+        call_reply(
+            "toolu_task",
+            "Task",
+            json!({
+                "description": "wait a while",
+                "prompt": "wait for it",
+                "subagent_type": "general-purpose",
+                "run_in_background": false,
+            }),
+        ),
+        tool_use_reply("toolu_sub", "sleep 20"),
+        text_reply("Resumed."),
+    ]);
+    let child = env.spawn(&["delegate the wait", "--allowedTools", "Task,Bash"]);
+    env.server.wait_for_requests(2);
+    // The subagent's call is journaled before its tool starts.
+    let kid = || {
+        let journal = env.journal();
+        let session = journal
+            .latest_session(&env.work().to_string_lossy())
+            .unwrap()?;
+        journal.children(&session).unwrap().pop()
+    };
+    wait_until(|| {
+        kid().is_some_and(|kid| {
+            count(&env.journal(), &kid, |block| {
+                matches!(block, ContentBlock::ToolUse { .. })
+            }) == 1
+        })
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    kill(child);
+    let session = env.session();
+    let kid = kid().unwrap();
+    let journal = env.journal();
+    let prompts = journal
+        .messages(&kid)
+        .unwrap()
+        .iter()
+        .flat_map(|row| parsed(row).content)
+        .filter_map(|block| match block {
+            ContentBlock::Text { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        prompts.iter().any(|text| text == "wait for it"),
+        "{prompts:?}"
+    );
+    assert_eq!(
+        journal.subagent_end(&kid).unwrap(),
+        None,
+        "killed with the process"
+    );
+
+    let resumed = env.run(&["carry on", "--continue"]);
+    assert_eq!(resumed["result"], "Resumed.");
+    assert_eq!(resumed["session_id"], session.as_str());
+    let resumed_with = env.server.requests()[2]["messages"].to_string();
+    assert!(resumed_with.contains("toolu_task"), "{resumed_with}");
+    assert!(
+        !resumed_with.contains("toolu_sub"),
+        "the subagent's own calls stay its own"
+    );
+    assert_eq!(env.journal().subagent_end(&kid).unwrap(), None);
 }

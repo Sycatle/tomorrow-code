@@ -1,4 +1,5 @@
-//! Bash commands that run in the background, and `TaskStop`, which ends them.
+//! Bash commands that run in the background, and `TaskStop`, which ends them and the background
+//! subagents.
 //!
 //! The command runs detached, in a process group of its own, and writes to a file the model
 //! reads with `Read`. Claude Code 2.1.326 has no `BashOutput` or `TaskOutput` either: the output
@@ -357,15 +358,8 @@ impl Shells {
     pub fn stop(&self, id: &str) -> Result<String, String> {
         let running = self.lock();
         let Some(task) = running.get(id) else {
-            let mut ids = running.keys().cloned().collect::<Vec<_>>();
-            ids.sort();
-            return Err(match ids.is_empty() {
-                true => format!("No running background task with ID: {id}. Nothing runs."),
-                false => format!(
-                    "No running background task with ID: {id}. Running: {}.",
-                    ids.join(", ")
-                ),
-            });
+            drop(running);
+            return Err(not_found(id, self.ids()));
         };
         task.stopped.ask();
         kill_group(task.pid);
@@ -373,6 +367,13 @@ impl Shells {
             "Successfully stopped task: {id} ({})",
             task.command
         ))
+    }
+
+    /// The commands and monitors that run, by ID.
+    fn ids(&self) -> Vec<String> {
+        let mut ids = self.lock().keys().cloned().collect::<Vec<_>>();
+        ids.sort();
+        ids
     }
 
     /// Stops the monitors `session` started: a session that the person left (`/clear`) is told
@@ -477,6 +478,17 @@ fn memory_critical() -> bool {
         .is_some_and(|info| critical_in(&info))
 }
 
+/// What `TaskStop` answers when nothing that runs has the ID `id`.
+fn not_found(id: &str, running: Vec<String>) -> String {
+    match running.is_empty() {
+        true => format!("No running background task with ID: {id}. Nothing runs."),
+        false => format!(
+            "No running background task with ID: {id}. Running: {}.",
+            running.join(", ")
+        ),
+    }
+}
+
 /// Reads `MemTotal` and `MemAvailable` in `/proc/meminfo`.
 fn critical_in(meminfo: &str) -> bool {
     let field = |name: &str| {
@@ -516,14 +528,39 @@ fn append(path: &Path, text: &str) {
     }
 }
 
-/// Ends a background command.
+/// Ends a background command, monitor or subagent.
 pub struct TaskStop {
     shells: Arc<Shells>,
+    /// Where the background subagents run, when the session launches any.
+    agents: Option<Arc<Background>>,
 }
 
 impl TaskStop {
     pub fn new(shells: Arc<Shells>) -> Self {
-        Self { shells }
+        Self {
+            shells,
+            agents: None,
+        }
+    }
+
+    /// Stops the background subagents of `background` as well, by agent ID or by name.
+    pub fn with_agents(mut self, background: Arc<Background>) -> Self {
+        self.agents = Some(background);
+        self
+    }
+
+    fn stop(&self, id: &str) -> Result<String, String> {
+        let Some(agents) = &self.agents else {
+            return self.shells.stop(id);
+        };
+        if let Some(stopped) = agents.stop_agent(id) {
+            return stopped;
+        }
+        self.shells.stop(id).map_err(|_| {
+            let mut running = self.shells.ids();
+            running.extend(agents.agents());
+            not_found(id, running)
+        })
     }
 }
 
@@ -539,16 +576,20 @@ impl Tool for TaskStop {
         ToolSpec {
             defer_loading: false,
             name: "TaskStop".into(),
-            description: "Stops a running background task by its ID: a Bash command started \
-                with run_in_background, or a Monitor. The command and the processes it started \
-                are killed. Its output file keeps what it wrote."
+            description: "\n- Stops a running background task by its ID\n- Takes a task_id \
+                parameter identifying the task to stop\n- To stop an agent-team teammate, pass \
+                its agent ID or bare teammate name as task_id\n- To stop a background agent \
+                spawned with a name, pass that name as task_id\n- Returns a success or failure \
+                status\n- Use this tool when you need to terminate a long-running task\n"
                 .into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "task_id": {
                         "type": "string",
-                        "description": "The ID of the background task to stop"
+                        "description": "The ID of the background task to stop. Agent-team \
+                            teammates and named background agents are also accepted by agent ID \
+                            or name."
                     },
                     "shell_id": {
                         "type": "string",
@@ -568,7 +609,7 @@ impl Tool for TaskStop {
                 .task_id
                 .or(input.shell_id)
                 .ok_or("Missing required parameter: task_id")?;
-            self.shells.stop(&id)
+            self.stop(&id)
         })
     }
 }

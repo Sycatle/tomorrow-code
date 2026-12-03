@@ -13,7 +13,9 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, pa
 use tmrw_provider::{AccountSwitch, CacheTurn, MissCause, Role, SharedMessage};
 
 pub use tmrw_core::INTERRUPTED;
-use tmrw_core::{ContextEdit, Decision, JournaledEdit, JournaledMessage, SecurityEvent};
+use tmrw_core::{
+    ContextEdit, Decision, JournaledEdit, JournaledMessage, SecurityEvent, SubagentEnd,
+};
 pub use writer::Writer;
 
 /// Messages read per query when a session is loaded: memory stays bounded by the page.
@@ -42,7 +44,8 @@ pub enum Error {
 /// Version 8 adds `prompt_versions`, the version of the system prompt a session was opened with,
 /// once per opening (a start, a resume, a change of model). Version 9 adds `security_events`, the
 /// security decisions of a session (the judge's opinions first), each a JSON object named by its
-/// `kind`.
+/// `kind`. Version 10 adds `subagent_ends`, how the run of a subagent ended, filed under its
+/// `status`: a subagent session without one never ended in the process that ran it.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -135,6 +138,18 @@ CREATE INDEX IF NOT EXISTS security_events_by_session ON security_events(session
 CREATE TRIGGER IF NOT EXISTS security_events_no_update BEFORE UPDATE ON security_events
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS security_events_no_delete BEFORE DELETE ON security_events
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TABLE IF NOT EXISTS subagent_ends (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    status TEXT NOT NULL,
+    end_state TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS subagent_ends_by_session ON subagent_ends(session_id, seq);
+CREATE TRIGGER IF NOT EXISTS subagent_ends_no_update BEFORE UPDATE ON subagent_ends
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS subagent_ends_no_delete BEFORE DELETE ON subagent_ends
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS context_edits_no_update BEFORE UPDATE ON context_edits
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
@@ -237,6 +252,27 @@ impl Journal {
             params![id, cwd, now_ms(), parent_id],
         )?;
         Ok(())
+    }
+
+    /// Records how the run of the subagent `session_id` ended.
+    pub fn record_subagent_end(&self, session_id: &str, end: &SubagentEnd) -> Result<(), Error> {
+        insert_subagent_end(&self.conn, session_id, end)
+    }
+
+    /// How the run of the subagent `session_id` ended; `None` when it never did in the process
+    /// that ran it (killed with it), or when it is not a subagent, or ended in a way this version
+    /// does not read.
+    pub fn subagent_end(&self, session_id: &str) -> Result<Option<SubagentEnd>, Error> {
+        let end = self
+            .conn
+            .query_row(
+                "SELECT end_state FROM subagent_ends WHERE session_id = ?1
+                 ORDER BY seq DESC LIMIT 1",
+                [session_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(end.and_then(|json| serde_json::from_str(&json).ok()))
     }
 
     /// The subagent sessions launched by `parent_id`, oldest first.
@@ -622,6 +658,10 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
         // `security_events` is created with the schema.
         conn.pragma_update(None, "user_version", 9)?;
     }
+    if version < 10 {
+        // `subagent_ends` is created with the schema.
+        conn.pragma_update(None, "user_version", 10)?;
+    }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(
         "CREATE INDEX IF NOT EXISTS sessions_by_cwd ON sessions(cwd, parent_id)",
@@ -670,6 +710,26 @@ fn insert_decision(conn: &Connection, session_id: &str, decision: &Decision) -> 
     .execute(params![
         session_id,
         serde_json::to_string(decision).expect("a decision is plain data"),
+        now_ms()
+    ])?;
+    Ok(())
+}
+
+/// Inserts the end of a subagent's run, under its status: what [`Journal::record_subagent_end`]
+/// and the writer thread both do.
+fn insert_subagent_end(
+    conn: &Connection,
+    session_id: &str,
+    end: &SubagentEnd,
+) -> Result<(), Error> {
+    conn.prepare_cached(
+        "INSERT INTO subagent_ends (session_id, status, end_state, created_at)
+         VALUES (?1, ?2, ?3, ?4)",
+    )?
+    .execute(params![
+        session_id,
+        end.status(),
+        serde_json::to_string(end).expect("the end of a subagent is plain data"),
         now_ms()
     ])?;
     Ok(())
