@@ -1,0 +1,124 @@
+[
+  {
+    "type": "task_created",
+    "node": 1,
+    "kind": "task",
+    "title": "t"
+  },
+  {
+    "type": "task_started",
+    "node": 1,
+    "session_id": "s1"
+  },
+  {
+    "type": "task_estimated",
+    "session_id": "s1",
+    "announcement": "a",
+    "over_budget": false
+  },
+  {
+    "type": "task_finished",
+    "node": 1,
+    "success": true
+  },
+  {
+    "type": "task_parked",
+    "node": 1,
+    "reason": "r"
+  },
+  {
+    "type": "text_delta",
+    "session_id": "s1",
+    "text": "x"
+  },
+  {
+    "type": "thinking_delta",
+    "session_id": "s1",
+    "text": "x"
+  },
+  {
+    "type": "fast_mode_changed",
+    "session_id": "s1",
+    "on": true
+  },
+  {
+    "type": "turn_started",
+    "session_id": "s1",
+    "at": 5
+  },
+  {
+    "type": "tool_call",
+    "session_id": "s1",
+    "id": "c1",
+    "name": "Bash",
+    "input": {
+      "command": "ls"
+    }
+  },
+  {
+    "type": "tool_progress",
+    "session_id": "s1",
+    "id": "c1",
+    "lines": [
+      "l"
+    ]
+  },
+  {
+    "type": "turn_snapshot",
+    "session_id": "s1",
+    "snapshot": "abc"
+  },
+  {
+    "type": "chapter_abandoned",
+    "session_id": "s1",
+    "chapter": 2
+  },
+  {
+    "type": "subtask",
+    "session_id": "s1",
+    "message": "m",
+    "is_error": false
+  },
+  {
+    "type": "hook_warning",
+    "session_id": "s1",
+    "message": "m"
+  },
+  {
+    "type": "waiting",
+    "session_id": "s1",
+    "sessions": [
+      {
+        "title": "fix the parser",
+        "since": 7
+      }
+    ]
+  },
+  {
+    "type": "background_stopped",
+    "session_id": "s1",
+    "count": 2
+  },
+  {
+    "type": "worktrees_cleaned",
+    "session_id": "s1",
+    "count": 1
+  },
+  {
+    "type": "aside_answer",
+    "session_id": "s1",
+    "question": "q",
+    "answer": null
+  },
+  {
+    "type": "recap",
+    "session_id": "s1",
+    "recap": "r"
+  },
+  {
+    "type": "agent_written",
+    "session_id": "s1",
+    "id": "a",
+    "error": null
+  }
+]
