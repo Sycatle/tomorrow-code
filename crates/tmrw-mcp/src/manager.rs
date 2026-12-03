@@ -15,7 +15,7 @@ use crate::oauth::{Browser, SignIn, SystemBrowser, incomplete, unsupported};
 use crate::output;
 use crate::resources::ReadMcpResource;
 use crate::server::{Changes, Server, Supervisor};
-use crate::tool::{McpTool, normalize};
+use crate::tool::{Jobs, McpTool, normalize};
 use crate::transport::ServerTransport;
 
 pub use crate::server::Status;
@@ -83,17 +83,36 @@ pub(crate) struct Limits {
     pub(crate) tool_timeout: Option<Duration>,
     /// `MAX_MCP_OUTPUT_TOKENS`: what a result may hold before it goes to a file.
     pub(crate) max_tokens: usize,
+    /// The tasks extension is declared: a server may run a call as a task. Off with
+    /// `CLAUDE_CODE_DISABLE_MCP_TASKS=1`.
+    pub(crate) tasks: bool,
+    /// A call the server runs as a task moves to the background; with
+    /// `CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND`, the call waits for it.
+    pub(crate) task_background: bool,
+    /// `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS`: a call still running after this moves to the
+    /// background.
+    pub(crate) auto_background: Option<Duration>,
 }
 
 impl Limits {
     pub(crate) fn from_env(env: &HashMap<String, String>) -> Self {
         let number = |key: &str| env.get(key).and_then(|value| value.parse::<u64>().ok());
+        let set = |key: &str| {
+            env.get(key).is_some_and(|value| {
+                matches!(value.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on")
+            })
+        };
         Self {
             startup_timeout: number("MCP_TIMEOUT")
                 .map_or(DEFAULT_STARTUP_TIMEOUT, Duration::from_millis),
             tool_timeout: number("MCP_TOOL_TIMEOUT").map(Duration::from_millis),
             max_tokens: number("MAX_MCP_OUTPUT_TOKENS")
                 .map_or(output::DEFAULT_MAX_TOKENS, |tokens| tokens as usize),
+            tasks: !set("CLAUDE_CODE_DISABLE_MCP_TASKS"),
+            task_background: !set("CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND"),
+            auto_background: number("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS")
+                .filter(|ms| *ms > 0)
+                .map(Duration::from_millis),
         }
     }
 }
@@ -122,6 +141,8 @@ pub struct Roster {
     changes: Changes,
     /// The `--mcp-config` entries that failed validation.
     rejected: Arc<[ConfigError]>,
+    /// Where a call that moves to the background runs, once the host gave it.
+    jobs: Jobs,
 }
 
 /// The servers of a session. Their tools are exposed as deferred [`McpTool`]s.
@@ -244,6 +265,7 @@ impl Manager {
             arrived: Arc::default(),
             changes,
             rejected: config.errors.into(),
+            jobs: Jobs::default(),
         };
         let control = Control {
             inner: Arc::new(Connections {
@@ -630,6 +652,12 @@ impl Roster {
         self.servers.values()
     }
 
+    /// Where a call that moves to the background (a call the server runs as a task) runs and
+    /// reports: the session's background commands, which `TaskStop` ends.
+    pub fn run_background_in(&self, shells: Arc<tmrw_tools::Shells>) {
+        let _ = self.jobs.set(shells);
+    }
+
     /// The `--mcp-config` entries that failed validation: Claude Code's `mcp_server_errors`.
     pub fn config_errors(&self) -> &[ConfigError] {
         &self.rejected
@@ -717,7 +745,7 @@ impl Roster {
         let arrived = tools
             .iter()
             .filter(|tool| options.exposes(&tool.name))
-            .map(|tool| McpTool::new(server, limits, tool));
+            .map(|tool| McpTool::new(server, limits, tool, self.jobs.clone()));
         self.arrived().admit(arrived);
         self.changes.notify();
     }
@@ -861,7 +889,7 @@ mod tests {
     fn tool(server: &Arc<Server>, name: &str) -> McpTool {
         let tool = rmcp::model::Tool::new(name.to_owned(), "", Arc::new(Default::default()));
         let limits = Limits::from_env(&HashMap::new());
-        McpTool::new(server, limits, &tool)
+        McpTool::new(server, limits, &tool, Jobs::default())
     }
 
     #[test]

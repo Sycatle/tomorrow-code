@@ -58,7 +58,7 @@ struct Running {
 
 /// Who ended a task from outside, if anyone did.
 #[derive(Default)]
-pub(crate) struct Stop(AtomicU8);
+pub(crate) struct Stop(AtomicU8, tokio::sync::Notify);
 
 impl Stop {
     const ASKED: u8 = 1;
@@ -67,11 +67,20 @@ impl Stop {
     /// `TaskStop`, `/clear`, the end of the session, or a person who stops every task.
     pub(crate) fn ask(&self) {
         self.0.store(Self::ASKED, Ordering::Relaxed);
+        self.1.notify_one();
     }
 
     /// The system ran low on memory while the session was idle.
     fn reap(&self) {
         self.0.store(Self::MEMORY_PRESSURE, Ordering::Relaxed);
+        self.1.notify_one();
+    }
+
+    /// Resolves once someone ended the task: what a task that is no process waits on.
+    async fn wait(&self) {
+        while !self.requested() {
+            self.1.notified().await;
+        }
     }
 
     pub(crate) fn requested(&self) -> bool {
@@ -344,6 +353,88 @@ impl Shells {
             if let Some(announce) = announce {
                 let outcome = if success { Ok(end) } else { Err(end) };
                 let finished = Finished::command(id, label, outcome, &path);
+                let finished = match announce.was_halted() {
+                    true => finished.quiet(),
+                    false => finished,
+                };
+                announce.finish(finished);
+            }
+        });
+        Ok(started)
+    }
+
+    /// Runs `work`, which is no process (an MCP call the server runs as a task), in the
+    /// background as a command runs: listed among the tasks, its result written to a new output
+    /// file and announced to the session that started it. `TaskStop`, the memory pressure or a
+    /// person who stops every task drops `work` and calls `stop`.
+    pub fn adopt(
+        &self,
+        label: &str,
+        work: BoxFuture<'static, Result<String, String>>,
+        stop: Box<dyn FnOnce() + Send>,
+    ) -> Result<Started, String> {
+        let id = format!("b{}", self.next.fetch_add(1, Ordering::Relaxed));
+        let output = self.dir.join(format!("{id}.output"));
+        create_output(&self.dir, &output)
+            .map_err(|err| format!("Cannot create the output file {}: {err}", output.display()))?;
+        let stopped = Arc::new(Stop::default());
+        let session = CALLER
+            .try_with(|caller| caller.session.to_string())
+            .unwrap_or_default();
+        self.lock().insert(
+            id.clone(),
+            Running {
+                pid: 0,
+                command: label.to_string(),
+                stopped: stopped.clone(),
+                session: session.clone(),
+                streams: Streams::File,
+            },
+        );
+        let announce = self.background.clone().map(|background| {
+            background.hold(&session, Hold::Task);
+            Announce {
+                halt: background.halt(),
+                background,
+                session,
+                hold: Hold::Task,
+            }
+        });
+        let listed = Listed {
+            running: self.running.clone(),
+            id: id.clone(),
+        };
+        let started = Started {
+            id: id.clone(),
+            output: output.clone(),
+        };
+        let label = label.to_string();
+        tokio::spawn(async move {
+            let halted = async {
+                match &announce {
+                    Some(announce) => announce.halted().await,
+                    None => std::future::pending().await,
+                }
+            };
+            let outcome = tokio::select! {
+                outcome = work => outcome,
+                () = stopped.wait() => {
+                    stop();
+                    Err("[Call stopped]".into())
+                }
+                () = halted => {
+                    stopped.ask();
+                    stop();
+                    Err("[Call stopped]".into())
+                }
+            };
+            let text = match &outcome {
+                Ok(text) | Err(text) => text,
+            };
+            append(&output, &format!("{text}\n"));
+            drop(listed);
+            if let Some(announce) = announce {
+                let finished = Finished::call(id, label, outcome, &output);
                 let finished = match announce.was_halted() {
                     true => finished.quiet(),
                     false => finished,

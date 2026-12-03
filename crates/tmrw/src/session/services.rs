@@ -128,6 +128,8 @@ impl Services {
 
         let background = Background::with_limits(subagents);
         let shells = Shells::announced(tmrw_tools::scratch_dir().join("tasks"), background.clone());
+        // A call a server runs as a task goes on with the background commands.
+        mcp.roster().run_background_in(shells.clone());
         let services = Self {
             mcp,
             shells,

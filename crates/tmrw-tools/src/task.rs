@@ -1160,6 +1160,35 @@ impl Finished {
         }
     }
 
+    /// A tool call that went on in the background (an MCP call the server runs as a task) and
+    /// ended, its result in `output`.
+    pub fn call(
+        id: String,
+        description: String,
+        outcome: Result<String, String>,
+        output: &Path,
+    ) -> Self {
+        let (status, body) = match &outcome {
+            Ok(text) => ("completed", text),
+            Err(text) => ("failed", text),
+        };
+        let notification = format!(
+            "<task-notification>\n<task-id>{id}</task-id>\n<output-file>{}</output-file>\n\
+             <status>{status}</status>\n<summary>MCP tool \"{description}\" {status}</summary>\n\
+             <result>{}</result>\n</task-notification>",
+            output.display(),
+            neutralize(body),
+        );
+        Self {
+            id,
+            description,
+            outcome,
+            notification,
+            event: None,
+            quiet: false,
+        }
+    }
+
     /// A background command that was killed because the system ran critically low on memory
     /// while the session was idle, with Claude Code's note that it is not the command's fault.
     pub(crate) fn reaped(id: String, description: String, output: &Path) -> Self {

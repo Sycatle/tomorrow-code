@@ -158,6 +158,13 @@ impl ClientHandler for Handler {
                     .with_form(FormElicitationCapability::default())
                     .with_url(UrlElicitationCapability::new()),
             });
+            // A server may run a call as a task, which then moves to the background.
+            if sink.limits.tasks {
+                capabilities
+                    .extensions
+                    .get_or_insert_with(Default::default)
+                    .insert(rmcp::model::TASKS_EXTENSION_ID.to_owned(), Default::default());
+            }
         }
         ClientConfig::new(
             capabilities,
