@@ -48,6 +48,16 @@ pub enum JobState {
 }
 
 impl JobState {
+    /// The answer to the OSC 7501 of the terminal that attaches: what the session does now.
+    pub fn osc_7501(self) -> String {
+        let state = match self {
+            Self::Starting | Self::Working => "working",
+            Self::Waiting => "waiting",
+            Self::Idle | Self::Exited | Self::Unresponsive => "idle",
+        };
+        format!("\x1b]7501;state={state}\x07")
+    }
+
     fn running(self) -> bool {
         self != Self::Exited
     }

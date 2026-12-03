@@ -429,6 +429,10 @@ impl Connection {
         let answer = Response::ok(request.id, json!({ "card": attachment.card.public() }));
         if Self::send(&mut write, answer).await.is_err()
             || write.write_all(&attachment.replay).await.is_err()
+            || write
+                .write_all(attachment.card.state.osc_7501().as_bytes())
+                .await
+                .is_err()
         {
             return;
         }
