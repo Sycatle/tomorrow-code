@@ -223,6 +223,9 @@ impl Harness {
         let left_mode = plan.left_mode();
         let opened = plan.open(&env, &boards)?;
         let session_id = opened.id;
+        if let Some(log) = crate::debug_log::DebugLog::get() {
+            log.name_session(&session_id);
+        }
         let writer = opened.writer;
 
         let model = options.model().to_owned();

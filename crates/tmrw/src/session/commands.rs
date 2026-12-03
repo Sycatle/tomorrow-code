@@ -29,10 +29,12 @@ enum Own {
     Init,
     /// `/skill-doctor` reports the use and cost of the skills.
     Doctor,
+    /// `/debug [issue]` turns the debug log on and asks the model to read it.
+    Debug,
 }
 
 impl Own {
-    const ALL: [Self; 4] = [Self::List, Self::Reload, Self::Init, Self::Doctor];
+    const ALL: [Self; 5] = [Self::List, Self::Reload, Self::Init, Self::Doctor, Self::Debug];
 
     fn name(self) -> &'static str {
         match self {
@@ -40,6 +42,7 @@ impl Own {
             Self::Reload => "reload-skills",
             Self::Init => "init",
             Self::Doctor => "skill-doctor",
+            Self::Debug => "debug",
         }
     }
 
@@ -50,6 +53,7 @@ impl Own {
             Self::Reload => "Reload skills from disk",
             Self::Init => "Initialize a new CLAUDE.md file with codebase documentation",
             Self::Doctor => "Report on skill usage and token cost",
+            Self::Debug => "Enable debug logging for this session and help diagnose issues",
         }
     }
 
@@ -80,6 +84,32 @@ const OUTPUT_STYLE: &str = "output-style";
 
 /// The name of `/add-dir`, in the terminal and in `-p`.
 const ADD_DIR: &str = "add-dir";
+
+/// The prompt of `/debug`, `{log}` the debug log and `{issue}` what the person describes.
+const DEBUG_PROMPT: &str = include_str!("debug.md");
+
+/// `/debug [issue]`: the debug log goes on, with the filter it has if it is on already, and the
+/// model reads it with `Read`, `Grep` and `Glob`, as Claude Code's command does.
+fn debug(args: &str) -> Expansion {
+    let Some(log) = crate::debug_log::DebugLog::get() else {
+        return Expansion::Local("The debug log is not available in this run.".to_owned());
+    };
+    let path = match log.path() {
+        Some(path) => path,
+        None => match log.enable(crate::debug_log::DebugFilter::default(), None) {
+            Ok(path) => path,
+            Err(error) => return Expansion::Local(format!("Cannot turn the debug log on: {error}")),
+        },
+    };
+    let issue = match args.trim() {
+        "" => "The user did not describe an issue: look for errors, warnings and anything unusual.",
+        issue => issue,
+    };
+    let prompt = DEBUG_PROMPT
+        .replace("{log}", &path.display().to_string())
+        .replace("{issue}", issue);
+    Expansion::framed(Own::Debug.name(), args, &prompt)
+}
 
 /// The prompt of `/init`.
 const INIT_PROMPT: &str = include_str!("init.md");
@@ -324,6 +354,7 @@ impl SessionCommands {
                 Own::Reload => Expansion::Local(self.source.reload(&self.skills)),
                 Own::Init => Expansion::framed(own.name(), args, INIT_PROMPT),
                 Own::Doctor => Expansion::Local(self.doctor(session)),
+                Own::Debug => debug(args),
             };
         }
         if self.skills.invoked(prompt).is_none()

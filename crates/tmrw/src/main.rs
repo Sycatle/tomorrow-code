@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use clap::Parser;
 use tmrw::accounts;
+use tmrw::debug_log::{DebugFilter, DebugLog};
 use tmrw::cli::{Cli, Command, InputFormat, LoginProvider};
 use tmrw::headless::{self, Env, Stdin};
 use tmrw::interactive;
@@ -19,7 +20,7 @@ use tmrw_provider::{
     OpenAiProvider, Provider,
 };
 use tracing_subscriber::filter::{LevelFilter, Targets};
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 
 #[global_allocator]
@@ -58,6 +59,7 @@ async fn run() -> ExitCode {
         }
     };
     init_logging();
+    start_debug(&cli);
     match cli.command.take() {
         // The ChatGPT and Google sign-in flows are not implemented: such a login is imported from
         // Codex CLI or Gemini CLI, and an API key is stored in an account of its own.
@@ -309,33 +311,57 @@ fn wire(
 /// tells whether the endpoint of `model` is a local server.
 /// Sends `tracing` to `tmrw.log` in the state directory, never to the terminal, whose streams
 /// belong to the output. `TMRW_LOG` takes a target filter (`warn`, `tmrw_provider=debug`), `info`
-/// otherwise. A log that cannot be opened is skipped: it must never stop a run.
+/// otherwise. A log that cannot be opened is skipped: it must never stop a run. Beside it, the
+/// debug log of `--debug`, `--debug-file` and `/debug`, off until one turns it on.
 fn init_logging() {
     let filter = std::env::var("TMRW_LOG")
         .ok()
         .and_then(|spec| spec.parse::<Targets>().ok())
         .unwrap_or_else(|| Targets::new().with_default(LevelFilter::INFO));
-    let Ok(dirs) = tmrw_config::Dirs::from_env() else {
-        return;
-    };
-    let dir = dirs.state();
-    let path = dir.join("tmrw.log");
-    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_LIMIT) {
-        let _ = std::fs::rename(&path, dir.join("tmrw.log.1"));
-    }
-    let Ok(file) = std::fs::create_dir_all(dir)
-        .and_then(|()| OpenOptions::new().create(true).append(true).open(&path))
-    else {
-        return;
-    };
+    let dirs = tmrw_config::Dirs::from_env().ok();
+    let file = dirs.as_ref().and_then(|dirs| {
+        let dir = dirs.state();
+        let path = dir.join("tmrw.log");
+        if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_LIMIT) {
+            let _ = std::fs::rename(&path, dir.join("tmrw.log.1"));
+        }
+        std::fs::create_dir_all(dir)
+            .and_then(|()| OpenOptions::new().create(true).append(true).open(&path))
+            .ok()
+    });
+    let (debug_filter, handle) = tracing_subscriber::reload::Layer::new(DebugLog::off());
+    let sink = tmrw::debug_log::Sink::default();
+    let debug = tracing_subscriber::fmt::layer()
+        .with_ansi(false)
+        .with_writer({
+            let sink = sink.clone();
+            move || sink.clone()
+        })
+        .with_filter(debug_filter);
     tracing_subscriber::registry()
-        .with(
+        .with(debug)
+        .with(file.map(|file| {
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)
-                .with_writer(Mutex::new(file)),
-        )
-        .with(filter)
+                .with_writer(Mutex::new(file))
+                .with_filter(filter)
+        }))
         .init();
+    DebugLog::install(handle, sink, dirs.map(|dirs| dirs.state().join("debug")));
+}
+
+/// `--debug [filter]` and `--debug-file <path>` turn the debug log on from the start.
+fn start_debug(cli: &Cli) {
+    if cli.debug.is_none() && cli.debug_file.is_none() {
+        return;
+    }
+    let Some(log) = DebugLog::get() else {
+        return;
+    };
+    let filter = DebugFilter::parse(cli.debug.as_deref().unwrap_or_default());
+    if let Err(error) = log.enable(filter, cli.debug_file.as_deref()) {
+        eprintln!("Warning: the debug log is off: {error}");
+    }
 }
 
 /// The directories of tmrw; without one, says why on stderr.

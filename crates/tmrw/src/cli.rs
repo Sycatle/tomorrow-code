@@ -229,6 +229,14 @@ pub struct Cli {
     #[arg(long)]
     pub verbose: bool,
 
+    /// Enable debug mode with optional category filtering (e.g., "api,hooks" or "!api,!mcp")
+    #[arg(short = 'd', long, value_name = "FILTER", num_args = 0..=1, default_missing_value = "")]
+    pub debug: Option<String>,
+
+    /// Write debug logs to a specific file path (implicitly enables debug mode)
+    #[arg(long, value_name = "PATH")]
+    pub debug_file: Option<PathBuf>,
+
     /// MCP servers to load: JSON files or JSON strings
     #[arg(long, num_args = 1.., value_name = "CONFIGS")]
     pub mcp_config: Vec<String>,
