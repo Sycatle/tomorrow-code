@@ -1050,6 +1050,145 @@ fn a_parameter_rule_denies_on_an_input_field() {
 }
 
 #[test]
+fn a_parameter_rule_of_a_file_tool_names_that_tool_alone() {
+    let policy = make(
+        Mode::AcceptEdits,
+        Rules {
+            ask: &["Grep(output_mode:content)"],
+            deny: &[
+                "Edit(replace_all:true)",
+                "Write(content:*BEGIN PRIVATE KEY*)",
+            ],
+            ..Rules::default()
+        },
+    );
+    let replace = |all: bool| json!({ "file_path": "src/a.rs", "replace_all": all });
+    assert!(is_deny(&policy.check("Edit", &replace(true))));
+    assert!(is_allow(&policy.check("Edit", &replace(false))));
+    assert!(is_allow(&edit(&policy, "src/a.rs")));
+    let key = json!({ "file_path": "key.pem", "content": "-----BEGIN PRIVATE KEY-----" });
+    assert!(is_deny(&policy.check("Write", &key)));
+    assert!(
+        is_allow(&policy.check(
+            "Write",
+            &json!({ "file_path": "a.rs", "content": "replace_all" })
+        )),
+        "`Edit(replace_all:true)` is not a rule of `Write`"
+    );
+    let grep = |mode: &str| json!({ "pattern": "x", "output_mode": mode });
+    assert!(is_ask(&policy.check("Grep", &grep("content"))));
+    assert!(is_allow(&policy.check("Grep", &grep("files_with_matches"))));
+
+    // `Read(offset:…)` is about `Read`, not `Grep`, which has an `offset` too.
+    let offset = make(
+        Mode::Default,
+        Rules {
+            deny: &["Read(offset:*)"],
+            ..Rules::default()
+        },
+    );
+    let at = json!({ "file_path": "src/a.rs", "offset": 10 });
+    assert!(is_deny(&offset.check("Read", &at)));
+    assert!(is_allow(&read(&offset, "src/a.rs")));
+    let grep_offset = json!({ "pattern": "x", "offset": 10 });
+    assert!(is_allow(&offset.check("Grep", &grep_offset)));
+    assert!(
+        is_ask(
+            &make(
+                Mode::Default,
+                Rules {
+                    deny: &["Read(offset:*)"],
+                    ..Rules::default()
+                }
+            )
+            .check("Edit", &json!({ "file_path": "src/a.rs", "offset": 1 }))
+        ),
+        "a parameter rule of `Read` does not stop edits"
+    );
+}
+
+#[test]
+fn a_parameter_rule_of_bash_does_not_name_monitor() {
+    let policy = make(
+        Mode::Default,
+        Rules {
+            deny: &["Bash(description:*deploy*)"],
+            ..Rules::default()
+        },
+    );
+    let call = json!({ "command": "ls", "description": "deploy watch" });
+    assert!(is_deny(&policy.check("Bash", &call)));
+    assert!(!is_deny(&policy.check("Monitor", &call)));
+}
+
+#[test]
+fn a_file_specifier_that_names_no_parameter_stays_a_path() {
+    let policy = make(
+        Mode::Default,
+        Rules {
+            deny: &["Read(src:old/**)", "Edit(content:*)"],
+            ..Rules::default()
+        },
+    );
+    assert!(is_allow(&read(&policy, "src/a.rs")));
+    assert!(
+        !is_deny(&policy.check("Write", &json!({ "file_path": "a", "content": "x" }))),
+        "`content` is a field of `Write`, not of `Edit`"
+    );
+}
+
+#[test]
+fn a_parameter_rule_on_the_path_of_a_file_tool_covers_the_whole_tool() {
+    let policy = make(
+        Mode::Default,
+        Rules {
+            deny: &["Read(file_path:/etc/*)"],
+            ..Rules::default()
+        },
+    );
+    assert!(is_deny(&read(&policy, "src/a.rs")));
+}
+
+#[test]
+fn a_parameter_allow_rule_of_a_file_tool_allows_nothing() {
+    let policy = allowing(&["Edit(replace_all:true)", "Read(offset:*)"]);
+    let call = json!({ "file_path": "/etc/hosts", "replace_all": true, "offset": 1 });
+    assert!(is_ask(&policy.check("Edit", &call)));
+    assert!(is_ask(&policy.check("Read", &call)));
+}
+
+#[test]
+fn an_allow_rule_of_bash_with_a_wildcard_before_the_subcommand_is_warned_of() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("settings.json");
+    let json = r#"{"permissions":{"allow":["Bash(git * main)","Bash(git status *)","Bash(npm run *)"],
+        "deny":["Bash(git * main)"]}}"#;
+    let mut policy = Policy::new(Mode::Default, Path::new(CWD), Some(Path::new(HOME)));
+    policy
+        .add_settings_of(Source::Project, Path::new(CWD), Some(&settings), json)
+        .unwrap();
+    policy.add_rules(Behavior::Allow, &["Bash(docker -H * ps)".to_string()]);
+    let warnings = policy.rule_warnings();
+    assert_eq!(
+        warnings,
+        [
+            format!(
+                "{}: Bash(git * main) has a wildcard before the rest of the command, so it also \
+                 matches any options inserted at that position and approves them without a \
+                 prompt. For git, options such as -c and --exec-path can run arbitrary commands. \
+                 Replace that * with the exact value you mean, or only use * after the \
+                 subcommand (for example Bash(git status *)).",
+                settings.display()
+            ),
+            "Bash(docker -H * ps) has a wildcard before the rest of the command, so it also \
+             matches any options inserted at that position and approves them without a prompt. \
+             Replace that * with the exact value you mean, or only use * after the subcommand."
+                .to_string(),
+        ]
+    );
+}
+
+#[test]
 fn an_agent_rule_names_the_agent_type_and_task_is_the_same_tool() {
     let policy = make(
         Mode::Default,

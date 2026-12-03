@@ -26,7 +26,9 @@ Faits connus :
 ## Decision
 
 - **Syntaxe :** celle des permissions Claude Code (allow, ask, deny par outil et motif), étendue aux
-  chemins, au réseau, aux coûts, aux modèles et à la frontière de décision.
+  chemins, au réseau et à la frontière de décision. Amendé le 2026-12-03 (L8-1) : les coûts sortent
+  de la syntaxe et restent aux budgets (`--max-budget-usd`, budgets de ticket et de prompt) ; les
+  modèles passent par les règles `Tool(param:value)` de Claude Code (`Agent(model:opus)`).
 - **Évaluation :** un évaluateur maison reproduit la sémantique documentée de Claude Code. Les
   commandes sont découpées par tree-sitter-bash. Chaque sous-commande doit passer, et ce qui ne se
   parse pas devient une demande de permission.

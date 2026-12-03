@@ -246,6 +246,7 @@ impl Permissions {
             )
         }));
         let mut permissions = Self::with_flags(policy, mode, allowed, disallowed, audience, cwd);
+        refused.extend(permissions.read().policy.rule_warnings());
         permissions.user = user_dir.as_deref().map(RuleFile::user);
         permissions.warnings = refused;
         permissions.start_sandbox(cwd, home.as_deref(), config_dir.as_deref());
@@ -2354,6 +2355,48 @@ mod tests {
             )),
             "{:?}",
             p.warnings()
+        );
+    }
+
+    #[test]
+    fn an_allow_rule_with_a_wildcard_before_the_subcommand_is_told_at_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".claude")).unwrap();
+        let settings = dir.path().join(".claude/settings.json");
+        std::fs::write(
+            &settings,
+            r#"{"permissions":{"allow":["Bash(git * main)"]}}"#,
+        )
+        .unwrap();
+        let env = super::super::Env {
+            cwd: dir.path().to_path_buf(),
+            journal: dir.path().join("journal"),
+            stdin: None,
+            vars: std::collections::HashMap::from([(
+                "HOME".to_owned(),
+                home.path().display().to_string(),
+            )]),
+            account: None,
+            local: false,
+            trust: Default::default(),
+        };
+        let allowed = ["Bash(docker -H * ps)".to_owned()];
+        let p = Permissions::new(None, &allowed, &[], &[], &env, Audience::Headless);
+        let told = format!(
+            "{}: Bash(git * main) has a wildcard before the rest of the command",
+            settings.display()
+        );
+        let warnings = p.warnings();
+        assert!(
+            warnings.iter().any(|warning| warning.starts_with(&told)),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.starts_with("Bash(docker -H * ps) has a wildcard")),
+            "{warnings:?}"
         );
     }
 

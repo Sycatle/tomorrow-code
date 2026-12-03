@@ -30,6 +30,10 @@ impl PathRule {
         let Some(specifier) = rule.specifier.as_deref() else {
             return Self::Anywhere;
         };
+        // `Edit(replace_all:true)` is about a field of the call, not its path.
+        if rule.parameter().is_some() {
+            return Self::Never;
+        }
         if specifier == "*" {
             return match rule.behavior {
                 Behavior::Allow => Self::WorkingDirectories,
@@ -61,6 +65,11 @@ impl RuleSet {
         self.0.is_empty()
     }
 
+    /// The warnings of the rules, in the order they were added: see [`Rule::warning`].
+    pub(crate) fn warnings(&self) -> Vec<String> {
+        self.0.iter().filter_map(Rule::warning).collect()
+    }
+
     /// The `WebFetch(domain:...)` rules of one behavior.
     pub(crate) fn fetch_domains(&self, behavior: Behavior) -> impl Iterator<Item = &str> {
         self.0
@@ -86,7 +95,9 @@ impl RuleSet {
             resolved,
         } = &unit.subject
         {
-            return self.path_hit(behavior, unit, *access, [requested, resolved], workspace);
+            return self.parameter_hit(behavior, unit, input).or_else(|| {
+                self.path_hit(behavior, unit, *access, [requested, resolved], workspace)
+            });
         }
         self.0
             .iter()
@@ -151,6 +162,24 @@ impl RuleSet {
                     .into_iter()
                     .any(|path| pattern.matches_path(path)),
                 _ => false,
+            })
+    }
+
+    /// Deny and ask `Tool(param:value)` rules of a file tool, which look at a field of the call
+    /// rather than at its path.
+    fn parameter_hit(
+        &self,
+        behavior: Behavior,
+        unit: &Unit,
+        input: &Value,
+    ) -> Option<(&Rule, Match)> {
+        self.0
+            .iter()
+            .filter(|rule| rule.behavior == behavior && rule.names(&unit.tool))
+            .find_map(|rule| {
+                let (name, value) = rule.parameter()?;
+                let found = rule.parameter_match(name, value, input);
+                (found != Match::No).then_some((rule, found))
             })
     }
 

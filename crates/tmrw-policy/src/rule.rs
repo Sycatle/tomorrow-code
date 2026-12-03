@@ -82,7 +82,14 @@ pub(crate) enum Match {
 }
 
 /// Input fields that hold what a tool acts on: a `Tool(field:value)` rule cannot target them.
-const CONTENT_FIELDS: [&str; 5] = ["command", "file_path", "path", "notebook_path", "url"];
+const CONTENT_FIELDS: [&str; 6] = [
+    "command",
+    "file_path",
+    "path",
+    "notebook_path",
+    "url",
+    "filePath",
+];
 
 /// Bash parameters a `Bash(param:value)` rule may match; any other `word:` is part of a command.
 const BASH_PARAMETERS: [&str; 4] = [
@@ -161,23 +168,27 @@ impl Rule {
     pub(crate) fn names(&self, tool: &str) -> bool {
         let rule = self.tool.as_str();
         let (rule_kind, kind) = (ToolKind::of(rule), ToolKind::of(tool));
-        // `Agent` is the new name of `Task`: a rule written with either names both. A `Bash`
-        // rule also judges the script of a `Monitor`, as in Claude Code; a `Monitor` rule names
-        // only monitors.
-        if rule == tool
-            || (rule_kind == ToolKind::Agent && kind == ToolKind::Agent)
-            || (rule == "Bash" && tool == "Monitor")
-        {
+        // `Agent` is the new name of `Task`: a rule written with either names both.
+        if rule == tool || (rule_kind == ToolKind::Agent && kind == ToolKind::Agent) {
             return true;
         }
         if kind == ToolKind::Mcp {
             return self.names_mcp(tool);
         }
-        match rule_kind {
+        // A `Bash` rule also judges the script of a `Monitor`, a `Read` rule `Grep` and `Glob`,
+        // an `Edit` rule the other edits, as in Claude Code; but a `Tool(param:value)` rule names
+        // the tool by its own name: the fields of `Write` are not those of `Edit`.
+        let class = match rule_kind {
+            ToolKind::Bash => rule == "Bash" && tool == "Monitor",
             ToolKind::Read(ReadTool::Read) => matches!(kind, ToolKind::Read(_)),
             ToolKind::Edit(EditTool::Edit) => matches!(kind, ToolKind::Edit(_)),
-            _ => rule.contains('*') && self.behavior != Behavior::Allow && wildcard(rule, tool),
-        }
+            _ => {
+                return rule.contains('*')
+                    && self.behavior != Behavior::Allow
+                    && wildcard(rule, tool);
+            }
+        };
+        class && self.parameter().is_none()
     }
 
     /// The rule is `Read`, which also covers `Grep` and `Glob`.
@@ -210,12 +221,15 @@ impl Rule {
     pub(crate) fn parameter(&self) -> Option<(&str, &str)> {
         let (name, value) = self.specifier.as_deref()?.split_once(':')?;
         let name = name.trim();
+        let kind = ToolKind::of(&self.tool);
+        if let Some(parameters) = kind.file_parameters() {
+            return parameters.contains(&name).then_some((name, value.trim()));
+        }
         let is_name =
             !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        let parameter = match ToolKind::of(&self.tool) {
+        let parameter = match kind {
             ToolKind::Bash => is_name && (BASH_PARAMETERS.contains(&name) || name == "command"),
             ToolKind::Web => is_name && name != "domain",
-            ToolKind::Read(_) | ToolKind::Edit(_) => false,
             // `Agent(name)` is an agent type, and a name may hold a `:` (`plugin:agent`).
             ToolKind::Agent => AGENT_PARAMETERS.contains(&name),
             _ => is_name,
@@ -242,6 +256,80 @@ impl Rule {
             return Match::Yes;
         }
         Match::No
+    }
+
+    /// What Claude Code warns of at the start for this rule, with the settings file that holds
+    /// it: an allow rule of `Bash` with a wildcard before the rest of the command, which also
+    /// approves any option inserted there (`Bash(git * main)` takes `git -c core.pager=x main`).
+    pub(crate) fn warning(&self) -> Option<String> {
+        if self.behavior != Behavior::Allow || self.tool != "Bash" || self.parameter().is_some() {
+            return None;
+        }
+        let specifier = self.specifier.as_deref()?;
+        let program = wildcard_before_subcommand(specifier)?;
+        let (git_options, git_example) = match program {
+            "git" => (
+                " For git, options such as -c and --exec-path can run arbitrary commands.",
+                " (for example Bash(git status *))",
+            ),
+            _ => ("", ""),
+        };
+        let message = format!(
+            "Bash({specifier}) has a wildcard before the rest of the command, so it also \
+             matches any options inserted at that position and approves them without a \
+             prompt.{git_options} Replace that * with the exact value you mean, or only use * \
+             after the subcommand{git_example}."
+        );
+        Some(match &self.file {
+            Some(file) => format!("{}: {message}", file.display()),
+            None => message,
+        })
+    }
+}
+
+/// The program of a `Bash` rule whose wildcard stands before a word that is not an option, as
+/// Claude Code 2.1.330 finds it: `git` for `git * main` or `git -C * status`, nothing for
+/// `git status *`, `npm run *`, a `:*` prefix rule or one that holds a shell operator.
+fn wildcard_before_subcommand(specifier: &str) -> Option<&str> {
+    if specifier.ends_with(":*") || specifier.split_whitespace().count() < 3 {
+        return None;
+    }
+    let mut words = specifier.split_whitespace();
+    let program = words.next().filter(|program| !has_wildcard(program))?;
+    let mut wildcard = false;
+    for word in words {
+        if is_operator(word) {
+            return None;
+        }
+        if has_wildcard(word) {
+            wildcard = true;
+        } else if !word.starts_with('-') {
+            return wildcard.then_some(program);
+        }
+    }
+    None
+}
+
+/// Whether `word` holds a `*` that no backslash escapes.
+fn has_wildcard(word: &str) -> bool {
+    let mut escaped = false;
+    for ch in word.chars() {
+        match ch {
+            '*' if !escaped => return true,
+            '\\' => escaped = !escaped,
+            _ => escaped = false,
+        }
+    }
+    false
+}
+
+/// Whether `word` starts with a shell operator: `|`, `&`, `;`, `<`, `>` or a redirection such as
+/// `2>`.
+fn is_operator(word: &str) -> bool {
+    let rest = word.trim_start_matches(|ch: char| ch.is_ascii_digit());
+    match rest.len() < word.len() {
+        true => rest.starts_with(['<', '>']),
+        false => word.starts_with(['|', '&', ';', '<', '>']),
     }
 }
 
@@ -363,6 +451,68 @@ mod tests {
         );
         let allow = rule(Behavior::Allow, "Agent(model:opus)");
         assert_eq!(allow.parameter_match("model", "opus", &input), Match::No);
+    }
+
+    #[test]
+    fn a_file_tool_takes_its_own_fields_as_parameters() {
+        assert_eq!(
+            rule(Behavior::Deny, "Edit(replace_all:true)").parameter(),
+            Some(("replace_all", "true"))
+        );
+        assert_eq!(
+            rule(Behavior::Deny, "Grep(-i:true)").parameter(),
+            Some(("-i", "true"))
+        );
+        assert!(rule(Behavior::Deny, "Read(C:/x)").parameter().is_none());
+        assert!(rule(Behavior::Deny, "Read(src:old)").parameter().is_none());
+        assert!(
+            rule(Behavior::Deny, "Edit(content:x)")
+                .parameter()
+                .is_none()
+        );
+        assert!(
+            rule(Behavior::Deny, "apply_patch(input:x)")
+                .parameter()
+                .is_none()
+        );
+        let own = rule(Behavior::Deny, "Edit(replace_all:true)");
+        assert!(own.names("Edit") && !own.names("Write"));
+        let path = rule(Behavior::Deny, "Edit(src/**)");
+        assert!(path.names("Write"));
+    }
+
+    #[test]
+    fn a_wildcard_before_the_subcommand_is_found_as_claude_code_finds_it() {
+        for (specifier, program) in [
+            ("git * main", Some("git")),
+            ("git -C * status", Some("git")),
+            ("git status *", None),
+            ("npm run *", None),
+            ("git * main:*", None),
+            ("git *", None),
+            ("* push origin", None),
+            ("git \\* main", None),
+            ("git * | tee", None),
+            ("git * 2>x", None),
+            ("git * --force", None),
+        ] {
+            assert_eq!(
+                wildcard_before_subcommand(specifier),
+                program,
+                "{specifier}"
+            );
+        }
+        assert!(rule(Behavior::Deny, "Bash(git * main)").warning().is_none());
+        assert!(
+            rule(Behavior::Allow, "Monitor(git * main)")
+                .warning()
+                .is_none()
+        );
+        assert!(
+            rule(Behavior::Allow, "Bash(git status)")
+                .warning()
+                .is_none()
+        );
     }
 
     #[test]

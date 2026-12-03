@@ -316,8 +316,10 @@ et l'ACP en profitent aussi.
   - taux de hit du cache suivi au cockpit, miss expliqués.
 - **Travaux :** local d'abord (journal `tmrw`). GitHub, puis GitLab, en adaptateurs de synchronisation
   dans les deux sens.
-- **Politique :** syntaxe de permissions Claude étendue (chemins, réseau, coûts, modèles, frontière de
-  décision), évaluée sur l'argv parsé (tree-sitter-bash, sémantique documentée de Claude Code).
+- **Politique :** syntaxe de permissions Claude étendue (chemins, réseau, frontière de décision),
+  évaluée sur l'argv parsé (tree-sitter-bash, sémantique documentée de Claude Code). Amendé le
+  2026-12-03 (L8-1) : les coûts sortent de la syntaxe et restent aux budgets ; les modèles passent par
+  `Agent(model:…)`, une règle `Tool(param:value)` de Claude Code.
 - **Remote :** le daemon écoute sur un socket Unix seul, joint par tunnel SSH. Aucun port exposé.
 - **Parité avec le fork (« rien de moins ») :** une matrice de parité est tirée de `docs/fork/seams.md`
   et du backlog du fork. Chaque ligne reçoit un équivalent `tmrw` et une tranche, ou un remplacement

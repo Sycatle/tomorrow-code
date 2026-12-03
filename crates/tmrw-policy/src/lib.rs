@@ -314,6 +314,13 @@ impl Policy {
         &self.ignored_rules
     }
 
+    /// What the rules in force may do that their author did not mean, one warning each with the
+    /// settings file that holds the rule, for whoever starts the session to tell, as Claude Code
+    /// does: an allow rule of `Bash` with a wildcard before the subcommand.
+    pub fn rule_warnings(&self) -> Vec<String> {
+        self.rules.warnings()
+    }
+
     /// Adds command line rules, e.g. the values of `--allowedTools`: each value may hold several
     /// rules separated by commas or spaces outside parentheses.
     pub fn add_rules(&mut self, behavior: Behavior, values: &[String]) {
