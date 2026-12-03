@@ -136,6 +136,15 @@ impl PluginHome {
                         .map(|report| report.print(json, out, err)),
                 }
             }
+            PluginCommand::Update { plugin, scope, json } => self
+                .update(&plugin, scope.as_deref())
+                .map(|outcome| outcome.print(json, out, err)),
+            PluginCommand::Details { name } => self.details(&name, out, err),
+            PluginCommand::Configure {
+                plugin,
+                json,
+                values_stdin,
+            } => self.configure(&plugin, json, values_stdin, out, err),
             PluginCommand::Validate { path } => Ok(self.validate(&path, out, err)),
             PluginCommand::Eval(args) => crate::bench::plugin_eval::run(*args),
             PluginCommand::Marketplace(MarketplaceCommand::Add {
@@ -679,6 +688,24 @@ impl Settings {
         Ok(())
     }
 
+    /// Sets `pluginConfigs[id].options[key]` to `value`.
+    fn set_option(&mut self, id: &str, key: &str, value: Node) -> Result<(), String> {
+        let path = self.path.display().to_string();
+        let not_object = || format!("{path}: pluginConfigs is not an object");
+        let options = self
+            .node
+            .entry("pluginConfigs")
+            .filter(|configs| matches!(configs, Node::Object(_)))
+            .and_then(|configs| configs.entry(id))
+            .filter(|config| matches!(config, Node::Object(_)))
+            .and_then(|config| config.entry("options"))
+            .filter(|options| matches!(options, Node::Object(_)))
+            .ok_or_else(not_object)?;
+        options.set(key, value);
+        self.changed = true;
+        Ok(())
+    }
+
     /// Takes the ids `matches` keeps out of `enabledPlugins`.
     fn forget(&mut self, matches: &impl Fn(&str) -> bool) {
         let ids = self
@@ -798,6 +825,19 @@ impl SettingsSet {
         }
     }
 
+    fn set_option(
+        &mut self,
+        scope: PluginScope,
+        id: &str,
+        key: &str,
+        value: Node,
+    ) -> Result<(), String> {
+        match self.file_mut(scope) {
+            Some(file) => file.set_option(id, key, value),
+            None => Ok(()),
+        }
+    }
+
     fn default_option(
         &mut self,
         scope: PluginScope,
@@ -863,6 +903,8 @@ fn name_of(id: &str) -> &str {
 struct Report {
     /// What the human output says before the outcome: `Installing plugin "x"...`.
     progress: Option<String>,
+    /// Whether the progress is a line still open, which a failure ends.
+    open: bool,
     fields: Vec<(String, Node)>,
     extras: Vec<(String, Node)>,
     /// What a failure's message follows: `Failed to enable plugin "x"`.
@@ -875,6 +917,7 @@ impl Report {
     fn new(command: &str, failure: String) -> Self {
         Self {
             progress: None,
+            open: true,
             fields: vec![("command".into(), Node::Scalar(command.into()))],
             extras: Vec::new(),
             failure,
@@ -892,6 +935,12 @@ impl Report {
     /// What the human output says first, the outcome on its line.
     fn progress(&mut self, text: String) {
         self.progress = Some(text);
+    }
+
+    /// What the human output says first, as lines of their own.
+    fn progress_lines(&mut self, text: String) {
+        self.progress = Some(text);
+        self.open = false;
     }
 
     /// A field of the JSON line, after `message`.
@@ -954,7 +1003,7 @@ impl Report {
                     false => writeln!(err, "✘ {}: {}", self.failure, self.message),
                 };
                 // The line the progress began ends after the failure, as Claude Code ends it.
-                if progress.is_some() {
+                if progress.is_some() && self.open {
                     let _ = writeln!(out);
                 }
             }
@@ -1172,6 +1221,10 @@ fn market_json(name: &str, entry: Option<&Node>) -> Node {
 
 #[path = "install.rs"]
 mod install;
+#[path = "inspect.rs"]
+mod inspect;
+#[path = "update.rs"]
+mod update;
 
 #[cfg(test)]
 #[path = "manage_tests.rs"]

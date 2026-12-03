@@ -1338,6 +1338,31 @@ pub enum PluginCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Update a plugin to the latest version (restart required to apply)
+    Update {
+        plugin: String,
+        /// Installation scope: user, project, local, managed
+        #[arg(short, long)]
+        scope: Option<String>,
+        /// Print one machine-readable result line on stdout instead of the human message (same
+        /// exit codes)
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show a plugin's component inventory and projected token cost
+    Details { name: String },
+    /// Show a plugin's options and which are unset, or save values from stdin with
+    /// --values-stdin
+    Configure {
+        plugin: String,
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+        /// Read option values from stdin as a JSON object of single-line strings; options left
+        /// out keep their values
+        #[arg(long)]
+        values_stdin: bool,
+    },
     /// Validate a plugin or marketplace manifest
     Validate {
         /// Path to a plugin folder, a marketplace folder, or a manifest file

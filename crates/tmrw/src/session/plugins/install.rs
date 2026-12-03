@@ -497,14 +497,14 @@ impl PluginHome {
 }
 
 /// A marketplace that `known_marketplaces.json` records, with its catalog.
-struct Market {
+pub(super) struct Market {
     location: PathBuf,
     folder: bool,
     catalog: Value,
 }
 
 impl Market {
-    fn open(known: &Value, name: &str) -> Option<Self> {
+    pub(super) fn open(known: &Value, name: &str) -> Option<Self> {
         let entry = known.get(name)?;
         let location = PathBuf::from(
             entry["installLocation"]
@@ -528,11 +528,11 @@ impl Market {
         })
     }
 
-    fn is_folder(&self) -> bool {
+    pub(super) fn is_folder(&self) -> bool {
         self.folder
     }
 
-    fn entry(&self, name: &str) -> Option<&Value> {
+    pub(super) fn entry(&self, name: &str) -> Option<&Value> {
         self.catalog["plugins"]
             .as_array()?
             .iter()
@@ -551,7 +551,7 @@ impl Market {
 
     /// The folder holding the plugin of `entry`: a path in the marketplace, or a repository
     /// cloned for the install.
-    fn plugin_source(&self, entry: &Value) -> Result<PluginSource, String> {
+    pub(super) fn plugin_source(&self, entry: &Value) -> Result<PluginSource, String> {
         let root = self.catalog["metadata"]["pluginRoot"]
             .as_str()
             .map_or_else(|| self.location.clone(), |root| self.location.join(root));
@@ -607,8 +607,8 @@ impl Market {
 }
 
 /// The folder a plugin is copied from; a clone made for it is removed when this is dropped.
-struct PluginSource {
-    dir: PathBuf,
+pub(super) struct PluginSource {
+    pub(super) dir: PathBuf,
     _clone: Option<tempfile::TempDir>,
 }
 
@@ -680,7 +680,7 @@ impl PluginSource {
 }
 
 /// A folder being made; removed when dropped unless it was moved in place.
-struct Staged(PathBuf);
+pub(super) struct Staged(pub(super) PathBuf);
 
 impl Drop for Staged {
     fn drop(&mut self) {
@@ -742,13 +742,13 @@ fn typed(option: &Value, answer: &str) -> Node {
     }
 }
 
-fn one_component(text: &str) -> bool {
+pub(super) fn one_component(text: &str) -> bool {
     !text.is_empty() && !text.contains(['/', '\\', '\0']) && text != "." && text != ".."
 }
 
 /// The version an install is recorded under: the manifest's, else the catalog entry's, else the
 /// commit's first twelve digits, else `unknown`.
-fn plugin_version(dir: &Path, entry: &Value, sha: Option<&str>) -> String {
+pub(super) fn plugin_version(dir: &Path, entry: &Value, sha: Option<&str>) -> String {
     read_json(&dir.join(".claude-plugin/plugin.json"))
         .ok()
         .flatten()
@@ -759,7 +759,7 @@ fn plugin_version(dir: &Path, entry: &Value, sha: Option<&str>) -> String {
 }
 
 /// The commit `dir` is at, when it is in a git repository.
-fn head_of(dir: &Path) -> Option<String> {
+pub(super) fn head_of(dir: &Path) -> Option<String> {
     git(dir, &["rev-parse", "HEAD"]).ok()
 }
 
@@ -807,7 +807,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 /// Copies the folder `from` to `to`, but its `.git`; symbolic links stay links.
-fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
+pub(super) fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     let fail = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
     std::fs::create_dir_all(to).map_err(|error| fail(to, error))?;
     for entry in std::fs::read_dir(from).map_err(|error| fail(from, error))? {
@@ -833,7 +833,7 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// Now, as Claude Code writes it: `2026-12-02T13:24:37.016Z`.
-fn now() -> String {
+pub(super) fn now() -> String {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as u64);
