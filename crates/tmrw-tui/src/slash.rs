@@ -965,7 +965,24 @@ impl SlashCommand for Help {
         "list the commands"
     }
 
-    fn run(&self, app: &mut App, _args: &str) {
+    fn run(&self, app: &mut App, args: &str) {
+        let wanted = args.trim_start_matches('/');
+        if !wanted.is_empty() {
+            let found = COMMANDS
+                .iter()
+                .find(|c| c.name() == wanted || c.aliases().contains(&wanted));
+            match found {
+                Some(command) => {
+                    let mut text = format!("/{}: {}", command.name(), command.summary());
+                    for alias in command.aliases() {
+                        text.push_str(&format!("\nalias: /{alias}"));
+                    }
+                    app.notice(Level::Info, text);
+                }
+                None => app.notice(Level::Error, format!("Unknown command: /{wanted}")),
+            }
+            return;
+        }
         let mut text = String::from("Commands:");
         for command in COMMANDS {
             text.push_str(&format!("\n  /{:<7} {}", command.name(), command.summary()));
@@ -1510,15 +1527,19 @@ impl SlashCommand for Config {
     }
 
     fn summary(&self) -> &'static str {
-        "browse and edit the settings"
+        "browse and edit the settings (/config key=value saves one)"
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        &["settings"]
     }
 
     fn run(&self, app: &mut App, args: &str) {
-        if !args.is_empty() {
-            app.notice(Level::Error, "Usage: /config");
-            return;
+        if args.is_empty() {
+            app.open_config();
+        } else {
+            app.config_line(args);
         }
-        app.open_config();
     }
 }
 

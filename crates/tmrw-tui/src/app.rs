@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tmrw_config::{Lang, Report, SettingsStore};
+use tmrw_config::{Lang, Report, Scope, SettingsStore};
 use tmrw_core::{
     Answer, ApprovedMode, Checkout, Command, Delivery, DiffScope, EditDiff, Event, Gauge, PlanStep,
     Proposal, QueuedPrompt, RuleScope, SnapshotError, Topic, TreeCost, TurnReview, WaitingSession,
@@ -981,6 +981,38 @@ impl App {
             Ok(panel) => self.config = Some(panel),
             Err(message) => self.notice(Level::Error, format!("/config failed: {message}")),
         }
+    }
+
+    /// `/config key=value` saves a setting without the panel; `/config key` says what it is.
+    pub(crate) fn config_line(&mut self, args: &str) {
+        let Some((settings, _)) = &self.settings else {
+            self.notice(Level::Warning, "/config is not available in this session.");
+            return;
+        };
+        let (key, value) = match args.split_once('=') {
+            Some((key, value)) => (key.trim(), Some(value.trim())),
+            None => (args.trim(), None),
+        };
+        let effective = match settings.get(key, None) {
+            Ok(effective) => effective,
+            Err(error) => return self.notice(Level::Error, format!("/config: {error}")),
+        };
+        let Some(value) = value else {
+            return self.notice(Level::Info, format!("{key} = {}", effective.shown()));
+        };
+        let setting = effective.setting();
+        let scope = [effective.decided_by().cloned(), Some(Scope::User), Some(Scope::Project)]
+            .into_iter()
+            .flatten()
+            .find(|scope| !matches!(scope, Scope::Objective(_)) && setting.allows(scope));
+        let Some(scope) = scope else {
+            return self.notice(Level::Error, format!("/config: {key} cannot be set here."));
+        };
+        let text = match settings.set(key, value, &scope) {
+            Ok(()) => (Level::Info, format!("{key} set in {scope}: {}", settings.file_of(&scope).display())),
+            Err(error) => (Level::Error, format!("/config: {error}")),
+        };
+        self.notice(text.0, text.1);
     }
 
     /// Gives `/clear`, `/model` and `/resume` a host to open sessions with.
