@@ -12,11 +12,12 @@ use tmrw_config::Probe;
 use tmrw_context::AgentRole;
 use tmrw_core::{
     Admission, Estimate, Event, GoalPlan, InboxEntry, InboxKind, InboxState, Load, Method,
-    MethodPhase, Router, SessionId, WindowPace,
+    MethodPhase, Router, SessionId, SupervisorBrief, SupervisorDecision, SupervisorEvent,
+    WindowPace,
 };
 use tmrw_provider::AccountRegistry;
 use tmrw_store::{
-    Criterion, Journal, MissionLedger, NewNode, NodeId, NodeKind, NodeState, TaskGraph, TaskNode,
+    Criterion, Journal, LedgerEntry, LedgerKind, MissionLedger, NewNode, NodeId, NodeKind, NodeState, TaskGraph, TaskNode,
     TaskRun,
 };
 use tmrw_worktree::{Request, WorktreeSettings, Worktrees, repository};
@@ -33,6 +34,10 @@ const BEAT: Duration = Duration::from_secs(5);
 /// The provider whose windows pace the engine.
 /// The model of the planner sessions: the strong one.
 const PLANNER_MODEL: &str = "opus";
+/// The model of the supervisor sessions.
+const SUPERVISOR_MODEL: &str = "opus";
+/// The title of a supervision node starts with this, then the id of the PR node it looks at.
+const SUPERVISION_OF: &str = "supervision of node ";
 const PACED_PROVIDER: &str = "anthropic";
 
 pub(super) struct Executor {
@@ -124,7 +129,10 @@ impl Executor {
         let carried: Vec<TaskNode> = self
             .graph
             .nodes()
-            .filter(|node| matches!(node.kind, NodeKind::Pr | NodeKind::Plan | NodeKind::Review))
+            .filter(|node| matches!(
+                    node.kind,
+                    NodeKind::Pr | NodeKind::Plan | NodeKind::Review | NodeKind::Supervision
+                ))
             .filter(|node| matches!(node.state, NodeState::Running | NodeState::Parked))
             .cloned()
             .collect();
@@ -162,6 +170,9 @@ impl Executor {
                 }
                 if node.kind == NodeKind::Review {
                     return self.judge(node, card, success);
+                }
+                if node.kind == NodeKind::Supervision {
+                    return self.supervise(node, card, success);
                 }
                 if success && node.kind == NodeKind::Pr {
                     return self.guard(node, card);
@@ -309,6 +320,9 @@ impl Executor {
 
     /// Sends the report to a new executor, within the attempts a PR gets.
     fn retry(&mut self, pr: &TaskNode, card: &Card, report: &str) -> Result<(), tmrw_store::Error> {
+        if pr.attempt >= ATTEMPTS && !self.supervised(pr.id) {
+            return self.call_supervisor(pr, card, report);
+        }
         if pr.attempt >= ATTEMPTS {
             self.graph.finish(
                 pr.id,
@@ -323,6 +337,165 @@ impl Executor {
         }
         std::fs::write(review::side_file(&self.journal, "report", pr.id.0), report)?;
         self.graph.requeue(pr.id)
+    }
+
+    /// Whether the supervisor already looked at `pr`: it is called once per PR.
+    fn supervised(&self, pr: NodeId) -> bool {
+        let title = format!("{SUPERVISION_OF}{}", pr.0);
+        self.graph
+            .nodes()
+            .any(|node| node.kind == NodeKind::Supervision && node.title.lines().next() == Some(&title))
+    }
+
+    /// The attempts are spent: a fresh supervisor session reads a bounded brief and answers with
+    /// one action; the PR waits for it.
+    fn call_supervisor(
+        &mut self,
+        pr: &TaskNode,
+        card: &Card,
+        report: &str,
+    ) -> Result<(), tmrw_store::Error> {
+        let mission = Self::mission_of(pr);
+        let ledger = MissionLedger::open(&self.journal)?;
+        let mut attempts: Vec<String> = self
+            .graph
+            .runs(pr.id)?
+            .iter()
+            .map(|run| format!("session {}: {}", run.session_id, run.issue))
+            .collect();
+        attempts.push(report.replace('\n', " "));
+        let brief = SupervisorBrief {
+            event: SupervisorEvent::AttemptsExhausted {
+                attempts: pr.attempt,
+            },
+            node: format!("{} ({})", pr.title.lines().next().unwrap_or_default(), pr.state.name()),
+            model: "sonnet".to_owned(),
+            attempts,
+            failed_proofs: ledger
+                .criteria(&mission)?
+                .into_iter()
+                .filter(|criterion| !criterion.passes)
+                .map(|criterion| format!("{}: {}", criterion.id, criterion.text))
+                .collect(),
+            ledger: ledger
+                .entries(&mission)?
+                .into_iter()
+                .map(|entry| entry.text)
+                .collect(),
+        };
+        std::fs::write(
+            review::side_file(&self.journal, "supervised-event", pr.id.0),
+            serde_json::to_string(&brief.event).unwrap_or_default(),
+        )?;
+        self.graph.add(NewNode {
+            kind: NodeKind::Supervision,
+            title: format!("{SUPERVISION_OF}{}\n\n{}", pr.id.0, brief.render()),
+            ticket: pr.ticket.clone(),
+            depends_on: vec![],
+            branch: None,
+            worktree: None,
+        })?;
+        self.graph.wait_for_decision(pr.id)?;
+        self.publish(&Event::TaskParked {
+            node: pr.id.0,
+            reason: format!("supervisor called after session {}", card.id),
+        });
+        Ok(())
+    }
+
+    /// A supervisor ended: its decision goes to the ledger and to the journal, then applies to
+    /// the PR it looked at.
+    fn supervise(
+        &mut self,
+        node: &TaskNode,
+        card: &Card,
+        success: bool,
+    ) -> Result<(), tmrw_store::Error> {
+        let text = std::fs::read_to_string(review::side_file(&self.journal, "supervision", node.id.0))
+            .unwrap_or_default();
+        let decision = SupervisorDecision::parse(&text).ok().filter(|_| success);
+        self.graph.finish(
+            node.id,
+            decision.is_some(),
+            Self::run_of(node, &card.id, decision.as_ref().map_or("unread", |d| d.action())),
+        )?;
+        let Some(pr) = node
+            .title
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix(SUPERVISION_OF))
+            .and_then(|id| id.trim().parse().ok())
+            .and_then(|id| self.graph.node(NodeId(id)).cloned())
+        else {
+            return Ok(());
+        };
+        let mission = Self::mission_of(&pr);
+        let event = std::fs::read_to_string(review::side_file(&self.journal, "supervised-event", pr.id.0))
+            .ok()
+            .and_then(|text| serde_json::from_str::<SupervisorEvent>(&text).ok())
+            .unwrap_or(SupervisorEvent::AttemptsExhausted { attempts: ATTEMPTS });
+        let Some(decision) = decision else {
+            self.graph.finish(pr.id, false, Self::run_of(&pr, &card.id, "attempts exhausted"))?;
+            self.publish(&Event::TaskFinished { node: pr.id.0, success: false });
+            return Ok(());
+        };
+        let line = decision.ledger_line(&event);
+        MissionLedger::open(&self.journal)?.append(
+            &mission,
+            &LedgerEntry {
+                kind: LedgerKind::Decision,
+                text: line.clone(),
+                source: "supervisor".to_owned(),
+            },
+        )?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as i64);
+        let journal = Journal::open(&self.journal)?;
+        match decision {
+            SupervisorDecision::Retry { instruction } => {
+                std::fs::write(review::side_file(&self.journal, "report", pr.id.0), instruction)?;
+                self.graph.requeue(pr.id)?;
+            }
+            SupervisorDecision::RaiseModel => {
+                std::fs::write(
+                    review::side_file(&self.journal, "model", pr.id.0),
+                    SupervisorDecision::raised("sonnet"),
+                )?;
+                self.graph.requeue(pr.id)?;
+            }
+            SupervisorDecision::Split { reason } => {
+                self.graph.add(NewNode {
+                    kind: NodeKind::Plan,
+                    title: format!("Split node {} ({}): {reason}", pr.id.0, pr.title.lines().next().unwrap_or_default()),
+                    ticket: pr.ticket.clone(),
+                    depends_on: vec![],
+                    branch: None,
+                    worktree: None,
+                })?;
+                self.graph.finish(pr.id, false, Self::run_of(&pr, &card.id, "split"))?;
+                self.publish(&Event::TaskFinished { node: pr.id.0, success: false });
+            }
+            SupervisorDecision::Park { question, recommendation } => {
+                journal.record_inbox(&InboxEntry {
+                    id: crate::session::uuid(),
+                    session: SessionId(pr.session_id.clone().unwrap_or_default()),
+                    project: self.root.to_string_lossy().into_owned(),
+                    kind: InboxKind::Framing,
+                    question: json!({ "text": question, "mission": mission }),
+                    recommendation: Some(json!(recommendation)),
+                    reversible: true,
+                    due_at: None,
+                    state: InboxState::Pending,
+                    answer: None,
+                    settled_by: None,
+                    created_at: now,
+                    updated_at: now,
+                })?;
+                self.publish(&Event::TaskParked { node: pr.id.0, reason: question });
+            }
+        }
+        Ok(())
     }
 
     fn merge(&mut self, pr: &TaskNode, session: &str) -> Result<(), tmrw_store::Error> {
@@ -487,7 +660,10 @@ impl Executor {
             .graph
             .ready()
             .into_iter()
-            .filter(|node| matches!(node.kind, NodeKind::Pr | NodeKind::Plan | NodeKind::Review))
+            .filter(|node| matches!(
+                    node.kind,
+                    NodeKind::Pr | NodeKind::Plan | NodeKind::Review | NodeKind::Supervision
+                ))
             .cloned()
             .collect();
         self.waits
@@ -639,7 +815,27 @@ impl Executor {
             );
         }
         match node.kind {
-            NodeKind::Pr => prompt = self.executor_prompt(node),
+            NodeKind::Supervision => {
+                args.extend([
+                    "-p".to_owned(),
+                    "--model".to_owned(),
+                    SUPERVISOR_MODEL.to_owned(),
+                    "--json-schema".to_owned(),
+                    SupervisorDecision::schema().to_string(),
+                    "-o".to_owned(),
+                    review::side_file(&self.journal, "supervision", node.id.0)
+                        .to_string_lossy()
+                        .into_owned(),
+                ]);
+            }
+            NodeKind::Pr => {
+                if let Ok(model) =
+                    std::fs::read_to_string(review::side_file(&self.journal, "model", node.id.0))
+                {
+                    args.extend(["--model".to_owned(), model]);
+                }
+                prompt = self.executor_prompt(node);
+            }
             NodeKind::Review => {
                 let criteria = self.criteria(node);
                 args.extend([
