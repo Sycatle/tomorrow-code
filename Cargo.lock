@@ -4311,6 +4311,7 @@ name = "tmrw-store"
 version = "0.0.0"
 dependencies = [
  "futures",
+ "getrandom 0.4.3",
  "rusqlite",
  "serde",
  "serde_json",

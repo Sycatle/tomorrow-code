@@ -50,6 +50,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Cost,
     &Usage,
     &Insights,
+    &Share,
     &Status,
     &Config,
     &Keybindings,
@@ -1895,6 +1896,29 @@ impl SlashCommand for Insights {
             }
             Ok(None) => app.notice(Level::Info, "No session qualified"),
             Err(message) => app.notice(Level::Error, format!("/insights failed: {message}")),
+        }
+    }
+}
+
+/// `/share` makes a read-only link to the session, `/share revoke` closes its links.
+struct Share;
+
+impl SlashCommand for Share {
+    fn name(&self) -> &'static str {
+        "share"
+    }
+
+    fn summary(&self) -> &'static str {
+        "read-only link to this session on the private network, `revoke` to close it"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        let Some(host) = app.host() else {
+            return;
+        };
+        match host.share(app.session_id(), args.trim() == "revoke") {
+            Ok(message) => app.notice(Level::Info, message),
+            Err(message) => app.notice(Level::Error, format!("/share failed: {message}")),
         }
     }
 }

@@ -133,6 +133,14 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         Err("the journal is not available".to_owned())
     }
 
+    /// A new read-only link to the session, or, with `revoke`, the revocation of its links.
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn share(&self, _session_id: &str, _revoke: bool) -> Result<String, String> {
+        Err("the journal is not available".to_owned())
+    }
+
     /// The sessions of the project that moved since `since_ms` and what their calls cost in
     /// millionths of a dollar: the intent line of the welcome. `None` when the host does not
     /// know.

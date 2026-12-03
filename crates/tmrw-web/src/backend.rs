@@ -69,6 +69,12 @@ pub trait Backend: Send + Sync + 'static {
         None
     }
 
+    /// The read-only page of a shared session; `None` for a token that is unknown, revoked or
+    /// expired, and for a backend that shares nothing.
+    fn shared_page(&self, _token: &str) -> Option<String> {
+        None
+    }
+
     /// What the API reads of the workspace; `None` when the daemon gives none.
     fn workspace(&self) -> Option<Arc<Workspace>> {
         None

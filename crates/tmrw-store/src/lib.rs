@@ -10,6 +10,7 @@ mod insights;
 mod mission;
 mod package;
 mod route;
+mod share;
 mod stagnation;
 mod transfer;
 mod work;
@@ -30,6 +31,7 @@ pub use tmrw_core::INTERRUPTED;
 use tmrw_core::{
     ContextEdit, Decision, JournaledEdit, JournaledMessage, SecurityEvent, SubagentEnd,
 };
+pub use share::SHARE_TTL_MS;
 pub use transfer::{EXPORT_VERSION, SessionFile};
 pub use work::{ObservedTicket, SessionWork, SessionsCost, TicketObservation};
 pub use writer::Writer;
@@ -1259,6 +1261,7 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     conn.execute_batch(inbox::SCHEMA)?;
     conn.execute_batch(route::SCHEMA)?;
     conn.execute_batch(stagnation::SCHEMA)?;
+    conn.execute_batch(share::SCHEMA)?;
     conn.execute_batch(graph::SCHEMA)?;
     conn.execute_batch(mission::SCHEMA)?;
     conn.execute_batch(workflow::SCHEMA)?;

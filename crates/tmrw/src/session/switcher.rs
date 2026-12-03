@@ -780,6 +780,25 @@ impl SessionHost for Switcher {
         Ok(Some(path))
     }
 
+    fn share(&self, session_id: &str, revoke: bool) -> Result<String, String> {
+        let journal = Journal::open(&self.inner.journal)
+            .map_err(|error| format!("cannot open the journal: {error}"))?;
+        if revoke {
+            let closed = journal
+                .revoke_shares(session_id)
+                .map_err(|error| format!("cannot write the journal: {error}"))?;
+            return Ok(format!("{closed} link(s) revoked"));
+        }
+        let token = journal
+            .create_share(session_id)
+            .map_err(|error| format!("cannot write the journal: {error}"))?
+            .ok_or("the session has no message yet")?;
+        let host = tailnet_name().ok_or("Tailscale is not running: use tmrw export")?;
+        Ok(format!(
+            "https://{host}/share/{token} (read only, 30 days, /share revoke closes it)"
+        ))
+    }
+
     fn activity_since(&self, since_ms: i64) -> Option<(u64, u64)> {
         Journal::open(&self.inner.journal)
             .and_then(|journal| journal.activity_since(&self.inner.cwd, since_ms))
@@ -1180,4 +1199,15 @@ mod tests {
         assert!(catalog(GEMINI).iter().all(|name| route(name) == GEMINI));
         assert!(catalog(COMPAT).is_empty());
     }
+}
+
+/// The MagicDNS name of this machine, from the `tailscale` CLI.
+fn tailnet_name() -> Option<String> {
+    let output = std::process::Command::new("tailscale")
+        .args(["status", "--json"])
+        .output()
+        .ok()?;
+    let status: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let name = status["Self"]["DNSName"].as_str()?.trim_end_matches('.');
+    (!name.is_empty()).then(|| name.to_owned())
 }

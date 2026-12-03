@@ -9,7 +9,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::Router;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{Extension, Query, Request, State};
+use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -118,6 +118,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/pairing", get(pairing))
         .route("/api/devices", get(devices))
         .route("/api/access", get(access))
+        .route("/share/{token}", get(share))
         .nest("/api/v1", api::routes())
         .fallback(front)
         .layer(middleware::from_fn_with_state(Arc::clone(&app), guard))
@@ -301,6 +302,22 @@ async fn command(
         Ok(Some(reply)) => Json(reply).into_response(),
         Ok(None) => StatusCode::NO_CONTENT.into_response(),
         Err(rejected) => (StatusCode::UNPROCESSABLE_ENTITY, rejected.to_string()).into_response(),
+    }
+}
+
+/// The page of a shared session: the token of the link is the only key, read only.
+async fn share(State(app): State<Arc<App>>, Path(token): Path<String>) -> Response {
+    match app.backend.shared_page(&token) {
+        Some(page) => (
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-store"),
+                (header::REFERRER_POLICY, "no-referrer"),
+            ],
+            page,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
