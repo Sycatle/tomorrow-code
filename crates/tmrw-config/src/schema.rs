@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 36] = [
+static SETTINGS: [Setting; 37] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -854,6 +854,17 @@ static SETTINGS: [Setting; 36] = [
              plus rapide du même modèle, avec son propre cache.",
             "Sessions start in the provider's fast tier, as `/fast on`: faster output from the \
              same model, with its own cache.",
+        ),
+    ),
+    Setting::new(
+        "promptSuggestionEnabled",
+        Group::Interface,
+        Kind::Bool { default: true },
+        USER_AND_PROJECT,
+        Localized::new("Suggestion du prochain prompt", "Prompt suggestion"),
+        Localized::new(
+            "Le petit modèle propose le prochain prompt, Tab l'accepte.",
+            "The small model suggests the next prompt; Tab accepts it.",
         ),
     ),
     Setting::new(

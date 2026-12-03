@@ -371,6 +371,8 @@ pub struct SessionCommands {
     /// What `/permissions` lists and changes.
     rules: Option<PermissionRules>,
     fewer: Option<super::fewer_prompts::FewerPrompts>,
+    /// What asks the small model for the next prompt.
+    suggester: Option<Arc<dyn tmrw_hooks::Judge>>,
     /// Where `/skill-doctor` reads the uses.
     doctor: Option<SkillDoctor>,
     /// What `/doctor` checks: `None` in `-p` and under `DISABLE_DOCTOR_COMMAND`.
@@ -406,6 +408,7 @@ impl SessionCommands {
             dir: None,
             rules: None,
             fewer: None,
+            suggester: None,
             doctor: None,
             checkup: None,
             importer: None,
@@ -431,6 +434,14 @@ impl SessionCommands {
     }
 
     /// The same commands, with `/permissions` acting on `rules`.
+    /// The same commands, with the next prompt guessed by `judge`'s small model.
+    pub fn with_suggester(self, judge: Arc<dyn tmrw_hooks::Judge>) -> Self {
+        Self {
+            suggester: Some(judge),
+            ..self
+        }
+    }
+
     /// The same commands, with `/fewer-permission-prompts` proposing from `fewer`.
     pub fn with_fewer(self, fewer: super::fewer_prompts::FewerPrompts) -> Self {
         Self {
@@ -737,6 +748,30 @@ impl SlashCommands for SessionCommands {
             Some(files) => files.write_flag("autoDreamEnabled", on),
             None => Err("the session has no memory dialog".to_owned()),
         }
+    }
+
+    fn suggest_prompt(&self, transcript: String) -> BoxFuture<'static, Option<String>> {
+        let Some(judge) = self.suggester.clone() else {
+            return Box::pin(async { None });
+        };
+        let asking = judge.judge(tmrw_hooks::Judgement {
+            system: "You predict what the user will type next in a coding assistant.".into(),
+            prompt: "Predict the user's next message to the assistant: at most 12 words, in \
+                     their own voice and language, a natural follow-up. Answer with the message \
+                     alone, or with nothing when no follow-up is obvious."
+                .into(),
+            model: Some("haiku".into()),
+            investigate: false,
+            session: String::new(),
+            transcript: Some(transcript),
+            transcript_path: String::new(),
+        });
+        Box::pin(async move {
+            let text = asking.await.ok()?;
+            let text = text.trim().trim_matches('"').trim();
+            (!text.is_empty() && !text.contains('\n') && text.chars().count() <= 120)
+                .then(|| text.to_owned())
+        })
     }
 
     fn background_memory_task(&self, turn: usize) -> Option<String> {

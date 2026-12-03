@@ -170,6 +170,7 @@ async fn drive<W: Write>(
                 Finished::Mentions(text) => commands.extend(app.finish_mentions(text)),
                 Finished::Expanded(expanded) => commands.extend(app.finish_expansion(expanded)),
                 Finished::Dictated(text) => commands.extend(app.finish_dictation(text)),
+                Finished::Suggested(text) => app.finish_suggestion(text),
             },
             Some((switch, result)) = arrivals.recv() => {
                 opening = false;
@@ -221,6 +222,12 @@ async fn drive<W: Write>(
         }
         if let Some((text, commands, session)) = app.take_expansion() {
             start_expansion(&text, commands.as_ref(), &session, done.clone());
+        }
+        if let Some(asking) = app.take_suggestion() {
+            let done = done.clone();
+            tokio::spawn(async move {
+                let _ = done.send(Finished::Suggested(asking.await));
+            });
         }
         if let Some(job) = app.take_dictation() {
             let work = tokio::task::spawn_blocking(move || job.run());
@@ -340,6 +347,8 @@ enum Finished {
     Expanded(Expanded),
     /// The text of the dictation, or why there is none.
     Dictated(Result<String, String>),
+    /// The small model's guess of the next prompt.
+    Suggested(Option<String>),
 }
 
 /// Has the host load a `/name` prompt, and sends what it made of it to `done`.

@@ -30,6 +30,8 @@ pub struct Interface {
     pub verbose: bool,
     /// `awaySummaryEnabled` of Claude Code's settings: a recap greets the person who comes back.
     pub away_recap: bool,
+    /// `promptSuggestionEnabled` of Claude Code's settings: the next prompt is suggested.
+    pub prompt_suggestion: bool,
     /// `preferredNotifChannel` of `~/.claude.json`: how a notification reaches the person.
     pub notif_channel: NotifChannel,
     /// The verbs, tips and motion of the wait (`spinnerVerbs`, `spinnerTipsEnabled`,
@@ -156,7 +158,8 @@ impl Interface {
             .as_ref()
             .and_then(|file| file.get("verbose")?.as_bool())
             .unwrap_or(false);
-        let away_recap = Self::away_recap(cwd, &claude);
+        let away_recap = Self::flag(cwd, &claude, "awaySummaryEnabled");
+        let prompt_suggestion = Self::flag(cwd, &claude, "promptSuggestionEnabled");
         let notif_channel = global
             .as_ref()
             .and_then(|file| file.get("preferredNotifChannel")?.as_str())
@@ -225,6 +228,7 @@ impl Interface {
             presence_command,
             verbose,
             away_recap,
+            prompt_suggestion,
             notif_channel,
             spinner,
             scroll_speed,
@@ -236,9 +240,9 @@ impl Interface {
         }
     }
 
-    /// `awaySummaryEnabled` of the first of Claude Code's settings that sets it (the project's
+    /// The boolean `key` of the first of Claude Code's settings that sets it (the project's
     /// local file, the project's, the user's); on by default, as in Claude Code.
-    fn away_recap(cwd: &Path, claude: &ClaudeFiles) -> bool {
+    fn flag(cwd: &Path, claude: &ClaudeFiles, key: &str) -> bool {
         let files = [
             Some(cwd.join(".claude").join("settings.local.json")),
             Some(cwd.join(".claude").join("settings.json")),
@@ -251,7 +255,7 @@ impl Interface {
                 read_json(&file)
                     .ok()
                     .flatten()?
-                    .get("awaySummaryEnabled")?
+                    .get(key)?
                     .as_bool()
             })
             .unwrap_or(true)
@@ -270,6 +274,7 @@ impl Interface {
             presence_command: None,
             verbose: false,
             away_recap: true,
+            prompt_suggestion: false,
             notif_channel: NotifChannel::default(),
             spinner: Spinner::default().with_motion(
                 false,

@@ -222,6 +222,7 @@ pub async fn run(
         .with_voice(interface.voice.clone())
         .with_keymap(interface.keymap)
         .with_away_recap(interface.away_recap)
+        .with_prompt_suggestion(interface.prompt_suggestion)
         .with_waiting_on({
             let status = harness.hook_status();
             Arc::new(move || status.current())

@@ -205,6 +205,13 @@ pub trait SlashCommands: Send + Sync + fmt::Debug {
         None
     }
 
+    /// What the small model guesses the person types next, from the end of the conversation
+    /// `transcript`; `None` when it has no guess or no model.
+    fn suggest_prompt(&self, transcript: String) -> BoxFuture<'static, Option<String>> {
+        let _ = transcript;
+        Box::pin(async { None })
+    }
+
     /// `text`, a prompt that names one, as the model gets it in the session `session`.
     fn expand(&self, text: &str, session: &str) -> BoxFuture<'static, Expanded>;
 }

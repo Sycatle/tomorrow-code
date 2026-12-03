@@ -1628,6 +1628,12 @@ fn input_rows(app: &App, width: usize) -> (Vec<Line<'static>>, (usize, usize)) {
             rows.push(Line::from(spans));
         }
     }
+    if let (Some(text), Some(first)) = (app.suggestion(), rows.first_mut()) {
+        first.spans.push(Span::styled(
+            text.to_owned(),
+            Style::new().add_modifier(Modifier::DIM),
+        ));
+    }
     (rows, cursor)
 }
 

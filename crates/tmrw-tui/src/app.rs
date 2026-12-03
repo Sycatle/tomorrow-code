@@ -20,6 +20,18 @@ const DECISION: &str = "decision:";
 const INBOUND: &str = "inbound:";
 
 use crate::away::AwayRecap;
+use crate::conversation::Entry;
+use futures::future::BoxFuture;
+
+/// The request of the next prompt's guess, on its way to the loop.
+struct Guess(BoxFuture<'static, Option<String>>);
+
+impl std::fmt::Debug for Guess {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Guess")
+    }
+}
+
 use crate::cache::LineCache;
 use crate::composer::Composer;
 use crate::config_panel::{ConfigPanel, Outcome};
@@ -389,6 +401,12 @@ pub struct App {
     voice: Voice,
     /// The transcription to start, once.
     dictation: Option<voice::Job>,
+    /// `promptSuggestionEnabled`: the next prompt is guessed at the end of a turn.
+    suggesting: bool,
+    /// What guesses it, started by the loop.
+    suggestion_job: Option<Guess>,
+    /// The guess, shown dim in the empty input; Tab takes it.
+    suggestion: Option<String>,
     /// The theme's name, and where the custom themes are, the first one tmrw's own.
     theme_name: String,
     theme_dirs: Vec<std::path::PathBuf>,
@@ -544,6 +562,9 @@ impl App {
             scroll_speed: crate::controller::WHEEL_LINES,
             voice: Voice::default(),
             dictation: None,
+            suggesting: false,
+            suggestion_job: None,
+            suggestion: None,
             theme_name: "dark".to_owned(),
             theme_dirs: Vec::new(),
             vim: None,
@@ -1030,6 +1051,13 @@ impl App {
     #[must_use]
     pub fn with_lang(mut self, lang: Lang) -> Self {
         self.lang = lang;
+        self
+    }
+
+    /// Whether the small model suggests the next prompt (`promptSuggestionEnabled`).
+    #[must_use]
+    pub fn with_prompt_suggestion(mut self, enabled: bool) -> Self {
+        self.suggesting = enabled;
         self
     }
 
@@ -2443,6 +2471,38 @@ impl App {
         Some(Command::Unqueue { id, to: Some(0) })
     }
 
+    /// The request of the guess at the end of this turn: the last prompt and the last answer.
+    fn suggest(&self) -> Option<BoxFuture<'static, Option<String>>> {
+        let commands = self.commands.clone()?;
+        let entries = self.conversation.entries();
+        let answer = entries.iter().rev().find_map(|entry| match entry {
+            Entry::Assistant(text) => Some(text.as_str()),
+            _ => None,
+        })?;
+        let prompt = entries.iter().rev().find_map(|entry| match entry {
+            Entry::User(text) => Some(text.as_str()),
+            _ => None,
+        })?;
+        let tail: String = answer.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
+        Some(commands.suggest_prompt(format!("User: {prompt}\n\nAssistant: {tail}")))
+    }
+
+    pub(crate) fn take_suggestion(&mut self) -> Option<BoxFuture<'static, Option<String>>> {
+        self.suggestion_job.take().map(|guess| guess.0)
+    }
+
+    /// The guess arrived: it shows when the input is empty and no turn runs.
+    pub(crate) fn finish_suggestion(&mut self, text: Option<String>) {
+        if self.turn_started.is_none() {
+            self.suggestion = text;
+        }
+    }
+
+    /// The guess to show dim in the empty input.
+    pub(crate) fn suggestion(&self) -> Option<&str> {
+        self.suggestion.as_deref().filter(|_| self.composer.is_empty())
+    }
+
     /// The `/name` prompt to load, once, with what loads it and the session it is for.
     pub(crate) fn take_expansion(&mut self) -> Option<(String, Arc<dyn SlashCommands>, String)> {
         let commands = self.commands.clone()?;
@@ -2607,6 +2667,8 @@ impl App {
                 self.turn_started = None;
                 self.dialog.end_turn();
                 self.turns_ended += 1;
+                self.suggestion = None;
+                self.suggestion_job = self.suggesting.then(|| self.suggest()).flatten().map(Guess);
                 if let Some(task) = self
                     .commands
                     .as_ref()
@@ -2832,6 +2894,15 @@ impl App {
     fn step(&mut self, action: Action) -> Option<Command> {
         let hint = self.hint.take();
         let help = std::mem::take(&mut self.help);
+        if action == Action::Complete
+            && !self.dialog.is_open()
+            && !self.shows_transcript()
+            && let Some(text) = self.suggestion().map(str::to_owned)
+        {
+            self.suggestion = None;
+            self.composer.paste(&text);
+            return None;
+        }
         if !help
             && action == Action::Insert('?')
             && self.composer.is_empty()
