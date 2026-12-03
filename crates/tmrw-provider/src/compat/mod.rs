@@ -219,7 +219,10 @@ impl CompatProvider {
         let base = endpoint.base_url.trim_end_matches('/');
         let origin = base.strip_suffix("/v1").unwrap_or(base);
         let request = match endpoint.lmstudio {
-            true => self.inner.http.get(format!("{origin}/api/v0/models/{name}")),
+            true => self
+                .inner
+                .http
+                .get(format!("{origin}/api/v0/models/{name}")),
             false => self
                 .inner
                 .http

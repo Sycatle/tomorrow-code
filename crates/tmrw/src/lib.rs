@@ -17,6 +17,7 @@ pub mod jev;
 pub mod login;
 pub mod mcp_serve;
 pub mod options;
+pub mod otel;
 pub mod peers;
 pub mod schedule_host;
 pub mod serve;

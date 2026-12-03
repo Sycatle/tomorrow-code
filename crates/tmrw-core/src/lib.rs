@@ -56,15 +56,15 @@ pub use tmrw_tools::{
     SubagentEnd, Topic, TurnReview, Verdict, security,
 };
 
-pub use executor::{
-    Executor, ExecutorEnd, ExecutorFactory, ExecutorSpec, RESERVED as EXECUTOR_PREFIXES, TurnIo,
-    executor_of,
-};
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use chapter::chapter_text;
 pub use checkout::{Checkout, Repository};
 pub use cost::{BudgetStage, TreeCost};
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
+pub use executor::{
+    Executor, ExecutorEnd, ExecutorFactory, ExecutorSpec, RESERVED as EXECUTOR_PREFIXES, TurnIo,
+    executor_of,
+};
 pub use gauge::{Gauge, QuotaWindow, Severity, WindowPace};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
 pub use hooked::{ModelSwitch, PromptStop, SessionStart, SwitchCall};

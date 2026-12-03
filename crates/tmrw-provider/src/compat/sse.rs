@@ -61,7 +61,9 @@ impl Inline {
 fn partial_tag(text: &str, tag: &str) -> usize {
     (1..tag.len().min(text.len() + 1))
         .rev()
-        .find(|&len| text.is_char_boundary(text.len() - len) && tag.starts_with(&text[text.len() - len..]))
+        .find(|&len| {
+            text.is_char_boundary(text.len() - len) && tag.starts_with(&text[text.len() - len..])
+        })
         .unwrap_or(0)
 }
 
@@ -173,7 +175,12 @@ impl Decoder {
             return;
         };
         self.calls.push(Call {
-            index: self.calls.iter().map(|call| call.index + 1).max().unwrap_or(0),
+            index: self
+                .calls
+                .iter()
+                .map(|call| call.index + 1)
+                .max()
+                .unwrap_or(0),
             id: String::new(),
             name: value["name"].as_str().unwrap_or_default().into(),
             arguments: match &value["arguments"] {

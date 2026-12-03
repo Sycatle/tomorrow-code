@@ -24,6 +24,7 @@ use crate::context::{CachedTail, ContextBudget};
 use crate::cost::{BudgetStage, CostCounter, NOT_RUN};
 use crate::desk::Desk;
 use crate::effort::EffortState;
+use crate::executor::{self, Delegation, ExecutorFactory};
 use crate::fork::ForkBase;
 use crate::history::History;
 use crate::hooked::{
@@ -39,7 +40,6 @@ use crate::route::{StepEnd, StepLog};
 use crate::snapshots::Snapshots;
 use crate::stagger::{PrefixKey, Warmer};
 use crate::stagnation::{Stagnation, StagnationThresholds, Stuck};
-use crate::executor::{self, Delegation, ExecutorFactory};
 use crate::steering::TurnSteering;
 use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;

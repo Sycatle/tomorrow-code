@@ -612,6 +612,8 @@ struct Turns {
     budget: Option<Budget>,
     /// `--json-schema`: each turn must answer through `StructuredOutput`.
     structured: bool,
+    /// `CLAUDE_CODE_ENABLE_TELEMETRY=1`: the OpenTelemetry export of the run.
+    otel: Option<crate::otel::Otel>,
 }
 
 impl Turns {
@@ -627,6 +629,7 @@ impl Turns {
                 .max_budget_usd()
                 .map(|limit| Budget::new(limit, &info.model)),
             structured: options.json_schema().is_some(),
+            otel: crate::otel::Otel::from_env(&info.id, &info.model),
         }
     }
 
@@ -720,6 +723,9 @@ impl Turns {
             };
             let commands = &link.commands;
             pulse.heard();
+            if let Some(otel) = &mut self.otel {
+                otel.observe(&event);
+            }
             // The hook runs heard before this event come before it.
             self.print_hooks(harness, out)?;
             let mut limit = None;
@@ -804,7 +810,9 @@ impl Turns {
                 Event::Context { report, .. } => link.host.context(&report, &self.model, out)?,
                 // The decisions are in the journal; a run has no one to tell, and no command that
                 // changes the settings.
-                Event::ContextDecision { .. } | Event::ExecutorTurn { .. } | Event::ContextChanged { .. } => {}
+                Event::ContextDecision { .. }
+                | Event::ExecutorTurn { .. }
+                | Event::ContextChanged { .. } => {}
                 // A run is not interactive: it relays nothing, and has no `/full`.
                 Event::Chapter { .. } | Event::ChapterAbandoned { .. } => {}
                 // What the model said before the result is not the answer.

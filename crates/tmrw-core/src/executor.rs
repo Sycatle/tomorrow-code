@@ -156,7 +156,9 @@ impl Delegation {
             text: String::new(),
         };
         self.busy = true;
-        let end = executor.run(std::mem::take(&mut self.prompt), &mut io).await;
+        let end = executor
+            .run(std::mem::take(&mut self.prompt), &mut io)
+            .await;
         self.busy = false;
         if let Some(cost_usd) = end.cost_usd {
             let event = Event::ExecutorTurn {
