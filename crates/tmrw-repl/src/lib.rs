@@ -12,9 +12,11 @@ mod script;
 mod stop;
 mod thrown;
 mod watch;
+mod workflow;
 
 pub use engine::Repl;
 pub use host::{CallOutcome, NoTools, ToolHost};
 pub use output::{EvalOutput, StoppedBy};
 pub use script::Script;
 pub use stop::StopSignal;
+pub use workflow::{AgentRunner, Workflow, WorkflowMeta};
