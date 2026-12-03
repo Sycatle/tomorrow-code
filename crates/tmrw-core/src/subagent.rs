@@ -15,17 +15,17 @@ use tmrw_provider::{
     Usage, route,
 };
 use tmrw_tools::{
-    AgentDef, Background, DeferredTools, KeptWorktree, OnBehalfOf, Preloaded, Report, SkillTurns,
-    FORK, Started, StopCause, SubagentEnd, SubagentRun, SubagentRunner, Tool, ToolRegistry,
+    AgentDef, Background, DeferredTools, FORK, KeptWorktree, OnBehalfOf, Preloaded, Report,
+    SkillTurns, Started, StopCause, SubagentEnd, SubagentRun, SubagentRunner, Tool, ToolRegistry,
     current_approver,
 };
 use tokio::sync::mpsc;
 
 use crate::agent::Session;
 use crate::allowed::AllowedTools;
-use crate::fork::ForkBase;
 use crate::context::ContextBudget;
 use crate::effort::EffortState;
+use crate::fork::ForkBase;
 use crate::history::History;
 use crate::hooked::{HookAgent, SessionHooks};
 use crate::outputs::ToolOutputs;
@@ -34,7 +34,7 @@ use crate::relay::Relay;
 use crate::stagger::{PrefixKey, Stagger};
 use crate::steering::TurnSteering;
 use crate::telemetry::CacheLedger;
-use crate::{Event, Journal, MAX_TURNS, SessionId, ToolOutputBudget};
+use crate::{Event, Journal, MAX_TURNS, SessionId, StepEnd, ToolOutputBudget};
 
 tokio::task_local! {
     static SPENDING: Spending;
@@ -321,8 +321,12 @@ impl SubagentRunner for Subagents {
                 .read_history(&session)
                 .await?
                 .ok_or_else(|| format!("No transcript of agent {} was found.", session.0))?;
-            let history = History::open(&session, messages, edits)
-                .map_err(|error| format!("The transcript of agent {} cannot be read: {error}", session.0))?;
+            let history = History::open(&session, messages, edits).map_err(|error| {
+                format!(
+                    "The transcript of agent {} cannot be read: {error}",
+                    session.0
+                )
+            })?;
             let child = self.host.reopen(&run, &session.0).await?;
             Ok(self.started(run, child, Opening::Resumed(history)))
         })
@@ -421,6 +425,7 @@ impl Subagents {
             prompts: PromptQueue::new(SessionId(id.clone()), events.clone()),
             plan: crate::narrative::PlanClock::default(),
             told: Vec::new(),
+            steps: crate::route::StepLog::default(),
             asides: None,
             id: SessionId(id.clone()),
             events,
@@ -523,6 +528,12 @@ impl Subagents {
                     .await;
             }
             let outcome = session.run_turn().await;
+            let step = match &outcome {
+                Ok(Event::TurnEnd { .. }) => StepEnd::Done,
+                Ok(_) => StepEnd::Error,
+                Err(_) => StepEnd::Cancelled,
+            };
+            session.step_ended(step).await;
             // Its one turn is over: what the skills it loaded asked for ends with it.
             session.steering.prompted(&session.id.0);
             let text = session.history.last_text();

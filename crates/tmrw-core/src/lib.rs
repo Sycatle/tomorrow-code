@@ -27,6 +27,7 @@ mod proposal;
 mod queue;
 mod relay;
 mod reminders;
+mod route;
 mod snapshots;
 mod stagger;
 mod steering;
@@ -67,6 +68,7 @@ pub use outputs::BoundedOutputs;
 pub use proposal::Proposal;
 pub use queue::{Delivery, QueuedPrompt};
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
+pub use route::{CellTally, RouteCell, RouteDecision, StepEnd, StepKind, StepOutcome};
 pub use snapshots::{DiffScope, SnapshotError, Undo};
 pub use subagent::{Child, Inherited, SubagentHost, Subagents, bill_side_call};
 pub use telemetry::{CacheSummary, ContextParts, ContextReport, RelaysLost};
@@ -329,6 +331,21 @@ pub trait Journal: Send + Sync {
         &self,
         _session: &SessionId,
         _decision: &Decision,
+    ) -> BoxFuture<'static, Option<u64>> {
+        Box::pin(async { None })
+    }
+    /// Records how a step of `session` ended, after the messages committed so far, and counts it
+    /// in its cell. A journal that keeps none is the default.
+    fn step_outcome(&self, _session: &SessionId, _outcome: &StepOutcome) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+    /// Records a decision of the Router with its calculation. Resolves, once it is committed, to
+    /// its number, which the outcome of the step that follows it names; `None` when nothing kept
+    /// it. A journal that keeps none is the default.
+    fn route_decision(
+        &self,
+        _session: &SessionId,
+        _decision: &RouteDecision,
     ) -> BoxFuture<'static, Option<u64>> {
         Box::pin(async { None })
     }

@@ -31,6 +31,7 @@ use crate::outputs::{OutputRoom, ToolOutputs};
 use crate::queue::{Delivery, PromptQueue, Sent};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
+use crate::route::{StepEnd, StepLog};
 use crate::snapshots::Snapshots;
 use crate::stagger::{PrefixKey, Warmer};
 use crate::steering::TurnSteering;
@@ -38,7 +39,8 @@ use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
 use crate::{
     Autocompact, Command, CompactTrigger, ContextChange, Event, Inbox, Interruption, Journal,
-    ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace, ansi, interruption, masking,
+    ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace, ansi, interruption,
+    masking,
 };
 
 const CHANNEL_CAPACITY: usize = 256;
@@ -271,6 +273,7 @@ impl Core {
             prompts: PromptQueue::new(id.clone(), event_tx.clone()),
             plan: PlanClock::default(),
             told: Vec::new(),
+            steps: StepLog::default(),
             id,
             events: event_tx,
             approver: Some(Arc::new(desk.clone())),
@@ -418,6 +421,8 @@ pub(crate) struct Session {
     /// What `/btw` and `/recap` read: the conversation as the model last read it; `None` for a
     /// subagent.
     pub(crate) asides: Option<Asides>,
+    /// How its steps end, for the Router.
+    pub(crate) steps: StepLog,
 }
 
 /// The turns that reports of monitors may start with no prompt in between; past them the
@@ -912,6 +917,7 @@ async fn run_session(
                 };
                 let conversation = match conversation {
                     true => {
+                        session.step_judged(StepEnd::Rewound).await;
                         session.relay_invalidated();
                         session.rewind(back).await.map(Some)
                     }
@@ -1040,6 +1046,13 @@ async fn run_session(
         };
 
         if turn {
+            let end = match &outcome {
+                Some(Ok(Event::TurnEnd { .. })) => StepEnd::Done,
+                Some(Ok(_)) => StepEnd::Error,
+                Some(Err(Closed)) => StepEnd::Cancelled,
+                None => StepEnd::Interrupted,
+            };
+            session.step_ended(end).await;
             session.turn_ended();
             // The turn may have changed files, committed or switched branches.
             if let Some(checkout) = &checkout {
@@ -1111,6 +1124,7 @@ impl Session {
         })
         .await?;
         self.turn_results = 0;
+        self.steps.begin(self.calls);
         let mut usage = Usage::default();
         // The model called tools since a `Stop` hook last sent it back.
         let mut tools_since_stop = false;
@@ -1946,6 +1960,23 @@ impl Session {
             fallback,
         })
         .await
+    }
+
+    /// The step in progress ended as `end`: the journal counts it in its cell.
+    pub(crate) async fn step_ended(&mut self, end: StepEnd) {
+        let outcome = self
+            .steps
+            .end(end, &self.model, self.effort.in_force(), self.calls);
+        if let Some(journal) = &self.journal {
+            journal.step_outcome(&self.id, &outcome).await;
+        }
+    }
+
+    /// A rewind or a failed proof judges the last step: the journal takes its success back.
+    pub(crate) async fn step_judged(&mut self, end: StepEnd) {
+        if let (Some(outcome), Some(journal)) = (self.steps.judged(end), &self.journal) {
+            journal.step_outcome(&self.id, &outcome).await;
+        }
     }
 
     /// A subagent counts a call that cost `usage` with the main conversation.

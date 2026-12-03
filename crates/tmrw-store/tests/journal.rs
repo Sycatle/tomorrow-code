@@ -1144,15 +1144,26 @@ fn a_branch_reads_its_source_up_to_the_fork_then_its_own_messages() {
     journal.open_session("source", "/work").unwrap();
     let first = user("first");
     journal.append("source", &first).unwrap();
-    journal.open_fork("branch", "source", "/work", None).unwrap();
+    journal
+        .open_fork("branch", "source", "/work", None)
+        .unwrap();
     let later = user("later in the source");
     journal.append("source", &later).unwrap();
     let own = user("in the branch");
     journal.append("branch", &own).unwrap();
 
-    assert_eq!(journal.messages("branch").unwrap(), [row(&first), row(&own)]);
-    assert_eq!(journal.messages("source").unwrap(), [row(&first), row(&later)]);
-    assert_eq!(journal.forked_from("branch").unwrap().as_deref(), Some("source"));
+    assert_eq!(
+        journal.messages("branch").unwrap(),
+        [row(&first), row(&own)]
+    );
+    assert_eq!(
+        journal.messages("source").unwrap(),
+        [row(&first), row(&later)]
+    );
+    assert_eq!(
+        journal.forked_from("branch").unwrap().as_deref(),
+        Some("source")
+    );
 }
 
 #[test]
@@ -1167,16 +1178,26 @@ fn ticket_observations_keep_every_change_and_read_the_last_state() {
         labels: vec!["web".into()],
         ..Default::default()
     };
-    journal.record_ticket_observation(&ticket("#1", "todo")).unwrap();
-    journal.record_ticket_observation(&ticket("#2", "todo")).unwrap();
-    journal.record_ticket_observation(&ticket("#1", "delivered")).unwrap();
+    journal
+        .record_ticket_observation(&ticket("#1", "todo"))
+        .unwrap();
+    journal
+        .record_ticket_observation(&ticket("#2", "todo"))
+        .unwrap();
+    journal
+        .record_ticket_observation(&ticket("#1", "delivered"))
+        .unwrap();
 
-    let latest = journal.latest_tickets("backlog:docs/backlog.md", None, 10).unwrap();
+    let latest = journal
+        .latest_tickets("backlog:docs/backlog.md", None, 10)
+        .unwrap();
     assert_eq!(latest.len(), 2);
     assert_eq!(latest[0].ticket.state, "delivered");
     assert_eq!(latest[0].previous_state.as_deref(), Some("todo"));
     assert_eq!(latest[0].ticket.labels, ["web"]);
-    let next = journal.latest_tickets("backlog:docs/backlog.md", Some("#1"), 10).unwrap();
+    let next = journal
+        .latest_tickets("backlog:docs/backlog.md", Some("#1"), 10)
+        .unwrap();
     assert_eq!(next.len(), 1);
     assert_eq!(journal.ticket_transitions(0, 0, 2).unwrap().len(), 2);
 
@@ -1189,7 +1210,9 @@ fn ticket_observations_keep_every_change_and_read_the_last_state() {
         })
         .unwrap();
     assert_eq!(
-        journal.ticket_sessions("backlog:docs/backlog.md", "#1", 10).unwrap(),
+        journal
+            .ticket_sessions("backlog:docs/backlog.md", "#1", 10)
+            .unwrap(),
         ["s1"]
     );
     assert_eq!(journal.sessions_cost(&["s1".into()]).unwrap().turns, 0);
@@ -1226,7 +1249,10 @@ async fn the_inbox_keeps_every_version_and_reads_where_each_decision_stands() {
         .unwrap();
 
     let first = inbox.pending(0).await.unwrap();
-    assert_eq!(first.entries, [question.clone(), permission.clone(), budget.clone()]);
+    assert_eq!(
+        first.entries,
+        [question.clone(), permission.clone(), budget.clone()]
+    );
     assert_eq!(first.next, None);
     let journal = Journal::open(&path).unwrap();
     let page = journal.inbox_pending(0, 2).unwrap();
@@ -1241,7 +1267,10 @@ async fn the_inbox_keeps_every_version_and_reads_where_each_decision_stands() {
         .unwrap();
     assert_eq!(journal.inbox_entry(&permission.id).unwrap(), Some(settled));
     assert!(inbox.due(question.created_at).await.unwrap().is_empty());
-    let due = inbox.settle_due(question.created_at + 60_000).await.unwrap();
+    let due = inbox
+        .settle_due(question.created_at + 60_000)
+        .await
+        .unwrap();
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].settled_by, Some(SettledBy::Delay));
     assert_eq!(
@@ -1261,4 +1290,47 @@ async fn the_inbox_keeps_every_version_and_reads_where_each_decision_stands() {
         .unwrap();
     assert_eq!(rows, 7);
     assert!(conn.execute("DELETE FROM decisions", []).is_err());
+}
+
+#[test]
+fn step_outcomes_count_in_their_cell_and_a_rewind_takes_a_success_back() {
+    use tmrw_core::{RouteCell, RouteDecision, StepEnd, StepKind, StepOutcome};
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    journal.open_session("s", "/w").unwrap();
+    let cell = RouteCell {
+        step: StepKind::ToolLoop,
+        model: "claude-opus-5".into(),
+        effort: None,
+    };
+    let decision = journal
+        .record_route_decision(
+            "s",
+            &RouteDecision {
+                chosen: cell.clone(),
+                calculation: json!({"expected_usd": 0.4}),
+            },
+        )
+        .unwrap();
+    for end in [
+        StepEnd::Done,
+        StepEnd::Error,
+        StepEnd::Done,
+        StepEnd::Rewound,
+    ] {
+        let outcome = StepOutcome {
+            cell: cell.clone(),
+            end,
+            calls: 2,
+            decision: Some(decision),
+        };
+        journal.record_step_outcome("s", &outcome).unwrap();
+    }
+
+    assert_eq!(journal.step_outcomes("s").unwrap().len(), 4);
+    assert_eq!(journal.route_decisions("s").unwrap()[0].0, decision);
+    let cells = journal.route_cells().unwrap();
+    assert_eq!(cells.len(), 1);
+    assert_eq!((cells[0].successes, cells[0].failures), (1, 2));
+    assert_eq!(cells[0].cell, cell);
 }

@@ -5,6 +5,7 @@
 //! retention come later.
 
 mod inbox;
+mod route;
 mod work;
 mod writer;
 
@@ -61,7 +62,9 @@ pub enum Error {
 /// synchronisation saw them in their source; `session_work`, the ticket or objective of a session;
 /// `turn_usage`, the tokens and the list-price cost of each call to the model. Version 16 adds
 /// `decisions` (`inbox.rs`), the inbox of the decisions that wait for a person: each change of a
-/// decision is a new row, the last of which is where it stands.
+/// decision is a new row, the last of which is where it stands. Version 17 adds the journal of
+/// the Router (`route.rs`): `step_outcomes`, how each step ended, `route_decisions`, the decisions
+/// of the Router with their calculation, and `route_cells`, the count of each cell, kept for good.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -449,9 +452,11 @@ impl Journal {
     pub fn forked_from(&self, id: &str) -> Result<Option<String>, Error> {
         Ok(self
             .conn
-            .query_row("SELECT forked_from FROM sessions WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT forked_from FROM sessions WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
             .optional()?
             .flatten())
     }
@@ -767,7 +772,11 @@ fn invoked_skills(role: &str, content: &str) -> Vec<String> {
                 .flatten(),
             _ => {
                 let text = block.get("text")?.as_str()?;
-                let name = text.split_once("<command-name>/")?.1.split_once("</command-name>")?.0;
+                let name = text
+                    .split_once("<command-name>/")?
+                    .1
+                    .split_once("</command-name>")?
+                    .0;
                 Some(name.to_owned())
             }
         })
@@ -874,7 +883,12 @@ impl Journal {
     }
 
     /// Keeps a prompt the person typed in `cwd`, for ↑ and Ctrl+R.
-    pub fn record_typed_prompt(&self, cwd: &str, session_id: &str, text: &str) -> Result<(), Error> {
+    pub fn record_typed_prompt(
+        &self,
+        cwd: &str,
+        session_id: &str,
+        text: &str,
+    ) -> Result<(), Error> {
         self.conn.execute(
             "INSERT INTO typed_prompts (cwd, session_id, text, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![cwd, session_id, text, now_ms()],
@@ -883,7 +897,11 @@ impl Journal {
     }
 
     /// The prompts typed in `cwd`, or in any directory when `None`, newest first, at most `limit`.
-    pub fn typed_prompts(&self, cwd: Option<&str>, limit: usize) -> Result<Vec<TypedPrompt>, Error> {
+    pub fn typed_prompts(
+        &self,
+        cwd: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<TypedPrompt>, Error> {
         let mut statement = self.conn.prepare_cached(
             "SELECT text, cwd, created_at FROM typed_prompts WHERE ?1 IS NULL OR cwd = ?1
              ORDER BY seq DESC LIMIT ?2",
@@ -899,7 +917,12 @@ impl Journal {
     }
 
     /// Names the session: the last name of a kind is the one that counts.
-    pub fn record_title(&self, session_id: &str, kind: TitleKind, title: &str) -> Result<(), Error> {
+    pub fn record_title(
+        &self,
+        session_id: &str,
+        kind: TitleKind,
+        title: &str,
+    ) -> Result<(), Error> {
         self.conn.execute(
             "INSERT INTO session_titles (session_id, kind, title, created_at)
              VALUES (?1, ?2, ?3, ?4)",
@@ -961,6 +984,7 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     conn.execute_batch(SCHEMA)?;
     conn.execute_batch(work::SCHEMA)?;
     conn.execute_batch(inbox::SCHEMA)?;
+    conn.execute_batch(route::SCHEMA)?;
     migrate(&mut conn)?;
     Ok(conn)
 }
@@ -1067,6 +1091,10 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
         // `decisions` is created with the schema.
         conn.pragma_update(None, "user_version", 16)?;
     }
+    if version < 17 {
+        // The tables of the Router are created with the schema.
+        conn.pragma_update(None, "user_version", 17)?;
+    }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(
         "CREATE INDEX IF NOT EXISTS sessions_by_cwd ON sessions(cwd, parent_id)",
@@ -1113,7 +1141,10 @@ fn lineage(conn: &Connection, id: &str) -> Result<Vec<(String, i64)>, Error> {
         let current = &chain[chain.len() - 1].0;
         let parent = statement
             .query_row([current], |row| {
-                Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<i64>>(1)?))
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<i64>>(1)?,
+                ))
             })
             .optional()?;
         match parent {

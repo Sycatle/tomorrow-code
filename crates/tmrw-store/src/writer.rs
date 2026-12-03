@@ -10,12 +10,13 @@ use futures::future::BoxFuture;
 use rusqlite::{Connection, params};
 use tmrw_core::{
     ContextEdit, Decision, InboxEntry, InboxPage, InboxStore, JournaledEdit, JournaledMessage,
-    SecurityEvent, SessionId, SubagentEnd, chapter_text,
+    RouteDecision, SecurityEvent, SessionId, StepOutcome, SubagentEnd, chapter_text,
 };
 use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::inbox::insert_inbox;
+use crate::route::{insert_route_decision, insert_step_outcome};
 use crate::{
     Error, Journal, connect, edit_json, insert_cache_turn, insert_decision, insert_permission_mode,
     insert_prompt_version, insert_security, insert_subagent_end, now_ms, role_name,
@@ -93,6 +94,16 @@ enum Op {
     },
     Inbox {
         entry: Box<InboxEntry>,
+    },
+    StepOutcome {
+        session: String,
+        outcome: StepOutcome,
+    },
+    RouteDecision {
+        session: String,
+        decision: RouteDecision,
+        /// Sent the number of the row once it is committed; dropped if it never is.
+        reply: Cell<Option<oneshot::Sender<u64>>>,
     },
     /// Writes nothing: resolves once what is queued before it is committed.
     Barrier,
@@ -255,6 +266,18 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
             // Counted at commit, as an edit is.
             Op::PermissionMode { session, mode } => insert_permission_mode(&tx, session, mode)?,
             Op::Inbox { entry } => insert_inbox(&tx, entry)?,
+            // Counted at commit, as an edit is.
+            Op::StepOutcome { session, outcome } => insert_step_outcome(&tx, session, outcome)?,
+            Op::RouteDecision {
+                session,
+                decision,
+                reply,
+            } => {
+                insert_route_decision(&tx, session, decision)?;
+                if let Some(reply) = reply.take() {
+                    numbered.push((reply, u64::try_from(tx.last_insert_rowid()).unwrap_or(0)));
+                }
+            }
             Op::Barrier => {}
         }
     }
@@ -426,6 +449,30 @@ impl tmrw_core::Journal for Writer {
     ) -> BoxFuture<'static, Option<u64>> {
         let (reply, number) = oneshot::channel();
         let committed = self.send(Op::Decision {
+            session: session.0.clone(),
+            decision: decision.clone(),
+            reply: Cell::new(Some(reply)),
+        });
+        Box::pin(async move {
+            committed.await;
+            number.await.ok()
+        })
+    }
+
+    fn step_outcome(&self, session: &SessionId, outcome: &StepOutcome) -> BoxFuture<'static, ()> {
+        self.send(Op::StepOutcome {
+            session: session.0.clone(),
+            outcome: outcome.clone(),
+        })
+    }
+
+    fn route_decision(
+        &self,
+        session: &SessionId,
+        decision: &RouteDecision,
+    ) -> BoxFuture<'static, Option<u64>> {
+        let (reply, number) = oneshot::channel();
+        let committed = self.send(Op::RouteDecision {
             session: session.0.clone(),
             decision: decision.clone(),
             reply: Cell::new(Some(reply)),
