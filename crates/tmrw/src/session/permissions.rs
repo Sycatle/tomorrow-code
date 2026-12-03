@@ -927,11 +927,19 @@ impl Permissions {
             .filesystem_isolated(filesystem.enforced())
             .allow_unix_sockets(settings.allow_all_unix_sockets())
             .allow_nested_userns(settings.allow_nested_user_namespaces());
-        let config = match tls {
+        let (read_only, codex_roots, codex_network) = crate::settings::codex_sandbox(config_dir);
+        let mut config = match tls {
             Some(tls) => config.tls_terminate(tls),
             None => config,
         }
-        .credentials(settings.credentials());
+        .credentials(settings.credentials())
+        .write_roots(&codex_roots)?;
+        if read_only {
+            config = config.read_only();
+        }
+        if codex_network {
+            config = config.open_network();
+        }
         Ok((config, ignored))
     }
 

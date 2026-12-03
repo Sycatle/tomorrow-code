@@ -80,6 +80,30 @@ pub fn shell_environment_policy(config_dir: Option<&Path>) -> Option<tmrw_tools:
     tmrw_tools::EnvPolicy::from_settings(settings.get("shell_environment_policy")?)
 }
 
+/// Codex's `sandbox_mode` and `sandbox_workspace_write` of the user's settings file, as
+/// `(read_only, writable_roots, network_access)`; the file of a repository cannot widen the sandbox.
+pub fn codex_sandbox(config_dir: Option<&Path>) -> (bool, Vec<std::path::PathBuf>, bool) {
+    let settings = config_dir
+        .and_then(|dir| std::fs::read_to_string(dir.join("settings.json")).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .unwrap_or_default();
+    let block = settings.get("sandbox_workspace_write");
+    let roots = block
+        .and_then(|block| block.get("writable_roots"))
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|root| root.as_str().map(std::path::PathBuf::from))
+        .filter(|root| root.is_absolute())
+        .collect();
+    let network = block
+        .and_then(|block| block.get("network_access"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let read_only = settings.get("sandbox_mode").and_then(serde_json::Value::as_str) == Some("read-only");
+    (read_only, roots, network)
+}
+
 /// Whether Bash reports the files a command changed (`bashEditDiffEnabled`), as Claude Code
 /// decides: `CLAUDE_CODE_BASH_EDIT_DIFF` (`env_value`) first; then `false` in any settings file
 /// turns it off; only the user's file can turn it on; off otherwise.
