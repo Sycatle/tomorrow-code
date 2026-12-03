@@ -1304,18 +1304,23 @@ impl Guarded {
     }
 
     /// `PreToolUse` hooks: their verdict, the input they give the call, and their context for the
-    /// model. A hook that denies ends the call here.
+    /// model. A hook that denies ends the call here. Beside it, why a hook ends the turn
+    /// (`continue: false`).
     async fn pre_tool_use(
         &self,
         hooks: &CallHooks<'_>,
         name: &str,
         input: Value,
-    ) -> Result<(ToolVerdict, Value, Vec<String>), Failure> {
+    ) -> (
+        Result<(ToolVerdict, Value, Vec<String>), Failure>,
+        Option<String>,
+    ) {
         if !hooks.listens(HookEvent::PreToolUse) {
-            return Ok((ToolVerdict::None, input, Vec::new()));
+            return (Ok((ToolVerdict::None, input, Vec::new())), None);
         }
         let outcome = hooks.pre_tool_use(name, &input).await;
-        match outcome.tool_verdict() {
+        let stop = outcome.stop().map(str::to_owned);
+        let admitted = match outcome.tool_verdict() {
             ToolVerdict::Deny(message) => Err(Failure::denied(message, Refusal::Hook)),
             // tmrw cannot hand a call over to resume it later: the call goes through the
             // permission flow, as Claude Code does when it cannot defer.
@@ -1324,7 +1329,8 @@ impl Guarded {
                 let input = outcome.updated_input().cloned().unwrap_or(input);
                 Ok((verdict, input, outcome.reminders()))
             }
-        }
+        };
+        (admitted, stop)
     }
 
     /// `PostToolUse` or `PostToolUseFailure` hooks on what the tool did: the output a hook
@@ -1338,6 +1344,7 @@ impl Guarded {
         edits: Option<&BashEditDiff>,
         started: Instant,
         mut reminders: Vec<String>,
+        stop: &mut Option<String>,
     ) -> Result<ToolContent, Failure> {
         let duration = started.elapsed();
         match result {
@@ -1348,6 +1355,9 @@ impl Guarded {
                 let outcome = hooks
                     .post_tool_use(name, input, &content, edits, duration)
                     .await;
+                if stop.is_none() {
+                    *stop = outcome.stop().map(str::to_owned);
+                }
                 let content = outcome
                     .updated_output()
                     .and_then(replaced_output)
@@ -1364,6 +1374,9 @@ impl Guarded {
                 let outcome = hooks
                     .post_tool_use_failure(name, input, &error, duration)
                     .await;
+                if stop.is_none() {
+                    *stop = outcome.stop().map(str::to_owned);
+                }
                 reminders.extend(outcome.reminders());
                 Err(Failure::error(with_reminders(
                     failure.into_content(),
@@ -1423,11 +1436,11 @@ impl Tool for Guarded {
                 false => (Caller::default(), None),
             };
             let hooks = self.guard.hooks.for_call(caller, cwd);
-            let (verdict, input, mut reminders) =
-                match self.pre_tool_use(&hooks, &name, input).await {
-                    Ok(admitted) => admitted,
-                    Err(refusal) => return Reported::new(Err(refusal)),
-                };
+            let (admitted, mut stop) = self.pre_tool_use(&hooks, &name, input).await;
+            let (verdict, input, mut reminders) = match admitted {
+                Ok(admitted) => admitted,
+                Err(refusal) => return Reported::new(Err(refusal)).with_stop(stop),
+            };
             let permissions = &self.guard.permissions;
             // What the hooks after the call read: the input before the sandbox flag is set.
             let asked_escape = input.get(SANDBOX_FLAG).cloned();
@@ -1437,7 +1450,11 @@ impl Tool for Guarded {
                 .await
             {
                 Ok(admitted) => admitted.told(&mut reminders),
-                Err(refusal) => return Reported::new(Err(refusal)).with_security(decided),
+                Err(refusal) => {
+                    return Reported::new(Err(refusal))
+                        .with_security(decided)
+                        .with_stop(stop);
+                }
             };
             if matches!(name.as_str(), "Bash" | "Monitor") {
                 permissions.listen_for_hosts();
@@ -1491,11 +1508,13 @@ impl Tool for Guarded {
                 edits.as_ref(),
                 started,
                 reminders,
+                &mut stop,
             )
             .await;
             Reported::new(result)
                 .with_edits(edits)
                 .with_security(decided)
+                .with_stop(stop)
         }))
     }
 }

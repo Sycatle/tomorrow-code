@@ -217,6 +217,7 @@ mod tests {
             http_urls: None,
             http_env: None,
             judge: None,
+            mcp: None,
         }
     }
 
@@ -224,6 +225,7 @@ mod tests {
         let call = Call {
             input,
             transcript: None,
+            subagent: false,
         };
         hook.run(call, &launch(dir)).await
     }

@@ -56,6 +56,16 @@ impl McpTool {
         Arc::ptr_eq(&self.server, &other.server) && self.original == other.original
     }
 
+    /// Whether `server` gives it.
+    pub(crate) fn belongs_to(&self, server: &Arc<Server>) -> bool {
+        Arc::ptr_eq(&self.server, server)
+    }
+
+    /// The name the server knows it by.
+    pub(crate) fn original(&self) -> &str {
+        &self.original
+    }
+
     pub(crate) fn server_name(&self) -> &str {
         self.server.name()
     }

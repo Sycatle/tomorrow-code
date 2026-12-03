@@ -14,6 +14,7 @@ mod checkout;
 mod commands;
 mod file_watch;
 mod gray_zone;
+mod hook_mcp;
 mod hooks;
 mod hosts;
 mod interface;
@@ -369,6 +370,7 @@ impl Harness {
             && options.output_format() == crate::cli::OutputFormat::StreamJson)
             .then(|| Arc::new(HookLog::new(options.include_hook_events())));
         let judge = judge::HookJudge::new(provider.clone(), model.clone());
+        let hook_mcp = hook_mcp::HookMcp::new();
         // The hooks of the project's skills and agents run once the person trusts the folder.
         let held_back = if !env.trust.trusts_all() {
             extensions.hold_back_project_hooks(&env.cwd)
@@ -392,6 +394,7 @@ impl Harness {
                     .map(|log| log as Arc<dyn tmrw_hooks::HookObserver>),
                 held_back: &held_back,
                 plugins: &plugins.hooks(warnings),
+                mcp: Some(hook_mcp.clone()),
             },
             &env.trust,
             Some(env.journal.clone()),
@@ -454,6 +457,7 @@ impl Harness {
         settings.withheld = env.trust.withheld_servers();
         let (mut services, mcp_warnings) =
             Services::start(settings, &guard, startup, subagents).await?;
+        hook_mcp.install(services.mcp_control().roster());
         // Not in `-p`, which ends with its commands.
         if audience == Audience::Terminal && !reap_disabled {
             services.reap_under_pressure();

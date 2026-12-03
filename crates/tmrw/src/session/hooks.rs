@@ -43,6 +43,8 @@ pub struct HookSources<'a> {
     pub held_back: &'a [PathBuf],
     /// The plugins that have hooks, each with its hooks files: they come after the settings'.
     pub plugins: &'a [(tmrw_hooks::Plugin, Vec<Value>)],
+    /// What calls the MCP tools of `mcp_tool` hooks.
+    pub mcp: Option<Arc<dyn tmrw_hooks::McpCaller>>,
 }
 
 /// The hook runs a headless run in `stream-json` prints, kept until it prints them: all of them
@@ -188,6 +190,7 @@ impl ToolHooks {
             mode: Some(mode),
             stop_continuations: sources.stop_continuations,
             judge: Some(judge),
+            mcp: sources.mcp.clone(),
             observer: sources.observer.clone(),
         };
         let conditions = Policy::new(Mode::Default, sources.cwd, sources.home);
@@ -757,6 +760,7 @@ mod tests {
             observer: None,
             held_back: &held_back,
             plugins: &[],
+            mcp: None,
         };
         let hooks = ToolHooks::load(
             &sources,
@@ -812,6 +816,7 @@ mod tests {
                 mode: None,
                 stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
                 judge: None,
+                mcp: None,
                 observer: None,
             };
             Hooks::new(set, env, Policy::new(Mode::Default, dir.path(), None))

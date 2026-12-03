@@ -1927,6 +1927,7 @@ fn hooks_of(dir: &std::path::Path, settings: serde_json::Value) -> tmrw_hooks::H
         mode: None,
         stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
         judge: None,
+        mcp: None,
         observer: None,
     };
     let conditions = tmrw_policy::Policy::new(tmrw_policy::Mode::Default, dir, None);

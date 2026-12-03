@@ -1201,7 +1201,7 @@ impl Session {
                 }
             }
             let room = self.output_room();
-            let mut results = self.run_tools(tool_uses, room).await?;
+            let (mut results, tool_stop) = self.run_tools(tool_uses, room).await?;
             let asked_to_end = results.iter().any(|block| {
                 matches!(block, ContentBlock::ToolResult { tool_use_id, is_error: false, .. }
                     if ending.iter().any(|id| **id == **tool_use_id))
@@ -1212,11 +1212,17 @@ impl Session {
             if let Some(reminders) = self.reminders.as_mut() {
                 reminders.answered(&results);
             }
-            let mut stops = false;
+            // A hook of a call said `continue: false`: the turn ends once the results are kept.
+            let mut stops = tool_stop.is_some();
+            if let Some(reason) = tool_stop.filter(|reason| !reason.is_empty()) {
+                results.push(ContentBlock::text(format!(
+                    "Operation stopped by hook: {reason}"
+                )));
+            }
             if let Some(calls) = batch {
                 let (reminders, stop) = self.hooks.post_tool_batch(&calls, &results).await;
                 results.extend(text_blocks(reminders));
-                stops = stop;
+                stops |= stop;
             }
             // Background results that arrived meanwhile follow the tool results in the same message.
             let finished = match self.tools.background() {
@@ -1559,8 +1565,9 @@ impl Session {
         &self,
         calls: Vec<(Arc<str>, String, Value)>,
         mut room: OutputRoom,
-    ) -> Result<Vec<ContentBlock>, Closed> {
+    ) -> Result<(Vec<ContentBlock>, Option<String>), Closed> {
         let mut results = Vec::with_capacity(calls.len());
+        let mut stop: Option<String> = None;
         // A name off by case becomes the registered one: the budgets and the events know that.
         let mut calls = calls
             .into_iter()
@@ -1602,6 +1609,9 @@ impl Session {
                 })
                 .buffered(MAX_PARALLEL_TOOLS);
             while let Some((id, name, limit, reported)) = outcomes.next().await {
+                if stop.is_none() {
+                    stop = reported.stop().map(str::to_owned);
+                }
                 let (result, edits, security) = reported.into_parts();
                 // One place for every tool, the MCP ones included: escape sequences and secrets
                 // never reach the model's context, the journal nor the events, and no result goes
@@ -1649,7 +1659,7 @@ impl Session {
                 });
             }
         }
-        Ok(results)
+        Ok((results, stop))
     }
 
     fn concurrent(&self, name: &str) -> bool {

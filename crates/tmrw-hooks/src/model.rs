@@ -59,6 +59,8 @@ pub(crate) struct ModelHook {
     model: Option<String>,
     /// An `agent` hook, which may read the project.
     investigate: bool,
+    /// `continueOnBlock`: a verdict that blocks a tool event lets the turn go on.
+    continue_on_block: bool,
 }
 
 impl ModelHook {
@@ -67,6 +69,15 @@ impl ModelHook {
             prompt,
             model,
             investigate,
+            continue_on_block: false,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn continuing_on_block(self, continue_on_block: bool) -> Self {
+        Self {
+            continue_on_block,
+            ..self
         }
     }
 
@@ -121,7 +132,10 @@ impl Handler for ModelHook {
 
     fn key(&self) -> String {
         let kind = if self.investigate { "agent" } else { "prompt" };
-        format!("{kind}\0{}\0{:?}", self.prompt, self.model)
+        format!(
+            "{kind}\0{}\0{:?}\0{}",
+            self.prompt, self.model, self.continue_on_block
+        )
     }
 
     fn reads_transcript(&self) -> bool {
@@ -183,6 +197,13 @@ impl Handler for ModelHook {
                 Ok((true, _, _)) => passed(),
                 // A condition that can never hold lets the turn end.
                 Ok((false, _, true)) if stopping => passed(),
+                // On a tool event, a verdict that blocks ends the turn too, unless the hook says
+                // `continueOnBlock`.
+                Ok((false, reason, _))
+                    if matches!(name, "PreToolUse" | "PostToolUse") && !self.continue_on_block =>
+                {
+                    ending(reason)
+                }
                 Ok((false, reason, _)) => blocked(reason),
             }
         })
@@ -203,6 +224,16 @@ fn blocked(reason: Option<String>) -> Response {
         code: Some(2),
         stdout: String::new(),
         stderr: reason.unwrap_or_else(|| "The condition does not hold".into()),
+    }
+}
+
+/// A verdict that blocks and ends the turn: exit code 2, and `continue: false` with the reason.
+fn ending(reason: Option<String>) -> Response {
+    let reason = reason.unwrap_or_else(|| "The condition does not hold".into());
+    Response::Exited {
+        code: Some(2),
+        stdout: serde_json::json!({"continue": false, "stopReason": reason}).to_string(),
+        stderr: reason,
     }
 }
 

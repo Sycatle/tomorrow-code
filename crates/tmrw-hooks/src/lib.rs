@@ -13,6 +13,7 @@ mod http;
 mod inbox;
 mod judge;
 mod matcher;
+mod mcp;
 mod model;
 mod observe;
 mod outcome;
@@ -31,6 +32,7 @@ use tmrw_policy::Policy;
 pub use config::{HookSet, Origin, Plugin};
 pub use event::HookEvent;
 pub use judge::{Judge, Judgement};
+pub use mcp::McpCaller;
 pub use observe::{HookLine, HookObserver, RunOutcome};
 pub use outcome::{Outcome, RequestVerdict, SwitchVerdict, ToolVerdict};
 pub use update::{PermissionUpdate, RuleBehavior};
@@ -67,6 +69,8 @@ pub struct HookEnv {
     pub stop_continuations: u32,
     /// What evaluates `prompt` and `agent` hooks; without it they fail.
     pub judge: Option<Arc<dyn Judge>>,
+    /// What calls the MCP tools of `mcp_tool` hooks; without it they fail.
+    pub mcp: Option<Arc<dyn McpCaller>>,
     /// What hears each hook run start and end; nothing is said of them without it.
     pub observer: Option<Arc<dyn HookObserver>>,
 }
@@ -204,6 +208,7 @@ impl Hooks {
             http_urls: set.http_urls().map(<[String]>::to_vec),
             http_env: set.http_env().map(<[String]>::to_vec),
             judge: env.judge,
+            mcp: env.mcp,
         };
         Self(Some(Arc::new(Engine {
             set,
@@ -381,6 +386,7 @@ impl Hooks {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        let subagent = scope.as_deref().is_some_and(|scope| scope != session);
         let input = Value::Object(input).to_string();
         let transcript = fire.transcript;
         let event = fire.event;
@@ -414,6 +420,7 @@ impl Hooks {
             let call = Call {
                 input: &input,
                 transcript: transcript.as_deref(),
+                subagent,
             };
             let run = hook.handler.run(call, &engine.launch);
             async move {
@@ -531,12 +538,14 @@ impl Engine {
     ) {
         let engine = self.clone();
         let timeout = hook.timeout.unwrap_or(hook.handler.default_timeout(event));
+        let subagent = scope.is_some_and(|scope| scope != session);
         let (name, session) = (name.to_owned(), session.to_owned());
         let scope = scope.filter(|_| hook.once).map(str::to_owned);
         tokio::spawn(async move {
             let call = Call {
                 input: &input,
                 transcript: None,
+                subagent,
             };
             let run = hook.handler.run(call, &engine.launch);
             if let Ok(response) = tokio::time::timeout(timeout, run).await {

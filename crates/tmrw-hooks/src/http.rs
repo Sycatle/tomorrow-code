@@ -224,6 +224,7 @@ mod tests {
             http_urls: None,
             http_env,
             judge: None,
+            mcp: None,
         }
     }
 

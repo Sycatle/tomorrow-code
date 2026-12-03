@@ -9,6 +9,7 @@ use futures::future::BoxFuture;
 
 use crate::event::HookEvent;
 use crate::judge::Judge;
+use crate::mcp::McpCaller;
 
 /// How a handler's run ended, before the protocol reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +41,8 @@ pub(crate) struct Launch {
     pub(crate) http_env: Option<Vec<String>>,
     /// What evaluates the `prompt` and `agent` hooks; without it they fail.
     pub(crate) judge: Option<Arc<dyn Judge>>,
+    /// What calls the MCP tools of the `mcp_tool` hooks; without it they fail.
+    pub(crate) mcp: Option<Arc<dyn McpCaller>>,
 }
 
 /// What a hook runs on: the event's JSON, and the conversation so far for the model hooks of
@@ -48,6 +51,8 @@ pub(crate) struct Launch {
 pub(crate) struct Call<'a> {
     pub(crate) input: &'a str,
     pub(crate) transcript: Option<&'a str>,
+    /// The event happens in a subagent, not in the main conversation.
+    pub(crate) subagent: bool,
 }
 
 /// One hook entry, ready to run. Each `type` of Claude Code (and of the fork) implements it.

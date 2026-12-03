@@ -211,6 +211,8 @@ pub struct Reported {
     edits: Option<BashEditDiff>,
     /// The security decisions about the call, for the host: the journal has them already.
     security: Vec<SecurityEvent>,
+    /// `continue: false` of a hook of the call: the turn ends after it, with this reason.
+    stop: Option<String>,
 }
 
 impl Reported {
@@ -219,7 +221,19 @@ impl Reported {
             result,
             edits: None,
             security: Vec::new(),
+            stop: None,
         }
+    }
+
+    /// A hook of the call asked the turn to end (`continue: false`), for `reason`.
+    #[must_use]
+    pub fn with_stop(self, stop: Option<String>) -> Self {
+        Self { stop, ..self }
+    }
+
+    /// Why a hook of the call ends the turn, when one does.
+    pub fn stop(&self) -> Option<&str> {
+        self.stop.as_deref()
     }
 
     /// The call changed the files of the project as `edits` says.

@@ -13,6 +13,7 @@ use crate::event::HookEvent;
 use crate::handler::Handler;
 use crate::http::HttpHook;
 use crate::matcher::Matcher;
+use crate::mcp::McpToolHook;
 use crate::model::ModelHook;
 
 /// Where a hook was defined.
@@ -417,13 +418,33 @@ fn handler(
                 .filter(|prompt| !prompt.is_empty())
                 .ok_or(format!("a {kind} hook needs `prompt`"))?;
             let model = hook.get("model").and_then(Value::as_str).map(str::to_owned);
-            Ok(Arc::new(ModelHook::new(
-                prompt.to_owned(),
-                model,
-                kind == "agent",
+            let continue_on_block = ["continueOnBlock", "continue_on_block"]
+                .iter()
+                .any(|key| hook.get(*key).and_then(Value::as_bool) == Some(true));
+            Ok(Arc::new(
+                ModelHook::new(prompt.to_owned(), model, kind == "agent")
+                    .continuing_on_block(continue_on_block),
+            ))
+        }
+        "mcp_tool" => {
+            let name = |key: &str| {
+                hook.get(key)
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .ok_or(format!("an mcp_tool hook needs `{key}`"))
+            };
+            let input = match hook.get("input") {
+                None | Some(Value::Null) => Map::new(),
+                Some(Value::Object(input)) => input.clone(),
+                Some(_) => return Err("`input` of an mcp_tool hook must be an object".into()),
+            };
+            Ok(Arc::new(McpToolHook::new(
+                name("server")?,
+                name("tool")?,
+                input,
             )))
         }
-        "mcp_tool" => Err("hooks of type `mcp_tool` do not run in tmrw yet".into()),
         other => Err(format!("unknown hook type `{other}`")),
     }
 }

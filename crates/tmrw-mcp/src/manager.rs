@@ -531,6 +531,46 @@ impl Roster {
         tools
     }
 
+    /// Calls `tool` of `server` by the names the server knows, outside the permissions: what an
+    /// `mcp_tool` hook does. A server still connecting is waited for.
+    ///
+    /// # Errors
+    /// The server is not connected, has no such tool, or the tool answered an error.
+    pub async fn call_hook_tool(
+        &self,
+        server: &str,
+        tool: &str,
+        input: serde_json::Value,
+    ) -> Result<String, String> {
+        let Some(found) = self.server(server).cloned() else {
+            return Err(format!("MCP server '{server}' not connected"));
+        };
+        let find = || {
+            self.arrived()
+                .tools
+                .iter()
+                .find(|known| known.belongs_to(&found) && known.original() == tool)
+                .cloned()
+        };
+        let mut known = find();
+        if known.is_none()
+            && matches!(
+                found.status(),
+                Status::Connecting | Status::Reconnecting | Status::Cached
+            )
+        {
+            self.settled().await;
+            known = find();
+        }
+        match (known, found.status()) {
+            (Some(known), _) => tmrw_tools::Tool::call(&known, input).await,
+            (None, Status::Connected) => Err(format!(
+                "MCP tool \"{tool}\" not found on server \"{server}\""
+            )),
+            (None, _) => Err(format!("MCP server '{server}' not connected")),
+        }
+    }
+
     /// The tools that arrived after the first `seen` ones: what a watcher has not taken yet.
     pub fn tools_after(&self, seen: usize) -> Vec<McpTool> {
         self.arrived().tools.iter().skip(seen).cloned().collect()

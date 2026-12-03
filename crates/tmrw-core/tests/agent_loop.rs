@@ -2069,6 +2069,7 @@ fn session_start_hooks(dir: &std::path::Path, log: &std::path::Path) -> tmrw_hoo
         mode: None,
         stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
         judge: None,
+        mcp: None,
         observer: None,
     };
     let conditions = tmrw_policy::Policy::new(tmrw_policy::Mode::Default, dir, None);
@@ -2132,6 +2133,7 @@ async fn an_async_rewake_hook_that_exits_2_wakes_the_idle_session() {
         mode: None,
         stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
         judge: None,
+        mcp: None,
         observer: None,
     };
     let hooks = tmrw_hooks::Hooks::new(

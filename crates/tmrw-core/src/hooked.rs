@@ -547,6 +547,7 @@ mod tests {
             mode: None,
             stop_continuations: 3,
             judge: None,
+            mcp: None,
             observer: None,
         };
         Hooks::new(set, env, Policy::new(Mode::Default, dir, None))
