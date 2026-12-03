@@ -392,6 +392,8 @@ impl ExtensionRoots {
             roots: Vec::new(),
             plugins: Vec::new(),
             added: Vec::new(),
+            bundled: None,
+            bundled_off: false,
         }
     }
 
