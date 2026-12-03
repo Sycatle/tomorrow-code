@@ -1195,6 +1195,11 @@ impl Permissions {
             Some(reason) => Decision::Ask(Ask::after_untrusted(reason)),
             None => decision,
         };
+        let decision = match (decision, self.command_hosts(tool, &input)) {
+            (Decision::Deny(deny), _) | (_, Decision::Deny(deny)) => Decision::Deny(deny),
+            (Decision::Allow, hosts) => hosts,
+            (decision, _) => decision,
+        };
         let asked = match (decision, verdict) {
             (Decision::Deny(deny), _) => return Admission::of(Err(denied(&deny))),
             (Decision::Ask(ask), _) if self.runs_unasked(&ask, mode) => None,
@@ -1223,6 +1228,22 @@ impl Permissions {
             }
         }
         Admission::of(Ok(Admitted { input, note })).after(security)
+    }
+
+    /// What the `allowed_domains` of a Bash or Monitor call ask for, when the sandbox runs it.
+    fn command_hosts(&self, tool: &str, input: &Value) -> Decision {
+        let hosts: Vec<String> = match input.get("allowed_domains").and_then(Value::as_array) {
+            Some(list) if matches!(tool, "Bash" | "Monitor") => list
+                .iter()
+                .filter_map(|host| host.as_str().map(str::to_owned))
+                .collect(),
+            _ => return Decision::Allow,
+        };
+        let live = self.read();
+        match live.policy.sandbox_active() {
+            true => live.policy.network_policy().command_hosts(&hosts),
+            false => Decision::Allow,
+        }
     }
 
     /// Puts a call that would ask to `PermissionRequest` hooks first, as Claude Code does, then to

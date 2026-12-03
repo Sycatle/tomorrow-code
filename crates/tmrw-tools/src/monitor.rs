@@ -124,6 +124,8 @@ struct Input {
     description: String,
     timeout_ms: Option<f64>,
     command: Option<String>,
+    #[serde(default)]
+    allowed_domains: Vec<String>,
 }
 
 impl Tool for Monitor {
@@ -150,7 +152,8 @@ impl Tool for Monitor {
                     "command": {
                         "description": "Shell command or script. Each stdout line is an event; exit ends the watch.",
                         "type": "string"
-                    }
+                    },
+                    "allowed_domains": crate::bash::allowed_domains_property()
                 },
                 "required": ["description", "timeout_ms"],
                 "additionalProperties": false
@@ -166,7 +169,7 @@ impl Tool for Monitor {
                 .filter(|command| !command.trim().is_empty())
                 .ok_or("Monitor needs a command: its stdout lines are the events")?;
             let timeout = timeout(input.timeout_ms);
-            let (process, run) = self.bash.watcher(&command).await?;
+            let (process, run) = self.bash.watcher(&command, input.allowed_domains).await?;
             let spawned = self.shells.spawn(process, &command, Streams::Piped)?;
             let tool_use = CALLER
                 .try_with(|caller| caller.call.to_string())

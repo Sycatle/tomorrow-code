@@ -140,6 +140,16 @@ pub struct Run {
     proxy: Arc<Proxy>,
     /// Dropped after the command, whatever ended it.
     _stubs: Stubs,
+    /// The hosts opened for this command alone.
+    grant: Option<u64>,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        if let Some(id) = self.grant {
+            self.proxy.revoke(id);
+        }
+    }
 }
 
 impl Run {
@@ -288,6 +298,16 @@ impl Sandbox {
         script: &str,
         worktree: Option<&Worktree>,
     ) -> std::io::Result<(Command, Run)> {
+        self.wrap_with(script, worktree, Vec::new()).await
+    }
+
+    /// [`Self::wrap_in`] with `hosts` open to this command alone, until its [`Run`] is dropped.
+    pub async fn wrap_with(
+        &self,
+        script: &str,
+        worktree: Option<&Worktree>,
+        hosts: Vec<String>,
+    ) -> std::io::Result<(Command, Run)> {
         self.serving
             .get_or_try_init(|| async {
                 let listener = UnixListener::bind(self.runtime.path().join("proxy.sock"))?;
@@ -317,6 +337,7 @@ impl Sandbox {
             mark: self.proxy.mark(),
             proxy: self.proxy.clone(),
             _stubs: plan.stubs,
+            grant: (!hosts.is_empty()).then(|| self.proxy.grant(hosts)),
         };
         Ok((command, run))
     }

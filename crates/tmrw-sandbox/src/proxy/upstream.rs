@@ -38,9 +38,45 @@ pub(super) struct Upstream {
     terminator: Option<Arc<Terminator>>,
     /// The credentials of `sandbox.credentials` to put back.
     injector: Injector,
+    /// The hosts that running commands asked for (`allowed_domains` of a call): each entry goes
+    /// when its command ends.
+    granted: std::sync::Mutex<Vec<(u64, Vec<String>)>>,
+    next_grant: std::sync::atomic::AtomicU64,
 }
 
 impl Upstream {
+    /// Opens `hosts` to every connection until [`Self::revoke`] is called with the number.
+    pub fn grant(&self, hosts: Vec<String>) -> u64 {
+        let id = self
+            .next_grant
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.granted
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((id, hosts));
+        id
+    }
+
+    pub fn revoke(&self, id: u64) {
+        self.granted
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain(|(grant, _)| *grant != id);
+    }
+
+    fn granted(&self, host: &str) -> bool {
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        self.granted
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .flat_map(|(_, hosts)| hosts)
+            .any(|entry| match entry.strip_prefix("*.") {
+                Some(suffix) => host.ends_with(&format!(".{suffix}")),
+                None => *entry == host,
+            })
+    }
+
     pub fn new(
         gate: Arc<dyn Gate>,
         terminator: Option<Arc<Terminator>>,
@@ -51,6 +87,8 @@ impl Upstream {
             blocked: BlockedLog::default(),
             terminator,
             injector,
+            granted: Default::default(),
+            next_grant: Default::default(),
         }
     }
 
@@ -117,7 +155,9 @@ impl Upstream {
     /// Refuses or connects: the stream is the tunnel when it is `Ok`. A refusal by the gate is
     /// logged.
     pub async fn open(&self, host: &str, port: u16) -> Result<TcpStream, OpenError> {
-        if let Verdict::Deny(reason) = self.gate.check(host, port).await {
+        if !self.granted(host)
+            && let Verdict::Deny(reason) = self.gate.check(host, port).await
+        {
             self.blocked.record(Blocked {
                 host: host.to_string(),
                 port,

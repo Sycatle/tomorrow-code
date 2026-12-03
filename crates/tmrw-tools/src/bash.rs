@@ -34,6 +34,16 @@ const PREVIEW_CHARS: usize = 3_000;
 /// Up to this size the output is read whole, to count its characters; past it, only the ends.
 const WHOLE_BYTES: u64 = 4 * 1024 * 1024;
 
+/// The `allowed_domains` property of Bash and Monitor.
+pub(crate) fn allowed_domains_property() -> Value {
+    json!({
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Hosts this command alone may reach (`api.example.com`, `*.example.com`), \
+            when the sandbox would refuse them. They are reviewed with the command."
+    })
+}
+
 #[derive(Clone)]
 pub struct Bash {
     /// Where each session's commands run: `cd` in one command holds for the next ones.
@@ -241,13 +251,14 @@ impl Bash {
         cwd: &Path,
         session: &str,
         sandboxed: bool,
+        hosts: Vec<String>,
     ) -> Result<(Command, Option<tmrw_sandbox::Run>, Option<Arc<Sandbox>>), String> {
         let sandbox = self.sandbox.as_ref().filter(|_| sandboxed);
         let (mut command, run) = match sandbox {
             Some(sandbox) => {
                 let worktree = self.dirs.sandbox_place(session);
                 let (command, run) = sandbox
-                    .wrap_in(script, worktree.as_ref())
+                    .wrap_with(script, worktree.as_ref(), hosts)
                     .await
                     .map_err(|err| format!("Failed to start the sandbox: {err}"))?;
                 (command, Some(run))
@@ -279,13 +290,17 @@ impl Bash {
     /// which it does not move, always in the sandbox when there is one, with its stderr apart
     /// from its stdout. The returned guard finishes the sandbox run once dropped
     /// after the process, and returns what the proxy refused.
-    pub(crate) async fn watcher(&self, command: &str) -> Result<(Command, SandboxRun), String> {
+    pub(crate) async fn watcher(
+        &self,
+        command: &str,
+        hosts: Vec<String>,
+    ) -> Result<(Command, SandboxRun), String> {
         let session = CALLER
             .try_with(|caller| caller.session.clone())
             .unwrap_or_default();
         let (cwd, _) = self.dirs.current_or_reset(&session);
         let script = self.script(command, &cwd, None, false);
-        let (command, run, sandbox) = self.prepare(&script, &cwd, &session, true).await?;
+        let (command, run, sandbox) = self.prepare(&script, &cwd, &session, true, hosts).await?;
         Ok((
             command,
             SandboxRun {
@@ -317,6 +332,8 @@ struct Input {
     dangerously_disable_sandbox: Option<bool>,
     #[serde(default)]
     run_in_background: bool,
+    #[serde(default)]
+    allowed_domains: Vec<String>,
 }
 
 impl Tool for Bash {
@@ -371,6 +388,7 @@ impl Tool for Bash {
                 "description": "Set this to true to dangerously override sandbox mode and run \
                     commands without sandboxing. It needs the sandbox_escape permission."
             });
+            spec.input_schema["properties"]["allowed_domains"] = allowed_domains_property();
         }
         spec
     }
@@ -387,7 +405,7 @@ impl Tool for Bash {
             let marker = (!input.run_in_background).then(CwdMarker::new);
             let script = self.script(&input.command, &cwd, marker.as_ref(), true);
             let sandboxed = input.dangerously_disable_sandbox != Some(true);
-            let (command, run, sandbox) = self.prepare(&script, &cwd, &session, sandboxed).await?;
+            let (command, run, sandbox) = self.prepare(&script, &cwd, &session, sandboxed, input.allowed_domains.clone()).await?;
             if input.run_in_background {
                 let shells = self
                     .shells

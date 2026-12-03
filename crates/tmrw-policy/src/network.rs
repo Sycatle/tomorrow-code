@@ -1,6 +1,6 @@
 //! What a sandboxed command may do on the network.
 
-use crate::decision::{Decision, Deny, DenyCause};
+use crate::decision::{Ask, AskKind, Decision, Deny, DenyCause};
 use crate::matching::RuleSet;
 use crate::mode::Mode;
 use crate::rule::Behavior;
@@ -61,6 +61,27 @@ impl NetworkPolicy {
                 DenyCause::Sandbox,
             )),
             false => self.mode.resolve_unlisted_host(reason),
+        }
+    }
+
+    /// The decision for the `allowed_domains` a Bash or Monitor call asks to open for itself:
+    /// a denied host refuses the call, a host the settings do not list is put to the person with
+    /// the command, and listed hosts need nothing.
+    pub fn command_hosts(&self, hosts: &[String]) -> Decision {
+        let mut unlisted = Vec::new();
+        for host in hosts {
+            match self.check(host, 443) {
+                Decision::Deny(deny) => return Decision::Deny(deny),
+                Decision::Allow => {}
+                Decision::Ask(_) => unlisted.push(host.as_str()),
+            }
+        }
+        match unlisted.is_empty() {
+            true => Decision::Allow,
+            false => Decision::Ask(Ask::new(
+                format!("The command asks to reach {} with the sandbox", unlisted.join(", ")),
+                AskKind::Mode,
+            )),
         }
     }
 

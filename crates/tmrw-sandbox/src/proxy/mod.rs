@@ -46,6 +46,14 @@ impl Proxy {
         })
     }
 
+    pub fn grant(&self, hosts: Vec<String>) -> u64 {
+        self.upstream.grant(hosts)
+    }
+
+    pub fn revoke(&self, id: u64) {
+        self.upstream.revoke(id);
+    }
+
     /// The end of the log of refused connections: a mark for [`Proxy::blocked_since`].
     pub fn mark(&self) -> Mark {
         self.upstream.blocked().mark()
