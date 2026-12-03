@@ -1,0 +1,20 @@
+{
+ "session_id": "s1",
+ "transcript_path": "/home/user/.claude/projects/-tmp-rec-proj/s1.jsonl",
+ "cwd": "/work",
+ "prompt_id": "02c94faa-204e-42e9-aa94-29b9eeead975",
+ "permission_mode": "bypassPermissions",
+ "effort": {
+  "level": "high"
+ },
+ "hook_event_name": "PostToolUseFailure",
+ "tool_name": "Bash",
+ "tool_input": {
+  "command": "cat /nonexistent_file_zz",
+  "description": "Read a missing file"
+ },
+ "tool_use_id": "toolu_01DDjGoNFYV21RTJdC9tVmKC",
+ "error": "Exit code 1\ncat: /nonexistent_file_zz: No such file or directory",
+ "is_interrupt": false,
+ "duration_ms": 2287
+}

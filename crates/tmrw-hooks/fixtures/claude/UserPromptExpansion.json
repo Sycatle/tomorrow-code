@@ -1,0 +1,13 @@
+{
+ "session_id": "s1",
+ "transcript_path": "/home/user/.claude/projects/-tmp-rec-proj/s1.jsonl",
+ "cwd": "/work",
+ "prompt_id": "390fbac8-9de3-43d7-b23a-86e77dbd7c7a",
+ "permission_mode": "bypassPermissions",
+ "hook_event_name": "UserPromptExpansion",
+ "expansion_type": "slash_command",
+ "command_name": "hello",
+ "command_args": "",
+ "command_source": "projectSettings",
+ "prompt": "/hello"
+}

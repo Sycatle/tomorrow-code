@@ -934,6 +934,22 @@ const RECORDED: &[(&str, &str)] = &[
         "InstructionsLoaded",
         include_str!("../fixtures/claude/InstructionsLoaded.json"),
     ),
+    (
+        "PostToolUseFailure",
+        include_str!("../fixtures/claude/PostToolUseFailure.json"),
+    ),
+    (
+        "UserPromptExpansion",
+        include_str!("../fixtures/claude/UserPromptExpansion.json"),
+    ),
+    (
+        "CwdChanged",
+        include_str!("../fixtures/claude/CwdChanged.json"),
+    ),
+    (
+        "FileChanged",
+        include_str!("../fixtures/claude/FileChanged.json"),
+    ),
 ];
 
 /// Fields the session adds around the event's own, which the replay does not feed.
@@ -983,6 +999,12 @@ async fn the_inputs_recorded_from_claude_code_come_back_whole_on_stdin() {
                 continue;
             }
             assert_eq!(input.get(key), Some(value), "{name}.{key}");
+        }
+        for key in input.as_object().unwrap().keys() {
+            assert!(
+                recorded.get(key).is_some() || key == "prompt_id" || key == "effort",
+                "{name}: tmrw writes `{key}`, which claude does not"
+            );
         }
     }
 }
