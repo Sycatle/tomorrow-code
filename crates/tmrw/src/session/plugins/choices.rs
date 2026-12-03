@@ -15,12 +15,14 @@ pub struct PluginChoices {
     enabled: Vec<(String, bool)>,
     /// The marketplaces declared with a `directory` or `file` source: known without being added.
     local_markets: HashSet<String>,
+    /// `pluginConfigs[id].options`, a later file overriding an option by key.
+    options: Vec<(String, Vec<(String, String)>)>,
 }
 
 impl PluginChoices {
     /// Adds the choices of the settings file `json`, a more specific one than those added before.
     pub fn add(&mut self, json: &str) {
-        let Ok(Settings { enabled, markets }) = serde_json::from_str::<Settings>(json) else {
+        let Ok(Settings { enabled, markets, configs }) = serde_json::from_str::<Settings>(json) else {
             return;
         };
         for (id, on) in enabled.map(|ordered| ordered.0).unwrap_or_default() {
@@ -28,6 +30,28 @@ impl PluginChoices {
             match self.enabled.iter_mut().find(|(known, _)| *known == id) {
                 Some(entry) => entry.1 = on,
                 None => self.enabled.push((id, on)),
+            }
+        }
+        for (id, config) in configs.unwrap_or_default() {
+            let Some(options) = config["options"].as_object() else { continue };
+            let at = match self.options.iter().position(|(known, _)| *known == id) {
+                Some(at) => at,
+                None => {
+                    self.options.push((id, Vec::new()));
+                    self.options.len() - 1
+                }
+            };
+            for (key, value) in options {
+                let text = match value {
+                    Value::String(text) => text.clone(),
+                    Value::Number(_) | Value::Bool(_) => value.to_string(),
+                    _ => continue,
+                };
+                let entries = &mut self.options[at].1;
+                match entries.iter_mut().find(|(known, _)| known == key) {
+                    Some(entry) => entry.1 = text,
+                    None => entries.push((key.clone(), text)),
+                }
             }
         }
         for (name, market) in markets.unwrap_or_default() {
@@ -51,6 +75,15 @@ impl PluginChoices {
             .collect()
     }
 
+    /// The options the settings give plugin `id`.
+    pub(super) fn options(&self, id: &str) -> Vec<(String, String)> {
+        self.options
+            .iter()
+            .find(|(known, _)| known == id)
+            .map(|(_, options)| options.clone())
+            .unwrap_or_default()
+    }
+
     /// Whether `extraKnownMarketplaces` declares `market` from a folder or a file.
     pub(super) fn declares_market(&self, market: &str) -> bool {
         self.local_markets.contains(market)
@@ -64,6 +97,8 @@ struct Settings {
     enabled: Option<Ordered>,
     #[serde(rename = "extraKnownMarketplaces", default)]
     markets: Option<serde_json::Map<String, Value>>,
+    #[serde(rename = "pluginConfigs", default)]
+    configs: Option<serde_json::Map<String, Value>>,
 }
 
 /// A JSON object as its entries, in the order of the text.

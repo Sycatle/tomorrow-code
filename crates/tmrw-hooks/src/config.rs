@@ -40,6 +40,8 @@ pub struct Plugin {
     root: PathBuf,
     /// `CLAUDE_PLUGIN_DATA`: its data that outlives its updates.
     data: PathBuf,
+    /// Its `pluginConfigs` options: `${user_config.KEY}` and `CLAUDE_PLUGIN_OPTION_KEY`.
+    options: Vec<(String, String)>,
 }
 
 impl Plugin {
@@ -57,7 +59,13 @@ impl Plugin {
             id: id.to_owned(),
             root: root.to_path_buf(),
             data: data.to_path_buf(),
+            options: Vec::new(),
         })
+    }
+
+    /// The options the user set for it in `pluginConfigs`.
+    pub fn set_options(&mut self, options: Vec<(String, String)>) {
+        self.options = options;
     }
 
     pub fn id(&self) -> &str {
@@ -183,6 +191,16 @@ impl HookSet {
             ("CLAUDE_PLUGIN_DATA", &plugin.data),
         ]
         .map(|(name, path)| (name.to_owned(), path.display().to_string()));
+        let env = env
+            .into_iter()
+            .chain(plugin.options.iter().map(|(key, value)| {
+                let key = key.to_uppercase().replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+                (format!("CLAUDE_PLUGIN_OPTION_{key}"), value.clone())
+            }))
+            .collect::<Vec<_>>();
+        let mut hooks = hooks.clone();
+        fill_options(&mut hooks, &plugin.options);
+        let hooks = &hooks;
         let mut warnings = Vec::new();
         match hooks.get("hooks") {
             Some(Value::Object(events)) => {
@@ -413,6 +431,20 @@ fn parse_hook(
             .filter(|text| !text.is_empty())
             .map(str::to_owned),
     })
+}
+
+/// Replaces `${user_config.KEY}` in every string of `value` with the plugin's option.
+fn fill_options(value: &mut Value, options: &[(String, String)]) {
+    match value {
+        Value::String(text) => {
+            for (key, option) in options {
+                *text = text.replace(&format!("${{user_config.{key}}}"), option);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| fill_options(item, options)),
+        Value::Object(map) => map.values_mut().for_each(|item| fill_options(item, options)),
+        _ => {}
+    }
 }
 
 /// The handler of a hook of type `kind`: the one place that knows every type.

@@ -144,7 +144,10 @@ impl Installed {
             {
                 continue;
             }
-            loaded.extend(self.plugin(&installed, &known, id, warnings, errors));
+            for mut plugin in self.plugin(&installed, &known, id, warnings, errors) {
+                plugin.plugin.set_options(choices.options(id));
+                loaded.push(plugin);
+            }
         }
         loaded
     }
