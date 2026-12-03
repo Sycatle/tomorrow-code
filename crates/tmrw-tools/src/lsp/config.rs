@@ -115,7 +115,8 @@ impl LspServerConfig {
         })
     }
 
-    pub(super) fn command(&self) -> &str {
+    /// The program that runs the server.
+    pub fn command(&self) -> &str {
         &self.command
     }
 
@@ -128,7 +129,7 @@ impl LspServerConfig {
     }
 
     /// The extensions it handles, lower case, with their dot.
-    pub(super) fn extensions(&self) -> impl Iterator<Item = &str> {
+    pub fn extensions(&self) -> impl Iterator<Item = &str> {
         self.languages.keys().map(String::as_str)
     }
 

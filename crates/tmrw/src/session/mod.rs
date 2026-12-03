@@ -102,6 +102,30 @@ pub use switcher::catalog;
 use switcher::{ActiveModel, Framing, ProfileRule, Setup, Switcher, SystemPrompt, Template};
 pub use worktree::LaunchWorktree;
 
+/// The language servers the plugins of `cwd` declare, for `tmrw debug lsp`; `claude_dir` is
+/// `~/.claude`, `tmrw_dir` the directory of tmrw's settings.
+pub fn plugin_lsp_servers(
+    cwd: &Path,
+    claude_dir: Option<&Path>,
+    tmrw_dir: &Path,
+    warnings: &mut Vec<String>,
+) -> Vec<(String, tmrw_tools::LspServerConfig)> {
+    let vars: std::collections::HashMap<String, String> = std::env::vars().collect();
+    let plugins = plugins::Plugins::load(
+        &plugins::PluginSources {
+            config_dir: claude_dir,
+            tmrw_dir: Some(tmrw_dir),
+            root: cwd,
+            cwd,
+            dirs: &[],
+            layers: &tmrw_policy::SettingLayers::default(),
+        },
+        &crate::trust::FolderTrust::default(),
+        warnings,
+    );
+    plugins.lsp_servers(&vars, cwd, warnings)
+}
+
 const DEFAULT_SYSTEM: &str = "You are Tomorrow Code, a coding agent running in a terminal. \
 Use the tools to read and search the code and to run commands, then answer concisely.";
 

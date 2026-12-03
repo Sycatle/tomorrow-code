@@ -34,7 +34,7 @@ impl Debug {
             DebugCommand::Agent => self.agent(out),
             DebugCommand::Config => return self.config(out),
             DebugCommand::File { path } => self.file(path, out),
-            DebugCommand::Lsp => writeln!(out, "No language server: tmrw starts none."),
+            DebugCommand::Lsp => self.lsp(out),
             DebugCommand::Ripgrep => self.ripgrep(out),
             DebugCommand::Scrap => return self.scrap(out),
             DebugCommand::Skill => self.skill(out),
@@ -111,6 +111,49 @@ impl Debug {
             .status()
             .is_ok_and(|status| status.success());
         writeln!(out, "ignored by git: {ignored}")
+    }
+
+    /// The language servers of the plugins, and whether the program of each is found.
+    fn lsp(&self, out: &mut impl Write) -> std::io::Result<()> {
+        let claude = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .or_else(|| self.home.as_ref().map(|home| home.join(".claude")));
+        let mut warnings = Vec::new();
+        let servers = crate::session::plugin_lsp_servers(
+            &self.cwd,
+            claude.as_deref(),
+            self.dirs.config(),
+            &mut warnings,
+        );
+        if servers.is_empty() {
+            writeln!(out, "No language server: no plugin declares one.")?;
+        }
+        for (name, config) in &servers {
+            let found = Self::program(config.command());
+            let status = found.map_or_else(
+                || "program not found".to_owned(),
+                |path| format!("found at {}", path.display()),
+            );
+            let extensions: Vec<&str> = config.extensions().collect();
+            writeln!(
+                out,
+                "{name}: {} ({status}); handles {}",
+                config.command(),
+                extensions.join(", ")
+            )?;
+        }
+        warnings.iter().try_for_each(|warning| writeln!(out, "warning: {warning}"))
+    }
+
+    /// The file `program` names, or the first of `PATH` that holds it.
+    fn program(program: &str) -> Option<PathBuf> {
+        let path = Path::new(program);
+        if path.components().count() > 1 {
+            return path.is_file().then(|| path.to_path_buf());
+        }
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|dir| dir.join(program))
+            .find(|candidate| candidate.is_file())
     }
 
     fn ripgrep(&self, out: &mut impl Write) -> std::io::Result<()> {
