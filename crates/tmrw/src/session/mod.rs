@@ -26,6 +26,7 @@ mod interface;
 mod judge;
 pub(crate) mod main_agent;
 mod memory;
+mod message_display;
 mod mode_record;
 mod output_style;
 mod permission_rules;
@@ -1050,6 +1051,13 @@ impl Harness {
             .core(&model, opening)
             .with_session_start(start)
             .open(SessionId(session_id.clone()), opened.history);
+        // Only the screen shows the lines of a message as they come.
+        let events = match audience {
+            Audience::Terminal => {
+                message_display::MessageDisplay::wrap(guard.hooks().clone(), events)
+            }
+            Audience::Headless => events,
+        };
         let info = SessionInfo {
             id: session_id,
             cwd,

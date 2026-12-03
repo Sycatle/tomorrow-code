@@ -25,13 +25,13 @@ use tmrw_tools::{
 };
 
 use super::agent_worktree::AgentWorktrees;
-use crate::cli::PermissionMode;
 use super::hooks::{ScopedSkill, TaskEvents, ToolHooks};
 use super::main_agent::MainAgent;
 use super::permissions::{Guard, Guarded};
 use super::selection::ToolSelection;
 use super::services::Services;
 use super::switcher::{Active, ActiveModel, Framing, Opening};
+use crate::cli::PermissionMode;
 
 /// The model calls of the subagent of an `agent` hook.
 const HOOK_AGENT_TURNS: u32 = 50;

@@ -189,7 +189,10 @@ impl Handler for ModelHook {
                     .flatten(),
                 transcript_path: match event.get("agent_transcript_path") {
                     Some(Value::String(path)) if !path.is_empty() => path.clone(),
-                    _ => event["transcript_path"].as_str().unwrap_or_default().to_owned(),
+                    _ => event["transcript_path"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
                 },
             };
             let answer = match judge.judge(judgement).await {

@@ -12,8 +12,12 @@ use crate::handler::{Call, Handler, Launch, Response};
 pub trait McpCaller: Send + Sync {
     /// The text `tool` of `server` answered, or why it could not: not connected, no such tool,
     /// or the error the tool answered.
-    fn call(&self, server: &str, tool: &str, input: Value)
-    -> BoxFuture<'static, Result<String, String>>;
+    fn call(
+        &self,
+        server: &str,
+        tool: &str,
+        input: Value,
+    ) -> BoxFuture<'static, Result<String, String>>;
 }
 
 /// The events whose hooks may fire outside the main conversation's turn: a call there could be

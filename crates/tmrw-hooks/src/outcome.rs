@@ -110,6 +110,8 @@ pub struct Outcome {
     /// The `action` and `content` of `Elicitation` or `ElicitationResult`: what answers the
     /// server in place of the person, or of their answer. A `cancel` of any hook wins.
     elicitation: Option<(String, Option<Value>)>,
+    /// `displayContent` of `MessageDisplay`: the last hook's.
+    display: Option<String>,
     #[cfg(test)]
     ran: usize,
 }
@@ -143,6 +145,7 @@ impl Outcome {
             initial_message: None,
             reload_skills: false,
             elicitation: None,
+            display: None,
             #[cfg(test)]
             ran: 0,
         }
@@ -286,9 +289,11 @@ impl Outcome {
                 {
                     self.session_title = Some(title.trim().to_owned());
                 }
-                self.suppress_prompt |=
-                    output.specific.get("suppressOriginalPrompt").and_then(Value::as_bool)
-                        == Some(true);
+                self.suppress_prompt |= output
+                    .specific
+                    .get("suppressOriginalPrompt")
+                    .and_then(Value::as_bool)
+                    == Some(true);
             }
             HookEvent::Elicitation | HookEvent::ElicitationResult => {
                 if let Some(action @ ("accept" | "decline" | "cancel")) =
@@ -302,6 +307,11 @@ impl Outcome {
                         let content = output.specific.get("content").cloned();
                         self.elicitation = Some((action.to_owned(), content));
                     }
+                }
+            }
+            HookEvent::MessageDisplay => {
+                if let Some(content) = output.specific_str("displayContent") {
+                    self.display = Some(content.to_owned());
                 }
             }
             HookEvent::PermissionDenied => {
@@ -591,6 +601,11 @@ impl Outcome {
             .map(|(action, content)| (action.as_str(), content.as_ref()))
     }
 
+    /// What a `MessageDisplay` hook shows in place of the lines (`displayContent`).
+    pub fn display_content(&self) -> Option<&str> {
+        self.display.as_deref()
+    }
+
     /// The title a hook gave the session (`sessionTitle`).
     pub fn session_title(&self) -> Option<&str> {
         self.session_title.as_deref()
@@ -623,8 +638,10 @@ impl Outcome {
 /// Whether a valid JSON output blocks by itself, with its own reason.
 fn blocks_by_itself(event: HookEvent, output: &Output) -> bool {
     output.decision == Some(TopDecision::Block)
-        || (matches!(event, HookEvent::PreToolUse | HookEvent::PreSkillShellCommand)
-            && output.specific_str("permissionDecision") == Some("deny"))
+        || (matches!(
+            event,
+            HookEvent::PreToolUse | HookEvent::PreSkillShellCommand
+        ) && output.specific_str("permissionDecision") == Some("deny"))
 }
 
 /// `text` in a system reminder. Tags of system reminders inside it lose their `<`.

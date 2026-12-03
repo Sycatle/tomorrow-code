@@ -695,10 +695,8 @@ impl Turns {
         let stream = self.format == OutputFormat::StreamJson;
         let mut turn = Turn::new(&self.model, self.structured);
         let mut pulse = Pulse::new(&self.session_id);
-        let mut ticker = tokio::time::interval_at(
-            tokio::time::Instant::now() + PULSE_CHECK,
-            PULSE_CHECK,
-        );
+        let mut ticker =
+            tokio::time::interval_at(tokio::time::Instant::now() + PULSE_CHECK, PULSE_CHECK);
         loop {
             let event = tokio::select! {
                 event = link.events.recv() => match event {
