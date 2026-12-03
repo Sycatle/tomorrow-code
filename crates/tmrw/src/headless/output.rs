@@ -33,6 +33,11 @@ pub fn init(info: &SessionInfo) -> Value {
     if let Some(account) = &info.account {
         line["account"] = json!(account);
     }
+    // What of the folder ran without approval (#71): only a folder never trusted, or changed
+    // since, has any.
+    if !info.untrusted_ran.is_empty() {
+        line["tomorrow"] = json!({ "untrusted_ran": info.untrusted_ran });
+    }
     line
 }
 

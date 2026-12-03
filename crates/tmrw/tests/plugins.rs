@@ -163,6 +163,7 @@ impl Home {
                 )]),
                 account: None,
                 local: false,
+                trust: Default::default(),
             },
             provider.clone(),
             &mut out,

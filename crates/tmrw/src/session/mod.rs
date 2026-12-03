@@ -88,6 +88,9 @@ pub struct Env {
     /// The model is served by a local server of the user's own, named in `tmrw.jsonc` or a
     /// preset: it gets the profile of a small local model.
     pub local: bool,
+    /// What of the folder's hooks, MCP servers, helpers, allow rules and added directories the
+    /// session lets run (#71).
+    pub trust: crate::trust::FolderTrust,
 }
 
 /// What the provider tells about the model once it is asked, as warnings. A client awaits it
@@ -124,6 +127,8 @@ pub struct SessionInfo {
     pub output_style: String,
     /// The `additional_directories` of the `system/init` line.
     pub additional_directories: Vec<String>,
+    /// What of the folder runs without the person's approval: `tomorrow.untrusted_ran`.
+    pub untrusted_ran: Vec<String>,
 }
 
 /// A session that started.
@@ -215,9 +220,8 @@ impl Harness {
             cli.mode(),
             &cli.allowed_tools,
             &cli.disallowed_tools,
-            &env.cwd,
             &cli.add_dir,
-            &env.vars,
+            &env,
             audience,
         );
         let mode = permissions.mode();
@@ -258,7 +262,7 @@ impl Harness {
                 cwd: &env.cwd,
                 dirs: &cli.plugin_dir,
             },
-            audience,
+            &env.trust,
             warnings,
         );
         let style = output_style::StyleChoice::read(
@@ -350,8 +354,8 @@ impl Harness {
             && cli.output_format == crate::cli::OutputFormat::StreamJson)
             .then(|| Arc::new(HookLog::new(cli.include_hook_events)));
         let judge = judge::HookJudge::new(provider.clone(), model.clone());
-        // At the terminal, the hooks a cloned repository brings wait for the folder's trust.
-        let held_back = if audience == Audience::Terminal {
+        // The hooks of the project's skills and agents run once the person trusts the folder.
+        let held_back = if !env.trust.trusts_all() {
             extensions.hold_back_project_hooks(&env.cwd)
         } else {
             Vec::new()
@@ -374,7 +378,7 @@ impl Harness {
                 held_back: &held_back,
                 plugins: &plugins.hooks(warnings),
             },
-            audience,
+            &env.trust,
             Some(env.journal.clone()),
             Arc::new(permissions.clone()),
             judge.clone(),
@@ -424,6 +428,7 @@ impl Harness {
         settings.roots = permissions.mcp_roots();
         settings.connect_on_use = true;
         settings.plugins = plugins.mcp_servers(warnings);
+        settings.withheld = env.trust.withheld_servers();
         let (mut services, mcp_warnings) =
             Services::start(settings, &guard, startup, subagents).await?;
         // Not in `-p`, which ends with its commands.
@@ -701,6 +706,7 @@ impl Harness {
                 &project_root,
                 config_dir.as_deref(),
             ),
+            untrusted_ran: env.trust.untrusted_ran().to_vec(),
         };
         let progress = services.progress();
         let watch = file_watch::FileWatch::start(guard.hooks(), switcher.clone());

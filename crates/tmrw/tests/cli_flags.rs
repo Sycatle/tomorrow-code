@@ -88,6 +88,7 @@ impl Project {
             )]),
             account: None,
             local: false,
+            trust: Default::default(),
         };
         let code = run(&cli, env, self.provider.clone(), &mut out, &mut err).await;
         let init = String::from_utf8(out)

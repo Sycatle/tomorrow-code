@@ -21,7 +21,7 @@ use tmrw_tools::PluginParts;
 pub use choices::PluginChoices;
 pub use manage::PluginHome;
 
-use super::permissions::Audience;
+use crate::trust::{FolderTrust, Kind};
 
 /// Where the plugins of a session are looked for.
 pub struct PluginSources<'a> {
@@ -44,13 +44,12 @@ pub struct Plugins {
 }
 
 impl Plugins {
-    /// The plugins of `--plugin-dir`, then the enabled ones installed: at the terminal, those the
-    /// user's settings enable (a project's settings wait for the folder's trust, as its hooks
-    /// do), in `-p` those of every settings file. A plugin of `--plugin-dir` replaces an
+    /// The plugins of `--plugin-dir`, then the enabled ones installed: those the user's settings
+    /// enable, and those of the project's files as far as `trust` lets them (in `-p`, all). A plugin of `--plugin-dir` replaces an
     /// installed one of its name. Their data folder is made.
     pub fn load(
         sources: &PluginSources<'_>,
-        audience: Audience,
+        trust: &FolderTrust,
         warnings: &mut Vec<String>,
     ) -> Self {
         let plugins_dir = sources.config_dir.map_or_else(
@@ -68,7 +67,7 @@ impl Plugins {
                 .iter()
                 .map(|plugin| plugin.name().to_owned())
                 .collect::<HashSet<_>>();
-            let choices = Self::choices(sources, audience, warnings);
+            let choices = Self::choices(sources, trust, warnings);
             let installed = catalog::Installed::new(&plugins_dir, sources.root);
             loaded.extend(installed.load(&choices, &taken, warnings));
         }
@@ -85,40 +84,36 @@ impl Plugins {
         Self { loaded }
     }
 
-    /// The plugin choices of the settings files the session trusts, the least specific first;
-    /// a file that enables plugins but waits for the folder's trust is named in a warning.
+    /// The plugin choices of the settings files, the least specific first, as far as the folder
+    /// is trusted; a file whose plugins wait for the folder's trust is named in a warning.
     fn choices(
         sources: &PluginSources<'_>,
-        audience: Audience,
+        trust: &FolderTrust,
         warnings: &mut Vec<String>,
     ) -> PluginChoices {
         let mut found = Vec::new();
         if let Some(config_dir) = sources.config_dir {
-            found.push(SettingsFiles::read(sources.root, config_dir));
+            let mut files = SettingsFiles::read(sources.root, config_dir);
+            let held = trust
+                .sift(&mut files, &[Kind::Plugin])
+                .iter()
+                .map(|file| file.display().to_string())
+                .collect::<Vec<_>>();
+            if !held.is_empty() {
+                warnings.push(format!(
+                    "the plugins that {} enable are not loaded: this folder is not trusted",
+                    held.join(", ")
+                ));
+            }
+            found.push(files);
         }
         if let Some(tmrw_dir) = sources.tmrw_dir {
             found.push(SettingsFiles::read_user_tmrw(tmrw_dir));
         }
-        let (mut files, held): (Vec<_>, Vec<_>) = found
+        let mut files = found
             .iter()
             .flat_map(SettingsFiles::files)
-            .partition(|file| audience == Audience::Headless || file.source() == Source::User);
-        let held = held
-            .iter()
-            .filter(|file| {
-                let mut own = PluginChoices::default();
-                own.add(file.json());
-                !own.ids().is_empty()
-            })
-            .map(|file| file.path().display().to_string())
             .collect::<Vec<_>>();
-        if !held.is_empty() {
-            warnings.push(format!(
-                "the plugins that {} enable are not loaded: tmrw cannot ask yet whether this \
-                 folder is trusted",
-                held.join(", ")
-            ));
-        }
         files.sort_by_key(|file| match file.source() {
             Source::User => 0,
             Source::Project => 1,

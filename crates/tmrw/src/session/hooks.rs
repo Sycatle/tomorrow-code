@@ -22,8 +22,8 @@ use tmrw_tools::{
     TaskSummary, Tool,
 };
 
-use super::permissions::Audience;
 use super::subagents::Extensions;
+use crate::trust::{FolderTrust, Kind};
 
 /// Where the settings files of a session are.
 pub struct HookSources<'a> {
@@ -91,22 +91,33 @@ pub struct ToolHooks {
 impl ToolHooks {
     /// Reads the `hooks` of the settings files of Claude Code and tmrw, user ones first.
     ///
-    /// `-p` runs every hook, as `claude -p` does: the folder counts as trusted. At the terminal,
-    /// Claude Code holds the hooks back until the person trusts the folder; tmrw has no such
-    /// dialog yet, so it runs the user's own hooks and holds back those of the project's files,
-    /// which a cloned repository brings, with a warning.
+    /// The hooks of the project's files, which a cloned repository brings, run as far as `trust`
+    /// lets them: `-p` runs every hook, as `claude -p` does; at the terminal, those the person
+    /// did not trust are held back, with a warning.
     pub fn load(
         sources: &HookSources<'_>,
-        audience: Audience,
+        trust: &FolderTrust,
         transcript: Option<PathBuf>,
         mode: Arc<dyn ModeSource>,
         judge: Arc<dyn Judge>,
         extensions: &Extensions,
         warnings: &mut Vec<String>,
     ) -> Self {
+        let mut held_back = sources
+            .held_back
+            .iter()
+            .map(|file| file.display().to_string())
+            .collect::<Vec<_>>();
         let mut found = Vec::new();
         if let Some(config_dir) = sources.config_dir {
-            found.push(SettingsFiles::read(sources.root, config_dir));
+            let mut files = SettingsFiles::read(sources.root, config_dir);
+            held_back.extend(
+                trust
+                    .sift(&mut files, &[Kind::Hook])
+                    .iter()
+                    .map(|file| file.display().to_string()),
+            );
+            found.push(files);
         }
         if let Some(tmrw_dir) = sources.tmrw_dir {
             found.push(SettingsFiles::read_user_tmrw(tmrw_dir));
@@ -122,23 +133,11 @@ impl ToolHooks {
             Source::Local | Source::Cli => 2,
         });
         let mut set = HookSet::default();
-        let mut held_back = sources
-            .held_back
-            .iter()
-            .map(|file| file.display().to_string())
-            .collect::<Vec<_>>();
         for file in files {
             let Ok(settings) = serde_json::from_str::<Value>(file.json()) else {
                 // The policy refuses every call over a file it cannot read, and says so.
                 continue;
             };
-            let defines_hooks = settings.get("hooks").is_some();
-            if audience == Audience::Terminal && file.source() != Source::User {
-                if defines_hooks {
-                    held_back.push(file.path().display().to_string());
-                }
-                continue;
-            }
             for warning in set.add_settings(Origin::Settings(file.source()), &settings) {
                 warnings.push(format!("{}: {warning}", file.path().display()));
             }
@@ -177,7 +176,7 @@ impl ToolHooks {
         }
         if !held_back.is_empty() {
             warnings.push(format!(
-                "the hooks of {} do not run: tmrw cannot ask yet whether this folder is trusted",
+                "the hooks of {} do not run: this folder is not trusted",
                 held_back.join(", ")
             ));
         }
@@ -709,7 +708,7 @@ mod tests {
 
     /// A user file with a `Stop` hook and a project file with a `PreToolUse` hook; a project
     /// skill and a user agent that declare hooks.
-    fn load(audience: Audience) -> (ToolHooks, Vec<String>, Extensions) {
+    fn load(trust: &FolderTrust) -> (ToolHooks, Vec<String>, Extensions) {
         let dir = tempfile::tempdir().unwrap();
         let (config, work) = (dir.path().join("claude"), dir.path().join("work"));
         std::fs::create_dir_all(&config).unwrap();
@@ -743,7 +742,7 @@ mod tests {
             }],
         };
         let mut warnings = Vec::new();
-        let held_back = if audience == Audience::Terminal {
+        let held_back = if !trust.trusts_all() {
             extensions.hold_back_project_hooks(&work)
         } else {
             Vec::new()
@@ -761,7 +760,7 @@ mod tests {
         };
         let hooks = ToolHooks::load(
             &sources,
-            audience,
+            trust,
             None,
             Arc::new(Plan),
             Arc::new(Nobody),
@@ -772,14 +771,14 @@ mod tests {
     }
 
     #[test]
-    fn headless_runs_every_hook_and_the_terminal_holds_back_the_project_ones() {
-        let (headless, warnings, extensions) = load(Audience::Headless);
+    fn a_trusted_folder_runs_every_hook_and_an_untrusted_one_holds_back_the_project_ones() {
+        let (headless, warnings, extensions) = load(&FolderTrust::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(headless.listens(HookEvent::Stop));
         assert!(headless.listens(HookEvent::PreToolUse));
         assert!(extensions.skills.find("guard").unwrap().hooks().is_some());
 
-        let (terminal, warnings, extensions) = load(Audience::Terminal);
+        let (terminal, warnings, extensions) = load(&FolderTrust::withheld());
         assert!(terminal.listens(HookEvent::Stop));
         assert!(!terminal.listens(HookEvent::PreToolUse));
         // The project's skill waits too; the user's agent keeps its hooks.

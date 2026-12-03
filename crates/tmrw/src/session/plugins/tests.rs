@@ -59,7 +59,7 @@ fn load(
     claude: &Path,
     project: &Path,
     dirs: &[PathBuf],
-    audience: Audience,
+    trust: &FolderTrust,
 ) -> (Plugins, Vec<String>) {
     let mut warnings = Vec::new();
     let plugins = Plugins::load(
@@ -70,7 +70,7 @@ fn load(
             cwd: project,
             dirs,
         },
-        audience,
+        trust,
         &mut warnings,
     );
     (plugins, warnings)
@@ -116,7 +116,7 @@ fn senior_mode() -> Vec<(&'static str, Value)> {
 fn an_installed_plugin_brings_its_skills_agents_hooks_and_bin_without_a_word_on_tomorrow() {
     let dir = tempfile::tempdir().unwrap();
     let claude = claude_with(dir.path(), &[("senior-mode", &senior_mode())]);
-    let (plugins, mut warnings) = load(&claude, dir.path(), &[], Audience::Headless);
+    let (plugins, mut warnings) = load(&claude, dir.path(), &[], &FolderTrust::default());
     let root = claude.join("plugins/cache/market/senior-mode/1.0.0");
 
     let roots = ExtensionRoots::new(dir.path(), &[]).with_plugins(plugins.parts(&mut warnings));
@@ -172,7 +172,7 @@ fn skills_commands_and_agents_are_named_as_claude_code_names_them() {
             ],
         )],
     );
-    let (plugins, mut warnings) = load(&claude, dir.path(), &[], Audience::Headless);
+    let (plugins, mut warnings) = load(&claude, dir.path(), &[], &FolderTrust::default());
     let roots = ExtensionRoots::new(dir.path(), &[]).with_plugins(plugins.parts(&mut warnings));
     let skills = Skills::load(&roots);
     let names = skills.iter().map(|def| def.name()).collect::<Vec<_>>();
@@ -210,7 +210,7 @@ async fn a_plugin_skill_has_the_plugin_variables_in_its_body() {
             )],
         )],
     );
-    let (plugins, mut warnings) = load(&claude, dir.path(), &[], Audience::Headless);
+    let (plugins, mut warnings) = load(&claude, dir.path(), &[], &FolderTrust::default());
     let roots = ExtensionRoots::new(dir.path(), &[]).with_plugins(plugins.parts(&mut warnings));
     let skills = Skills::load(&roots);
     let body = skills
@@ -251,7 +251,7 @@ fn the_mcp_servers_are_named_by_the_plugin_and_get_its_variables() {
             ],
         )],
     );
-    let (plugins, mut warnings) = load(&claude, dir.path(), &[], Audience::Headless);
+    let (plugins, mut warnings) = load(&claude, dir.path(), &[], &FolderTrust::default());
     let servers = plugins.mcp_servers(&mut warnings);
     let root = claude.join("plugins/cache/market/demo/1.0.0");
     let data = claude.join("plugins/data/demo-market");
@@ -290,7 +290,7 @@ fn the_standard_hooks_file_comes_first_then_the_manifest_and_a_file_is_read_once
             ],
         )],
     );
-    let (plugins, mut warnings) = load(&claude, dir.path(), &[], Audience::Headless);
+    let (plugins, mut warnings) = load(&claude, dir.path(), &[], &FolderTrust::default());
     let found = plugins.hooks(&mut warnings);
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(found[0].1, [hooks_file("PreToolUse"), hooks_file("Stop")]);
@@ -314,7 +314,7 @@ fn a_manifest_path_out_of_the_plugin_is_refused_with_a_warning() {
             )],
         )],
     );
-    let (plugins, mut warnings) = load(&claude, dir.path(), &[], Audience::Headless);
+    let (plugins, mut warnings) = load(&claude, dir.path(), &[], &FolderTrust::default());
     assert!(plugins.hooks(&mut warnings).is_empty());
     plugins.parts(&mut warnings);
     assert_eq!(warnings.len(), 2, "{warnings:?}");
@@ -342,7 +342,7 @@ fn what_cannot_be_used_is_told_and_a_missing_file_is_not() {
     .unwrap();
     settings["enabledPlugins"]["ghost@market"] = true.into();
     std::fs::write(claude.join("settings.json"), settings.to_string()).unwrap();
-    let (plugins, mut warnings) = load(&claude, dir.path(), &[], Audience::Headless);
+    let (plugins, mut warnings) = load(&claude, dir.path(), &[], &FolderTrust::default());
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("ghost@market is enabled but not installed"));
     assert!(plugins.hooks(&mut warnings).is_empty());
@@ -360,7 +360,7 @@ fn a_plugin_of_an_unknown_marketplace_or_on_the_blocklist_is_left_out() {
             .to_string(),
     )
     .unwrap();
-    let (plugins, warnings) = load(&claude, dir.path(), &[], Audience::Headless);
+    let (plugins, warnings) = load(&claude, dir.path(), &[], &FolderTrust::default());
     assert!(plugins.describe().is_empty());
     assert_eq!(warnings.len(), 2, "{warnings:?}");
     // `kept` comes first: the settings list it first.
@@ -375,7 +375,7 @@ fn a_plugin_of_an_unknown_marketplace_or_on_the_blocklist_is_left_out() {
         .to_string(),
     )
     .unwrap();
-    let (plugins, warnings) = load(&claude, dir.path(), &[], Audience::Headless);
+    let (plugins, warnings) = load(&claude, dir.path(), &[], &FolderTrust::default());
     assert_eq!(plugins.describe().len(), 1, "{warnings:?}");
 }
 
@@ -403,7 +403,7 @@ fn a_marketplace_of_a_folder_gives_the_plugin_from_that_folder() {
             .to_string(),
     )
     .unwrap();
-    let (plugins, warnings) = load(&claude, dir.path(), &[], Audience::Headless);
+    let (plugins, warnings) = load(&claude, dir.path(), &[], &FolderTrust::default());
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(
         plugins.describe()[0]["path"],
@@ -437,7 +437,7 @@ fn plugin_dir_loads_a_plugin_or_a_folder_of_plugins_and_wins_over_an_installed_o
         &claude,
         dir.path(),
         &[side.clone(), bare.clone(), dir.path().join("nowhere")],
-        Audience::Headless,
+        &FolderTrust::default(),
     );
     let sources = plugins
         .describe()
@@ -469,13 +469,13 @@ fn at_the_terminal_a_project_settings_file_enables_no_plugin() {
             json!({"enabledPlugins": {"shared@market": true}}),
         )],
     );
-    let (terminal, warnings) = load(&claude, dir.path(), &[], Audience::Terminal);
+    let (terminal, warnings) = load(&claude, dir.path(), &[], &FolderTrust::withheld());
     assert!(terminal.describe().is_empty());
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
         warnings[0].contains(".claude/settings.json") && warnings[0].contains("trusted"),
         "{warnings:?}"
     );
-    let (headless, warnings) = load(&claude, dir.path(), &[], Audience::Headless);
+    let (headless, warnings) = load(&claude, dir.path(), &[], &FolderTrust::default());
     assert_eq!(headless.describe().len(), 1, "{warnings:?}");
 }

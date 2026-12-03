@@ -44,6 +44,9 @@ pub struct Settings {
     /// A stdio server whose tools are known from its last connection starts on first use, as in
     /// a session; off, every server connects at launch, as `mcp list` checks them.
     pub connect_on_use: bool,
+    /// The `.mcp.json` servers that stay off: the person did not trust the folder that brings
+    /// them.
+    pub withheld: std::collections::BTreeSet<String>,
 }
 
 impl Settings {
@@ -62,6 +65,7 @@ impl Settings {
             roots: Roots::new(vec![cwd.clone()]),
             connect_on_use: false,
             browser: Arc::new(SystemBrowser),
+            withheld: std::collections::BTreeSet::new(),
         }
     }
 }
@@ -195,7 +199,8 @@ impl Manager {
                     Ok(Arc::from(transport))
                 }
             };
-            let server = if choices.keeps_off(&name, scope) {
+            let withheld = scope == Scope::Project && settings.withheld.contains(&name);
+            let server = if withheld || choices.keeps_off(&name, scope) {
                 Server::disabled_at_start(name.clone(), scope, changes.clone())
             } else if let Err(why) = &entry {
                 Server::failed_at_start(name.clone(), scope, changes.clone(), why.clone())

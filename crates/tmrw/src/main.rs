@@ -283,6 +283,7 @@ fn wire(cli: &Cli, stdin: Option<Stdin>) -> Result<(Env, Arc<dyn Provider>, Pref
         vars,
         account,
         local,
+        trust: Default::default(),
     };
     Ok((env, provider, preflight))
 }

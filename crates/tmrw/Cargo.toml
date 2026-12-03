@@ -20,6 +20,7 @@ getrandom.workspace = true
 mimalloc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 tmrw-config.workspace = true
 tmrw-context.workspace = true

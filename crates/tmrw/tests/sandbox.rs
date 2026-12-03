@@ -138,6 +138,7 @@ impl Project {
                 )]),
                 account: None,
                 local: false,
+                trust: Default::default(),
             },
             provider,
             &mut out,

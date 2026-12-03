@@ -2,7 +2,6 @@
 //! ask, put to the person (`tmrw -p` has nobody to ask and refuses, as `claude -p` does, unless
 //! `--permission-prompt-tool` names an MCP tool that answers).
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -14,6 +13,7 @@ use serde_json::{Value, json};
 use tmrw_hooks::{HookEvent, PermissionUpdate, RequestVerdict, RuleBehavior, ToolVerdict};
 use tmrw_policy::{
     Ask, AskKind, Behavior, Confinement, DENIED_PREFIX, Decision, Deny, DenyCause, Mode, Policy,
+    SettingsFiles,
 };
 use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::{Checking, Gate, NotAbsolute, Sandbox, Unavailable, Verdict};
@@ -22,6 +22,7 @@ use tmrw_tools::{
     Refusal, Reported, ReportedCall, RuleScope, SkillTurns, Tool, Topic, WorkingDirs, ask_user,
 };
 
+use super::Env;
 use super::hooks::{CallHooks, ToolHooks, cwd_changed, replaced_output, with_reminders};
 use super::hosts::{HostAnswer, HostQuestions};
 use super::prompt_tool::PromptTool;
@@ -29,6 +30,7 @@ use super::rule_secret::RuleSecret;
 use super::rules::{RuleFile, rule_for, summarize};
 use super::subagent_modes::SubagentModes;
 use crate::cli::PermissionMode;
+use crate::trust::Kind;
 
 /// Who a call that would ask can turn to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,9 +180,11 @@ impl Gate for PolicyGate {
 
 impl Permissions {
     /// Reads the settings files of Claude Code: the user one from `$CLAUDE_CONFIG_DIR` or
-    /// `~/.claude`, the others from `cwd`. Both variables come from the run's `vars`, not the
-    /// process's, so that a test never reads the settings of the person who runs it. `added`, the
-    /// directories of `--add-dir`, join the working directories after those of the settings.
+    /// `~/.claude`, the others from the run's directory. Both variables come from the run's
+    /// variables, not the process's, so that a test never reads the settings of the person who
+    /// runs it. `added`, the directories of `--add-dir`, join the working directories after those
+    /// of the settings. The allow rules and the added directories of the project's files apply as
+    /// far as the run's trust of the folder lets them.
     ///
     /// The permissions of a session in `mode`, the one the command line names, else the
     /// `permissions.defaultMode` of the settings, else `default`.
@@ -188,11 +192,11 @@ impl Permissions {
         mode: Option<PermissionMode>,
         allowed: &[String],
         disallowed: &[String],
-        cwd: &Path,
         added: &[PathBuf],
-        vars: &HashMap<String, String>,
+        env: &Env,
         audience: Audience,
     ) -> Self {
+        let (cwd, vars, trust) = (env.cwd.as_path(), &env.vars, &env.trust);
         let var = |name: &str| {
             vars.get(name)
                 .filter(|value| !value.is_empty())
@@ -202,8 +206,11 @@ impl Permissions {
         let mut policy = Policy::new(Mode::Default, cwd, home.as_deref());
         let config_dir =
             var("CLAUDE_CONFIG_DIR").or_else(|| home.as_ref().map(|home| home.join(".claude")));
+        let mut withheld = Vec::new();
         if let Some(config_dir) = &config_dir {
-            policy.load_settings(config_dir);
+            let mut files = SettingsFiles::read(policy.project_root(), config_dir);
+            withheld = trust.sift(&mut files, &[Kind::Allow, Kind::Directory]);
+            policy.load_settings_files(config_dir, files);
         }
         // The user's own file of tmrw, `~/.config/tmrw/tmrw.jsonc`, counts as user settings too.
         let user_dir = tmrw_config::Dirs::from_vars(vars)
@@ -226,6 +233,13 @@ impl Permissions {
             .filter_map(|dir| policy.add_cli_directory(dir).err())
             .collect::<Vec<_>>();
         refused.extend(policy.ignored_rules().iter().cloned());
+        refused.extend(withheld.iter().map(|file| {
+            format!(
+                "the allow rules and added directories of {} do not apply: this folder is not \
+                 trusted",
+                file.display()
+            )
+        }));
         let mut permissions = Self::with_flags(policy, mode, allowed, disallowed, audience, cwd);
         permissions.user = user_dir.as_deref().map(RuleFile::user);
         permissions.warnings = refused;
@@ -1972,8 +1986,20 @@ mod tests {
             r#"{"permissions":{"allow":["WebFetch(domain:docs.rs)","Read"]}}"#,
         )
         .unwrap();
-        let vars = HashMap::from([("HOME".to_owned(), home.path().display().to_string())]);
-        let p = Permissions::new(None, &[], &[], dir.path(), &[], &vars, Audience::Headless);
+        let vars = std::collections::HashMap::from([(
+            "HOME".to_owned(),
+            home.path().display().to_string(),
+        )]);
+        let env = super::super::Env {
+            cwd: dir.path().to_path_buf(),
+            journal: dir.path().join("journal"),
+            stdin: None,
+            vars,
+            account: None,
+            local: false,
+            trust: Default::default(),
+        };
+        let p = Permissions::new(None, &[], &[], &[], &env, Audience::Headless);
         assert!(p.check("WebFetch", &fetch).is_err());
         assert!(
             p.warnings().iter().any(|warning| warning.starts_with(

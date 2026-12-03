@@ -10,3 +10,4 @@ pub mod interactive;
 pub mod login;
 pub mod session;
 pub mod settings;
+pub mod trust;

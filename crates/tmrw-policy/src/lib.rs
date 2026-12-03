@@ -370,8 +370,14 @@ impl Policy {
     /// file is skipped; an unreadable or invalid one blocks every call, since its deny rules
     /// cannot be known.
     pub fn load_settings(&mut self, config_dir: &Path) {
-        self.workspace.protect(config_dir);
         let found = SettingsFiles::read(self.workspace.root(), config_dir);
+        self.load_settings_files(config_dir, found);
+    }
+
+    /// [`Self::load_settings`] with the files already read from `config_dir` and the project
+    /// root, which the caller may have sifted.
+    pub fn load_settings_files(&mut self, config_dir: &Path, found: SettingsFiles) {
+        self.workspace.protect(config_dir);
         self.apply(found);
     }
 

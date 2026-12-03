@@ -151,6 +151,8 @@ pub async fn run(
         Ok(plan) => plan,
         Err(message) => return fail(err, &message).unwrap_or(1),
     };
+    // `-p` runs what the folder brings, as `claude -p` does, and says what was never approved.
+    env.trust = crate::trust::Folder::new(&env.cwd, &env.vars).headless();
     // `claude -p` waits for the MCP servers it starts with: the run begins when they have answered.
     let session = Harness::start(
         cli,

@@ -169,6 +169,7 @@ impl Sandbox {
             vars: env_vars,
             account: None,
             local: false,
+            trust: Default::default(),
         };
         let plan = SessionPlan::resolve(&cli, &env)?;
         let past = plan.past();
@@ -428,6 +429,7 @@ async fn the_plan_gives_the_id_and_the_past_before_anything_starts() {
         vars: HashMap::from([("HOME".to_string(), sandbox.home().display().to_string())]),
         account: None,
         local: false,
+        trust: Default::default(),
     };
     let plan = SessionPlan::resolve(&cli, &env).unwrap();
 

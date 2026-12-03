@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use tmrw_config::{FirstRun, Lang, Probe, Report, Schema, SettingsStore};
 use tmrw_provider::{AuthStore, Message, Provider};
-use tmrw_tui::{App, FileIndex, Header, Level, PermissionControl, Update};
+use tmrw_tui::{App, FileIndex, Header, Level, PermissionControl, TrustAnswer, Update};
 use tokio::sync::{mpsc, watch};
 
 use crate::cli::Cli;
@@ -28,6 +28,7 @@ use crate::session::{
     SessionInfo, SessionPlan, Started, Startup,
 };
 use crate::settings;
+use crate::trust::{Folder, Opening};
 
 /// How long the screen waits, once the session is up, for the machine to be read; a slow
 /// `nvidia-smi` makes it go on without the profile.
@@ -56,7 +57,33 @@ impl PermissionControl for Controls {
 
 /// Runs the terminal client until the user quits and returns the exit code. `preflight` is what
 /// the provider can tell about the model once it has been asked: it is awaited beside the screen.
-pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Preflight) -> i32 {
+pub async fn run(
+    cli: &Cli,
+    mut env: Env,
+    provider: Arc<dyn Provider>,
+    preflight: Preflight,
+) -> i32 {
+    // Before anything of the folder runs, the person trusts it, or what it changed (#71).
+    let trust_warning = match Folder::new(&env.cwd, &env.vars).open() {
+        Opening::Trusted(trust) => {
+            env.trust = trust;
+            None
+        }
+        Opening::Ask(question) => {
+            match tmrw_tui::ask_trust(&question.prompt(), tmrw_tui::Theme::default()).await {
+                Ok(TrustAnswer::Quit) => return 1,
+                Ok(answer) => {
+                    let (trust, warning) = question.answer(answer == TrustAnswer::Yes);
+                    env.trust = trust;
+                    warning
+                }
+                Err(error) => {
+                    eprintln!("Error: the terminal failed: {error}");
+                    return 1;
+                }
+            }
+        }
+    };
     // `-r` without a session of the journal opens the list to pick one from.
     let (plan, search) = match SessionPlan::resolve_or_pick(cli, &env) {
         Ok(planned) => planned,
@@ -79,7 +106,7 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
     let own = dirs
         .as_ref()
         .map(|dirs| SettingsStore::open(Schema::builtin(), &cwd, dirs.config()));
-    let interface = Interface::load(&env.vars, &cwd, own.as_ref());
+    let interface = Interface::load(&env.vars, &cwd, own.as_ref(), &env.trust);
     let login_settings = LoginSettings::load(&env.vars);
     let started = Harness::start(
         cli,
@@ -128,7 +155,7 @@ pub async fn run(cli: &Cli, env: Env, provider: Arc<dyn Provider>, preflight: Pr
     if let Some(search) = &search {
         app = app.with_session_picker(search);
     }
-    for warning in interface.warnings {
+    for warning in interface.warnings.into_iter().chain(trust_warning) {
         app.notice(Level::Warning, warning);
     }
     if let Some(command) = interface.status_command {

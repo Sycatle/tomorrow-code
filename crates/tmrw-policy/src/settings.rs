@@ -172,6 +172,33 @@ impl SettingsFiles {
         ])
     }
 
+    /// Reads the files a project brings, without the user's: those of [`Self::read`] but
+    /// `settings.json` of `~/.claude`.
+    pub fn read_project(root: &Path) -> Self {
+        let project = root.join(".claude");
+        Self::from_candidates([
+            (Source::Project, project.join("settings.json"), root),
+            (Source::Project, root.join(TMRW_SHARED), root),
+            (Source::Local, project.join("settings.local.json"), root),
+            (Source::Local, root.join(TMRW_LOCAL), root),
+        ])
+    }
+
+    /// Rewrites what the files of the project say: `sift` gets the content of each file a
+    /// project brings and takes out what must not apply. A file that is not valid JSON is kept as
+    /// it is, so that whoever reads it still says it is broken.
+    pub fn sift(&mut self, mut sift: impl FnMut(&Path, &mut Value)) {
+        for file in &mut self.files {
+            if file.source == Source::User {
+                continue;
+            }
+            if let Ok(mut value) = serde_json::from_str::<Value>(&file.json) {
+                sift(&file.path, &mut value);
+                file.json = value.to_string();
+            }
+        }
+    }
+
     /// Reads the user's own file of tmrw, `tmrw.jsonc` in `tmrw_dir` (`~/.config/tmrw`), as a
     /// user settings file: its path rules are relative to `tmrw_dir` (ADR 0019). A missing file is
     /// skipped.

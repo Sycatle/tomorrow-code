@@ -59,6 +59,19 @@ tomorrow:
   `VERDICT: ok` ou `VERDICT: block` ; `block`, ou une première ligne illisible, renvoie le rapport à la session, qui
   corrige et redemande. Deux agents d'un même rôle : `tmrw` les lance tous les deux.
 
+## Ligne `system/init` de `tmrw -p`
+
+```json
+{ "type": "system", "subtype": "init", "…": "…", "tomorrow": { "untrusted_ran": ["hook:PostToolUse:Edit:pnpm prettier --write", "mcp:db:npx db-mcp"] } }
+```
+
+- **`untrusted_ran`** (tableau de chaînes, #71) : ce que le dossier fait tourner sans approbation de la personne,
+  `tmrw -p` exécutant tout comme `claude -p`. Un dossier jamais approuvé (ni dans `~/.config/tmrw/trust.json`, ni
+  `hasTrustDialogAccepted` dans `~/.claude.json`) liste tout ; un dossier approuvé dont le contenu exécutable a changé
+  liste ce qui s'est ajouté. Clés : `hook:<événement>:<matcher>:<commande>`, `mcp:<nom>:<commande ou URL>`,
+  `helper:statusLine:<commande>`, `allow:<règle>`, `directory:<chemin>`, `plugin:<id>`. Le bloc `tomorrow` est absent
+  quand la liste est vide.
+
 ## Évolution
 
 Un champ ajouté sans changer le sens des autres garde la version 1. Un changement de sens ou un retrait passe à la

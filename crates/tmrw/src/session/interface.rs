@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use tmrw_config::{Origin, SettingsStore};
+use tmrw_config::{Origin, Scope, SettingsStore};
+
+use crate::trust::FolderTrust;
 use tmrw_tui::{Keymap, StatusCommand, Theme};
 
 /// What the screen is given at the start.
@@ -55,11 +57,13 @@ fn read_json(path: &Path) -> Result<Option<Value>, String> {
 
 impl Interface {
     /// Reads the settings of tmrw (`settings`, when the client has a place for them) and the files
-    /// of Claude Code. `vars` are the variables of the run, `cwd` the project.
+    /// of Claude Code. `vars` are the variables of the run, `cwd` the project. A `statusLine` a
+    /// file of the project sets runs only if `trust` lets it.
     pub fn load(
         vars: &HashMap<String, String>,
         cwd: &Path,
         settings: Option<&SettingsStore>,
+        trust: &FolderTrust,
     ) -> Self {
         let claude = ClaudeFiles::of(vars);
         let mut warnings = Vec::new();
@@ -73,9 +77,16 @@ impl Interface {
                     return None;
                 }
             };
-            (*effective.origin() != Origin::Default)
-                .then(|| effective.value().cloned())
-                .flatten()
+            let from_project = match effective.origin() {
+                Origin::Default => return None,
+                Origin::Scopes(scopes) => scopes.iter().any(|scope| *scope != Scope::User),
+            };
+            let value = effective.value().cloned()?;
+            let command = value.get("command").and_then(Value::as_str);
+            match (key, from_project, command) {
+                ("statusLine", true, Some(command)) if !trust.runs_status_line(command) => None,
+                _ => Some(value),
+            }
         };
         let theme = Self::theme(own("theme", &mut warnings), &claude, &mut warnings);
         let keymap = Self::keymap(own("keybindings", &mut warnings), &claude, &mut warnings);
@@ -83,6 +94,7 @@ impl Interface {
             own("statusLine", &mut warnings),
             cwd,
             &claude,
+            trust,
             &mut warnings,
         );
         Self {
@@ -148,6 +160,7 @@ impl Interface {
         own: Option<Value>,
         cwd: &Path,
         claude: &ClaudeFiles,
+        trust: &FolderTrust,
         warnings: &mut Vec<String>,
     ) -> Option<StatusCommand> {
         if let Some(value) = own {
@@ -161,14 +174,22 @@ impl Interface {
             }
         }
         let files = [
-            Some(cwd.join(".claude").join("settings.local.json")),
-            Some(cwd.join(".claude").join("settings.json")),
-            claude.dir.as_ref().map(|dir| dir.join("settings.json")),
+            Some((cwd.join(".claude").join("settings.local.json"), true)),
+            Some((cwd.join(".claude").join("settings.json"), true)),
+            claude
+                .dir
+                .as_ref()
+                .map(|dir| (dir.join("settings.json"), false)),
         ];
-        files.into_iter().flatten().find_map(|file| {
+        files.into_iter().flatten().find_map(|(file, project)| {
             // Claude Code's own files: the policy reads them and tells what is wrong with them.
             let settings = read_json(&file).ok().flatten()?;
-            StatusCommand::from_setting(settings.get("statusLine")?)
+            let line = settings.get("statusLine")?;
+            let command = line.get("command").and_then(Value::as_str).unwrap_or("");
+            if project && !trust.runs_status_line(command) {
+                return None;
+            }
+            StatusCommand::from_setting(line)
         })
     }
 }
@@ -214,7 +235,12 @@ mod tests {
 
         fn load(&self) -> Interface {
             let vars = HashMap::from([("HOME".to_owned(), self.home.path().display().to_string())]);
-            Interface::load(&vars, self.project.path(), Some(&self.store()))
+            Interface::load(
+                &vars,
+                self.project.path(),
+                Some(&self.store()),
+                &FolderTrust::default(),
+            )
         }
     }
 

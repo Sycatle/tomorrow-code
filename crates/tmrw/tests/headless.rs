@@ -238,6 +238,7 @@ impl Sandbox {
                     .collect(),
                 account: None,
                 local: false,
+                trust: Default::default(),
             },
             provider.clone(),
             &mut out,
