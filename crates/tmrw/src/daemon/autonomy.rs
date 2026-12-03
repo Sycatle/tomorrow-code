@@ -834,7 +834,7 @@ impl Executor {
                 {
                     args.extend(["--model".to_owned(), model]);
                 }
-                prompt = self.executor_prompt(node);
+                prompt = self.executor_prompt(node, &cwd);
             }
             NodeKind::Review => {
                 let criteria = self.criteria(node);
@@ -879,7 +879,7 @@ impl Executor {
 
     /// The task of a fresh executor: its role with scope, criteria and ledger, then the report
     /// of the attempt before it when there was one.
-    fn executor_prompt(&self, node: &TaskNode) -> String {
+    fn executor_prompt(&self, node: &TaskNode, cwd: &std::path::Path) -> String {
         let criteria = self
             .criteria(node)
             .iter()
@@ -900,12 +900,35 @@ impl Executor {
             node.title
         );
         prompt.push_str(&self.pilot.checking(node, &self.graph).unwrap_or_default());
+        prompt.push_str(&Self::milestone(cwd));
         let report = review::side_file(&self.journal, "report", node.id.0);
         if let Ok(text) = std::fs::read_to_string(&report) {
             prompt.push_str("\n\n## Report of the previous attempt\n");
             prompt.push_str(&text);
         }
         prompt
+    }
+}
+
+impl Executor {
+    /// The reset at the milestone: the git state the fresh session starts from, and the rule of
+    /// one criterion per session, which commits then stops.
+    fn milestone(cwd: &std::path::Path) -> String {
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(cwd)
+                .output()
+                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+                .unwrap_or_default()
+        };
+        format!(
+            "\n\n## Git state\n```\n{}\n```\nUncommitted:\n```\n{}\n```\n\n## Session rule\n\
+Take the first criterion that does not pass, meet it, commit, then stop. The next criterion \
+belongs to a fresh session: the journal is the memory, not this conversation.",
+            git(&["log", "--oneline", "-5"]),
+            git(&["status", "--short"])
+        )
     }
 }
 
