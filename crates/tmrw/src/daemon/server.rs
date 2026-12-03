@@ -166,6 +166,34 @@ impl Supervisor {
         Ok(file)
     }
 
+    /// Starts the executor of the task graph when the daemon has a journal to keep it in.
+    fn executor(&self) -> Option<tokio::task::JoinHandle<()>> {
+        let journal = self.paths.journal.as_ref()?;
+        let graph = match tmrw_store::TaskGraph::open(journal) {
+            Ok(graph) => graph,
+            Err(error) => {
+                self.state.log.line(&format!("[daemon] no task graph: {error}"));
+                return None;
+            }
+        };
+        let dirs = tmrw_config::Dirs::from_env().ok()?;
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let configured = tmrw_config::Config::load(&cwd, dirs.config())
+            .max_concurrent()
+            .ok()
+            .flatten();
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let executor = super::autonomy::Executor::new(
+            journal.clone(),
+            graph,
+            self.state.jobs.clone(),
+            self.state.work.sender(),
+            tmrw_core::Admission::new(cores, configured),
+            tmrw_provider::AccountRegistry::new(dirs.accounts_registry()),
+        );
+        Some(tokio::spawn(executor.run()))
+    }
+
     pub fn paths(&self) -> &DaemonPaths {
         &self.paths
     }
@@ -174,6 +202,7 @@ impl Supervisor {
     pub async fn serve(self) {
         self.state.jobs.recover();
         self.state.routines.resume();
+        let executor = self.executor();
         let mut stopped = self.state.stop.subscribe();
         let mut terminate = signal(SignalKind::terminate()).ok();
         let reason = loop {
@@ -198,6 +227,9 @@ impl Supervisor {
         let keep = self.state.keep_workers.load(Ordering::Relaxed);
         self.state.work.shutdown();
         self.state.routines.shutdown();
+        if let Some(executor) = executor {
+            executor.abort();
+        }
         self.state.jobs.shutdown(keep).await;
         self.state.log.line(&format!("[daemon] exit: {reason}"));
     }

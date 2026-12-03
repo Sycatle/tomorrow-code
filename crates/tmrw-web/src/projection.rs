@@ -788,10 +788,17 @@ impl SessionProjection {
 }
 
 fn event_session(event: &Event) -> Option<&SessionId> {
-    // Every variant carries its session first, and serde names it the same way.
+    // Every variant carries its session first, and serde names it the same way; the nodes of the
+    // task graph belong to the engine, not to a session.
     macro_rules! session {
         ($($variant:ident),* $(,)?) => {
-            match event { $(Event::$variant { session_id, .. } => Some(session_id),)* }
+            match event {
+                $(Event::$variant { session_id, .. } => Some(session_id),)*
+                Event::TaskCreated { .. }
+                | Event::TaskStarted { .. }
+                | Event::TaskFinished { .. }
+                | Event::TaskParked { .. } => None,
+            }
         };
     }
     session!(

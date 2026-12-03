@@ -55,6 +55,11 @@ impl Work {
         self.events.subscribe()
     }
 
+    /// The channel the notifications go out on.
+    pub(super) fn sender(&self) -> broadcast::Sender<String> {
+        self.events.clone()
+    }
+
     /// A client is attached: the sources are read faster until it goes.
     pub(super) fn attach(&self) {
         self.attached.fetch_add(1, Ordering::Relaxed);

@@ -154,7 +154,7 @@ impl Routines {
         };
         if let Err(error) = jobs.spawn(launch) {
             let _ = graph.finish(node, false, run(node, &session, "refused", reason));
-            return Err(error.message);
+            return Err(error.message().to_owned());
         }
         graph
             .start(node, &session, None, None)

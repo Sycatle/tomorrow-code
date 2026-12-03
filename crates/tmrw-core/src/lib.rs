@@ -18,6 +18,7 @@ mod escalation;
 mod executor;
 mod fork;
 mod forked;
+mod autonomy;
 mod gauge;
 mod history;
 mod hooked;
@@ -73,6 +74,7 @@ pub use executor::{
     Executor, ExecutorEnd, ExecutorFactory, ExecutorSpec, RESERVED as EXECUTOR_PREFIXES, TurnIo,
     executor_of,
 };
+pub use autonomy::{Admission, Load, Wait};
 pub use gauge::{Gauge, QuotaWindow, Severity, WindowPace};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
 pub use hooked::{ModelSwitch, PromptStop, SessionStart, SwitchCall};
@@ -460,6 +462,14 @@ pub enum ContextChange {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
+    /// A node entered the task graph.
+    TaskCreated { node: i64, kind: String, title: String },
+    /// The engine started a node on a session.
+    TaskStarted { node: i64, session_id: SessionId },
+    /// A node ended, done or failed.
+    TaskFinished { node: i64, success: bool },
+    /// A node was set aside, or waits: `reason` says why.
+    TaskParked { node: i64, reason: String },
     TextDelta {
         session_id: SessionId,
         text: String,

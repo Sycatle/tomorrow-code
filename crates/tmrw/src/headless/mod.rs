@@ -791,6 +791,10 @@ impl Turns {
                 | Event::Review { .. }
                 | Event::TurnSnapshot { .. }
                 | Event::BackgroundStopped { .. }
+                | Event::TaskCreated { .. }
+                | Event::TaskStarted { .. }
+                | Event::TaskFinished { .. }
+                | Event::TaskParked { .. }
                 | Event::Subtask { .. }
                 | Event::AsideAnswer { .. }
                 | Event::Recap { .. } => {}

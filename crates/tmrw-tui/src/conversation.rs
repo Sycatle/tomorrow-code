@@ -1138,6 +1138,10 @@ impl Conversation {
                 self.end_turn(Outcome::Interrupted);
             }
             Event::BackgroundStopped { .. } => {}
+            Event::TaskCreated { .. }
+            | Event::TaskStarted { .. }
+            | Event::TaskFinished { .. }
+            | Event::TaskParked { .. } => {}
             // The screen tells it in a notice.
             Event::Subtask { .. } => {}
             // The screen shows them over the conversation, out of it.

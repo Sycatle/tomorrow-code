@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 30] = [
+static SETTINGS: [Setting; 31] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -604,6 +604,25 @@ static SETTINGS: [Setting; 30] = [
              from a project file). `permissions.defaultMode` wins, and so does \
              `--permission-mode`. The boundary (`boundary`) and the irreversible apply at every \
              level.",
+        ),
+    ),
+    Setting::new(
+        "maxConcurrent",
+        Group::Agents,
+        Kind::Integer {
+            min: 1,
+            max: 64,
+            default: 4,
+        },
+        INHERITED,
+        Localized::new("Nœuds en parallèle", "Parallel nodes"),
+        Localized::new(
+            "Plafond des nœuds du graphe de tâches que le moteur fait tourner à la fois. Sans \
+             valeur : le plus petit de 4 et du quart des cœurs. Un nœud n'en démarre pas moins \
+             que si la charge, la mémoire, le disque et les fenêtres d'abonnement le permettent.",
+            "Ceiling of the task graph nodes the engine runs at once. With no value: the smaller \
+             of 4 and a quarter of the cores. A node starts only if the load, the memory, the \
+             disk and the subscription windows allow it.",
         ),
     ),
     Setting::new(

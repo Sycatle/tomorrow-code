@@ -58,6 +58,16 @@ impl Probe {
         )
     }
 
+    /// The load average over one minute, from `/proc/loadavg`.
+    pub fn load_average(&self) -> Option<f64> {
+        std::fs::read_to_string("/proc/loadavg")
+            .ok()?
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok()
+    }
+
     /// The disk of the data directory, from `df`.
     pub fn disk(&self) -> Option<Disk> {
         let existing = self

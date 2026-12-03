@@ -473,6 +473,7 @@ struct Settings {
     context: Result<ContextSettings, ConfigError>,
     web: Result<WebSettings, ConfigError>,
     router_mode: Result<Option<String>, ConfigError>,
+    max_concurrent: Result<Option<usize>, ConfigError>,
 }
 
 impl Settings {
@@ -489,6 +490,18 @@ impl Settings {
             tool_output: ToolOutputSettings::from_value(file, value),
             context: ContextSettings::from_value(file, value),
             web: WebSettings::from_value(file, value),
+            max_concurrent: match &value["maxConcurrent"] {
+                Value::Null => Ok(None),
+                other => other
+                    .as_u64()
+                    .filter(|count| (1..=64).contains(count))
+                    .map(|count| Some(count as usize))
+                    .ok_or_else(|| ConfigError::Context {
+                        file: file.into(),
+                        field: "maxConcurrent".into(),
+                        expected: "a whole number from 1 to 64",
+                    }),
+            },
             router_mode: match &value["router"]["mode"] {
                 Value::Null => Ok(None),
                 Value::String(mode) if matches!(mode.as_str(), "off" | "shadow" | "on") => {
@@ -707,6 +720,17 @@ impl Config {
         for layer in &self.layers {
             if let Some(mode) = layer.settings()?.router_mode.as_ref()? {
                 return Ok(Some(mode.as_str()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// `maxConcurrent` of the nearest file that sets it: the ceiling of nodes the engine runs at
+    /// once; `None` leaves it to the machine.
+    pub fn max_concurrent(&self) -> Result<Option<usize>, &ConfigError> {
+        for layer in &self.layers {
+            if let Some(count) = layer.settings()?.max_concurrent.as_ref()? {
+                return Ok(Some(*count));
             }
         }
         Ok(None)
