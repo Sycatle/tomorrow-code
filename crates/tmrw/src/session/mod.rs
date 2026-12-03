@@ -433,6 +433,14 @@ impl Harness {
         let bash_length = env.vars.get("BASH_MAX_OUTPUT_LENGTH").cloned();
         let edit_diff = env.vars.get("CLAUDE_CODE_BASH_EDIT_DIFF").cloned();
         let memory_limit = env.vars.get("CLAUDE_CODE_TOOL_MEMORY_LIMIT").cloned();
+        MemoryCap::exclude(tmrw_tools::ProcessClass::excluded(
+            env.vars
+                .get("CLAUDE_CODE_TOOL_MEMORY_CGROUP_EXCLUDE")
+                .map(String::as_str),
+            env.vars
+                .get("CLAUDE_CODE_MCP_MEMORY_CGROUP")
+                .map(String::as_str),
+        ));
         let reap_disabled = env
             .vars
             .get("CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP")

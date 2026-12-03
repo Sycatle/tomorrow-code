@@ -130,7 +130,10 @@ pub(crate) async fn stdio(
     handler: Handler,
 ) -> Result<Client, String> {
     let mut process = tokio::process::Command::new(command);
-    process.args(args).envs(env).kill_on_drop(true);
+    process.args(args).envs(env);
+    // Under the memory cap of the commands when `CLAUDE_CODE_TOOL_MEMORY_CGROUP_EXCLUDE` says so.
+    let mut process = tmrw_tools::MemoryCap::confined(tmrw_tools::ProcessClass::Mcp, process);
+    process.kill_on_drop(true);
     let (child, stderr) = TokioChildProcess::builder(process)
         .stderr(Stdio::piped())
         .spawn()

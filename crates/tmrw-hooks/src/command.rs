@@ -81,6 +81,8 @@ impl CommandHook {
         // `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` withholds the credentials of tmrw's environment. The hook's own
         // variables, set next, stay.
         EnvScrub::process().apply(&mut command);
+        // Under the memory cap of the commands when `CLAUDE_CODE_TOOL_MEMORY_CGROUP_EXCLUDE` says so.
+        let mut command = tmrw_sandbox::MemoryCap::confined(tmrw_sandbox::ProcessClass::Hooks, command);
         command
             .current_dir(&launch.cwd)
             .envs(launch.env.iter().map(|(name, value)| (name, value)))

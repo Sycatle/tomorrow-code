@@ -158,8 +158,10 @@ impl Connection {
         launch: &Launch<'_>,
         inbound: Inbound,
     ) -> std::io::Result<Self> {
-        let mut child = Command::new(launch.command)
-            .args(launch.args)
+        let mut command = Command::new(launch.command);
+        command.args(launch.args);
+        // Under the memory cap of the commands when `CLAUDE_CODE_TOOL_MEMORY_CGROUP_EXCLUDE` says so.
+        let mut child = tmrw_sandbox::MemoryCap::confined(tmrw_sandbox::ProcessClass::Lsp, command)
             .env_clear()
             .envs(launch.base_env)
             .envs(launch.env)

@@ -33,6 +33,79 @@ pub struct MemoryCap {
 /// at the next launch.
 static SETUP: OnceLock<Result<Option<Arc<MemoryCap>>, String>> = OnceLock::new();
 
+/// The classes of processes that stay out of the cap, set with it.
+static EXCLUDED: OnceLock<Vec<ProcessClass>> = OnceLock::new();
+
+/// The processes beside the commands that Claude Code 2.1.330 may put under the same cap, by the
+/// names `CLAUDE_CODE_TOOL_MEMORY_CGROUP_EXCLUDE` gives them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessClass {
+    Mcp,
+    Lsp,
+    Hooks,
+    Plugin,
+    Tmux,
+    Helper,
+    Agent,
+}
+
+impl ProcessClass {
+    const ALL: [Self; 7] = [
+        Self::Mcp,
+        Self::Lsp,
+        Self::Hooks,
+        Self::Plugin,
+        Self::Tmux,
+        Self::Helper,
+        Self::Agent,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Mcp => "mcp",
+            Self::Lsp => "lsp",
+            Self::Hooks => "hooks",
+            Self::Plugin => "plugin",
+            Self::Tmux => "tmux",
+            Self::Helper => "helper",
+            Self::Agent => "agent",
+        }
+    }
+
+    /// The classes left out of the cap, as Claude Code reads them: those `exclude` names (comma
+    /// separated, `all-new` for all of them, unknown names ignored), all of them when it is unset
+    /// or blank; `mcp` too when `CLAUDE_CODE_MCP_MEMORY_CGROUP` (`mcp_cgroup`) is off or `none`.
+    pub fn excluded(exclude: Option<&str>, mcp_cgroup: Option<&str>) -> Vec<Self> {
+        let mut excluded = match exclude.map(str::trim).filter(|value| !value.is_empty()) {
+            None => Self::ALL.to_vec(),
+            Some(names) => {
+                let mut classes = Vec::new();
+                for name in names.split(',').map(|name| name.trim().to_lowercase()) {
+                    let named: &[Self] = if name == "all-new" {
+                        &Self::ALL
+                    } else {
+                        &[]
+                    };
+                    let found = Self::ALL.into_iter().filter(|class| class.name() == name);
+                    for class in named.iter().copied().chain(found) {
+                        if !classes.contains(&class) {
+                            classes.push(class);
+                        }
+                    }
+                }
+                classes
+            }
+        };
+        let mcp_off = mcp_cgroup
+            .map(|value| value.trim().to_lowercase())
+            .is_some_and(|value| matches!(value.as_str(), "0" | "off" | "false" | "no" | "none"));
+        if mcp_off && !excluded.contains(&Self::Mcp) {
+            excluded.push(Self::Mcp);
+        }
+        excluded
+    }
+}
+
 impl MemoryCap {
     /// The cap that `value` of `CLAUDE_CODE_TOOL_MEMORY_LIMIT` asks for, set up the first time.
     /// `Ok(None)`: no cap asked for, or a value that is not a size. The first call decides for
@@ -72,9 +145,28 @@ impl MemoryCap {
         Err("memory cgroups are Linux only".into())
     }
 
+    /// Sets which classes of processes stay out of the cap ([`ProcessClass::excluded`]): the
+    /// first call decides for the process, as [`Self::from_env`] does.
+    pub fn exclude(classes: Vec<ProcessClass>) {
+        let _ = EXCLUDED.set(classes);
+    }
+
+    /// `command`, a process of `class`, confined to the cap of the commands when there is one
+    /// and the class is not left out; as it is otherwise. Without [`Self::exclude`], every
+    /// class is left out.
+    pub fn confined(class: ProcessClass, command: Command) -> Command {
+        let capped = EXCLUDED
+            .get()
+            .is_some_and(|excluded| !excluded.contains(&class));
+        match SETUP.get() {
+            Some(Ok(Some(cap))) if capped => cap.confine(command),
+            _ => command,
+        }
+    }
+
     /// `command` run so that it joins the cgroup first: `sh` moves itself there, then becomes the
     /// command. Its program, arguments, variables and directory are kept.
-    pub(crate) fn confine(&self, command: Command) -> Command {
+    pub fn confine(&self, command: Command) -> Command {
         let original = command.as_std();
         // Not looked up in a `PATH` the command may have changed.
         let mut confined = Command::new("/bin/sh");
@@ -284,6 +376,16 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_classes_left_out_are_read_as_claude_code_reads_them() {
+        use ProcessClass::*;
+        assert_eq!(ProcessClass::excluded(None, None), ProcessClass::ALL);
+        assert_eq!(ProcessClass::excluded(Some(" "), None), ProcessClass::ALL);
+        assert_eq!(ProcessClass::excluded(Some("Hooks, lsp,nope"), None), [Hooks, Lsp]);
+        assert_eq!(ProcessClass::excluded(Some("lsp"), Some("off")), [Lsp, Mcp]);
+        assert_eq!(ProcessClass::excluded(Some("all-new"), None), ProcessClass::ALL);
+    }
 
     #[test]
     fn a_size_is_digits_with_an_optional_suffix() {
