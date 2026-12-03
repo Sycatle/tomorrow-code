@@ -264,8 +264,11 @@ et l'ACP en profitent aussi.
     justifie.
 - **Outils :**
   - un noyau fixe d'une douzaine d'outils, dans un ordre figé ;
-  - MCP et outils rares différés via la recherche d'outils native, ajoutés sans casser le cache ;
-  - repli BM25 maison pour les modèles locaux et les providers sans recherche native.
+  - MCP et outils rares différés (`defer_loading`), ajoutés sans casser le cache ;
+  - la recherche est le `ToolSearch` client de Claude Code, qui répond par des `tool_reference` : pour
+    Anthropic, c'est la recherche native (même texte d'outil, même cache que Claude Code ; les outils serveur de
+    recherche d'Anthropic ne sont pas branchés). Son moteur BM25 sert tous les providers ; sans `tool_reference`,
+    il décrit chaque outil en texte (décision L9-2 du 2026-12-03).
 - **Travail long :** un registre JSON des critères (`passes`, liés aux preuves) et un fichier de
   progression. Une session par critère, qui commit puis s'arrête. Le harness est jetable, le journal fait
   foi.
