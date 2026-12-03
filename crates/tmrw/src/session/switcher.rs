@@ -16,7 +16,7 @@ use tmrw_core::{
 use tmrw_provider::{
     ANTHROPIC, COMPAT, ContentBlock, Effort, GEMINI, OPENAI, Provider, route, split_endpoint,
 };
-use tmrw_store::{Journal, SessionSummary};
+use tmrw_store::{Journal, SessionSummary, TitleKind};
 use tmrw_tools::{Checkpoints, Shells, TaskBoards};
 use tmrw_tui::{Header, Opened, SessionEntry, SessionHost, Switch};
 
@@ -29,6 +29,8 @@ use crate::cli::PermissionMode;
 const LISTED: usize = 50;
 /// Characters of a title.
 const TITLE: usize = 80;
+/// The title of a session that has no prompt to show.
+const NO_TEXT: &str = "(no text)";
 
 /// How a model gets its [`Profile`] in this session. `--provider` decides the family of a model
 /// whose name does not say; a model behind a local endpoint of the user's is a small local model,
@@ -335,6 +337,7 @@ struct Inner {
     /// The background commands and monitors: a session left behind is told of nothing more.
     shells: Arc<Shells>,
     current: Mutex<Current>,
+    titler: Arc<super::titles::Titler>,
 }
 
 /// The [`SessionHost`] of a harness.
@@ -363,6 +366,11 @@ impl Switcher {
     pub(super) fn new(setup: Setup) -> Self {
         Self {
             inner: Arc::new(Inner {
+                titler: Arc::new(super::titles::Titler::new(
+                    setup.template.provider.clone(),
+                    setup.active.clone(),
+                    setup.journal.clone(),
+                )),
                 template: setup.template,
                 journal: setup.journal,
                 cwd: setup.cwd,
@@ -572,6 +580,30 @@ impl SessionHost for Switcher {
         Ok(sessions.iter().map(entry).collect())
     }
 
+    fn rename(&self, id: &str, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("the name is empty".to_owned());
+        }
+        Journal::open(&self.inner.journal)
+            .and_then(|journal| {
+                journal.open_session(id, &self.inner.cwd)?;
+                journal.record_title(id, TitleKind::Custom, name)
+            })
+            .map_err(|error| format!("cannot write the journal: {error}"))
+    }
+
+    fn title(&self, id: &str) -> Option<String> {
+        let journal = Journal::open(&self.inner.journal).ok()?;
+        [TitleKind::Custom, TitleKind::Ai]
+            .iter()
+            .find_map(|kind| journal.title(id, *kind).ok().flatten())
+    }
+
+    fn first_prompt(&self, id: &str, text: &str) {
+        self.inner.titler.title_from(id, text);
+    }
+
     fn open(&self, switch: Switch) -> BoxFuture<'static, Result<Opened, String>> {
         let inner = self.inner.clone();
         // The conversation on the screen ends, unless `/model` goes on with it.
@@ -657,9 +689,17 @@ impl SessionHost for Switcher {
 }
 
 fn entry(summary: &SessionSummary) -> SessionEntry {
+    let title = summary
+        .custom_title
+        .clone()
+        .or_else(|| summary.ai_title.clone())
+        .unwrap_or_else(|| match title(&summary.opening) {
+            none if none == NO_TEXT => summary.id.chars().take(8).collect(),
+            title => title,
+        });
     SessionEntry {
         id: summary.id.clone(),
-        title: title(&summary.opening),
+        title,
         last_active_ms: summary.last_message_ms,
     }
 }
@@ -683,7 +723,7 @@ fn title(opening: &[String]) -> String {
             _ => None,
         })
         .map_or_else(
-            || "(no text)".to_owned(),
+            || NO_TEXT.to_owned(),
             |line| {
                 let mut chars = line.chars();
                 let head: String = chars.by_ref().take(TITLE).collect();

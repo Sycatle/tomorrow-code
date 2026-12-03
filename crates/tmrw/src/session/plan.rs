@@ -25,6 +25,8 @@ pub struct SessionPlan {
     edits: Vec<JournaledEdit>,
     /// The permission mode the resumed session was last in, if it recorded one this version knows.
     left_mode: Option<PermissionMode>,
+    /// The name `--name` gives the session, recorded once it opens.
+    name: Option<String>,
 }
 
 fn open_journal(path: &std::path::Path) -> Result<Journal, String> {
@@ -66,6 +68,21 @@ impl SessionPlan {
             );
         }
         Self::from_flags(options.session(), env, open_journal(&env.journal)?)
+            .map(|plan| plan.with_name(options.name()))
+    }
+
+    /// The session gets `name` once it opens.
+    pub(super) fn with_name(mut self, name: Option<&str>) -> Self {
+        self.name = name.map(str::to_owned);
+        self
+    }
+
+    /// The session `term` names: its id, or part of its name in the sessions of `cwd`.
+    fn lookup(journal: &Journal, cwd: &str, term: &str) -> Result<Option<String>, String> {
+        if journal.has_session(term).map_err(store_error)? {
+            return Ok(Some(term.to_owned()));
+        }
+        journal.session_named(cwd, term).map_err(store_error)
     }
 
     /// The plan of the terminal client: as [`Self::resolve`], except that a `--resume` without a
@@ -79,8 +96,11 @@ impl SessionPlan {
         env: &Env,
     ) -> Result<(Self, Option<String>), String> {
         let journal = open_journal(&env.journal)?;
+        let cwd = env.cwd.to_string_lossy();
         let search = match options.session() {
-            SessionChoice::Resume(term) if term.is_empty() || !journal.has_session(term).map_err(store_error)? => {
+            SessionChoice::Resume(term)
+                if term.is_empty() || Self::lookup(&journal, &cwd, term)?.is_none() =>
+            {
                 Some(term.clone())
             }
             _ => None,
@@ -89,18 +109,14 @@ impl SessionPlan {
             Some(_) => Self::fresh(journal, env, None)?,
             None => Self::from_flags(options.session(), env, journal)?,
         };
-        Ok((plan, search))
+        Ok((plan.with_name(options.name()), search))
     }
 
     fn from_flags(choice: &SessionChoice, env: &Env, journal: Journal) -> Result<Self, String> {
         let cwd = env.cwd.to_string_lossy().into_owned();
         let id = match choice {
-            SessionChoice::Resume(id) => {
-                if !journal.has_session(id).map_err(store_error)? {
-                    return Err(format!("No conversation found with session ID: {id}"));
-                }
-                id.clone()
-            }
+            SessionChoice::Resume(term) => Self::lookup(&journal, &cwd, term)?
+                .ok_or_else(|| format!("No conversation found with session ID: {term}"))?,
             SessionChoice::Continue => journal
                 .latest_session(&cwd)
                 .map_err(store_error)?
@@ -117,6 +133,7 @@ impl SessionPlan {
             rows,
             edits,
             left_mode,
+            name: None,
         })
     }
 
@@ -133,6 +150,7 @@ impl SessionPlan {
             rows: Vec::new(),
             edits: Vec::new(),
             left_mode: None,
+            name: None,
         })
     }
 
@@ -157,21 +175,22 @@ impl SessionPlan {
                 rows: Vec::new(),
                 edits: Vec::new(),
                 left_mode: None,
+                name: None,
             });
         };
-        if !journal.has_session(id).map_err(store_error)? {
-            return Err(format!("No conversation found with session ID: {id}"));
-        }
-        let rows = journal.messages(id).map_err(store_error)?;
-        let edits = journal.context_edits(id).map_err(store_error)?;
-        let left_mode = left_mode(&journal, id)?;
+        let id = Self::lookup(&journal, cwd, id)?
+            .ok_or_else(|| format!("No conversation found with session ID: {id}"))?;
+        let rows = journal.messages(&id).map_err(store_error)?;
+        let edits = journal.context_edits(&id).map_err(store_error)?;
+        let left_mode = left_mode(&journal, &id)?;
         Ok(Self {
-            id: id.to_owned(),
+            id,
             cwd: cwd.to_owned(),
             journal,
             rows,
             edits,
             left_mode,
+            name: None,
         })
     }
 
@@ -261,6 +280,7 @@ impl SessionPlan {
             journal,
             rows,
             edits,
+            name,
             ..
         } = self;
         let calls = task_calls(&rows);
@@ -280,6 +300,11 @@ impl SessionPlan {
         journal
             .open_session_as(&id, &cwd, account)
             .map_err(|error| format!("cannot write the journal: {error}"))?;
+        if let Some(name) = name {
+            journal
+                .record_title(&id, tmrw_store::TitleKind::Custom, name.trim())
+                .map_err(|error| format!("cannot write the journal: {error}"))?;
+        }
         Ok((id, history))
     }
 }

@@ -32,6 +32,7 @@ pub struct RunOptions {
     include_hook_events: bool,
     json_schema: Option<String>,
     session: SessionChoice,
+    name: Option<String>,
     allowed_tools: Vec<String>,
     disallowed_tools: Vec<String>,
     tools: Option<Vec<String>>,
@@ -96,6 +97,7 @@ impl RunOptions {
             model_chosen: cli.model.is_some(),
             fallback_models,
             session,
+            name: cli.name.filter(|name| !name.trim().is_empty()),
             prompt: cli.prompt,
             output_format: cli.output_format,
             input_format: cli.input_format,
@@ -196,6 +198,11 @@ impl RunOptions {
             (None, true) => SessionChoice::Continue,
             (None, false) => SessionChoice::New(cli.session_id.clone()),
         })
+    }
+
+    /// The name `--name` gives the session.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
 
     pub fn print(&self) -> bool {

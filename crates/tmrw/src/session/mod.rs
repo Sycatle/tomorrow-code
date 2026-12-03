@@ -37,6 +37,7 @@ mod shell;
 mod subagent_modes;
 mod subagents;
 mod switcher;
+mod titles;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

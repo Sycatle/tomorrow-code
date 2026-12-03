@@ -75,6 +75,10 @@ pub struct Cli {
     #[arg(long, value_name = "UUID")]
     pub session_id: Option<String>,
 
+    /// Name the session: shown in the /resume picker, and `-r <name>` resumes it
+    #[arg(short = 'n', long, value_name = "NAME")]
+    pub name: Option<String>,
+
     /// Comma or space-separated tools to allow, e.g. "Bash(git log:*) Read"
     #[arg(long = "allowedTools", alias = "allowed-tools", num_args = 1.., value_name = "TOOLS")]
     pub allowed_tools: Vec<String>,

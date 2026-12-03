@@ -25,6 +25,11 @@ pub(crate) trait SlashCommand: Sync {
     /// One line for the list of commands.
     fn summary(&self) -> &'static str;
 
+    /// Other names it answers to, as Claude Code's aliases.
+    fn aliases(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Does the command; `args` is what follows its name, trimmed.
     fn run(&self, app: &mut App, args: &str);
 }
@@ -35,6 +40,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Model,
     &Effort,
     &Resume,
+    &Rename,
     &Cost,
     &Usage,
     &Status,
@@ -81,7 +87,10 @@ pub(crate) fn dispatch(app: &mut App, line: &str) -> Dispatch {
     let Some((name, args)) = parse(line) else {
         return Dispatch::Prompt;
     };
-    match COMMANDS.iter().find(|command| command.name() == name) {
+    match COMMANDS
+        .iter()
+        .find(|command| command.name() == name || command.aliases().contains(&name))
+    {
         Some(command) => {
             command.run(app, args);
             Dispatch::Ran
@@ -400,6 +409,46 @@ impl SlashCommand for Resume {
             return;
         }
         pick_session(app, "");
+    }
+}
+
+/// `/rename [name]`: names the session, as the `/resume` picker and `-r <name>` find it. Without a
+/// name, the title the small model gave becomes the name.
+struct Rename;
+
+impl SlashCommand for Rename {
+    fn name(&self) -> &'static str {
+        "rename"
+    }
+
+    fn summary(&self) -> &'static str {
+        "name this session (/resume and -r <name> find it)"
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        &["name"]
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        let Some(host) = app.host() else {
+            app.notice(Level::Warning, "/rename is not available in this session.");
+            return;
+        };
+        let id = app.header().session_id.clone();
+        let name = match args {
+            "" => match host.title(&id) {
+                Some(title) => title,
+                None => {
+                    app.notice(Level::Error, "Usage: /rename <name>");
+                    return;
+                }
+            },
+            name => name.to_owned(),
+        };
+        match host.rename(&id, &name) {
+            Ok(()) => app.notice(Level::Info, format!("Session renamed to: {name}")),
+            Err(message) => app.notice(Level::Error, format!("/rename failed: {message}")),
+        }
     }
 }
 

@@ -63,6 +63,22 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         None
     }
 
+    /// Names the session `id` (`/rename`).
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn rename(&self, _id: &str, _name: &str) -> Result<(), String> {
+        Err("/rename is not available in this session.".to_owned())
+    }
+
+    /// The title the session `id` was given, by the person or else by the small model.
+    fn title(&self, _id: &str) -> Option<String> {
+        None
+    }
+
+    /// The first prompt of the session `id` went: the host may title the session from it.
+    fn first_prompt(&self, _id: &str, _text: &str) {}
+
     /// Opens the session `switch` leads to. The session that runs now is over once the new one
     /// is open: nothing runs when this is called.
     ///

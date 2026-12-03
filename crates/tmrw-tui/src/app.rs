@@ -231,6 +231,8 @@ pub struct App {
     dismissed: Option<String>,
     /// The session the user asked to go to; the loop of the screen takes it.
     switch: Option<Switch>,
+    /// The session whose first prompt of this run went to the host, which titles it.
+    titled: Option<String>,
     /// The command a slash command asks of the core, taken by the submission that ran it.
     asked: Option<Command>,
     theme: Theme,
@@ -340,6 +342,7 @@ impl App {
             suggestions: None,
             dismissed: None,
             switch: None,
+            titled: None,
             asked: None,
             theme: Theme::default(),
             lang: Lang::En,
@@ -1051,6 +1054,12 @@ impl App {
             return None;
         }
         self.conversation.say(text.clone());
+        if self.titled.as_deref() != Some(self.header.session_id.as_str()) {
+            self.titled = Some(self.header.session_id.clone());
+            if let Some(host) = &self.host {
+                host.first_prompt(&self.header.session_id, &text);
+            }
+        }
         self.turn_started = Some(Instant::now());
         self.viewport.follow();
         match self.prepare(text, images, None) {

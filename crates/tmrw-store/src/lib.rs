@@ -47,7 +47,9 @@ pub enum Error {
 /// `kind`. Version 10 adds `subagent_ends`, how the run of a subagent ended, filed under its
 /// `status`: a subagent session without one never ended in the process that ran it. Version 11
 /// adds `permission_modes`, the permission mode of a session at each opening and each change,
-/// which a resume takes back: `after_messages` counts as in `context_edits`.
+/// which a resume takes back: `after_messages` counts as in `context_edits`. Version 12 adds
+/// `session_titles`, the names a session was given: `custom` by the person (`--name`, `/rename`),
+/// `ai` by the small model after the first prompt; the last of each kind wins.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -164,6 +166,18 @@ CREATE INDEX IF NOT EXISTS permission_modes_by_session ON permission_modes(sessi
 CREATE TRIGGER IF NOT EXISTS permission_modes_no_update BEFORE UPDATE ON permission_modes
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS permission_modes_no_delete BEFORE DELETE ON permission_modes
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TABLE IF NOT EXISTS session_titles (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS session_titles_by_session ON session_titles(session_id, seq);
+CREATE TRIGGER IF NOT EXISTS session_titles_no_update BEFORE UPDATE ON session_titles
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS session_titles_no_delete BEFORE DELETE ON session_titles
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS context_edits_no_update BEFORE UPDATE ON context_edits
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
@@ -551,6 +565,28 @@ pub struct SessionSummary {
     /// comes first when the session has one, then the first prompt. Enough to find a title; the
     /// images and the tool results of a message are not read.
     pub opening: Vec<String>,
+    /// The name the person gave it (`--name`, `/rename`), the last one.
+    pub custom_title: Option<String>,
+    /// The title the small model gave it after its first prompt.
+    pub ai_title: Option<String>,
+}
+
+/// Who named a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TitleKind {
+    /// The person: `--name`, `/rename`, `/clear <name>`, `/branch <name>`.
+    Custom,
+    /// The small model, after the first prompt.
+    Ai,
+}
+
+impl TitleKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Custom => "custom",
+            Self::Ai => "ai",
+        }
+    }
 }
 
 /// How many user messages of a session [`Journal::recent_sessions`] reads to find its title.
@@ -561,7 +597,12 @@ impl Journal {
     /// Subagent sessions are left out, as for [`Journal::latest_session`].
     pub fn recent_sessions(&self, cwd: &str, limit: usize) -> Result<Vec<SessionSummary>, Error> {
         let mut sessions = self.conn.prepare(
-            "SELECT id, last, last_ms FROM (
+            "SELECT id, last, last_ms,
+                    (SELECT t.title FROM session_titles t WHERE t.session_id = id
+                     AND t.kind = 'custom' ORDER BY t.seq DESC LIMIT 1),
+                    (SELECT t.title FROM session_titles t WHERE t.session_id = id
+                     AND t.kind = 'ai' ORDER BY t.seq DESC LIMIT 1)
+             FROM (
                  SELECT s.id AS id,
                         (SELECT MAX(m.seq) FROM messages m WHERE m.session_id = s.id) AS last,
                         (SELECT m.created_at FROM messages m WHERE m.session_id = s.id
@@ -579,11 +620,16 @@ impl Journal {
              ORDER BY m.seq LIMIT ?2",
         )?;
         let rows = sessions.query_map(params![cwd, limit as i64], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(2)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
         })?;
         let mut found = Vec::new();
         for row in rows {
-            let (id, last_message_ms) = row?;
+            let (id, last_message_ms, custom_title, ai_title) = row?;
             let opening = opening
                 .query_map(params![id, OPENING], |row| row.get::<_, String>(0))?
                 .collect::<Result<_, _>>()?;
@@ -591,9 +637,54 @@ impl Journal {
                 id,
                 last_message_ms,
                 opening,
+                custom_title,
+                ai_title,
             });
         }
         Ok(found)
+    }
+
+    /// Names the session: the last name of a kind is the one that counts.
+    pub fn record_title(&self, session_id: &str, kind: TitleKind, title: &str) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT INTO session_titles (session_id, kind, title, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![session_id, kind.as_str(), title, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// The last title of `kind` the session was given.
+    pub fn title(&self, session_id: &str, kind: TitleKind) -> Result<Option<String>, Error> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT title FROM session_titles WHERE session_id = ?1 AND kind = ?2
+                 ORDER BY seq DESC LIMIT 1",
+                params![session_id, kind.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The most recently active session of `cwd` whose name, or else whose title, holds `term`
+    /// (case ignored): `-r <part of the name>`, as Claude Code.
+    pub fn session_named(&self, cwd: &str, term: &str) -> Result<Option<String>, Error> {
+        let term = term.trim().to_lowercase();
+        if term.is_empty() {
+            return Ok(None);
+        }
+        let sessions = self.recent_sessions(cwd, 1000)?;
+        let holds = |title: &Option<String>| {
+            title
+                .as_deref()
+                .is_some_and(|title| title.to_lowercase().contains(&term))
+        };
+        Ok(sessions
+            .iter()
+            .find(|session| holds(&session.custom_title))
+            .or_else(|| sessions.iter().find(|session| holds(&session.ai_title)))
+            .map(|session| session.id.clone()))
     }
 }
 
@@ -691,6 +782,10 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
     if version < 11 {
         // `permission_modes` is created with the schema.
         conn.pragma_update(None, "user_version", 11)?;
+    }
+    if version < 12 {
+        // `session_titles` is created with the schema.
+        conn.pragma_update(None, "user_version", 12)?;
     }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(

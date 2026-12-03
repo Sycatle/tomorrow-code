@@ -1,0 +1,110 @@
+//! The title of a session: the name the person gave it, else the one the small model drew from its
+//! first prompt, else the first prompt, else the start of its id (Claude Code's order).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use futures::StreamExt;
+use tmrw_provider::{ContentBlock, Message, Provider, Request, Role, StreamEvent};
+use tmrw_store::{Journal, TitleKind};
+
+use super::switcher::ActiveModel;
+
+const SYSTEM: &str = "Generate a concise, sentence-case title (3-7 words) that captures the main \
+topic or goal of this coding session, from the user's first message. Answer with the title only: \
+no quotes, no punctuation at the end.";
+/// The longest answer of the small model: a title.
+const MAX_TOKENS: u32 = 40;
+/// Characters of the prompt the model reads.
+const PROMPT: usize = 2000;
+/// Characters of a title.
+const TITLE: usize = 80;
+
+/// Titles the sessions of one journal with the small model of the model in use.
+pub(super) struct Titler {
+    provider: Arc<dyn Provider>,
+    active: ActiveModel,
+    journal: PathBuf,
+}
+
+impl Titler {
+    pub(super) fn new(provider: Arc<dyn Provider>, active: ActiveModel, journal: PathBuf) -> Self {
+        Self {
+            provider,
+            active,
+            journal,
+        }
+    }
+
+    /// Gives the session `id` a title drawn from `prompt`, in the background, unless it has one.
+    pub(super) fn title_from(self: &Arc<Self>, id: &str, prompt: &str) {
+        let Ok(journal) = Journal::open(&self.journal) else {
+            return;
+        };
+        let titled = [TitleKind::Custom, TitleKind::Ai]
+            .iter()
+            .any(|kind| journal.title(id, *kind).ok().flatten().is_some());
+        if titled || prompt.trim().is_empty() || prompt.trim_start().starts_with('/') {
+            return;
+        }
+        let this = self.clone();
+        let id = id.to_owned();
+        let prompt: String = prompt.chars().take(PROMPT).collect();
+        tokio::spawn(async move {
+            match this.ask(&prompt).await {
+                Ok(title) => {
+                    if let Ok(journal) = Journal::open(&this.journal) {
+                        let _ = journal.record_title(&id, TitleKind::Ai, &title);
+                    }
+                }
+                Err(error) => tracing::debug!("no title for session {id}: {error}"),
+            }
+        });
+    }
+
+    async fn ask(&self, prompt: &str) -> Result<String, String> {
+        let active = self.active.current();
+        let model = active
+            .profile
+            .fetch_model()
+            .map_or(active.model, str::to_owned);
+        let request = Request {
+            model,
+            system: SYSTEM.to_owned().into(),
+            messages: vec![
+                Message {
+                    role: Role::User,
+                    content: vec![ContentBlock::text(prompt.to_owned())],
+                }
+                .into(),
+            ]
+            .into(),
+            max_tokens: MAX_TOKENS,
+            ..Request::default()
+        };
+        let mut stream = self.provider.stream(request);
+        while let Some(event) = stream.next().await {
+            let event = event.map_err(|error| error.to_string())?;
+            if let StreamEvent::MessageDone { message, .. } = event {
+                let text: String = message
+                    .content
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text, .. } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                return clean(&text).ok_or_else(|| "an empty title".to_owned());
+            }
+        }
+        Err("the model stopped before answering".to_owned())
+    }
+}
+
+/// The first line of the answer, without quotes, cut to a line of the picker.
+fn clean(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let line = line.trim_matches(|ch| matches!(ch, '"' | '\'' | '`' | '*' | '#' | ' '));
+    let line = line.trim_end_matches('.');
+    (!line.is_empty()).then(|| line.chars().take(TITLE).collect())
+}
