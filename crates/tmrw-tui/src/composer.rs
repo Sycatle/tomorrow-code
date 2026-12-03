@@ -216,6 +216,37 @@ impl Composer {
         }
     }
 
+    /// The cursor as a position in [`Composer::text`], in characters.
+    pub(crate) fn offset(&self) -> usize {
+        self.lines[..self.row]
+            .iter()
+            .map(|line| line.chars().count() + 1)
+            .sum::<usize>()
+            + self.col
+    }
+
+    /// Replaces the whole text with `text` and puts the cursor at `offset` characters into it.
+    pub(crate) fn set_text(&mut self, text: &str, offset: usize) {
+        self.lines = text.split('\n').map(str::to_owned).collect();
+        self.row = 0;
+        self.col = 0;
+        self.place(offset);
+    }
+
+    /// Puts the cursor at `offset` characters into the text, or at its end.
+    pub(crate) fn place(&mut self, offset: usize) {
+        let mut left = offset;
+        for (row, line) in self.lines.iter().enumerate() {
+            let len = line.chars().count();
+            if left <= len || row + 1 == self.lines.len() {
+                self.row = row;
+                self.col = left.min(len);
+                return;
+            }
+            left -= len + 1;
+        }
+    }
+
     pub fn line_start(&mut self) {
         self.col = 0;
     }

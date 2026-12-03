@@ -55,6 +55,7 @@ mod transcript;
 mod trust;
 mod view;
 mod viewport;
+mod vim;
 mod welcome_panel;
 mod words;
 mod wrap;

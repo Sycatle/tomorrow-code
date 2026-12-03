@@ -54,6 +54,7 @@ use crate::tasks::Tasks;
 use crate::theme::Theme;
 use crate::transcript::Transcript;
 use crate::viewport::Viewport;
+use crate::vim::{Vim, VimMode};
 use crate::welcome_panel::{Choice as WelcomeChoice, WelcomePanel};
 use crate::words;
 
@@ -326,6 +327,10 @@ pub struct App {
     shell_run: ShellRun,
     /// The status line the user wrote, and what it printed last.
     status_line: StatusLine,
+    /// The vim mode of the input (`editorMode: "vim"`, `/vim`), when it is on.
+    vim: Option<Vim>,
+    /// `hideVimModeIndicator`: no `-- INSERT --` under the input.
+    hide_vim_indicator: bool,
     /// How full the model's window is, as of the last request.
     context: Context,
     /// When the session began, for the status line's payload.
@@ -453,6 +458,8 @@ impl App {
             awaiting_code: false,
             shell_run: ShellRun::default(),
             status_line: StatusLine::default(),
+            vim: None,
+            hide_vim_indicator: false,
             context: Context::default(),
             since: Instant::now(),
             attachments: Attachments::default(),
@@ -671,6 +678,51 @@ impl App {
         self
     }
 
+    /// Starts with the vim mode of the input on (`editorMode: "vim"`), its indicator hidden when
+    /// `hide_indicator` (`hideVimModeIndicator`).
+    #[must_use]
+    pub fn with_vim(mut self, on: bool, hide_indicator: bool) -> Self {
+        self.vim = on.then(Vim::default);
+        self.hide_vim_indicator = hide_indicator;
+        self
+    }
+
+    /// The mode of the input, when the vim mode is on.
+    pub(crate) fn vim_mode(&self) -> Option<VimMode> {
+        self.vim.as_ref().map(Vim::mode)
+    }
+
+    /// `-- INSERT --` or `-- VISUAL --`, under the input.
+    pub(crate) fn vim_indicator(&self) -> Option<String> {
+        if self.hide_vim_indicator {
+            return None;
+        }
+        self.vim_mode()?.indicator()
+    }
+
+    /// The selection of the visual mode, in characters of the input.
+    pub(crate) fn vim_selection(&self) -> Option<(usize, usize)> {
+        self.vim.as_ref()?.selection(&self.composer)
+    }
+
+    /// `/vim`: the vim mode goes on or off, and the user's `editorMode` keeps it for the next
+    /// sessions when the settings can be written. Returns whether it is on.
+    pub(crate) fn toggle_vim(&mut self) -> bool {
+        let on = self.vim.is_none();
+        self.vim = on.then(|| {
+            let mut vim = Vim::default();
+            vim.reset();
+            vim
+        });
+        if let Some((store, _)) = &self.settings {
+            let mode = if on { "vim" } else { "normal" };
+            if let Err(error) = store.set("editorMode", mode, &tmrw_config::Scope::User) {
+                self.notice(Level::Warning, format!("editorMode not saved: {error}"));
+            }
+        }
+        on
+    }
+
     /// What the user's status line printed last, if there is one.
     pub(crate) fn status_text(&self) -> Option<&Styled> {
         self.status_line.text()
@@ -689,6 +741,7 @@ impl App {
             input_tokens: self.totals.input_tokens,
             output_tokens: self.totals.output_tokens,
             context: self.context,
+            vim: self.vim_mode().map(VimMode::name),
         }
         .to_json();
         Some((command, payload))
@@ -2168,6 +2221,11 @@ impl App {
 
     /// The keys of the input.
     fn act(&mut self, action: Action, hint: Option<Hint>) -> Option<Command> {
+        if let Some(vim) = &mut self.vim
+            && vim.key(&action, &mut self.composer)
+        {
+            return None;
+        }
         if !matches!(action, Action::Up | Action::Down) {
             self.browsing = None;
         }

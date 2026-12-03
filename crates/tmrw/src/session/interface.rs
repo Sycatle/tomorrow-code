@@ -26,6 +26,10 @@ pub struct Interface {
     pub away_recap: bool,
     /// `preferredNotifChannel` of `~/.claude.json`: how a notification reaches the person.
     pub notif_channel: NotifChannel,
+    /// `editorMode: "vim"` of tmrw, else of `~/.claude.json`: the input starts in vim mode.
+    pub vim: bool,
+    /// `hideVimModeIndicator`: no `-- INSERT --` under the input.
+    pub hide_vim_indicator: bool,
     /// What could not be read: a file that is not JSON, a key that is not one, an unknown theme.
     pub warnings: Vec<String>,
 }
@@ -124,6 +128,19 @@ impl Interface {
             .and_then(|file| file.get("preferredNotifChannel")?.as_str())
             .and_then(NotifChannel::named)
             .unwrap_or_default();
+        let vim = own("editorMode", &mut warnings)
+            .or_else(|| global.as_ref()?.get("editorMode").cloned())
+            .as_ref()
+            .and_then(Value::as_str)
+            == Some("vim");
+        let hide_vim_indicator = own("hideVimModeIndicator", &mut warnings)
+            .or_else(|| {
+                let file = read_json(&claude.dir.as_ref()?.join("settings.json")).ok()??;
+                file.get("hideVimModeIndicator").cloned()
+            })
+            .or_else(|| global.as_ref()?.get("hideVimModeIndicator").cloned())
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
         Self {
             lang,
             theme,
@@ -132,6 +149,8 @@ impl Interface {
             verbose,
             away_recap,
             notif_channel,
+            vim,
+            hide_vim_indicator,
             warnings,
         }
     }
@@ -168,6 +187,8 @@ impl Interface {
             verbose: false,
             away_recap: true,
             notif_channel: NotifChannel::default(),
+            vim: false,
+            hide_vim_indicator: false,
             warnings: Vec::new(),
         }
     }

@@ -462,7 +462,7 @@ const USER: &[ScopeKind] = &[ScopeKind::User];
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 14] = [
+static SETTINGS: [Setting; 16] = [
     Setting::new(
         "boundary",
         Group::Agents,
@@ -626,6 +626,35 @@ static SETTINGS: [Setting; 14] = [
             "Terminal colours: dark, light, or a colour-blind variant (blue and orange instead of \
              green and red). With no value, the `theme` of `~/.claude.json` applies, then \
              `dark`. Read at the next start.",
+        ),
+    ),
+    Setting::new(
+        "editorMode",
+        Group::Interface,
+        Kind::Choice {
+            options: &["normal", "vim"],
+            default: "normal",
+        },
+        USER,
+        Localized::new("Mode de saisie", "Editor mode"),
+        Localized::new(
+            "`vim` : Échap passe la saisie en mode normal de vim (déplacements, suppressions, \
+             copier-coller, `v` pour sélectionner). `/vim` le bascule. Sans valeur, le \
+             `editorMode` de `~/.claude.json` s'applique.",
+            "`vim`: Escape puts the input in vim's normal mode (motions, deletions, yank and \
+             put, `v` to select). `/vim` toggles it. With no value, the `editorMode` of \
+             `~/.claude.json` applies.",
+        ),
+    ),
+    Setting::new(
+        "hideVimModeIndicator",
+        Group::Interface,
+        Kind::Bool { default: false },
+        USER_AND_PROJECT,
+        Localized::new("Masquer le mode vim", "Hide the vim mode"),
+        Localized::new(
+            "Pas de `-- INSERT --` sous la saisie en mode vim.",
+            "No `-- INSERT --` under the input in vim mode.",
         ),
     ),
     Setting::new(

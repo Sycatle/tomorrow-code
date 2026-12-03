@@ -172,6 +172,7 @@ pub async fn run(
         .with_theme(interface.theme)
         .with_verbose(options.verbose() || interface.verbose)
         .with_notif_channel(interface.notif_channel)
+        .with_vim(interface.vim, interface.hide_vim_indicator)
         .with_keymap(interface.keymap)
         .with_away_recap(interface.away_recap)
         .with_shell(harness.shell())

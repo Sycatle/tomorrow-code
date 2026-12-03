@@ -332,12 +332,14 @@ pub(crate) struct Snapshot<'a> {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub context: Context,
+    /// The mode of the input, when the vim mode is on.
+    pub vim: Option<&'a str>,
 }
 
 impl Snapshot<'_> {
     /// The JSON Claude Code's status line commands expect, plus the permission mode.
     pub(crate) fn to_json(&self) -> String {
-        json!({
+        let mut value = json!({
             "session_id": self.session_id,
             "cwd": self.cwd,
             "model": { "id": self.model, "display_name": self.model },
@@ -356,8 +358,11 @@ impl Snapshot<'_> {
                 "used_tokens": self.context.used(),
                 "used_percentage": self.context.percent(),
             },
-        })
-        .to_string()
+        });
+        if let Some(mode) = self.vim {
+            value["vim"] = json!({ "mode": mode });
+        }
+        value.to_string()
     }
 }
 
@@ -527,6 +532,7 @@ mod tests {
             input_tokens: 10,
             output_tokens: 20,
             context,
+            vim: None,
         };
 
         let json: Value = serde_json::from_str(&snapshot.to_json()).unwrap();

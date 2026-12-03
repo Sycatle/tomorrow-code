@@ -1322,8 +1322,13 @@ fn input_rows(app: &App, width: usize) -> (Vec<Line<'static>>, (usize, usize)) {
     let (cursor_line, cursor_col) = composer.cursor();
     let mut rows = Vec::new();
     let mut cursor = (0, lead);
+    // The selection of vim's visual mode, in characters of the whole input.
+    let selection = app.vim_selection();
+    let mut offset = 0;
     for (index, line) in composer.lines().iter().enumerate() {
         let chars: Vec<char> = line.chars().collect();
+        let line_offset = offset;
+        offset += chars.len() + 1;
         for range in wrap::chunks(line, inner) {
             let first = index == 0 && rows.is_empty();
             let prefix = if first { PROMPT } else { "  " };
@@ -1331,8 +1336,21 @@ fn input_rows(app: &App, width: usize) -> (Vec<Line<'static>>, (usize, usize)) {
                 let before: String = chars[range.start..cursor_col].iter().collect();
                 cursor = (rows.len(), lead + before.width());
             }
-            let text: String = chars[range.clone()].iter().collect();
-            rows.push(Line::from(vec![Span::raw(prefix), Span::raw(text)]));
+            let mut spans = vec![Span::raw(prefix)];
+            match selection {
+                Some((from, to)) => {
+                    let from = from.saturating_sub(line_offset).clamp(range.start, range.end);
+                    let to = to.saturating_sub(line_offset).clamp(range.start, range.end);
+                    spans.push(Span::raw(chars[range.start..from].iter().collect::<String>()));
+                    spans.push(Span::styled(
+                        chars[from..to].iter().collect::<String>(),
+                        Style::new().add_modifier(Modifier::REVERSED),
+                    ));
+                    spans.push(Span::raw(chars[to..range.end].iter().collect::<String>()));
+                }
+                None => spans.push(Span::raw(chars[range.clone()].iter().collect::<String>())),
+            }
+            rows.push(Line::from(spans));
         }
     }
     (rows, cursor)
@@ -2286,6 +2304,10 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
     let budget = width.saturating_sub(right_width + 1);
 
     let mut left: Vec<Span<'static>> = Vec::new();
+    if let Some(indicator) = app.vim_indicator() {
+        left.push(Span::styled(indicator, Style::new().bold()));
+        left.push(Span::raw(" "));
+    }
     if let Some(badge) = ModeBadge::of(&app.header().permission_mode) {
         left.push(Span::styled(
             badge.label(lang),

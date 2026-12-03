@@ -56,6 +56,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Btw,
     &Focus,
     &Tui,
+    &VimToggle,
     &Recap,
     &Full,
     &Tasks,
@@ -486,6 +487,27 @@ impl SlashCommand for Tui {
             ),
             _ => app.notice(Level::Error, "Usage: /tui [classic|fullscreen]"),
         }
+    }
+}
+
+/// `/vim`: the vim mode of the input, on or off, as Claude Code's command.
+struct VimToggle;
+
+impl SlashCommand for VimToggle {
+    fn name(&self) -> &'static str {
+        "vim"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Toggle between Vim and Normal editing modes"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let message = match app.toggle_vim() {
+            true => "Editor mode set to vim. Use Escape key to toggle between INSERT and NORMAL modes.",
+            false => "Editor mode set to normal. Using standard (readline) keyboard bindings.",
+        };
+        app.notice(Level::Info, message);
     }
 }
 
