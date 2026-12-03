@@ -42,6 +42,7 @@ fn events() -> Vec<Event> {
         Event::FastModeChanged {
             session_id: session(),
             on: true,
+            loss: None,
         },
         Event::TurnStarted {
             session_id: session(),

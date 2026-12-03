@@ -2762,6 +2762,7 @@ impl App {
                 }
             }
             Event::Queue { prompts, .. } => prompts.clone_into(&mut self.queue),
+            Event::FastModeChanged { on, .. } => self.fast = Some(*on),
             Event::Quota { windows, .. } => windows.clone_into(&mut self.quota),
             Event::Cost { cost, .. } => self.tree_cost = Some(*cost),
             Event::Checkout { checkout, .. } => self.checkout = Some(checkout.clone()),

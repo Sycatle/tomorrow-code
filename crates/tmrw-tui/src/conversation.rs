@@ -1241,9 +1241,13 @@ impl Conversation {
             // `/context` shows them, in a pager.
             Event::CacheTurn { .. }
             | Event::ExecutorTurn { .. }
-            | Event::FastModeChanged { .. }
             | Event::Context { .. }
             | Event::ContextDecision { .. } => {}
+            Event::FastModeChanged { loss, .. } => {
+                if let Some(loss) = loss {
+                    self.notice(Level::Warning, loss.words());
+                }
+            }
             Event::ContextChanged { change, .. } => match change {
                 ContextChange::Autocompact { setting, quality } => self.notice(
                     Level::Info,

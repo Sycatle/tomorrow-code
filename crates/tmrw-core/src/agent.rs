@@ -17,7 +17,7 @@ use tmrw_tools::{
 };
 use tokio::sync::mpsc;
 
-use crate::AgentLine;
+use crate::{AgentLine, FastLoss};
 use crate::allowed::AllowedTools;
 use crate::aside::Asides;
 use crate::checkout::{CheckoutWatch, Repository};
@@ -1644,6 +1644,7 @@ async fn drive_session(
                 let event = Event::FastModeChanged {
                     session_id: session.id.clone(),
                     on: session.fast,
+                    loss: None,
                 };
                 if session.emit(event).await.is_err() {
                     return;
@@ -1964,6 +1965,7 @@ impl Session {
                         stop_reason,
                     }) => done = Some((message, usage, stop_reason)),
                     Err(err) => {
+                        self.lose_fast(err.kind).await?;
                         let history = &self.history;
                         self.hooks
                             .stop_failure(err.kind, &err.message, || history.last_text())
@@ -3086,6 +3088,25 @@ impl Session {
 
     /// Tells the host that a fallback model answers the request, so that the answer and its
     /// usage go to that model.
+    /// A busy or spent fast tier: the next call goes at standard speed, and the host is told why.
+    async fn lose_fast(&mut self, kind: ErrorKind) -> Result<(), Closed> {
+        let loss = match kind {
+            ErrorKind::Overloaded => FastLoss::Busy,
+            ErrorKind::RateLimited | ErrorKind::QuotaExhausted => FastLoss::Limit,
+            _ => return Ok(()),
+        };
+        if !self.fast {
+            return Ok(());
+        }
+        self.fast = false;
+        self.emit(Event::FastModeChanged {
+            session_id: self.id.clone(),
+            on: false,
+            loss: Some(loss),
+        })
+        .await
+    }
+
     pub(crate) async fn fell_back(&mut self, fallback: ModelFallback) -> Result<(), Closed> {
         self.cooldown.fail(&fallback.from);
         self.emit(Event::ModelFallback {

@@ -588,6 +588,24 @@ pub enum ContextChange {
 
 /// A turn runs tools until the model stops asking for them; `TurnEnd` closes it with the usage
 /// summed over every provider call of the turn.
+/// What took a session off the fast tier: the tier is busy (529), or its limit is reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FastLoss {
+    Busy,
+    Limit,
+}
+
+impl FastLoss {
+    /// The words of Claude Code when the fast tier gives way to the standard speed.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Busy => "Fast mode is busy right now · switched to standard speed",
+            Self::Limit => "Fast mode limit reached · switched to standard speed",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -632,6 +650,9 @@ pub enum Event {
     FastModeChanged {
         session_id: SessionId,
         on: bool,
+        /// Why the session left the fast tier by itself: absent when the user chose.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        loss: Option<FastLoss>,
     },
     /// A turn begins, at `at` (Unix time in seconds): the time a host shows beside its prompt.
     TurnStarted {
