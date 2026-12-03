@@ -465,6 +465,13 @@ impl ToolRegistry {
         }
     }
 
+    /// The files the model read that changed on disk since, by the person, a linter or another
+    /// process, told once each with the lines that changed, as Claude Code 2.1.330 tells them.
+    pub fn changed_on_disk(&self) -> Option<String> {
+        let notes = self.files.as_ref()?.changed_on_disk();
+        (!notes.is_empty()).then(|| notes.join("\n\n"))
+    }
+
     /// Names a tool this client does not offer (`claude -p` has no plan tools): a call to it
     /// fails with Claude Code's message for a disabled tool.
     pub fn disable(&mut self, name: &str) {

@@ -103,6 +103,28 @@ impl Later {
         self.found.extend(served);
     }
 
+    /// The conversation was summarized: the skills told in reminders since the start, those not
+    /// in the listing of the `Skill` tool, are told again.
+    pub(crate) fn summarized(&mut self, start: &[SkillDef]) {
+        let listed = start
+            .iter()
+            .filter(|def| !def.is_conditional())
+            .map(SkillDef::name)
+            .collect::<HashSet<_>>();
+        let retold = self
+            .current(start)
+            .iter()
+            .filter(|def| match def.is_conditional() {
+                true => self.activated.contains(def.name()),
+                false => !listed.contains(def.name()),
+            })
+            .chain(self.found.iter())
+            .filter(|def| self.untold.iter().all(|told| told.name() != def.name()))
+            .cloned()
+            .collect::<Vec<_>>();
+        self.untold.extend(retold);
+    }
+
     /// The skills a reload added that the model has not been told of.
     pub(crate) fn untold(&mut self) -> Vec<SkillDef> {
         std::mem::take(&mut self.untold)

@@ -33,6 +33,63 @@ enum Body {
     },
 }
 
+impl Body {
+    fn of(content: &str) -> Self {
+        match content.len() <= KEEP_CONTENT_BYTES {
+            true => Self::Text(content.into()),
+            false => Self::Digest {
+                len: content.len(),
+                hash: hash(content),
+            },
+        }
+    }
+}
+
+/// The most characters of the changed lines told, as Claude Code.
+const MAX_SNIPPET_CHARS: usize = 8192;
+/// The lines kept around each change, as Claude Code.
+const SNIPPET_CONTEXT: usize = 8;
+
+/// The lines of `new` around what changed from `old`, numbered as Read numbers them; removed
+/// lines are left out. Cut on a line past [`MAX_SNIPPET_CHARS`], saying how many lines were.
+fn changed_lines(old: &str, new: &str) -> String {
+    let diff = similar::TextDiff::from_lines(old, new);
+    let mut lines = Vec::new();
+    for group in diff.grouped_ops(SNIPPET_CONTEXT) {
+        for op in group {
+            for change in diff.iter_changes(&op) {
+                if change.tag() == similar::ChangeTag::Delete {
+                    continue;
+                }
+                let number = change.new_index().map_or(0, |index| index + 1);
+                let text = change.value();
+                lines.push(format!(
+                    "{number}\t{}",
+                    text.strip_suffix('\n').unwrap_or(text)
+                ));
+            }
+        }
+    }
+    let all = lines.join("\n");
+    if all.len() <= MAX_SNIPPET_CHARS {
+        return all;
+    }
+    let mut kept = 0;
+    let mut len = 0;
+    for line in &lines {
+        if len + line.len() + 1 > MAX_SNIPPET_CHARS {
+            break;
+        }
+        len += line.len() + 1;
+        kept += 1;
+    }
+    format!(
+        "{}\n... [{} lines truncated] ...",
+        lines[..kept].join("\n"),
+        lines.len() - kept
+    )
+}
+
 impl Seen {
     /// Whether `current` is what was seen.
     pub fn matches(&self, current: &str) -> bool {
@@ -69,17 +126,10 @@ impl FileState {
         window: Option<(usize, usize)>,
     ) -> Option<Seen> {
         let key = key(path).await;
-        let body = match content.len() <= KEEP_CONTENT_BYTES {
-            true => Body::Text(content.into()),
-            false => Body::Digest {
-                len: content.len(),
-                hash: hash(content),
-            },
-        };
         self.lock().insert(
             key,
             Seen {
-                body,
+                body: Body::of(content),
                 window,
                 shown: true,
             },
@@ -92,6 +142,55 @@ impl FileState {
         for seen in self.lock().values_mut() {
             seen.shown = false;
         }
+    }
+
+    /// The files the conversation still shows that changed on disk since it saw them, each told
+    /// once: what it saw becomes the current content. A file small enough to be kept whole comes
+    /// with the lines that changed, and one whose changes only removed lines is not told.
+    pub fn changed_on_disk(&self) -> Vec<String> {
+        let mut seen: Vec<(PathBuf, Seen)> = self
+            .lock()
+            .iter()
+            .filter(|(_, seen)| seen.shown)
+            .map(|(path, seen)| (path.clone(), seen.clone()))
+            .collect();
+        seen.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut notes = Vec::new();
+        for (path, before) in seen {
+            let Ok(current) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if before.matches(&current) {
+                continue;
+            }
+            let snippet = before.text().map(|old| changed_lines(old, &current));
+            self.lock().insert(
+                path.clone(),
+                Seen {
+                    body: Body::of(&current),
+                    window: before.window,
+                    shown: true,
+                },
+            );
+            let note = format!(
+                "Note: {} changed on disk since you last read it. That's usually deliberate, so \
+                 take it as the current state rather than reverting it; if the change looks \
+                 wrong, say so rather than undoing it yourself \u{2014} otherwise no need to call \
+                 it out.",
+                path.display()
+            );
+            match snippet {
+                Some(snippet) if snippet.is_empty() => {}
+                Some(snippet) => notes.push(format!(
+                    "{note} Here are the relevant changes (shown with line numbers):\n{snippet}"
+                )),
+                None => notes.push(format!(
+                    "{note} The changes are not shown here; use Read if you need the current \
+                     content."
+                )),
+            }
+        }
+        notes
     }
 
     /// Refuses a change to a file that was never read, or that differs from what was read.

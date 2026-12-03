@@ -610,6 +610,14 @@ impl Skills {
         }
     }
 
+    /// The conversation was summarized: the skills that joined since the start are told again
+    /// by the next [`Skills::untold`].
+    pub fn summarized(&self) {
+        if let Some(mut later) = self.later_mut() {
+            later.summarized(&self.defs);
+        }
+    }
+
     /// The listing of the skills a reload added that the model was not told of yet.
     pub fn untold(&self) -> Option<String> {
         let untold = self.later_mut()?.untold();

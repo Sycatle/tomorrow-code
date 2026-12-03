@@ -1223,12 +1223,37 @@ async fn run_session(
 impl Session {
     /// Reads the specs again when a deferred tool joined since they were read. They go after the
     /// cache breakpoint: the cached prefix does not change.
-    fn refresh_specs(&mut self) {
+    ///
+    /// The model is told of the tools that joined or left as inline `tool_addition` and
+    /// `tool_removal` in a system message, where the provider takes them.
+    async fn refresh_specs(&mut self) {
         let version = self.tools.deferred_version();
-        if version != self.specs_version {
-            self.specs_version = version;
-            self.specs = self.tools.shared_specs();
-            self.budget.specs_changed();
+        if version == self.specs_version {
+            return;
+        }
+        self.specs_version = version;
+        let before = std::mem::replace(&mut self.specs, self.tools.shared_specs());
+        self.budget.specs_changed();
+        let names = |specs: &[tmrw_provider::ToolSpec]| {
+            specs
+                .iter()
+                .filter(|spec| spec.defer_loading)
+                .map(|spec| spec.name.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let (old, new) = (names(&before), names(&self.specs));
+        let changes: Vec<_> = new
+            .difference(&old)
+            .cloned()
+            .map(tmrw_provider::ToolChange::Offer)
+            .chain(
+                old.difference(&new)
+                    .cloned()
+                    .map(tmrw_provider::ToolChange::Withdraw),
+            )
+            .collect();
+        if !changes.is_empty() {
+            self.notice(SystemNotice::tools(changes)).await;
         }
     }
 
@@ -1282,7 +1307,7 @@ impl Session {
                 _ => {}
             }
             self.calls += 1;
-            self.refresh_specs();
+            self.refresh_specs().await;
             // The searches of the tree are used up: the tool leaves the request, and the model
             // learns why, once.
             let refusal = self
@@ -1817,6 +1842,10 @@ impl Session {
         }
         // The history is not rewritten when the person changes files: the model learns it here.
         for note in std::mem::take(&mut self.told) {
+            self.notice(SystemNotice::text(note, ClearAt::Never)).await;
+        }
+        // Files the model read and something else changed since, as Claude Code tells them.
+        if let Some(note) = self.tools.changed_on_disk() {
             self.notice(SystemNotice::text(note, ClearAt::Never)).await;
         }
     }

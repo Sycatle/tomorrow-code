@@ -148,6 +148,17 @@ impl PlanReminders {
 }
 
 impl Reminders for PlanReminders {
+    /// The rules told before the summary are gone from the history: the next step tells them
+    /// whole again, as Claude Code does after a compaction.
+    fn summarized(&mut self) {
+        if self.told {
+            self.told = false;
+            self.given = 0;
+            self.prompts = 0;
+            self.exited = false;
+        }
+    }
+
     fn after(&mut self, step: Step<'_>) -> Option<String> {
         if let Step::Prompt(text) = step {
             self.seed.clear();
@@ -164,6 +175,76 @@ impl Reminders for PlanReminders {
         };
         (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
+}
+
+/// Plan mode as a subagent is told of it, in Claude Code's words: once, after its task, when
+/// the mode it runs in is `plan`, and again after a compaction. Its plan file is its own, named
+/// after its task.
+pub struct SubagentPlanReminders {
+    plans: Arc<Plans>,
+    session: String,
+    told: bool,
+}
+
+impl SubagentPlanReminders {
+    pub fn new(plans: Arc<Plans>, session: String) -> Self {
+        Self {
+            plans,
+            session,
+            told: false,
+        }
+    }
+}
+
+impl Reminders for SubagentPlanReminders {
+    fn after(&mut self, step: Step<'_>) -> Option<String> {
+        let Step::Prompt(task) = step else {
+            return None;
+        };
+        if self.told || !self.plans.permissions().planning_in(&self.session) {
+            return None;
+        }
+        self.told = true;
+        let file = self.plans.file(&self.session, prefix(task, SEED_BYTES));
+        Some(subagent(file.as_deref()))
+    }
+
+    fn summarized(&mut self) {
+        self.told = false;
+    }
+}
+
+const SUBAGENT_ACTIVE: &str = "Plan mode is active. The user indicated that they do not want \
+you to execute yet -- you MUST NOT make any edits, run any non-readonly tools (including changing \
+configs or making commits), or otherwise make any changes to the system. This supercedes any \
+other instructions you have received (for example, to make edits).";
+
+/// The rules of the mode for a subagent, with its plan file when it has one.
+fn subagent(file: Option<&Path>) -> String {
+    let Some(file) = file else {
+        return format!(
+            "{SUBAGENT_ACTIVE} Answer the query you were given comprehensively in your final \
+             message, and do not write a plan or anything else to a file."
+        );
+    };
+    let exists = file.is_file();
+    let file = file.display();
+    let info = match exists {
+        true => format!(
+            "A plan file already exists at {file}. You can read it and make incremental edits \
+             using the Edit tool if you need to."
+        ),
+        false => format!(
+            "No plan file exists yet. You should create your plan at {file} using the Write tool \
+             if you need to."
+        ),
+    };
+    format!(
+        "{SUBAGENT_ACTIVE} Instead, you should:\n## Plan File Info:\n{info}\n{BUILD}\nAnswer the \
+         user's query comprehensively, using the AskUserQuestion tool if you need to ask the user \
+         clarifying questions. If you do use the AskUserQuestion, make sure to ask all \
+         clarifying questions you need to fully understand the user's intent before proceeding."
+    )
 }
 
 /// The first `bytes` bytes of `text` at most, cut on a character.

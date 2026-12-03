@@ -75,6 +75,8 @@ pub struct Target {
     pub glob: Glob,
     /// The user's configuration folder, where an agent of `memory: user` keeps its memory.
     pub config_dir: Option<PathBuf>,
+    /// The plan files of the session: a subagent in plan mode has its own.
+    pub plans: Arc<super::planning::Plans>,
     /// `LSP` over the language servers of the plugins; `None` when they declare none.
     pub lsp: Option<Lsp>,
     /// Code Mode: the main conversation's one tool is `REPL`, whose scripts call the others.
@@ -265,6 +267,7 @@ pub fn registry(
         servers: AgentServers::default(),
         worktrees: AgentWorktrees::default(),
         lsp: target.lsp.as_ref().map(Lsp::diagnostics),
+        plans: Some(target.plans),
     });
     // Deferred as in Claude Code: a monitor runs its script as Bash runs a command, in the same
     // sandbox and shells, and changes files as Bash may.
@@ -286,6 +289,7 @@ pub fn registry(
         defaults: SubagentDefaults::default(),
         context: None,
         framing: None,
+        plans: None,
         ..(*host).clone()
     });
     target.judge.install(Subagents::new(
@@ -437,6 +441,8 @@ struct Host {
     worktrees: AgentWorktrees,
     /// The language servers the edits are shown to.
     lsp: Option<LspDiagnostics>,
+    /// The plan files, which a subagent in plan mode is told of.
+    plans: Option<Arc<super::planning::Plans>>,
 }
 
 impl Host {
@@ -618,6 +624,14 @@ impl SubagentHost for Host {
         // The working directory is in the environment block the child opens with.
         let framing = self.framing.as_ref()?;
         Some(framing.subagent_system(model, Opening::Environment))
+    }
+
+    fn reminders(&self, child: &str) -> Option<Box<dyn tmrw_core::Reminders>> {
+        let plans = self.plans.clone()?;
+        Some(Box::new(super::planning::SubagentPlanReminders::new(
+            plans,
+            child.to_owned(),
+        )))
     }
 
     fn memory(&self, agent: &AgentDef) -> Option<String> {

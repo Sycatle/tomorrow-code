@@ -950,6 +950,7 @@ impl Harness {
         let offered = selection.clone();
         let instruction_files = discovery.discovers();
         let heard = hooks::InstructionsHeard::new(guard.hooks(), &instructions);
+        let subagent_plans = plans.clone();
         let reminders: ReminderFactory = Arc::new(move |id: &SessionId, past: &[Recalled]| {
             let mut chain: Vec<Box<dyn tmrw_core::Reminders>> = vec![Box::new(
                 planning::PlanReminders::new(plans.clone(), id.0.clone(), past),
@@ -1031,6 +1032,7 @@ impl Harness {
                 boards: boards.clone(),
                 glob,
                 config_dir: config_dir.clone(),
+                plans: subagent_plans,
                 lsp,
                 code_mode,
             },

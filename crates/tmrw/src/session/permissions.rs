@@ -667,6 +667,11 @@ impl Permissions {
         self.planning.load(Ordering::Relaxed)
     }
 
+    /// Whether the conversation `session`, the main one or a subagent, runs in `plan` mode.
+    pub fn planning_in(&self, session: &str) -> bool {
+        self.read().mode_of(session) == PermissionMode::Plan
+    }
+
     /// Enters plan mode (`EnterPlanMode`), unless the session is in it already.
     pub fn enter_plan(&self) {
         self.write().switch(PermissionMode::Plan);
