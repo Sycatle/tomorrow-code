@@ -111,6 +111,8 @@ struct Shared {
     /// The servers that passed the checks, with the peer to relay permission prompts to.
     admitted: Mutex<HashMap<String, Admitted>>,
     refusals: Mutex<HashMap<String, String>>,
+    /// The last `selection_changed` of the IDE: file and text.
+    selection: Mutex<Option<(String, String)>>,
 }
 
 struct Admitted {
@@ -147,6 +149,7 @@ impl Channels {
                 receiver: Mutex::new(Some(receiver)),
                 admitted: Mutex::default(),
                 refusals: Mutex::default(),
+                selection: Mutex::default(),
             }),
         }
     }
@@ -268,6 +271,10 @@ impl Channels {
 
     /// A custom notification of `server`; the ones that are not of a channel are ignored.
     pub(crate) fn notified(&self, server: &str, notification: &CustomNotification) {
+        if server == crate::ide::SERVER {
+            self.ide_notified(notification);
+            return;
+        }
         if !lock(&self.shared.admitted).contains_key(server) {
             return;
         }
@@ -282,6 +289,44 @@ impl Channels {
             // A full queue drops the message: a channel must not stall the connection.
             let _ = self.shared.sender.try_send(inbound);
         }
+    }
+
+    /// The notifications of the IDE: `at_mentioned` queues an `@path#Lstart-end` reference,
+    /// `selection_changed` keeps the selection. They need no `--channels`.
+    fn ide_notified(&self, notification: &CustomNotification) {
+        let Some(params) = notification.params.as_ref() else {
+            return;
+        };
+        match notification.method.as_str() {
+            "at_mentioned" => {
+                let Some(path) = params["filePath"].as_str() else {
+                    return;
+                };
+                let text = match (params["lineStart"].as_u64(), params["lineEnd"].as_u64()) {
+                    (Some(start), Some(end)) if start != end => {
+                        format!("@{path}#L{}-{}", start + 1, end + 1)
+                    }
+                    (Some(start), _) => format!("@{path}#L{}", start + 1),
+                    _ => format!("@{path}"),
+                };
+                let inbound = Inbound::Message {
+                    server: crate::ide::SERVER.into(),
+                    text,
+                };
+                let _ = self.shared.sender.try_send(inbound);
+            }
+            "selection_changed" => {
+                let file = params["filePath"].as_str().unwrap_or_default().to_string();
+                let text = params["text"].as_str().unwrap_or_default().to_string();
+                *lock(&self.shared.selection) = (!text.is_empty()).then_some((file, text));
+            }
+            _ => {}
+        }
+    }
+
+    /// The text selected in the IDE, with its file, as of the last notification.
+    pub fn ide_selection(&self) -> Option<(String, String)> {
+        lock(&self.shared.selection).clone()
     }
 
     fn check(&self, server: &str) -> Result<(), String> {
