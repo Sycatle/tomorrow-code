@@ -183,7 +183,12 @@ pub(crate) struct SessionHooks {
     /// `prompt_id`: the prompt of the person the session works for; a subagent's is its
     /// parent's.
     prompt: Option<std::sync::Arc<str>>,
+    /// The `Notification` of type `idle_prompt` waiting for the person's next prompt.
+    idle: Option<tokio::task::AbortHandle>,
 }
+
+/// How long the session waits for a prompt before `idle_prompt` hooks hear of it.
+const IDLE_PROMPT_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl SessionHooks {
     pub(crate) fn new(
@@ -200,7 +205,27 @@ impl SessionHooks {
             continuations: 0,
             wakes: 0,
             prompt,
+            idle: None,
         }
+    }
+
+    /// `Notification` of type `idle_prompt`, once the person left the finished turn unanswered
+    /// for a minute; the next prompt cancels it.
+    fn wait_for_prompt(&mut self) {
+        if self.agent.is_some() || !self.hooks.listens(HookEvent::Notification) {
+            return;
+        }
+        let fire = self
+            .fire(HookEvent::Notification)
+            .target("idle_prompt")
+            .field("message", "Claude is waiting for your input")
+            .field("notification_type", "idle_prompt");
+        let hooks = self.hooks.clone();
+        let task = tokio::spawn(async move {
+            tokio::time::sleep(IDLE_PROMPT_AFTER).await;
+            let _ = hooks.fire(fire).await;
+        });
+        self.idle = Some(task.abort_handle());
     }
 
     pub(crate) fn prompt_id(&self) -> Option<&std::sync::Arc<str>> {
@@ -326,6 +351,9 @@ impl SessionHooks {
         prompt: &str,
     ) -> Result<(), (String, PromptStop)> {
         self.prompt = Some(crate::uuid());
+        if let Some(idle) = self.idle.take() {
+            idle.abort();
+        }
         self.continuations = 0;
         self.wakes = 0;
         if !self.hooks.listens(HookEvent::UserPromptSubmit) {
@@ -420,6 +448,7 @@ impl SessionHooks {
             None => HookEvent::Stop,
         };
         if !self.hooks.listens(event) {
+            self.wait_for_prompt();
             return StopVerdict::End;
         }
         let mut fire = self
@@ -443,6 +472,7 @@ impl SessionHooks {
             (None, Some(feedback)) => feedback,
             _ => {
                 self.continuations = 0;
+                self.wait_for_prompt();
                 return StopVerdict::End;
             }
         };
