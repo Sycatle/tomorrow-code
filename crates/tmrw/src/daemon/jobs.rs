@@ -182,7 +182,9 @@ struct Job {
 impl Job {
     fn view(&self) -> Card {
         let mut card = self.card.clone();
-        let lost = self.last_beat.is_some_and(|beat| beat.elapsed() > BEAT_LOST);
+        let lost = self
+            .last_beat
+            .is_some_and(|beat| beat.elapsed() > BEAT_LOST);
         if lost && card.state.running() {
             card.state = JobState::Unresponsive;
         }
@@ -220,7 +222,9 @@ pub struct Jobs {
 
 impl std::fmt::Debug for Jobs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Jobs").field("dir", &self.dir).finish_non_exhaustive()
+        f.debug_struct("Jobs")
+            .field("dir", &self.dir)
+            .finish_non_exhaustive()
     }
 }
 
@@ -400,8 +404,9 @@ impl Jobs {
         if !env.iter().any(|(name, _)| name == "TERM") {
             env.push(("TERM".to_owned(), "xterm-256color".to_owned()));
         }
-        let (pty, mut child) = Pty::spawn(&launch.exe, &launch.argv(), &launch.cwd, &env, START_SIZE)
-            .map_err(|error| refusal(format!("cannot start the session: {error}")))?;
+        let (pty, mut child) =
+            Pty::spawn(&launch.exe, &launch.argv(), &launch.cwd, &env, START_SIZE)
+                .map_err(|error| refusal(format!("cannot start the session: {error}")))?;
         let pid = child.id().unwrap_or_default();
         let ring = Arc::new(Mutex::new(Ring::default()));
         let (output, _) = broadcast::channel(256);
@@ -468,7 +473,10 @@ impl Jobs {
     /// No such session.
     pub fn logs(&self, id: &str) -> Result<String, RpcError> {
         let inner = self.lock();
-        let job = inner.jobs.get(id).ok_or_else(|| refusal("no such session"))?;
+        let job = inner
+            .jobs
+            .get(id)
+            .ok_or_else(|| refusal("no such session"))?;
         let bytes = job.worker.as_ref().map_or_else(Vec::new, |worker| {
             worker
                 .ring
@@ -486,13 +494,21 @@ impl Jobs {
     pub async fn reply(&self, id: &str, text: &str) -> Result<(), RpcError> {
         let pty = {
             let inner = self.lock();
-            let job = inner.jobs.get(id).ok_or_else(|| refusal("no such session"))?;
-            let worker = job.worker.as_ref().ok_or_else(|| refusal("session has exited"))?;
+            let job = inner
+                .jobs
+                .get(id)
+                .ok_or_else(|| refusal("no such session"))?;
+            let worker = job
+                .worker
+                .as_ref()
+                .ok_or_else(|| refusal("session has exited"))?;
             worker.pty.clone()
         };
         let mut bytes = text.replace(['\r', '\n'], " ").into_bytes();
         bytes.push(b'\r');
-        pty.write_all(&bytes).await.map_err(|error| refusal(error.to_string()))
+        pty.write_all(&bytes)
+            .await
+            .map_err(|error| refusal(error.to_string()))
     }
 
     /// Ends the worker of a session; its conversation stays in the journal.
@@ -501,7 +517,10 @@ impl Jobs {
     /// No such session.
     pub fn stop(self: &Arc<Self>, id: &str) -> Result<Card, RpcError> {
         let mut inner = self.lock();
-        let job = inner.jobs.get_mut(id).ok_or_else(|| refusal("no such session"))?;
+        let job = inner
+            .jobs
+            .get_mut(id)
+            .ok_or_else(|| refusal("no such session"))?;
         if let Some(worker) = &job.worker {
             job.stopping = true;
             terminate(worker.pid, self.clone(), id.to_owned());
@@ -522,7 +541,10 @@ impl Jobs {
                 short(id)
             )));
         }
-        let job = inner.jobs.remove(id).ok_or_else(|| refusal("no such session"))?;
+        let job = inner
+            .jobs
+            .remove(id)
+            .ok_or_else(|| refusal("no such session"))?;
         let _ = std::fs::remove_file(self.dir.join(format!("{id}.json")));
         self.broadcast(&mut inner);
         Ok(job.card)
@@ -546,7 +568,12 @@ impl Jobs {
     pub async fn respawn(self: &Arc<Self>, id: &str, exe: PathBuf) -> Result<Card, RpcError> {
         self.stop(id)?;
         for _ in 0..100 {
-            if self.lock().jobs.get(id).is_none_or(|job| job.worker.is_none()) {
+            if self
+                .lock()
+                .jobs
+                .get(id)
+                .is_none_or(|job| job.worker.is_none())
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -571,7 +598,10 @@ impl Jobs {
     /// No such session or it has exited.
     pub fn attach(&self, id: &str, (cols, rows): (u16, u16)) -> Result<Attachment, RpcError> {
         let inner = self.lock();
-        let job = inner.jobs.get(id).ok_or_else(|| refusal("no such session"))?;
+        let job = inner
+            .jobs
+            .get(id)
+            .ok_or_else(|| refusal("no such session"))?;
         let name = short(id);
         let Some(worker) = &job.worker else {
             return Err(refusal(format!(
@@ -769,7 +799,9 @@ fn resolve_in(inner: &Inner, query: &str) -> Result<String, RpcError> {
         .values()
         .map(|job| &job.card)
         .filter(|card| card.kind == Kind::Background)
-        .filter(|card| (hex && card.id.starts_with(&lower)) || card.name.to_lowercase().contains(&lower))
+        .filter(|card| {
+            (hex && card.id.starts_with(&lower)) || card.name.to_lowercase().contains(&lower)
+        })
         .collect();
     found.sort_by(|a, b| a.id.cmp(&b.id));
     match found.as_slice() {
@@ -829,7 +861,9 @@ pub fn plain(bytes: &[u8]) -> String {
                 }
                 Some(']') => {
                     while let Some(next) = chars.next() {
-                        if next == '\u{7}' || (next == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                        if next == '\u{7}'
+                            || (next == '\u{1b}' && chars.next_if_eq(&'\\').is_some())
+                        {
                             break;
                         }
                     }

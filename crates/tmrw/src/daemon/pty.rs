@@ -51,8 +51,10 @@ impl Pty {
         (cols, rows): (u16, u16),
     ) -> io::Result<(Self, tokio::process::Child)> {
         let pair = openpty(&winsize(cols, rows), None).map_err(io::Error::from)?;
-        fcntl(pair.master.as_fd(), FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).map_err(io::Error::from)?;
-        fcntl(pair.master.as_fd(), FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).map_err(io::Error::from)?;
+        fcntl(pair.master.as_fd(), FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC))
+            .map_err(io::Error::from)?;
+        fcntl(pair.master.as_fd(), FcntlArg::F_SETFL(OFlag::O_NONBLOCK))
+            .map_err(io::Error::from)?;
         let mut command = std::process::Command::new(program);
         command
             .args(args)
@@ -73,8 +75,10 @@ impl Pty {
             });
         }
         let child = tokio::process::Command::from(command).spawn()?;
-        let master = Arc::new(// SAFETY: the master is owned by the `AsyncFd` and stays open as long as it lives.
-        unsafe { AsyncFd::register(pair.master) }.map_err(|error| error.into_parts().1)?);
+        let master = Arc::new(
+            // SAFETY: the master is owned by the `AsyncFd` and stays open as long as it lives.
+            unsafe { AsyncFd::register(pair.master) }.map_err(|error| error.into_parts().1)?,
+        );
         Ok((Self { master }, child))
     }
 

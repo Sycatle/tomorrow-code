@@ -788,7 +788,11 @@ impl SessionHost for Switcher {
                 .enable_all()
                 .build()
                 .map_err(|error| error.to_string())?
-                .block_on(crate::daemon::sessions::fork_off(&paths, &id, Some(&prompt)))
+                .block_on(crate::daemon::sessions::fork_off(
+                    &paths,
+                    &id,
+                    Some(&prompt),
+                ))
         })
         .join()
         .map_err(|_| "the fork panicked".to_owned())?

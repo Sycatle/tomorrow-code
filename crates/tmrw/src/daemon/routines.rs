@@ -108,10 +108,14 @@ impl Routines {
                 }
             }
             let now = now_ms();
-            let slept = (now - wall) - i64::try_from(mono.elapsed().as_millis()).unwrap_or(0)
-                > WAKE_GAP_MS;
+            let slept =
+                (now - wall) - i64::try_from(mono.elapsed().as_millis()).unwrap_or(0) > WAKE_GAP_MS;
             let late = planned.is_some_and(|at| now - at > LATE_MS);
-            let reason = if slept || late { "catch_up" } else { "scheduled" };
+            let reason = if slept || late {
+                "catch_up"
+            } else {
+                "scheduled"
+            };
             for fire in scheduler.due(now) {
                 let _ = Self::run(&jobs, &journal, &root, &mut ticks, fire, reason);
             }
@@ -131,7 +135,13 @@ impl Routines {
         if fire.last {
             prompt.push_str("\n\n(This recurring task has expired: this is its last run.)");
         }
-        let title = prompt.lines().next().unwrap_or_default().chars().take(80).collect();
+        let title = prompt
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(80)
+            .collect();
         let mut graph = TaskGraph::open(journal).map_err(|error| error.to_string())?;
         let node = graph
             .add(NewNode {
@@ -149,7 +159,9 @@ impl Routines {
             exe: std::env::current_exe().unwrap_or_default(),
             args: Vec::new(),
             prompt: Some(prompt),
-            env: std::env::vars().filter(|(name, _)| name != "TMRW_JOB_ID").collect(),
+            env: std::env::vars()
+                .filter(|(name, _)| name != "TMRW_JOB_ID")
+                .collect(),
             resume_from: None,
         };
         if let Err(error) = jobs.spawn(launch) {
@@ -170,7 +182,13 @@ impl Routines {
     }
 
     /// Waits for the session to rest or exit, then files the run.
-    async fn follow(jobs: Arc<Jobs>, journal: PathBuf, node: NodeId, session: String, reason: String) {
+    async fn follow(
+        jobs: Arc<Jobs>,
+        journal: PathBuf,
+        node: NodeId,
+        session: String,
+        reason: String,
+    ) {
         let issue = loop {
             sleep(RUN_POLL).await;
             match jobs.list().iter().find(|card| card.id == session) {

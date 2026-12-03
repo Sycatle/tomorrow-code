@@ -28,12 +28,12 @@ use super::Env;
 use super::gray_zone::{Call as JudgedCall, Consulted, GrayZone, Ruling};
 use super::hooks::{CallHooks, ToolHooks, cwd_changed, replaced_output, with_reminders};
 use super::hosts::{HostAnswer, HostQuestions};
+use super::injection::{self, InjectionGuard};
 use super::mode_record::ModeRecord;
 use super::prompt_tool::PromptTool;
 use super::rule_secret::RuleSecret;
 use super::rules::{RuleFile, rule_for, summarize};
 use super::subagent_modes::SubagentModes;
-use super::injection::{self, InjectionGuard};
 use super::untrusted::{self, Exposure};
 use crate::cli::PermissionMode;
 use crate::trust::{Key, Kind, PROJECT_RULES};
@@ -462,7 +462,9 @@ impl Permissions {
     /// Allows `rule` now and in the project's shared `.tmrw/tmrw.jsonc`.
     pub fn keep_in_project(&self, rule: &str) -> Result<(), String> {
         if !Policy::is_rule(rule) {
-            return Err(format!("{rule} is not a permission rule: nothing was saved"));
+            return Err(format!(
+                "{rule} is not a permission rule: nothing was saved"
+            ));
         }
         self.write()
             .policy
@@ -1302,7 +1304,8 @@ impl Permissions {
                     self.audience.can_ask(),
                     self.mode() == PermissionMode::Auto && !self.injection_marked(),
                 )
-                .await {
+                .await
+            {
                 Consulted::Ruled(ruling, event) => {
                     security.extend(event);
                     Some(ruling)

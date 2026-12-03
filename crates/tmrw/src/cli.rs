@@ -58,7 +58,13 @@ pub struct Cli {
     /// through the `StructuredOutput` tool and the result carries it in `structured_output`
     /// Image files sent with the prompt, as `codex -i` (5 MB each, refused by a model that does
     /// not read images)
-    #[arg(short = 'i', long, value_name = "FILE", value_delimiter = ',', global = true)]
+    #[arg(
+        short = 'i',
+        long,
+        value_name = "FILE",
+        value_delimiter = ',',
+        global = true
+    )]
     pub image: Vec<PathBuf>,
 
     /// `exec`: print the events of `codex exec --json` as JSON lines

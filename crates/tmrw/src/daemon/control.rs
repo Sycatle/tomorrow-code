@@ -68,8 +68,8 @@ impl Control {
         let mut next_id = 1u64;
         let mut send = |method: &str, params: Value| {
             next_id += 1;
-            let mut line = serde_json::to_vec(&Request::new(next_id, method, params))
-                .unwrap_or_default();
+            let mut line =
+                serde_json::to_vec(&Request::new(next_id, method, params)).unwrap_or_default();
             line.push(b'\n');
             line
         };
@@ -82,7 +82,10 @@ impl Control {
                 "pid": std::process::id(),
             })
         };
-        let first = send(protocol::JOB_STATE, state_line(&changes.borrow_and_update()));
+        let first = send(
+            protocol::JOB_STATE,
+            state_line(&changes.borrow_and_update()),
+        );
         if write.write_all(&first).await.is_err() {
             return;
         }

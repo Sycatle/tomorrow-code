@@ -398,31 +398,46 @@ async fn run() -> ExitCode {
             let code = args.run(dirs.data(), &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
-        Some(Command::Attach(args)) => daemon_command(|_, paths| async move {
-            tmrw::daemon::attach::run(&paths, args, &mut io::stdout(), &mut io::stderr()).await
-        })
-        .await,
-        Some(Command::Logs(args)) => daemon_command(|_, paths| async move {
-            tmrw::daemon::sessions::logs(&paths, args, &mut io::stdout(), &mut io::stderr()).await
-        })
-        .await,
-        Some(Command::Stop(args)) => daemon_command(|_, paths| async move {
-            tmrw::daemon::sessions::stop(&paths, args, &mut io::stdout(), &mut io::stderr()).await
-        })
-        .await,
-        Some(Command::Rm(args)) => daemon_command(|_, paths| async move {
-            tmrw::daemon::sessions::remove(&paths, args, &mut io::stdout(), &mut io::stderr()).await
-        })
-        .await,
-        Some(Command::Respawn(args)) => daemon_command(|_, paths| async move {
-            tmrw::daemon::sessions::respawn(&paths, args, &mut io::stdout(), &mut io::stderr())
-                .await
-        })
-        .await,
-        Some(Command::Agents(args)) => daemon_command(|dirs, paths| async move {
-            tmrw::daemon::sessions::agents(&paths, &dirs, args, &mut io::stdout()).await
-        })
-        .await,
+        Some(Command::Attach(args)) => {
+            daemon_command(|_, paths| async move {
+                tmrw::daemon::attach::run(&paths, args, &mut io::stdout(), &mut io::stderr()).await
+            })
+            .await
+        }
+        Some(Command::Logs(args)) => {
+            daemon_command(|_, paths| async move {
+                tmrw::daemon::sessions::logs(&paths, args, &mut io::stdout(), &mut io::stderr())
+                    .await
+            })
+            .await
+        }
+        Some(Command::Stop(args)) => {
+            daemon_command(|_, paths| async move {
+                tmrw::daemon::sessions::stop(&paths, args, &mut io::stdout(), &mut io::stderr())
+                    .await
+            })
+            .await
+        }
+        Some(Command::Rm(args)) => {
+            daemon_command(|_, paths| async move {
+                tmrw::daemon::sessions::remove(&paths, args, &mut io::stdout(), &mut io::stderr())
+                    .await
+            })
+            .await
+        }
+        Some(Command::Respawn(args)) => {
+            daemon_command(|_, paths| async move {
+                tmrw::daemon::sessions::respawn(&paths, args, &mut io::stdout(), &mut io::stderr())
+                    .await
+            })
+            .await
+        }
+        Some(Command::Agents(args)) => {
+            daemon_command(|dirs, paths| async move {
+                tmrw::daemon::sessions::agents(&paths, &dirs, args, &mut io::stdout()).await
+            })
+            .await
+        }
         Some(Command::Serve(_)) => serve(cli).await,
         Some(Command::Exec(args)) => session(cli.exec(args)).await,
         Some(Command::Review(args)) => session(cli.review(&args)).await,
@@ -433,8 +448,13 @@ async fn run() -> ExitCode {
         },
         None if cli.bg => {
             daemon_command(|_, paths| async move {
-                tmrw::daemon::sessions::background(&cli, &paths, &mut io::stdout(), &mut io::stderr())
-                    .await
+                tmrw::daemon::sessions::background(
+                    &cli,
+                    &paths,
+                    &mut io::stdout(),
+                    &mut io::stderr(),
+                )
+                .await
             })
             .await
         }

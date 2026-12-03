@@ -67,7 +67,8 @@ impl FewerPrompts {
 
     fn listing(proposals: &[(String, usize)]) -> String {
         if proposals.is_empty() {
-            return "No read-only command or MCP call of this project asks for approval.".to_owned();
+            return "No read-only command or MCP call of this project asks for approval."
+                .to_owned();
         }
         let mut lines = vec![
             "Read-only calls of this project that ask for approval, most used first:".to_owned(),

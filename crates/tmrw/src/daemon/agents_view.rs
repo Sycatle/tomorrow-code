@@ -31,14 +31,19 @@ impl Host<'_> {
             exe: std::env::current_exe().map_err(|error| error.to_string())?,
             args: self.args.worker_options(),
             prompt: Some(prompt),
-            env: std::env::vars().filter(|(name, _)| name != "TMRW_JOB_ID").collect(),
+            env: std::env::vars()
+                .filter(|(name, _)| name != "TMRW_JOB_ID")
+                .collect(),
             resume_from: None,
         };
         let card = client
             .call(protocol::JOB_SPAWN, json!(launch))
             .await
             .map_err(|error| error.to_string())?;
-        Ok(format!("Started {}", short(card["id"].as_str().unwrap_or_default())))
+        Ok(format!(
+            "Started {}",
+            short(card["id"].as_str().unwrap_or_default())
+        ))
     }
 }
 
@@ -80,10 +85,19 @@ impl AgentsHost for Host<'_> {
                     &mut std::io::sink(),
                 )
                 .await;
-                if code == 0 { String::new() } else { "Could not attach to this session".to_owned() }
+                if code == 0 {
+                    String::new()
+                } else {
+                    "Could not attach to this session".to_owned()
+                }
             }
             AgentsAction::Reply(id, text) => done(
-                call(self.paths, protocol::JOB_REPLY, json!({ "target": id, "text": text })).await,
+                call(
+                    self.paths,
+                    protocol::JOB_REPLY,
+                    json!({ "target": id, "text": text }),
+                )
+                .await,
                 format!("Sent to {}", short(&id)),
             ),
             AgentsAction::New(prompt) => self.start(prompt).await.unwrap_or_else(|message| message),
@@ -102,7 +116,11 @@ impl AgentsHost for Host<'_> {
 /// Opens the view of the sessions until the person quits.
 pub(super) async fn run(paths: &DaemonPaths, dirs: &tmrw_config::Dirs, args: AgentsArgs) -> i32 {
     let mut host = Host { paths, dirs, args };
-    let now = || SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs());
+    let now = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs())
+    };
     match tmrw_tui::run_agents(&mut host, tmrw_tui::Theme::default(), now).await {
         Ok(()) => 0,
         Err(error) => {

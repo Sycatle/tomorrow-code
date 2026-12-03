@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tmrw_sandbox::Worktree;
 use tmrw_tools::KeptWorktree;
-use tmrw_worktree::{Made, Request, Worktrees, WorktreeSettings};
+use tmrw_worktree::{Made, Request, WorktreeSettings, Worktrees};
 
 pub(super) use tmrw_worktree::{WORKTREES, git};
 
@@ -153,7 +153,9 @@ impl AgentWorktrees {
 
     /// Where the subagent `child` works, if it has a worktree.
     pub(crate) fn path_of(&self, child: &str) -> Option<PathBuf> {
-        self.lock().get(child).map(|worktree| worktree.made.path.clone())
+        self.lock()
+            .get(child)
+            .map(|worktree| worktree.made.path.clone())
     }
 
     /// The subagent `child` finished its task: its worktree goes, or stays when it changed it.
@@ -188,9 +190,9 @@ impl AgentWorktrees {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use crate::cli::PermissionMode;
     use crate::session::Audience;
+    use std::path::Path;
 
     const CHILD: &str = "0123abcd-4567-89ef-0123-456789abcdef";
 

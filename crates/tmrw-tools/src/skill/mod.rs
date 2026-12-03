@@ -34,6 +34,64 @@ pub use turn::{SkillTurns, Steering, TurnGrants};
 /// Claude Code cuts the listing of a skill (`description` and `when_to_use`) at this length.
 const MAX_LISTING_CHARS: usize = 1_536;
 
+/// How Claude Code bounds the listing of the skills: each description is cut at `max_desc`
+/// characters, and the whole listing takes at most `budget` characters (a fraction of the
+/// context window), its descriptions shortened evenly when it goes past, which the listing says.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ListingLimits {
+    max_desc: usize,
+    budget: usize,
+}
+
+impl Default for ListingLimits {
+    fn default() -> Self {
+        Self::new(None, None, 200_000)
+    }
+}
+
+impl ListingLimits {
+    /// The Claude Code defaults: 1536 characters, 1 % of the window at 4 characters a token.
+    pub fn new(max_desc: Option<usize>, fraction: Option<f64>, window_tokens: u64) -> Self {
+        let fraction = fraction.filter(|f| *f > 0.0).unwrap_or(0.01);
+        Self {
+            max_desc: max_desc.unwrap_or(MAX_LISTING_CHARS),
+            budget: (window_tokens as f64 * 4.0 * fraction) as usize,
+        }
+    }
+
+    fn fit(&self, lines: Vec<String>) -> String {
+        let cut = |line: &str, max: usize| match line.split_once(": ") {
+            Some((name, desc)) if desc.chars().count() > max => {
+                let kept = desc.chars().take(max.saturating_sub(1)).collect::<String>();
+                format!("{name}: {}…", kept.trim_end())
+            }
+            _ => line.to_owned(),
+        };
+        let lines = lines
+            .iter()
+            .map(|line| cut(line, self.max_desc))
+            .collect::<Vec<_>>();
+        let total = lines.iter().map(|l| l.chars().count() + 1).sum::<usize>();
+        if total <= self.budget || lines.is_empty() {
+            return lines.join("\n");
+        }
+        let overhead = lines
+            .iter()
+            .map(|l| {
+                l.split_once(": ")
+                    .map_or(l.len(), |(n, _)| n.chars().count() + 3)
+            })
+            .sum::<usize>();
+        let each = self.budget.saturating_sub(overhead) / lines.len();
+        let mut shortened = lines
+            .iter()
+            .map(|line| cut(line, each.max(20)))
+            .collect::<Vec<_>>();
+        shortened.push("(Descriptions were shortened to fit the skill listing budget.)".into());
+        shortened.join("\n")
+    }
+}
+
 /// What a definition is: a skill folder, whose instructions refer to the files beside its
 /// `SKILL.md`, or a command file, which has no folder of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -448,6 +506,8 @@ impl ExtensionRoots {
 pub struct Skills {
     /// Sorted by name: the listing is part of the tool description, the same from run to run.
     defs: Arc<Vec<SkillDef>>,
+    /// What the listing keeps of each description, and the characters it may take in all.
+    limits: ListingLimits,
     /// The skills that join the session as it touches files: none join the empty list of
     /// `--disable-slash-commands`.
     later: Option<Arc<RwLock<arrivals::Later>>>,
@@ -509,6 +569,7 @@ impl Skills {
             defs: Arc::new(kept),
             later: Some(Arc::default()),
             overrides: Arc::default(),
+            limits: ListingLimits::default(),
             bundled_off: false,
         }
     }
@@ -537,6 +598,12 @@ impl Skills {
         self.overrides.set(name, visibility);
     }
 
+    /// The same skills, listed within `limits` (`skillListingMaxDescChars`,
+    /// `skillListingBudgetFraction`).
+    pub fn with_listing_limits(self, limits: ListingLimits) -> Self {
+        Self { limits, ..self }
+    }
+
     /// The same skills, shown as the `skillOverrides` of the settings say.
     pub fn with_overrides(self, overrides: SkillOverrides) -> Self {
         Self {
@@ -563,10 +630,11 @@ impl Skills {
 
     /// The listing of the `Skill` tool: those available from the start the model may load.
     pub(crate) fn listing(&self) -> String {
-        self.at_start()
+        let lines = self
+            .at_start()
             .filter_map(|def| self.overrides.line(def))
-            .collect::<Vec<_>>()
-            .join("\n")
+            .collect::<Vec<_>>();
+        self.limits.fit(lines)
     }
 
     /// The definition named `name`, or that answers to it, when it is available.

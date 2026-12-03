@@ -12,7 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::json;
 use tmrw_core::WorkEvent;
 use tmrw_store::{Journal, ObservedTicket, TicketObservation};
-use tmrw_work::{BacklogFile, GithubSource, Snapshot, Sync, Ticket, TicketRef, TicketSource, TicketState};
+use tmrw_work::{
+    BacklogFile, GithubSource, Snapshot, Sync, Ticket, TicketRef, TicketSource, TicketState,
+};
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
@@ -170,7 +172,12 @@ impl Synchroniser {
         let mut backlog = BacklogFile::locate(&self.root, None);
         if let (Some(file), Ok(journal)) = (backlog.as_mut(), Journal::open(&self.journal)) {
             let id = TicketSource::id(file).to_owned();
-            file.remember(remembered(&journal, &id).iter().filter_map(ticket).collect());
+            file.remember(
+                remembered(&journal, &id)
+                    .iter()
+                    .filter_map(ticket)
+                    .collect(),
+            );
         }
         let mut github = self.github.clone().map(GithubSource::new);
         let mut memories: HashMap<String, Memory> = HashMap::new();
@@ -199,7 +206,10 @@ impl Synchroniser {
             Ok(snapshot) => {
                 let memory = memories.entry(id.clone()).or_default();
                 record(&self.journal, &id, &snapshot, memory).unwrap_or_else(|message| {
-                    vec![WorkEvent::SyncFailed { source: id, message }]
+                    vec![WorkEvent::SyncFailed {
+                        source: id,
+                        message,
+                    }]
                 })
             }
             Err(error) => vec![WorkEvent::SyncFailed {
@@ -259,7 +269,11 @@ fn record(
         .iter()
         .map(|objective| objective.name().to_owned())
         .collect();
-    if memory.objectives.as_ref().is_some_and(|before| *before != objectives) {
+    if memory
+        .objectives
+        .as_ref()
+        .is_some_and(|before| *before != objectives)
+    {
         events.push(WorkEvent::ObjectivesChanged {
             source: source.to_owned(),
             objectives: objectives.clone(),

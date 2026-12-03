@@ -74,7 +74,11 @@ impl Notifier for SessionNotifier {
         })
     }
 
-    fn send_file(&self, path: &str, message: Option<&str>) -> BoxFuture<'_, Result<String, String>> {
+    fn send_file(
+        &self,
+        path: &str,
+        message: Option<&str>,
+    ) -> BoxFuture<'_, Result<String, String>> {
         let path = path.to_owned();
         let message = message.map(str::to_owned);
         Box::pin(async move {

@@ -312,9 +312,9 @@ async fn hand_over(leaving: &tmrw_tui::Leaving, prompt: Option<&str>) {
         (Exit::Background, Some(paths)) => {
             match crate::daemon::sessions::hand_off(paths, &leaving.session, prompt, true).await {
                 Ok(done) => attached = done,
-                Err(message) => eprintln!(
-                    "Error: ended instead of moving to the background: {message}"
-                ),
+                Err(message) => {
+                    eprintln!("Error: ended instead of moving to the background: {message}")
+                }
             }
             if attached {
                 eprintln!(

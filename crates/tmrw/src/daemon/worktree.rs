@@ -5,7 +5,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn git(cwd: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git").arg("-C").arg(cwd).args(args).output().ok()?;
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .output()
+        .ok()?;
     output
         .status
         .success()
@@ -27,8 +32,11 @@ pub fn check(cwd: &Path, discard_unpushed: bool, force: bool) -> Result<Option<P
         ));
     }
     if !discard_unpushed
-        && git(cwd, &["log", "--branches", "--not", "--remotes", "--oneline"])
-            .is_none_or(|log| !log.is_empty())
+        && git(
+            cwd,
+            &["log", "--branches", "--not", "--remotes", "--oneline"],
+        )
+        .is_none_or(|log| !log.is_empty())
     {
         return Err(format!(
             "the worktree {} has commits that are not pushed. Use --discard-unpushed to remove it anyway.",
@@ -40,8 +48,11 @@ pub fn check(cwd: &Path, discard_unpushed: bool, force: bool) -> Result<Option<P
 
 /// Removes a worktree `check` accepted.
 pub fn remove(worktree: &Path) -> Result<(), String> {
-    let common = git(worktree, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .ok_or_else(|| "cannot find the repository of the worktree".to_owned())?;
+    let common = git(
+        worktree,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .ok_or_else(|| "cannot find the repository of the worktree".to_owned())?;
     let output = Command::new("git")
         .arg(format!("--git-dir={common}"))
         .args(["worktree", "remove", "--force"])

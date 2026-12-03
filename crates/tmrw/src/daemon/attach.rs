@@ -49,11 +49,17 @@ pub async fn run(
     let card = &answer["card"];
     let id = card["id"].as_str().unwrap_or_default().to_owned();
     if std::env::var("TMRW_JOB_ID").is_ok_and(|own| own == id) {
-        let _ = writeln!(err, "Error: a session cannot be opened from its own commands.");
+        let _ = writeln!(
+            err,
+            "Error: a session cannot be opened from its own commands."
+        );
         return 1;
     }
     if card["state"] == "starting" {
-        let _ = writeln!(err, "Session is starting, showing its transcript until then");
+        let _ = writeln!(
+            err,
+            "Session is starting, showing its transcript until then"
+        );
     }
     let _ = writeln!(
         err,
@@ -94,7 +100,10 @@ pub async fn run(
     drop(raw);
     let short = short(&id);
     let _ = if detached {
-        writeln!(out, "\nDetached. The session keeps running: tmrw attach {short}")
+        writeln!(
+            out,
+            "\nDetached. The session keeps running: tmrw attach {short}"
+        )
     } else {
         writeln!(
             out,

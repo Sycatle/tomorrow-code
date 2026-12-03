@@ -2,8 +2,8 @@
 //! by a lock, and is driven by JSON-RPC on a 0600 Unix socket that only its uid may use.
 
 mod agents_view;
-mod autonomy;
 pub mod attach;
+mod autonomy;
 mod client;
 pub mod control;
 pub mod jobs;
@@ -121,9 +121,10 @@ impl DaemonPaths {
 
     /// The last visit of each client, written by the daemon alone: beside the lock.
     pub(crate) fn visits(&self) -> PathBuf {
-        self.lock
-            .parent()
-            .map_or_else(|| PathBuf::from("visits.json"), |dir| dir.join("visits.json"))
+        self.lock.parent().map_or_else(
+            || PathBuf::from("visits.json"),
+            |dir| dir.join("visits.json"),
+        )
     }
 
     /// The cards of the background sessions, written by the daemon alone: beside the lock.

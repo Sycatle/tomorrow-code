@@ -4,6 +4,7 @@
 //! [`ApplyPatch`], which the GPT family uses in place of Edit and Write, share one [`FileState`]
 //! per session.
 
+mod advisor;
 mod agent_memory;
 mod agent_runs;
 mod announcer;
@@ -26,6 +27,7 @@ mod lsp;
 mod media;
 mod monitor;
 mod notebook;
+mod notify;
 mod output_cap;
 mod outputs;
 mod plugin;
@@ -37,7 +39,6 @@ mod report_findings;
 mod request_effort;
 mod review;
 pub mod security;
-mod notify;
 mod send_message;
 mod shadow;
 mod shell;
@@ -50,7 +51,6 @@ mod tool_search;
 mod walk;
 mod webfetch;
 mod websearch;
-mod advisor;
 mod workdir;
 mod write;
 mod yaml;
@@ -66,6 +66,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tmrw_provider::{ToolContent, ToolSpec, ToolSpecs};
 
+pub use advisor::Advisor;
 pub use agent_memory::MemoryScope;
 pub use agent_runs::{StopCause, StoppedBy, SubagentEnd};
 pub use announcer::DeferredAnnouncer;
@@ -89,27 +90,27 @@ pub use list_agents::{Delivery, ListAgents, PeerRow, Peers};
 pub use lsp::{Lsp, LspDiagnostics, LspServerConfig, LspShown};
 pub use monitor::Monitor;
 pub use notebook::NotebookEdit;
+pub use notify::{Notifier, PushNotification, SendUserFile};
 pub use outputs::{OutputArchive, OutputShelf, SHELF};
 pub use plugin::{PluginFolders, PluginParts, PluginVars};
 pub use progress::{PROGRESS, ProgressSink, TAIL_LINES};
 pub use read::Read;
 pub use refusal::Refusal;
 pub use repl::{PART_CHARS as REPL_PART_CHARS, Repl, ReplTools};
-pub use request_effort::{EffortRequest, RequestEffort};
 pub use report_findings::{
     Finding, FindingSeverity, Findings, FixOutcome, ReportFindings, ReviewLevel, Verdict,
 };
+pub use request_effort::{EffortRequest, RequestEffort};
 pub use review::{ReviewedFile, ReviewedHunk, TurnReview};
 pub use security::{DeferredCall, SecurityEvent};
-pub use notify::{Notifier, PushNotification, SendUserFile};
 pub use send_message::SendMessage;
 pub use shadow::{ShadowError, ShadowRepo, ShadowTree};
 pub use shell::{Shells, TaskStop};
 pub use skill::bundled;
 pub use skill::{
-    Expansion, ExtensionRoots, ForkedSkill, Form, InjectionFailure, Injector, Invoker, LoadedSkill,
-    Origin, Preloaded, Preloads, Reloaded, Skill, SkillDef, SkillOverrides, SkillTurns, Skills,
-    Steering, TurnGrants, Visibility,
+    Expansion, ExtensionRoots, ForkedSkill, Form, InjectionFailure, Injector, Invoker,
+    ListingLimits, LoadedSkill, Origin, Preloaded, Preloads, Reloaded, Skill, SkillDef,
+    SkillOverrides, SkillTurns, Skills, Steering, TurnGrants, Visibility,
 };
 pub use structured_output::StructuredOutput;
 pub use task::{
@@ -124,7 +125,6 @@ pub use tasks::{
 pub use tmrw_sandbox::{EnvScrub, MemoryCap, ProcessClass};
 pub use todo::{Todo, TodoList, TodoStatus, TodoWrite};
 pub use tool_search::ToolSearch;
-pub use advisor::Advisor;
 pub use webfetch::WebFetch;
 pub use websearch::{SearchBudget, WebSearch};
 pub use workdir::WorkingDirs;

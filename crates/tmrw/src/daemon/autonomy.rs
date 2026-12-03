@@ -95,13 +95,18 @@ impl Executor {
             let result = match (node.state, card) {
                 (NodeState::Running, None) => self.launch(&node),
                 (NodeState::Running, Some(card)) => self.follow(&node, card),
-                (_, Some(card)) if !matches!(card.state, JobState::Unresponsive | JobState::Exited) => {
+                (_, Some(card))
+                    if !matches!(card.state, JobState::Unresponsive | JobState::Exited) =>
+                {
                     self.resume(&node)
                 }
                 _ => Ok(()),
             };
             if let Err(error) = result {
-                self.publish(&Event::TaskParked { node: node.id.0, reason: error.to_string() });
+                self.publish(&Event::TaskParked {
+                    node: node.id.0,
+                    reason: error.to_string(),
+                });
             }
         }
     }
@@ -117,16 +122,26 @@ impl Executor {
                     TaskRun {
                         node: node.id,
                         session_id: card.id.clone(),
-                        issue: if success { "exited".to_owned() } else { "crash loop".to_owned() },
+                        issue: if success {
+                            "exited".to_owned()
+                        } else {
+                            "crash loop".to_owned()
+                        },
                         cost_micro_usd: None,
                         proofs: vec![],
                     },
                 )?;
-                self.publish(&Event::TaskFinished { node: node.id.0, success });
+                self.publish(&Event::TaskFinished {
+                    node: node.id.0,
+                    success,
+                });
             }
             JobState::Unresponsive => {
                 self.graph.park(node.id)?;
-                self.publish(&Event::TaskParked { node: node.id.0, reason: "no heartbeat".to_owned() });
+                self.publish(&Event::TaskParked {
+                    node: node.id.0,
+                    reason: "no heartbeat".to_owned(),
+                });
             }
             _ => {}
         }
@@ -150,7 +165,8 @@ impl Executor {
             .filter(|node| node.kind == NodeKind::Pr)
             .cloned()
             .collect();
-        self.waits.retain(|id, _| ready.iter().any(|node| node.id == *id));
+        self.waits
+            .retain(|id, _| ready.iter().any(|node| node.id == *id));
         for node in ready {
             if let Err(wait) = self.admission.admit(running, load) {
                 self.waits.insert(node.id, wait.to_string());
@@ -186,15 +202,23 @@ impl Executor {
                 .flat_map(|ticket| ["--ticket".to_owned(), ticket.clone()])
                 .collect(),
             prompt: Some(node.title.clone()),
-            env: std::env::vars().filter(|(name, _)| name != "TMRW_JOB_ID").collect(),
+            env: std::env::vars()
+                .filter(|(name, _)| name != "TMRW_JOB_ID")
+                .collect(),
             resume_from: None,
         };
         if let Err(error) = self.jobs.spawn(launch) {
-            self.publish(&Event::TaskParked { node: node.id.0, reason: error.message().to_owned() });
+            self.publish(&Event::TaskParked {
+                node: node.id.0,
+                reason: error.message().to_owned(),
+            });
             return Ok(());
         }
         self.graph.start(node.id, &id, None, None)?;
-        self.publish(&Event::TaskStarted { node: node.id.0, session_id: SessionId(id) });
+        self.publish(&Event::TaskStarted {
+            node: node.id.0,
+            session_id: SessionId(id),
+        });
         Ok(())
     }
 }
@@ -209,7 +233,11 @@ fn sample(root: &std::path::Path, registry: &AccountRegistry) -> Load {
     let windows = registry
         .load()
         .ok()
-        .and_then(|loaded| loaded.default_of(PACED_PROVIDER).and_then(|account| account.quota.clone()))
+        .and_then(|loaded| {
+            loaded
+                .default_of(PACED_PROVIDER)
+                .and_then(|account| account.quota.clone())
+        })
         .map(|quota| WindowPace::of(&quota, now))
         .unwrap_or_default();
     Load {

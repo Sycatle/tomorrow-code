@@ -133,7 +133,14 @@ impl SessionWorktrees {
                 match existing {
                     Some((root, git_dir, path)) => {
                         let base = git(&path, &["rev-parse", "HEAD"]).await.ok();
-                        (root.clone(), git_dir.clone(), path, Some(branch), base, "Resumed")
+                        (
+                            root.clone(),
+                            git_dir.clone(),
+                            path,
+                            Some(branch),
+                            base,
+                            "Resumed",
+                        )
                     }
                     None => {
                         let made = self
@@ -149,7 +156,14 @@ impl SessionWorktrees {
                             })
                             .await?;
                         let git_dir = made.git_dir.unwrap_or_else(|| made.path.join(".git"));
-                        (made.root, git_dir, made.path, made.branch, made.base, "Created")
+                        (
+                            made.root,
+                            git_dir,
+                            made.path,
+                            made.branch,
+                            made.base,
+                            "Created",
+                        )
                     }
                 }
             }

@@ -96,11 +96,10 @@ impl Hosted {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let managed = std::fs::read_to_string(
-            tmrw_context::managed_dir().join("managed-settings.json"),
-        )
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        let managed =
+            std::fs::read_to_string(tmrw_context::managed_dir().join("managed-settings.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok());
         InboundPolicy::read(&files, managed.as_ref())
     }
 
@@ -317,7 +316,10 @@ impl PeerHost {
             }
             Verdict::Refuse(why) => Response::error(
                 request.id,
-                RpcError::refused("EREFUSED", format!("{} refused the message: {why}", card.name())),
+                RpcError::refused(
+                    "EREFUSED",
+                    format!("{} refused the message: {why}", card.name()),
+                ),
             ),
         }
     }
@@ -378,7 +380,11 @@ impl tmrw_tools::Peers for PeerRoster {
                 |card| card.name().to_owned(),
             );
             let mode = sender.as_ref().map_or("", |card| card.permission_mode());
-            deliver(&card, &CrossSessionMessage::new(from, text).sent_by(&own, mode)).await
+            deliver(
+                &card,
+                &CrossSessionMessage::new(from, text).sent_by(&own, mode),
+            )
+            .await
         })
     }
 }

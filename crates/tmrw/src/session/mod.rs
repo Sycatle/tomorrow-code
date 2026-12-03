@@ -18,6 +18,7 @@ pub(crate) mod code_mode;
 mod commands;
 mod effort_settings;
 mod elicitation_hooks;
+mod fewer_prompts;
 mod file_watch;
 mod gray_zone;
 mod hook_mcp;
@@ -30,7 +31,6 @@ mod memory;
 mod message_display;
 mod mode_record;
 mod output_style;
-mod fewer_prompts;
 mod permission_rules;
 mod permissions;
 mod plan;
@@ -38,6 +38,7 @@ mod planning;
 mod plugins;
 mod reasoning_settings;
 pub use plugins::PluginHome;
+mod injection;
 mod prompt_history;
 mod prompt_tool;
 mod reminders;
@@ -53,7 +54,6 @@ mod subagents;
 mod switcher;
 mod titles;
 mod transcripts;
-mod injection;
 mod untrusted;
 mod worktree;
 
@@ -498,11 +498,17 @@ impl Harness {
         if options.disable_slash_commands() || !discovery.customizes() {
             extensions.skills = Skills::default();
         }
-        extensions.skills = std::mem::take(&mut extensions.skills).with_overrides(skill_overrides(
-            &project_root,
-            config_dir.as_deref(),
-            options.layers(),
-        ));
+        extensions.skills = std::mem::take(&mut extensions.skills)
+            .with_overrides(skill_overrides(
+                &project_root,
+                config_dir.as_deref(),
+                options.layers(),
+            ))
+            .with_listing_limits(listing_limits(
+                &project_root,
+                config_dir.as_deref(),
+                options.layers(),
+            ));
         let project_root = permissions.project_root();
         let instructions = {
             // The instructions read the user's directories from the least specific.
@@ -773,7 +779,8 @@ impl Harness {
             gray_zone::GrayZone::configured(user_settings.as_ref(), &judge_vars, Arc::new(small));
         warnings.extend(judge_warnings);
         permissions.judge_with(zone.journaled(Arc::new(writer.clone())));
-        if let Some(guard) = injection::InjectionGuard::configured(user_settings.as_ref(), &judge_vars)
+        if let Some(guard) =
+            injection::InjectionGuard::configured(user_settings.as_ref(), &judge_vars)
         {
             permissions.guard_injection_with(guard);
         }
@@ -1667,6 +1674,33 @@ fn skill_overrides(
         settings
             .iter()
             .filter_map(|settings| settings.get("skillOverrides")),
+    )
+}
+
+/// `skillListingMaxDescChars` and `skillListingBudgetFraction` of the settings, the most specific
+/// file first; the budget counts on a window of 200 000 tokens.
+fn listing_limits(
+    root: &Path,
+    config_dir: Option<&Path>,
+    layers: &tmrw_policy::SettingLayers,
+) -> tmrw_tools::ListingLimits {
+    let Some(config_dir) = config_dir else {
+        return tmrw_tools::ListingLimits::default();
+    };
+    let found = layers.apply(tmrw_policy::SettingsFiles::read(root, config_dir));
+    let settings = found
+        .files()
+        .iter()
+        .rev()
+        .filter_map(|file| serde_json::from_str::<serde_json::Value>(file.json()).ok())
+        .collect::<Vec<_>>();
+    let first = |key: &str| settings.iter().find_map(|settings| settings.get(key));
+    tmrw_tools::ListingLimits::new(
+        first("skillListingMaxDescChars")
+            .and_then(serde_json::Value::as_u64)
+            .map(|n| n as usize),
+        first("skillListingBudgetFraction").and_then(serde_json::Value::as_f64),
+        200_000,
     )
 }
 

@@ -96,8 +96,16 @@ impl AgentsArgs {
                 options.push(format!("{flag}={value}"));
             }
         }
-        options.extend(self.add_dir.iter().map(|dir| format!("--add-dir={}", dir.display())));
-        options.extend(self.mcp_config.iter().map(|config| format!("--mcp-config={config}")));
+        options.extend(
+            self.add_dir
+                .iter()
+                .map(|dir| format!("--add-dir={}", dir.display())),
+        );
+        options.extend(
+            self.mcp_config
+                .iter()
+                .map(|config| format!("--mcp-config={config}")),
+        );
         options
     }
 }
@@ -139,16 +147,24 @@ async fn checked(mut client: Client) -> Result<Client, String> {
 }
 
 /// A call to a daemon that must be running already.
-pub(super) async fn call(paths: &DaemonPaths, method: &str, params: Value) -> Result<Value, String> {
+pub(super) async fn call(
+    paths: &DaemonPaths,
+    method: &str,
+    params: Value,
+) -> Result<Value, String> {
     let mut client = Client::connect(paths.socket())
         .await
         .map_err(|error| match error {
             CallError::NotRunning => {
-                "no daemon running, so no background session. Start one with `tmrw --bg`.".to_owned()
+                "no daemon running, so no background session. Start one with `tmrw --bg`."
+                    .to_owned()
             }
             other => other.to_string(),
         })?;
-    client.call(method, params).await.map_err(|error| error.to_string())
+    client
+        .call(method, params)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// The options a worker starts with: those of the client, without what the daemon sets.
@@ -192,7 +208,10 @@ fn piped_prompt(err: &mut impl Write) -> Option<String> {
     let text = match String::from_utf8(bytes) {
         Ok(text) => text,
         Err(error) => {
-            let _ = writeln!(err, "Warning: stdin is not valid UTF-8, unreadable bytes were replaced");
+            let _ = writeln!(
+                err,
+                "Warning: stdin is not valid UTF-8, unreadable bytes were replaced"
+            );
             String::from_utf8_lossy(error.as_bytes()).into_owned()
         }
     };
@@ -250,12 +269,11 @@ pub async fn background(
         name: cli.name.clone(),
         cwd: std::env::current_dir().unwrap_or_default(),
         exe: std::env::current_exe().unwrap_or_default(),
-        args: worker_args(
-            std::env::args().skip(1),
-            cli.prompt.as_deref(),
-        ),
+        args: worker_args(std::env::args().skip(1), cli.prompt.as_deref()),
         prompt,
-        env: std::env::vars().filter(|(name, _)| name != "TMRW_JOB_ID").collect(),
+        env: std::env::vars()
+            .filter(|(name, _)| name != "TMRW_JOB_ID")
+            .collect(),
         resume_from,
     };
     match client.call(super::protocol::JOB_SPAWN, json!(launch)).await {
@@ -302,7 +320,9 @@ pub async fn hand_off(
         exe: std::env::current_exe().unwrap_or_default(),
         args: worker_args(std::env::args().skip(1), prompt),
         prompt: None,
-        env: std::env::vars().filter(|(name, _)| name != "TMRW_JOB_ID").collect(),
+        env: std::env::vars()
+            .filter(|(name, _)| name != "TMRW_JOB_ID")
+            .collect(),
         resume_from: Some(id.to_owned()),
     };
     client
@@ -317,7 +337,11 @@ pub async fn hand_off(
 ///
 /// # Errors
 /// The daemon refuses the worker, or cannot be started.
-pub async fn fork_off(paths: &DaemonPaths, from: &str, prompt: Option<&str>) -> Result<String, String> {
+pub async fn fork_off(
+    paths: &DaemonPaths,
+    from: &str,
+    prompt: Option<&str>,
+) -> Result<String, String> {
     let mut client = ensure(paths).await?;
     let id = crate::session::uuid();
     let launch = Launch {
@@ -326,8 +350,13 @@ pub async fn fork_off(paths: &DaemonPaths, from: &str, prompt: Option<&str>) -> 
         cwd: std::env::current_dir().unwrap_or_default(),
         exe: std::env::current_exe().unwrap_or_default(),
         args: worker_args(std::env::args().skip(1), None),
-        prompt: prompt.map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned),
-        env: std::env::vars().filter(|(name, _)| name != "TMRW_JOB_ID").collect(),
+        prompt: prompt
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned),
+        env: std::env::vars()
+            .filter(|(name, _)| name != "TMRW_JOB_ID")
+            .collect(),
         resume_from: Some(from.to_owned()),
     };
     client
@@ -344,7 +373,10 @@ pub async fn stop_own(paths: &DaemonPaths, id: &str) {
 
 /// The id of the running background session that `from` names, if there is one.
 async fn running_ids(client: &mut Client, from: &str) -> Option<String> {
-    let list = client.call(super::protocol::JOB_LIST, Value::Null).await.ok()?;
+    let list = client
+        .call(super::protocol::JOB_LIST, Value::Null)
+        .await
+        .ok()?;
     list.as_array()?
         .iter()
         .filter(|card| card["kind"] == "background" && card["state"] != "exited")
@@ -366,8 +398,19 @@ pub async fn running_in_background(paths: &DaemonPaths, id: &str) -> Option<Stri
     ))
 }
 
-pub async fn logs(paths: &DaemonPaths, args: TargetArgs, out: &mut impl Write, err: &mut impl Write) -> i32 {
-    match call(paths, super::protocol::JOB_LOGS, json!({ "target": args.target })).await {
+pub async fn logs(
+    paths: &DaemonPaths,
+    args: TargetArgs,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> i32 {
+    match call(
+        paths,
+        super::protocol::JOB_LOGS,
+        json!({ "target": args.target }),
+    )
+    .await
+    {
         Ok(result) => {
             let _ = writeln!(out, "{}", result["text"].as_str().unwrap_or_default());
             0
@@ -376,8 +419,19 @@ pub async fn logs(paths: &DaemonPaths, args: TargetArgs, out: &mut impl Write, e
     }
 }
 
-pub async fn stop(paths: &DaemonPaths, args: TargetArgs, out: &mut impl Write, err: &mut impl Write) -> i32 {
-    match call(paths, super::protocol::JOB_STOP, json!({ "target": args.target })).await {
+pub async fn stop(
+    paths: &DaemonPaths,
+    args: TargetArgs,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> i32 {
+    match call(
+        paths,
+        super::protocol::JOB_STOP,
+        json!({ "target": args.target }),
+    )
+    .await
+    {
         Ok(card) => {
             let _ = writeln!(
                 out,
@@ -393,7 +447,12 @@ pub async fn stop(paths: &DaemonPaths, args: TargetArgs, out: &mut impl Write, e
     }
 }
 
-pub async fn remove(paths: &DaemonPaths, args: RmArgs, out: &mut impl Write, err: &mut impl Write) -> i32 {
+pub async fn remove(
+    paths: &DaemonPaths,
+    args: RmArgs,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> i32 {
     let params = json!({
         "target": args.target,
         "discard_unpushed": args.discard_unpushed,
@@ -404,7 +463,10 @@ pub async fn remove(paths: &DaemonPaths, args: RmArgs, out: &mut impl Write, err
             let id = short(result["id"].as_str().unwrap_or_default()).to_owned();
             match result["worktree"].as_str() {
                 Some(path) => {
-                    let _ = writeln!(out, "Removed {id} and its worktree {path}. The conversation stays in the journal.");
+                    let _ = writeln!(
+                        out,
+                        "Removed {id} and its worktree {path}. The conversation stays in the journal."
+                    );
                 }
                 None => {
                     let _ = writeln!(out, "Removed {id}. The conversation stays in the journal.");
@@ -416,7 +478,12 @@ pub async fn remove(paths: &DaemonPaths, args: RmArgs, out: &mut impl Write, err
     }
 }
 
-pub async fn respawn(paths: &DaemonPaths, args: RespawnArgs, out: &mut impl Write, err: &mut impl Write) -> i32 {
+pub async fn respawn(
+    paths: &DaemonPaths,
+    args: RespawnArgs,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> i32 {
     let params = json!({
         "target": args.target,
         "exe": std::env::current_exe().unwrap_or_default(),
@@ -513,7 +580,11 @@ fn script_cards(dirs: &tmrw_config::Dirs, cards: Vec<Value>) -> Value {
 }
 
 /// The cards `agents` shows: those of the daemon, else the live sessions of the machine.
-pub(super) async fn collect(paths: &DaemonPaths, dirs: &tmrw_config::Dirs, args: &AgentsArgs) -> Vec<Value> {
+pub(super) async fn collect(
+    paths: &DaemonPaths,
+    dirs: &tmrw_config::Dirs,
+    args: &AgentsArgs,
+) -> Vec<Value> {
     let mut cards = match call(paths, super::protocol::JOB_LIST, Value::Null).await {
         Ok(Value::Array(cards)) => cards,
         _ => crate::peers::PeerHost::directory(dirs)
@@ -540,7 +611,11 @@ pub(super) async fn collect(paths: &DaemonPaths, dirs: &tmrw_config::Dirs, args:
             .clone()
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_default();
-        cards.retain(|card| card["cwd"].as_str().is_some_and(|cwd| Path::new(cwd).starts_with(&root)));
+        cards.retain(|card| {
+            card["cwd"]
+                .as_str()
+                .is_some_and(|cwd| Path::new(cwd).starts_with(&root))
+        });
     }
     cards
 }

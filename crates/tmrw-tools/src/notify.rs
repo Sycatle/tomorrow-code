@@ -17,7 +17,8 @@ pub trait Notifier: Send + Sync {
     /// Notifies the user; the text the model reads back, `Err` when nothing was sent.
     fn push(&self, message: &str) -> BoxFuture<'_, Result<String, String>>;
     /// Hands the file at `path` (relative to the project) to the user, with `message`.
-    fn send_file(&self, path: &str, message: Option<&str>) -> BoxFuture<'_, Result<String, String>>;
+    fn send_file(&self, path: &str, message: Option<&str>)
+    -> BoxFuture<'_, Result<String, String>>;
 }
 
 const PUSH_DESCRIPTION: &str = "This tool sends a desktop notification in the user's terminal. \

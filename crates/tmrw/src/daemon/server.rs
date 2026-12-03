@@ -172,7 +172,9 @@ impl Supervisor {
         let graph = match tmrw_store::TaskGraph::open(journal) {
             Ok(graph) => graph,
             Err(error) => {
-                self.state.log.line(&format!("[daemon] no task graph: {error}"));
+                self.state
+                    .log
+                    .line(&format!("[daemon] no task graph: {error}"));
                 return None;
             }
         };
@@ -426,10 +428,7 @@ impl Connection {
                 state.log.line(&format!(
                     "[daemon] stop requested (keep_workers={keep_workers})"
                 ));
-                return (
-                    Response::ok(id, json!({ "pid": std::process::id() })),
-                    true,
-                );
+                return (Response::ok(id, json!({ "pid": std::process::id() })), true);
             }
             protocol::JOB_SPAWN => Self::spawn(state, params),
             protocol::JOB_LIST => Ok(Value::Array(
@@ -456,7 +455,9 @@ impl Connection {
             }
             protocol::WORK_WATCH => Self::watch(state, params),
             protocol::WORK_SYNC => {
-                state.work.sync(params["root"].as_str().map(std::path::Path::new));
+                state
+                    .work
+                    .sync(params["root"].as_str().map(std::path::Path::new));
                 Ok(json!({}))
             }
             protocol::WORK_VISIT => params["client"]
@@ -489,7 +490,9 @@ impl Connection {
     }
 
     fn target(state: &State, params: &Value) -> Result<String, RpcError> {
-        state.jobs.resolve(params["target"].as_str().unwrap_or_default())
+        state
+            .jobs
+            .resolve(params["target"].as_str().unwrap_or_default())
     }
 
     fn spawn(state: &State, params: &Value) -> Result<Value, RpcError> {

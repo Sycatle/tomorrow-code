@@ -728,15 +728,24 @@ mod tests {
     #[tokio::test]
     async fn on_the_judge_allows_refuses_or_refers() {
         assert_eq!(
-            zone(JudgeMode::On, Ok("allow"), 0).rule(&call(), JudgeMode::On).await.0,
+            zone(JudgeMode::On, Ok("allow"), 0)
+                .rule(&call(), JudgeMode::On)
+                .await
+                .0,
             Ruling::Allow
         );
         assert_eq!(
-            zone(JudgeMode::On, Ok("deny"), 0).rule(&call(), JudgeMode::On).await.0,
+            zone(JudgeMode::On, Ok("deny"), 0)
+                .rule(&call(), JudgeMode::On)
+                .await
+                .0,
             Ruling::Deny("because".into())
         );
         assert_eq!(
-            zone(JudgeMode::On, Ok("ask"), 0).rule(&call(), JudgeMode::On).await.0,
+            zone(JudgeMode::On, Ok("ask"), 0)
+                .rule(&call(), JudgeMode::On)
+                .await
+                .0,
             Ruling::Ask(Some("because".into()))
         );
     }
@@ -744,15 +753,24 @@ mod tests {
     #[tokio::test]
     async fn a_judge_that_fails_or_is_late_never_grants() {
         assert_eq!(
-            zone(JudgeMode::On, Err("down"), 0).rule(&call(), JudgeMode::On).await.0,
+            zone(JudgeMode::On, Err("down"), 0)
+                .rule(&call(), JudgeMode::On)
+                .await
+                .0,
             Ruling::Ask(None)
         );
         assert_eq!(
-            zone(JudgeMode::On, Ok("allow"), 500).rule(&call(), JudgeMode::On).await.0,
+            zone(JudgeMode::On, Ok("allow"), 500)
+                .rule(&call(), JudgeMode::On)
+                .await
+                .0,
             Ruling::Ask(None)
         );
         assert_eq!(
-            zone(JudgeMode::On, Ok("maybe"), 0).rule(&call(), JudgeMode::On).await.0,
+            zone(JudgeMode::On, Ok("maybe"), 0)
+                .rule(&call(), JudgeMode::On)
+                .await
+                .0,
             Ruling::Ask(None)
         );
     }
@@ -760,11 +778,17 @@ mod tests {
     #[tokio::test]
     async fn shadow_and_off_decide_nothing() {
         assert_eq!(
-            zone(JudgeMode::Shadow, Ok("deny"), 0).rule(&call(), JudgeMode::Shadow).await.0,
+            zone(JudgeMode::Shadow, Ok("deny"), 0)
+                .rule(&call(), JudgeMode::Shadow)
+                .await
+                .0,
             Ruling::Ask(None)
         );
         assert_eq!(
-            zone(JudgeMode::Off, Ok("allow"), 0).rule(&call(), JudgeMode::Off).await.0,
+            zone(JudgeMode::Off, Ok("allow"), 0)
+                .rule(&call(), JudgeMode::Off)
+                .await
+                .0,
             Ruling::Ask(None)
         );
     }

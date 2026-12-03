@@ -29,9 +29,11 @@ impl Tool for Advisor {
 
     fn call(&self, _input: Value) -> BoxFuture<'_, Result<String, String>> {
         Box::pin(async {
-            Err("Advisor runs on the API side: its advice arrives in the model's own turn, \
+            Err(
+                "Advisor runs on the API side: its advice arrives in the model's own turn, \
                  it is not a tool to call."
-                .into())
+                    .into(),
+            )
         })
     }
 }
