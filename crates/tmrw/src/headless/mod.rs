@@ -368,6 +368,12 @@ async fn drive(
         deferred_resume,
     } = job;
     let Connection { commands, events } = connection;
+    let _schedule = crate::schedule_host::ScheduleHost::start(
+        harness.schedule(),
+        commands.clone(),
+        std::path::PathBuf::from(&info.cwd),
+        std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".claude")),
+    );
     let (events, _) = crate::peers::publish_session(
         tmrw_core::SessionId(info.id.clone()),
         std::path::PathBuf::from(&info.cwd),
