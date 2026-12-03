@@ -23,6 +23,7 @@ use tmrw_worktree::{Request, WorktreeSettings, Worktrees, repository};
 use tokio::sync::broadcast;
 
 use super::jobs::{Card, JobState, Jobs, Launch};
+use super::pilot::Pilot;
 use super::planning::Planning;
 use super::review::{self, ATTEMPTS, Verdict};
 
@@ -46,6 +47,7 @@ pub(super) struct Executor {
     waits: BTreeMap<NodeId, String>,
     /// The worktree and branch made for a node that starts, until the graph holds them.
     places: BTreeMap<NodeId, (String, String)>,
+    pilot: Pilot,
 }
 
 impl Executor {
@@ -63,6 +65,7 @@ impl Executor {
             jobs,
             events,
             admission,
+            pilot: Pilot::new(std::env::current_dir().unwrap_or_default()),
             root: std::env::current_dir().unwrap_or_default(),
             registry,
             waits: BTreeMap::new(),
@@ -85,6 +88,7 @@ impl Executor {
                 .await
                 .unwrap_or_default();
             self.settle_merges();
+            let _ = self.pilot.advance(&mut self.graph);
             self.start_ready(&load).await;
             tokio::time::sleep(BEAT).await;
         }
@@ -558,6 +562,7 @@ impl Executor {
             AgentRole::executor(&node.title, &criteria, &ledger).render(),
             node.title
         );
+        prompt.push_str(&self.pilot.checking(node, &self.graph).unwrap_or_default());
         let report = review::side_file(&self.journal, "report", node.id.0);
         if let Ok(text) = std::fs::read_to_string(&report) {
             prompt.push_str("\n\n## Report of the previous attempt\n");

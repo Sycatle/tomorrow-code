@@ -5,6 +5,7 @@ mod agents_view;
 pub mod attach;
 mod autonomy;
 pub mod batch;
+mod pilot;
 mod planning;
 mod review;
 mod channels;
