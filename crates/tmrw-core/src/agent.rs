@@ -40,7 +40,7 @@ use crate::queue::{Delivery, PromptQueue, Sent};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
 use crate::route::{RouteCell, RouteDecision, StepEnd, StepLog};
-use crate::router::{Occupation, Router, RouterMode, Situation};
+use crate::router::{Cooldown, Occupation, Router, RouterMode, Situation};
 use crate::signals::{self, DeferredBrief, RouterSignals};
 use crate::snapshots::Snapshots;
 use crate::stagger::{PrefixKey, Warmer};
@@ -452,6 +452,7 @@ impl Core {
                 preloaded: Vec::new(),
                 plan_hinted: false,
                 occupation: None,
+                cooldown: Cooldown::default(),
                 decision: None,
                 id,
                 events: event_tx,
@@ -660,6 +661,8 @@ pub(crate) struct Session {
     pub(crate) plan_hinted: bool,
     /// How full the windows of the subscription were at the last quota the provider sent.
     pub(crate) occupation: Option<Occupation>,
+    /// The models that gave way, left out of the Router's candidates for a while.
+    pub(crate) cooldown: Cooldown,
     /// The decision of the Router the step in progress follows, by its number in the journal.
     pub(crate) decision: Option<u64>,
 }
@@ -2770,6 +2773,7 @@ impl Session {
     /// Tells the host that a fallback model answers the request, so that the answer and its
     /// usage go to that model.
     pub(crate) async fn fell_back(&mut self, fallback: ModelFallback) -> Result<(), Closed> {
+        self.cooldown.fail(&fallback.from);
         self.emit(Event::ModelFallback {
             session_id: self.id.clone(),
             fallback,
@@ -2808,7 +2812,8 @@ impl Session {
             quota: self.occupation,
         };
         let tallies = journal.route_cells().await;
-        if let Some(mut decision) = Router::default().decide(&situation, &candidates, &tallies) {
+        let cooling = self.cooldown.cooling();
+        if let Some(mut decision) = Router::default().decide(&situation, &candidates, &tallies, &cooling) {
             if let Some(signal) = self.first_step_signal().await {
                 decision.calculation["signals"] = signal;
             }

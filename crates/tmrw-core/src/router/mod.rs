@@ -102,6 +102,28 @@ pub struct Situation {
     pub quota: Option<Occupation>,
 }
 
+/// How long a model that gave way is left out of the candidates.
+const COOLDOWN: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// The models that failed a request: the Router leaves them out for a while.
+#[derive(Debug, Default)]
+pub struct Cooldown {
+    failed: Vec<(String, std::time::Instant)>,
+}
+
+impl Cooldown {
+    pub fn fail(&mut self, model: &str) {
+        self.failed.retain(|(name, _)| name != model);
+        self.failed.push((model.to_owned(), std::time::Instant::now()));
+    }
+
+    /// The models still cooling.
+    pub fn cooling(&mut self) -> Vec<String> {
+        self.failed.retain(|(_, at)| at.elapsed() < COOLDOWN);
+        self.failed.iter().map(|(name, _)| name.clone()).collect()
+    }
+}
+
 /// What the Router weighs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Router {
@@ -157,9 +179,14 @@ impl Router {
         situation: &Situation,
         candidates: &[(String, Option<Effort>)],
         tallies: &[CellTally],
+        cooling: &[String],
     ) -> Option<RouteDecision> {
         let mut rows = Vec::new();
+        let every = candidates.iter().all(|(model, _)| cooling.contains(model));
         for (model, effort) in candidates {
+            if !every && cooling.contains(model) {
+                continue;
+            }
             let Some((usd, parts)) = Self::dollars(situation, model, *effort) else {
                 continue;
             };
@@ -224,6 +251,7 @@ impl Router {
                 "cache_warm": situation.cache_warm,
                 "target": self.target,
                 "target_met": meets,
+                "cooling": cooling,
                 "candidates": table,
             }),
         })

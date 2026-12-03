@@ -454,7 +454,7 @@ impl Subagents {
             quota: None,
         };
         let tallies = journal.route_cells().await;
-        match Router::default().decide(&situation, &candidates, &tallies) {
+        match Router::default().decide(&situation, &candidates, &tallies, &[]) {
             Some(decision) => Routed {
                 model: Some(decision.chosen.model),
                 effort: effort.or(decision.chosen.effort),
@@ -571,6 +571,7 @@ impl Subagents {
             preloaded: Vec::new(),
             plan_hinted: false,
             occupation: None,
+            cooldown: Default::default(),
             decision: None,
             asides: None,
             id: SessionId(id.clone()),

@@ -85,7 +85,7 @@ impl Estimate {
                 long_ttl: false,
                 quota: None,
             };
-            let decision = router.decide(&situation, candidates, tallies)?;
+            let decision = router.decide(&situation, candidates, tallies, &[])?;
             let row = decision.calculation["candidates"]
                 .as_array()?
                 .iter()
