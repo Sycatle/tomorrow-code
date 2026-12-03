@@ -16,6 +16,7 @@ futures.workspace = true
 nix.workspace = true
 regex.workspace = true
 reqwest.workspace = true
+tmrw-provider.workspace = true
 serde_json.workspace = true
 tmrw-policy.workspace = true
 tmrw-sandbox.workspace = true

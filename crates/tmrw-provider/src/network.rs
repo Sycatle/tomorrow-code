@@ -9,7 +9,7 @@ use std::time::Duration;
 /// A client builder for an adapter, with the authorities and the client certificate of the
 /// environment. A file that cannot be read or parsed is left out with a warning: the requests
 /// then fail as they would have.
-pub(crate) fn client() -> reqwest::ClientBuilder {
+pub fn client() -> reqwest::ClientBuilder {
     let mut builder = reqwest::Client::builder().connect_timeout(Duration::from_secs(30));
     if let Some(path) = var("NODE_EXTRA_CA_CERTS") {
         match std::fs::read(&path)

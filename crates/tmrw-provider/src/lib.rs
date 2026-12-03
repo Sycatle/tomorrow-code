@@ -29,6 +29,7 @@ mod shared;
 mod sse;
 mod stream;
 
+pub use network::client as http_client_builder;
 pub use accounts::{
     ANTHROPIC, Account, AccountPlan, AccountRegistry, GEMINI, Imported, LoggedOut, Method, OPENAI,
     Registry, Source, TokenState, import, import_account, is_valid_name, login_account,

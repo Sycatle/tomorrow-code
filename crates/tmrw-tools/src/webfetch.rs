@@ -202,7 +202,7 @@ enum Fetched {
 
 async fn fetch(mut url: Url) -> Result<Fetched, String> {
     // Redirects are followed here, so that a change of host can be handed back to the model.
-    let client = Client::builder()
+    let client = tmrw_provider::http_client_builder()
         .redirect(redirect::Policy::none())
         .timeout(REQUEST_TIMEOUT)
         .user_agent("tmrw-webfetch")

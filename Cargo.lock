@@ -3814,6 +3814,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tmrw-policy",
+ "tmrw-provider",
  "tmrw-sandbox",
  "tokio",
  "tracing",
