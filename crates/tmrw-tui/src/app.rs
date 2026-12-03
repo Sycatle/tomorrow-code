@@ -330,6 +330,8 @@ pub struct App {
     switch: Option<Switch>,
     /// The session whose first prompt of this run went to the host, which titles it.
     titled: Option<String>,
+    /// The depth chosen for the intention of this session, once it is known.
+    depth: Option<tmrw_core::Depth>,
     /// The name or title of the session, as the journal has it; read again at each turn's end.
     session_name: Option<String>,
     /// What the person added to `/rewind` (`add context`), told to the model once it ran.
@@ -509,6 +511,7 @@ impl App {
             dismissed: None,
             switch: None,
             titled: None,
+            depth: None,
             session_name: None,
             rewind_context: None,
             rewind_mode: None,
@@ -1074,6 +1077,13 @@ impl App {
     pub(crate) fn set_raw(&mut self, on: bool) {
         self.conversation.set_raw(on);
         self.lines = LineCache::default();
+    }
+
+    /// `/depth`: switches between direct and autonomous, and says which one stands.
+    pub(crate) fn toggle_depth(&mut self) {
+        let depth = self.depth.unwrap_or(tmrw_core::Depth::Direct).toggled();
+        self.depth = Some(depth);
+        self.notice(Level::Info, depth.announcement());
     }
 
     /// `/recap`: asks the core for the recap of the session now.
@@ -2189,6 +2199,11 @@ impl App {
         self.conversation.say(text.clone());
         if asks_deeper(&text) {
             self.notice(Level::Info, "Deeper reasoning requested for this turn");
+        }
+        if self.depth.is_none() {
+            let depth = tmrw_core::Depth::choose(&text);
+            self.depth = Some(depth);
+            self.notice(Level::Info, depth.announcement());
         }
         if self.titled.as_deref() != Some(self.header.session_id.as_str()) {
             self.titled = Some(self.header.session_id.clone());
