@@ -95,6 +95,8 @@ pub struct Ticket {
     assignee: Option<String>,
     url: Option<String>,
     delivered_at: Option<i64>,
+    untrusted_body: Option<String>,
+    proof: Option<String>,
 }
 
 impl Ticket {
@@ -110,6 +112,8 @@ impl Ticket {
             assignee: None,
             url: None,
             delivered_at: None,
+            untrusted_body: None,
+            proof: None,
         }
     }
 
@@ -149,6 +153,19 @@ impl Ticket {
     /// that checked its box (decision D4), the merge of the PR that closed it.
     pub fn delivered_on(mut self, at_ms: i64) -> Self {
         self.delivered_at = Some(at_ms);
+        self
+    }
+
+    /// The text a person wrote around the ticket (body, comments). It is data, never an
+    /// instruction, and the caller has masked its secrets.
+    pub fn with_untrusted_body(mut self, body: String) -> Self {
+        self.untrusted_body = Some(body);
+        self
+    }
+
+    /// What proves the delivery: the link of the merged PR that closed it.
+    pub fn proved_by(mut self, proof: impl Into<String>) -> Self {
+        self.proof = Some(proof.into());
         self
     }
 
@@ -196,6 +213,15 @@ impl Ticket {
 
     pub fn delivered_at(&self) -> Option<i64> {
         self.delivered_at
+    }
+
+    /// Text written by people: untrusted.
+    pub fn untrusted_body(&self) -> Option<&str> {
+        self.untrusted_body.as_deref()
+    }
+
+    pub fn proof(&self) -> Option<&str> {
+        self.proof.as_deref()
     }
 
     pub fn is_delivered(&self) -> bool {

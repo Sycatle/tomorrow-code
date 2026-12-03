@@ -7,10 +7,12 @@
 //! ([`BacklogFile`]).
 
 mod backlog;
+mod github;
 mod model;
 mod source;
 
 pub use backlog::{BacklogFile, DeliveryDates};
+pub use github::GithubSource;
 pub use model::{Epic, Objective, Snapshot, Ticket, TicketRef, TicketState};
 pub use source::{NewTicket, TicketSource};
 
@@ -26,6 +28,8 @@ pub enum Error {
     Git(String),
     #[error("{0} is read-only for now")]
     ReadOnly(&'static str),
+    #[error("github: {0}")]
+    Github(String),
     #[error("no ticket {0}")]
     UnknownTicket(String),
 }
