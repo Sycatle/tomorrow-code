@@ -178,7 +178,7 @@ pub struct Control {
 
 struct Connections {
     roster: Roster,
-    entries: HashMap<String, Entry>,
+    entries: Mutex<HashMap<String, Entry>>,
     tasks: Mutex<HashMap<String, JoinHandle<()>>>,
     limits: Limits,
     delays: Arc<[Duration]>,
@@ -264,6 +264,16 @@ impl Manager {
             servers.insert(name.clone(), Arc::new(server.with_options(options)));
             entries.insert(name, entry);
         }
+        if !servers.contains_key(crate::ide::SERVER) {
+            servers.insert(
+                crate::ide::SERVER.to_owned(),
+                Arc::new(Server::disabled_at_start(
+                    crate::ide::SERVER.to_owned(),
+                    Scope::Dynamic,
+                    changes.clone(),
+                )),
+            );
+        }
         let pending = first.len();
         // A cached server is announced as the others: the prompt stays the same whether it
         // starts at launch or on first use.
@@ -286,7 +296,7 @@ impl Manager {
         let control = Control {
             inner: Arc::new(Connections {
                 roster,
-                entries,
+                entries: Mutex::new(entries),
                 tasks: Mutex::default(),
                 limits: Limits::from_env(&settings.env),
                 delays: settings.reconnect_delays.into(),
@@ -427,11 +437,11 @@ impl Control {
         name: &str,
         show: &mut (dyn FnMut(String) + Send),
     ) -> Result<Status, String> {
-        let remote = match self.inner.entries.get(name) {
-            Some(Ok(transport)) => transport.remote(),
-            _ => None,
-        }
-        .ok_or_else(|| unsupported(name))?;
+        let transport = match self.inner.entry(name) {
+            Some(Ok(transport)) => transport,
+            _ => return Err(unsupported(name)),
+        };
+        let remote = transport.remote().ok_or_else(|| unsupported(name))?;
         SignIn::of(name, remote)?
             .run(Some(&*self.inner.browser), show)
             .await
@@ -473,7 +483,7 @@ impl Control {
 
     /// The transport of the server, `stdio`, `http` or `sse`, when its entry is usable.
     pub fn kind(&self, name: &str) -> Option<&'static str> {
-        match self.inner.entries.get(name)? {
+        match self.inner.entry(name)? {
             Ok(transport) => Some(transport.kind()),
             Err(_) => None,
         }
@@ -488,6 +498,33 @@ impl Control {
             self.spawn(name, false);
         }
         Some(self.settle(&server).await)
+    }
+
+    /// Joins the IDE as the server `ide`, for this session: declares it, connects it, and
+    /// returns how that went.
+    ///
+    /// # Errors
+    /// The lock of the IDE does not make a usable entry.
+    pub async fn join_ide(&self, ide: &crate::Ide) -> Result<Status, String> {
+        let name = crate::ide::SERVER;
+        let transport = crate::transport::parse(&ide.entry())?;
+        let server = self
+            .inner
+            .roster
+            .servers
+            .get(name)
+            .cloned()
+            .ok_or_else(|| "the IDE server is not available in this session".to_owned())?;
+        self.inner
+            .entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.to_owned(), Ok(Arc::from(transport)));
+        self.abort(name);
+        if server.enable() || server.restart() {
+            self.spawn(name, false);
+        }
+        Ok(self.settle(&server).await)
     }
 
     /// Brings a disabled server back and connects it, for this session and the next ones of the
@@ -522,9 +559,9 @@ impl Control {
         let Some(server) = inner.roster.servers.get(name).cloned() else {
             return;
         };
-        let transport = match inner.entries.get(name) {
-            Some(Ok(transport)) => transport.clone(),
-            Some(Err(why)) => return server.failed(why.clone()),
+        let transport = match inner.entry(name) {
+            Some(Ok(transport)) => transport,
+            Some(Err(why)) => return server.failed(why),
             None => return,
         };
         let remembered = inner
@@ -584,6 +621,14 @@ impl Control {
 }
 
 impl Connections {
+    fn entry(&self, name: &str) -> Option<Entry> {
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .cloned()
+    }
+
     fn tasks(&self) -> MutexGuard<'_, HashMap<String, JoinHandle<()>>> {
         self.tasks.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -651,6 +696,9 @@ impl Roster {
     pub fn servers(&self) -> Vec<ServerInfo> {
         self.servers
             .values()
+            .filter(|server| {
+                server.name() != crate::ide::SERVER || server.status() != Status::Disabled
+            })
             .map(|server| ServerInfo {
                 name: server.name().to_string(),
                 scope: server.scope(),

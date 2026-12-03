@@ -1788,9 +1788,9 @@ impl SlashCommand for Ide {
         "IDEs detected and the connection to them"
     }
 
-    fn run(&self, app: &mut App, _args: &str) {
+    fn run(&self, app: &mut App, args: &str) {
         match app.mcp() {
-            Some(mcp) => mcp.command("ide".to_owned()),
+            Some(mcp) => mcp.command(format!("ide {args}").trim().to_owned()),
             None => app.notice(Level::Warning, "/ide is not available in this session."),
         }
     }

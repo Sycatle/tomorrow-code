@@ -53,7 +53,7 @@ impl Ide {
     }
 
     /// The `mcpServers` entry that joins it.
-    fn entry(&self) -> Value {
+    pub(crate) fn entry(&self) -> Value {
         let (kind, url) = match self.transport.as_str() {
             "sse" => ("sse-ide", format!("http://127.0.0.1:{}/sse", self.port)),
             _ => ("ws-ide", format!("ws://127.0.0.1:{}", self.port)),

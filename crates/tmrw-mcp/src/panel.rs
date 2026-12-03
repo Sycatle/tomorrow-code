@@ -23,6 +23,9 @@ impl Control {
             None => (args.to_lowercase(), "all"),
         };
         if action == "ide" {
+            if target != "all" {
+                return self.connect_ide(target).await;
+            }
             let joined = servers
                 .iter()
                 .find(|server| server.name == crate::ide::SERVER)
@@ -56,6 +59,28 @@ impl Control {
             "reconnect" => self.reconnect_some(&chosen, all).await,
             "enable" => self.enable_some(&chosen, all).await,
             _ => self.disable_some(&chosen, all),
+        }
+    }
+
+    /// `/ide <port|name>`: joins that IDE.
+    async fn connect_ide(&self, target: &str) -> String {
+        let ides = self.paths().ides();
+        let Some(ide) = ides
+            .iter()
+            .find(|ide| ide.port.to_string() == target || ide.name.eq_ignore_ascii_case(target))
+        else {
+            return format!("No IDE \"{target}\" detected. Run `/ide` to see them.");
+        };
+        match self.join_ide(ide).await {
+            Ok(Status::Connected) => format!("Connected to {} on port {}.", ide.name, ide.port),
+            Ok(status) => format!(
+                "Could not connect to {} on port {} ({}).{}",
+                ide.name,
+                ide.port,
+                label(&status),
+                reason(Some(&status)),
+            ),
+            Err(error) => error,
         }
     }
 
