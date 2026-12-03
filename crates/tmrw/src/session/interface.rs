@@ -148,6 +148,7 @@ impl Interface {
     fn keymap(own: Option<Value>, claude: &ClaudeFiles, warnings: &mut Vec<String>) -> Keymap {
         let mut keymap = Keymap::default();
         if let Some(dir) = &claude.dir {
+            keymap = keymap.with_file(dir.join("keybindings.json"));
             match read_json(&dir.join("keybindings.json")) {
                 Ok(Some(file)) => {
                     keymap = keymap.with_claude_file(&file, "keybindings.json", warnings)
@@ -259,7 +260,8 @@ mod tests {
         let interface = setup.load();
 
         assert_eq!(interface.theme, Theme::default());
-        assert_eq!(interface.keymap, Keymap::default());
+        let file = setup.home.path().join(".claude/keybindings.json");
+        assert_eq!(interface.keymap, Keymap::default().with_file(file));
         assert_eq!(interface.status_command, None);
         assert!(interface.warnings.is_empty(), "{:?}", interface.warnings);
     }
@@ -379,6 +381,7 @@ mod tests {
         let mut expected_warnings = Vec::new();
         let table = json!({ "ctrl+s": "chat:newline" });
         let expected = Keymap::default()
+            .with_file(setup.home.path().join(".claude/keybindings.json"))
             .with_claude_file(
                 &json!({ "bindings": [{ "context": "Chat", "bindings": { "ctrl+s": "chat:submit" } }] }),
                 "keybindings.json",
@@ -399,7 +402,7 @@ mod tests {
 
         let interface = setup.load();
 
-        assert_eq!(interface.keymap, Keymap::default());
+        assert_eq!(interface.keymap, Keymap::default().with_file(path));
         assert_eq!(interface.warnings.len(), 1);
         assert!(interface.warnings[0].contains("keybindings.json"));
     }

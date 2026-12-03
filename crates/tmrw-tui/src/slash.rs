@@ -45,6 +45,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Usage,
     &Status,
     &Config,
+    &Keybindings,
     &Context,
     &Autocompact,
     &Pin,
@@ -108,6 +109,53 @@ pub(crate) fn dispatch(app: &mut App, line: &str) -> Dispatch {
             );
             Dispatch::Unknown
         }
+    }
+}
+
+/// Runs the command `name` without arguments, as a key asks for it; returns what it asks of the
+/// core.
+pub(crate) fn run(app: &mut App, name: &str) -> Option<Command> {
+    let command = COMMANDS.iter().find(|command| command.name() == name)?;
+    command.run(app, "");
+    app.take_asked()
+}
+
+/// `/keybindings` opens the `keybindings.json` of Claude Code in the user's editor, written with
+/// the default keys first when it does not exist, as Claude Code does.
+struct Keybindings;
+
+impl SlashCommand for Keybindings {
+    fn name(&self) -> &'static str {
+        "keybindings"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Open your keyboard shortcuts file"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let Some(path) = app.keymap().file().map(std::path::Path::to_path_buf) else {
+            app.notice(Level::Warning, "/keybindings: no folder of Claude Code to keep the file in.");
+            return;
+        };
+        if !path.exists() {
+            let written = path
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&path, crate::keymap::Keymap::template()));
+            if let Err(error) = written {
+                app.notice(
+                    Level::Error,
+                    format!("/keybindings: {} cannot be written: {error}", path.display()),
+                );
+                return;
+            }
+        }
+        app.notice(
+            Level::Info,
+            format!("Opened {}; the keys apply at the next start.", path.display()),
+        );
+        app.open_in_editor(&path);
     }
 }
 

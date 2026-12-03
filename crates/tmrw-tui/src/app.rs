@@ -65,11 +65,25 @@ pub enum Action {
     PasteImage,
     Newline,
     Submit,
-    /// Ctrl+Enter: opens the questions of the agents announced over the input; else sends, as
-    /// Enter does.
+    /// `chat:openQuestions` (no key by default): opens the questions of the agents announced over
+    /// the input; else sends, as Enter does.
     OpenQuestions,
+    /// Ctrl+Enter: sends now, as Enter does, without opening the questions of the agents.
+    SendNow,
     /// Ctrl+Q: the input waits in the queue for the end of the turn instead of steering it.
     QueueAfterTurn,
+    /// Ctrl+X Ctrl+K: stops the subagents and every task in the background.
+    KillAgents,
+    /// Ctrl+G: the input opens in the user's editor and comes back edited.
+    ExternalEditor,
+    /// Ctrl+L: empties the input.
+    ClearInput,
+    /// Ctrl+S: puts the input aside, or brings it back.
+    Stash,
+    /// Shift+Up (`true`), Shift+Down: the next effort of the model, up or down.
+    Effort(bool),
+    /// Meta+P: the list of the models.
+    ModelPicker,
     /// Ctrl+T: the whole team and the detailed plan over the conversation, or back.
     Details,
     /// Ctrl+O: the whole story with a cursor, or back.
@@ -191,6 +205,12 @@ pub struct App {
     editing: Option<Place>,
     /// The edit of the question in front, rewritten in the user's editor (`e`).
     rewriting: Option<Rewrite>,
+    /// The file the input went to for the user's editor (Ctrl+G), read back when it ends.
+    prompt_file: Option<PathBuf>,
+    /// The input put aside by Ctrl+S.
+    stash: Option<String>,
+    /// The help bar shows the keys under the input (`?` on an empty input).
+    help: bool,
     totals: Usage,
     cost: Option<f64>,
     hint: Option<Hint>,
@@ -325,6 +345,9 @@ impl App {
             clipboard: None,
             editing: None,
             rewriting: None,
+            prompt_file: None,
+            stash: None,
+            help: false,
             totals: Usage::default(),
             cost: Some(0.0),
             hint: None,
@@ -395,6 +418,20 @@ impl App {
 
     pub fn keymap(&self) -> &Keymap {
         &self.keymap
+    }
+
+    pub(crate) fn keymap_mut(&mut self) -> &mut Keymap {
+        &mut self.keymap
+    }
+
+    /// Whether the help bar shows the keys under the input.
+    pub fn shows_help(&self) -> bool {
+        self.help
+    }
+
+    /// Whether a draft waits aside (Ctrl+S).
+    pub fn has_stash(&self) -> bool {
+        self.stash.is_some()
     }
 
     /// Gives `!` a shell to run the user's commands with.
@@ -861,6 +898,16 @@ impl App {
         self.pager = Some(pager);
     }
 
+    /// What a slash command asked of the core, once.
+    pub(crate) fn take_asked(&mut self) -> Option<Command> {
+        self.asked.take()
+    }
+
+    /// Opens `path` in the user's editor.
+    pub(crate) fn open_in_editor(&mut self, path: &Path) {
+        self.editing = Some(Place::file(&path.to_string_lossy()));
+    }
+
     /// Asks `command` of the core: the submission of the slash command that asked returns it.
     pub(crate) fn ask(&mut self, command: Command) {
         self.asked = Some(command);
@@ -1020,6 +1067,21 @@ impl App {
     /// The editor ended: what went wrong, if anything, shows in the conversation. An edit the
     /// user rewrote answers its question: the command for the core.
     pub(crate) fn edited(&mut self, outcome: Result<(), String>) -> Option<Command> {
+        if let Some(path) = self.prompt_file.take() {
+            let text = std::fs::read_to_string(&path).map_err(|error| error.to_string());
+            let _ = std::fs::remove_file(&path);
+            match outcome.and(text) {
+                Ok(text) => {
+                    self.composer.take();
+                    self.composer.paste(text.trim_end_matches('\n'));
+                }
+                Err(error) => self.notice(
+                    Level::Error,
+                    crate::narration::editor_failed(self.lang, &error),
+                ),
+            }
+            return None;
+        }
         let rewrite = self.rewriting.take();
         if let Err(error) = outcome {
             self.notice(
@@ -1474,6 +1536,16 @@ impl App {
     /// core, if the action needs one.
     fn step(&mut self, action: Action) -> Option<Command> {
         let hint = self.hint.take();
+        let help = std::mem::take(&mut self.help);
+        if !help
+            && action == Action::Insert('?')
+            && self.composer.is_empty()
+            && !self.dialog.is_open()
+            && !self.shows_transcript()
+        {
+            self.help = true;
+            return None;
+        }
         // A plan to approve scrolls with the page keys, the conversation does not.
         if self.reads_plan() {
             match action {
@@ -1544,9 +1616,25 @@ impl App {
                 self.dialog.open_form();
             }
             Action::OpenQuestions if self.dialog.announced().is_some() => self.dialog.open_form(),
-            Action::Submit | Action::OpenQuestions => return self.submit(false),
+            Action::Submit | Action::OpenQuestions | Action::SendNow => {
+                let command = self.submit(false);
+                self.unstash_after_send();
+                return command;
+            }
             // With no turn running, Ctrl+Q sends as Enter does.
-            Action::QueueAfterTurn => return self.submit(true),
+            Action::QueueAfterTurn => {
+                let command = self.submit(true);
+                self.unstash_after_send();
+                return command;
+            }
+            Action::KillAgents => return Some(Command::StopBackground),
+            Action::ExternalEditor => self.edit_input(),
+            Action::ClearInput => {
+                self.composer.take();
+            }
+            Action::Stash => self.stash(),
+            Action::Effort(up) => return self.step_effort(up),
+            Action::ModelPicker => return slash::run(self, "model"),
             Action::Details => self.details = !self.details,
             Action::Transcript => self.transcript = Transcript::open(&mut self.conversation),
             Action::Backspace => self.composer.backspace(),
@@ -1580,6 +1668,64 @@ impl App {
             Action::PageDown => self.viewport.page_down(),
         }
         None
+    }
+
+    /// Ctrl+S: the input goes aside; on an empty input, the draft aside comes back.
+    fn stash(&mut self) {
+        if self.composer.is_empty() {
+            if let Some(draft) = self.stash.take() {
+                self.composer.paste(&draft);
+            }
+        } else {
+            self.stash = Some(self.composer.take());
+        }
+    }
+
+    /// Once the input is sent, the draft put aside comes back into it, as in Claude Code.
+    fn unstash_after_send(&mut self) {
+        if self.composer.is_empty()
+            && let Some(draft) = self.stash.take()
+        {
+            self.composer.paste(&draft);
+        }
+    }
+
+    /// Ctrl+G: the input goes to a file the user's editor opens; it comes back from it.
+    fn edit_input(&mut self) {
+        let path = std::env::temp_dir().join(format!("tmrw-prompt-{}.md", std::process::id()));
+        match std::fs::write(&path, self.composer.text()) {
+            Ok(()) => {
+                self.editing = Some(Place::file(&path.to_string_lossy()));
+                self.prompt_file = Some(path);
+            }
+            Err(error) => self.notice(
+                Level::Error,
+                crate::narration::editor_failed(self.lang, &error.to_string()),
+            ),
+        }
+    }
+
+    /// Shift+Up, Shift+Down: the next effort the model has, up or down, from the current one.
+    fn step_effort(&mut self, up: bool) -> Option<Command> {
+        let host = self.host()?;
+        let levels = host.efforts(&self.header.model);
+        if levels.is_empty() {
+            return None;
+        }
+        let at = self
+            .header
+            .effort
+            .and_then(|effort| levels.iter().position(|level| *level == effort));
+        let next = match (at, up) {
+            (None, _) => levels.len() / 2,
+            (Some(at), true) => (at + 1).min(levels.len() - 1),
+            (Some(at), false) => at.saturating_sub(1),
+        };
+        if Some(next) == at {
+            return None;
+        }
+        self.set_effort(levels[next]);
+        self.asked.take()
     }
 
     /// While the screen of the first launch is up, the keys go to it. Quitting and the permission

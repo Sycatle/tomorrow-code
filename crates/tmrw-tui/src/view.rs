@@ -1851,7 +1851,7 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
 }
 
 /// The questions that came while the user typed, one line per agent that asks: `● tests asks 1
-/// question · enter on an empty input to answer`.
+/// question · enter to answer`.
 fn announce_rows(form: &Form, width: usize, theme: Theme, lang: Lang) -> Vec<Line<'static>> {
     form.askers()
         .into_iter()
@@ -1955,7 +1955,12 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
     let dot = if left.is_empty() { "" } else { " · " };
     let used: usize = left.iter().map(|span| span.content.width()).sum();
     let room = budget.saturating_sub(used + dot.width()).max(1);
-    let middle: Vec<Span<'static>> = if let Some(hint) = hint {
+    let middle: Vec<Span<'static>> = if let Some(keys) = app.keymap().pending() {
+        vec![Span::styled(
+            wrap::truncate(&words::keys::pending(lang, &keys), room),
+            Style::new().fg(theme.warn),
+        )]
+    } else if let Some(hint) = hint {
         vec![Span::styled(
             wrap::truncate(hint, room),
             Style::new().fg(theme.warn),
@@ -1963,6 +1968,16 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
     } else if app.shows_transcript() {
         vec![Span::styled(
             wrap::truncate(words::footer::transcript_keys(lang), room),
+            dim,
+        )]
+    } else if app.shows_help() {
+        vec![Span::styled(
+            wrap::truncate(&app.keymap().help(lang), room),
+            dim,
+        )]
+    } else if app.has_stash() && !app.is_running() {
+        vec![Span::styled(
+            wrap::truncate(words::keys::stashed(lang), room),
             dim,
         )]
     } else if app.is_running() {
@@ -4329,7 +4344,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
 
         let screen = screen(&mut app, 100, 45);
         assert!(
-            screen.contains("● tests asks 2 questions · enter on an empty input to answer"),
+            screen.contains("● tests asks 2 questions · enter to answer"),
             "{screen}"
         );
         assert!(screen.contains("› also check"), "{screen}");

@@ -3,20 +3,35 @@
 //! `tmrw.jsonc` (the setting wins). Both write a key as Claude Code does (`ctrl+e`, `shift+tab`,
 //! `alt+enter`) and an action by its name (`chat:submit`); `null` frees the key.
 //!
-//! Only the `Chat` and `Global` contexts of `keybindings.json` apply: the screen has no others.
-//! A sequence of keys (`ctrl+k ctrl+s`) is not supported and is reported, like every binding that
-//! cannot be read.
+//! The defaults are those of Claude Code 2.1.330 where the screen has the action. Only the
+//! `Chat`, `Global` and `Scroll` contexts of `keybindings.json` apply. A sequence of keys
+//! (`ctrl+x ctrl+k`) waits for its next key after the first one; a key that ends no sequence is
+//! dropped, as in Claude Code.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+use tmrw_config::Lang;
 
 use crate::app::Action;
+use crate::words;
 
 /// The names of the actions. Those Claude Code has keep its name.
 const ACTIONS: &[(&str, Action)] = &[
     ("chat:submit", Action::Submit),
     ("chat:openQuestions", Action::OpenQuestions),
+    ("chat:sendNow", Action::SendNow),
     ("chat:queueAfterTurn", Action::QueueAfterTurn),
+    ("chat:queueSubmit", Action::QueueAfterTurn),
+    ("chat:killAgents", Action::KillAgents),
+    ("chat:externalEditor", Action::ExternalEditor),
+    ("chat:clearInput", Action::ClearInput),
+    ("chat:stash", Action::Stash),
+    ("chat:increaseEffort", Action::Effort(true)),
+    ("chat:decreaseEffort", Action::Effort(false)),
+    ("chat:modelPicker", Action::ModelPicker),
     ("app:toggleTodos", Action::Details),
     ("app:toggleTranscript", Action::Transcript),
     ("chat:newline", Action::Newline),
@@ -32,6 +47,8 @@ const ACTIONS: &[(&str, Action)] = &[
     ("chat:cursorRight", Action::Right),
     ("chat:pageUp", Action::PageUp),
     ("chat:pageDown", Action::PageDown),
+    ("scroll:pageUp", Action::PageUp),
+    ("scroll:pageDown", Action::PageDown),
     ("history:previous", Action::Up),
     ("history:next", Action::Down),
     ("autocomplete:accept", Action::Complete),
@@ -39,11 +56,23 @@ const ACTIONS: &[(&str, Action)] = &[
     ("app:exit", Action::EndOfInput),
 ];
 
-/// The keys of the screen before anyone changes them.
+/// The keys of the screen before anyone changes them: Claude Code's, then tmrw's own.
 const DEFAULTS: &[(&str, &str)] = &[
     ("enter", "chat:submit"),
-    ("ctrl+enter", "chat:openQuestions"),
+    ("ctrl+enter", "chat:sendNow"),
+    ("ctrl+x ctrl+s", "chat:sendNow"),
+    ("ctrl+x enter", "chat:queueSubmit"),
     ("ctrl+q", "chat:queueAfterTurn"),
+    ("ctrl+x ctrl+k", "chat:killAgents"),
+    ("ctrl+x ctrl+e", "chat:externalEditor"),
+    ("ctrl+g", "chat:externalEditor"),
+    ("ctrl+l", "chat:clearInput"),
+    ("ctrl+s", "chat:stash"),
+    ("meta+p", "chat:modelPicker"),
+    ("shift+up", "chat:increaseEffort"),
+    ("shift+down", "chat:decreaseEffort"),
+    ("ctrl+x =", "chat:increaseEffort"),
+    ("ctrl+x -", "chat:decreaseEffort"),
     ("ctrl+t", "app:toggleTodos"),
     ("ctrl+o", "app:toggleTranscript"),
     ("shift+enter", "chat:newline"),
@@ -100,9 +129,6 @@ impl Chord {
 
     /// `ctrl+e`, `shift+tab`, `alt+enter`, `f5`.
     fn parse(text: &str) -> Result<Self, String> {
-        if text.split_whitespace().count() > 1 {
-            return Err("a sequence of keys is not supported".to_owned());
-        }
         let lowered = text.to_lowercase();
         let mut parts = lowered.split('+').collect::<Vec<_>>();
         let name = parts.pop().filter(|name| !name.is_empty());
@@ -142,32 +168,113 @@ impl Chord {
                 _ => return Err(format!("`{name}` is not a key it knows")),
             },
         };
-        if matches!(code, KeyCode::Char(_))
-            && !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        {
-            return Err(
-                "a character without Ctrl or Alt types text: it cannot be bound".to_owned(),
-            );
-        }
         Ok(Self { code, modifiers })
     }
+
+    /// Whether the key types text: a character without Ctrl or Alt.
+    fn types_text(self) -> bool {
+        matches!(self.code, KeyCode::Char(_))
+            && !self
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    }
 }
+
+impl fmt::Display for Chord {
+    /// As Claude Code writes it: `ctrl+x`, `shift+↑`, `meta+p`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (modifier, name) in [
+            (KeyModifiers::CONTROL, "ctrl+"),
+            (KeyModifiers::ALT, "meta+"),
+            (KeyModifiers::SHIFT, "shift+"),
+        ] {
+            if self.modifiers.contains(modifier) {
+                f.write_str(name)?;
+            }
+        }
+        match self.code {
+            KeyCode::Enter => f.write_str("enter"),
+            KeyCode::Esc => f.write_str("esc"),
+            KeyCode::Tab => f.write_str("tab"),
+            KeyCode::Backspace => f.write_str("backspace"),
+            KeyCode::Delete => f.write_str("delete"),
+            KeyCode::Up => f.write_str("↑"),
+            KeyCode::Down => f.write_str("↓"),
+            KeyCode::Left => f.write_str("←"),
+            KeyCode::Right => f.write_str("→"),
+            KeyCode::Home => f.write_str("home"),
+            KeyCode::End => f.write_str("end"),
+            KeyCode::PageUp => f.write_str("pgup"),
+            KeyCode::PageDown => f.write_str("pgdn"),
+            KeyCode::Char(' ') => f.write_str("space"),
+            KeyCode::Char(ch) => write!(f, "{ch}"),
+            KeyCode::F(number) => write!(f, "f{number}"),
+            _ => f.write_str("?"),
+        }
+    }
+}
+
+/// A key, or a sequence of them: `ctrl+x ctrl+k`.
+fn parse_keys(text: &str) -> Result<Vec<Chord>, String> {
+    let keys = text
+        .split_whitespace()
+        .map(Chord::parse)
+        .collect::<Result<Vec<_>, _>>()?;
+    match keys.first() {
+        None => Err("it names no key".to_owned()),
+        Some(first) if first.types_text() => {
+            Err("a character without Ctrl or Alt types text: it cannot be bound".to_owned())
+        }
+        Some(_) => Ok(keys),
+    }
+}
+
+fn label(keys: &[Chord]) -> String {
+    keys.iter()
+        .map(Chord::to_string)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The actions the help bar names, in its order.
+const HELP: &[Action] = &[
+    Action::Newline,
+    Action::QueueAfterTurn,
+    Action::ExternalEditor,
+    Action::Stash,
+    Action::ClearInput,
+    Action::ModelPicker,
+    Action::Effort(true),
+    Action::CycleMode,
+    Action::Transcript,
+    Action::Details,
+    Action::KillAgents,
+    Action::PasteImage,
+];
 
 /// The keys of the screen and what they do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keymap {
     /// In the order they were set: the last one for a key is the one that counts. `None` frees
     /// the key.
-    bindings: Vec<(Chord, Option<Action>)>,
+    bindings: Vec<(Vec<Chord>, Option<Action>)>,
+    /// The first keys of a sequence, while it waits for the next one.
+    pending: Vec<Chord>,
+    /// The `keybindings.json` of Claude Code that `/keybindings` opens.
+    file: Option<PathBuf>,
 }
 
 impl Default for Keymap {
     fn default() -> Self {
         let bindings = DEFAULTS
             .iter()
-            .filter_map(|(key, action)| Some((Chord::parse(key).ok()?, action_named(action))))
+            .filter_map(|(key, action)| Some((parse_keys(key).ok()?, action_named(action))))
             .collect();
-        Self { bindings }
+        Self {
+            bindings,
+            pending: Vec::new(),
+            file: None,
+        }
     }
 }
 
@@ -179,11 +286,27 @@ fn action_named(name: &str) -> Option<Action> {
 }
 
 impl Keymap {
-    /// What `key` asks for: the action bound to it, else the text it types.
-    pub fn action(&self, key: &KeyEvent) -> Option<Action> {
+    /// What `key` asks for: the action bound to it, else the text it types. The first key of a
+    /// sequence asks for nothing and waits for the next.
+    pub fn action(&mut self, key: &KeyEvent) -> Option<Action> {
         let chord = Chord::of(key);
-        if let Some(bound) = self.bound(&chord) {
+        if !self.pending.is_empty() {
+            let mut keys = std::mem::take(&mut self.pending);
+            keys.push(chord);
+            if let Some(bound) = self.bound(&keys) {
+                return bound;
+            }
+            if self.starts(&keys) {
+                self.pending = keys;
+            }
+            return None;
+        }
+        if let Some(bound) = self.bound(&[chord]) {
             return bound;
+        }
+        if self.starts(&[chord]) {
+            self.pending = vec![chord];
+            return None;
         }
         match chord.code {
             KeyCode::Char(ch)
@@ -199,21 +322,84 @@ impl Keymap {
             // Ctrl+Left, Alt+Backspace…: what the bare key does, as the keys always did.
             KeyCode::Char(_) | KeyCode::Tab => None,
             code => self
-                .bound(&Chord {
+                .bound(&[Chord {
                     code,
                     modifiers: KeyModifiers::NONE,
-                })
+                }])
                 .flatten(),
         }
     }
 
-    /// `Some(None)`: the key is bound to nothing on purpose.
-    fn bound(&self, chord: &Chord) -> Option<Option<Action>> {
+    /// `Some(None)`: the keys are bound to nothing on purpose.
+    fn bound(&self, keys: &[Chord]) -> Option<Option<Action>> {
         self.bindings
             .iter()
             .rev()
-            .find(|(bound, _)| bound == chord)
+            .find(|(bound, _)| bound == keys)
             .map(|(_, action)| action.clone())
+    }
+
+    /// Whether `keys` begin a longer sequence that still does something.
+    fn starts(&self, keys: &[Chord]) -> bool {
+        self.bindings.iter().any(|(bound, _)| {
+            bound.len() > keys.len()
+                && bound.starts_with(keys)
+                && matches!(self.bound(bound), Some(Some(_)))
+        })
+    }
+
+    /// `ctrl+x`, while a sequence waits for its next key.
+    pub fn pending(&self) -> Option<String> {
+        (!self.pending.is_empty()).then(|| label(&self.pending))
+    }
+
+    /// The keys that do `action` now, the first one set; `None` when no key does.
+    fn key_for(&self, action: &Action) -> Option<String> {
+        self.bindings
+            .iter()
+            .filter(|(keys, bound)| bound.as_ref() == Some(action) && self.bound(keys).flatten().as_ref() == Some(action))
+            .map(|(keys, _)| label(keys))
+            .next()
+    }
+
+    /// The help bar: the main keys of the input as they are bound now.
+    pub fn help(&self, lang: Lang) -> String {
+        HELP.iter()
+            .filter_map(|action| {
+                let key = self.key_for(action)?;
+                Some(format!("{key} {}", words::keys::name(lang, action)?))
+            })
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    /// Where `/keybindings` finds the file of Claude Code.
+    #[must_use]
+    pub fn with_file(mut self, path: PathBuf) -> Self {
+        self.file = Some(path);
+        self
+    }
+
+    pub fn file(&self) -> Option<&Path> {
+        self.file.as_deref()
+    }
+
+    /// What `/keybindings` writes in a file that does not exist yet, as Claude Code does: the
+    /// default keys, by context.
+    pub fn template() -> String {
+        let mut chat = Map::new();
+        for (key, action) in DEFAULTS {
+            chat.insert((*key).to_owned(), Value::String((*action).to_owned()));
+        }
+        let file = json!({
+            "$schema": "https://www.schemastore.org/claude-code-keybindings.json",
+            "$docs": "https://code.claude.com/docs/en/keybindings",
+            "bindings": [{ "context": "Chat", "bindings": chat }],
+        });
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&file).unwrap_or_default()
+        )
     }
 
     /// Lays over the keys the `keybindings.json` of Claude Code: `{ "bindings": [ { "context":
@@ -235,7 +421,7 @@ impl Keymap {
         };
         for block in blocks {
             let context = block.get("context").and_then(Value::as_str);
-            if !matches!(context, Some("Chat" | "Global")) {
+            if !matches!(context, Some("Chat" | "Global" | "Scroll")) {
                 continue;
             }
             if let Some(table) = block.get("bindings").and_then(Value::as_object) {
@@ -259,8 +445,8 @@ impl Keymap {
 
     fn apply(&mut self, table: &Map<String, Value>, source: &str, warnings: &mut Vec<String>) {
         for (key, value) in table {
-            let chord = match Chord::parse(key) {
-                Ok(chord) => chord,
+            let chord = match parse_keys(key) {
+                Ok(keys) => keys,
                 Err(why) => {
                     warnings.push(format!("{source}: key binding `{key}` ignored: {why}"));
                     continue;
@@ -306,14 +492,14 @@ mod tests {
         }
     }
 
-    fn press(map: &Keymap, code: KeyCode, modifiers: KeyModifiers) -> Option<Action> {
+    fn press(map: &mut Keymap, code: KeyCode, modifiers: KeyModifiers) -> Option<Action> {
         map.action(&key(code, modifiers))
     }
 
     #[test]
     fn every_default_key_and_action_is_readable() {
         for (key, action) in DEFAULTS {
-            assert!(Chord::parse(key).is_ok(), "{key}");
+            assert!(parse_keys(key).is_ok(), "{key}");
             assert!(action_named(action).is_some(), "{action}");
         }
         assert_eq!(Keymap::default().bindings.len(), DEFAULTS.len());
@@ -321,65 +507,65 @@ mod tests {
 
     #[test]
     fn the_defaults_are_the_keys_the_screen_always_had() {
-        let map = Keymap::default();
+        let mut map = Keymap::default();
         let ctrl = KeyModifiers::CONTROL;
         let none = KeyModifiers::NONE;
-        assert_eq!(press(&map, KeyCode::Enter, none), Some(Action::Submit));
+        assert_eq!(press(&mut map, KeyCode::Enter, none), Some(Action::Submit));
         assert_eq!(
-            press(&map, KeyCode::Enter, ctrl),
-            Some(Action::OpenQuestions)
+            press(&mut map, KeyCode::Enter, ctrl),
+            Some(Action::SendNow)
         );
         assert_eq!(
-            press(&map, KeyCode::Enter, KeyModifiers::SHIFT),
+            press(&mut map, KeyCode::Enter, KeyModifiers::SHIFT),
             Some(Action::Newline)
         );
         assert_eq!(
-            press(&map, KeyCode::Enter, KeyModifiers::ALT),
+            press(&mut map, KeyCode::Enter, KeyModifiers::ALT),
             Some(Action::Newline)
         );
-        assert_eq!(press(&map, KeyCode::Char('j'), ctrl), Some(Action::Newline));
-        assert_eq!(press(&map, KeyCode::Char('c'), ctrl), Some(Action::Quit));
-        assert_eq!(press(&map, KeyCode::Char('C'), ctrl), Some(Action::Quit));
+        assert_eq!(press(&mut map, KeyCode::Char('j'), ctrl), Some(Action::Newline));
+        assert_eq!(press(&mut map, KeyCode::Char('c'), ctrl), Some(Action::Quit));
+        assert_eq!(press(&mut map, KeyCode::Char('C'), ctrl), Some(Action::Quit));
         assert_eq!(
-            press(&map, KeyCode::Char('d'), ctrl),
+            press(&mut map, KeyCode::Char('d'), ctrl),
             Some(Action::EndOfInput)
         );
         assert_eq!(
-            press(&map, KeyCode::Char('v'), ctrl),
+            press(&mut map, KeyCode::Char('v'), ctrl),
             Some(Action::PasteImage)
         );
         assert_eq!(
-            press(&map, KeyCode::BackTab, KeyModifiers::SHIFT),
+            press(&mut map, KeyCode::BackTab, KeyModifiers::SHIFT),
             Some(Action::CycleMode)
         );
         assert_eq!(
-            press(&map, KeyCode::Tab, KeyModifiers::SHIFT),
+            press(&mut map, KeyCode::Tab, KeyModifiers::SHIFT),
             Some(Action::CycleMode)
         );
-        assert_eq!(press(&map, KeyCode::Tab, none), Some(Action::Complete));
-        assert_eq!(press(&map, KeyCode::Tab, ctrl), None);
-        assert_eq!(press(&map, KeyCode::Esc, none), Some(Action::Interrupt));
+        assert_eq!(press(&mut map, KeyCode::Tab, none), Some(Action::Complete));
+        assert_eq!(press(&mut map, KeyCode::Tab, ctrl), None);
+        assert_eq!(press(&mut map, KeyCode::Esc, none), Some(Action::Interrupt));
         assert_eq!(
-            press(&map, KeyCode::Left, ctrl),
+            press(&mut map, KeyCode::Left, ctrl),
             Some(Action::Left),
             "bare key's action"
         );
-        assert_eq!(press(&map, KeyCode::Char('x'), ctrl), None);
-        assert_eq!(press(&map, KeyCode::F(5), none), None);
+        assert_eq!(press(&mut map, KeyCode::Char('x'), ctrl), None);
+        assert_eq!(press(&mut map, KeyCode::F(5), none), None);
     }
 
     #[test]
     fn a_character_types_itself_with_or_without_shift() {
-        let map = Keymap::default();
+        let mut map = Keymap::default();
         assert_eq!(
-            press(&map, KeyCode::Char('a'), KeyModifiers::NONE),
+            press(&mut map, KeyCode::Char('a'), KeyModifiers::NONE),
             Some(Action::Insert('a'))
         );
         assert_eq!(
-            press(&map, KeyCode::Char('A'), KeyModifiers::SHIFT),
+            press(&mut map, KeyCode::Char('A'), KeyModifiers::SHIFT),
             Some(Action::Insert('A'))
         );
-        assert_eq!(press(&map, KeyCode::Char('x'), KeyModifiers::ALT), None);
+        assert_eq!(press(&mut map, KeyCode::Char('x'), KeyModifiers::ALT), None);
     }
 
     #[test]
@@ -411,12 +597,8 @@ mod tests {
                 modifiers: KeyModifiers::NONE
             })
         );
-        assert!(
-            Chord::parse("ctrl+k ctrl+s")
-                .unwrap_err()
-                .contains("sequence")
-        );
-        assert!(Chord::parse("x").unwrap_err().contains("types text"));
+        assert_eq!(parse_keys("ctrl+x ctrl+k").map(|keys| keys.len()), Ok(2));
+        assert!(parse_keys("x").unwrap_err().contains("types text"));
         assert!(Chord::parse("cmd+x").unwrap_err().contains("modifier"));
         assert!(Chord::parse("ctrl+").is_err());
         assert!(Chord::parse("ctrl+banana").is_err());
@@ -435,23 +617,23 @@ mod tests {
         });
         let mut warnings = Vec::new();
 
-        let map = Keymap::default().with_claude_file(&file, "keybindings.json", &mut warnings);
+        let mut map = Keymap::default().with_claude_file(&file, "keybindings.json", &mut warnings);
 
         assert!(warnings.is_empty(), "{warnings:?}");
         let ctrl = KeyModifiers::CONTROL;
-        assert_eq!(press(&map, KeyCode::Char('s'), ctrl), Some(Action::Submit));
-        assert_eq!(press(&map, KeyCode::Char('d'), ctrl), None, "freed");
+        assert_eq!(press(&mut map, KeyCode::Char('s'), ctrl), Some(Action::Submit));
+        assert_eq!(press(&mut map, KeyCode::Char('d'), ctrl), None, "freed");
         assert_eq!(
-            press(&map, KeyCode::Char('q'), KeyModifiers::ALT),
+            press(&mut map, KeyCode::Char('q'), KeyModifiers::ALT),
             Some(Action::EndOfInput)
         );
         assert_eq!(
-            press(&map, KeyCode::Char('x'), ctrl),
+            press(&mut map, KeyCode::Char('x'), ctrl),
             None,
             "another context"
         );
         assert_eq!(
-            press(&map, KeyCode::Enter, KeyModifiers::NONE),
+            press(&mut map, KeyCode::Enter, KeyModifiers::NONE),
             Some(Action::Submit)
         );
     }
@@ -469,23 +651,68 @@ mod tests {
         });
         let mut warnings = Vec::new();
 
-        let map = Keymap::default()
+        let mut map = Keymap::default()
             .with_claude_file(&file, "keybindings.json", &mut warnings)
             .with_table(table.as_object().unwrap(), "tmrw.jsonc", &mut warnings);
 
         assert_eq!(
-            press(&map, KeyCode::Char('s'), KeyModifiers::CONTROL),
+            press(&mut map, KeyCode::Char('s'), KeyModifiers::CONTROL),
             Some(Action::Newline)
         );
-        assert_eq!(warnings.len(), 4, "{warnings:?}");
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
         assert!(
             warnings
                 .iter()
                 .all(|warning| warning.starts_with("tmrw.jsonc: key binding"))
         );
         assert_eq!(
-            press(&map, KeyCode::Char('q'), KeyModifiers::NONE),
+            press(&mut map, KeyCode::Char('q'), KeyModifiers::NONE),
             Some(Action::Insert('q'))
         );
+    }
+}
+
+#[cfg(test)]
+mod sequences {
+    use crossterm::event::{KeyEventKind, KeyEventState};
+
+    use super::*;
+
+    fn press(map: &mut Keymap, code: KeyCode, modifiers: KeyModifiers) -> Option<Action> {
+        map.action(&KeyEvent {
+            code,
+            modifiers,
+            kind: KeyEventKind::Press,
+            state: KeyEventState::NONE,
+        })
+    }
+
+    #[test]
+    fn a_sequence_waits_for_its_second_key_and_a_stray_one_is_dropped() {
+        let mut map = Keymap::default();
+        let ctrl = KeyModifiers::CONTROL;
+        assert_eq!(press(&mut map, KeyCode::Char('x'), ctrl), None);
+        assert_eq!(map.pending().as_deref(), Some("ctrl+x"));
+        assert_eq!(
+            press(&mut map, KeyCode::Char('k'), ctrl),
+            Some(Action::KillAgents)
+        );
+        assert_eq!(map.pending(), None);
+        press(&mut map, KeyCode::Char('x'), ctrl);
+        assert_eq!(press(&mut map, KeyCode::Char('z'), ctrl), None);
+        assert_eq!(
+            press(&mut map, KeyCode::Char('a'), KeyModifiers::NONE),
+            Some(Action::Insert('a'))
+        );
+    }
+
+    #[test]
+    fn the_help_bar_names_the_keys_as_they_are_bound() {
+        let table = serde_json::json!({ "ctrl+s": null, "ctrl+b": "chat:stash" });
+        let map = Keymap::default().with_table(table.as_object().unwrap(), "t", &mut Vec::new());
+        let help = map.help(Lang::En);
+        assert!(help.contains("ctrl+b stash"), "{help}");
+        assert!(help.contains("ctrl+g edit in $EDITOR"), "{help}");
+        assert!(Keymap::template().contains("\"ctrl+x ctrl+k\": \"chat:killAgents\""));
     }
 }

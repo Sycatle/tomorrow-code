@@ -6,6 +6,7 @@
 
 pub(crate) mod footer;
 pub(crate) mod interruption;
+pub(crate) mod keys;
 pub(crate) mod permission;
 pub(crate) mod question;
 pub(crate) mod review;

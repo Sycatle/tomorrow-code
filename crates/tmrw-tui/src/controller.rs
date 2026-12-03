@@ -13,7 +13,7 @@ use crate::keymap::Keymap;
 const WHEEL_LINES: usize = 3;
 
 /// What `event` asks for, if anything.
-pub fn action(keymap: &Keymap, event: &Event) -> Option<Action> {
+pub fn action(keymap: &mut Keymap, event: &Event) -> Option<Action> {
     match event {
         Event::Key(key) if key.kind != KeyEventKind::Release => keymap.action(key),
         Event::Paste(text) => Some(Action::Paste(text.clone())),
@@ -28,7 +28,7 @@ pub fn action(keymap: &Keymap, event: &Event) -> Option<Action> {
 
 /// Lets `app` act on `event` and returns the command for the core, if there is one.
 pub fn handle(app: &mut App, event: &Event) -> Vec<Command> {
-    let Some(action) = action(app.keymap(), event) else {
+    let Some(action) = action(app.keymap_mut(), event) else {
         return Vec::new();
     };
     app.commands(action)
@@ -42,7 +42,7 @@ mod tests {
     use crate::app::Header;
 
     fn action(event: &Event) -> Option<Action> {
-        super::action(&Keymap::default(), event)
+        super::action(&mut Keymap::default(), event)
     }
 
     fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
