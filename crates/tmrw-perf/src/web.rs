@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use tmrw_web::{Backend, Follow, Rejected, WebServer, WebSettings};
-use tmrw_web_types::{Command, Delta, DetailDelta, Reply, SessionDetail, Snapshot};
+use tmrw_web::{Backend, Devices, Follow, Rejected, WebServer, WebSettings};
+use tmrw_web_types::{Command, Delta, DetailDelta, DeviceKind, Reply, SessionDetail, Snapshot};
 use tokio::sync::broadcast;
 
 use crate::load::{median, rss_anon_kib};
@@ -77,14 +77,27 @@ pub fn run_point() -> Result<WebFootprint, String> {
     let backend = Arc::new(Idle {
         live: broadcast::channel(64).0,
     });
+    let store = std::env::temp_dir().join(format!("tmrw-perf-devices-{}", std::process::id()));
+    let devices = Devices::new(&store);
+    let code = devices
+        .mint("http://127.0.0.1/pair")
+        .map_err(|error| error.to_string())?
+        .code;
+    let token = devices
+        .redeem(&code, "perf", DeviceKind::Laptop)
+        .ok_or("the perf device does not pair")?;
     let server = runtime
-        .block_on(WebServer::bind(&WebSettings::new(0, Vec::new()), backend))
+        .block_on(WebServer::bind(
+            &WebSettings::new(0, Vec::new()),
+            backend,
+            devices,
+        ))
         .map_err(|error| format!("cannot bind the web server: {error}"))?;
     let address = server.local_addr().map_err(|error| error.to_string())?;
     runtime.spawn(server.serve(std::future::pending()));
     runtime.block_on(settle());
     let idle = rss();
-    let clients = std::thread::spawn(move || open_clients(address))
+    let clients = std::thread::spawn(move || open_clients(address, &token))
         .join()
         .map_err(|_| "the client thread panicked".to_owned())??;
     runtime.block_on(settle());
@@ -96,7 +109,7 @@ pub fn run_point() -> Result<WebFootprint, String> {
     })
 }
 
-fn open_clients(address: SocketAddr) -> Result<Vec<TcpStream>, String> {
+fn open_clients(address: SocketAddr, token: &str) -> Result<Vec<TcpStream>, String> {
     (0..CLIENTS)
         .map(|_| {
             let mut stream = TcpStream::connect(address).map_err(|error| error.to_string())?;
@@ -104,7 +117,12 @@ fn open_clients(address: SocketAddr) -> Result<Vec<TcpStream>, String> {
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .map_err(|error| error.to_string())?;
             stream
-                .write_all(b"GET /api/events HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                .write_all(
+                    format!(
+                        "GET /api/events HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: tmrw_device={token}\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
                 .map_err(|error| error.to_string())?;
             let mut seen = Vec::new();
             let mut chunk = [0; 512];

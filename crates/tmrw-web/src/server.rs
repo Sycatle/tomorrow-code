@@ -8,17 +8,18 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Query, Request, State};
+use axum::extract::{Extension, Query, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::Deserialize;
-use tmrw_web_types::Command;
+use tmrw_web_types::{Command, DeviceKind};
 use tokio::net::TcpListener;
 
 use crate::assets::Front;
 use crate::backend::Backend;
+use crate::devices::{COOKIE, Devices, Identity};
 use crate::gate::Gate;
 use crate::sse;
 
@@ -57,12 +58,17 @@ pub struct WebServer {
 
 impl WebServer {
     /// Binds 127.0.0.1 on the port of `settings`, and only it.
-    pub async fn bind(settings: &WebSettings, backend: Arc<dyn Backend>) -> io::Result<Self> {
+    pub async fn bind(
+        settings: &WebSettings,
+        backend: Arc<dyn Backend>,
+        devices: Devices,
+    ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, settings.port)).await?;
         let app = Arc::new(App {
             backend,
             front: Front::embedded(),
             gate: Gate::new(&settings.allowed_hosts),
+            devices,
         });
         Ok(Self {
             listener,
@@ -89,6 +95,7 @@ struct App {
     backend: Arc<dyn Backend>,
     front: Front,
     gate: Gate,
+    devices: Devices,
 }
 
 fn router(app: Arc<App>) -> Router {
@@ -98,17 +105,91 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/session", get(session))
         .route("/api/session/events", get(session_events))
         .route("/api/commands", post(command))
+        .route("/api/pair", post(pair))
+        .route("/api/pairing", get(pairing))
+        .route("/api/devices", get(devices))
         .fallback(front)
         .layer(middleware::from_fn_with_state(Arc::clone(&app), guard))
         .with_state(app)
 }
 
-async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
-    if app.gate.admits(request.method(), request.headers()) {
-        next.run(request).await
-    } else {
-        StatusCode::FORBIDDEN.into_response()
+async fn guard(State(app): State<Arc<App>>, mut request: Request, next: Next) -> Response {
+    if !app.gate.admits(request.method(), request.headers()) {
+        return StatusCode::FORBIDDEN.into_response();
     }
+    // The front and the exchange of a code are open: the page that pairs must load first.
+    let path = request.uri().path();
+    if !path.starts_with("/api/") || path == "/api/pair" {
+        return next.run(request).await;
+    }
+    match token(request.headers()).and_then(|token| app.devices.identify(&token)) {
+        Some(identity) => {
+            request.extensions_mut().insert(identity);
+            next.run(request).await
+        }
+        None => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+/// The device token in the `Cookie` header.
+fn token(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(name, _)| *name == COOKIE)
+        .map(|(_, value)| value.to_owned())
+}
+
+#[derive(Deserialize)]
+struct PairRequest {
+    code: String,
+    name: Option<String>,
+    kind: Option<DeviceKind>,
+}
+
+/// Exchanges a pairing code for the cookie of a device. `Secure` unless the host is local.
+async fn pair(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(request): Json<PairRequest>,
+) -> Response {
+    let kind = request.kind.unwrap_or(DeviceKind::Laptop);
+    let name = request.name.unwrap_or_default();
+    let Some(token) = app.devices.redeem(&request.code, &name, kind) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let local = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|host| host.starts_with("localhost") || host.starts_with("127.0.0.1"));
+    let secure = if local { "" } else { "; Secure" };
+    let cookie =
+        format!("{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=315360000{secure}");
+    (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response()
+}
+
+/// A fresh code, with its QR code, for the phone.
+async fn pairing(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("localhost");
+    let scheme = if host.starts_with("localhost") || host.starts_with("127.0.0.1") {
+        "http"
+    } else {
+        "https"
+    };
+    match app.devices.mint(&format!("{scheme}://{host}/pair")) {
+        Ok(pairing) => Json(pairing).into_response(),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+    }
+}
+
+async fn devices(State(app): State<Arc<App>>, Extension(me): Extension<Identity>) -> Response {
+    Json(app.devices.list(&me)).into_response()
 }
 
 #[derive(Deserialize)]
@@ -137,10 +218,14 @@ async fn snapshot(State(app): State<Arc<App>>) -> Response {
 
 async fn events(
     State(app): State<Arc<App>>,
+    Extension(me): Extension<Identity>,
     headers: HeaderMap,
     Query(query): Query<Since>,
 ) -> Response {
-    sse::stream(app.backend.follow(resume_from(&headers, query.since)))
+    sse::stream(
+        app.backend.follow(resume_from(&headers, query.since)),
+        app.devices.revoked(&me),
+    )
 }
 
 async fn session(State(app): State<Arc<App>>, Query(query): Query<SessionQuery>) -> Response {
@@ -152,6 +237,7 @@ async fn session(State(app): State<Arc<App>>, Query(query): Query<SessionQuery>)
 
 async fn session_events(
     State(app): State<Arc<App>>,
+    Extension(me): Extension<Identity>,
     headers: HeaderMap,
     Query(query): Query<SessionQuery>,
 ) -> Response {
@@ -159,12 +245,22 @@ async fn session_events(
         .backend
         .follow_session(&query.id, resume_from(&headers, query.since))
     {
-        Some(follow) => sse::stream(follow),
+        Some(follow) => sse::stream(follow, app.devices.revoked(&me)),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
-async fn command(State(app): State<Arc<App>>, Json(command): Json<Command>) -> Response {
+async fn command(
+    State(app): State<Arc<App>>,
+    Extension(me): Extension<Identity>,
+    Json(command): Json<Command>,
+) -> Response {
+    if let Command::RevokeDevice { name } = &command {
+        return match app.devices.revoke(name, &me) {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(why) => (StatusCode::UNPROCESSABLE_ENTITY, why).into_response(),
+        };
+    }
     match app.backend.execute(command).await {
         Ok(Some(reply)) => Json(reply).into_response(),
         Ok(None) => StatusCode::NO_CONTENT.into_response(),
@@ -196,7 +292,7 @@ mod tests {
     use std::sync::Mutex;
 
     use async_trait::async_trait;
-    use tmrw_web_types::{Change, Delta, DetailDelta, Reply, SessionDetail, Snapshot};
+    use tmrw_web_types::{Change, Delta, DetailDelta, DeviceKind, Reply, SessionDetail, Snapshot};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     use tokio::sync::broadcast;
@@ -270,13 +366,39 @@ mod tests {
         }
     }
 
-    async fn serve(backend: Arc<Fake>) -> SocketAddr {
-        let server = WebServer::bind(&WebSettings::new(0, Vec::new()), backend)
+    const PAIRED: &str = "Cookie: tmrw_device=";
+
+    /// A server with one paired device: its token, a code still unspent, and the store.
+    struct Served {
+        address: SocketAddr,
+        token: String,
+        code: String,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Served {
+        fn cookie(&self) -> String {
+            format!("{PAIRED}{}\r\n", self.token)
+        }
+    }
+
+    async fn serve(backend: Arc<Fake>) -> Served {
+        let dir = tempfile::tempdir().unwrap();
+        let devices = Devices::new(dir.path());
+        let first = devices.mint("http://localhost/pair").unwrap().code;
+        let token = devices.redeem(&first, "Test", DeviceKind::Laptop).unwrap();
+        let code = devices.mint("http://localhost/pair").unwrap().code;
+        let server = WebServer::bind(&WebSettings::new(0, Vec::new()), backend, devices)
             .await
             .unwrap();
         let address = server.local_addr().unwrap();
         tokio::spawn(server.serve(std::future::pending()));
-        address
+        Served {
+            address,
+            token,
+            code,
+            _dir: dir,
+        }
     }
 
     /// Sends `request` and reads until `until` shows up in the answer, or the answer ends.
@@ -299,39 +421,48 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn snapshot_is_served_to_a_local_host() {
-        let address = serve(Fake::new()).await;
-        let answer = exchange(
-            address,
-            "GET /api/snapshot HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
-            "\"seq\":3",
-        )
-        .await;
+    async fn snapshot_is_served_to_a_paired_local_host() {
+        let served = serve(Fake::new()).await;
+        let request = format!(
+            "GET /api/snapshot HTTP/1.1\r\nHost: 127.0.0.1\r\n{}Connection: close\r\n\r\n",
+            served.cookie()
+        );
+        let answer = exchange(served.address, &request, "\"seq\":3").await;
         assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
         assert!(!answer.to_ascii_lowercase().contains("access-control-"));
     }
 
     #[tokio::test]
-    async fn a_foreign_host_is_refused() {
-        let address = serve(Fake::new()).await;
+    async fn an_unpaired_request_gets_401() {
+        let served = serve(Fake::new()).await;
         let answer = exchange(
-            address,
-            "GET /api/snapshot HTTP/1.1\r\nHost: rebound.example\r\nConnection: close\r\n\r\n",
+            served.address,
+            "GET /api/snapshot HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: tmrw_device=nope\r\nConnection: close\r\n\r\n",
             "\r\n\r\n",
         )
         .await;
+        assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn a_foreign_host_is_refused() {
+        let served = serve(Fake::new()).await;
+        let request = format!(
+            "GET /api/snapshot HTTP/1.1\r\nHost: rebound.example\r\n{}Connection: close\r\n\r\n",
+            served.cookie()
+        );
+        let answer = exchange(served.address, &request, "\r\n\r\n").await;
         assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
     }
 
     #[tokio::test]
     async fn events_resume_from_last_event_id() {
-        let address = serve(Fake::new()).await;
-        let answer = exchange(
-            address,
-            "GET /api/events?since=0 HTTP/1.1\r\nHost: localhost\r\nLast-Event-ID: 2\r\n\r\n",
-            "id: 3\n",
-        )
-        .await;
+        let served = serve(Fake::new()).await;
+        let request = format!(
+            "GET /api/events?since=0 HTTP/1.1\r\nHost: localhost\r\n{}Last-Event-ID: 2\r\n\r\n",
+            served.cookie()
+        );
+        let answer = exchange(served.address, &request, "id: 3\n").await;
         assert!(answer.contains(": open\n\n"), "{answer}");
         assert!(!answer.contains("id: 2\n"), "{answer}");
         assert!(answer.contains("id: 3\ndata: {\"seq\":3"), "{answer}");
@@ -339,36 +470,45 @@ mod tests {
 
     #[tokio::test]
     async fn a_lost_seq_asks_for_a_snapshot() {
-        let address = serve(Fake::new()).await;
-        let answer = exchange(
-            address,
-            "GET /api/events?since=0 HTTP/1.1\r\nHost: localhost\r\n\r\n",
-            "event: resync\n",
-        )
-        .await;
+        let served = serve(Fake::new()).await;
+        let request = format!(
+            "GET /api/events?since=0 HTTP/1.1\r\nHost: localhost\r\n{}\r\n",
+            served.cookie()
+        );
+        let answer = exchange(served.address, &request, "event: resync\n").await;
         assert!(answer.contains("event: resync\n"), "{answer}");
+    }
+
+    fn post(path: &str, host: &str, origin: &str, cookie: &str, body: &str) -> String {
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: {host}\r\n{origin}{cookie}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
     }
 
     #[tokio::test]
     async fn a_command_needs_its_origin() {
         let fake = Fake::new();
-        let address = serve(Arc::clone(&fake)).await;
+        let served = serve(Arc::clone(&fake)).await;
         let body = r#"{"cmd":"set_auto_switch","enabled":true}"#;
         let request = |origin: &str| {
-            format!(
-                "POST /api/commands HTTP/1.1\r\nHost: localhost:7420\r\n{origin}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
+            post(
+                "/api/commands",
+                "localhost:7420",
+                origin,
+                &served.cookie(),
+                body,
             )
         };
         let refused = exchange(
-            address,
+            served.address,
             &request("Origin: https://evil.example\r\n"),
             "\r\n\r\n",
         )
         .await;
         assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
         let done = exchange(
-            address,
+            served.address,
             &request("Origin: http://localhost:7420\r\n"),
             "\r\n\r\n",
         )
@@ -378,10 +518,128 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_code_is_exchanged_once_for_a_cookie() {
+        let served = serve(Fake::new()).await;
+        let body = format!(
+            r#"{{"code":"{}","name":"Phone","kind":"phone"}}"#,
+            served.code
+        );
+        let request = post(
+            "/api/pair",
+            "localhost:7420",
+            "Origin: http://localhost:7420\r\n",
+            "",
+            &body,
+        );
+        let done = exchange(served.address, &request, "\r\n\r\n").await;
+        assert!(done.starts_with("HTTP/1.1 204"), "{done}");
+        let lower = done.to_ascii_lowercase();
+        assert!(lower.contains("set-cookie: tmrw_device="), "{done}");
+        assert!(
+            lower.contains("httponly") && lower.contains("samesite=strict"),
+            "{done}"
+        );
+        assert!(!lower.contains("secure"), "{done}");
+        let replay = exchange(served.address, &request, "\r\n\r\n").await;
+        assert!(replay.starts_with("HTTP/1.1 401"), "{replay}");
+    }
+
+    #[tokio::test]
+    async fn a_code_from_a_foreign_origin_or_host_is_refused() {
+        let served = serve(Fake::new()).await;
+        let body = format!(r#"{{"code":"{}"}}"#, served.code);
+        let origin = post(
+            "/api/pair",
+            "localhost:7420",
+            "Origin: https://evil.example\r\n",
+            "",
+            &body,
+        );
+        let refused = exchange(served.address, &origin, "\r\n\r\n").await;
+        assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+        let host = post(
+            "/api/pair",
+            "rebound.example",
+            "Origin: http://rebound.example\r\n",
+            "",
+            &body,
+        );
+        let refused = exchange(served.address, &host, "\r\n\r\n").await;
+        assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn revoking_a_device_cuts_its_open_stream() {
+        let served = serve(Fake::new()).await;
+        let body = format!(r#"{{"code":"{}","name":"Phone"}}"#, served.code);
+        let paired = exchange(
+            served.address,
+            &post(
+                "/api/pair",
+                "localhost",
+                "Origin: http://localhost\r\n",
+                "",
+                &body,
+            ),
+            "\r\n\r\n",
+        )
+        .await;
+        let phone = paired
+            .lines()
+            .find_map(|line| {
+                line.to_ascii_lowercase()
+                    .strip_prefix("set-cookie: ")
+                    .map(|_| line)
+            })
+            .and_then(|line| line.split(['=', ';']).nth(1))
+            .unwrap()
+            .to_owned();
+        let mut stream = TcpStream::connect(served.address).await.unwrap();
+        stream
+            .write_all(
+                format!("GET /api/events HTTP/1.1\r\nHost: localhost\r\n{PAIRED}{phone}\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut chunk = [0; 512];
+        stream.read(&mut chunk).await.unwrap();
+        let revoke = post(
+            "/api/commands",
+            "localhost",
+            "Origin: http://localhost\r\n",
+            &served.cookie(),
+            r#"{"cmd":"revoke_device","name":"Phone"}"#,
+        );
+        let done = exchange(served.address, &revoke, "\r\n\r\n").await;
+        assert!(done.starts_with("HTTP/1.1 204"), "{done}");
+        // The stream ends: the body is chunked, so it closes with the last chunk, then EOF.
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while stream.read(&mut chunk).await.unwrap() > 0 {}
+        })
+        .await;
+        assert!(ended.is_ok(), "the stream is still open");
+    }
+
+    #[tokio::test]
+    async fn the_current_device_is_not_revoked() {
+        let served = serve(Fake::new()).await;
+        let revoke = post(
+            "/api/commands",
+            "localhost",
+            "Origin: http://localhost\r\n",
+            &served.cookie(),
+            r#"{"cmd":"revoke_device","name":"Test"}"#,
+        );
+        let answer = exchange(served.address, &revoke, "\r\n\r\n").await;
+        assert!(answer.starts_with("HTTP/1.1 422"), "{answer}");
+    }
+
+    #[tokio::test]
     async fn unknown_paths_get_the_shell() {
-        let address = serve(Fake::new()).await;
+        let served = serve(Fake::new()).await;
         let answer = exchange(
-            address,
+            served.address,
             "GET /sessions/s1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
             "</html>",
         )

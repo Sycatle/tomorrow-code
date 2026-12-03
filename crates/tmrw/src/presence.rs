@@ -36,7 +36,10 @@ impl Presence {
         let (lines, received) = std_mpsc::channel::<String>();
         std::thread::spawn(move || {
             for line in received {
-                if writeln!(stdin, "{line}").and_then(|()| stdin.flush()).is_err() {
+                if writeln!(stdin, "{line}")
+                    .and_then(|()| stdin.flush())
+                    .is_err()
+                {
                     break;
                 }
             }

@@ -5,10 +5,12 @@
 
 mod assets;
 mod backend;
+mod devices;
 mod gate;
 mod outbox;
 mod server;
 mod sse;
 
 pub use backend::{Backend, Follow, Rejected};
+pub use devices::{CODE_TTL, Devices, qr_svg, qr_text};
 pub use server::{DEFAULT_PORT, WebServer, WebSettings};

@@ -27,3 +27,4 @@ pub mod session;
 pub mod settings;
 pub mod trust;
 pub mod update;
+pub mod web_pair;

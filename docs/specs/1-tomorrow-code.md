@@ -267,6 +267,9 @@ matrice. La bascule n'a lieu qu'à 100 %.
 
 ## Security
 
+- **Client web :** lien d'appairage à usage unique (5 min) échangé contre un jeton d'appareil de 256 bits en
+  cookie `HttpOnly`, `SameSite=Strict` ; seul le haché SHA-256 est gardé (`devices.json`, 0600) ; `Origin` et
+  `Host` vérifiés sur chaque requête, flux compris ; la révocation d'un appareil coupe ses flux ouverts (§ 2-web 5.15).
 - **Secrets :**
   - les tokens OAuth de `tmrw` sont stockés en 0600 sous `~/.local/share/tmrw/`, et les clés du fork
     sont lues dans son `auth.json` ;

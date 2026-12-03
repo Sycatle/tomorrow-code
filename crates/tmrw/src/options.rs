@@ -193,7 +193,10 @@ impl RunOptions {
             max_budget_usd: cli.max_budget_usd,
             permission_prompt_tool: cli.permission_prompt_tool,
             permission_prompts: cli.permission_prompts,
-            mcp_config: chrome_config(cli.chrome && !cli.no_chrome).into_iter().chain(cli.mcp_config).collect(),
+            mcp_config: chrome_config(cli.chrome && !cli.no_chrome)
+                .into_iter()
+                .chain(cli.mcp_config)
+                .collect(),
             strict_mcp_config: cli.strict_mcp_config,
             ide: cli.ide,
             channels: cli

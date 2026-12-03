@@ -450,6 +450,8 @@ pub enum Command {
     /// List the security decisions of the sessions: rules, sandbox, judge, accords, masked
     /// secrets, content from outside
     Audit(crate::audit::AuditArgs),
+    /// Open the web client on this machine through a one-time pairing link; `pair` pairs a phone
+    Web(crate::web_pair::WebArgs),
     /// Run and control the supervisor of background sessions
     Daemon(crate::daemon::DaemonArgs),
     /// Replay in this checkout the diff of a session that worked in a git worktree, as `codex apply`

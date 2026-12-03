@@ -22,8 +22,11 @@ axum.workspace = true
 brotli-decompressor.workspace = true
 bytes.workspace = true
 futures.workspace = true
+getrandom.workspace = true
+qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tmrw-web-types.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync", "macros"] }
 tracing.workspace = true
@@ -33,4 +36,5 @@ brotli.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }

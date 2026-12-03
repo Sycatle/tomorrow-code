@@ -12,8 +12,27 @@ interceptLinks();
 installTips();
 watchVisibility();
 
+// The pairing link `/pair#<code>`: the code buys the cookie of this device, then the app opens.
+async function pairHere(): Promise<boolean> {
+  const code = location.hash.slice(1);
+  const phone = /android|iphone|ipad/i.test(navigator.userAgent);
+  const res = await fetch("/api/pair", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code, name: phone ? "Phone" : "Browser", kind: phone ? "phone" : "laptop" }),
+  });
+  if (res.ok) {
+    location.replace("/");
+    return true;
+  }
+  document.body.textContent = "Lien d'appairage invalide ou expiré. Lancez `tmrw web` pour en obtenir un nouveau.";
+  return false;
+}
+
 const root = document.getElementById("app");
-if (root) {
+if (root && location.pathname === "/pair") {
+  await pairHere();
+} else if (root) {
   await initLocale();
   render(() => <Shell />, root);
   void start();

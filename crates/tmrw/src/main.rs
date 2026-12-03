@@ -338,6 +338,13 @@ async fn run() -> ExitCode {
             let code = tmrw::daemon::run(args, &dirs, &mut io::stdout(), &mut io::stderr()).await;
             ExitCode::from(code as u8)
         }
+        Some(Command::Web(args)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let code = args.run(dirs.data(), &mut io::stdout(), &mut io::stderr());
+            ExitCode::from(code as u8)
+        }
         Some(Command::Serve(_)) => serve(cli).await,
         Some(Command::Exec(args)) => session(cli.exec(args)).await,
         Some(Command::Resume(args)) => session(cli.resume_with(args)).await,

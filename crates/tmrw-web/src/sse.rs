@@ -3,6 +3,7 @@
 //! gets a `resync` event: the client takes a new snapshot.
 
 use std::convert::Infallible;
+use std::future::Future;
 
 use axum::body::Body;
 use axum::http::{HeaderValue, header};
@@ -37,12 +38,16 @@ impl Numbered for DetailDelta {
 }
 
 /// The response that streams `follow` to one client.
-pub(crate) fn stream<D: Numbered>(follow: Follow<D>) -> Response {
+/// It ends when `cut` resolves: the device of the client was revoked.
+pub(crate) fn stream<D: Numbered>(
+    follow: Follow<D>,
+    cut: impl Future<Output = ()> + Send + 'static,
+) -> Response {
     let body = match follow {
         Follow::Lost => Body::from(Bytes::from_static(RESYNC)),
         Follow::From { missed, live } => {
             let (outbox, frames) = Outbox::new(CLIENT_QUEUE_BYTES);
-            tokio::spawn(relay(outbox, missed, live));
+            tokio::spawn(relay(outbox, missed, live, cut));
             let opening = futures::stream::once(async { Bytes::from_static(OPEN) });
             Body::from_stream(opening.chain(frames).map(Ok::<_, Infallible>))
         }
@@ -60,7 +65,13 @@ pub(crate) fn stream<D: Numbered>(follow: Follow<D>) -> Response {
 }
 
 /// Moves the deltas into the client's outbox until it goes, falls behind, or the feed ends.
-async fn relay<D: Numbered>(outbox: Outbox, missed: Vec<D>, mut live: broadcast::Receiver<D>) {
+async fn relay<D: Numbered>(
+    outbox: Outbox,
+    missed: Vec<D>,
+    mut live: broadcast::Receiver<D>,
+    cut: impl Future<Output = ()>,
+) {
+    tokio::pin!(cut);
     let mut last = 0;
     for delta in missed {
         if send(&outbox, &delta, &mut last).is_err() {
@@ -70,6 +81,7 @@ async fn relay<D: Numbered>(outbox: Outbox, missed: Vec<D>, mut live: broadcast:
     loop {
         tokio::select! {
             () = outbox.closed() => return,
+            () = &mut cut => return,
             received = live.recv() => match received {
                 Ok(delta) => {
                     if send(&outbox, &delta, &mut last).is_err() {

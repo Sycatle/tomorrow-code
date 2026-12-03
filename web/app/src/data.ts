@@ -59,6 +59,10 @@ let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
 async function resync(): Promise<void> {
   try {
     const res = await fetch("/api/snapshot");
+    if (res.status === 401) {
+      document.body.textContent = "Appareil non appairé. Lancez `tmrw web` pour ouvrir un lien d'appairage.";
+      throw new Error("unpaired");
+    }
     if (!res.ok) throw new Error(String(res.status));
     const snapshot: Snapshot = await res.json();
     batch(() => {

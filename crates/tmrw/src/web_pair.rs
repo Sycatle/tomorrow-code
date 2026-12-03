@@ -1,0 +1,55 @@
+//! `tmrw web` and `tmrw web pair`: a one-time pairing link (five minutes) for the browser of this
+//! machine, or its QR code and code in the terminal for the phone. The code goes into the store
+//! of devices; the server of the daemon spends it when the browser comes back with it.
+
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use clap::{Args, Subcommand};
+use tmrw_web::{CODE_TTL, DEFAULT_PORT, Devices, qr_text};
+
+#[derive(Debug, Args)]
+pub struct WebArgs {
+    #[command(subcommand)]
+    command: Option<WebCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+enum WebCommand {
+    /// Show the QR code and the code that pair a phone
+    Pair,
+}
+
+impl WebArgs {
+    /// Returns the exit code.
+    pub fn run(&self, data: &Path, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+        let base = format!("http://127.0.0.1:{DEFAULT_PORT}/pair");
+        let pairing = match Devices::new(data).mint(&base) {
+            Ok(pairing) => pairing,
+            Err(error) => {
+                let _ = writeln!(err, "tmrw web: cannot write the pairing code: {error}");
+                return 1;
+            }
+        };
+        let link = format!("{base}#{}", pairing.code);
+        let minutes = CODE_TTL / 60;
+        match self.command {
+            Some(WebCommand::Pair) => {
+                let _ = writeln!(out, "{}", qr_text(&link));
+                let _ = writeln!(out, "Code: {}\nLink: {link}", pairing.code);
+            }
+            None => {
+                let _ = writeln!(out, "Link: {link}");
+                let _ = Command::new("xdg-open")
+                    .arg(&link)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+            }
+        }
+        let _ = writeln!(out, "Valid {minutes} minutes, once.");
+        0
+    }
+}
