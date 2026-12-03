@@ -106,6 +106,9 @@ impl Skill {
         name: &str,
         args: &str,
     ) -> Result<(String, Option<(String, Steering)>), String> {
+        if let Some(refusal) = self.skills.bundled_refusal(name) {
+            return Err(refusal);
+        }
         let def = self.skills.find(name).ok_or_else(|| {
             let known = self
                 .skills

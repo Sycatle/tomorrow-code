@@ -5,6 +5,7 @@
 //! ([`Skills::expand`]).
 
 mod arrivals;
+pub mod bundled;
 mod body;
 mod overrides;
 mod plugin;
@@ -58,6 +59,10 @@ pub struct SkillDef {
     arguments: Vec<String>,
     /// `argument-hint`: what the `/` menu shows after the name.
     argument_hint: Option<String>,
+    /// `menu-description`: what the `/` menu says of it in place of its description.
+    menu_description: Option<String>,
+    /// It ships in the binary ([`bundled`]).
+    bundled: bool,
     /// `allowed-tools`: the permission rules a call of the skill grants, its `!` commands and
     /// the rest of the turn.
     allowed_tools: Vec<String>,
@@ -127,6 +132,8 @@ impl SkillDef {
             user_invocable: flag("user-invocable").unwrap_or(true),
             arguments: list_of("arguments"),
             argument_hint: text_of("argument-hint"),
+            menu_description: text_of("menu-description"),
+            bundled: false,
             allowed_tools: list_of("allowed-tools"),
             disallowed_tools: match fields.contains_key("disallowed-tools") {
                 true => list_of("disallowed-tools"),
@@ -200,6 +207,16 @@ impl SkillDef {
 
     pub fn description(&self) -> &str {
         &self.description
+    }
+
+    /// What the `/` menu says of it: its `menu-description`, else its description.
+    pub fn menu_description(&self) -> &str {
+        self.menu_description.as_deref().unwrap_or(&self.description)
+    }
+
+    /// Whether it ships in the binary.
+    pub fn is_bundled(&self) -> bool {
+        self.bundled
     }
 
     /// Its `argument-hint`, which the `/` menu shows after the name.
@@ -327,6 +344,10 @@ pub struct ExtensionRoots {
     plugins: Vec<PluginParts>,
     /// The `.claude/skills` of the directories of `--add-dir`, the one that wins first.
     added: Vec<PathBuf>,
+    /// The folder of the bundled skills, below every other root; `None` without them.
+    bundled: Option<PathBuf>,
+    /// `disableBundledSkills` or `CLAUDE_CODE_DISABLE_BUNDLED_SKILLS` turned them off.
+    bundled_off: bool,
 }
 
 impl ExtensionRoots {
@@ -342,6 +363,25 @@ impl ExtensionRoots {
                 .collect(),
             plugins: Vec::new(),
             added: Vec::new(),
+            bundled: None,
+            bundled_off: false,
+        }
+    }
+
+    /// The same roots, with the bundled skills of `dir` ([`bundled::materialize`]).
+    pub fn with_bundled(self, dir: PathBuf) -> Self {
+        Self {
+            bundled: Some(dir),
+            ..self
+        }
+    }
+
+    /// The same roots, the bundled skills turned off by the settings or the variable.
+    pub fn without_bundled(self) -> Self {
+        Self {
+            bundled: None,
+            bundled_off: true,
+            ..self
         }
     }
 
@@ -403,6 +443,8 @@ pub struct Skills {
     later: Option<Arc<RwLock<arrivals::Later>>>,
     /// How the settings show each skill (`skillOverrides`).
     overrides: Arc<SkillOverrides>,
+    /// The bundled skills were turned off.
+    bundled_off: bool,
 }
 
 impl Skills {
@@ -413,7 +455,34 @@ impl Skills {
         let commands = roots.dirs("commands").flat_map(|dir| read_commands(&dir));
         let skills = roots.dirs("skills").flat_map(|dir| read_skills(&dir));
         let plugins = roots.plugins().iter().flat_map(plugin::read);
-        Self::from_defs(added.chain(commands).chain(skills).chain(plugins).collect())
+        let bundled = roots.bundled.iter().flat_map(|dir| {
+            read_skills(dir).into_iter().map(|def| SkillDef {
+                bundled: true,
+                ..def
+            })
+        });
+        Self {
+            bundled_off: roots.bundled_off,
+            ..Self::from_defs(
+                bundled
+                    .chain(added)
+                    .chain(commands)
+                    .chain(skills)
+                    .chain(plugins)
+                    .collect(),
+            )
+        }
+    }
+
+    /// Why the model may not load `name`, a bundled skill the settings or the variable turned
+    /// off, in Claude Code's words; `None` for any other name.
+    pub fn bundled_refusal(&self, name: &str) -> Option<String> {
+        (self.bundled_off && bundled::is_bundled(name)).then(|| {
+            format!(
+                "Skill {name} is disabled for model invocation {}",
+                bundled::KILL_SWITCH
+            )
+        })
     }
 
     /// `defs` in the order in which a later one replaces an earlier one of the same name.
@@ -430,6 +499,7 @@ impl Skills {
             defs: Arc::new(kept),
             later: Some(Arc::default()),
             overrides: Arc::default(),
+            bundled_off: false,
         }
     }
 

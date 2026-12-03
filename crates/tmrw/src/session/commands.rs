@@ -166,6 +166,7 @@ fn costs(
                 .listing_line_of(&def)
                 .map_or(0, |line| line.chars().count().div_ceil(4));
             let source = match (def.is_plugin(), def.file().starts_with(root)) {
+                _ if def.is_bundled() => "bundled",
                 (true, _) => "plugin",
                 (false, true) => "project",
                 (false, false) => "user",
@@ -456,8 +457,8 @@ impl SlashCommands for SessionCommands {
             .filter(|(def, visibility)| def.is_user_invocable() && visibility.for_user())
             .map(|(def, _)| MenuCommand {
                 summary: match def.argument_hint() {
-                    Some(hint) => format!("{hint} · {}", def.description()),
-                    None => def.description().to_owned(),
+                    Some(hint) => format!("{hint} · {}", def.menu_description()),
+                    None => def.menu_description().to_owned(),
                 },
                 name: def.name().to_owned(),
                 origin: match def.is_plugin() {

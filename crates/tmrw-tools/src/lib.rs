@@ -89,6 +89,7 @@ pub use security::SecurityEvent;
 pub use shadow::{ShadowError, ShadowRepo, ShadowTree};
 pub use send_message::SendMessage;
 pub use shell::{Shells, TaskStop};
+pub use skill::bundled;
 pub use skill::{
     Expansion, ExtensionRoots, ForkedSkill, Form, InjectionFailure, Injector, LoadedSkill,
     Preloaded, Preloads, Reloaded, Skill, SkillDef, SkillOverrides, SkillTurns, Skills, Steering,

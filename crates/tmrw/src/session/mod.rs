@@ -337,6 +337,26 @@ impl Harness {
         let roots = roots
             .with_added(if discovery.customizes() { &added } else { &[] })
             .with_plugins(plugins.parts(warnings));
+        // The skills of the binary, written once per version beside the journal.
+        let roots = if tmrw_tools::bundled::disabled(
+            bundled_disabled(&project_root, config_dir.as_deref()),
+            env.vars
+                .get("CLAUDE_CODE_DISABLE_BUNDLED_SKILLS")
+                .map(String::as_str),
+        ) {
+            roots.without_bundled()
+        } else {
+            match env.journal.parent().map(|dir| {
+                tmrw_tools::bundled::materialize(&dir.join("bundled-skills"))
+            }) {
+                Some(Ok(dir)) => roots.with_bundled(dir),
+                Some(Err(error)) => {
+                    warnings.push(format!("The bundled skills could not be written: {error}"));
+                    roots
+                }
+                None => roots,
+            }
+        };
         let mut extensions = subagents::Extensions::load(&roots);
         if let Some(agents) = options.agents().filter(|_| discovery.customizes()) {
             warnings.extend(extensions.add_cli_agents(agents, &env.cwd, options.print()));
@@ -1143,6 +1163,19 @@ fn truthy(value: &str) -> bool {
         value.trim().to_ascii_lowercase().as_str(),
         "1" | "true" | "yes" | "on"
     )
+}
+
+/// Whether `disableBundledSkills` of a settings file of the project `root` or of the user's
+/// `config_dir` turns the bundled skills off.
+fn bundled_disabled(root: &Path, config_dir: Option<&Path>) -> bool {
+    let Some(config_dir) = config_dir else {
+        return false;
+    };
+    tmrw_policy::SettingsFiles::read(root, config_dir)
+        .files()
+        .iter()
+        .filter_map(|file| serde_json::from_str::<serde_json::Value>(file.json()).ok())
+        .any(|settings| settings.get("disableBundledSkills") == Some(&serde_json::Value::Bool(true)))
 }
 
 /// The `skillOverrides` of the settings of the project `root` and of the user's `config_dir`,

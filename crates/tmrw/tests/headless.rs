@@ -227,9 +227,11 @@ impl Sandbox {
                 cwd: self.work(),
                 journal: self.dir.path().join("data").join("journal.db"),
                 stdin,
-                // No `~/.claude.json` of the developer leaks into the run.
-                vars: vars
+                // No `~/.claude.json` of the developer leaks into the run; the bundled skills
+                // stay out of the listings unless a test asks for them.
+                vars: [("CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "1")]
                     .iter()
+                    .chain(vars)
                     .map(|(name, value)| (name.to_string(), value.to_string()))
                     .chain([(
                         "HOME".to_string(),
