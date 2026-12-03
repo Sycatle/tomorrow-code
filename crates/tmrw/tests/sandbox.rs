@@ -458,6 +458,31 @@ async fn leaving_the_sandbox_is_a_sandbox_escape_even_in_bypass_mode() {
 }
 
 #[tokio::test]
+async fn no_permission_request_hook_grants_a_sandbox_escape() {
+    let allow = json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}});
+    let settings = json!({"hooks": {"PermissionRequest": [{"matcher": "*", "hooks": [
+        {"type": "command", "command": format!("echo '{allow}'")}
+    ]}]}});
+    let user = json!({ "sandbox": { "enabled": true } });
+    let Some((project, _)) = Project::sandboxed_with(settings, user, "true", &[]).await else {
+        return;
+    };
+    let target = project.outside().join("escaped.txt");
+    let outcome = project
+        .bash(
+            json!({
+                "command": format!("echo x > {}", target.display()),
+                "dangerouslyDisableSandbox": true,
+            }),
+            &[],
+        )
+        .await;
+    assert!(outcome.is_error);
+    assert!(outcome.result.contains("sandbox_escape"), "{}", outcome.result);
+    assert!(!target.exists());
+}
+
+#[tokio::test]
 async fn an_excluded_command_runs_outside_the_sandbox() {
     let sandbox = json!({
         "enabled": true,

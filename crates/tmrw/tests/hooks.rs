@@ -286,6 +286,22 @@ async fn a_permission_request_hook_denies_with_its_message() {
 }
 
 #[tokio::test]
+async fn a_deny_rule_wins_over_a_permission_request_hook_that_allows() {
+    let output = json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}});
+    let mut settings = hooks("PermissionRequest", "*", &answer(output));
+    settings["permissions"] = json!({ "deny": ["Bash(touch:*)"] });
+    let project = Project::with_settings(settings);
+    let marker = project.work().join("created");
+    let provider = Scripted::new(bash_then_done(&format!("touch {}", marker.display())));
+
+    project.run(&[], &provider).await;
+
+    assert!(!marker.exists());
+    let (text, is_error) = provider.tool_result();
+    assert!(is_error, "{text}");
+}
+
+#[tokio::test]
 async fn post_tool_use_hooks_add_context_and_replace_the_output() {
     let output = json!({"hookSpecificOutput": {
         "hookEventName": "PostToolUse",
