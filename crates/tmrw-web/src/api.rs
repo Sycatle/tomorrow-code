@@ -49,7 +49,7 @@ impl Modify for Bearer {
 #[derive(OpenApi)]
 #[openapi(
     info(title = "tmrw HTTP API", version = "1"),
-    paths(health, events, list, create, read, remove, messages, prompt, prompt_async, abort, session_events, permissions, reply, reject, fork, revert, unrevert, diff, todo, children, summarize, slash, shell, model, effort, mode, config, set_config, reset_config, providers, models, accounts, agents, commands, skills, mcp, mcp_connect, mcp_disconnect, find_text, find_files, file, vcs, vcs_diff),
+    paths(health, events, list, inbox, create, read, remove, messages, prompt, prompt_async, abort, session_events, permissions, reply, reject, fork, revert, unrevert, diff, todo, children, summarize, slash, shell, model, effort, mode, config, set_config, reset_config, providers, models, accounts, agents, commands, skills, mcp, mcp_connect, mcp_disconnect, find_text, find_files, file, vcs, vcs_diff),
     modifiers(&Bearer)
 )]
 struct ApiDoc;
@@ -75,6 +75,7 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/sessions/{id}/permissions", get(permissions))
         .route("/sessions/{id}/permissions/{request}/reply", post(reply))
         .route("/sessions/{id}/permissions/{request}/reject", post(reject))
+        .route("/inbox", get(inbox))
         .route("/sessions/{id}/fork", post(fork))
         .route("/sessions/{id}/revert", post(revert))
         .route("/sessions/{id}/unrevert", post(unrevert))
@@ -121,6 +122,8 @@ struct CreateSession {
     /// The folder of the session.
     cwd: String,
     model: Option<String>,
+    /// The agent the session runs as; the default one when absent.
+    agent: Option<String>,
     #[schema(value_type = Option<String>)]
     permission: Option<PermissionMode>,
 }
@@ -135,6 +138,7 @@ async fn create(State(app): State<Arc<App>>, Json(request): Json<CreateSession>)
         account: None,
         model: request.model,
         effort: None,
+        agent: request.agent,
         budget_cents: None,
         new_worktree: false,
         when: StartWhen::Now,
@@ -351,14 +355,14 @@ async fn core(app: &App, id: String, command: tmrw_core::Command) -> Response {
     }
 }
 
-/// The permissions and questions that wait for an answer.
-#[utoipa::path(get, path = "/api/v1/sessions/{id}/permissions", params(("id" = String, Path)), responses((status = 200, description = "Done")))]
-async fn permissions(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
-    if app.backend.session(&id).is_none() {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let waiting: Vec<_> = app
-        .backend
+/// The permissions and questions of every session that wait for an answer, oldest first.
+#[utoipa::path(get, path = "/api/v1/inbox", responses((status = 200, description = "Done")))]
+async fn inbox(State(app): State<Arc<App>>) -> Response {
+    Json(waiting(&app)).into_response()
+}
+
+fn waiting(app: &App) -> Vec<tmrw_web_types::Decision> {
+    app.backend
         .snapshot()
         .decisions
         .into_iter()
@@ -368,8 +372,16 @@ async fn permissions(State(app): State<Arc<App>>, Path(id): Path<String>) -> Res
                 DecisionKind::Permission | DecisionKind::Question
             )
         })
-        .collect();
-    Json(waiting).into_response()
+        .collect()
+}
+
+/// The permissions and questions that wait for an answer.
+#[utoipa::path(get, path = "/api/v1/sessions/{id}/permissions", params(("id" = String, Path)), responses((status = 200, description = "Done")))]
+async fn permissions(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    if app.backend.session(&id).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    Json(waiting(&app)).into_response()
 }
 
 #[utoipa::path(post, path = "/api/v1/sessions/{id}/permissions/{request}/reply", params(("id" = String, Path), ("request" = String, Path)), request_body(content = serde_json::Value, content_type = "application/json"), responses((status = 200, description = "Done")))]

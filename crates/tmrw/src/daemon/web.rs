@@ -227,6 +227,9 @@ impl Backend for DaemonBackend {
                 if let Some(effort) = session.effort {
                     args.push(format!("--effort={effort}"));
                 }
+                if let Some(agent) = session.agent {
+                    args.push(format!("--agent={agent}"));
+                }
                 if let Some(cents) = session.budget_cents.filter(|cents| *cents > 0) {
                     args.push(format!("--max-budget-usd={:.2}", cents as f64 / 100.0));
                 }

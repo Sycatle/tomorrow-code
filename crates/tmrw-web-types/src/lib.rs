@@ -531,6 +531,10 @@ pub struct NewSession {
     pub account: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// The agent the session runs as (`--agent`); `None` runs the default one.
+    #[serde(default)]
+    #[ts(optional)]
+    pub agent: Option<String>,
     /// « Arrêter au-delà de »: the budget of the session with its subagents, in cents of dollars
     /// at list prices; `0` sets none, `None` keeps the inherited `budget` setting.
     pub budget_cents: Option<u64>,

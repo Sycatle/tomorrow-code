@@ -217,6 +217,18 @@
         }
       }
     },
+    "/api/v1/inbox": {
+      "get": {
+        "tags": [],
+        "summary": "The permissions and questions of every session that wait for an answer, oldest first.",
+        "operationId": "inbox",
+        "responses": {
+          "200": {
+            "description": "Done"
+          }
+        }
+      }
+    },
     "/api/v1/mcp": {
       "get": {
         "tags": [],
@@ -996,6 +1008,13 @@
           "cwd"
         ],
         "properties": {
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent the session runs as; the default one when absent."
+          },
           "cwd": {
             "type": "string",
             "description": "The folder of the session."
