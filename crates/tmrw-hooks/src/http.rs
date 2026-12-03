@@ -19,6 +19,19 @@ pub(crate) struct HttpHook {
 }
 
 impl HttpHook {
+    /// Asks the sandbox's gate about the hook's host and port, as its proxy does for a command.
+    async fn allowed(gate: &dyn tmrw_sandbox::Gate, url: &str) -> Result<(), String> {
+        let parsed = reqwest::Url::parse(url).map_err(|error| format!("{url}: {error}"))?;
+        let host = parsed.host_str().unwrap_or_default();
+        let port = parsed.port_or_known_default().unwrap_or(80);
+        match gate.check(host, port).await {
+            tmrw_sandbox::Verdict::Allow => Ok(()),
+            tmrw_sandbox::Verdict::Deny(reason) => Err(format!(
+                "the sandbox does not allow {host}:{port}: {reason}"
+            )),
+        }
+    }
+
     pub(crate) fn new(
         url: String,
         headers: Vec<(String, String)>,
@@ -165,6 +178,11 @@ impl Handler for HttpHook {
     fn run<'a>(&'a self, call: Call<'a>, launch: &'a Launch) -> BoxFuture<'a, Response> {
         let input = call.input;
         Box::pin(async move {
+            if let Some(gate) = &launch.network {
+                if let Err(reason) = Self::allowed(gate.as_ref(), &self.url).await {
+                    return Response::Failed(reason);
+                }
+            }
             let mut request = client()
                 .post(&self.url)
                 .header("content-type", "application/json")
@@ -225,6 +243,7 @@ mod tests {
             http_env,
             judge: None,
             mcp: None,
+            network: None,
         }
     }
 

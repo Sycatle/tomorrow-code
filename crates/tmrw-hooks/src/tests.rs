@@ -28,6 +28,7 @@ fn hooks(dir: &Path, settings: &[(Source, Value)]) -> Hooks {
         judge: None,
         mcp: None,
         observer: None,
+        network: None,
     };
     Hooks::new(set, env, Policy::new(PolicyMode::Default, dir, None))
 }
@@ -465,6 +466,7 @@ fn judged(dir: &Path, settings: Value, answer: &str) -> (Hooks, Arc<Fixed>) {
         judge: Some(judge.clone()),
         mcp: None,
         observer: None,
+        network: None,
     };
     let hooks = Hooks::new(set, env, Policy::new(PolicyMode::Default, dir, None));
     (hooks, judge)
@@ -608,6 +610,7 @@ async fn a_pre_tool_use_model_hook_that_cannot_judge_blocks_the_call() {
         judge: Some(judge),
         mcp: None,
         observer: None,
+        network: None,
     };
     let hooks = Hooks::new(set, env, Policy::new(PolicyMode::Default, dir.path(), None));
     assert_eq!(
@@ -685,6 +688,7 @@ fn scoped_only(dir: &Path) -> Hooks {
         judge: None,
         mcp: None,
         observer: None,
+        network: None,
     };
     Hooks::new(set, env, Policy::new(PolicyMode::Default, dir, None))
 }

@@ -51,6 +51,8 @@ pub struct HookSources<'a> {
     pub layers: &'a tmrw_policy::SettingLayers,
     /// `CLAUDE_ENV_FILE`, which the Bash commands source.
     pub env_file: Option<&'a Path>,
+    /// The sandbox's network gate, when commands run in one.
+    pub network: Option<Arc<dyn tmrw_sandbox::Gate>>,
 }
 
 /// The hook runs a headless run in `stream-json` prints, kept until it prints them: all of them
@@ -244,6 +246,7 @@ impl ToolHooks {
             judge: Some(judge),
             mcp: sources.mcp.clone(),
             observer: sources.observer.clone(),
+            network: sources.network.clone(),
         };
         let conditions = Policy::new(Mode::Default, sources.cwd, sources.home);
         Self {
@@ -1137,6 +1140,7 @@ mod tests {
             host: None,
             layers: &Default::default(),
             env_file: None,
+            network: None,
         };
         let hooks = ToolHooks::load(
             &sources,
@@ -1196,6 +1200,7 @@ mod tests {
                 judge: None,
                 mcp: None,
                 observer: None,
+                network: None,
             };
             Hooks::new(set, env, Policy::new(Mode::Default, dir.path(), None))
         };

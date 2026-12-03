@@ -854,6 +854,18 @@ impl Permissions {
         matches!(self.sandbox, SandboxState::On(_))
     }
 
+    /// What the sandbox's proxy asks before a command connects, for the HTTP hooks to ask too;
+    /// `None` when commands do not run in a sandbox.
+    pub fn network_gate(&self) -> Option<Arc<dyn Gate>> {
+        self.sandboxed().then(|| {
+            Arc::new(PolicyGate {
+                live: self.live.clone(),
+                audience: self.audience,
+                hosts: self.hosts.clone(),
+            }) as Arc<dyn Gate>
+        })
+    }
+
     /// The sandbox the executors of a session run in, when commands do.
     pub fn sandbox_handle(&self) -> Option<Arc<Sandbox>> {
         match &self.sandbox {

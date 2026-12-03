@@ -676,6 +676,7 @@ mod tests {
             judge: None,
             mcp: None,
             observer: None,
+            network: None,
         };
         Hooks::new(set, env, Policy::new(Mode::Default, dir, None))
     }

@@ -639,6 +639,7 @@ impl Harness {
                 host: env.host.as_ref(),
                 layers: options.layers(),
                 env_file: env_file.as_deref(),
+                network: permissions.network_gate(),
             },
             &env.trust,
             Some(env.journal.clone()),

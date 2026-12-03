@@ -43,6 +43,8 @@ pub(crate) struct Launch {
     pub(crate) judge: Option<Arc<dyn Judge>>,
     /// What calls the MCP tools of the `mcp_tool` hooks; without it they fail.
     pub(crate) mcp: Option<Arc<dyn McpCaller>>,
+    /// The sandbox's network gate: an HTTP hook connects only where it allows.
+    pub(crate) network: Option<Arc<dyn tmrw_sandbox::Gate>>,
 }
 
 /// What a hook runs on: the event's JSON, and the conversation so far for the model hooks of

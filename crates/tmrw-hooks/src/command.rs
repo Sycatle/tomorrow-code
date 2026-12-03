@@ -249,6 +249,7 @@ mod tests {
             http_env: None,
             judge: None,
             mcp: None,
+            network: None,
         }
     }
 

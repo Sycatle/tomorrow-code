@@ -92,6 +92,9 @@ pub struct HookEnv {
     pub mcp: Option<Arc<dyn McpCaller>>,
     /// What hears each hook run start and end; nothing is said of them without it.
     pub observer: Option<Arc<dyn HookObserver>>,
+    /// The sandbox's network gate, asked before an HTTP hook connects, as the proxy asks it for
+    /// a command; absent without a sandbox.
+    pub network: Option<Arc<dyn tmrw_sandbox::Gate>>,
 }
 
 /// The default of [`HookEnv::stop_continuations`], as in Claude Code.
@@ -243,6 +246,7 @@ impl Hooks {
             http_env: set.http_env().map(<[String]>::to_vec),
             judge: env.judge,
             mcp: env.mcp,
+            network: env.network,
         };
         Self(Some(Arc::new(Engine {
             set,

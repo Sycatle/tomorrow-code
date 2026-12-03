@@ -1931,6 +1931,7 @@ fn hooks_of(dir: &std::path::Path, settings: serde_json::Value) -> tmrw_hooks::H
         judge: None,
         mcp: None,
         observer: None,
+        network: None,
     };
     let conditions = tmrw_policy::Policy::new(tmrw_policy::Mode::Default, dir, None);
     tmrw_hooks::Hooks::new(set, env, conditions)
