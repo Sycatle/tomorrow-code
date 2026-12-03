@@ -44,6 +44,9 @@ export function applyDetailChange(d: SessionDetail, c: DetailChange): void {
     case "asks_set":
       d.asks = c.asks;
       break;
+    case "permissions_set":
+      d.permissions = c.permissions;
+      break;
     case "diff_set":
       d.diff = c.diff;
       break;

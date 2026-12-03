@@ -6,6 +6,7 @@ import type { ContextMap } from "./ContextMap";
 import type { DiffSheet } from "./DiffSheet";
 import type { Mate } from "./Mate";
 import type { MissionNode } from "./MissionNode";
+import type { Permission } from "./Permission";
 import type { QueuedItem } from "./QueuedItem";
 import type { QuotaPace } from "./QuotaPace";
 import type { ReviewSummary } from "./ReviewSummary";
@@ -21,4 +22,8 @@ export type SessionDetail = { seq: number, head: SessionHead, turns: Array<Turn>
 /**
  * Questions of the agents that wait for an answer, oldest first.
  */
-asks: Array<Ask>, mission: Array<MissionNode>, };
+asks: Array<Ask>, 
+/**
+ * Calls and plans that wait for a decision, oldest first.
+ */
+permissions: Array<Permission>, mission: Array<MissionNode>, };

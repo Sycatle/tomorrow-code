@@ -7,6 +7,7 @@ import type { ContextMap } from "./ContextMap";
 import type { DiffSheet } from "./DiffSheet";
 import type { Mate } from "./Mate";
 import type { MissionNode } from "./MissionNode";
+import type { Permission } from "./Permission";
 import type { QueuedItem } from "./QueuedItem";
 import type { QuotaPace } from "./QuotaPace";
 import type { Recap } from "./Recap";
@@ -16,4 +17,4 @@ import type { Todo } from "./Todo";
 import type { Turn } from "./Turn";
 import type { Waiting } from "./Waiting";
 
-export type DetailChange = { "op": "turn_add", turn: Turn, } | { "op": "block_set", turn: string, index: number, block: Block, } | { "op": "recap_set", turn: string, recap: Recap, } | { "op": "head_set", head: SessionHead, } | { "op": "team_set", team: Array<Mate>, } | { "op": "todos_set", todos: Array<Todo>, } | { "op": "files_set", files: Array<ChangedFile>, } | { "op": "context_set", context: ContextMap, } | { "op": "queued_set", queued: Array<QueuedItem>, } | { "op": "waiting_set", waiting: Waiting | null, } | { "op": "quota_set", quota: Array<QuotaPace>, } | { "op": "checkout_set", checkout: CheckoutInfo, } | { "op": "review_set", review: ReviewSummary, } | { "op": "diff_set", diff: DiffSheet, } | { "op": "asks_set", asks: Array<Ask>, } | { "op": "mission_set", mission: Array<MissionNode>, };
+export type DetailChange = { "op": "turn_add", turn: Turn, } | { "op": "block_set", turn: string, index: number, block: Block, } | { "op": "recap_set", turn: string, recap: Recap, } | { "op": "head_set", head: SessionHead, } | { "op": "team_set", team: Array<Mate>, } | { "op": "todos_set", todos: Array<Todo>, } | { "op": "files_set", files: Array<ChangedFile>, } | { "op": "context_set", context: ContextMap, } | { "op": "queued_set", queued: Array<QueuedItem>, } | { "op": "waiting_set", waiting: Waiting | null, } | { "op": "quota_set", quota: Array<QuotaPace>, } | { "op": "checkout_set", checkout: CheckoutInfo, } | { "op": "review_set", review: ReviewSummary, } | { "op": "diff_set", diff: DiffSheet, } | { "op": "asks_set", asks: Array<Ask>, } | { "op": "permissions_set", permissions: Array<Permission>, } | { "op": "mission_set", mission: Array<MissionNode>, };

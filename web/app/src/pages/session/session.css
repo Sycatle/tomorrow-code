@@ -626,4 +626,16 @@
   all: unset;
   cursor: pointer;
   text-decoration: underline;
+.perm.irreversible {
+  border-color: var(--bad);
+}
+.perm .bad {
+  color: var(--bad);
+}
+.perm .plan {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 0;
+  white-space: pre-wrap;
+  font: inherit;
 }

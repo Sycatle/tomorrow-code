@@ -67,6 +67,7 @@ pub struct SessionProjection {
     review: Option<ReviewSummary>,
     diff: Option<tmrw_web_types::DiffSheet>,
     asks: Vec<tmrw_web_types::Ask>,
+    permissions: Vec<tmrw_web_types::Permission>,
     mission: Vec<tmrw_web_types::MissionNode>,
 }
 
@@ -108,6 +109,7 @@ impl SessionProjection {
             review: None,
             diff: None,
             asks: Vec::new(),
+            permissions: Vec::new(),
             mission: Vec::new(),
         }
     }
@@ -179,6 +181,7 @@ impl SessionProjection {
             review: self.review.clone(),
             diff: self.diff.clone(),
             asks: self.asks.clone(),
+            permissions: self.permissions.clone(),
             mission: self.mission.clone(),
         }
     }
@@ -274,6 +277,11 @@ impl SessionProjection {
                     });
                     out.push(DetailChange::AsksSet {
                         asks: self.asks.clone(),
+                    });
+                } else {
+                    self.permissions.push(permission(id, question));
+                    out.push(DetailChange::PermissionsSet {
+                        permissions: self.permissions.clone(),
                     });
                 }
                 self.state = SessionState::Waiting;
@@ -458,6 +466,12 @@ impl SessionProjection {
         if !self.asks.is_empty() {
             self.asks.clear();
             out.push(DetailChange::AsksSet { asks: Vec::new() });
+        }
+        if !self.permissions.is_empty() {
+            self.permissions.clear();
+            out.push(DetailChange::PermissionsSet {
+                permissions: Vec::new(),
+            });
         }
     }
 
@@ -939,6 +953,46 @@ impl SessionProjection {
             })
             .collect()
     }
+}
+
+fn permission(id: &str, question: &tmrw_tools::Question) -> tmrw_web_types::Permission {
+    use tmrw_tools::Topic;
+    let mut p = tmrw_web_types::Permission {
+        id: id.to_owned(),
+        agent: question.agent.clone(),
+        tool: question.tool.clone(),
+        kind: String::new(),
+        summary: String::new(),
+        reason: String::new(),
+        rule: None,
+        caution: None,
+        irreversible: false,
+        plan: None,
+        file: None,
+    };
+    match &question.topic {
+        Topic::Call {
+            summary,
+            reason,
+            rule,
+            caution,
+        } => {
+            p.kind = "call".into();
+            p.summary = summary.clone();
+            p.reason = reason.clone();
+            p.rule = rule.clone();
+            p.irreversible = caution.as_ref().is_some_and(|c| c.irreversible);
+            p.caution = caution.as_ref().map(|c| c.note.clone());
+        }
+        Topic::EnterPlan => p.kind = "enter_plan".into(),
+        Topic::ExitPlan { plan, file } => {
+            p.kind = "exit_plan".into();
+            p.plan = plan.clone();
+            p.file = file.clone();
+        }
+        Topic::Inquiry(_) => {}
+    }
+    p
 }
 
 fn event_session(event: &Event) -> Option<&SessionId> {

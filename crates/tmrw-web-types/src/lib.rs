@@ -998,6 +998,39 @@ pub struct AskOption {
     pub preview: Option<String>,
 }
 
+/// A call, or a step of plan mode, that waits for a decision: one at a time in the page, `n of N`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Permission {
+    pub id: String,
+    /// The subagent that asks; `None` for the main conversation.
+    pub agent: Option<String>,
+    pub tool: String,
+    /// `call`, `enter_plan` or `exit_plan`.
+    pub kind: String,
+    /// The input of the call in a line.
+    pub summary: String,
+    /// Why the policy does not allow it by itself.
+    pub reason: String,
+    /// The allow rule that would let the same calls run without asking again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rule: Option<String>,
+    /// Claude Code's note on a command that may lose something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub caution: Option<String>,
+    /// The command cannot be undone: shown in red, no rule offered.
+    pub irreversible: bool,
+    /// The plan to approve, in Markdown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub file: Option<String>,
+}
+
 /// One finding of a code review.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -1179,6 +1212,9 @@ pub struct SessionDetail {
     /// Questions of the agents that wait for an answer, oldest first.
     #[serde(default)]
     pub asks: Vec<Ask>,
+    /// Calls and plans that wait for a decision, oldest first.
+    #[serde(default)]
+    pub permissions: Vec<Permission>,
     #[serde(default)]
     pub mission: Vec<MissionNode>,
 }
@@ -1235,6 +1271,9 @@ pub enum DetailChange {
     },
     AsksSet {
         asks: Vec<Ask>,
+    },
+    PermissionsSet {
+        permissions: Vec<Permission>,
     },
     MissionSet {
         mission: Vec<MissionNode>,
