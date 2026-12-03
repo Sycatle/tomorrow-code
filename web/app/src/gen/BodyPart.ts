@@ -5,4 +5,4 @@ import type { TermLine } from "./TermLine";
 /**
  * What a step shows once opened.
  */
-export type BodyPart = { "part": "text", text: string, } | { "part": "raw", text: string, } | { "part": "diff", hunk: string, lines: Array<DiffLine>, } | { "part": "terminal", lines: Array<TermLine>, } | { "part": "open_file", path: string, };
+export type BodyPart = { "part": "text", text: string, } | { "part": "raw", text: string, } | { "part": "diff", hunk: string, lines: Array<DiffLine>, } | { "part": "terminal", lines: Array<TermLine>, } | { "part": "open_file", path: string, } | { "part": "refused", by: string, detail: string | null, };

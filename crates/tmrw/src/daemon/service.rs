@@ -19,8 +19,7 @@ const LINGER_MARK: &str = "tmrw-linger";
 const SPAWN_WAIT: Duration = Duration::from_secs(5);
 
 /// What `daemon stop` of a transient daemon tells the sessions that outlive it.
-pub const TRANSIENT_STOP: &str =
-    "Background sessions still running will stop in about a minute. Run 'tmrw agents' to keep them.";
+pub const TRANSIENT_STOP: &str = "Background sessions still running will stop in about a minute. Run 'tmrw agents' to keep them.";
 
 /// The unit file and the systemd calls around it.
 pub struct Service {
@@ -57,7 +56,8 @@ impl Service {
              Restart=on-failure\n\n[Install]\nWantedBy=default.target\n"
         );
         if let Some(dir) = self.unit.parent() {
-            std::fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+            std::fs::create_dir_all(dir)
+                .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
         }
         std::fs::write(&self.unit, text)
             .map_err(|error| format!("cannot write {}: {error}", self.unit.display()))?;
@@ -80,7 +80,10 @@ impl Service {
         let _ = systemctl(&["daemon-reload"]);
         if self.mark.exists() {
             if let Some(user) = std::env::var_os("USER") {
-                let _ = Command::new("loginctl").arg("disable-linger").arg(user).status();
+                let _ = Command::new("loginctl")
+                    .arg("disable-linger")
+                    .arg(user)
+                    .status();
             }
             let _ = std::fs::remove_file(&self.mark);
         }
@@ -131,7 +134,10 @@ impl Service {
                 let _ = std::fs::create_dir_all(dir);
             }
             let _ = std::fs::write(&self.mark, "");
-            let _ = writeln!(out, "enabled linger: the daemon keeps running with no session open");
+            let _ = writeln!(
+                out,
+                "enabled linger: the daemon keeps running with no session open"
+            );
         }
     }
 }
@@ -199,8 +205,9 @@ pub fn health(service: &Service, paths: &DaemonPaths) -> (Vec<String>, Vec<Strin
                 ));
             }
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound
-            || error.kind() == io::ErrorKind::ConnectionRefused =>
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                || error.kind() == io::ErrorKind::ConnectionRefused =>
         {
             lines.push("Daemon: not running".to_owned());
             if service.installed() {

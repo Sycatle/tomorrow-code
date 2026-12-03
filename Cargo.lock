@@ -4638,6 +4638,8 @@ dependencies = [
  "serde_json",
  "sha2 0.11.2",
  "tempfile",
+ "tmrw-core",
+ "tmrw-provider",
  "tmrw-web-types",
  "tokio",
  "tracing",

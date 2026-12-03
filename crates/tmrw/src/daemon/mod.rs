@@ -123,7 +123,9 @@ pub async fn run(
         DaemonCommand::Install => service_call(dirs, out, err, |service, out| {
             service.install(log_file.as_deref(), out)
         }),
-        DaemonCommand::Uninstall => service_call(dirs, out, err, |service, out| service.uninstall(out)),
+        DaemonCommand::Uninstall => {
+            service_call(dirs, out, err, |service, out| service.uninstall(out))
+        }
         DaemonCommand::Start => service_call(dirs, out, err, |service, _| service.start()),
         DaemonCommand::Restart => service_call(dirs, out, err, |service, _| service.restart()),
         DaemonCommand::Status => status(&paths, out, err).await,

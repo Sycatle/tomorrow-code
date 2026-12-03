@@ -740,6 +740,11 @@ pub enum BodyPart {
     OpenFile {
         path: String,
     },
+    /// What refused the call, and the detail the policy gave (a rule, a reason).
+    Refused {
+        by: String,
+        detail: Option<String>,
+    },
 }
 
 /// One step of an agent turn: reasoning, a search, a read, an edit, a command.
@@ -775,6 +780,51 @@ pub enum Block {
     Findings {
         findings: Vec<Finding>,
     },
+    /// The turn was cut short: what it kept and cut, and what still runs.
+    Interrupted {
+        kept_results: u32,
+        cut_calls: u32,
+        edited: Vec<String>,
+        background: u32,
+    },
+}
+
+/// Where a window of the subscription stands, at its pace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct QuotaPace {
+    /// "5h" or "7d".
+    pub window: String,
+    pub used_pct: u8,
+    /// Share of the window's time gone: the use at an even pace.
+    pub expected_pct: u8,
+    pub reset: Timestamp,
+    /// When the use reaches the limit at the pace so far.
+    pub limit_at: Option<Timestamp>,
+}
+
+/// Where the working copy of the session stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CheckoutInfo {
+    pub worktree: String,
+    /// `None` when the head is detached.
+    pub branch: Option<String>,
+    pub ahead: u32,
+    pub changed: u32,
+}
+
+/// The review of the last turn that changed files.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReviewSummary {
+    pub files: u32,
+    pub added: u32,
+    pub removed: u32,
+    /// Hunks the person took back.
+    pub undone: u32,
+    /// A later turn changed files since.
+    pub earlier: bool,
 }
 
 /// One finding of a code review.
@@ -929,6 +979,15 @@ pub struct SessionDetail {
     pub context: ContextMap,
     pub queued: Vec<String>,
     pub waiting: Option<Waiting>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub quota: Option<Vec<QuotaPace>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checkout: Option<CheckoutInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub review: Option<ReviewSummary>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -968,6 +1027,15 @@ pub enum DetailChange {
     },
     WaitingSet {
         waiting: Option<Waiting>,
+    },
+    QuotaSet {
+        quota: Vec<QuotaPace>,
+    },
+    CheckoutSet {
+        checkout: CheckoutInfo,
+    },
+    ReviewSet {
+        review: ReviewSummary,
     },
 }
 
