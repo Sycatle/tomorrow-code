@@ -51,7 +51,12 @@ pub fn render(report: &Report) -> String {
         ]
         .map(String::from),
     ];
-    for harness in [Harness::Tmrw, Harness::TmrwB, Harness::Claude] {
+    for harness in [
+        Harness::Tmrw,
+        Harness::TmrwB,
+        Harness::Claude,
+        Harness::Codex,
+    ] {
         let runs = report
             .runs
             .iter()
@@ -237,7 +242,7 @@ fn cache_rows(report: &Report) -> Vec<[String; 6]> {
         ]
         .map(String::from),
     ];
-    for harness in [Harness::Tmrw, Harness::Claude] {
+    for harness in [Harness::Tmrw, Harness::Claude, Harness::Codex] {
         let measured = report
             .runs
             .iter()

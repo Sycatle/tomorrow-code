@@ -13,6 +13,7 @@ pub struct Config {
     /// Appended to the prompt of the B version (`--append-system-prompt-file`).
     pub prompt_b_file: Option<PathBuf>,
     pub claude_bin: String,
+    pub codex_bin: String,
     pub model: Option<String>,
     pub max_turns: Option<u32>,
     pub timeout: Duration,
@@ -64,8 +65,12 @@ fn execute(
         Harness::Tmrw => &config.tmrw_bin,
         Harness::TmrwB => &config.tmrw_bin_b,
         Harness::Claude => &config.claude_bin,
+        Harness::Codex => &config.codex_bin,
     };
-    let mut command = harness::command(bin, config.model.as_deref(), config.max_turns);
+    let mut command = match harness {
+        Harness::Codex => harness::codex_command(bin, config.model.as_deref()),
+        _ => harness::command(bin, config.model.as_deref(), config.max_turns),
+    };
     if let (Harness::TmrwB, Some(file)) = (harness, &config.prompt_b_file) {
         command.arg("--append-system-prompt-file").arg(file);
     }
@@ -76,7 +81,7 @@ fn execute(
         config.timeout,
     )?;
     run.duration_ms = agent.wall.as_millis() as u64;
-    run.metrics = harness::parse(&agent.stdout);
+    run.metrics = harness.read(&agent.stdout, config.model.as_deref());
     if agent.timed_out {
         run.error = Some(format!(
             "agent timed out after {}s",

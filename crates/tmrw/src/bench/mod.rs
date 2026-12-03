@@ -79,6 +79,10 @@ pub struct Args {
     #[arg(long, default_value = "claude")]
     pub claude_bin: String,
 
+    /// The `codex` binary of the `codex` harness (`codex exec --json`)
+    #[arg(long, default_value = "codex")]
+    pub codex_bin: String,
+
     /// Local clones of the corpus repositories [default: $BENCH_WORKSPACE or ~/Workspace]
     #[arg(long)]
     pub workspace: Option<PathBuf>,
@@ -172,6 +176,7 @@ fn collect(args: &Args) -> Result<Report, String> {
         prompt_b_file: args.prompt_b_file.clone(),
         tmrw_bin,
         claude_bin: args.claude_bin.clone(),
+        codex_bin: args.codex_bin.clone(),
         model: args.model.clone(),
         max_turns: args.max_turns,
         timeout: Duration::from_secs(args.timeout),

@@ -11,7 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::headless::Env;
 use crate::options::RunOptions;
-use crate::session::{Audience, Harness, SessionPlan, Startup, Started};
+use crate::session::{Audience, Harness, SessionPlan, Started, Startup};
 
 #[derive(Debug, Args)]
 pub struct ServeArgs {

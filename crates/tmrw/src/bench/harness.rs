@@ -13,6 +13,7 @@ pub enum Harness {
     #[value(name = "tmrw-b")]
     TmrwB,
     Claude,
+    Codex,
 }
 
 impl Harness {
@@ -21,6 +22,7 @@ impl Harness {
             Self::Tmrw => "tmrw",
             Self::TmrwB => "tmrw-b",
             Self::Claude => "claude",
+            Self::Codex => "codex",
         }
     }
 }
@@ -43,6 +45,22 @@ pub fn command(bin: &str, model: Option<&str>, max_turns: Option<u32>) -> Comman
     if let Some(turns) = max_turns {
         command.args(["--max-turns", &turns.to_string()]);
     }
+    command
+}
+
+/// `codex exec --json`, its prompt on stdin: no approvals and no sandbox, the worktree is
+/// throwaway. It has no turn limit.
+pub fn codex_command(bin: &str, model: Option<&str>) -> Command {
+    let mut command = Command::new(bin);
+    command.args([
+        "exec",
+        "--json",
+        "--dangerously-bypass-approvals-and-sandbox",
+    ]);
+    if let Some(model) = model {
+        command.args(["--model", model]);
+    }
+    command.arg("-");
     command
 }
 
@@ -169,6 +187,76 @@ pub fn warm_hit_rate(calls: &[CacheCall]) -> Option<f64> {
 }
 
 /// `None` when the output holds no `result` line: the run did not finish.
+impl Harness {
+    /// The metrics of the stream the harness wrote.
+    pub fn read(self, stream: &str, model: Option<&str>) -> Option<Metrics> {
+        match self {
+            Self::Codex => parse_codex(stream, model),
+            _ => parse(stream),
+        }
+    }
+}
+
+/// The metrics of a `codex exec --json` stream: the usage of each `turn.completed` summed (its
+/// input tokens include the cached ones), the commands and file changes as tool calls. Codex
+/// gives no cost: it is priced from `model`, when tmrw knows it.
+pub fn parse_codex(stream: &str, model: Option<&str>) -> Option<Metrics> {
+    let mut metrics = Metrics::default();
+    let mut finished = false;
+    for event in stream
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+    {
+        match event["type"].as_str() {
+            Some("turn.completed") => {
+                finished = true;
+                metrics.turns += 1;
+                let count = |key: &str| event["usage"][key].as_u64().unwrap_or(0);
+                let cached = count("cached_input_tokens");
+                let input = count("input_tokens").saturating_sub(cached);
+                metrics.input_tokens += input;
+                metrics.cache_read_tokens += cached;
+                metrics.output_tokens += count("output_tokens");
+                metrics.cache_turns.push(CacheCall {
+                    read: cached,
+                    written: 0,
+                    input,
+                });
+            }
+            Some("turn.failed" | "error") => metrics.is_error = true,
+            Some("item.completed") => {
+                let item = &event["item"];
+                if matches!(
+                    item["type"].as_str(),
+                    Some("command_execution" | "file_change" | "mcp_tool_call" | "web_search")
+                ) {
+                    metrics.tool_calls += 1;
+                    if item["status"] == "failed" {
+                        metrics.tool_errors += 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if !finished {
+        return None;
+    }
+    let usage = Usage {
+        input_tokens: metrics.input_tokens,
+        output_tokens: metrics.output_tokens,
+        cache_read_input_tokens: metrics.cache_read_tokens,
+        ..Usage::default()
+    };
+    let model = model.unwrap_or_default();
+    metrics.equivalent_input_tokens = usage.equivalent_input_tokens(model);
+    if let Some(cost) = usage.cost_usd(model) {
+        metrics.cost_usd = cost;
+        metrics.cost_estimated = true;
+    }
+    Some(metrics)
+}
+
 pub fn parse(stream: &str) -> Option<Metrics> {
     let mut metrics = Metrics::default();
     let mut calls = HashSet::new();
