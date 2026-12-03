@@ -26,6 +26,8 @@ pub struct ToolOutputBudget {
     preview_chars: usize,
     /// The budget, in tokens, of the tools that have their own.
     per_tool: BTreeMap<String, u64>,
+    /// Whether the small model summarizes a result that was cut.
+    summarize: bool,
 }
 
 impl Default for ToolOutputBudget {
@@ -46,7 +48,19 @@ impl ToolOutputBudget {
             tokens,
             preview_chars: preview_chars.unwrap_or(DEFAULT_PREVIEW_CHARS),
             per_tool,
+            summarize: false,
         }
+    }
+
+    /// A budget whose cut results also get a summary by the small model (`summarize`).
+    pub fn with_summary(mut self, summarize: bool) -> Self {
+        self.summarize = summarize;
+        self
+    }
+
+    /// Whether the small model summarizes a result that was cut.
+    pub fn summarizes(&self) -> bool {
+        self.summarize
     }
 
     /// The most bytes the text of a result of `tool` may weigh.
@@ -147,6 +161,11 @@ impl Cut {
     /// What the model gets: the preview and where to read the rest. `reference` is the id the
     /// journal gave the full output, `None` when nothing keeps it. Never over the budget.
     pub fn message(&self, reference: Option<u64>) -> String {
+        self.message_with(reference, None)
+    }
+
+    /// [`Cut::message`], and after the preview the `summary` the small model wrote of the whole.
+    pub fn message_with(&self, reference: Option<u64>, summary: Option<&str>) -> String {
         let characters = self.full.chars().count();
         let lines = self.full.bytes().filter(|&byte| byte == b'\n').count() + 1;
         let keeping = match reference {
@@ -157,9 +176,12 @@ impl Cut {
             ),
             None => "The rest is not kept: run the tool again, narrowed, if you need it.".into(),
         };
+        let summary = summary.map_or_else(String::new, |summary| {
+            format!("\n\n[Summary of the whole output, by the small model: {summary}]")
+        });
         format!(
             "{}\n\n[Output is {characters} characters in {lines} lines, over the limit of {} \
-             bytes: only the first and last {} characters are shown. {keeping}]\n\n{}",
+             bytes: only the first and last {} characters are shown. {keeping}]\n\n{}{summary}",
             &self.full[..self.head],
             self.limit,
             self.half,

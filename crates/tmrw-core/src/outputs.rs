@@ -10,6 +10,7 @@ use tmrw_context::{BYTES_PER_TOKEN, Bounded, ToolOutputBudget};
 use tmrw_provider::ToolContent;
 use tmrw_tools::{OutputArchive, OutputLimit, OutputShelf};
 
+use crate::aside::Asides;
 use crate::{Journal, SessionId};
 
 /// Bounds the results of the tools of one session, and lets its tools read back what was cut.
@@ -19,6 +20,8 @@ pub(crate) struct ToolOutputs {
     journal: Option<Arc<dyn Journal>>,
     /// What the tools read the outputs through; only a session with a journal keeps any.
     shelf: Option<OutputShelf>,
+    /// What writes the summary of a result that was cut, when the budget asks for one.
+    summaries: Option<Asides>,
     /// The results cut, and the bytes the cut took off them: tools of one turn may run at once.
     cuts: AtomicU64,
     cut_bytes: AtomicU64,
@@ -29,6 +32,7 @@ impl ToolOutputs {
         session: SessionId,
         budget: Arc<ToolOutputBudget>,
         journal: Option<Arc<dyn Journal>>,
+        asides: Option<Asides>,
     ) -> Self {
         let shelf = journal.as_ref().map(|journal| {
             let archive = Arc::new(SessionArchive {
@@ -39,9 +43,10 @@ impl ToolOutputs {
         });
         Self {
             session,
-            budget,
+            budget: budget.clone(),
             journal,
             shelf,
+            summaries: asides.filter(|_| budget.summarizes()),
             cuts: AtomicU64::new(0),
             cut_bytes: AtomicU64::new(0),
         }
@@ -89,7 +94,11 @@ impl ToolOutputs {
                     }
                     None => None,
                 };
-                let shown = cut.message(reference);
+                let summary = match (&self.summaries, reference) {
+                    (Some(asides), Some(_)) => asides.summarize(cut.full()).await,
+                    _ => None,
+                };
+                let shown = cut.message_with(reference, summary.as_deref());
                 self.cuts.fetch_add(1, Ordering::Relaxed);
                 self.cut_bytes.fetch_add(
                     cut.full().len().saturating_sub(shown.len()) as u64,

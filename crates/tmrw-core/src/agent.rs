@@ -425,7 +425,12 @@ impl Core {
                 .reminders
                 .as_ref()
                 .map(|make| make(&id, &history.recalled())),
-            outputs: ToolOutputs::new(id.clone(), self.tool_output.clone(), config.journal.clone()),
+            outputs: ToolOutputs::new(
+                id.clone(),
+                self.tool_output.clone(),
+                config.journal.clone(),
+                Some(asides.clone()),
+            ),
             hooks: SessionHooks::new(self.hooks.clone(), id.0.clone(), None, None),
             prompts: PromptQueue::new(id.clone(), event_tx.clone()),
             plan: PlanClock::default(),

@@ -111,6 +111,8 @@ pub struct ToolOutputSettings {
     pub preview_chars: Option<usize>,
     /// The budget, in tokens, of the tools named.
     pub per_tool: BTreeMap<String, u64>,
+    /// Whether the small model summarizes a result that was cut; off by default.
+    pub summarize: Option<bool>,
 }
 
 impl ToolOutputSettings {
@@ -141,6 +143,11 @@ impl ToolOutputSettings {
             preview_chars: number(section.get("preview_chars").unwrap_or(&Value::Null))?
                 .map(|chars| usize::try_from(chars).unwrap_or(usize::MAX)),
             per_tool,
+            summarize: match section.get("summarize") {
+                None | Some(Value::Null) => None,
+                Some(Value::Bool(on)) => Some(*on),
+                Some(_) => return Err(invalid()),
+            },
         })
     }
 }

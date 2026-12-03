@@ -550,7 +550,8 @@ static SETTINGS: [Setting; 31] = [
              `ttl_secs`) règlent le modèle de coût qui décide des réécritures. `tool_output` \
              borne les résultats d'outils : `budget_tokens` (25 000 par défaut, 7 500 pour \
              Bash), `preview_chars` (2 000) et `per_tool` (`{ \"Bash\": 5000 }`, en tokens). \
-             Au-delà, le modèle reçoit un aperçu et `output:<id>`, que Read et Grep relisent. \
+             Au-delà, le modèle reçoit un aperçu et `output:<id>`, que Read et Grep relisent ; \
+             `summarize: true` y ajoute le résumé du petit modèle (désactivé par défaut). \
              `relay` (`enabled`, `margin_seconds`, `max_prepare`) prépare un résumé pendant \
              l'absence, `keepalive` (`enabled`, `max_pings`) garde le cache au chaud, \
              `fork.stagger_ms` borne l'attente des sous-agents d'un même lancement et \
@@ -564,7 +565,8 @@ static SETTINGS: [Setting; 31] = [
              `ttl_secs`) tune the cost model that decides the rewrites. `tool_output` bounds \
              tool results: `budget_tokens` (25,000 by default, 7,500 for Bash), \
              `preview_chars` (2,000) and `per_tool` (`{ \"Bash\": 5000 }`, in tokens). Past \
-             it, the model gets a preview and `output:<id>`, which Read and Grep read back. \
+             it, the model gets a preview and `output:<id>`, which Read and Grep read back; \
+             `summarize: true` adds a summary by the small model (off by default). \
              `relay` (`enabled`, `margin_seconds`, `max_prepare`) prepares a summary while \
              the person is away, `keepalive` (`enabled`, `max_pings`) keeps the cache warm, \
              `fork.stagger_ms` bounds the wait of the subagents of one fan-out and \

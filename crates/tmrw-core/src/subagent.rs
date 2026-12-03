@@ -585,6 +585,7 @@ impl Subagents {
                 SessionId(id.clone()),
                 self.tool_output.clone(),
                 self.journal.clone(),
+                None,
             ),
             cache: CacheLedger::new(&model, &capabilities),
             system: system.into(),

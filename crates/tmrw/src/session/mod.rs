@@ -1469,20 +1469,21 @@ fn tool_output_budget(
         }
         None => None,
     };
-    let (tokens, preview, mut per_tool) = match settings {
+    let (tokens, preview, mut per_tool, summarize) = match settings {
         Some(settings) => (
             settings.budget_tokens,
             settings.preview_chars,
             settings.per_tool,
+            settings.summarize.unwrap_or(false),
         ),
-        None => (None, None, Default::default()),
+        None => (None, None, Default::default(), false),
     };
     if let Some(chars) = bash_chars {
         per_tool
             .entry("Bash".to_owned())
             .or_insert((chars as u64).div_ceil(tmrw_context::BYTES_PER_TOKEN));
     }
-    ToolOutputBudget::new(tokens, preview, per_tool)
+    ToolOutputBudget::new(tokens, preview, per_tool).with_summary(summarize)
 }
 
 /// The settings of the context engine from `context.*` in `tmrw.jsonc`: when the cost model
