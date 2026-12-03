@@ -491,31 +491,36 @@ struct Routes {
 /// Runs `work` until it ends, or until an `Interrupt` cancels it (`None`): dropping it cancels
 /// what it runs. What else arrives meanwhile is queued; the answers to permission questions go
 /// to the `desk`.
-async fn until_interrupted<T>(
-    work: impl Future<Output = T>,
-    commands: &mut mpsc::Receiver<Command>,
-    queued: &mut VecDeque<Queued>,
-    commands_open: &mut bool,
-    routes: &Routes,
-) -> Option<T> {
-    tokio::pin!(work);
-    loop {
-        tokio::select! {
-            outcome = &mut work => break Some(outcome),
-            command = commands.recv(), if *commands_open => match command {
-                Some(Command::Interrupt) => break None,
-                // The turn that runs is the one of the chapter: it stops, and the full history
-                // answers in its place, before whatever else is queued.
-                Some(Command::Full) => {
-                    queued.push_front(Queued::Full { cut: true });
-                    break None;
-                }
-                Some(command) => match Queued::taking(command, routes).await {
-                    Ok(next) => queued.extend(next),
-                    Err(Closed) => *commands_open = false,
+///
+/// `work` (a turn, a compaction, a hook) waits on the heap for as long as it runs: inline, the
+/// largest of them would set the size of the session's task, which an idle session holds too.
+fn until_interrupted<'a, T>(
+    work: impl Future<Output = T> + 'a,
+    commands: &'a mut mpsc::Receiver<Command>,
+    queued: &'a mut VecDeque<Queued>,
+    commands_open: &'a mut bool,
+    routes: &'a Routes,
+) -> impl Future<Output = Option<T>> + 'a {
+    let mut work = Box::pin(work);
+    async move {
+        loop {
+            tokio::select! {
+                outcome = &mut work => break Some(outcome),
+                command = commands.recv(), if *commands_open => match command {
+                    Some(Command::Interrupt) => break None,
+                    // The turn that runs is the one of the chapter: it stops, and the full history
+                    // answers in its place, before whatever else is queued.
+                    Some(Command::Full) => {
+                        queued.push_front(Queued::Full { cut: true });
+                        break None;
+                    }
+                    Some(command) => match Queued::taking(command, routes).await {
+                        Ok(next) => queued.extend(next),
+                        Err(Closed) => *commands_open = false,
+                    },
+                    None => *commands_open = false,
                 },
-                None => *commands_open = false,
-            },
+            }
         }
     }
 }

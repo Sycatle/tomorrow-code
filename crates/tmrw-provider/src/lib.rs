@@ -1123,8 +1123,9 @@ pub enum StreamEvent {
     /// model's. Comes before anything else of the answer.
     ModelFallback(ModelFallback),
     /// What the response said of the windows of the subscription that served it. Comes before
-    /// the answer; an adapter whose responses say nothing never sends it.
-    Quota(Quota),
+    /// the answer; an adapter whose responses say nothing never sends it. Boxed: inline, it would
+    /// make every event of the stream half as large again.
+    Quota(Box<Quota>),
 }
 
 /// A request served by a fallback model.

@@ -193,7 +193,7 @@ impl Provider for AnthropicProvider {
                     declined
                         .into_iter()
                         .map(|feature| Ok(StreamEvent::Declined { feature }))
-                        .chain(quota.map(|quota| Ok(StreamEvent::Quota(quota)))),
+                        .chain(quota.map(|quota| Ok(StreamEvent::Quota(Box::new(quota))))),
                 )
                 .chain(decode(response, turn, inner))
                 .boxed(),

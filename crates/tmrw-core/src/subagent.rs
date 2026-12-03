@@ -50,9 +50,11 @@ impl Spending {
         Self { session, events }
     }
 
-    /// Runs `task`, in which the subagents that start report to this session.
-    pub(crate) async fn around<F: Future>(self, task: F) -> F::Output {
-        SPENDING.scope(self, task).await
+    /// Runs `task`, in which the subagents that start report to this session. Not an `async fn`:
+    /// that would hold `task` twice, as its argument and inside the scope it awaits, and a
+    /// session's task is the size of its whole loop.
+    pub(crate) fn around<F: Future>(self, task: F) -> impl Future<Output = F::Output> {
+        SPENDING.scope(self, task)
     }
 
     /// Where the subagents that start now report; `None` outside the task of a session.
