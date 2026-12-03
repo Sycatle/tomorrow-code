@@ -8,7 +8,7 @@ use tmrw_policy::SecretScanner;
 
 use crate::{Error, Objective, Snapshot, Ticket, TicketRef, TicketState};
 
-const WORKING_LABEL: &str = "tmrw:working";
+pub(super) const WORKING_LABEL: &str = "tmrw:working";
 
 /// A reqwest client that remembers the ETag and the answer of each page it read.
 pub(super) struct Client {
@@ -37,6 +37,35 @@ impl Client {
             .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
         gh.filter(|token| !token.is_empty())
             .or_else(|| std::env::var("GH_TOKEN").ok().filter(|t| !t.is_empty()))
+    }
+
+    /// One write, or one plain read, answered by a JSON object (`Null` when there is no body).
+    pub(super) async fn send(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, Error> {
+        let url = format!("{}{path}", self.api);
+        let mut request = self
+            .http
+            .request(method, &url)
+            .header("accept", "application/vnd.github+json")
+            .header("user-agent", "tmrw")
+            .header("x-github-api-version", "2022-11-28");
+        if let Some(token) = Self::token().await {
+            request = request.bearer_auth(token);
+        }
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request.send().await.map_err(|e| Error::Github(e.to_string()))?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(Error::Github(format!("{url}: {status}")));
+        }
+        let text = response.text().await.map_err(|e| Error::Github(e.to_string()))?;
+        Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
     }
 
     /// All the pages of a list endpoint, each read conditionally.
@@ -110,6 +139,7 @@ pub(super) struct Issue {
     pub(super) number: u64,
     pub(super) is_pull: bool,
     pub(super) sub_issues: u64,
+    pub(super) updated_at: String,
     title: String,
     body: String,
     closed: bool,
@@ -127,6 +157,7 @@ impl Issue {
             number: json["number"].as_u64()?,
             is_pull: json.get("pull_request").is_some(),
             sub_issues: json["sub_issues_summary"]["total"].as_u64().unwrap_or(0),
+            updated_at: text(&json["updated_at"]).unwrap_or_default(),
             title: text(&json["title"])?,
             body: text(&json["body"]).unwrap_or_default(),
             closed: json["state"] == "closed",

@@ -141,6 +141,11 @@ impl Ask {
         }
     }
 
+    /// The question about a write that cannot be taken back, `reason` says which.
+    pub(crate) fn irreversible_write(reason: &str) -> Self {
+        Self::new(reason.to_owned(), AskKind::Irreversible)
+    }
+
     /// A question about a file that looks like it holds secrets, which `rule` settles.
     pub(crate) fn secret(reason: String, rule: Option<String>) -> Self {
         Self {

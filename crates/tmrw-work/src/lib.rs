@@ -32,6 +32,10 @@ pub enum Error {
     ReadOnly(&'static str),
     #[error("github: {0}")]
     Github(String),
+    #[error("github: {0} changed since tmrw read it, nothing written")]
+    Conflict(String),
+    #[error("needs a person's approval: {0}")]
+    Approval(String),
     #[error("no ticket {0}")]
     UnknownTicket(String),
 }
