@@ -1,6 +1,8 @@
 //! A list the user chooses from, over the conversation: the models of `/model`, the sessions of
 //! `/resume`, the levels of `/effort`. Typing narrows it, the arrows move in it, Enter chooses and Esc leaves.
 
+use std::collections::HashMap;
+
 use tmrw_provider::Effort;
 
 use crate::fuzzy::{self, Query};
@@ -79,6 +81,8 @@ pub(crate) struct Picker {
     selected: usize,
     /// The first row drawn.
     top: usize,
+    /// `/model`: the efforts of each model, which ←→ choose among, and the one chosen.
+    efforts: Option<(HashMap<String, Vec<Effort>>, Option<Effort>)>,
 }
 
 impl Picker {
@@ -96,6 +100,7 @@ impl Picker {
             shown: Vec::new(),
             selected: 0,
             top: 0,
+            efforts: None,
         };
         picker.refilter();
         picker.selected = picker
@@ -104,6 +109,49 @@ impl Picker {
             .position(|at| picker.items[*at].current)
             .unwrap_or(0);
         picker
+    }
+
+    /// `/model`: ←→ choose the effort among those of the model under the cursor, from `current`.
+    #[must_use]
+    pub fn with_efforts(
+        mut self,
+        efforts: HashMap<String, Vec<Effort>>,
+        current: Option<Effort>,
+    ) -> Self {
+        self.efforts = Some((efforts, current));
+        self
+    }
+
+    /// The efforts of the model under the cursor and the one chosen, when the list has them.
+    pub fn effort(&self) -> Option<(&[Effort], Option<Effort>)> {
+        let (efforts, chosen) = self.efforts.as_ref()?;
+        let Some(Choice::Model(model)) = self.chosen() else {
+            return None;
+        };
+        let levels = efforts.get(model).map_or(&[][..], Vec::as_slice);
+        let chosen = chosen
+            .filter(|effort| levels.contains(effort))
+            .or_else(|| levels.last().copied());
+        Some((levels, chosen))
+    }
+
+    /// ← (`up` false) or → moves the effort of the model under the cursor.
+    pub fn shift_effort(&mut self, up: bool) {
+        let Some((levels, chosen)) = self.effort() else {
+            return;
+        };
+        let Some(at) = chosen.and_then(|chosen| levels.iter().position(|level| *level == chosen))
+        else {
+            return;
+        };
+        let at = match up {
+            true => (at + 1).min(levels.len() - 1),
+            false => at.saturating_sub(1),
+        };
+        let next = levels[at];
+        if let Some((_, chosen)) = self.efforts.as_mut() {
+            *chosen = Some(next);
+        }
     }
 
     pub fn title(&self) -> &str {

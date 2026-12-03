@@ -237,6 +237,8 @@ pub struct App {
     help: bool,
     /// The work of the session in the background (`/tasks`).
     tasks: Tasks,
+    /// The effort `/model` chose with another model, set once that model's session is open.
+    effort_after_switch: Option<Effort>,
     /// The side panel as the user set it with Ctrl+\; `None` leaves it to the width.
     side: Option<bool>,
     /// The width of the terminal at the last frame.
@@ -397,6 +399,7 @@ impl App {
             stash: None,
             help: false,
             tasks: Tasks::default(),
+            effort_after_switch: None,
             side: None,
             width: 0,
             totals: Usage::default(),
@@ -919,6 +922,11 @@ impl App {
                     format!("Model: {}, from the next turn on.", header.model),
                 );
                 self.header = header;
+                if let Some(effort) = self.effort_after_switch.take()
+                    && Some(effort) != self.header.effort
+                {
+                    self.set_effort(effort);
+                }
                 self.context.set_window(self.window());
                 self.status_line.invalidate();
             }
@@ -2282,11 +2290,22 @@ impl App {
             Action::Up | Action::ScrollUp(_) | Action::PageUp => picker.up(),
             Action::Down | Action::ScrollDown(_) | Action::PageDown => picker.down(),
             Action::Interrupt => self.picker = None,
+            Action::Left => picker.shift_effort(false),
+            Action::Right => picker.shift_effort(true),
             Action::Submit => {
                 let choice = picker.chosen().cloned();
+                let effort = picker.effort().and_then(|(_, effort)| effort);
                 self.picker = None;
                 match choice {
-                    Some(Picked::Model(name)) => self.request(Switch::Model(name)),
+                    Some(Picked::Model(name)) if name == self.header.model => {
+                        if let Some(effort) = effort.filter(|effort| Some(*effort) != self.header.effort) {
+                            self.set_effort(effort);
+                        }
+                    }
+                    Some(Picked::Model(name)) => {
+                        self.effort_after_switch = effort;
+                        self.request(Switch::Model(name));
+                    }
                     Some(Picked::Session(id)) => self.request(Switch::Resume(id)),
                     Some(Picked::Effort(effort)) => self.set_effort(effort),
                     Some(Picked::Command(name)) => return self.run_from_palette(&name),

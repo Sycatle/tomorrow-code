@@ -636,7 +636,17 @@ impl SlashCommand for Model {
                 }
             })
             .collect();
-        app.pick(Picker::new("Model for the next turns", items));
+        let efforts = host
+            .models()
+            .into_iter()
+            .chain(std::iter::once(current.clone()))
+            .map(|model| {
+                let levels = host.efforts(&model);
+                (model, levels)
+            })
+            .collect();
+        let effort = app.header().effort;
+        app.pick(Picker::new("Model for the next turns", items).with_efforts(efforts, effort));
     }
 }
 

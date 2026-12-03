@@ -330,6 +330,22 @@ fn draw_picker(app: &mut App, frame: &mut Frame, area: Rect) {
             Span::styled("▏", Style::new().fg(theme.dim)),
         ]),
     ];
+    if let Some((levels, chosen)) = picker.effort() {
+        let line = match chosen {
+            Some(chosen) => {
+                let shown: Vec<String> = levels
+                    .iter()
+                    .map(|level| match *level == chosen {
+                        true => format!("[{}]", level.as_str()),
+                        false => level.as_str().to_owned(),
+                    })
+                    .collect();
+                format!("  Effort ◀ {} ▶  ←→ to adjust", shown.join(" "))
+            }
+            None => "  Effort: not supported by this model".to_owned(),
+        };
+        rows.push(dim(wrap::truncate(&line, width), theme));
+    }
     if picker.is_empty() {
         rows.push(dim("  No match", theme));
     }

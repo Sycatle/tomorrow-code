@@ -167,6 +167,10 @@ async fn drive<W: Write>(
                         *events = next.events;
                         agent_open = true;
                         app.enter(&switch, next.header, &next.past);
+                        // The effort `/model` chose with the model.
+                        if let Some(command) = app.take_asked() {
+                            outbox.push(command);
+                        }
                     }
                     Err(message) => app.switch_failed(&message),
                 }
