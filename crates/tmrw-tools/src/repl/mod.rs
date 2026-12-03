@@ -4,7 +4,9 @@
 
 mod shape;
 
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::Duration;
 
 use futures::future::BoxFuture;
 use serde::Deserialize;
@@ -12,7 +14,9 @@ use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
 use tmrw_repl::{CallOutcome, EvalOutput, Script, StopSignal, ToolHost};
 
-use crate::{Refusal, Tool, ToolRegistry, parse_input};
+use crate::shell::Shells;
+use crate::task::{CALLER, Finished};
+use crate::{APPROVER, PROGRESS, Refusal, SHELF, Tool, ToolRegistry, parse_input};
 
 pub const NAME: &str = "REPL";
 
@@ -20,6 +24,10 @@ const SHELL: &str = include_str!("shell.js");
 /// About how many characters of each part of the output (what was logged, the result, the error)
 /// the model reads: the head and the tail, the middle elided.
 pub const PART_CHARS: usize = 10_000;
+/// How long a script runs before the async lane dispatches it, as Claude Code waits.
+const DISPATCH_AFTER: Duration = Duration::from_secs(30);
+/// The most scripts that run on dispatched at once.
+const MAX_PENDING: usize = 20;
 
 const DESCRIPTION: &str = "Execute JavaScript code with access to Claude Code tools
 
@@ -79,46 +87,185 @@ impl ReplTools {
 }
 
 pub struct Repl {
+    inner: Arc<Inner>,
+    /// The async lane: a script still running after a while goes on in the background.
+    lane: Option<Lane>,
+}
+
+struct Inner {
     engine: tokio::sync::Mutex<Option<tmrw_repl::Repl>>,
     tools: ReplTools,
     stop: Mutex<StopSignal>,
+    /// The number of the last script, which its output and its receipt carry.
+    evals: AtomicU64,
+    /// The scripts dispatched that have not ended.
+    pending: Arc<AtomicUsize>,
+}
+
+/// Where a dispatched script goes on: with the background commands, which `TaskStop` stops.
+struct Lane {
+    shells: Arc<Shells>,
+    after: Duration,
+    /// Whether the lane is open now: in a mode that asks, every call waits for its script.
+    open: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 #[derive(Deserialize)]
 struct Input {
     code: String,
     #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
     timeout_ms: Option<u64>,
 }
 
 impl Repl {
     pub fn new(tools: ReplTools) -> Self {
-        Self { engine: tokio::sync::Mutex::new(None), tools, stop: Mutex::new(StopSignal::new()) }
+        Self {
+            inner: Arc::new(Inner {
+                engine: tokio::sync::Mutex::new(None),
+                tools,
+                stop: Mutex::new(StopSignal::new()),
+                evals: AtomicU64::new(0),
+                pending: Arc::new(AtomicUsize::new(0)),
+            }),
+            lane: None,
+        }
+    }
+
+    /// Claude Code 2.1.330's async lane: a script still running after [`DISPATCH_AFTER`] returns
+    /// `(dispatched #N)` and runs on with the background commands, which `TaskStop` stops; its
+    /// output arrives later as an `<event kind="repl-eval" eval="N">`. At most [`MAX_PENDING`]
+    /// scripts run on so. `open` says, call by call, whether the lane is open: in a mode that
+    /// asks for permission, every call waits for its script and returns its output.
+    pub fn with_async_lane(
+        mut self,
+        shells: Arc<Shells>,
+        open: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Self {
+        self.lane = Some(Lane { shells, after: DISPATCH_AFTER, open });
+        self
     }
 
     /// Esc: stops the running script, which answers with `stoppedBy: "user"`.
     pub fn stop(&self) {
-        self.stop.lock().unwrap_or_else(PoisonError::into_inner).stop();
+        self.inner.stop.lock().unwrap_or_else(PoisonError::into_inner).stop();
     }
 
-    async fn run(&self, input: Input) -> Result<String, String> {
-        let mut engine = self.engine.lock().await;
-        if engine.is_none() {
-            let mut repl = tmrw_repl::Repl::new().map_err(|e| format!("REPL: the engine did not start: {e}"))?;
-            repl.define(SHELL)?;
-            *engine = Some(repl);
+    async fn run_here(&self, input: Input) -> Result<String, String> {
+        let (failed, children) = self.inner.clone().run(input, StopSignal::new()).await;
+        let text = wrap(None, &children);
+        match failed {
+            true => Err(text),
+            false => Ok(text),
         }
-        let Some(repl) = engine.as_mut() else { return Err("REPL: the engine did not start".into()) };
+    }
+
+    async fn dispatch(&self, lane: &Lane, input: Input) -> Result<String, String> {
+        if self.inner.pending.load(Ordering::SeqCst) >= MAX_PENDING {
+            return Err(format!(
+                "{MAX_PENDING} REPL scripts are still running. Wait for one of them to end, or \
+                 stop one with TaskStop, before you send another."
+            ));
+        }
+        let eval = self.inner.evals.fetch_add(1, Ordering::SeqCst) + 1;
+        let label = input
+            .description
+            .clone()
+            .unwrap_or_else(|| format!("REPL script #{eval}"));
         let stop = StopSignal::new();
-        *self.stop.lock().unwrap_or_else(PoisonError::into_inner) = stop.clone();
-        let host = Host { tools: self.tools.snapshot(), refused: Mutex::default() };
-        let output = repl.eval(&Script::new(input.code, input.timeout_ms), &host, &stop).await;
-        let refused = host.refused.into_inner().unwrap_or_else(PoisonError::into_inner);
-        let text = render(&output, &refused);
-        match output.error() {
-            Some(_) => Err(text),
-            None => Ok(text),
+        let mut work = carried(self.inner.clone().run(input, stop.clone()));
+        if let Ok((failed, children)) = tokio::time::timeout(lane.after, &mut work).await {
+            let text = wrap(Some(eval), &children);
+            return match failed {
+                true => Err(text),
+                false => Ok(text),
+            };
         }
+        let pending = Pending::hold(self.inner.pending.clone());
+        let late: BoxFuture<'static, Result<String, String>> = Box::pin(async move {
+            let (_, children) = work.await;
+            drop(pending);
+            Ok(children)
+        });
+        let tell: Tell = Box::new(move |id, label, outcome, output| {
+            Finished::repl_eval(id, label, eval, outcome, output)
+        });
+        lane.shells
+            .adopt_with(&label, late, Box::new(move || stop.stop()), tell)?;
+        Ok(format!("(dispatched #{eval})"))
+    }
+}
+
+impl Inner {
+    /// Runs the script and gives whether it failed and the children of its output element.
+    fn run(self: Arc<Self>, input: Input, stop: StopSignal) -> BoxFuture<'static, (bool, String)> {
+        Box::pin(async move {
+            let mut engine = self.engine.lock().await;
+            if engine.is_none() {
+                let started = tmrw_repl::Repl::new()
+                    .map_err(|e| format!("REPL: the engine did not start: {e}"))
+                    .and_then(|mut repl| repl.define(SHELL).map(|()| repl));
+                match started {
+                    Ok(repl) => *engine = Some(repl),
+                    Err(error) => return (true, format!("<error>{}</error>\n", escape(&error))),
+                }
+            }
+            let Some(repl) = engine.as_mut() else {
+                return (true, "<error>REPL: the engine did not start</error>\n".to_owned());
+            };
+            *self.stop.lock().unwrap_or_else(PoisonError::into_inner) = stop.clone();
+            let host = Host { tools: self.tools.snapshot(), refused: Mutex::default() };
+            let output = repl.eval(&Script::new(input.code, input.timeout_ms), &host, &stop).await;
+            let refused = host.refused.into_inner().unwrap_or_else(PoisonError::into_inner);
+            (output.error().is_some(), render(&output, &refused))
+        })
+    }
+}
+
+/// What tells the session of a dispatched script that ended.
+type Tell = Box<dyn FnOnce(String, String, Result<String, String>, &std::path::Path) -> Finished + Send>;
+
+/// A dispatched script, counted until it ends or is stopped.
+struct Pending(Arc<AtomicUsize>);
+
+impl Pending {
+    fn hold(count: Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// `work` with what the call it starts in reads from its task (the caller, who answers the
+/// questions, the output shelf, the progress sink): a dispatched script goes on in another task.
+fn carried<T: Send + 'static>(work: BoxFuture<'static, T>) -> BoxFuture<'static, T> {
+    let mut work = work;
+    if let Ok(sink) = PROGRESS.try_with(Arc::clone) {
+        work = Box::pin(PROGRESS.scope(sink, work));
+    }
+    if let Ok(shelf) = SHELF.try_with(Clone::clone) {
+        work = Box::pin(SHELF.scope(shelf, work));
+    }
+    if let Ok(approver) = APPROVER.try_with(Arc::clone) {
+        work = Box::pin(APPROVER.scope(approver, work));
+    }
+    if let Ok(caller) = CALLER.try_with(Clone::clone) {
+        work = Box::pin(CALLER.scope(caller, work));
+    }
+    work
+}
+
+/// The `<repl-output>` element around `children`, with the script's number when it has one.
+fn wrap(eval: Option<u64>, children: &str) -> String {
+    match eval {
+        Some(eval) => format!("<repl-output eval=\"{eval}\">\n{children}</repl-output>"),
+        None => format!("<repl-output>\n{children}</repl-output>"),
     }
 }
 
@@ -155,7 +302,10 @@ impl Tool for Repl {
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
         Box::pin(async move {
             let input = parse_input::<Input>(NAME, input)?;
-            self.run(input).await
+            match self.lane.as_ref().filter(|lane| (lane.open)()) {
+                Some(lane) => self.dispatch(lane, input).await,
+                None => self.run_here(input).await,
+            }
         })
     }
 }
@@ -192,9 +342,9 @@ impl ToolHost for Host {
     }
 }
 
-/// The `<repl-output>` element the model reads.
+/// The children of the `<repl-output>` element the model reads.
 fn render(output: &EvalOutput, refused: &[(String, String)]) -> String {
-    let mut out = String::from("<repl-output>\n");
+    let mut out = String::new();
     for line in output.stdout().lines() {
         out.push_str(&format!("<log>{}</log>\n", escape(&cut(line))));
     }
@@ -212,7 +362,6 @@ fn render(output: &EvalOutput, refused: &[(String, String)]) -> String {
         let note = format!("Calls refused while the script ran:\n{}", lines.join("\n"));
         out.push_str(&format!("<note>{}</note>\n", escape(&cut(&note))));
     }
-    out.push_str("</repl-output>");
     out
 }
 

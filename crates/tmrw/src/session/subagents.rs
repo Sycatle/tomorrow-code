@@ -25,6 +25,7 @@ use tmrw_tools::{
 };
 
 use super::agent_worktree::AgentWorktrees;
+use crate::cli::PermissionMode;
 use super::hooks::{ScopedSkill, TaskEvents, ToolHooks};
 use super::main_agent::MainAgent;
 use super::permissions::{Guard, Guarded};
@@ -461,8 +462,19 @@ impl Host {
     fn code_mode(&self, tools: ToolRegistry, background: Arc<Background>) -> ToolRegistry {
         let callable = ReplTools::default();
         callable.serve(tools);
+        // The async lane is open in the modes that do not ask, as in Claude Code.
+        let permissions = self.guard.permissions().clone();
+        let repl = Repl::new(callable).with_async_lane(
+            self.shells.clone(),
+            Arc::new(move || {
+                matches!(
+                    permissions.mode(),
+                    PermissionMode::Auto | PermissionMode::BypassPermissions
+                )
+            }),
+        );
         let mut only = ToolRegistry::new();
-        only.register(Guarded::new(Repl::new(callable), &self.guard));
+        only.register(Guarded::new(repl, &self.guard));
         only.set_background(background);
         only
     }

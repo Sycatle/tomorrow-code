@@ -1189,6 +1189,33 @@ impl Finished {
         }
     }
 
+    /// A `REPL` script the async lane dispatched, ended: its output as Claude Code's
+    /// `<event kind="repl-eval" eval="N">`, with the children of its `<repl-output>`. A script
+    /// stopped before its end is told `cancelled`.
+    pub fn repl_eval(
+        id: String,
+        description: String,
+        eval: u64,
+        outcome: Result<String, String>,
+        _output: &Path,
+    ) -> Self {
+        let notification = match &outcome {
+            Ok(children) => format!("<event kind=\"repl-eval\" eval=\"{eval}\">\n{children}</event>"),
+            Err(_) => format!(
+                "<event kind=\"repl-eval\" eval=\"{eval}\" cancelled=\"other\">\n<error>The \
+                 script was stopped before it ended.</error>\n</event>"
+            ),
+        };
+        Self {
+            id,
+            description,
+            outcome,
+            notification,
+            event: None,
+            quiet: false,
+        }
+    }
+
     /// A background command that was killed because the system ran critically low on memory
     /// while the session was idle, with Claude Code's note that it is not the command's fault.
     pub(crate) fn reaped(id: String, description: String, output: &Path) -> Self {

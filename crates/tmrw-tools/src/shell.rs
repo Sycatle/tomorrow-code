@@ -373,6 +373,17 @@ impl Shells {
         work: BoxFuture<'static, Result<String, String>>,
         stop: Box<dyn FnOnce() + Send>,
     ) -> Result<Started, String> {
+        self.adopt_with(label, work, stop, Box::new(Finished::call))
+    }
+
+    /// [`Self::adopt`], the end told by `tell` (a `REPL` script tells its own event).
+    pub(crate) fn adopt_with(
+        &self,
+        label: &str,
+        work: BoxFuture<'static, Result<String, String>>,
+        stop: Box<dyn FnOnce() + Send>,
+        tell: Box<dyn FnOnce(String, String, Result<String, String>, &Path) -> Finished + Send>,
+    ) -> Result<Started, String> {
         let id = format!("b{}", self.next.fetch_add(1, Ordering::Relaxed));
         let output = self.dir.join(format!("{id}.output"));
         create_output(&self.dir, &output)
@@ -434,7 +445,7 @@ impl Shells {
             append(&output, &format!("{text}\n"));
             drop(listed);
             if let Some(announce) = announce {
-                let finished = Finished::call(id, label, outcome, &output);
+                let finished = tell(id, label, outcome, &output);
                 let finished = match announce.was_halted() {
                     true => finished.quiet(),
                     false => finished,
