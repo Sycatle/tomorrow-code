@@ -238,3 +238,77 @@ impl Tool for CronList {
         })
     }
 }
+
+pub struct ScheduleWakeup {
+    schedule: Schedule,
+}
+
+impl ScheduleWakeup {
+    pub fn new(schedule: Schedule) -> Self {
+        Self { schedule }
+    }
+}
+
+#[derive(Deserialize)]
+struct Wake {
+    #[serde(rename = "delaySeconds")]
+    delay_seconds: f64,
+    reason: Option<String>,
+    prompt: String,
+}
+
+/// Claude Code clamps the delay to this range.
+const MIN_DELAY: f64 = 60.0;
+const MAX_DELAY: f64 = 3600.0;
+
+impl Tool for ScheduleWakeup {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            defer_loading: false,
+            name: "ScheduleWakeup".into(),
+            description: "Schedule when to resume work in /loop dynamic mode: the model \
+                paces itself. Pass the same /loop prompt back via `prompt` each turn so the \
+                next firing repeats the task. Only one wakeup waits at a time: a new call \
+                replaces it.\n\nPick delaySeconds between 60 and 3600 (clamped). The prompt \
+                cache has a 5 minute TTL: a delay under 300 seconds keeps the cache warm, a \
+                longer one pays one cache miss, so do not pick 300 exactly. Idle waits \
+                should be 1200 to 1800 seconds. Omit the call to end the loop."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "delaySeconds": {
+                        "type": "number",
+                        "description": "Seconds from now to wake up. Clamped to [60, 3600]."
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "One short sentence explaining the chosen delay."
+                    },
+                    "prompt": {
+                        "type": "string",
+                        "description": "The /loop input to fire on wake-up. Pass the same string each turn."
+                    }
+                },
+                "required": ["delaySeconds", "prompt"],
+                "additionalProperties": false,
+                "$schema": "http://json-schema.org/draft-07/schema#"
+            }),
+        }
+    }
+
+    fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move {
+            let input = parse_input::<Wake>("ScheduleWakeup", input)?;
+            if !input.delay_seconds.is_finite() || input.prompt.trim().is_empty() {
+                return Err("ScheduleWakeup refused: delaySeconds must be a number and prompt must not be empty.".into());
+            }
+            let delay = input.delay_seconds.clamp(MIN_DELAY, MAX_DELAY).round() as u64;
+            let at = self
+                .schedule
+                .with(|scheduler| scheduler.wake(delay, &input.prompt, input.reason))
+                .map_err(|refusal| format!("ScheduleWakeup refused: {}", refusal.message()))?;
+            Ok(json!({ "scheduledFor": at, "delaySeconds": delay }).to_string())
+        })
+    }
+}

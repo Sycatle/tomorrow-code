@@ -41,6 +41,7 @@ impl ScheduleHost {
 
     fn prompt(fire: Fire) -> Command {
         let text = match fire.last {
+            _ if fire.wakeup => format!("<scheduled-wakeup>\n{}\n</scheduled-wakeup>", fire.prompt),
             true => format!(
                 "{}\n\n(This recurring task has expired: this is its last run.)",
                 fire.prompt

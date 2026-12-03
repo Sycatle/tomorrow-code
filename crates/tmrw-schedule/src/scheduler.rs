@@ -4,12 +4,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use tokio::sync::Notify;
 
 use crate::cron::Cron;
 use crate::file::{SchedulerLock, TaskFile, Tasks, UNREADABLE, Unreadable, now_ms};
-use crate::job::{Jitter, Job, Origin};
+use crate::job::{Jitter, Job, Kind, Origin};
 
 /// Claude Code's ceiling on jobs.
 const MAX_JOBS: usize = 50;
@@ -45,6 +46,8 @@ pub struct Fire {
     pub prompt: String,
     /// Its last run: a recurring job past its age, announced as such.
     pub last: bool,
+    /// The turn of a `ScheduleWakeup`, not of a cron job.
+    pub wakeup: bool,
 }
 
 /// The jobs of a session: in memory, and in the project's tasks file when durable.
@@ -147,6 +150,44 @@ impl Scheduler {
         Ok(())
     }
 
+    /// Arms the one wakeup of the session after `delay_secs`, in place of the one that waited.
+    /// Returns when it fires (ms).
+    pub fn wake(
+        &mut self,
+        delay_secs: u64,
+        prompt: &str,
+        reason: Option<String>,
+    ) -> Result<i64, Refusal> {
+        let at = now_ms()
+            .saturating_add(i64::try_from(delay_secs.saturating_mul(1000)).unwrap_or(i64::MAX / 2));
+        let stamp = Timestamp::from_millisecond(at)
+            .map_err(|_| Refusal::Invalid(delay_secs.to_string()))?;
+        let cron = Cron::at_minute(stamp, &self.zone);
+        self.jobs
+            .retain(|job| !matches!(job.kind(), Kind::Wakeup { .. }));
+        self.jobs.push(Job::wakeup(
+            new_id(),
+            cron,
+            prompt.to_owned(),
+            now_ms(),
+            at,
+            reason,
+        ));
+        self.changed.notify_one();
+        Ok(at)
+    }
+
+    /// The wakeup that waits: when it fires (ms) and why.
+    pub fn wakeup(&self) -> Option<(i64, Option<String>)> {
+        self.jobs.iter().find_map(|job| match job.kind() {
+            Kind::Wakeup {
+                scheduled_for,
+                reason,
+            } => Some((*scheduled_for, reason.clone())),
+            Kind::Cron => None,
+        })
+    }
+
     /// The instant (ms) of the next fire, or `None` when nothing is armed.
     pub fn next_fire(&self) -> Option<i64> {
         let mut fires = self
@@ -215,6 +256,7 @@ impl Scheduler {
             id: job.id().to_owned(),
             prompt: job.prompt().to_owned(),
             last,
+            wakeup: matches!(job.kind(), Kind::Wakeup { .. }),
         });
         job.fired(now);
         job.recurring() && !last

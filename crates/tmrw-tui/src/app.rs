@@ -881,7 +881,11 @@ impl App {
         self.settings
             .as_ref()
             .and_then(|(store, _)| store.get("outputStyle", None).ok())
-            .and_then(|effective| effective.value().and_then(|v| v.as_str().map(str::to_owned)))
+            .and_then(|effective| {
+                effective
+                    .value()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+            })
             .unwrap_or_else(|| "default".to_owned())
     }
 
@@ -1015,15 +1019,25 @@ impl App {
             return self.notice(Level::Info, format!("{key} = {}", effective.shown()));
         };
         let setting = effective.setting();
-        let scope = [effective.decided_by().cloned(), Some(Scope::User), Some(Scope::Project)]
-            .into_iter()
-            .flatten()
-            .find(|scope| !matches!(scope, Scope::Objective(_)) && setting.allows(scope));
+        let scope = [
+            effective.decided_by().cloned(),
+            Some(Scope::User),
+            Some(Scope::Project),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|scope| !matches!(scope, Scope::Objective(_)) && setting.allows(scope));
         let Some(scope) = scope else {
             return self.notice(Level::Error, format!("/config: {key} cannot be set here."));
         };
         let text = match settings.set(key, value, &scope) {
-            Ok(()) => (Level::Info, format!("{key} set in {scope}: {}", settings.file_of(&scope).display())),
+            Ok(()) => (
+                Level::Info,
+                format!(
+                    "{key} set in {scope}: {}",
+                    settings.file_of(&scope).display()
+                ),
+            ),
             Err(error) => (Level::Error, format!("/config: {error}")),
         };
         self.notice(text.0, text.1);

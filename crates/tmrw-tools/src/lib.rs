@@ -73,7 +73,7 @@ pub use approval::{
 pub use ask::AskUserQuestion;
 pub use bash::{Bash, MAX_OUTPUT_CHARS, MIN_OUTPUT_CHARS};
 pub use checkpoints::{Checkpointed, Checkpoints};
-pub use cron::{CronCreate, CronDelete, CronList, entry as cron_entry};
+pub use cron::{CronCreate, CronDelete, CronList, ScheduleWakeup, entry as cron_entry};
 pub use deferred::{DeferredTools, UPFRONT_DESCRIPTION_CHARS};
 pub use edit::Edit;
 pub use edit_diff::{BashEditDiff, FileDiff, Hunk};
