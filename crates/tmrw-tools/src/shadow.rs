@@ -366,6 +366,30 @@ impl ShadowRepo {
         })
     }
 
+    /// What changed in the files from `from` to `to`, two snapshots, as a unified diff.
+    ///
+    /// # Errors
+    /// Git cannot read the repository.
+    pub fn diff_between(&self, from: &str, to: &str) -> Result<String, ShadowError> {
+        self.locked(|| {
+            let from = self.tree_of(from)?;
+            let to = self.tree_of(to)?;
+            let patch = self.run(
+                &[
+                    "diff-tree",
+                    "-p",
+                    "-r",
+                    "--no-color",
+                    "--no-ext-diff",
+                    &from,
+                    &to,
+                ],
+                None,
+            )?;
+            Ok(text(&patch).into_owned())
+        })
+    }
+
     /// Runs `work` holding the lock of the project: the shadow index and the work tree are used
     /// by one session, one process, at a time. Blocking: it belongs on a thread of its own.
     fn locked<T>(&self, work: impl FnOnce() -> Result<T, ShadowError>) -> Result<T, ShadowError> {

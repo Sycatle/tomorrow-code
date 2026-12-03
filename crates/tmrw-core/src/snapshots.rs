@@ -143,34 +143,58 @@ impl Snapshots {
         });
     }
 
-    /// Tells the review of the last turn that changed files with an [`Event::Review`], without
-    /// waiting.
-    pub(crate) fn review(&self) {
+    /// The snapshot the turn took, when it changed files.
+    pub(crate) fn turn_snapshot(&self) -> Option<String> {
+        self.checkpoints.as_ref()?.snapshot()
+    }
+
+    /// Tells the review of the turn of `snapshot`, or of the last turn that changed files, with
+    /// an [`Event::Review`], without waiting.
+    pub(crate) fn review(&self, snapshot: Option<String>) {
         let snapshots = self.clone();
         tokio::spawn(async move {
-            let event = snapshots.reviewed(|checkpoints| checkpoints.review()).await;
+            let event = snapshots
+                .reviewed(snapshot, |checkpoints, snapshot| {
+                    checkpoints.review_of(snapshot)
+                })
+                .await;
             // Nobody listens any more: nothing to tell.
             let _ = snapshots.events.send(event).await;
         });
     }
 
-    /// Takes back the hunk of `path` that starts at line `hunk` of the snapshot, or the whole
-    /// file: the review that follows.
-    pub(crate) async fn revert(&self, path: String, hunk: Option<u32>) -> Event {
-        self.reviewed(move |checkpoints| checkpoints.revert(&path, hunk))
-            .await
+    /// Takes back, from the turn of `snapshot` or the last turn that changed files, the hunk of
+    /// `path` that starts at line `hunk` of the snapshot, or the whole file: the review that
+    /// follows.
+    pub(crate) async fn revert(
+        &self,
+        snapshot: Option<String>,
+        path: String,
+        hunk: Option<u32>,
+    ) -> Event {
+        self.reviewed(snapshot, move |checkpoints, snapshot| {
+            checkpoints.revert_in(snapshot, &path, hunk)
+        })
+        .await
     }
 
     async fn reviewed(
         &self,
-        work: impl FnOnce(&Checkpoints) -> Result<TurnReview, tmrw_tools::ShadowError> + Send + 'static,
+        snapshot: Option<String>,
+        work: impl FnOnce(&Checkpoints, Option<&str>) -> Result<TurnReview, tmrw_tools::ShadowError>
+        + Send
+        + 'static,
     ) -> Event {
+        let asked = snapshot.clone();
         let review = self
-            .blocking(move |checkpoints| work(checkpoints).map_err(|error| error.to_string()))
+            .blocking(move |checkpoints| {
+                work(checkpoints, asked.as_deref()).map_err(|error| error.to_string())
+            })
             .await;
         Event::Review {
             session_id: self.session.clone(),
             review,
+            snapshot,
         }
     }
 
@@ -282,12 +306,14 @@ mod tests {
         checkpoints.before_mutation();
         std::fs::write(&file, "after\n").unwrap();
 
-        snapshots.review();
+        let snapshot = snapshots.turn_snapshot();
+        assert!(snapshot.is_some(), "the turn's snapshot");
+        snapshots.review(snapshot.clone());
         let review = reviewed(events.recv().await.unwrap());
         assert_eq!(review.files()[0].path(), "f.txt");
         assert_eq!((review.added(), review.removed()), (1, 1));
 
-        let review = reviewed(snapshots.revert("f.txt".into(), None).await);
+        let review = reviewed(snapshots.revert(snapshot, "f.txt".into(), None).await);
         assert!(review.files()[0].undone());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "before\n");
     }

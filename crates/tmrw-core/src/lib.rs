@@ -186,16 +186,22 @@ pub enum Command {
     Diff {
         scope: DiffScope,
     },
-    /// Asks for the review of the last turn that changed files, file by file and hunk by hunk:
-    /// answered with [`Event::Review`] at once, even while a turn runs.
-    Review,
-    /// Takes back, from the last turn that changed files, the hunk of `path` that starts at line
-    /// `hunk` of its snapshot, or the whole file when `hunk` is `None`. Queued like a prompt;
-    /// answered with the [`Event::Review`] that follows.
+    /// Asks for the review of a turn that changed files, file by file and hunk by hunk: the one
+    /// of `snapshot` ([`Event::TurnSnapshot`]), or the last one when `None`. Answered with
+    /// [`Event::Review`] at once, even while a turn runs.
+    Review {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        snapshot: Option<String>,
+    },
+    /// Takes back, from the turn of `snapshot` (the last turn that changed files when `None`),
+    /// the hunk of `path` that starts at line `hunk` of its snapshot, or the whole file when
+    /// `hunk` is `None`. Queued like a prompt; answered with the [`Event::Review`] that follows.
     Revert {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hunk: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        snapshot: Option<String>,
     },
 }
 
@@ -502,10 +508,20 @@ pub enum Event {
         scope: DiffScope,
         patch: Result<String, SnapshotError>,
     },
-    /// The review of the last turn that changed files ([`Command::Review`], [`Command::Revert`]).
+    /// The review of a turn that changed files ([`Command::Review`], [`Command::Revert`]): the
+    /// one of `snapshot`, or the last one when `None`, as asked.
     Review {
         session_id: SessionId,
         review: Result<TurnReview, SnapshotError>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        snapshot: Option<String>,
+    },
+    /// The turn that just ended (or was interrupted) took the snapshot `snapshot` before its
+    /// first change: what [`Command::Review`] and [`Command::Revert`] name it by later. A turn
+    /// that changed nothing sends none.
+    TurnSnapshot {
+        session_id: SessionId,
+        snapshot: String,
     },
     /// Closes a turn cut short by `Command::Interrupt`; no `TurnEnd` follows. What the turn kept
     /// and cut, and what still runs; empty when what was cut was no turn (a compaction, a hook).

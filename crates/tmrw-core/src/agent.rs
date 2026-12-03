@@ -406,7 +406,7 @@ enum Queued {
     /// Goes on with the turn an interrupt cut.
     Resume,
     /// Takes a hunk of a file back, or the whole file.
-    Revert(String, Option<u32>),
+    Revert(String, Option<u32>, Option<String>),
     /// An `asyncRewake` hook woke the idle session: a turn on what it said.
     Woken,
     /// A monitor reported to the idle session: a turn on what it said.
@@ -428,14 +428,18 @@ impl Queued {
             Command::Full => Some(Queued::Full { cut: false }),
             Command::Undo => Some(Queued::Undo),
             Command::Resume => Some(Queued::Resume),
-            Command::Revert { path, hunk } => Some(Queued::Revert(path, hunk)),
+            Command::Revert {
+                path,
+                hunk,
+                snapshot,
+            } => Some(Queued::Revert(path, hunk, snapshot)),
             Command::Interrupt
             | Command::StopBackground
             | Command::Permission { .. }
             | Command::Enqueue { .. }
             | Command::Unqueue { .. }
             | Command::Diff { .. }
-            | Command::Review => None,
+            | Command::Review { .. } => None,
         }
     }
 
@@ -463,8 +467,8 @@ impl Queued {
                 routes.snapshots.diff(scope);
                 Ok(None)
             }
-            Command::Review => {
-                routes.snapshots.review();
+            Command::Review { snapshot } => {
+                routes.snapshots.review(snapshot);
                 Ok(None)
             }
             Command::StopBackground => {
@@ -804,7 +808,9 @@ async fn run_session(
                 )
                 .await
             }
-            Queued::Revert(path, hunk) => Some(Ok(routes.snapshots.revert(path, hunk).await)),
+            Queued::Revert(path, hunk, snapshot) => {
+                Some(Ok(routes.snapshots.revert(snapshot, path, hunk).await))
+            }
             Queued::Autocompact(setting) => {
                 session.set_autocompact(setting);
                 Some(Ok(Event::ContextChanged {
@@ -877,6 +883,22 @@ async fn run_session(
         };
         if !sent {
             return;
+        }
+        // After the event that closes the turn, ended or interrupted.
+        let snapshot = match turn {
+            true => routes.snapshots.turn_snapshot(),
+            false => None,
+        };
+        if let Some(snapshot) = snapshot {
+            let told = session
+                .emit(Event::TurnSnapshot {
+                    session_id: session.id.clone(),
+                    snapshot,
+                })
+                .await;
+            if told.is_err() {
+                return;
+            }
         }
     }
 }

@@ -1241,7 +1241,9 @@ impl App {
                 self.busy = None;
                 slash::finish_diff(self, *scope, patch.clone());
             }
-            Event::Review { review, .. } => self.reviewed(review),
+            Event::Review {
+                review, snapshot, ..
+            } => self.reviewed(review, snapshot.as_deref()),
             Event::Interrupted { interruption, .. } => {
                 self.turn_started = None;
                 self.dialog.clear();
@@ -1713,8 +1715,11 @@ impl App {
             Action::Insert('y') => self.clipboard = Some(self.lines.text(transcript.cursor())),
             Action::Insert('e') => self.editing = conversation.place(transcript.cursor()),
             Action::Insert('d') => {
+                let snapshot = conversation
+                    .snapshot_of(transcript.cursor())
+                    .map(str::to_owned);
                 self.close_transcript();
-                return Read::Taken(Some(self.ask_review()));
+                return Read::Taken(Some(self.ask_review(snapshot)));
             }
             Action::Insert('r') => {
                 let prompt = conversation
@@ -1738,10 +1743,11 @@ impl App {
         Read::Taken(None)
     }
 
-    /// Asks the core for the review of the last turn that changed files: it opens when it comes.
-    pub(crate) fn ask_review(&mut self) -> Command {
+    /// Asks the core for the review of the turn of `snapshot`, or of the last turn that changed
+    /// files: it opens when it comes.
+    pub(crate) fn ask_review(&mut self, snapshot: Option<String>) -> Command {
         self.review_asked = true;
-        Command::Review
+        Command::Review { snapshot }
     }
 
     pub(crate) fn review(&self) -> Option<&Review> {
@@ -1764,6 +1770,8 @@ impl App {
                 self.composer.paste(&place);
             }
             Asked::Revert { path, hunk } => {
+                let snapshot = review.snapshot().map(str::to_owned);
+                let earlier = review.earlier();
                 if self.is_running() {
                     self.hint = Some(Hint::TurnRunning);
                     return Read::Taken(None);
@@ -1772,11 +1780,19 @@ impl App {
                     Some(line) => format!("the change at line {line} of {path}"),
                     None => format!("every change of {path}"),
                 };
+                let turn = match earlier {
+                    true => "an earlier turn",
+                    false => "the last turn that changed files",
+                };
                 self.reverting = Some(format!(
-                    "The user took back {what} made by the last turn that changed files. What \
-                     the tool results of that turn said about it is out of date."
+                    "The user took back {what} made by {turn}. What the tool results of that \
+                     turn said about it is out of date."
                 ));
-                return Read::Taken(Some(Command::Revert { path, hunk }));
+                return Read::Taken(Some(Command::Revert {
+                    path,
+                    hunk,
+                    snapshot,
+                }));
             }
         }
         Read::Taken(None)
@@ -1784,7 +1800,7 @@ impl App {
 
     /// The core answered with the review of the last turn that changed files: it opens if it
     /// was asked, or follows if it is open.
-    fn reviewed(&mut self, review: &Result<TurnReview, SnapshotError>) {
+    fn reviewed(&mut self, review: &Result<TurnReview, SnapshotError>, snapshot: Option<&str>) {
         let asked = std::mem::take(&mut self.review_asked);
         let review = match review {
             Ok(review) => review,
@@ -1798,13 +1814,15 @@ impl App {
             self.tell_model(note);
         }
         match self.review.as_mut() {
-            Some(open) => open.update(review.clone()),
+            Some(open) if open.snapshot() == snapshot => open.update(review.clone()),
+            // The review of another turn: the one open stays.
+            Some(_) => {}
             None if !asked => {}
             None if review.is_empty() => {
                 self.notice(Level::Info, crate::narration::no_review(self.lang))
             }
             None => {
-                self.review = Some(Review::new(review.clone()));
+                self.review = Some(Review::new(review.clone(), snapshot.map(str::to_owned)));
                 self.suggestions = None;
             }
         }

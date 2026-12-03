@@ -215,7 +215,7 @@ impl SlashCommand for Diff {
     fn run(&self, app: &mut App, args: &str) {
         match args {
             "" | "turn" => {
-                let review = app.ask_review();
+                let review = app.ask_review(None);
                 app.ask(review);
             }
             "session" => app.ask_files(FilesRequest::Diff(DiffScope::Session)),

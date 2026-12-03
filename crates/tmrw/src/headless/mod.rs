@@ -460,6 +460,7 @@ impl Turns {
                 Event::Undone { .. }
                 | Event::Diff { .. }
                 | Event::Review { .. }
+                | Event::TurnSnapshot { .. }
                 | Event::BackgroundStopped { .. } => {}
                 // The quota goes to the accounts file; `claude -p` prints none.
                 Event::Quota { .. } => {}

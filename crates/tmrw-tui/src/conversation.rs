@@ -166,6 +166,8 @@ pub struct Turn {
     recap: TurnRecap,
     outcome: Outcome,
     summary: Option<TurnSummary>,
+    /// The snapshot it took before its first change, as the core named it.
+    snapshot: Option<String>,
 }
 
 impl Turn {
@@ -177,6 +179,7 @@ impl Turn {
             recap: TurnRecap::default(),
             outcome: Outcome::Running,
             summary: None,
+            snapshot: None,
         }
     }
 
@@ -599,6 +602,15 @@ impl Conversation {
         }
     }
 
+    /// The snapshot of the turn that holds entry `at`, when it changed files: what its review
+    /// asks for.
+    pub(crate) fn snapshot_of(&self, at: usize) -> Option<&str> {
+        let turn = self.turns.iter().rev().find(|turn| {
+            turn.head.is_some_and(|head| head <= at) && turn.end.is_none_or(|end| at < end)
+        })?;
+        turn.snapshot.as_deref()
+    }
+
     /// The turn that runs, if one does.
     fn running(&mut self) -> Option<&mut Turn> {
         self.turns.last_mut().filter(|turn| turn.end.is_none())
@@ -803,6 +815,11 @@ impl Conversation {
             Event::PermissionRequest { .. } => {}
             // The screen tells them, as the answers of `/undo` and `/diff`.
             Event::Undone { .. } | Event::Diff { .. } | Event::Review { .. } => {}
+            Event::TurnSnapshot { snapshot, .. } => {
+                if let Some(turn) = self.turns.last_mut() {
+                    turn.snapshot = Some(snapshot.clone());
+                }
+            }
             // Not shown yet: the conversation draws the result of the command.
             Event::BashEditDiff { .. } => {}
             // `/context` shows them, in a pager.

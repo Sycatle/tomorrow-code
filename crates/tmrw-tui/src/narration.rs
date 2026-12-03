@@ -68,6 +68,8 @@ const NO_TASK: Localized = Localized::new(
 const CHANGED_LINES: Localized = Localized::new("{} lignes modifiées", "{} changed lines");
 const PLAN: Localized = Localized::new("Plan", "Plan");
 const TURN_REVIEW: Localized = Localized::new("Revue du dernier tour", "Review of the last turn");
+const EARLIER_REVIEW: Localized =
+    Localized::new("Revue d'un tour passé", "Review of an earlier turn");
 const TURN_REVIEW_KEYS: Localized = Localized::new(
     "j k bloc · tab fichier · u annuler · U annuler le fichier · c commenter · échap",
     "j k hunk · tab file · u undo · U undo file · c comment · esc",
@@ -739,9 +741,12 @@ pub fn cancel(lang: Lang) -> &'static str {
     CANCEL.get(lang)
 }
 
-/// The title of the review of a turn.
-pub fn review_title(lang: Lang) -> &'static str {
-    TURN_REVIEW.get(lang)
+/// The title of the review of a turn: the last one that changed files, or an `earlier` one.
+pub fn review_title(lang: Lang, earlier: bool) -> &'static str {
+    match earlier {
+        true => EARLIER_REVIEW.get(lang),
+        false => TURN_REVIEW.get(lang),
+    }
 }
 
 /// The keys of the review of a turn.

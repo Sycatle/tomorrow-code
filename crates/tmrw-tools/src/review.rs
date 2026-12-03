@@ -5,10 +5,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::edit_diff::{Hunk, Parsed, Status};
 
-/// What the last turn that changed files changed, file by file.
+/// What a turn that changed files changed, file by file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnReview {
     files: Vec<ReviewedFile>,
+    /// A later turn changed files since: this one is not the last.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    earlier: bool,
 }
 
 /// A file of the review and its hunks, in the order of the file.
@@ -45,7 +48,8 @@ pub(crate) struct UndoneHunk {
 }
 
 impl TurnReview {
-    /// The review of `patch`, the hunks of `undone` put back in their files as taken back.
+    /// The review of `patch`, the hunks of `undone` put back in their files as taken back, or
+    /// marked so when the patch still holds them.
     pub(crate) fn read(patch: &str, undone: &[UndoneHunk]) -> Self {
         let mut files = Parsed::read(patch)
             .0
@@ -83,10 +87,18 @@ impl TurnReview {
                     files.len() - 1
                 }
             };
-            files[at].hunks.push(ReviewedHunk {
-                hunk: taken.hunk.clone(),
-                undone: true,
-            });
+            // A turn before the last still shows the hunk it wrote: it is marked, not added.
+            match files[at]
+                .hunks
+                .iter_mut()
+                .find(|hunk| !hunk.undone && hunk.hunk == taken.hunk)
+            {
+                Some(shown) => shown.undone = true,
+                None => files[at].hunks.push(ReviewedHunk {
+                    hunk: taken.hunk.clone(),
+                    undone: true,
+                }),
+            }
         }
         for file in &mut files {
             file.hunks.sort_by_key(|hunk| hunk.hunk.old_start());
@@ -98,7 +110,10 @@ impl TurnReview {
                 .fold((0, 0), |(a, r), (added, removed)| (a + added, r + removed));
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
-        Self { files }
+        Self {
+            files,
+            earlier: false,
+        }
     }
 
     pub fn files(&self) -> &[ReviewedFile] {
@@ -123,6 +138,17 @@ impl TurnReview {
     /// The lines the kept hunks of every file remove.
     pub fn removed(&self) -> usize {
         self.files.iter().map(ReviewedFile::removed).sum()
+    }
+
+    /// Whether a later turn changed files since: the review is not of the last such turn.
+    pub fn earlier(&self) -> bool {
+        self.earlier
+    }
+
+    /// The review of a turn a later one followed.
+    pub(crate) fn of_earlier(mut self, earlier: bool) -> Self {
+        self.earlier = earlier;
+        self
     }
 
     /// The hunks the user took back.
@@ -188,13 +214,28 @@ impl ReviewedFile {
             .map(|hunk| &hunk.hunk)
     }
 
+    /// The hunks of this file still kept, as one patch: an empty one when none is.
+    pub(crate) fn patch_of_kept(&self) -> String {
+        let hunks: String = self
+            .hunks
+            .iter()
+            .filter(|hunk| !hunk.undone)
+            .map(|hunk| hunk.hunk.patch())
+            .collect();
+        match hunks.is_empty() {
+            true => hunks,
+            false => self.patch_with(&hunks),
+        }
+    }
+
     /// `hunk` of this file as a patch of its own.
     pub(crate) fn patch_of(&self, hunk: &Hunk) -> String {
+        self.patch_with(&hunk.patch())
+    }
+
+    fn patch_with(&self, hunks: &str) -> String {
         let path = &self.path;
-        format!(
-            "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n{}",
-            hunk.patch()
-        )
+        format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n{hunks}")
     }
 
     pub(crate) fn taken(&self, hunk: &Hunk) -> UndoneHunk {

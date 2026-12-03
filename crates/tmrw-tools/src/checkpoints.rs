@@ -1,6 +1,7 @@
 //! One snapshot of the project before each turn that changes files, and what the user does with
 //! them: take the last such turn back (`/undo`), or look at what changed (`/diff`).
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -42,10 +43,12 @@ struct State {
     taken: bool,
     /// Why the last snapshot could not be taken.
     failure: Option<ShadowError>,
+    /// The snapshot the turn took, once it took one.
+    snapshot: Option<String>,
     /// The time in the name of the last snapshot this process took.
     last_millis: u128,
-    /// The hunks of the last turn that changed files the user took back since.
-    undone: Vec<UndoneHunk>,
+    /// The hunks the user took back since, by the snapshot of the turn that changed them.
+    undone: BTreeMap<String, Vec<UndoneHunk>>,
 }
 
 impl Checkpoints {
@@ -72,6 +75,7 @@ impl Checkpoints {
         state.turn = 0;
         state.taken = false;
         state.failure = None;
+        state.snapshot = None;
         state.undone.clear();
     }
 
@@ -80,6 +84,13 @@ impl Checkpoints {
         let mut state = self.state();
         state.turn += 1;
         state.taken = false;
+        state.snapshot = None;
+    }
+
+    /// The snapshot the turn took, by its name: what [`Self::review_of`] and [`Self::revert_in`]
+    /// take to tell of that turn later. `None` while the turn changed nothing.
+    pub fn snapshot(&self) -> Option<String> {
+        self.state().snapshot.clone()
     }
 
     /// Whether the turn still waits for its snapshot.
@@ -127,7 +138,7 @@ impl Checkpoints {
         let failure = self.repo.snapshot(&reference, &message).err();
         let mut state = self.state();
         if failure.is_none() {
-            state.undone.clear();
+            state.snapshot = Some(reference);
         }
         state.failure = failure;
     }
@@ -145,6 +156,8 @@ impl Checkpoints {
         };
         let touched = self.repo.restore(&last, &self.undone_reference())?;
         self.repo.forget(&last)?;
+        // The files are back as they were at that snapshot: what was taken back since, from
+        // that turn or an earlier one, may be there again. The reviews read the files anew.
         self.state().undone.clear();
         Ok(Some(touched))
     }
@@ -179,8 +192,24 @@ impl Checkpoints {
     /// # Errors
     /// The shadow git cannot be read, or no snapshot could be taken.
     pub fn review(&self) -> Result<TurnReview, ShadowError> {
-        let patch = self.diff_last_turn()?;
-        Ok(TurnReview::read(&patch, &self.state().undone))
+        self.review_of(None)
+    }
+
+    /// What the turn of `snapshot` changed, up to the snapshot of the next turn that changed
+    /// files, or to now for the last one; the last turn that changed files when `None`. Empty
+    /// when no turn changed files.
+    ///
+    /// # Errors
+    /// The shadow git cannot be read, no snapshot could be taken, or the snapshot is gone (its
+    /// turn was undone).
+    pub fn review_of(&self, snapshot: Option<&str>) -> Result<TurnReview, ShadowError> {
+        let Some(span) = self.span(snapshot)? else {
+            return Ok(TurnReview::read("", &[]));
+        };
+        let patch = self.diff_of(&span)?;
+        let state = self.state();
+        let undone = state.undone.get(&span.from).map_or(&[][..], Vec::as_slice);
+        Ok(TurnReview::read(&patch, undone).of_earlier(span.to.is_some()))
     }
 
     /// Takes back the hunk of `path` that starts at line `hunk` of the snapshot, or the whole
@@ -190,27 +219,87 @@ impl Checkpoints {
     /// # Errors
     /// The turn changed no such file or hunk, or the files no longer hold what it wrote.
     pub fn revert(&self, path: &str, hunk: Option<u32>) -> Result<TurnReview, ShadowError> {
-        let Some(last) = self.references()?.pop() else {
+        self.revert_in(None, path, hunk)
+    }
+
+    /// [`Self::revert`] from the turn of `snapshot`. A later turn may have changed the same
+    /// lines since: the change is then not taken back. A file an earlier turn created or deleted,
+    /// or a binary one, is taken back only from the last turn that changed files.
+    ///
+    /// # Errors
+    /// The turn changed no such file or hunk, or the files no longer hold what it wrote.
+    pub fn revert_in(
+        &self,
+        snapshot: Option<&str>,
+        path: &str,
+        hunk: Option<u32>,
+    ) -> Result<TurnReview, ShadowError> {
+        let Some(span) = self.span(snapshot)? else {
             return Err(ShadowError::new("no turn changed files"));
         };
-        let changed = TurnReview::read(&self.repo.diff_since(&last)?, &[]);
-        let file = changed
+        let reviewed = self.review_of(Some(&span.from))?;
+        let file = reviewed
             .file(path)
-            .ok_or_else(|| ShadowError::new(format!("the last turn did not change {path}")))?;
-        match hunk.filter(|_| !file.created() && !file.deleted() && !file.binary()) {
-            Some(start) => {
+            .ok_or_else(|| ShadowError::new(format!("that turn did not change {path}")))?;
+        let whole = file.created() || file.deleted() || file.binary();
+        let undone = match (hunk.filter(|_| !whole), &span.to) {
+            (Some(start), _) => {
                 let hunk = file.kept_hunk(start).ok_or_else(|| {
                     ShadowError::new(format!("no change of {path} starts at line {start}"))
                 })?;
                 self.repo.apply_reverse(&file.patch_of(hunk))?;
-                self.state().undone.push(file.taken(hunk));
+                vec![file.taken(hunk)]
             }
-            None => {
-                self.repo.restore_file(&last, path)?;
-                self.state().undone.extend(file.kept());
+            (None, None) => {
+                self.repo.restore_file(&span.from, path)?;
+                file.kept().collect()
             }
+            (None, Some(_)) if whole => {
+                return Err(ShadowError::new(format!(
+                    "an earlier turn created, deleted or rewrote {path} whole: only the last \
+                     turn that changed files takes it back"
+                )));
+            }
+            (None, Some(_)) => {
+                let patch = file.patch_of_kept();
+                if patch.is_empty() {
+                    return Ok(reviewed);
+                }
+                self.repo.apply_reverse(&patch)?;
+                file.kept().collect()
+            }
+        };
+        self.state()
+            .undone
+            .entry(span.from.clone())
+            .or_default()
+            .extend(undone);
+        self.review_of(Some(&span.from))
+    }
+
+    /// The snapshot of a turn and the one of the next turn that changed files (`None` for the
+    /// last), for `snapshot`, or the last turn when `None`. `None` when no turn changed files.
+    fn span(&self, snapshot: Option<&str>) -> Result<Option<Span>, ShadowError> {
+        let references = self.references()?;
+        let at = match snapshot {
+            None if references.is_empty() => return Ok(None),
+            None => references.len() - 1,
+            Some(snapshot) => references
+                .iter()
+                .position(|reference| reference == snapshot)
+                .ok_or_else(|| ShadowError::new("that turn was undone: its snapshot is gone"))?,
+        };
+        Ok(Some(Span {
+            from: references[at].clone(),
+            to: references.get(at + 1).cloned(),
+        }))
+    }
+
+    fn diff_of(&self, span: &Span) -> Result<String, ShadowError> {
+        match &span.to {
+            Some(to) => self.repo.diff_between(&span.from, to),
+            None => self.repo.diff_since(&span.from),
         }
-        self.review()
     }
 
     /// What the session changed since its first snapshot, as a unified diff.
@@ -250,6 +339,13 @@ impl Checkpoints {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The turn between two snapshots.
+struct Span {
+    from: String,
+    /// The snapshot of the next turn that changed files; `None` for the last: up to now.
+    to: Option<String>,
 }
 
 /// Wraps a tool that changes files (Edit, Write, Bash, ...): the first call of a turn takes the
@@ -415,6 +511,60 @@ mod tests {
             touched,
             ["changed.txt", "deep/new/created.txt", "deleted.txt"]
         );
+    }
+
+    #[test]
+    fn a_turn_before_the_last_is_reviewed_and_taken_back_by_its_snapshot() {
+        let project = Project::new();
+        let lines = (1..=20).map(|n| format!("line {n}\n")).collect::<String>();
+        project.write("a.txt", &lines);
+        let checkpoints = project.checkpoints("s1");
+
+        checkpoints.begin_turn();
+        assert_eq!(checkpoints.snapshot(), None, "nothing changed yet");
+        checkpoints.before_mutation();
+        let first = checkpoints.snapshot().unwrap();
+        let once = lines.replace("line 2\n", "line two\n");
+        project.write("a.txt", &once);
+        project.write("new.txt", "new\n");
+
+        checkpoints.begin_turn();
+        checkpoints.before_mutation();
+        let twice = once.replace("line 18\n", "line eighteen\n");
+        project.write("a.txt", &twice);
+
+        let review = checkpoints.review_of(Some(&first)).unwrap();
+        assert!(review.earlier());
+        let paths: Vec<&str> = review.files().iter().map(|file| file.path()).collect();
+        assert_eq!(paths, ["a.txt", "new.txt"], "up to the next snapshot only");
+        assert_eq!((review.added(), review.removed()), (2, 1));
+        let last = checkpoints.review().unwrap();
+        assert_eq!((last.added(), last.earlier()), (1, false), "the last turn");
+        let second = checkpoints.snapshot();
+        assert!(!checkpoints.review_of(second.as_deref()).unwrap().earlier());
+
+        let start = review.files()[0].hunks()[0].hunk().old_start();
+        let review = checkpoints
+            .revert_in(Some(&first), "a.txt", Some(start))
+            .unwrap();
+        assert_eq!(
+            project.read("a.txt"),
+            lines.replace("line 18\n", "line eighteen\n"),
+            "the later turn's change stays"
+        );
+        let a = &review.files()[0];
+        assert_eq!(a.hunks().len(), 1, "marked, not added: {a:?}");
+        assert!(a.undone());
+        assert!(
+            checkpoints
+                .revert_in(Some(&first), "new.txt", None)
+                .is_err(),
+            "a file an earlier turn created goes back only from the last turn"
+        );
+
+        checkpoints.undo().unwrap();
+        checkpoints.undo().unwrap();
+        assert!(checkpoints.review_of(Some(&first)).is_err(), "undone");
     }
 
     #[test]

@@ -22,6 +22,8 @@ const FILES_MIN: usize = 16;
 #[derive(Debug)]
 pub(crate) struct Review {
     review: TurnReview,
+    /// The snapshot of the turn reviewed; the last turn that changed files when `None`.
+    snapshot: Option<String>,
     file: usize,
     hunk: usize,
 }
@@ -42,12 +44,24 @@ pub(crate) enum Asked {
 }
 
 impl Review {
-    pub(crate) fn new(review: TurnReview) -> Self {
+    /// The review of the turn of `snapshot`, or of the last turn that changed files.
+    pub(crate) fn new(review: TurnReview, snapshot: Option<String>) -> Self {
         Self {
             review,
+            snapshot,
             file: 0,
             hunk: 0,
         }
+    }
+
+    /// Whether a later turn changed files since the one reviewed, as the core told.
+    pub(crate) fn earlier(&self) -> bool {
+        self.review.earlier()
+    }
+
+    /// The snapshot of the turn reviewed: what a revert names.
+    pub(crate) fn snapshot(&self) -> Option<&str> {
+        self.snapshot.as_deref()
     }
 
     /// The review after a change: the cursor stays on its file, as near its hunk as it can.
@@ -134,7 +148,7 @@ impl Review {
         let review = &self.review;
         let mut title = vec![
             Span::styled(
-                narration::review_title(lang).to_owned(),
+                narration::review_title(lang, self.review.earlier()).to_owned(),
                 Style::new().add_modifier(Modifier::BOLD),
             ),
             Span::styled(

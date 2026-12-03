@@ -2918,6 +2918,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         Event::Review {
             session_id: session(),
             review: Ok(serde_json::from_value(review).unwrap()),
+            snapshot: None,
         }
     }
 
@@ -2926,7 +2927,10 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         let mut app = app();
         app.on_event(&text("the conversation"));
         app.apply(Action::Paste("/diff".into()));
-        assert_eq!(app.apply(Action::Submit), Some(Command::Review));
+        assert_eq!(
+            app.apply(Action::Submit),
+            Some(Command::Review { snapshot: None })
+        );
         app.on_event(&reviewed(false));
 
         let shown = screen(&mut app, 80, 12);
@@ -2949,7 +2953,8 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             app.apply(Action::Insert('u')),
             Some(Command::Revert {
                 path: "src/date.rs".into(),
-                hunk: Some(86)
+                hunk: Some(86),
+                snapshot: None,
             })
         );
         app.on_event(&reviewed(true));
@@ -2980,14 +2985,77 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
     }
 
     #[test]
+    fn d_on_an_earlier_turn_reviews_that_turn_and_takes_back_from_it() {
+        let mut app = app();
+        for (prompt, snapshot) in [("first", "refs/tmrw/s/1"), ("second", "refs/tmrw/s/2")] {
+            app.send(prompt.into());
+            app.on_event(&started(1_000));
+            app.on_event(&text("done"));
+            app.on_event(&ended());
+            app.on_event(&Event::TurnSnapshot {
+                session_id: session(),
+                snapshot: snapshot.into(),
+            });
+        }
+        app.apply(Action::Transcript);
+        app.apply(Action::Insert('['));
+        app.apply(Action::Insert('['));
+        assert_eq!(
+            app.apply(Action::Insert('d')),
+            Some(Command::Review {
+                snapshot: Some("refs/tmrw/s/1".into())
+            })
+        );
+        let Event::Review {
+            review: Ok(review), ..
+        } = reviewed(false)
+        else {
+            unreachable!()
+        };
+        // The core tells that a later turn changed files since.
+        let mut earlier = serde_json::to_value(review).unwrap();
+        earlier["earlier"] = true.into();
+        app.on_event(&Event::Review {
+            session_id: session(),
+            review: Ok(serde_json::from_value(earlier).unwrap()),
+            snapshot: Some("refs/tmrw/s/1".into()),
+        });
+
+        let shown = screen(&mut app, 80, 12);
+        assert!(
+            shown.starts_with("Review of an earlier turn · 2 files"),
+            "{shown}"
+        );
+        assert_eq!(
+            app.apply(Action::Insert('u')),
+            Some(Command::Revert {
+                path: "src/date.rs".into(),
+                hunk: Some(86),
+                snapshot: Some("refs/tmrw/s/1".into()),
+            })
+        );
+        // The review of another turn does not take the place of the one open.
+        app.on_event(&Event::Review {
+            session_id: session(),
+            review: Ok(tmrw_core::TurnReview::default()),
+            snapshot: None,
+        });
+        assert!(screen(&mut app, 80, 12).contains("src/date.rs"));
+    }
+
+    #[test]
     fn the_review_comes_from_ctrl_o_and_an_empty_one_is_a_notice() {
         let mut app = app();
         app.on_event(&text("the conversation"));
         app.apply(Action::Transcript);
-        assert_eq!(app.apply(Action::Insert('d')), Some(Command::Review));
+        assert_eq!(
+            app.apply(Action::Insert('d')),
+            Some(Command::Review { snapshot: None })
+        );
         app.on_event(&Event::Review {
             session_id: session(),
             review: Ok(tmrw_core::TurnReview::default()),
+            snapshot: None,
         });
         assert!(screen(&mut app, 80, 8).contains("No turn changed files: nothing to review."));
 
