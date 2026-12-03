@@ -637,6 +637,20 @@ async fn run() -> ExitCode {
                 }
             }
         }
+        Some(Command::Auto(args)) => match tmrw::auto_cli::Auto::new(&args).run().await {
+            Ok(stop) => {
+                eprintln!("auto: stopped ({stop:?})");
+                if stop == tmrw::auto_cli::Stop::Failed {
+                    ExitCode::FAILURE
+                } else {
+                    ExitCode::SUCCESS
+                }
+            }
+            Err(error) => {
+                eprintln!("Error: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Some(Command::Run(args)) => session(cli.run(args)).await,
         Some(Command::Review(args)) => session(cli.review(&args)).await,
         Some(Command::Resume(args)) => session(cli.resume_with(args)).await,

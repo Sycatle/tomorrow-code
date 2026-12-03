@@ -615,6 +615,9 @@ pub enum Command {
     /// The rules of the classifier of the auto mode: show the defaults, or drop your own
     #[command(subcommand)]
     AutoMode(AutoModeCommand),
+    /// Loop on a prompt, resuming the session, until a condition, a budget, a quota threshold or
+    /// a number of iterations stops it, as `opencode auto`
+    Auto(AutoArgs),
     /// Run a message and exit, with the flags of `opencode run`
     Run(RunArgs),
     /// Review code without a terminal, as `codex review`: runs `/code-review` with `-p`; add
@@ -699,6 +702,30 @@ pub enum SessionCommand {
         /// The session id or name
         session: String,
     },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct AutoArgs {
+    /// The task, sent on the first run
+    pub prompt: String,
+    /// A shell command; the loop stops when it exits 0
+    #[arg(long, value_name = "COMMAND")]
+    pub until: Option<String>,
+    /// Stop once this many dollars are spent
+    #[arg(long, value_name = "USD", value_parser = parse_budget)]
+    pub budget: Option<f64>,
+    /// Stop once the quota window reaches this percentage
+    #[arg(long, value_name = "PERCENT")]
+    pub quota_threshold: Option<f64>,
+    /// Stop after this many runs
+    #[arg(long, value_name = "N")]
+    pub max_iterations: Option<u32>,
+    /// The model
+    #[arg(short = 'm', long)]
+    pub model: Option<String>,
+    /// The permission mode of each run
+    #[arg(long, default_value = "auto")]
+    pub permission_mode: String,
 }
 
 #[derive(Debug, Subcommand)]
