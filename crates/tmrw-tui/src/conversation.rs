@@ -1205,6 +1205,7 @@ impl Conversation {
             }
             Event::BackgroundStopped { .. }
             | Event::WorktreesCleaned { .. }
+            | Event::Insights { .. }
             | Event::MissionView { .. } => {}
             Event::TaskCreated { .. }
             | Event::TaskStarted { .. }

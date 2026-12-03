@@ -14,6 +14,7 @@ export type SlashResult =
   | { panel: true }
   | { config: true }
   | { exit: true }
+  | { prompt: string }
   | { say: string }
   | null;
 
@@ -23,6 +24,8 @@ export const SLASH_COMMANDS = [
   "context",
   "full",
   "pin",
+  "insights",
+  "chrome",
   "cost",
   "status",
   "help",
@@ -71,6 +74,14 @@ export function parseSlash(text: string, say: { cost: string; help: string; usag
       return { command: { type: "full" } };
     case "pin":
       return arg ? { command: { type: "pin", text: arg } } : { say: say.usage };
+    case "insights": {
+      const days = Number(arg);
+      return { command: { type: "insights", days: Number.isInteger(days) && days > 0 ? days : 30 } };
+    }
+    case "chrome":
+      return ["", "status", "enable", "disable", "reconnect"].includes(arg)
+        ? { prompt: `/chrome ${arg}`.trim() }
+        : { say: say.usage };
     case "effort":
       if (arg === "auto") return { command: { type: "auto_effort" } };
       return EFFORTS.includes(arg as Effort)

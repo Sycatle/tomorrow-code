@@ -87,6 +87,11 @@ fn events() -> Vec<Event> {
             session_id: session(),
             count: 1,
         },
+        Event::Insights {
+            session_id: session(),
+            path: None,
+            error: None,
+        },
         Event::AsideAnswer {
             session_id: session(),
             question: "q".into(),

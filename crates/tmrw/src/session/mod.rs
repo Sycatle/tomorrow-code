@@ -42,6 +42,7 @@ mod reasoning_settings;
 pub use plugins::PluginHome;
 pub(crate) use plugins::method_of;
 mod injection;
+mod insights;
 mod prompt_history;
 mod prompt_tool;
 mod reminders;
@@ -941,6 +942,7 @@ impl Harness {
             permissions.skill_turns(),
             skill_source.clone(),
         )
+        .with_chrome(services.mcp_control())
         .with_adder(
             add_dir::DirectoryAdder::new(
                 env.cwd.clone(),
@@ -1272,6 +1274,7 @@ impl Harness {
                     )
                 }),
                 missions: Arc::new(mission::JournalMission::new(env.journal.clone())),
+                insights: Arc::new(insights::JournalReport::new(env.journal.clone())),
                 worktrees: Arc::new(worktree::PoolCleaner::new(
                     worktrees.clone(),
                     project_root.clone(),

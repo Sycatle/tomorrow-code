@@ -127,6 +127,9 @@ const SANDBOX: &str = "sandbox";
 const DOCTOR: &str = "doctor";
 const CHECKUP: &str = "checkup";
 
+/// The name of `/chrome`, which a prompt of the web or of `-p` reaches.
+const CHROME: &str = "chrome";
+
 /// The name of `/import`.
 const IMPORT: &str = "import";
 
@@ -355,6 +358,8 @@ pub struct SessionCommands {
     root: PathBuf,
     /// The servers whose prompts are commands too.
     mcp: Roster,
+    /// What `/chrome` in a prompt (the web, `-p`) reaches the browser server through.
+    chrome: Option<tmrw_mcp::Control>,
     /// Where a skill the person invokes grants its tools, its effort and its model for the turn
     /// its prompt opens.
     turns: SkillTurns,
@@ -400,6 +405,7 @@ impl SessionCommands {
             hooks,
             root,
             mcp,
+            chrome: None,
             turns,
             source,
             memory: None,
@@ -492,6 +498,15 @@ impl SessionCommands {
     /// The same commands, with `/import` bringing in through `importer` when there is one.
     pub fn with_importer_if(self, importer: Option<crate::import::Importer>) -> Self {
         Self { importer, ..self }
+    }
+
+    /// The same commands, with `/chrome` in a prompt reaching the browser server through
+    /// `control`.
+    pub fn with_chrome(self, control: tmrw_mcp::Control) -> Self {
+        Self {
+            chrome: Some(control),
+            ..self
+        }
     }
 
     /// The report of `/skill-doctor` for the session `session`.
@@ -603,6 +618,20 @@ impl SessionCommands {
             && let Some((IMPORT, args)) = command(prompt)
         {
             return Expansion::Local(importer.command(args).0);
+        }
+        if let Some(control) = &self.chrome
+            && let Some((CHROME, args)) = command(prompt)
+        {
+            let args = match args {
+                "" | "status" => String::new(),
+                action @ ("enable" | "disable" | "reconnect") => {
+                    format!("{action} chrome-devtools")
+                }
+                _ => {
+                    return Expansion::Local("Usage: /chrome [enable|disable|reconnect]".to_owned());
+                }
+            };
+            return Expansion::Local(control.command(&args, &mut |_| {}).await);
         }
         if let Some((own, args)) = Own::invoked(prompt) {
             return match own {

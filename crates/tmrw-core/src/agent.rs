@@ -53,7 +53,7 @@ use crate::telemetry::CacheLedger;
 use crate::{
     Autocompact, Command, CompactTrigger, ContextChange, Event, Gesture, Inbox, Interruption,
     Journal, MissionBoard, ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace,
-    WorktreePool, ansi, interruption, masking,
+    WorktreePool, InsightsReport, ansi, interruption, masking,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -130,6 +130,8 @@ pub struct Core {
     missions: Option<Arc<dyn MissionBoard>>,
     /// The worktree pool [`Command::CleanWorktrees`] shrinks; `None` ignores it.
     worktrees: Option<Arc<dyn WorktreePool>>,
+    /// The report [`Command::Insights`] writes; `None` ignores it.
+    insights: Option<Arc<dyn InsightsReport>>,
     /// The project of the sessions this opens without a client: their questions go to the inbox.
     unattended: Option<String>,
     /// What parks the sessions when the OAuth credit of their provider is refused.
@@ -177,6 +179,7 @@ impl Core {
             inbox: None,
             missions: None,
             worktrees: None,
+            insights: None,
             plan_b: None,
             unattended: None,
             budget_usd: None,
@@ -225,6 +228,12 @@ impl Core {
     /// The sessions this opens start in the fast tier of the provider when `on` (`fastMode`).
     pub fn with_fast(mut self, on: bool) -> Self {
         self.fast = on;
+        self
+    }
+
+    /// The report the sessions this opens write on [`Command::Insights`].
+    pub fn with_insights(mut self, report: Arc<dyn InsightsReport>) -> Self {
+        self.insights = Some(report);
         self
     }
 
@@ -567,6 +576,7 @@ impl Core {
                 inbox: self.inbox.clone(),
                 missions: self.missions.clone(),
                 worktrees: self.worktrees.clone(),
+                insights: self.insights.clone(),
                 parking,
                 plan_b: self.plan_b.clone().map(|plan| Seat {
                     plan,
@@ -798,6 +808,7 @@ impl Queued {
             Command::Interrupt
             | Command::StopBackground
             | Command::CleanWorktrees
+            | Command::Insights { .. }
             | Command::AgentView { .. }
             | Command::AgentWrite { .. }
             | Command::AgentStop { .. }
@@ -852,6 +863,10 @@ impl Queued {
             }
             Command::CleanWorktrees => {
                 routes.clean_worktrees().await?;
+                Ok(None)
+            }
+            Command::Insights { days } => {
+                routes.insights(days).await?;
                 Ok(None)
             }
             Command::AgentView { id } => {
@@ -942,6 +957,8 @@ struct Routes {
     missions: Option<Arc<dyn MissionBoard>>,
     /// The worktree pool of the repository.
     worktrees: Option<Arc<dyn WorktreePool>>,
+    /// The report of the recent sessions.
+    insights: Option<Arc<dyn InsightsReport>>,
     /// Where the answer of a decision of an unattended session goes back to it.
     parking: Option<Parking>,
     /// Where the session parks when its OAuth credit is refused.
@@ -1014,6 +1031,23 @@ impl Routes {
             count,
         };
         self.events.send(cleaned).await.map_err(|_| Closed)
+    }
+
+    /// Writes the report of the recent sessions, then says where.
+    async fn insights(&self, days: u32) -> Result<(), Closed> {
+        let (path, error) = match &self.insights {
+            Some(report) => match report.write(days).await {
+                Ok(path) => (path, None),
+                Err(message) => (None, Some(message)),
+            },
+            None => (None, Some("the journal is not available".to_owned())),
+        };
+        let written = Event::Insights {
+            session_id: self.session.clone(),
+            path,
+            error,
+        };
+        self.events.send(written).await.map_err(|_| Closed)
     }
 
     /// Applies `gesture` to the graph of the mission, then says how it stands.

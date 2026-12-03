@@ -333,6 +333,8 @@ pub(super) struct Template {
     pub postmortem: Option<(PathBuf, Arc<dyn tmrw_hooks::Judge>)>,
     /// The task graph the mission commands of the sessions read and drive.
     pub missions: Arc<dyn tmrw_core::MissionBoard>,
+    /// The report `Insights` writes.
+    pub insights: Arc<dyn tmrw_core::InsightsReport>,
     /// The worktree pool `CleanWorktrees` shrinks.
     pub worktrees: Arc<dyn tmrw_core::WorktreePool>,
     /// The decision the sessions park in when the OAuth credit is refused.
@@ -371,6 +373,7 @@ impl Template {
         .with_forker(self.forker.clone())
         .with_missions(self.missions.clone())
         .with_worktrees(self.worktrees.clone())
+        .with_insights(self.insights.clone())
         .with_executors(self.executors.clone())
         .with_budget(self.budget_usd);
         let core = match &self.ticket_budget {

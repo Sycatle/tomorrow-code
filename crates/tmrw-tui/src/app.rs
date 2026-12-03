@@ -2830,6 +2830,11 @@ impl App {
             Event::WorktreesCleaned { count, .. } => {
                 self.notice(Level::Info, format!("worktree pool: {count} places purged"))
             }
+            Event::Insights { path, error, .. } => match (path, error) {
+                (_, Some(error)) => self.notice(Level::Error, format!("/insights failed: {error}")),
+                (Some(path), None) => self.notice(Level::Info, format!("Report written: {path}")),
+                (None, None) => self.notice(Level::Info, "No session qualified"),
+            },
             Event::AgentTranscript {
                 id, lines, running, ..
             } => self.fill_agent_page(id, lines, *running),

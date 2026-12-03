@@ -523,6 +523,14 @@ impl SessionProjection {
             Event::WorktreesCleaned { count, .. } => {
                 self.notice("info", format!("{count} worktrees du pool purgés"), out)
             }
+            Event::Insights { path, error, .. } => {
+                let (level, text) = match (path, error) {
+                    (_, Some(error)) => ("error", format!("/insights : {error}")),
+                    (Some(path), None) => ("info", format!("Rapport écrit : {path}")),
+                    (None, None) => ("info", "Aucune session à rapporter".to_owned()),
+                };
+                self.notice(level, text, out)
+            }
             Event::Error { message, .. } => {
                 self.notice("error", message.clone(), out);
                 self.state = SessionState::Failed;
@@ -1149,6 +1157,7 @@ fn event_session(event: &Event) -> Option<&SessionId> {
                 Event::BackgroundResult { session_id, .. }
                 | Event::BackgroundStopped { session_id, .. }
                 | Event::WorktreesCleaned { session_id, .. }
+                | Event::Insights { session_id, .. }
                 | Event::TaskEstimated { session_id, .. } => Some(session_id),
                 Event::TaskCreated { .. }
                 | Event::TaskStarted { .. }

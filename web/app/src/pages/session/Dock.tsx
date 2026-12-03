@@ -317,6 +317,12 @@ export function SessionComposer(props: { d: SessionDetail }) {
       } else if ("command" in slash) {
         void send({ cmd: "session", session: id(), command: slash.command });
         if (slash.diff) setDiffOpen(true);
+      } else if ("prompt" in slash) {
+        void send({
+          cmd: "session",
+          session: id(),
+          command: { type: "prompt", text: slash.prompt, images: [] },
+        });
       } else toast(slash.say, { ms: 4000 });
       setText("");
       if (field) field.style.height = "";

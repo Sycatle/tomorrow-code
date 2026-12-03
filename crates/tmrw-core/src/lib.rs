@@ -57,6 +57,7 @@ mod telemetry;
 mod waiting;
 mod work;
 mod workflow_run;
+mod insights;
 mod worktree_pool;
 
 use futures::future::BoxFuture;
@@ -131,6 +132,7 @@ pub use work::WorkEvent;
 pub use workflow_run::{
     AgentLauncher, CallLog, CallStatus, LaunchFailure, RecordedCall, WorkflowRunner,
 };
+pub use insights::InsightsReport;
 pub use worktree_pool::WorktreePool;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -235,6 +237,11 @@ pub enum Command {
     /// Purges the ignored files of the free places of the worktree pool when it outweighs
     /// `worktree.poolDiskGb`. Answered at once with [`Event::WorktreesCleaned`].
     CleanWorktrees,
+    /// `/insights`: writes the report of the sessions of the last `days` days, read from the
+    /// journal. Answered at once with [`Event::Insights`].
+    Insights {
+        days: u32,
+    },
     /// A question on the side of the conversation (`/btw`): answered at once with
     /// [`Event::AsideAnswer`], on the conversation as the model last read it, without waiting for
     /// the turn that runs. Neither the question nor its answer joins the conversation.
@@ -973,6 +980,13 @@ pub enum Event {
     WorktreesCleaned {
         session_id: SessionId,
         count: usize,
+    },
+    /// The answer to [`Command::Insights`]: where the report was written, `None` when no session
+    /// qualified; `error` says why none was written.
+    Insights {
+        session_id: SessionId,
+        path: Option<String>,
+        error: Option<String>,
     },
     /// The answer to [`Command::Aside`]; `None` when the model gave none.
     AsideAnswer {
