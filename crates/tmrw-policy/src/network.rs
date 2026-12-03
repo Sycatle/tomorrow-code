@@ -79,7 +79,10 @@ impl NetworkPolicy {
         match unlisted.is_empty() {
             true => Decision::Allow,
             false => Decision::Ask(Ask::new(
-                format!("The command asks to reach {} with the sandbox", unlisted.join(", ")),
+                format!(
+                    "The command asks to reach {} with the sandbox",
+                    unlisted.join(", ")
+                ),
                 AskKind::Mode,
             )),
         }

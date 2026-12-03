@@ -3,8 +3,18 @@
 
 /// Words that say a task spans a project, not a spot of it.
 const BIG: [&str; 12] = [
-    "refactor", "migrate", "migration", "rewrite", "implement", "redesign", "overhaul", "build",
-    "feature", "integrate", "across", "every",
+    "refactor",
+    "migrate",
+    "migration",
+    "rewrite",
+    "implement",
+    "redesign",
+    "overhaul",
+    "build",
+    "feature",
+    "integrate",
+    "across",
+    "every",
 ];
 
 /// An intention longer than this, in words, is a big task whatever it says.
@@ -46,8 +56,12 @@ impl Depth {
     /// The line that announces the choice.
     pub fn announcement(self) -> &'static str {
         match self {
-            Self::Direct => "Direct mode: this directory, no ticket or worktree. /depth switches to autonomous.",
-            Self::Autonomous => "Autonomous mode: framing, then work on its own. /depth switches to direct.",
+            Self::Direct => {
+                "Direct mode: this directory, no ticket or worktree. /depth switches to autonomous."
+            }
+            Self::Autonomous => {
+                "Autonomous mode: framing, then work on its own. /depth switches to direct."
+            }
         }
     }
 }
@@ -56,9 +70,9 @@ fn is_step(line: &str) -> bool {
     let line = line.trim_start();
     line.starts_with("- ")
         || line.starts_with("* ")
-        || line
-            .split_once(['.', ')'])
-            .is_some_and(|(number, _)| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
+        || line.split_once(['.', ')']).is_some_and(|(number, _)| {
+            !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
+        })
 }
 
 #[cfg(test)]

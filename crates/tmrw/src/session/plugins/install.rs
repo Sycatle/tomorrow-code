@@ -9,8 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use super::super::read_json;
 use super::super::range::{dependencies, engine_failure, satisfies};
+use super::super::read_json;
 use super::{Ending, Node, PluginHome, PluginScope, Report, name_of, ordered};
 
 /// Where a marketplace comes from, as `marketplace add` reads its argument.
@@ -192,10 +192,9 @@ impl PluginHome {
         let mut known = ordered::read(&known_path)?;
         let names = match name {
             Some(name) if known.get(name).is_none() => {
-                return Ok(report.failed(
-                    format!("Marketplace '{name}' not found"),
-                    "not_configured",
-                ));
+                return Ok(
+                    report.failed(format!("Marketplace '{name}' not found"), "not_configured")
+                );
             }
             Some(name) => vec![name.to_owned()],
             None => known.keys().into_iter().map(str::to_owned).collect(),
@@ -213,7 +212,10 @@ impl PluginHome {
                 continue;
             };
             let repository = matches!(
-                entry.get("source").and_then(|s| s.get("source")).and_then(Node::as_str),
+                entry
+                    .get("source")
+                    .and_then(|s| s.get("source"))
+                    .and_then(Node::as_str),
                 Some("github" | "git")
             );
             if repository {

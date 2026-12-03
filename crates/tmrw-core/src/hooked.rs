@@ -313,9 +313,12 @@ impl SessionHooks {
             .field("model", model);
         let outcome = self.hooks.fire(fire).await;
         self.pending.extend(outcome.context());
-        matches!(source, SessionStart::Startup | SessionStart::Resume | SessionStart::Fork)
-            .then(|| outcome.initial_message().map(str::to_owned))
-            .flatten()
+        matches!(
+            source,
+            SessionStart::Startup | SessionStart::Resume | SessionStart::Fork
+        )
+        .then(|| outcome.initial_message().map(str::to_owned))
+        .flatten()
     }
 
     /// `PostModelSwitch`, once the conversation goes on with another model: its context goes

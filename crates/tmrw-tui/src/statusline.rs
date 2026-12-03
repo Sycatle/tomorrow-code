@@ -93,13 +93,14 @@ impl StatusCommand {
         // `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` withholds tmrw's credentials from it too.
         tmrw_sandbox::EnvScrub::process().apply(&mut plain);
         plain.arg("-c").arg(&self.command);
-        let mut child = tmrw_sandbox::MemoryCap::confined(tmrw_sandbox::ProcessClass::Helper, plain)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .ok()?;
+        let mut child =
+            tmrw_sandbox::MemoryCap::confined(tmrw_sandbox::ProcessClass::Helper, plain)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .ok()?;
         let mut stdin = child.stdin.take()?;
         let payload = payload.to_owned();
         let work = async move {

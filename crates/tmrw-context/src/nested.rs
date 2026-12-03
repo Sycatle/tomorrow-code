@@ -136,7 +136,11 @@ impl Nested {
         self.scanned.clear();
         self.recalled.clear();
         for rule in std::mem::take(&mut self.given_rules) {
-            if !self.rules.iter().any(|known| known.file.path == rule.file.path) {
+            if !self
+                .rules
+                .iter()
+                .any(|known| known.file.path == rule.file.path)
+            {
                 self.rules.push(rule);
             }
         }
@@ -193,7 +197,11 @@ impl Nested {
             }
             let found = self.reader.take_conditional();
             for rule in found.into_iter().filter_map(Rule::new) {
-                if !self.rules.iter().any(|known| known.file.path == rule.file.path) {
+                if !self
+                    .rules
+                    .iter()
+                    .any(|known| known.file.path == rule.file.path)
+                {
                     self.rules.push(rule);
                 }
             }

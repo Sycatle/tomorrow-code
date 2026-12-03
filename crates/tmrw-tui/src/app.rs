@@ -1183,6 +1183,85 @@ impl App {
         self.notice(text.0, text.1);
     }
 
+    /// `/debug-config`: the files of each scope, and the settings each one decides.
+    pub(crate) fn debug_config(&mut self) {
+        let Some((settings, _)) = &self.settings else {
+            self.notice(
+                Level::Warning,
+                "/debug-config is not available in this session.",
+            );
+            return;
+        };
+        let all = match settings.list(None) {
+            Ok(all) => all,
+            Err(error) => return self.notice(Level::Error, format!("/debug-config: {error}")),
+        };
+        let mut text = String::new();
+        for scope in [Scope::User, Scope::Project] {
+            let file = settings.file_of(&scope);
+            let found = if file.exists() { "found" } else { "not found" };
+            text.push_str(&format!("{scope}: {} ({found})\n", file.display()));
+            for effective in all.iter().flat_map(|(_, list)| list) {
+                if effective.decided_by() == Some(&scope) {
+                    text.push_str(&format!(
+                        "  {} = {}\n",
+                        effective.setting().key(),
+                        effective.shown()
+                    ));
+                }
+            }
+        }
+        text.push_str("Every other setting has its default.");
+        self.notice(Level::Info, text);
+    }
+
+    /// `/experimental`: the switches of the advanced group, off unless a file turns them on;
+    /// `/experimental key=value` saves one like `/config`.
+    pub(crate) fn experimental(&mut self, args: &str) {
+        if !args.is_empty() {
+            return self.config_line(args);
+        }
+        let Some((settings, _)) = &self.settings else {
+            self.notice(
+                Level::Warning,
+                "/experimental is not available in this session.",
+            );
+            return;
+        };
+        let all = match settings.list(None) {
+            Ok(all) => all,
+            Err(error) => return self.notice(Level::Error, format!("/experimental: {error}")),
+        };
+        let lines: Vec<String> = all
+            .iter()
+            .filter(|(group, _)| *group == tmrw_config::Group::Advanced)
+            .flat_map(|(_, list)| list)
+            .filter(|effective| {
+                matches!(effective.setting().kind(), tmrw_config::Kind::Bool { .. })
+            })
+            .map(|effective| format!("{} = {}", effective.setting().key(), effective.shown()))
+            .collect();
+        let text = if lines.is_empty() {
+            "No experimental switch.".to_owned()
+        } else {
+            format!(
+                "{}\n/experimental key=on|off turns one on or off.",
+                lines.join("\n")
+            )
+        };
+        self.notice(Level::Info, text);
+    }
+
+    /// `/warnings`: the warnings and errors of this session, which scrolled away.
+    pub(crate) fn warnings(&mut self) {
+        let text = self.conversation.warnings();
+        if text.is_empty() {
+            self.notice(Level::Info, "No warnings in this session.");
+        } else {
+            self.notice(Level::Info, text);
+        }
+    }
+
     /// Gives `/clear`, `/model` and `/resume` a host to open sessions with.
     #[must_use]
     pub fn with_host(mut self, host: Arc<dyn SessionHost>) -> Self {

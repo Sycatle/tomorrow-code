@@ -97,12 +97,7 @@ pub(crate) fn finish(
 }
 
 /// The line that ends run `id` with `response`.
-fn response(
-    id: String,
-    name: String,
-    event: HookEvent,
-    response: &Response,
-) -> HookLine {
+fn response(id: String, name: String, event: HookEvent, response: &Response) -> HookLine {
     let (stdout, stderr, exit_code, outcome) = match response {
         Response::Exited {
             code,

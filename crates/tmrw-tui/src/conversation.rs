@@ -891,6 +891,25 @@ impl Conversation {
         self.turns.len()
     }
 
+    /// The warnings and errors told so far, one per line.
+    pub fn warnings(&self) -> String {
+        self.entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Notice { level, text } if *level != Level::Info => Some(format!(
+                    "{}: {text}",
+                    if *level == Level::Error {
+                        "error"
+                    } else {
+                        "warning"
+                    }
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     pub fn notice(&mut self, level: Level, text: impl Into<String>) {
         self.push(Entry::Notice {
             level,

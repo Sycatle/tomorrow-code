@@ -378,10 +378,10 @@ impl Journal {
     /// journal holds no such session.
     pub fn archive_session(&self, id: &str, archive: bool) -> Result<bool, Error> {
         let at = archive.then(now_ms);
-        Ok(self
-            .conn
-            .execute("UPDATE sessions SET archived_at = ?2 WHERE id = ?1", params![id, at])?
-            > 0)
+        Ok(self.conn.execute(
+            "UPDATE sessions SET archived_at = ?2 WHERE id = ?1",
+            params![id, at],
+        )? > 0)
     }
 
     /// The id a user typed: a session id, or the name given by `/rename` (the latest session
@@ -694,7 +694,14 @@ impl Journal {
                       AND content NOT LIKE '%\"type\":\"tool_result\"%'
                       ORDER BY seq LIMIT -1 OFFSET ?6)),
                  (SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?5)))",
-            params![id, cwd, now_ms(), account, from, turns.map_or(i64::MAX, |n| n as i64)],
+            params![
+                id,
+                cwd,
+                now_ms(),
+                account,
+                from,
+                turns.map_or(i64::MAX, |n| n as i64)
+            ],
         )?;
         Ok(())
     }
@@ -992,7 +999,11 @@ impl Journal {
 
     /// The permission mode `session` was in at `at_ms` (milliseconds since the epoch), if it
     /// recorded one by then: what `/rewind` takes back.
-    pub fn permission_mode_at(&self, session_id: &str, at_ms: i64) -> Result<Option<String>, Error> {
+    pub fn permission_mode_at(
+        &self,
+        session_id: &str,
+        at_ms: i64,
+    ) -> Result<Option<String>, Error> {
         for (segment, _) in lineage(&self.conn, session_id)?.iter().rev() {
             let mode = self
                 .conn

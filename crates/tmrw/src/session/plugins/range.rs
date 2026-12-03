@@ -32,7 +32,11 @@ pub(super) fn satisfies(found: &str, range: &str) -> bool {
 
 fn set_matches(found: Version, set: &str) -> Option<bool> {
     let set = set.replace(">= ", ">=").replace("<= ", "<=");
-    let set = set.replace("> ", ">").replace("< ", "<").replace("^ ", "^").replace("~ ", "~");
+    let set = set
+        .replace("> ", ">")
+        .replace("< ", "<")
+        .replace("^ ", "^")
+        .replace("~ ", "~");
     for comparator in set.split_whitespace() {
         if !comparator_matches(found, comparator)? {
             return Some(false);

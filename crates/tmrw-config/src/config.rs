@@ -962,7 +962,9 @@ impl Config {
             merged.latency_weight = merged.latency_weight.or(found.latency_weight);
             merged.horizon_turns = merged.horizon_turns.or(found.horizon_turns);
             merged.cold_cleanup = merged.cold_cleanup.or(found.cold_cleanup);
-            merged.compact_prompt = merged.compact_prompt.or_else(|| found.compact_prompt.clone());
+            merged.compact_prompt = merged
+                .compact_prompt
+                .or_else(|| found.compact_prompt.clone());
             merged.prices = PriceSettings {
                 read: merged.prices.read.or(found.prices.read),
                 write: merged.prices.write.or(found.prices.write),

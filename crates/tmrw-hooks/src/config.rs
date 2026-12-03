@@ -194,7 +194,9 @@ impl HookSet {
         let env = env
             .into_iter()
             .chain(plugin.options.iter().map(|(key, value)| {
-                let key = key.to_uppercase().replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+                let key = key
+                    .to_uppercase()
+                    .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
                 (format!("CLAUDE_PLUGIN_OPTION_{key}"), value.clone())
             }))
             .collect::<Vec<_>>();
@@ -441,8 +443,12 @@ fn fill_options(value: &mut Value, options: &[(String, String)]) {
                 *text = text.replace(&format!("${{user_config.{key}}}"), option);
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(|item| fill_options(item, options)),
-        Value::Object(map) => map.values_mut().for_each(|item| fill_options(item, options)),
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| fill_options(item, options)),
+        Value::Object(map) => map
+            .values_mut()
+            .for_each(|item| fill_options(item, options)),
         _ => {}
     }
 }

@@ -56,6 +56,9 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Share,
     &Status,
     &Config,
+    &DebugConfig,
+    &Experimental,
+    &Warnings,
     &Keybindings,
     &TerminalSetup,
     &Context,
@@ -309,12 +312,13 @@ pub(crate) fn show_task(app: &mut App, at: usize) {
         text.push_str(&format!("\n{}\n", task.report));
     }
     let title = task.name.clone();
-    let reopen = (task.kind == crate::tasks::Kind::Agent
-        && task.ending().is_some()
-        && !task.id.is_empty())
-    .then(|| format!("Send a message to agent {} to continue: ", task.id));
+    let reopen =
+        (task.kind == crate::tasks::Kind::Agent && task.ending().is_some() && !task.id.is_empty())
+            .then(|| format!("Send a message to agent {} to continue: ", task.id));
     if reopen.is_some() {
-        text.push_str("\nThe prompt is ready to write to it: SendMessage reopens it from its journal.\n");
+        text.push_str(
+            "\nThe prompt is ready to write to it: SendMessage reopens it from its journal.\n",
+        );
     }
     app.show(Pager::new(&title, &text));
     if let Some(draft) = reopen {
@@ -2188,6 +2192,57 @@ impl SlashCommand for Config {
         } else {
             app.config_line(args);
         }
+    }
+}
+
+/// `/debug-config` shows the settings files and what each decides.
+struct DebugConfig;
+
+impl SlashCommand for DebugConfig {
+    fn name(&self) -> &'static str {
+        "debug-config"
+    }
+
+    fn summary(&self) -> &'static str {
+        "the settings files and the values each one decides"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        app.debug_config();
+    }
+}
+
+/// `/experimental` lists the experimental switches and sets one.
+struct Experimental;
+
+impl SlashCommand for Experimental {
+    fn name(&self) -> &'static str {
+        "experimental"
+    }
+
+    fn summary(&self) -> &'static str {
+        "the experimental switches (/experimental key=on|off sets one)"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        app.experimental(args);
+    }
+}
+
+/// `/warnings` lists the warnings and errors of the session.
+struct Warnings;
+
+impl SlashCommand for Warnings {
+    fn name(&self) -> &'static str {
+        "warnings"
+    }
+
+    fn summary(&self) -> &'static str {
+        "the warnings and errors of this session"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        app.warnings();
     }
 }
 

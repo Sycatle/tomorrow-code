@@ -178,7 +178,11 @@ impl<'a> Host<'a> {
     /// `reload_plugins`: the plugins, skills and commands read again (`/reload-plugins --force`),
     /// told with what the session offers once they are.
     async fn reload_plugins(&self) -> Value {
-        let report = match self.harness.expand("/reload-plugins --force", &self.session_id).await {
+        let report = match self
+            .harness
+            .expand("/reload-plugins --force", &self.session_id)
+            .await
+        {
             Expansion::Local(text) => text,
             _ => String::new(),
         };

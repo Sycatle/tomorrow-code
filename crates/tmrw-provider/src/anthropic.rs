@@ -443,7 +443,10 @@ impl Inner {
             .filter(|feature| refused.contains(feature))
             .collect();
         loop {
-            match self.send_once(&request, credential, account, &refused).await {
+            match self
+                .send_once(&request, credential, account, &refused)
+                .await
+            {
                 Ok((response, turn, quota)) => return Ok((response, turn, declined, quota)),
                 Err(Failure { error, .. })
                     if undecryptable_search(&error.message)

@@ -127,7 +127,14 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         }
     }
     frame.render_widget(Paragraph::new(stack), wait);
-    draw_input(frame, input, input_lines, cursor, app.session_name(), app.theme());
+    draw_input(
+        frame,
+        input,
+        input_lines,
+        cursor,
+        app.session_name(),
+        app.theme(),
+    );
     frame.render_widget(
         Paragraph::new(status_line(app, status.width as usize)),
         status,
@@ -1009,7 +1016,9 @@ fn entry_lines(
     match entry {
         Entry::User(text) => lines.extend(block(text, width, "› ", Style::new().bold())),
         // Raw: the text as the model wrote it, no gutter and no wrapping, so a selection copies it whole.
-        Entry::Assistant(text) if raw => lines.extend(text.lines().map(|line| Line::from(clean(line)))),
+        Entry::Assistant(text) if raw => {
+            lines.extend(text.lines().map(|line| Line::from(clean(line))))
+        }
         Entry::Assistant(text) => lines.extend(block(text, width, "  ", Style::new())),
         Entry::Thinking { text, .. } if !text.trim().is_empty() => {
             lines.extend(block(
@@ -1489,7 +1498,9 @@ fn diff_lines(
         .filter_map(|line| line.number)
         .max()
         .map_or(0, |most| most.to_string().len());
-    let inner = width.saturating_sub(7 + digits + usize::from(digits > 0)).max(1);
+    let inner = width
+        .saturating_sub(7 + digits + usize::from(digits > 0))
+        .max(1);
     changed
         .iter()
         .enumerate()
