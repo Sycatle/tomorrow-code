@@ -6,6 +6,10 @@ use std::fmt;
 
 use crate::gauge::WindowPace;
 
+mod planner;
+
+pub use planner::{GoalPlan, PlannedCriterion, PlannedPr, PlannedQuestion, PlanError};
+
 /// Load of one core above which no node starts (share of the cores busy over one minute).
 const MAX_LOAD_PER_CORE: f64 = 0.8;
 /// Memory a node needs to start, in megabytes.

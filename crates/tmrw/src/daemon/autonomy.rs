@@ -9,16 +9,20 @@ use std::time::Duration;
 
 use serde_json::json;
 use tmrw_config::Probe;
-use tmrw_core::{Admission, Event, Load, SessionId, WindowPace};
+use tmrw_context::AgentRole;
+use tmrw_core::{Admission, Event, Load, GoalPlan, SessionId, WindowPace};
 use tmrw_provider::AccountRegistry;
 use tmrw_store::{NodeId, NodeKind, NodeState, TaskGraph, TaskNode, TaskRun};
 use tokio::sync::broadcast;
 
 use super::jobs::{Card, JobState, Jobs, Launch};
+use super::planning::Planning;
 
 /// The pause between two looks at the graph.
 const BEAT: Duration = Duration::from_secs(5);
 /// The provider whose windows pace the engine.
+/// The model of the planner sessions: the strong one.
+const PLANNER_MODEL: &str = "opus";
 const PACED_PROVIDER: &str = "anthropic";
 
 pub(super) struct Executor {
@@ -63,6 +67,8 @@ impl Executor {
                 self.graph = graph;
             }
             self.settle();
+            let journal = self.journal.clone();
+            let _ = Planning::new(&mut self.graph, &journal).open_answered();
             let (root, registry) = (self.root.clone(), self.registry.clone());
             let load = tokio::task::spawn_blocking(move || sample(&root, &registry))
                 .await
@@ -83,7 +89,8 @@ impl Executor {
         let carried: Vec<TaskNode> = self
             .graph
             .nodes()
-            .filter(|node| node.kind == NodeKind::Pr)
+            
+            .filter(|node| matches!(node.kind, NodeKind::Pr | NodeKind::Plan))
             .filter(|node| matches!(node.state, NodeState::Running | NodeState::Parked))
             .cloned()
             .collect();
@@ -115,7 +122,10 @@ impl Executor {
     fn follow(&mut self, node: &TaskNode, card: &Card) -> Result<(), tmrw_store::Error> {
         match card.state {
             JobState::Exited => {
-                let success = card.crashes == 0;
+                let mut success = card.crashes == 0;
+                if success && node.kind == NodeKind::Plan {
+                    success = self.take_plan(node);
+                }
                 self.graph.finish(
                     node.id,
                     success,
@@ -148,6 +158,29 @@ impl Executor {
         Ok(())
     }
 
+    /// Where the answer of the planner session of `node` is written.
+    fn plan_file(&self, node: NodeId) -> PathBuf {
+        self.journal.with_file_name(format!("plan-{}.json", node.0))
+    }
+
+    /// Reads the plan the finished planner session wrote and makes its nodes; false when it does
+    /// not read, which fails the node.
+    fn take_plan(&mut self, node: &TaskNode) -> bool {
+        let file = self.plan_file(node.id);
+        let Some(plan) = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| GoalPlan::parse(&text).ok())
+        else {
+            return false;
+        };
+        let mission = node.ticket.clone().unwrap_or_else(|| format!("plan-{}", node.id.0));
+        let (journal, session) = (self.journal.clone(), node.session_id.clone().unwrap_or_default());
+        let project = self.root.to_string_lossy().into_owned();
+        Planning::new(&mut self.graph, &journal)
+            .materialize(&plan, &mission, &session, &project)
+            .is_ok()
+    }
+
     /// A parked node whose session beats again runs again.
     fn resume(&mut self, node: &TaskNode) -> Result<(), tmrw_store::Error> {
         if let Some(session) = &node.session_id {
@@ -162,7 +195,7 @@ impl Executor {
             .graph
             .ready()
             .into_iter()
-            .filter(|node| node.kind == NodeKind::Pr)
+            .filter(|node| matches!(node.kind, NodeKind::Pr | NodeKind::Plan))
             .cloned()
             .collect();
         self.waits
@@ -191,17 +224,31 @@ impl Executor {
             .worktree
             .as_ref()
             .map_or_else(|| self.root.clone(), PathBuf::from);
+        let mut args: Vec<String> = node
+            .ticket
+            .iter()
+            .flat_map(|ticket| ["--ticket".to_owned(), ticket.clone()])
+            .collect();
+        let mut prompt = node.title.clone();
+        if node.kind == NodeKind::Plan {
+            args.extend([
+                "-p".to_owned(),
+                "--model".to_owned(),
+                PLANNER_MODEL.to_owned(),
+                "--json-schema".to_owned(),
+                GoalPlan::schema().to_string(),
+                "-o".to_owned(),
+                self.plan_file(node.id).to_string_lossy().into_owned(),
+            ]);
+            prompt = format!("{}{}", AgentRole::planner().render(), node.title);
+        }
         let launch = Launch {
             id: id.clone(),
             name: node.title.lines().next().map(str::to_owned),
             cwd,
             exe: std::env::current_exe().unwrap_or_default(),
-            args: node
-                .ticket
-                .iter()
-                .flat_map(|ticket| ["--ticket".to_owned(), ticket.clone()])
-                .collect(),
-            prompt: Some(node.title.clone()),
+            args,
+            prompt: Some(prompt),
             env: std::env::vars()
                 .filter(|(name, _)| name != "TMRW_JOB_ID")
                 .collect(),
