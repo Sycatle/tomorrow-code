@@ -94,6 +94,15 @@ fn comparator_matches(found: Version, text: &str) -> Option<bool> {
     })
 }
 
+/// `entries` ordered by their catalog `version`, the newest first; those without one keep their
+/// place after the others.
+pub(super) fn newest_first(mut entries: Vec<&Value>) -> Vec<&Value> {
+    entries.sort_by_key(|entry| {
+        std::cmp::Reverse(entry["version"].as_str().and_then(version))
+    });
+    entries
+}
+
 /// Why a manifest's `engines["claude-code"]` rules out this Claude Code, if it does.
 pub(super) fn engine_failure(manifest: &Value) -> Option<String> {
     let range = manifest["engines"]["claude-code"].as_str()?;

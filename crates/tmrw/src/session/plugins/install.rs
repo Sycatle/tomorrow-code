@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use super::super::range::{dependencies, engine_failure, satisfies};
+use super::super::range::{dependencies, engine_failure, newest_first, satisfies};
 use super::super::read_json;
 use super::{Ending, Node, PluginHome, PluginScope, Report, name_of, ordered};
 
@@ -301,8 +301,8 @@ impl PluginHome {
                 "not_found",
             ));
         };
-        let Some((market, entry)) = Market::open(&known, &market_name)
-            .and_then(|market| market.entry(name).cloned().map(|entry| (market, entry)))
+        let Some(market) =
+            Market::open(&known, &market_name).filter(|market| market.entry(name).is_some())
         else {
             report.field("scope", scope.name());
             return Ok(report.failed(
@@ -330,23 +330,37 @@ impl PluginHome {
             Some(Node::Array(entries)) => entries.iter().find(|entry| same_install(entry)).cloned(),
             _ => None,
         };
-        let source = market.plugin_source(&entry)?;
-        let manifest = read_json(&source.dir.join(".claude-plugin/plugin.json"))
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        if let Some(reason) = engine_failure(&manifest) {
-            return Ok(report.failed(format!("Plugin \"{id}\" {reason}"), "incompatible"));
-        }
-        if let Some(range) = range {
-            let available = plugin_version(&source.dir, &entry, None);
-            if !satisfies(&available, range) {
-                return Ok(report.failed(
-                    format!("Plugin \"{id}\" is {available}, which is outside {range}"),
-                    "incompatible_version",
-                ));
+        // The catalog may list several versions of the plugin: the newest one this Claude Code
+        // and `range` accept is installed, else the newest one's refusal is reported.
+        let mut refusal = None;
+        let mut chosen = None;
+        for candidate in newest_first(market.entries(name)) {
+            let source = market.plugin_source(candidate)?;
+            let manifest = read_json(&source.dir.join(".claude-plugin/plugin.json"))
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            if let Some(reason) = engine_failure(&manifest) {
+                refusal.get_or_insert((format!("Plugin \"{id}\" {reason}"), "incompatible"));
+                continue;
             }
+            if let Some(range) = range {
+                let available = plugin_version(&source.dir, candidate, None);
+                if !satisfies(&available, range) {
+                    refusal.get_or_insert((
+                        format!("Plugin \"{id}\" is {available}, which is outside {range}"),
+                        "incompatible_version",
+                    ));
+                    continue;
+                }
+            }
+            chosen = Some((candidate.clone(), source));
+            break;
         }
+        let Some((entry, source)) = chosen else {
+            let (message, code) = refusal.unwrap_or((String::new(), "not_found"));
+            return Ok(report.failed(message, code));
+        };
         if let Some(present) = present {
             let version = present.get("version").and_then(Node::as_str).unwrap_or("");
             report.extra("installedVersion", Node::Scalar(version.into()));
@@ -523,6 +537,16 @@ impl Market {
             .as_array()?
             .iter()
             .find(|plugin| plugin["name"] == name)
+    }
+
+    /// Every catalog entry of plugin `name`, one per version.
+    fn entries(&self, name: &str) -> Vec<&Value> {
+        self.catalog["plugins"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|plugin| plugin["name"] == name)
+            .collect()
     }
 
     /// The folder holding the plugin of `entry`: a path in the marketplace, or a repository
