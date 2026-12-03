@@ -1319,7 +1319,12 @@ impl Harness {
             deferred_call,
         };
         let progress = services.progress();
-        let watch = file_watch::FileWatch::start(guard.hooks(), switcher.clone());
+        let watch = file_watch::FileWatch::start(
+            guard.hooks(),
+            switcher.clone(),
+            &env.cwd,
+            config_dir.as_deref(),
+        );
         hooks::instructions_loaded(guard.hooks(), &info.id, &instructions);
         Ok(Started {
             harness: Self {
