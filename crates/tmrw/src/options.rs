@@ -1,0 +1,289 @@
+//! The options of a session, read once from the command line and checked: the headless run and
+//! the terminal client read them, never the `clap` parse (#95).
+
+use std::path::PathBuf;
+
+use tmrw_provider::Effort;
+
+use crate::cli::{Cli, InputFormat, LoginProvider, OutputFormat, PermissionMode, PermissionPrompts};
+use crate::session::is_uuid;
+
+/// Which session the run opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionChoice {
+    /// `-r`: a session id, or a search to pick one with (empty for the whole list).
+    Resume(String),
+    /// `-c`: the most recent session of the directory.
+    Continue,
+    /// A new session, with the id `--session-id` gives it if any.
+    New(Option<String>),
+}
+
+/// The options of a session (`-p` or the terminal client), checked as Claude Code checks them.
+#[derive(Debug)]
+pub struct RunOptions {
+    print: bool,
+    prompt: Option<String>,
+    output_format: OutputFormat,
+    input_format: InputFormat,
+    replay_user_messages: bool,
+    include_partial_messages: bool,
+    include_hook_events: bool,
+    json_schema: Option<String>,
+    session: SessionChoice,
+    allowed_tools: Vec<String>,
+    disallowed_tools: Vec<String>,
+    tools: Option<Vec<String>>,
+    mode: Option<PermissionMode>,
+    offer_bypass: bool,
+    model: String,
+    model_chosen: bool,
+    fallback_models: Vec<String>,
+    provider: Option<LoginProvider>,
+    effort: Option<Effort>,
+    account: Option<String>,
+    system_prompt: Option<String>,
+    append_system_prompt: Option<String>,
+    max_turns: Option<u32>,
+    max_budget_usd: Option<f64>,
+    permission_prompt_tool: Option<String>,
+    permission_prompts: PermissionPrompts,
+    mcp_config: Vec<String>,
+    strict_mcp_config: bool,
+    disable_slash_commands: bool,
+    agent: Option<String>,
+    agents: Option<String>,
+    plugin_dir: Vec<PathBuf>,
+    add_dir: Vec<PathBuf>,
+}
+
+impl RunOptions {
+    /// The options `cli` gives, once checked.
+    ///
+    /// # Errors
+    /// A message for the user, Claude Code's own for the same mistake.
+    pub fn from_cli(cli: Cli) -> Result<Self, String> {
+        if cli.print {
+            Self::check_print(&cli)?;
+        }
+        let session = Self::session_choice(&cli)?;
+        let fallback_models = cli.fallback_models()?;
+        Ok(Self {
+            print: cli.print,
+            mode: cli.mode(),
+            model: cli.model_name(),
+            model_chosen: cli.model.is_some(),
+            fallback_models,
+            session,
+            prompt: cli.prompt,
+            output_format: cli.output_format,
+            input_format: cli.input_format,
+            replay_user_messages: cli.replay_user_messages,
+            include_partial_messages: cli.include_partial_messages,
+            include_hook_events: cli.include_hook_events,
+            json_schema: cli.json_schema,
+            allowed_tools: cli.allowed_tools,
+            disallowed_tools: cli.disallowed_tools,
+            tools: cli.tools,
+            offer_bypass: cli.allow_dangerously_skip_permissions,
+            provider: cli.provider,
+            effort: cli.effort,
+            account: cli.account,
+            system_prompt: cli.system_prompt,
+            append_system_prompt: cli.append_system_prompt,
+            max_turns: cli.max_turns,
+            max_budget_usd: cli.max_budget_usd,
+            permission_prompt_tool: cli.permission_prompt_tool,
+            permission_prompts: cli.permission_prompts,
+            mcp_config: cli.mcp_config,
+            strict_mcp_config: cli.strict_mcp_config,
+            disable_slash_commands: cli.disable_slash_commands,
+            agent: cli.agent,
+            agents: cli.agents,
+            plugin_dir: cli.plugin_dir,
+            add_dir: cli.add_dir,
+        })
+    }
+
+    /// The formats of `-p`, which only it reads.
+    fn check_print(cli: &Cli) -> Result<(), String> {
+        let stream_out = cli.output_format == OutputFormat::StreamJson;
+        let stream_in = cli.input_format == InputFormat::StreamJson;
+        if stream_out && !cli.verbose {
+            return Err("When using --print, --output-format=stream-json requires --verbose".into());
+        }
+        if stream_in && !stream_out {
+            return Err("--input-format=stream-json requires output-format=stream-json.".into());
+        }
+        if cli.replay_user_messages && !(stream_in && stream_out) {
+            return Err(
+                "--replay-user-messages requires both --input-format=stream-json and \
+                 --output-format=stream-json."
+                    .into(),
+            );
+        }
+        if cli.include_partial_messages && !stream_out {
+            return Err(
+                "--include-partial-messages requires --print and --output-format=stream-json."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn session_choice(cli: &Cli) -> Result<SessionChoice, String> {
+        if let Some(id) = &cli.session_id {
+            if !is_uuid(id) {
+                return Err("Invalid session ID. Must be a valid UUID.".into());
+            }
+            if cli.resume.is_some() || cli.continue_session {
+                return Err(
+                    "--session-id can only be used with --continue or --resume if \
+                     --fork-session is also specified."
+                        .into(),
+                );
+            }
+        }
+        Ok(match (&cli.resume, cli.continue_session) {
+            (Some(resume), _) => SessionChoice::Resume(resume.clone()),
+            (None, true) => SessionChoice::Continue,
+            (None, false) => SessionChoice::New(cli.session_id.clone()),
+        })
+    }
+
+    pub fn print(&self) -> bool {
+        self.print
+    }
+
+    pub fn prompt(&self) -> Option<&str> {
+        self.prompt.as_deref()
+    }
+
+    pub fn output_format(&self) -> OutputFormat {
+        self.output_format
+    }
+
+    pub fn input_format(&self) -> InputFormat {
+        self.input_format
+    }
+
+    pub fn replay_user_messages(&self) -> bool {
+        self.replay_user_messages
+    }
+
+    pub fn include_partial_messages(&self) -> bool {
+        self.include_partial_messages
+    }
+
+    pub fn include_hook_events(&self) -> bool {
+        self.include_hook_events
+    }
+
+    pub fn json_schema(&self) -> Option<&str> {
+        self.json_schema.as_deref()
+    }
+
+    pub fn session(&self) -> &SessionChoice {
+        &self.session
+    }
+
+    pub fn allowed_tools(&self) -> &[String] {
+        &self.allowed_tools
+    }
+
+    pub fn disallowed_tools(&self) -> &[String] {
+        &self.disallowed_tools
+    }
+
+    pub fn tools(&self) -> Option<&[String]> {
+        self.tools.as_deref()
+    }
+
+    /// The permission mode a flag names; `None` lets the settings decide.
+    pub fn mode(&self) -> Option<PermissionMode> {
+        self.mode
+    }
+
+    /// `--allow-dangerously-skip-permissions`.
+    pub fn offer_bypass(&self) -> bool {
+        self.offer_bypass
+    }
+
+    /// The model of the run, aliases expanded.
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    /// Whether `--model` named the model, which then wins over an agent's.
+    pub fn model_chosen(&self) -> bool {
+        self.model_chosen
+    }
+
+    pub fn fallback_models(&self) -> &[String] {
+        &self.fallback_models
+    }
+
+    pub fn provider(&self) -> Option<LoginProvider> {
+        self.provider
+    }
+
+    pub fn effort(&self) -> Option<Effort> {
+        self.effort
+    }
+
+    pub fn account(&self) -> Option<&str> {
+        self.account.as_deref()
+    }
+
+    pub fn system_prompt(&self) -> Option<&str> {
+        self.system_prompt.as_deref()
+    }
+
+    pub fn append_system_prompt(&self) -> Option<&str> {
+        self.append_system_prompt.as_deref()
+    }
+
+    pub fn max_turns(&self) -> Option<u32> {
+        self.max_turns
+    }
+
+    pub fn max_budget_usd(&self) -> Option<f64> {
+        self.max_budget_usd
+    }
+
+    pub fn permission_prompt_tool(&self) -> Option<&str> {
+        self.permission_prompt_tool.as_deref()
+    }
+
+    pub fn permission_prompts(&self) -> PermissionPrompts {
+        self.permission_prompts
+    }
+
+    pub fn mcp_config(&self) -> &[String] {
+        &self.mcp_config
+    }
+
+    pub fn strict_mcp_config(&self) -> bool {
+        self.strict_mcp_config
+    }
+
+    pub fn disable_slash_commands(&self) -> bool {
+        self.disable_slash_commands
+    }
+
+    pub fn agent(&self) -> Option<&str> {
+        self.agent.as_deref()
+    }
+
+    pub fn agents(&self) -> Option<&str> {
+        self.agents.as_deref()
+    }
+
+    pub fn plugin_dir(&self) -> &[PathBuf] {
+        &self.plugin_dir
+    }
+
+    pub fn add_dir(&self) -> &[PathBuf] {
+        &self.add_dir
+    }
+}

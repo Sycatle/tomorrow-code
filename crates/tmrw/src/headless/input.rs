@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use tmrw_provider::ImageSource;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader, Lines};
 
-use crate::cli::{Cli, InputFormat};
+use crate::cli::InputFormat;
+use crate::options::RunOptions;
 
 pub const NO_INPUT: &str =
     "Input must be provided either through stdin or as a prompt argument when using --print";
@@ -116,11 +117,11 @@ impl Prompts {
     /// # Errors
     /// A message for the user: no prompt at all, or a first message tmrw cannot take.
     pub async fn open(
-        cli: &Cli,
+        options: &RunOptions,
         stdin: Option<Stdin>,
         out: &mut impl Write,
     ) -> Result<(Request, Self), String> {
-        if cli.input_format == InputFormat::StreamJson {
+        if options.input_format() == InputFormat::StreamJson {
             // The prompt comes from stdin, as in `claude -p`; an argument is not read.
             let stdin = stdin.unwrap_or_else(|| Stdin::from(String::new()));
             let mut prompts = Self::Stream {
@@ -131,7 +132,7 @@ impl Prompts {
             return Ok((first, prompts));
         }
         let piped = match stdin {
-            Some(stdin) if cli.prompt.is_none() => Some(
+            Some(stdin) if options.prompt().is_none() => Some(
                 stdin
                     .read_all()
                     .await
@@ -139,9 +140,9 @@ impl Prompts {
             ),
             _ => None,
         };
-        let text = cli
-            .prompt
-            .clone()
+        let text = options
+            .prompt()
+            .map(str::to_owned)
             .or(piped)
             .filter(|prompt| !prompt.trim().is_empty())
             .ok_or(NO_INPUT)?;

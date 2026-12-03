@@ -9,7 +9,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use tmrw::cli::Cli;
-use tmrw::headless::{Env, run};
+use tmrw::headless::{Env, run_cli as run};
 use tmrw_provider::{
     AccountSwitch, ContentBlock, Message, Provider, ProviderError, Request, Role, StopReason,
     StreamEvent, Usage,
@@ -355,7 +355,7 @@ async fn the_account_is_in_init_and_the_journal_and_a_switch_is_warned_and_recor
     .unwrap();
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = run(
-        &cli,
+        cli,
         Env {
             cwd: home.path("work"),
             journal: journal.clone(),

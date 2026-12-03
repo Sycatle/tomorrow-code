@@ -11,7 +11,8 @@ use tmrw_tools::TaskBoards;
 
 use super::switcher::Opening;
 use super::{Env, uuid};
-use crate::cli::{Cli, PermissionMode};
+use crate::cli::PermissionMode;
+use crate::options::{RunOptions, SessionChoice};
 
 /// The session to start or resume, and what the journal holds of it.
 pub struct SessionPlan {
@@ -56,15 +57,15 @@ impl SessionPlan {
     /// # Errors
     /// A message for the user: the journal cannot be read, or the session asked for is missing,
     /// unknown or already in use.
-    pub fn resolve(cli: &Cli, env: &Env) -> Result<Self, String> {
-        if cli.resume.as_deref() == Some("") {
+    pub fn resolve(options: &RunOptions, env: &Env) -> Result<Self, String> {
+        if options.session() == &SessionChoice::Resume(String::new()) {
             return Err(
                 "--resume requires a valid session ID when used with --print. \
                  Usage: tmrw -p --resume <session-id>"
                     .into(),
             );
         }
-        Self::from_flags(cli, env, open_journal(&env.journal)?)
+        Self::from_flags(options.session(), env, open_journal(&env.journal)?)
     }
 
     /// The plan of the terminal client: as [`Self::resolve`], except that a `--resume` without a
@@ -73,35 +74,38 @@ impl SessionPlan {
     ///
     /// # Errors
     /// As [`Self::resolve`].
-    pub fn resolve_or_pick(cli: &Cli, env: &Env) -> Result<(Self, Option<String>), String> {
+    pub fn resolve_or_pick(
+        options: &RunOptions,
+        env: &Env,
+    ) -> Result<(Self, Option<String>), String> {
         let journal = open_journal(&env.journal)?;
-        let search = match &cli.resume {
-            Some(term) if term.is_empty() || !journal.has_session(term).map_err(store_error)? => {
+        let search = match options.session() {
+            SessionChoice::Resume(term) if term.is_empty() || !journal.has_session(term).map_err(store_error)? => {
                 Some(term.clone())
             }
             _ => None,
         };
         let plan = match search {
-            Some(_) => Self::fresh(journal, env, cli.session_id.as_deref())?,
-            None => Self::from_flags(cli, env, journal)?,
+            Some(_) => Self::fresh(journal, env, None)?,
+            None => Self::from_flags(options.session(), env, journal)?,
         };
         Ok((plan, search))
     }
 
-    fn from_flags(cli: &Cli, env: &Env, journal: Journal) -> Result<Self, String> {
+    fn from_flags(choice: &SessionChoice, env: &Env, journal: Journal) -> Result<Self, String> {
         let cwd = env.cwd.to_string_lossy().into_owned();
-        let id = if let Some(id) = &cli.resume {
-            if !journal.has_session(id).map_err(store_error)? {
-                return Err(format!("No conversation found with session ID: {id}"));
+        let id = match choice {
+            SessionChoice::Resume(id) => {
+                if !journal.has_session(id).map_err(store_error)? {
+                    return Err(format!("No conversation found with session ID: {id}"));
+                }
+                id.clone()
             }
-            id.clone()
-        } else if cli.continue_session {
-            journal
+            SessionChoice::Continue => journal
                 .latest_session(&cwd)
                 .map_err(store_error)?
-                .ok_or("No conversation found to continue")?
-        } else {
-            return Self::fresh(journal, env, cli.session_id.as_deref());
+                .ok_or("No conversation found to continue")?,
+            SessionChoice::New(id) => return Self::fresh(journal, env, id.as_deref()),
         };
         let rows = journal.messages(&id).map_err(store_error)?;
         let edits = journal.context_edits(&id).map_err(store_error)?;

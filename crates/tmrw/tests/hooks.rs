@@ -11,7 +11,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use tmrw::cli::Cli;
-use tmrw::headless::{Env, run};
+use tmrw::headless::{Env, run_cli as run};
 use tmrw_provider::{
     Capabilities, ContentBlock, ErrorKind, Message, Provider, ProviderError, Request, Role,
     SharedMessage, StopReason, StreamEvent, Usage,
@@ -137,7 +137,7 @@ impl Project {
         .expect("the test arguments parse");
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = run(
-            &cli,
+            cli,
             Env {
                 cwd: self.work(),
                 journal: self.dir.path().join("data/journal.db"),

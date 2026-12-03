@@ -12,7 +12,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use tmrw::cli::Cli;
-use tmrw::headless::{Env, run};
+use tmrw::headless::{Env, run_cli as run};
 use tmrw_provider::{
     ContentBlock, Message, Provider, ProviderError, Request, Role, StopReason, StreamEvent, Usage,
 };
@@ -124,7 +124,7 @@ impl Project {
         .unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         run(
-            &cli,
+            cli,
             Env {
                 cwd: self.work(),
                 journal: self.dir.path().join("data").join("journal.db"),

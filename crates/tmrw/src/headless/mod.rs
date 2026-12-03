@@ -118,9 +118,10 @@ use tmrw_provider::{ContentBlock, Provider, Usage};
 use tmrw_tools::Expansion;
 use tokio::sync::mpsc;
 
-use crate::cli::{Cli, InputFormat, OutputFormat};
+use crate::cli::{Cli, OutputFormat};
+use crate::options::RunOptions;
 use crate::session::{
-    Audience, Connection, Ending, Harness, SessionInfo, SessionPlan, Started, Startup, is_uuid,
+    Audience, Connection, Ending, Harness, SessionInfo, SessionPlan, Started, Startup,
 };
 use input::{Prompts, Request};
 use limits::Budget;
@@ -131,23 +132,34 @@ use turn::Turn;
 pub use crate::session::Env;
 pub use input::Stdin;
 
+/// [`run`] with the options of a parsed command line; options that do not hold are an error.
+pub async fn run_cli(
+    cli: Cli,
+    env: Env,
+    provider: Arc<dyn Provider>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> i32 {
+    match RunOptions::from_cli(cli) {
+        Ok(options) => run(&options, env, provider, out, err).await,
+        Err(message) => fail(err, &message).unwrap_or(1),
+    }
+}
+
 /// Runs the prompts and returns the exit code: 0 on success, 1 on any error, as `claude -p`.
 pub async fn run(
-    cli: &Cli,
+    options: &RunOptions,
     mut env: Env,
     provider: Arc<dyn Provider>,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> i32 {
     let started = Instant::now();
-    if let Err(message) = check_args(cli) {
-        return fail(err, &message).unwrap_or(1);
-    }
-    let (first, prompts) = match Prompts::open(cli, env.stdin.take(), out).await {
+    let (first, prompts) = match Prompts::open(options, env.stdin.take(), out).await {
         Ok(opened) => opened,
         Err(message) => return fail(err, &message).unwrap_or(1),
     };
-    let plan = match SessionPlan::resolve(cli, &env) {
+    let plan = match SessionPlan::resolve(options, &env) {
         Ok(plan) => plan,
         Err(message) => return fail(err, &message).unwrap_or(1),
     };
@@ -155,7 +167,7 @@ pub async fn run(
     env.trust = crate::trust::Folder::new(&env.cwd, &env.vars).headless();
     // `claude -p` waits for the MCP servers it starts with: the run begins when they have answered.
     let session = Harness::start(
-        cli,
+        options,
         env,
         plan,
         provider,
@@ -178,7 +190,7 @@ pub async fn run(
         mut warnings,
         progress,
     } = session;
-    let turns = Turns::new(cli, &info);
+    let turns = Turns::new(options, &info);
     if let Some(budget) = &turns.budget
         && !budget.priced()
     {
@@ -200,7 +212,7 @@ pub async fn run(
             };
             // Ctrl-C ends the run through the same way out: `SessionEnd` hooks, MCP servers.
             tokio::select! {
-                code = drive(cli, &harness, &info, connection, job, out, err) => code.unwrap_or(1),
+                code = drive(options, &harness, &info, connection, job, out, err) => code.unwrap_or(1),
                 _ = tokio::signal::ctrl_c() => 130,
             }
         }
@@ -227,7 +239,7 @@ fn show_warnings(err: &mut impl Write, warnings: &[String]) -> io::Result<()> {
 }
 
 async fn drive(
-    cli: &Cli,
+    options: &RunOptions,
     harness: &Harness,
     info: &SessionInfo,
     connection: Connection,
@@ -254,10 +266,10 @@ async fn drive(
     // One turn per prompt, the next one read from stdin once the previous one has ended; the
     // first turn that fails ends the run.
     while let Some(request) = next.take() {
-        if cli.replay_user_messages {
+        if options.replay_user_messages() {
             emit(out, &output::replay(&info.id, &request.line))?;
         }
-        let expansion = match cli.disable_slash_commands {
+        let expansion = match options.disable_slash_commands() {
             true => Expansion::Prompt(request.input.text),
             false => harness.expand(&request.input.text, &info.id).await,
         };
@@ -333,18 +345,18 @@ struct Turns {
 }
 
 impl Turns {
-    fn new(cli: &Cli, info: &SessionInfo) -> Self {
+    fn new(options: &RunOptions, info: &SessionInfo) -> Self {
         Self {
-            format: cli.output_format,
+            format: options.output_format(),
             session_id: info.id.clone(),
             model: info.model.clone(),
-            max_turns: cli.max_turns,
+            max_turns: options.max_turns(),
             reply: Reply::new(),
-            partial: cli.include_partial_messages.then(Partial::default),
-            budget: cli
-                .max_budget_usd
+            partial: options.include_partial_messages().then(Partial::default),
+            budget: options
+                .max_budget_usd()
                 .map(|limit| Budget::new(limit, &info.model)),
-            structured: cli.json_schema.is_some(),
+            structured: options.json_schema().is_some(),
         }
     }
 
@@ -668,45 +680,6 @@ impl Turns {
             }
         }
     }
-}
-
-/// Validates the options that do not depend on the input.
-fn check_args(cli: &Cli) -> Result<(), String> {
-    if cli.output_format == OutputFormat::StreamJson && !cli.verbose {
-        return Err("When using --print, --output-format=stream-json requires --verbose".into());
-    }
-    if cli.input_format == InputFormat::StreamJson && cli.output_format != OutputFormat::StreamJson
-    {
-        return Err("--input-format=stream-json requires output-format=stream-json.".into());
-    }
-    if cli.replay_user_messages
-        && (cli.input_format != InputFormat::StreamJson
-            || cli.output_format != OutputFormat::StreamJson)
-    {
-        return Err(
-            "--replay-user-messages requires both --input-format=stream-json and \
-             --output-format=stream-json."
-                .into(),
-        );
-    }
-    if cli.include_partial_messages && cli.output_format != OutputFormat::StreamJson {
-        return Err(
-            "--include-partial-messages requires --print and --output-format=stream-json.".into(),
-        );
-    }
-    if let Some(id) = &cli.session_id {
-        if !is_uuid(id) {
-            return Err("Invalid session ID. Must be a valid UUID.".into());
-        }
-        if cli.resume.is_some() || cli.continue_session {
-            return Err(
-                "--session-id can only be used with --continue or --resume if --fork-session \
-                 is also specified."
-                    .into(),
-            );
-        }
-    }
-    Ok(())
 }
 
 fn emit(out: &mut impl Write, value: &Value) -> io::Result<()> {

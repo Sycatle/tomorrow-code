@@ -9,6 +9,7 @@ use tmrw::cli::{Cli, Command, InputFormat, LoginProvider};
 use tmrw::headless::{self, Env, Stdin};
 use tmrw::interactive;
 use tmrw::login::LoginSettings;
+use tmrw::options::RunOptions;
 use tmrw::session::Preflight;
 use tmrw::{doctor, settings};
 use tmrw_config::{Probe, Schema, SettingsStore};
@@ -166,7 +167,14 @@ async fn run() -> ExitCode {
 
 /// A session: `-p`, or the terminal client.
 async fn session(cli: Cli) -> ExitCode {
-    if !cli.print && (!io::stdin().is_terminal() || !io::stdout().is_terminal()) {
+    let options = match RunOptions::from_cli(cli) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("Error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if !options.print() && (!io::stdin().is_terminal() || !io::stdout().is_terminal()) {
         eprintln!(
             "Error: the interactive mode needs a terminal. Use -p to run a prompt without one."
         );
@@ -175,8 +183,8 @@ async fn session(cli: Cli) -> ExitCode {
     // A text prompt is read whole before anything else is set up, as it always was: the process
     // holds little while it waits for it. A `stream-json` client writes as the turns go, so its
     // lines are read when the run asks.
-    let stdin = match cli.prompt {
-        None if cli.print && !io::stdin().is_terminal() => match cli.input_format {
+    let stdin = match options.prompt() {
+        None if options.print() && !io::stdin().is_terminal() => match options.input_format() {
             InputFormat::Text => {
                 let mut input = String::new();
                 io::stdin()
@@ -188,39 +196,42 @@ async fn session(cli: Cli) -> ExitCode {
         },
         _ => None,
     };
-    let (env, provider, preflight) = match wire(&cli, stdin) {
+    let (env, provider, preflight) = match wire(&options, stdin) {
         Ok(wired) => wired,
         Err(message) => {
             eprintln!("Error: {message}");
             return ExitCode::FAILURE;
         }
     };
-    if !cli.print {
-        return ExitCode::from(interactive::run(&cli, env, provider, preflight).await as u8);
+    if !options.print() {
+        return ExitCode::from(interactive::run(&options, env, provider, preflight).await as u8);
     }
     // `-p` has nothing to show before it, so it waits for the answer, as it always did.
     for warning in preflight.await {
         eprintln!("Warning: {warning}");
     }
-    let code = headless::run(&cli, env, provider, &mut io::stdout(), &mut io::stderr()).await;
+    let code = headless::run(&options, env, provider, &mut io::stdout(), &mut io::stderr()).await;
     ExitCode::from(code as u8)
 }
 
 /// The provider the model asks for, the environment of a session in this process, and what the
 /// provider has to say about the model once asked (which may take a while: no client waits for it
 /// unless it has nothing else to do).
-fn wire(cli: &Cli, stdin: Option<Stdin>) -> Result<(Env, Arc<dyn Provider>, Preflight), String> {
+fn wire(
+    options: &RunOptions,
+    stdin: Option<Stdin>,
+) -> Result<(Env, Arc<dyn Provider>, Preflight), String> {
     let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
     let cwd = std::env::current_dir().unwrap_or_default();
     for warning in tmrw_config::Config::load(&cwd, dirs.config()).warnings() {
         eprintln!("Warning: {warning}");
     }
-    let model = cli.model_name();
-    let fallbacks = cli.fallback_models()?;
+    let model = options.model().to_owned();
+    let fallbacks = options.fallback_models().to_vec();
     let vars: std::collections::HashMap<String, String> = std::env::vars().collect();
     // The model decides the provider, unless `--provider` says otherwise.
-    let provider = cli
-        .provider
+    let provider = options
+        .provider()
         .map_or_else(|| tmrw_provider::route(&model), LoginProvider::name);
     let mut local = false;
     let mut preflight: Preflight = Box::pin(async { Vec::new() });
@@ -235,7 +246,7 @@ fn wire(cli: &Cli, stdin: Option<Stdin>) -> Result<(Env, Arc<dyn Provider>, Pref
         name => {
             let plan = accounts::plan(
                 name,
-                cli.account.as_deref(),
+                options.account(),
                 &cwd,
                 &accounts::Paths::from_env(&dirs),
             )?;

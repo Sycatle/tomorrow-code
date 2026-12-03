@@ -21,7 +21,7 @@ use tmrw_provider::{AuthStore, Message, Provider};
 use tmrw_tui::{App, FileIndex, Header, Level, PermissionControl, TrustAnswer, Update};
 use tokio::sync::{mpsc, watch};
 
-use crate::cli::Cli;
+use crate::options::RunOptions;
 use crate::login::{LoginSettings, ScreenLogin};
 use crate::session::{
     Audience, Connection, Ending, Env, Harness, Interface, Permissions, Preflight, Progress,
@@ -58,7 +58,7 @@ impl PermissionControl for Controls {
 /// Runs the terminal client until the user quits and returns the exit code. `preflight` is what
 /// the provider can tell about the model once it has been asked: it is awaited beside the screen.
 pub async fn run(
-    cli: &Cli,
+    options: &RunOptions,
     mut env: Env,
     provider: Arc<dyn Provider>,
     preflight: Preflight,
@@ -85,7 +85,7 @@ pub async fn run(
         }
     };
     // `-r` without a session of the journal opens the list to pick one from.
-    let (plan, search) = match SessionPlan::resolve_or_pick(cli, &env) {
+    let (plan, search) = match SessionPlan::resolve_or_pick(options, &env) {
         Ok(planned) => planned,
         Err(message) => {
             eprintln!("Error: {message}");
@@ -109,7 +109,7 @@ pub async fn run(
     let interface = Interface::load(&env.vars, &cwd, own.as_ref(), &env.trust);
     let login_settings = LoginSettings::load(&env.vars);
     let started = Harness::start(
-        cli,
+        options,
         env,
         plan,
         provider,
@@ -185,7 +185,7 @@ pub async fn run(
         }
     }
     let reporter = tokio::spawn(report(progress, preflight, updates));
-    let result = tmrw_tui::run(app, commands, events, news, cli.prompt.clone()).await;
+    let result = tmrw_tui::run(app, commands, events, news, options.prompt().map(str::to_owned)).await;
     reporter.abort();
     if let Some(error) = harness.journal_error() {
         eprintln!("Warning: the journal stopped recording: {error}");

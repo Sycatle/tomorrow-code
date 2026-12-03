@@ -9,7 +9,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use serde_json::Value;
 use tmrw::cli::{Cli, Command};
-use tmrw::headless::{Env, run};
+use tmrw::headless::{Env, run_cli as run};
 use tmrw_provider::{
     CacheMode, Capabilities, ContentBlock, Message, Provider, ProviderError, Request, Role,
     StopReason, StreamEvent, Usage,
@@ -90,7 +90,7 @@ impl Project {
             local: false,
             trust: Default::default(),
         };
-        let code = run(&cli, env, self.provider.clone(), &mut out, &mut err).await;
+        let code = run(cli, env, self.provider.clone(), &mut out, &mut err).await;
         let init = String::from_utf8(out)
             .unwrap()
             .lines()

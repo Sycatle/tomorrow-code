@@ -10,6 +10,7 @@ use futures::StreamExt;
 use futures::stream::{self, BoxStream};
 use serde_json::json;
 use tmrw::cli::Cli;
+use tmrw::options::RunOptions;
 use tmrw::session::{
     Audience, Connection, Env, Harness, Progress, SessionInfo, SessionPlan, Started, Startup,
 };
@@ -175,7 +176,8 @@ impl Sandbox {
             local: false,
             trust: Default::default(),
         };
-        let plan = SessionPlan::resolve(&cli, &env)?;
+        let options = RunOptions::from_cli(cli)?;
+        let plan = SessionPlan::resolve(&options, &env)?;
         let past = plan.past();
         let Started {
             harness,
@@ -183,7 +185,7 @@ impl Sandbox {
             info,
             progress,
             ..
-        } = Harness::start(&cli, env, plan, provider.clone(), audience, startup)
+        } = Harness::start(&options, env, plan, provider.clone(), audience, startup)
             .await
             .map_err(|failure| failure.message)?;
         Ok(Live {
@@ -433,7 +435,7 @@ async fn the_plan_gives_the_id_and_the_past_before_anything_starts() {
         local: false,
         trust: Default::default(),
     };
-    let plan = SessionPlan::resolve(&cli, &env).unwrap();
+    let plan = SessionPlan::resolve(&RunOptions::from_cli(cli).unwrap(), &env).unwrap();
 
     assert_eq!(plan.id(), info.id);
     assert_eq!(plan.past().len(), 2);

@@ -61,7 +61,8 @@ use tmrw_tools::{
 use tmrw_tui::{Level, McpServers, SessionHost, Shell, SlashCommands, Update};
 use tokio::sync::{mpsc, watch};
 
-use crate::cli::{Cli, LoginProvider, PermissionMode, PermissionPrompts};
+use crate::cli::{LoginProvider, PermissionMode, PermissionPrompts};
+use crate::options::RunOptions;
 use commands::SessionCommands;
 use hooks::{HookLog, HookSources, ToolHooks};
 pub use interface::Interface;
@@ -178,7 +179,7 @@ impl Harness {
     /// # Errors
     /// A message for the user: the journal, the MCP config or the sandbox cannot be used.
     pub async fn start(
-        cli: &Cli,
+        options: &RunOptions,
         env: Env,
         plan: SessionPlan,
         provider: Arc<dyn Provider>,
@@ -186,7 +187,7 @@ impl Harness {
         startup: Startup,
     ) -> Result<Started, StartFailure> {
         let mut warnings = Vec::new();
-        match Self::assemble(cli, env, plan, provider, audience, startup, &mut warnings).await {
+        match Self::assemble(options, env, plan, provider, audience, startup, &mut warnings).await {
             Ok(mut started) => {
                 started.warnings = warnings;
                 Ok(started)
@@ -196,7 +197,7 @@ impl Harness {
     }
 
     async fn assemble(
-        cli: &Cli,
+        options: &RunOptions,
         env: Env,
         plan: SessionPlan,
         provider: Arc<dyn Provider>,
@@ -206,7 +207,7 @@ impl Harness {
     ) -> Result<Started, String> {
         let cwd = env.cwd.to_string_lossy().into_owned();
         let opening = plan.opening();
-        let output = match &cli.json_schema {
+        let output = match options.json_schema() {
             Some(schema) => Some(structured_output(schema, &env.cwd)?),
             None => None,
         };
@@ -216,23 +217,23 @@ impl Harness {
         let session_id = opened.id;
         let writer = opened.writer;
 
-        let model = cli.model_name();
-        let provider_name = cli
-            .provider
+        let model = options.model().to_owned();
+        let provider_name = options
+            .provider()
             .map_or_else(|| tmrw_provider::route(&model), |chosen| chosen.name());
         let permissions = Permissions::new(
-            cli.mode(),
-            &cli.allowed_tools,
-            &cli.disallowed_tools,
-            &cli.add_dir,
+            options.mode(),
+            &options.allowed_tools(),
+            &options.disallowed_tools(),
+            &options.add_dir(),
             &env,
             audience,
         );
-        if cli.allow_dangerously_skip_permissions {
+        if options.offer_bypass() {
             permissions.offer_bypass();
         }
         // A resumed session goes on in the mode it was left in, unless the command line names one.
-        if let Some(left) = left_mode.filter(|_| cli.mode().is_none()) {
+        if let Some(left) = left_mode.filter(|_| options.mode().is_none()) {
             permissions.restore(left);
         }
         permissions.record_in(mode_record::ModeRecord::new(
@@ -272,7 +273,7 @@ impl Harness {
                 tmrw_dir: tmrw_dir.as_deref(),
                 root: &project_root,
                 cwd: &env.cwd,
-                dirs: &cli.plugin_dir,
+                dirs: &options.plugin_dir(),
             },
             &env.trust,
             warnings,
@@ -289,8 +290,8 @@ impl Harness {
         );
         // The folders of `--add-dir` that exist: their skills load, and their instruction files
         // with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, as in Claude Code.
-        let added = cli
-            .add_dir
+        let added = options
+            .add_dir()
             .iter()
             .map(|dir| env.cwd.join(dir))
             .filter(|dir| dir.is_dir())
@@ -299,21 +300,20 @@ impl Harness {
             .with_added(&added)
             .with_plugins(plugins.parts(warnings));
         let mut extensions = subagents::Extensions::load(&roots);
-        if let Some(agents) = &cli.agents {
-            warnings.extend(extensions.add_cli_agents(agents, &env.cwd, cli.print));
+        if let Some(agents) = options.agents() {
+            warnings.extend(extensions.add_cli_agents(agents, &env.cwd, options.print()));
         }
-        let main_agent = cli
-            .agent
-            .as_deref()
+        let main_agent = options
+            .agent()
             .map(|name| main_agent::MainAgent::pick(&extensions.agents, name))
             .transpose()?;
         // The agent's model, unless `--model` names one.
-        let model = match (&cli.model, &main_agent) {
-            (None, Some(agent)) => agent.model(&model).unwrap_or(model),
+        let model = match (options.model_chosen(), &main_agent) {
+            (false, Some(agent)) => agent.model(&model).unwrap_or(model),
             _ => model,
         };
         // `--disable-slash-commands` turns every skill and command off, as in Claude Code.
-        if cli.disable_slash_commands {
+        if options.disable_slash_commands() {
             extensions.skills = Skills::default();
         }
         extensions.skills = std::mem::take(&mut extensions.skills)
@@ -363,8 +363,8 @@ impl Harness {
         warnings.extend(instructions.warnings().iter().cloned());
         // A headless run in `stream-json` prints hook runs.
         let hook_log = (audience == Audience::Headless
-            && cli.output_format == crate::cli::OutputFormat::StreamJson)
-            .then(|| Arc::new(HookLog::new(cli.include_hook_events)));
+            && options.output_format() == crate::cli::OutputFormat::StreamJson)
+            .then(|| Arc::new(HookLog::new(options.include_hook_events())));
         let judge = judge::HookJudge::new(provider.clone(), model.clone());
         // The hooks of the project's skills and agents run once the person trusts the folder.
         let held_back = if !env.trust.trusts_all() {
@@ -442,8 +442,8 @@ impl Harness {
         let lsp = tmrw_tools::Lsp::new(env.cwd.clone(), env.vars.clone(), lsp_servers, warnings);
         let lsp_diagnostics = lsp.as_ref().map(tmrw_tools::Lsp::diagnostics);
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
-        settings.config = cli.mcp_config.clone();
-        settings.strict = cli.strict_mcp_config;
+        settings.config = options.mcp_config().to_vec();
+        settings.strict = options.strict_mcp_config();
         settings.roots = permissions.mcp_roots();
         settings.connect_on_use = true;
         settings.plugins = plugins.mcp_servers(warnings);
@@ -456,15 +456,15 @@ impl Harness {
         }
         warnings.extend(mcp_warnings);
         // Only a client without a person at the screen hands the questions to a tool.
-        if let Some(name) = &cli.permission_prompt_tool
+        if let Some(name) = options.permission_prompt_tool()
             && audience == Audience::Headless
-            && cli.permission_prompts == PermissionPrompts::Host
+            && options.permission_prompts() == PermissionPrompts::Host
         {
             let tool = services.mcp_tool(name, "--permission-prompt-tool")?;
             permissions.delegate(PromptTool::new(tool));
         }
         // What `/model` changes beside the core: the profile of the model in use.
-        let profiles = ProfileRule::new(cli.provider.map(LoginProvider::name), env.local);
+        let profiles = ProfileRule::new(options.provider().map(LoginProvider::name), env.local);
         let active = ActiveModel::new(profiles, model.clone());
         // The judge of the gray zone: only the user's own `tmrw.jsonc` sets it (#73). Its small
         // model follows the model in use; its opinions go to the journal.
@@ -600,7 +600,7 @@ impl Harness {
             permissions.clone(),
             style.clone(),
         );
-        let selection = ToolSelection::new(cli.tools.as_deref(), &cli.disallowed_tools);
+        let selection = ToolSelection::new(options.tools(), options.disallowed_tools());
         let deferred = services.deferred();
         let offered = selection.clone();
         let reminders: ReminderFactory = Arc::new(move |id: &SessionId, past: &[Recalled]| {
@@ -639,17 +639,17 @@ impl Harness {
         let framing = Arc::new(Framing {
             profiles,
             system: SystemPrompt::new(
-                cli.system_prompt.clone().or_else(|| {
+                options.system_prompt().map(str::to_owned).or_else(|| {
                     let agent = main_agent.as_ref()?;
                     Some(agent.prompt(config_dir.as_deref(), &env.cwd))
                 }),
                 &cwd,
-                [cli.append_system_prompt.clone(), services.note()]
+                [options.append_system_prompt().map(str::to_owned), services.note()]
                     .into_iter()
                     .flatten()
                     .collect(),
             ),
-            effort: cli.effort,
+            effort: options.effort(),
         });
         let tools = subagents::registry(
             &env.cwd,
@@ -663,14 +663,14 @@ impl Harness {
             subagents::Target {
                 provider: provider.clone(),
                 active: active.clone(),
-                effort: cli.effort,
+                effort: options.effort(),
                 defaults: subagent_defaults,
                 framing: framing.clone(),
                 context: context.clone(),
                 environment: environment.clone(),
                 selection,
                 main_agent,
-                max_turns: cli.max_turns,
+                max_turns: options.max_turns(),
                 judge,
                 output,
                 disabled,
@@ -698,7 +698,7 @@ impl Harness {
                 context,
                 environment,
                 journal: Arc::new(writer.clone()),
-                max_turns: cli.max_turns,
+                max_turns: options.max_turns(),
                 tool_output,
                 context_policy,
                 reminders,
@@ -713,7 +713,7 @@ impl Harness {
             account: env.account.clone(),
             permissions: permissions.clone(),
             provider: provider_name,
-            chosen: cli.provider.is_some(),
+            chosen: options.provider().is_some(),
             active,
             boards,
             shells: services.shells(),
