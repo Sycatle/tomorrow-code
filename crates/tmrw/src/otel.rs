@@ -100,6 +100,7 @@ struct Metrics {
     commits: Counter<u64>,
     pull_requests: Counter<u64>,
     decisions: Counter<u64>,
+    lines: Counter<u64>,
 }
 
 /// The observer of one session's events.
@@ -111,6 +112,8 @@ pub struct Otel {
     tracer: SdkTracer,
     metrics: Metrics,
     console: bool,
+    console_metrics: bool,
+    console_traces: bool,
     prompts: bool,
     tool_details: bool,
     attributes: Vec<KeyValue>,
@@ -172,6 +175,7 @@ impl Otel {
             commits: counter("commit.count"),
             pull_requests: counter("pull_request.count"),
             decisions: counter("code_edit_tool.decision"),
+            lines: counter("lines_of_code.count"),
         };
         let mut attributes = vec![KeyValue::new("session.id", session_id.to_string())];
         if flag("OTEL_METRICS_INCLUDE_VERSION") {
@@ -181,6 +185,8 @@ impl Otel {
             logger: loggers.logger("com.anthropic.claude_code.events"),
             tracer: tracers.tracer("com.anthropic.claude_code.tracing"),
             console: log_sinks.console,
+            console_metrics: metric_sinks.console,
+            console_traces: trace_sinks.console,
             prompts: flag("OTEL_LOG_USER_PROMPTS"),
             tool_details: flag("OTEL_LOG_TOOL_DETAILS"),
             meters,
@@ -193,7 +199,6 @@ impl Otel {
             turn: None,
             calls: HashMap::new(),
         };
-        let _ = (metric_sinks.console, trace_sinks.any());
         otel.metrics.sessions.add(1, &otel.attributes);
         Some(otel)
     }
@@ -218,6 +223,7 @@ impl Otel {
                     attributes.push(KeyValue::new("type", kind));
                     attributes.push(KeyValue::new("model", self.model.clone()));
                     self.metrics.tokens.add(count, &attributes);
+                    self.console_metric("token.usage", count as f64, &attributes);
                 }
                 self.log(
                     "api_request",
@@ -244,6 +250,7 @@ impl Otel {
                     let mut attributes = self.attributes.clone();
                     attributes.push(KeyValue::new("model", self.model.clone()));
                     self.metrics.cost.add(delta, &attributes);
+                    self.console_metric("cost.usage", delta, &attributes);
                 }
                 self.spent = cost.spent_usd();
             }
@@ -291,11 +298,31 @@ impl Otel {
             attributes.push(KeyValue::new("tool_name", name.to_string()));
             attributes.push(KeyValue::new("decision", "accept"));
             self.metrics.decisions.add(1, &attributes);
+            self.console_metric("code_edit_tool.decision", 1.0, &attributes);
+            let (added, removed) = Self::line_counts(name, input);
+            for (kind, count) in [("added", added), ("removed", removed)] {
+                if count > 0 {
+                    let mut attributes = self.attributes.clone();
+                    attributes.push(KeyValue::new("type", kind));
+                    self.metrics.lines.add(count, &attributes);
+                    self.console_metric("lines_of_code.count", count as f64, &attributes);
+                }
+            }
         }
         let duration = started.elapsed();
         let mut span = self.tracer.start(format!("{PREFIX}.tool.{name}"));
         span.set_attribute(KeyValue::new("tool_name", name.to_string()));
         span.end();
+        if self.console_traces {
+            eprintln!(
+                "{}",
+                serde_json::json!({
+                    "span.name": format!("{PREFIX}.tool.{name}"),
+                    "attributes": { "tool_name": name },
+                    "duration_ms": started.elapsed().as_millis() as u64,
+                })
+            );
+        }
         let mut fields = vec![
             ("tool_name", AnyValue::from(name.to_string())),
             ("success", AnyValue::Boolean(!failed)),
@@ -324,6 +351,36 @@ impl Otel {
                 ("prompt", AnyValue::from(shown)),
             ],
         );
+    }
+
+    /// Lines added and removed by an edit-like tool call, from its input.
+    fn line_counts(name: &str, input: &serde_json::Value) -> (u64, u64) {
+        let lines = |key: &str| {
+            input
+                .get(key)
+                .and_then(|value| value.as_str())
+                .map_or(0, |text| text.lines().count() as u64)
+        };
+        match name {
+            "Write" => (lines("content"), 0),
+            "Edit" | "MultiEdit" => (lines("new_string"), lines("old_string")),
+            "NotebookEdit" => (lines("new_source"), 0),
+            _ => (0, 0),
+        }
+    }
+
+    /// One metric data point on stderr, for `OTEL_METRICS_EXPORTER=console`.
+    fn console_metric(&self, name: &str, value: f64, attributes: &[KeyValue]) {
+        if self.console_metrics {
+            let object: serde_json::Map<String, serde_json::Value> = attributes
+                .iter()
+                .map(|kv| (kv.key.to_string(), serde_json::Value::String(kv.value.to_string())))
+                .collect();
+            eprintln!(
+                "{}",
+                serde_json::json!({ "metric": format!("{PREFIX}.{name}"), "value": value, "attributes": object })
+            );
+        }
     }
 
     fn log(&self, name: &'static str, fields: Vec<(&'static str, AnyValue)>) {
