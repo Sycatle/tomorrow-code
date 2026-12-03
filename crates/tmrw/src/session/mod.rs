@@ -368,6 +368,7 @@ impl Harness {
             .into_iter()
             .chain(home.as_ref().map(|home| home.join(".agents")))
             .chain(config_dir.clone())
+            .chain(foreign_dirs(&env.vars, home.as_deref()))
             .filter(|_| discovery.discovers())
             .collect::<Vec<_>>();
         // What `--bare` and `--safe-mode` leave the extensions: the folders found, the plugins of
@@ -1804,4 +1805,15 @@ fn link_ticket(env: &Env, session_id: &str, ticket: &str) -> Option<tmrw_core::T
         objective: None,
     });
     budget
+}
+
+/// The read-only folders of the other tools, below every folder of tmrw's and Claude Code's:
+/// `$CODEX_HOME` (else `~/.codex`) and opencode's `$XDG_CONFIG_HOME/opencode` (else `~/.config/opencode`).
+fn foreign_dirs(vars: &HashMap<String, String>, home: Option<&Path>) -> Vec<PathBuf> {
+    let set = |name: &str| vars.get(name).filter(|dir| !dir.is_empty()).map(PathBuf::from);
+    let codex = set("CODEX_HOME").or_else(|| home.map(|home| home.join(".codex")));
+    let opencode = set("XDG_CONFIG_HOME")
+        .or_else(|| home.map(|home| home.join(".config")))
+        .map(|dir| dir.join("opencode"));
+    codex.into_iter().chain(opencode).collect()
 }
