@@ -110,7 +110,7 @@ impl DaemonBackend {
         self.jobs.list().into_iter().find(|card| card.id == id)
     }
 
-    fn spawn(&self, project: &str, text: String, model: Option<String>) -> Result<Reply, Rejected> {
+    fn spawn(&self, project: &str, text: String, args: Vec<String>) -> Result<Reply, Rejected> {
         let cwd = PathBuf::from(project);
         if !cwd.is_dir() {
             return Err(Rejected::new(format!("{project} is not a folder")));
@@ -121,9 +121,7 @@ impl DaemonBackend {
             name: None,
             cwd,
             exe: std::env::current_exe().unwrap_or_default(),
-            args: model
-                .map(|model| vec!["--model".to_owned(), model])
-                .unwrap_or_default(),
+            args,
             prompt: Some(text).filter(|text| !text.trim().is_empty()),
             env: std::env::vars()
                 .filter(|(name, _)| name != "TMRW_JOB_ID")
@@ -177,13 +175,23 @@ impl Backend for DaemonBackend {
     async fn execute(&self, command: Command) -> Result<Option<Reply>, Rejected> {
         let exe = || std::env::current_exe().unwrap_or_default();
         match command {
-            Command::StartSession { session } => self
-                .spawn(&session.project, session.text, session.model)
-                .map(Some),
+            Command::StartSession { session } => {
+                let mut args = Vec::new();
+                if let Some(model) = session.model {
+                    args.push(format!("--model={model}"));
+                }
+                if let Some(effort) = session.effort {
+                    args.push(format!("--effort={effort}"));
+                }
+                if let Some(cents) = session.budget_cents.filter(|cents| *cents > 0) {
+                    args.push(format!("--max-budget-usd={:.2}", cents as f64 / 100.0));
+                }
+                self.spawn(&session.project, session.text, args).map(Some)
+            }
             Command::Intent {
                 text,
                 project: Some(project),
-            } => self.spawn(&project, text, None).map(Some),
+            } => self.spawn(&project, text, Vec::new()).map(Some),
             Command::Intent { project: None, .. } => Ok(Some(Reply::AskProject)),
             Command::Session {
                 session,

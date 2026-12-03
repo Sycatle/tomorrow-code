@@ -89,6 +89,14 @@ pub(crate) fn rows(app: &App, width: usize) -> Vec<Line<'static>> {
             dim,
         ));
     }
+    if let Some(cost) = app.tree_cost()
+        && let (Some(limit), Some(percent)) = (cost.limit_usd(), cost.percent())
+    {
+        rows.push(Line::styled(
+            fit(&format!("${:.2}/${limit:.2} {percent}%", cost.spent_usd())),
+            dim,
+        ));
+    }
     if !app.quota().is_empty() {
         section(&mut rows, words::side::account(lang));
         for pace in app.quota() {

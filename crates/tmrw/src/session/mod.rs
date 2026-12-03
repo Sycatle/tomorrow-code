@@ -1240,7 +1240,9 @@ impl Harness {
                 signals: tmrw_jev(&judge_vars),
                 budget_usd: match (audience, &tmrw_dir) {
                     (Audience::Terminal, Some(dir)) => {
-                        crate::settings::session_budget(&env.cwd, dir, None)
+                        options
+                            .max_budget_usd()
+                            .or_else(|| crate::settings::session_budget(&env.cwd, dir, None))
                     }
                     _ => None,
                 },
