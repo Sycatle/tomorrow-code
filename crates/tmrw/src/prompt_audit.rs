@@ -32,7 +32,9 @@ impl PromptAudit {
             .map(str::trim)
             .filter(|target| !target.is_empty())
             .map(|target| match target.strip_prefix("~/") {
-                Some(rest) => home.as_ref().map_or_else(|| cwd.join(target), |h| h.join(rest)),
+                Some(rest) => home
+                    .as_ref()
+                    .map_or_else(|| cwd.join(target), |h| h.join(rest)),
                 None => cwd.join(target),
             });
         Self {
@@ -54,7 +56,12 @@ impl PromptAudit {
             }
         } else {
             for dir in self.cwd.ancestors() {
-                for name in ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md"] {
+                for name in [
+                    "CLAUDE.md",
+                    "CLAUDE.local.md",
+                    "AGENTS.md",
+                    ".claude/CLAUDE.md",
+                ] {
                     files.push(dir.join(name));
                 }
             }
@@ -82,7 +89,12 @@ impl PromptAudit {
                 let _ = writeln!(facts, "- {}: unreadable", file.display());
                 continue;
             };
-            let _ = writeln!(facts, "- {}: {} lines", file.display(), text.lines().count());
+            let _ = writeln!(
+                facts,
+                "- {}: {} lines",
+                file.display(),
+                text.lines().count()
+            );
             for import in self.imports(&file, &text) {
                 if !import.is_file() {
                     let _ = writeln!(facts, "  - import not found: {}", import.display());
@@ -115,7 +127,10 @@ impl PromptAudit {
             .filter_map(|word| word.strip_prefix('@'))
             .filter(|path| path.contains('/') || path.contains('.'))
             .map(|path| match path.strip_prefix("~/") {
-                Some(rest) => self.home.as_ref().map_or_else(|| base.join(path), |h| h.join(rest)),
+                Some(rest) => self
+                    .home
+                    .as_ref()
+                    .map_or_else(|| base.join(path), |h| h.join(rest)),
                 None => base.join(path),
             })
             .collect()

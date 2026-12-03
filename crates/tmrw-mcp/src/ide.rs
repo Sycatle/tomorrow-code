@@ -49,9 +49,7 @@ impl Ide {
 
     /// Whether `cwd` is inside one of the folders the IDE has open.
     pub fn holds(&self, cwd: &Path) -> bool {
-        self.workspaces
-            .iter()
-            .any(|folder| cwd.starts_with(folder))
+        self.workspaces.iter().any(|folder| cwd.starts_with(folder))
     }
 
     /// The `mcpServers` entry that joins it.
@@ -123,8 +121,15 @@ impl Paths {
                 .map(|folder| folder.display().to_string())
                 .collect::<Vec<_>>()
                 .join(", ");
-            let here = if ide.holds(&self.cwd) { " (this folder)" } else { "" };
-            text.push_str(&format!("\n  {} on port {}{here}: {folders}", ide.name, ide.port));
+            let here = if ide.holds(&self.cwd) {
+                " (this folder)"
+            } else {
+                ""
+            };
+            text.push_str(&format!(
+                "\n  {} on port {}{here}: {folders}",
+                ide.name, ide.port
+            ));
         }
         match joined {
             Some(status) => text.push_str(&format!("\nServer `{SERVER}`: {status}.")),

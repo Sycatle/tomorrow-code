@@ -22,9 +22,7 @@ use crate::aside::Asides;
 use crate::checkout::{CheckoutWatch, Repository};
 use crate::context::{CachedTail, ContextBudget};
 use crate::cost::{BudgetStage, CostCounter, NOT_RUN, TicketBudget};
-use std::sync::atomic::{AtomicBool, Ordering};
 use crate::desk::Desk;
-use crate::parking::Parking;
 use crate::effort::EffortState;
 use crate::executor::{self, Delegation, ExecutorFactory};
 use crate::fork::ForkBase;
@@ -35,6 +33,7 @@ use crate::hooked::{
 use crate::narrative::PlanClock;
 use crate::outputs::{OutputRoom, ToolOutputs};
 use crate::pace::Pacer;
+use crate::parking::Parking;
 use crate::queue::{Delivery, PromptQueue, Sent};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
@@ -51,6 +50,7 @@ use crate::{
     ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace, ansi, interruption,
     masking,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const CHANNEL_CAPACITY: usize = 256;
 pub(crate) const MAX_TOKENS: u32 = 32_000;
@@ -345,15 +345,19 @@ impl Core {
         self.allowed.restrict(&mut tools);
         // Before the specs: a tool that joins in between is read at the first request.
         let specs_version = tools.deferred_version();
-        let parking = self.inbox.clone().zip(self.unattended.clone()).map(|(inbox, project)| {
-            Parking::new(
-                inbox,
-                project,
-                id.clone(),
-                event_tx.clone(),
-                command_tx.downgrade(),
-            )
-        });
+        let parking = self
+            .inbox
+            .clone()
+            .zip(self.unattended.clone())
+            .map(|(inbox, project)| {
+                Parking::new(
+                    inbox,
+                    project,
+                    id.clone(),
+                    event_tx.clone(),
+                    command_tx.downgrade(),
+                )
+            });
         let mut desk = Desk::new(id.clone(), event_tx.clone());
         if let Some(parking) = &parking {
             parking.resume();
@@ -2471,7 +2475,11 @@ impl Session {
     /// and journals its decision. It changes nothing yet.
     async fn route(&mut self) {
         self.decision = None;
-        let Some(journal) = self.journal.clone().filter(|_| self.router != RouterMode::Off) else {
+        let Some(journal) = self
+            .journal
+            .clone()
+            .filter(|_| self.router != RouterMode::Off)
+        else {
             return;
         };
         let efforts = self.provider.efforts(&self.model);

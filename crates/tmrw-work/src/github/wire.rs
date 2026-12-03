@@ -59,12 +59,18 @@ impl Client {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let response = request.send().await.map_err(|e| Error::Github(e.to_string()))?;
+        let response = request
+            .send()
+            .await
+            .map_err(|e| Error::Github(e.to_string()))?;
         let status = response.status();
         if !status.is_success() {
             return Err(Error::Github(format!("{url}: {status}")));
         }
-        let text = response.text().await.map_err(|e| Error::Github(e.to_string()))?;
+        let text = response
+            .text()
+            .await
+            .map_err(|e| Error::Github(e.to_string()))?;
         Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
     }
 
@@ -98,7 +104,10 @@ impl Client {
         if let Some((etag, _)) = self.cache.get(url) {
             request = request.header("if-none-match", etag);
         }
-        let response = request.send().await.map_err(|e| Error::Github(e.to_string()))?;
+        let response = request
+            .send()
+            .await
+            .map_err(|e| Error::Github(e.to_string()))?;
         let status = response.status();
         let header = |name: &str| {
             response
@@ -116,13 +125,18 @@ impl Client {
             && header("x-ratelimit-remaining").as_deref() == Some("0")
         {
             let reset = header("x-ratelimit-reset").unwrap_or_default();
-            return Err(Error::Github(format!("rate limit reached, resets at {reset}")));
+            return Err(Error::Github(format!(
+                "rate limit reached, resets at {reset}"
+            )));
         }
         if !status.is_success() {
             return Err(Error::Github(format!("{url}: {status}")));
         }
         let etag = header("etag");
-        let body = response.text().await.map_err(|e| Error::Github(e.to_string()))?;
+        let body = response
+            .text()
+            .await
+            .map_err(|e| Error::Github(e.to_string()))?;
         let items = match serde_json::from_str::<Value>(&body) {
             Ok(Value::Array(items)) => items,
             _ => return Err(Error::Github(format!("{url}: not a list"))),
@@ -193,7 +207,14 @@ fn closed_by(pulls: &[Value]) -> HashMap<u64, (String, i64)> {
         for pair in words.windows(2) {
             let keyword = matches!(
                 pair[0].trim_end_matches(':'),
-                "close" | "closes" | "closed" | "fix" | "fixes" | "fixed" | "resolve" | "resolves"
+                "close"
+                    | "closes"
+                    | "closed"
+                    | "fix"
+                    | "fixes"
+                    | "fixed"
+                    | "resolve"
+                    | "resolves"
                     | "resolved"
             );
             let number = pair[1]
@@ -283,7 +304,10 @@ fn parse_time(text: &str) -> Option<i64> {
     let (date, time) = text.split_once('T').unwrap_or((text, "00:00:00"));
     let mut d = date.split('-').map(|n| n.parse::<i64>());
     let (y, m, day) = (d.next()?.ok()?, d.next()?.ok()?, d.next()?.ok()?);
-    let mut t = time.trim_end_matches('Z').split(':').map(|n| n.parse::<i64>());
+    let mut t = time
+        .trim_end_matches('Z')
+        .split(':')
+        .map(|n| n.parse::<i64>());
     let (h, min, s) = (
         t.next()?.ok()?,
         t.next()?.ok()?,

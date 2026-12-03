@@ -32,6 +32,8 @@ use crate::hooked::{HookAgent, SessionHooks};
 use crate::outputs::ToolOutputs;
 use crate::queue::PromptQueue;
 use crate::relay::Relay;
+use crate::route::StepKind;
+use crate::router::{Router, RouterMode, Situation};
 use crate::stagger::{PrefixKey, Stagger};
 use crate::steering::TurnSteering;
 use crate::telemetry::CacheLedger;
@@ -228,6 +230,8 @@ pub struct Subagents {
     max_turns: Option<u32>,
     /// Where a skill a subagent loads asks for an effort or a model for the rest of its turn.
     skill_turns: Option<SkillTurns>,
+    /// With `On`, subagents take the effort of their role and the pair of the Router.
+    router: RouterMode,
 }
 
 /// What subagents take from the sessions that launch them, beyond their host.
@@ -243,6 +247,8 @@ pub struct Inherited {
     /// [`crate::Core::with_skill_turns`]: a skill a subagent loads steers its turn as it would
     /// the main conversation's.
     pub skill_turns: Option<SkillTurns>,
+    /// [`crate::AgentConfig::with_router`]: subagents are routed only when it is `On`.
+    pub router: RouterMode,
 }
 
 impl Subagents {
@@ -262,6 +268,7 @@ impl Subagents {
             max_turns,
             hooks,
             skill_turns,
+            router,
         } = inherited;
         Arc::new(Self {
             host,
@@ -278,6 +285,7 @@ impl Subagents {
             hooks,
             max_turns,
             skill_turns,
+            router,
         })
     }
 
@@ -324,8 +332,12 @@ impl SubagentRunner for Subagents {
                 true => Opening::Fork(ForkBase::current()?),
                 false => Opening::Fresh,
             };
+            let routed = match opening {
+                Opening::Fresh => self.routed(&run).await,
+                _ => Routed::default(),
+            };
             let child = self.host.open(&run).await?;
-            Ok(self.started(run, child, opening))
+            Ok(self.started(run, child, opening, routed))
         })
     }
 
@@ -347,7 +359,7 @@ impl SubagentRunner for Subagents {
                 )
             })?;
             let child = self.host.reopen(&run, &session.0).await?;
-            Ok(self.started(run, child, Opening::Resumed(history)))
+            Ok(self.started(run, child, Opening::Resumed(history), Routed::default()))
         })
     }
 }
@@ -363,15 +375,105 @@ enum Opening {
     Resumed(History),
 }
 
+/// What the Router settles for a subagent that names no model or effort: the call, the agent
+/// and the settings come first.
+#[derive(Default)]
+struct Routed {
+    model: Option<String>,
+    effort: Option<Effort>,
+}
+
+/// The effort of the role of a built-in or named agent: exploration low, review high.
+fn role_effort(name: &str) -> Option<Effort> {
+    let name = name.to_ascii_lowercase();
+    if name == "explore" {
+        Some(Effort::Low)
+    } else if name.contains("review") {
+        Some(Effort::High)
+    } else {
+        None
+    }
+}
+
 impl Subagents {
+    /// With the Router `On`, the role's effort without inheriting the parent's, and for an agent
+    /// without a model the small model when it explores, else the pair the Router picks between
+    /// the parent's model and the small one.
+    async fn routed(&self, run: &SubagentRun) -> Routed {
+        if self.router != RouterMode::On {
+            return Routed::default();
+        }
+        let role = role_effort(&run.agent.name);
+        let effort = run.agent.effort.or_else(|| self.host.effort()).or(role);
+        if run.agent.model.is_some() || self.host.model().is_some() {
+            return Routed {
+                model: None,
+                effort: role,
+            };
+        }
+        let small = resolve_model(Some("haiku"), &run.parent.model);
+        if run.agent.name.eq_ignore_ascii_case("explore") {
+            return Routed {
+                model: Some(small),
+                effort: role,
+            };
+        }
+        let Some(journal) = &self.journal else {
+            return Routed {
+                model: None,
+                effort: role,
+            };
+        };
+        let provider = self.host.provider();
+        let parent = run.parent.model.to_string();
+        let mut candidates = Vec::new();
+        for model in [parent.clone(), small] {
+            let efforts = provider.efforts(&model);
+            match (efforts.is_empty(), effort) {
+                (true, _) => candidates.push((model, None)),
+                (false, Some(wanted)) if efforts.contains(&wanted) => {
+                    candidates.push((model, Some(wanted)))
+                }
+                (false, _) => {
+                    candidates.extend(efforts.into_iter().map(|e| (model.clone(), Some(e))))
+                }
+            }
+        }
+        candidates.dedup();
+        let situation = Situation {
+            step: StepKind::ToolLoop,
+            model: parent,
+            context_tokens: 0,
+            cache_warm: true,
+            long_ttl: false,
+            quota: None,
+        };
+        let tallies = journal.route_cells().await;
+        match Router::default().decide(&situation, &candidates, &tallies) {
+            Some(decision) => Routed {
+                model: Some(decision.chosen.model),
+                effort: effort.or(decision.chosen.effort),
+            },
+            None => Routed {
+                model: None,
+                effort: role,
+            },
+        }
+    }
+
     /// The run of the subagent `child` that the host opened for `run`. A fork opens with the
     /// history of its parent, on its model, at its effort.
-    fn started(&self, run: SubagentRun, child: Child, opening: Opening) -> Started {
+    fn started(&self, run: SubagentRun, child: Child, opening: Opening, routed: Routed) -> Started {
         let depth = run.parent.depth + 1;
         let forks = matches!(opening, Opening::Fork(_));
         let named = match forks {
             true => None,
-            false => run.agent.model.clone().or_else(|| self.host.model()),
+            false => run
+                .agent
+                .model
+                .clone()
+                .or_else(|| self.host.model())
+                .or(routed.model),
         };
         let model = resolve_model(named.as_deref(), &run.parent.model);
         let policy = ContextPolicy {
@@ -391,7 +493,11 @@ impl Subagents {
             .map(|parent| Arc::new(OnBehalfOf::new(parent, run.agent.name.clone())) as _);
         let effort = match forks {
             true => run.parent.effort,
-            false => run.agent.effort.or_else(|| self.host.effort()),
+            false => run
+                .agent
+                .effort
+                .or_else(|| self.host.effort())
+                .or(routed.effort),
         }
         .or(tmrw_context::Profile::of(&model).effort());
         let caller = (id.as_str().into(), model.as_str().into());

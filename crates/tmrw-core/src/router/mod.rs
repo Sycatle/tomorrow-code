@@ -180,7 +180,14 @@ impl Router {
                 None => (0.0, usd),
             };
             let cost = quota + dollars;
-            rows.push((cell, odds, cost + (1.0 - odds) * cost, parts, quota, dollars));
+            rows.push((
+                cell,
+                odds,
+                cost + (1.0 - odds) * cost,
+                parts,
+                quota,
+                dollars,
+            ));
         }
         let meets = rows.iter().any(|row| row.1 >= self.target);
         let chosen = rows

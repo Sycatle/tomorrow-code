@@ -366,7 +366,10 @@ impl ServerTransport for IdeServer {
     }
 
     fn announce(&self, name: &str) -> String {
-        format!("{} MCP server {name} with URL: {}", self.kind, self.remote.url)
+        format!(
+            "{} MCP server {name} with URL: {}",
+            self.kind, self.remote.url
+        )
     }
 
     fn details(&self) -> String {
@@ -449,7 +452,11 @@ pub(crate) fn parse(raw: &Value) -> Result<Box<dyn ServerTransport>, String> {
             if let Some(token) = text("authToken")? {
                 remote.headers.insert(IDE_TOKEN_HEADER.into(), token);
             }
-            let kind = if kind == "ws-ide" { "ws-ide" } else { "sse-ide" };
+            let kind = if kind == "ws-ide" {
+                "ws-ide"
+            } else {
+                "sse-ide"
+            };
             Ok(Box::new(IdeServer {
                 kind,
                 remote,

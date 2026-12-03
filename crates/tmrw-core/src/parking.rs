@@ -80,7 +80,9 @@ impl Parking {
         let parking = self.clone();
         tokio::spawn(async move {
             if let Ok(waiting) = parking.inbox.pending_of(&parking.session).await {
-                waiting.into_iter().for_each(|entry| parking.expire_later(entry));
+                waiting
+                    .into_iter()
+                    .for_each(|entry| parking.expire_later(entry));
             }
         });
     }
@@ -94,7 +96,11 @@ impl Parking {
         tokio::spawn(async move {
             let wait = u64::try_from(due.saturating_sub(now_ms())).unwrap_or(0);
             tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
-            if let Ok(Some(settled)) = parking.inbox.settle(&entry.id, answer, SettledBy::Delay).await {
+            if let Ok(Some(settled)) = parking
+                .inbox
+                .settle(&entry.id, answer, SettledBy::Delay)
+                .await
+            {
                 let _ = parking
                     .events
                     .send(Event::DecisionSettled {

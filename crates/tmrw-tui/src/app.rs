@@ -8,10 +8,9 @@ use std::time::{Duration, Instant};
 
 use tmrw_config::{Lang, Report, Scope, SettingsStore};
 use tmrw_core::{
-    Answer, ApprovedMode, Checkout, Command, Delivery, DiffScope, EditDiff, Event, Gauge, InboxKind,
-    PlanStep, Question,
-    Proposal, QueuedPrompt, RuleScope, SnapshotError, Topic, TreeCost, TurnReview, WaitingSession,
-    WindowPace,
+    Answer, ApprovedMode, Checkout, Command, Delivery, DiffScope, EditDiff, Event, Gauge,
+    InboxKind, PlanStep, Proposal, Question, QueuedPrompt, RuleScope, SnapshotError, Topic,
+    TreeCost, TurnReview, WaitingSession, WindowPace,
 };
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 

@@ -41,8 +41,10 @@ impl Sync {
     /// The changes of `snapshot` against `last`, the tickets last observed. A written ticket the
     /// source shows in another state is a conflict, reported once.
     pub fn compare(&mut self, snapshot: &Snapshot, last: &[Ticket]) -> Changes {
-        let last: HashMap<&TicketRef, &Ticket> =
-            last.iter().map(|ticket| (ticket.reference(), ticket)).collect();
+        let last: HashMap<&TicketRef, &Ticket> = last
+            .iter()
+            .map(|ticket| (ticket.reference(), ticket))
+            .collect();
         let mut changes = Changes::default();
         for ticket in snapshot.tickets() {
             if let Some(written) = self.written.get(ticket.reference()).copied() {
@@ -56,7 +58,10 @@ impl Sync {
                 }
                 self.written.remove(ticket.reference());
             }
-            if last.get(ticket.reference()).is_none_or(|seen| *seen != ticket) {
+            if last
+                .get(ticket.reference())
+                .is_none_or(|seen| *seen != ticket)
+            {
                 changes.observed.push(ticket.clone());
             }
         }

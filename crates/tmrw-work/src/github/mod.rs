@@ -113,7 +113,10 @@ impl TicketSource for GithubSource {
     }
 
     async fn snapshot(&mut self) -> Result<Snapshot, Error> {
-        let milestones = self.client.pages(&self.path("milestones?state=all")).await?;
+        let milestones = self
+            .client
+            .pages(&self.path("milestones?state=all"))
+            .await?;
         let issues = self.client.pages(&self.path("issues?state=all")).await?;
         let pulls = self.client.pages(&self.path("pulls?state=closed")).await?;
         let comments = self.client.pages(&self.path("issues/comments")).await?;
@@ -136,14 +139,23 @@ impl TicketSource for GithubSource {
                 }
             }
         }
-        Ok(wire::snapshot(&milestones, &issues, &pulls, &comments, &parents))
+        Ok(wire::snapshot(
+            &milestones,
+            &issues,
+            &pulls,
+            &comments,
+            &parents,
+        ))
     }
 
     async fn create(&mut self, ticket: NewTicket) -> Result<TicketRef, Error> {
         self.permit(TrackerWrite::Create).await?;
         let mut body = json!({ "title": ticket.title });
         if let Some(objective) = &ticket.objective {
-            let milestones = self.client.pages(&self.path("milestones?state=all")).await?;
+            let milestones = self
+                .client
+                .pages(&self.path("milestones?state=all"))
+                .await?;
             let number = milestones
                 .iter()
                 .find(|m| m["title"] == objective.as_str())
@@ -182,7 +194,11 @@ impl TicketSource for GithubSource {
         match state {
             TicketState::Working | TicketState::Waiting | TicketState::Paused => {
                 self.client
-                    .send(Method::POST, &labels, Some(json!({ "labels": [WORKING_LABEL] })))
+                    .send(
+                        Method::POST,
+                        &labels,
+                        Some(json!({ "labels": [WORKING_LABEL] })),
+                    )
                     .await?;
                 if closed {
                     return self.patch(number, json!({ "state": "open" })).await;

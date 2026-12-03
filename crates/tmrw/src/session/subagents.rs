@@ -61,6 +61,8 @@ pub struct Target {
     pub main_agent: Option<MainAgent>,
     /// `--max-turns`: the model calls of the main conversation, and of each subagent.
     pub max_turns: Option<u32>,
+    /// `router.mode`: subagents are routed when it is `on`.
+    pub router: tmrw_core::RouterMode,
     /// What judges the `agent` hooks: it runs them as subagents of the session.
     pub judge: Arc<super::judge::HookJudge>,
     /// The tool the main conversation gives its answer through (`--json-schema`); subagents
@@ -309,6 +311,7 @@ pub fn registry(
             max_turns: Some(HOOK_AGENT_TURNS),
             hooks: tmrw_hooks::Hooks::default(),
             skill_turns: None,
+            router: tmrw_core::RouterMode::Off,
         },
     ));
     if target.tasks == TaskTools::Board {
@@ -343,6 +346,7 @@ pub fn registry(
             max_turns: target.max_turns,
             hooks: guard.hooks().clone(),
             skill_turns: Some(guard.permissions().skill_turns()),
+            router: target.router,
         },
     );
     let agents = extensions.agents;

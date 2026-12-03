@@ -683,9 +683,15 @@ impl Harness {
         settings.strict = options.strict_mcp_config() || !discovery.discovers();
         let joins_ide = options.ide()
             || settings.env.contains_key("CLAUDE_CODE_SSE_PORT")
-            || settings.env.get("CLAUDE_CODE_AUTO_CONNECT_IDE").is_some_and(|v| {
-                matches!(v.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on")
-            });
+            || settings
+                .env
+                .get("CLAUDE_CODE_AUTO_CONNECT_IDE")
+                .is_some_and(|v| {
+                    matches!(
+                        v.trim().to_lowercase().as_str(),
+                        "1" | "true" | "yes" | "on"
+                    )
+                });
         if let Some(ide) = joins_ide
             .then(|| settings.paths.ide_to_join(&settings.env))
             .flatten()
@@ -1076,6 +1082,7 @@ impl Harness {
                 selection,
                 main_agent,
                 max_turns: options.max_turns(),
+                router,
                 judge,
                 output,
                 disabled,
@@ -1513,9 +1520,7 @@ fn router_mode(
     };
     let config = tmrw_config::Config::load(cwd, user_dir);
     match config.router_mode() {
-        Ok(mode) => mode
-            .and_then(|mode| mode.parse().ok())
-            .unwrap_or_default(),
+        Ok(mode) => mode.and_then(|mode| mode.parse().ok()).unwrap_or_default(),
         Err(error) => {
             warnings.push(format!("{error}: the Router stays in shadow"));
             tmrw_core::RouterMode::default()
@@ -1629,7 +1634,9 @@ fn link_ticket(env: &Env, session_id: &str, ticket: &str) -> Option<tmrw_core::T
             let earlier = journal
                 .ticket_sessions(&source, reference.as_str(), 500)
                 .unwrap_or_default();
-            let spent = journal.sessions_cost(&earlier).map_or(0, |cost| cost.cost_micro_usd);
+            let spent = journal
+                .sessions_cost(&earlier)
+                .map_or(0, |cost| cost.cost_micro_usd);
             tmrw_core::TicketBudget::new(
                 reference.to_string(),
                 env.cwd.display().to_string(),
