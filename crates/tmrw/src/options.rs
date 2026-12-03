@@ -60,6 +60,7 @@ pub struct RunOptions {
     name: Option<String>,
     bare: bool,
     safe_mode: bool,
+    restricted: bool,
     layers: SettingLayers,
     persist: bool,
     /// `--fork-session` with `-r` or `-c`: the resumed session goes on in a branch, under the id
@@ -103,11 +104,19 @@ impl RunOptions {
             Self::check_print(&cli)?;
         }
         let session = Self::session_choice(&cli)?;
-        let layers = SettingLayers::parse(
+        let mut layers = SettingLayers::parse(
             cli.setting_sources.as_deref(),
             cli.settings.as_deref(),
             &std::env::current_dir().unwrap_or_default(),
         )?;
+        if cli.restricted {
+            if cli.mode() == Some(PermissionMode::BypassPermissions)
+                || cli.allow_dangerously_skip_permissions
+            {
+                return Err("--restricted cannot be used with bypassPermissions mode".into());
+            }
+            layers = layers.restricted();
+        }
         let fallback_models = cli.fallback_models()?;
         let system_prompt = Self::text_or_file(
             cli.system_prompt.clone(),
@@ -136,6 +145,7 @@ impl RunOptions {
             session,
             bare: cli.bare,
             safe_mode: cli.safe_mode,
+            restricted: cli.restricted,
             layers,
             name: cli.name.filter(|name| !name.trim().is_empty()),
             persist: !cli.no_session_persistence,
@@ -264,6 +274,12 @@ impl RunOptions {
             (false, true) => Discovery::Bare,
             (false, false) => Discovery::Full,
         }
+    }
+
+    /// `--restricted`: a session for evaluations, without the tools that run code nor
+    /// bypassPermissions.
+    pub fn restricted(&self) -> bool {
+        self.restricted
     }
 
     /// The name `--name` gives the session.

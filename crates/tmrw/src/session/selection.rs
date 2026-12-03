@@ -19,6 +19,10 @@ pub struct ToolSelection {
     withheld: Vec<String>,
 }
 
+/// What `--restricted` takes out unless `--tools` names it: the tools that run code, and
+/// `WebFetch`, as in Claude Code.
+const RESTRICTED: [&str; 4] = ["Bash", "PowerShell", "Monitor", "WebFetch"];
+
 impl ToolSelection {
     /// `tools` is the value of `--tools`: `""` for no built-in tool, `default` for all of them, or
     /// names separated by commas or spaces. `disallowed` is the value of `--disallowedTools`.
@@ -34,6 +38,15 @@ impl ToolSelection {
             .map(|rule| rule.trim_end_matches("__*").to_owned())
             .collect();
         Self { built_in, withheld }
+    }
+
+    /// `--restricted`: the tools that run code and `WebFetch` are withheld, unless `--tools`
+    /// names them.
+    pub fn restricted(mut self) -> Self {
+        let named = |tool: &str| self.built_in.as_ref().is_some_and(|names| names.iter().any(|name| name == tool));
+        let out = RESTRICTED.iter().filter(|tool| !named(tool)).map(|tool| (*tool).to_owned()).collect::<Vec<_>>();
+        self.withheld.extend(out);
+        self
     }
 
     /// Whether the model is shown the tool `name`. `ToolSearch` stays with the MCP tools it
@@ -110,5 +123,14 @@ mod tests {
         assert!(one.keeps("Bash") && !one.keeps("Read"));
         assert!(!one.keeps("mcp__git__push") && one.keeps("mcp__git__log"));
         assert!(!one.keeps("mcp__web__fetch"));
+    }
+
+    #[test]
+    fn restricted_withholds_the_tools_that_run_code_unless_tools_names_them() {
+        let restricted = selection(None, &[]).restricted();
+        assert!(!restricted.keeps("Bash") && !restricted.keeps("WebFetch"));
+        assert!(restricted.keeps("Read") && restricted.keeps("Edit"));
+        let named = selection(Some(&["Bash,Read"]), &[]).restricted();
+        assert!(named.keeps("Bash") && !named.keeps("WebFetch"));
     }
 }

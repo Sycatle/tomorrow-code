@@ -182,6 +182,13 @@ impl SettingLayers {
         Ok(Self { skipped, flag })
     }
 
+    /// `--restricted`: no settings file of the user, the project or the local level is read;
+    /// the managed ones and `--settings` stay.
+    pub fn restricted(mut self) -> Self {
+        self.skipped = vec![Source::User, Source::Project, Source::Local];
+        self
+    }
+
     /// Whether the files of `source` are read.
     pub fn reads(&self, source: Source) -> bool {
         !self.skipped.contains(&source)

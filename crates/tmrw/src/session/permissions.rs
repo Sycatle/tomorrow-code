@@ -343,6 +343,17 @@ impl Permissions {
         self.read().policy.working_directories().to_vec()
     }
 
+    /// `--restricted`: the file tools stay in the working directories, and `bypassPermissions`,
+    /// which `--settings` or a managed file could name, gives way to `default`.
+    pub fn restrict(&self) {
+        let mut live = self.write();
+        live.policy.confine();
+        live.bypass_offered = false;
+        if live.mode == PermissionMode::BypassPermissions {
+            live.switch(PermissionMode::Default);
+        }
+    }
+
     /// Has Shift+Tab go through `bypassPermissions`, after `plan`, for every clone.
     pub fn offer_bypass(&self) {
         self.write().bypass_offered = true;

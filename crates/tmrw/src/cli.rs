@@ -256,6 +256,12 @@ pub struct Cli {
     #[arg(long)]
     pub safe_mode: bool,
 
+    /// Restricted session for evaluations: no Bash, code-running tools nor WebFetch unless
+    /// --tools names them, no user, project or local settings files, no plugin language server,
+    /// file tools kept in the working directories, bypassPermissions refused
+    #[arg(long)]
+    pub restricted: bool,
+
     /// Disable all skills and custom commands
     #[arg(long)]
     pub disable_slash_commands: bool,

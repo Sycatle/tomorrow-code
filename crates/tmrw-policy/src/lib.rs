@@ -528,6 +528,11 @@ impl Policy {
         TurnRules(rules)
     }
 
+    /// `--restricted`: reads and writes stay in the working directories, whatever the settings.
+    pub fn confine(&mut self) {
+        self.boundary.join(Boundary::confined());
+    }
+
     /// `permissions.blockReadsOutsideWorkingDirectories` is on.
     pub fn blocks_reads_outside(&self) -> bool {
         self.boundary.blocks_reads()

@@ -240,6 +240,9 @@ impl Harness {
         if options.offer_bypass() {
             permissions.offer_bypass();
         }
+        if options.restricted() {
+            permissions.restrict();
+        }
         // A resumed session goes on in the mode it was left in, unless the command line names one.
         if let Some(left) = left_mode.filter(|_| options.mode().is_none()) {
             permissions.restore(left);
@@ -523,7 +526,7 @@ impl Harness {
         // The judge reads its mode and its key once `env.vars` has gone to the MCP settings.
         let judge_vars = env.vars.clone();
         // The language servers of the plugins, each started at the first call on a file of its.
-        let lsp_servers = match discovery.discovers() {
+        let lsp_servers = match discovery.discovers() && !options.restricted() {
             true => plugins.lsp_servers(&env.vars, &project_root, warnings),
             false => Vec::new(),
         };
@@ -712,7 +715,10 @@ impl Harness {
             permissions.clone(),
             style.clone(),
         );
-        let selection = ToolSelection::new(options.tools(), options.disallowed_tools());
+        let mut selection = ToolSelection::new(options.tools(), options.disallowed_tools());
+        if options.restricted() {
+            selection = selection.restricted();
+        }
         let deferred = services.deferred();
         let offered = selection.clone();
         let instruction_files = discovery.discovers();

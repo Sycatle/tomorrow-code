@@ -120,6 +120,14 @@ impl Boundary {
         })
     }
 
+    /// Both walls up: `--restricted` keeps the file tools in the working directories.
+    pub(crate) fn confined() -> Self {
+        Self {
+            writes: true,
+            reads: true,
+        }
+    }
+
     /// Adds what another settings file holds back.
     pub(crate) fn join(&mut self, other: Self) {
         self.writes |= other.writes;
