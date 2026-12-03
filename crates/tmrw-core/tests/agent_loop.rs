@@ -2322,6 +2322,10 @@ impl tmrw_tools::Forker for FakeForker {
             }
         })
     }
+
+    fn subtask(&self, _task: String) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async { Err("no subtask here".into()) })
+    }
 }
 
 /// The texts of the messages of `request`, in order.

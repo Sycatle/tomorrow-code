@@ -1074,6 +1074,8 @@ impl Conversation {
                 self.end_turn(Outcome::Interrupted);
             }
             Event::BackgroundStopped { .. } => {}
+            // The screen tells it in a notice.
+            Event::Subtask { .. } => {}
             // The screen shows them over the conversation, out of it.
             Event::AsideAnswer { .. } | Event::Recap { .. } => {}
             // The report of a skill the person typed answers in place of the model.

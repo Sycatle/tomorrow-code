@@ -17,6 +17,7 @@ mod effort;
 mod pace;
 mod fork;
 mod forked;
+mod subtask;
 mod gauge;
 mod history;
 mod hooked;
@@ -144,6 +145,13 @@ pub enum Command {
         /// queued prompt.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         queued: bool,
+    },
+    /// Sends `task` off to a fork of the conversation (`/subtask`), as Claude Code 2.1.330 does:
+    /// the fork opens with the conversation, byte for byte, and works in the background; its
+    /// report comes back as the one of any agent of the background. Queued like a prompt;
+    /// answered with [`Event::Subtask`].
+    Subtask {
+        task: String,
     },
     /// Stops every task that runs in the background, at the person's request: the subagents,
     /// the commands and the monitors of the session and of its subagents. Answered at once with
@@ -592,6 +600,13 @@ pub enum Event {
     SkillForked {
         session_id: SessionId,
         report: String,
+        is_error: bool,
+    },
+    /// The answer to [`Command::Subtask`]: what the person is told the fork started as, or why it
+    /// could not start when `is_error`.
+    Subtask {
+        session_id: SessionId,
+        message: String,
         is_error: bool,
     },
     /// A warning about hooks for the person, such as `Stop` hooks overridden after sending the

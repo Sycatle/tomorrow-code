@@ -771,6 +771,7 @@ impl Turns {
                 | Event::Review { .. }
                 | Event::TurnSnapshot { .. }
                 | Event::BackgroundStopped { .. }
+                | Event::Subtask { .. }
                 | Event::AsideAnswer { .. }
                 | Event::Recap { .. } => {}
                 // What the `anthropic-ratelimit-unified-*` headers said, as Claude Code prints it.

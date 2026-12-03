@@ -1949,6 +1949,15 @@ impl App {
                 ),
                 (None, true) => {}
             },
+            Event::Subtask {
+                message, is_error, ..
+            } => {
+                let level = match is_error {
+                    true => Level::Error,
+                    false => Level::Info,
+                };
+                self.notice(level, message.clone());
+            }
             Event::BackgroundStopped { count, .. } => {
                 if let Some((mut choices, _)) = self.interrupted.take() {
                     choices.stopped();

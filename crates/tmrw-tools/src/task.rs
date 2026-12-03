@@ -1825,6 +1825,24 @@ impl Task {
     }
 
     async fn launch(&self, input: Input) -> Result<String, String> {
+        match self.start(input).await? {
+            Launched::Done(report) => Ok(report),
+            Launched::Background(id) => Ok(format!(
+                "Async agent launched successfully. (This tool result is internal metadata \u{2014} \
+                 never quote or paste any part of it, including the agentId below, into a \
+                 user-facing reply.)\nagentId: {id} (internal ID - do not mention to user. Use SendMessage \
+                 with to: '{id}', summary: '<5-10 word recap>' to continue this agent.)\nThe \
+                 agent is working in the background. You will be notified automatically when it \
+                 completes. You know nothing about its results until that notification arrives \
+                 \u{2014} do not report, assume, or predict them; continue other work or respond to \
+                 the user in the meantime."
+            )),
+        }
+    }
+
+    /// Starts the agent `input` asks for: the report of one in the foreground, or the ID of one
+    /// that works in the background.
+    async fn start(&self, input: Input) -> Result<Launched, String> {
         let name = input.subagent_type.as_deref().unwrap_or(GENERAL_PURPOSE);
         let fork = (name == FORK).then(|| AgentDef::fork(&input));
         let Some(agent) = fork
@@ -1876,19 +1894,47 @@ impl Task {
                 .report
                 .await
                 .map(finish_report)
+                .map(Launched::Done)
                 .map_err(error_report);
         }
-        let id = self.background.follow(started, slot, launch);
-        Ok(format!(
-            "Async agent launched successfully. (This tool result is internal metadata \u{2014} \
-             never quote or paste any part of it, including the agentId below, into a \
-             user-facing reply.)\nagentId: {id} (internal ID - do not mention to user. Use SendMessage \
-             with to: '{id}', summary: '<5-10 word recap>' to continue this agent.)\nThe \
-             agent is working in the background. You will be notified automatically when it \
-             completes. You know nothing about its results until that notification arrives \
-             \u{2014} do not report, assume, or predict them; continue other work or respond to \
-             the user in the meantime."
+        Ok(Launched::Background(
+            self.background.follow(started, slot, launch),
         ))
+    }
+}
+
+/// What a launch of `Task` gives back.
+enum Launched {
+    /// The report of an agent that ran in the foreground.
+    Done(String),
+    /// The ID of an agent that works in the background.
+    Background(String),
+}
+
+/// The name of the fork `/subtask` sends off with `task`, as Claude Code 2.1.330 derives it: the
+/// first three words, lowercase, in a slug of at most 24 characters.
+fn subtask_name(task: &str) -> String {
+    let words = task.split_whitespace().take(3).collect::<Vec<_>>().join("-");
+    let mut slug = String::new();
+    for c in words.to_lowercase().chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() || (c == '-' && !slug.ends_with('-')) {
+            slug.push(c);
+        }
+    }
+    let slug = slug.trim_matches('-').chars().take(24).collect::<String>();
+    match slug.is_empty() {
+        true => FORK.to_owned(),
+        false => slug,
+    }
+}
+
+/// What `/subtask` describes its fork by, as Claude Code 2.1.330: `task` on one line, cut past
+/// 50 characters.
+fn subtask_description(task: &str) -> String {
+    let line = task.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.chars().count() > 50 {
+        true => format!("{}\u{2026}", line.chars().take(49).collect::<String>()),
+        false => line,
     }
 }
 
@@ -1904,6 +1950,12 @@ pub trait Forker: Send + Sync {
         prompt: String,
         steering: Steering,
     ) -> BoxFuture<'_, Result<String, String>>;
+
+    /// Sends off `task` to a fork of the conversation that calls, in the background (`/subtask`):
+    /// what the person is told it started, as Claude Code 2.1.330 says it (`⑂ forked name
+    /// (id)`), or why it could not. Its report comes back to that conversation as the one of any
+    /// agent of the background.
+    fn subtask(&self, task: String) -> BoxFuture<'_, Result<String, String>>;
 }
 
 impl Forker for Task {
@@ -1925,6 +1977,33 @@ impl Forker for Task {
             name: None,
         };
         Box::pin(self.launch(input))
+    }
+
+    fn subtask(&self, task: String) -> BoxFuture<'_, Result<String, String>> {
+        let name = subtask_name(&task);
+        let input = Input {
+            description: subtask_description(&task),
+            prompt: task,
+            subagent_type: Some(FORK.to_owned()),
+            model: None,
+            effort: None,
+            run_in_background: Some(true),
+            isolation: None,
+            name: Some(name.clone()),
+        };
+        Box::pin(async move {
+            match self.start(input).await? {
+                Launched::Background(id) => {
+                    let tail = id
+                        .char_indices()
+                        .rev()
+                        .nth(3)
+                        .map_or(id.as_str(), |(at, _)| &id[at..]);
+                    Ok(format!("\u{2442} forked {name} ({tail})"))
+                }
+                Launched::Done(report) => Ok(report),
+            }
+        })
     }
 }
 

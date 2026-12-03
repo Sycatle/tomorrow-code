@@ -15,6 +15,7 @@ fn tag(command: &Command) -> &'static str {
         Command::Resume => "resume",
         Command::RunDeferred { .. } => "run_deferred",
         Command::Fork { .. } => "fork",
+        Command::Subtask { .. } => "subtask",
         Command::StopBackground => "stop_background",
         Command::Aside { .. } => "aside",
         Command::Recap { .. } => "recap",
@@ -55,6 +56,9 @@ fn every() -> Vec<Command> {
                 steering: Steering::default(),
             },
             queued: false,
+        },
+        Command::Subtask {
+            task: "find the callers".into(),
         },
         Command::StopBackground,
         Command::Aside {

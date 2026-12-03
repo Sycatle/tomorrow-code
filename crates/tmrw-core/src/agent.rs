@@ -492,6 +492,8 @@ enum Queued {
     Deferred(String),
     /// Runs a skill the person typed in its agent; `.1`: it was sent while a turn ran.
     Fork(ForkedSkill, bool),
+    /// Sends a task off to a fork of the conversation, in the background (`/subtask`).
+    Subtask(String),
     /// Takes the conversation and the files back to before a prompt.
     Rewind {
         back: usize,
@@ -533,6 +535,7 @@ impl Queued {
             Command::Resume => Some(Queued::Resume),
             Command::RunDeferred { id } => Some(Queued::Deferred(id)),
             Command::Fork { skill, queued } => Some(Queued::Fork(skill, queued)),
+            Command::Subtask { task } => Some(Queued::Subtask(task)),
             Command::Revert {
                 path,
                 hunk,
@@ -1054,6 +1057,7 @@ async fn run_session(
                     }
                 }
             }
+            Queued::Subtask(task) => Some(Ok(session.subtask(task).await)),
             Queued::Revert(path, hunk, snapshot) => {
                 let (event, note) = routes.snapshots.revert(snapshot, path, hunk).await;
                 if let Some(note) = note {

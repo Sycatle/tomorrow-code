@@ -54,6 +54,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Export,
     &Copy,
     &Btw,
+    &Subtask,
     &Focus,
     &Tui,
     &VimToggle,
@@ -422,6 +423,30 @@ impl SlashCommand for Btw {
         app.show(Pager::new(format!("/btw {args}"), "Answering…"));
         app.ask(Command::Aside {
             question: args.to_owned(),
+        });
+    }
+}
+
+/// `/subtask <task>`: a fork of the conversation works on the task in the background, and its
+/// report comes back here, as Claude Code 2.1.330.
+struct Subtask;
+
+impl SlashCommand for Subtask {
+    fn name(&self) -> &'static str {
+        "subtask"
+    }
+
+    fn summary(&self) -> &'static str {
+        "send a subagent off with your full context; its result comes back here"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        if args.is_empty() {
+            app.notice(Level::Info, "Usage: /subtask <task>");
+            return;
+        }
+        app.ask(Command::Subtask {
+            task: args.to_owned(),
         });
     }
 }
