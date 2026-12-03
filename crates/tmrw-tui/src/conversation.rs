@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tmrw_core::{
-    Activity, Autocompact, Change, ContextChange, Delivery, EditDiff, Event, Findings,
+    Activity, Autocompact, Change, ContextChange, Delivery, DiffLine, EditDiff, Event, Findings,
     Interruption, Plan, Proposal, Refusal, TestReport, TurnRecap,
 };
 use tmrw_provider::{ContentBlock, Message, Role, ToolContent, Usage};
@@ -67,6 +67,8 @@ pub struct ToolCall {
     activity: Activity,
     /// What the call asks to change, for an edit.
     diff: Option<EditDiff>,
+    /// The lines a Bash command added and removed in the files, when `bashEditDiffEnabled`.
+    changed: Vec<DiffLine>,
     /// What its output says of a test run, once it ended.
     tests: Option<TestReport>,
     /// What an edit proposes to write, which the person may rewrite: only while it runs.
@@ -102,6 +104,7 @@ impl ToolCall {
             state: ToolState::Running,
             activity: Activity::of(name, input),
             diff: EditDiff::of(name, input),
+            changed: Vec::new(),
             tests: None,
             proposal: Proposal::of(name, input).map(Box::new),
             judged: None,
@@ -147,6 +150,11 @@ impl ToolCall {
     }
 
     /// The lines the edit changed, once it succeeded.
+    /// The lines the command changed in the project's files.
+    pub fn changed(&self) -> &[DiffLine] {
+        &self.changed
+    }
+
     pub fn diff(&self) -> Option<&EditDiff> {
         self.diff
             .as_ref()
@@ -1086,8 +1094,7 @@ impl Conversation {
                     turn.snapshot = Some(snapshot.clone());
                 }
             }
-            // Not shown yet: the conversation draws the result of the command.
-            Event::BashEditDiff { .. } => {}
+            Event::BashEditDiff { id, diff, .. } => self.bash_changes(id, diff),
             // A refusal of the judge shows with the call, a referral in the question: only an
             // accord is left to tell, in Ctrl+O.
             Event::Security { id, event, .. } => {
@@ -1315,6 +1322,39 @@ impl Conversation {
     }
 
     /// The live tail of the running call `id`.
+    fn bash_changes(&mut self, id: &str, diff: &tmrw_core::BashEditDiff) {
+        let changed = diff
+            .files()
+            .iter()
+            .flat_map(|file| file.hunks())
+            .flat_map(|hunk| hunk.lines())
+            .filter_map(|line| {
+                let change = match line.chars().next()? {
+                    '+' => Change::Added,
+                    '-' => Change::Removed,
+                    _ => return None,
+                };
+                Some(DiffLine {
+                    change,
+                    text: line[1..].to_owned(),
+                })
+            })
+            .collect();
+        let found = self
+            .entries
+            .iter_mut()
+            .enumerate()
+            .rev()
+            .find_map(|(at, entry)| match entry {
+                Entry::Tool(call) if call.id == id => Some((at, call)),
+                _ => None,
+            });
+        if let Some((at, call)) = found {
+            call.changed = changed;
+            self.touch(at);
+        }
+    }
+
     fn progress(&mut self, id: &str, lines: &[String]) {
         let found = self
             .entries

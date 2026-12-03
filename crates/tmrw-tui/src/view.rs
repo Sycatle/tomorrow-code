@@ -1366,6 +1366,7 @@ fn tool_lines(
     if let Some(diff) = diff {
         lines.extend(diff_lines(diff.lines(), width, theme, lang));
     }
+    lines.extend(diff_lines(call.changed(), width, theme, lang));
     if let Some(tests) = tests {
         let first = lines.len();
         lines.extend(test_lines(tests, width, theme, lang, first, links));

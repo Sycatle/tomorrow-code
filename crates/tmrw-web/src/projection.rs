@@ -207,6 +207,7 @@ impl SessionProjection {
                 id, name, input, ..
             } => self.tool_call(id, name, input, now, out),
             Event::ToolProgress { id, lines, .. } => self.tool_progress(id, lines, out),
+            Event::BashEditDiff { id, diff, .. } => self.bash_diff(id, diff, out),
             Event::ToolResult {
                 id,
                 content,
@@ -552,6 +553,33 @@ impl SessionProjection {
             step.body = vec![BodyPart::Terminal {
                 lines: terminal(lines.iter().map(String::as_str)),
             }];
+        });
+    }
+
+    fn bash_diff(&mut self, id: &str, diff: &tmrw_core::BashEditDiff, out: &mut Vec<DetailChange>) {
+        self.update_step(id, out, |step| {
+            for file in diff.files() {
+                let lines = file
+                    .hunks()
+                    .iter()
+                    .flat_map(|hunk| hunk.lines())
+                    .filter_map(|line| {
+                        let kind = match line.chars().next()? {
+                            '+' => DiffKind::Added,
+                            '-' => DiffKind::Removed,
+                            _ => return None,
+                        };
+                        Some(DiffLine {
+                            kind,
+                            text: line[1..].to_owned(),
+                        })
+                    })
+                    .collect();
+                step.body.push(BodyPart::Diff {
+                    hunk: file.path().to_owned(),
+                    lines,
+                });
+            }
         });
     }
 
