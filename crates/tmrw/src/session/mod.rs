@@ -13,6 +13,7 @@ mod cache_ttl;
 mod cd;
 mod checkout;
 mod commands;
+mod permission_rules;
 mod file_watch;
 mod gray_zone;
 mod hook_mcp;
@@ -684,7 +685,8 @@ impl Harness {
             home.clone(),
             permissions.clone(),
             guard.hooks().clone(),
-        ));
+        ))
+        .with_rules(permission_rules::PermissionRules::new(permissions.clone()));
         let slash_commands = match audience {
             Audience::Terminal => slash_commands.with_memory(commands::MemoryFiles::new(
                 config_dir.as_ref().map(|dir| dir.join("CLAUDE.md")),

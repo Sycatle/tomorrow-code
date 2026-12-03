@@ -59,6 +59,15 @@ const MAX_PATTERN_ENTRIES: usize = 4096;
 /// Start of the `tool_result` of a call the policy refused: the hosts recognize a refusal by it.
 pub const DENIED_PREFIX: &str = "Permission denied:";
 
+/// A rule in force, as `/permissions` shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedRule {
+    pub behavior: Behavior,
+    pub text: String,
+    /// Its settings file, or the label of its source.
+    pub origin: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Policy {
     mode: Mode,
@@ -300,6 +309,27 @@ impl Policy {
                 &entries[0],
             )
             .is_some_and(|rule| rule.well_formed())
+    }
+
+    /// The rules in force, in the order they were read, each with where it comes from: its
+    /// settings file, else the label of its source (`the command line` for the session's own).
+    pub fn listed_rules(&self) -> Vec<ListedRule> {
+        self.rules
+            .iter()
+            .map(|rule| ListedRule {
+                behavior: rule.behavior,
+                text: rule.text.clone(),
+                origin: rule.file.as_ref().map_or_else(
+                    || rule.source.label().to_owned(),
+                    |file| file.display().to_string(),
+                ),
+            })
+            .collect()
+    }
+
+    /// Drops the rules of `behavior` written `text` for the rest of the session; how many.
+    pub fn remove_rule(&mut self, behavior: Behavior, text: &str) -> usize {
+        self.rules.remove(behavior, text.trim())
     }
 
     /// Whether `text` is a rule only the user's settings may hold: an allow rule that opens a

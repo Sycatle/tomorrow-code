@@ -411,6 +411,132 @@ impl Permissions {
             })
     }
 
+    /// `/permissions`: the allow, ask and deny rules in force, each with the file it comes from,
+    /// then the working directories.
+    pub fn listing(&self) -> String {
+        let live = self.read();
+        let rules = live.policy.listed_rules();
+        let mut text = format!("Permissions (mode: {})\n", live.mode.name());
+        for (title, behavior) in [
+            ("Allow", Behavior::Allow),
+            ("Ask", Behavior::Ask),
+            ("Deny", Behavior::Deny),
+        ] {
+            text.push_str(&format!("\n{title}:\n"));
+            let mut any = false;
+            for rule in rules.iter().filter(|rule| rule.behavior == behavior) {
+                text.push_str(&format!("  {} \u{b7} {}\n", rule.text, rule.origin));
+                any = true;
+            }
+            if !any {
+                text.push_str("  (none)\n");
+            }
+        }
+        text.push_str("\nWorking directories:\n");
+        for (index, dir) in live.policy.working_directories().iter().enumerate() {
+            let origin = match index {
+                0 => "the session's directory",
+                _ => "added",
+            };
+            text.push_str(&format!("  {} \u{b7} {origin}\n", dir.display()));
+        }
+        text.push_str(
+            "\nAdd a rule: /permissions allow|ask|deny <rule> [session|local|user]\n\
+             Remove one: /permissions remove <rule>",
+        );
+        text
+    }
+
+    /// `/permissions allow|ask|deny <rule> [scope]`: the rule applies at once, and in the next
+    /// sessions through the file of `scope` (the project's `.tmrw/tmrw.local.jsonc`, which git
+    /// never tracks, or the user's `tmrw.jsonc`). A rule that looks like it holds a secret stays
+    /// in the session.
+    pub fn add_rule(&self, behavior: Behavior, rule: &str, scope: RuleScope) -> String {
+        let rule = rule.trim();
+        if behavior == Behavior::Allow {
+            return match self.remember(rule, scope) {
+                Ok(()) => added(rule, "allow", scope, self.scope_file(scope)),
+                Err(error) => error,
+            };
+        }
+        if !Policy::is_rule(rule) {
+            return format!(
+                "{rule} is not a permission rule (Tool or Tool(content)): nothing was saved"
+            );
+        }
+        let key = match behavior {
+            Behavior::Ask => "ask",
+            _ => "deny",
+        };
+        self.write().policy.add_rules(behavior, &[rule.to_owned()]);
+        let file = match scope {
+            RuleScope::Session => return added(rule, key, scope, None),
+            RuleScope::LocalSettings => Some(&self.local),
+            RuleScope::UserSettings => self.user.as_ref(),
+        };
+        if let Some(session_only) = RuleSecret::of(rule).session_only() {
+            return session_only.replace("Allowed", "Added");
+        }
+        match file
+            .ok_or_else(|| "there is no user folder of tmrw".to_owned())
+            .and_then(|file| file.add(key, rule))
+        {
+            Ok(()) => added(rule, key, scope, self.scope_file(scope)),
+            Err(error) => format!("Added for this session only, {rule} was not saved: {error}"),
+        }
+    }
+
+    /// `/permissions remove <rule>`: the rule stops applying now, and leaves the files of tmrw
+    /// that hold it. Claude Code's files (`.claude/`) are never written: a rule there comes back
+    /// with the next session, which the person is told.
+    pub fn remove_rule(&self, rule: &str) -> String {
+        let rule = rule.trim();
+        let listed = self.read().policy.listed_rules();
+        let held: Vec<_> = listed.iter().filter(|listed| listed.text == rule).collect();
+        if held.is_empty() {
+            return format!("No rule {rule} is in force.");
+        }
+        let mut lines = Vec::new();
+        for listed in &held {
+            self.write().policy.remove_rule(listed.behavior, rule);
+        }
+        let ours: Vec<&RuleFile> = std::iter::once(&self.local).chain(self.user.as_ref()).collect();
+        for listed in &held {
+            let key = match listed.behavior {
+                Behavior::Allow => "allow",
+                Behavior::Ask => "ask",
+                Behavior::Deny => "deny",
+            };
+            match ours
+                .iter()
+                .find(|file| file.path().display().to_string() == listed.origin)
+            {
+                Some(file) => match file.remove(key, rule) {
+                    Ok(_) => lines.push(format!("Removed {rule} from {}", listed.origin)),
+                    Err(error) => lines.push(format!("Removed {rule} for this session: {error}")),
+                },
+                None if listed.origin.ends_with(".json") || listed.origin.contains('/') => lines
+                    .push(format!(
+                        "Removed {rule} for this session; it stays in {}, which tmrw does not \
+                         edit",
+                        listed.origin
+                    )),
+                None => lines.push(format!("Removed {rule} for this session")),
+            }
+        }
+        lines.dedup();
+        lines.join("\n")
+    }
+
+    /// The file a scope writes to.
+    fn scope_file(&self, scope: RuleScope) -> Option<&Path> {
+        match scope {
+            RuleScope::Session => None,
+            RuleScope::LocalSettings => Some(self.local.path()),
+            RuleScope::UserSettings => self.user.as_ref().map(RuleFile::path),
+        }
+    }
+
     /// Puts the calls that would ask to `prompter` from now on, in every clone, when nobody is
     /// there to answer them (`--permission-prompt-tool`). Only the first one set counts.
     pub fn delegate(&self, prompter: PromptTool) {
@@ -2738,5 +2864,15 @@ mod tests {
         let expected = [PathBuf::from(CWD), PathBuf::from("/data/shared")];
         assert_eq!(permissions.working_directories(), expected);
         assert_eq!(roots.dirs(), expected);
+    }
+}
+
+/// What `/permissions` says once a rule is added.
+fn added(rule: &str, key: &str, scope: RuleScope, file: Option<&Path>) -> String {
+    match (scope, file) {
+        (RuleScope::Session, _) | (_, None) => {
+            format!("Added {rule} to the {key} rules of this session")
+        }
+        (_, Some(file)) => format!("Added {rule} to the {key} rules of {}", file.display()),
     }
 }

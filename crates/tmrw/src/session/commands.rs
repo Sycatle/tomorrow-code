@@ -14,6 +14,7 @@ use super::add_dir::DirectoryAdder;
 use super::cd::SessionDir;
 use super::hooks::PromptExpansion;
 use super::output_style::StyleChoice;
+use super::permission_rules::PermissionRules;
 use super::permissions::Permissions;
 use super::shell::SkillShell;
 use super::skill_doctor::{Loaded, SkillDoctor};
@@ -89,6 +90,9 @@ const ADD_DIR: &str = "add-dir";
 /// The name of `/cd`, and of `/pwd`.
 const CD: &str = "cd";
 const PWD: &str = "pwd";
+
+/// The name of `/permissions`.
+const PERMISSIONS: &str = "permissions";
 
 /// The prompt of `/debug`, `{log}` the debug log and `{issue}` what the person describes.
 const DEBUG_PROMPT: &str = include_str!("debug.md");
@@ -258,6 +262,8 @@ pub struct SessionCommands {
     adder: Option<DirectoryAdder>,
     /// What `/cd` moves and `/pwd` shows.
     dir: Option<SessionDir>,
+    /// What `/permissions` lists and changes.
+    rules: Option<PermissionRules>,
     /// Where `/skill-doctor` reads the uses.
     doctor: Option<SkillDoctor>,
 }
@@ -284,6 +290,7 @@ impl SessionCommands {
             style: None,
             adder: None,
             dir: None,
+            rules: None,
             doctor: None,
         }
     }
@@ -292,6 +299,14 @@ impl SessionCommands {
     pub fn with_adder(self, adder: DirectoryAdder) -> Self {
         Self {
             adder: Some(adder),
+            ..self
+        }
+    }
+
+    /// The same commands, with `/permissions` acting on `rules`.
+    pub fn with_rules(self, rules: PermissionRules) -> Self {
+        Self {
+            rules: Some(rules),
             ..self
         }
     }
@@ -370,6 +385,11 @@ impl SessionCommands {
                 Some((PWD, _)) => return Expansion::Local(dir.pwd(session)),
                 _ => {}
             }
+        }
+        if let Some(rules) = &self.rules
+            && let Some((PERMISSIONS, args)) = command(prompt)
+        {
+            return Expansion::Local(rules.command(args));
         }
         if let Some((own, args)) = Own::invoked(prompt) {
             return match own {
@@ -474,6 +494,7 @@ impl SlashCommands for SessionCommands {
             || (name == OUTPUT_STYLE && self.style.is_some())
             || (name == ADD_DIR && self.adder.is_some())
             || ((name == CD || name == PWD) && self.dir.is_some())
+            || (name == PERMISSIONS && self.rules.is_some())
             || self
                 .skills
                 .find(name)
@@ -533,6 +554,11 @@ impl SlashCommands for SessionCommands {
                     (PWD, "Show the current working directory"),
                 ]
             }))
+            .chain(
+                self.rules
+                    .as_ref()
+                    .map(|_| (PERMISSIONS, "Manage allow & deny tool permission rules")),
+            )
             .map(|(name, summary)| MenuCommand {
                 name: name.to_owned(),
                 summary: summary.to_owned(),

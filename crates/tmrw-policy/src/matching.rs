@@ -73,6 +73,18 @@ impl RuleSet {
         self.0.is_empty()
     }
 
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Rule> {
+        self.0.iter()
+    }
+
+    /// Drops the rules of `behavior` written `text`; how many it dropped.
+    pub(crate) fn remove(&mut self, behavior: Behavior, text: &str) -> usize {
+        let before = self.0.len();
+        self.0
+            .retain(|rule| !(rule.behavior == behavior && rule.text == text));
+        before - self.0.len()
+    }
+
     /// The paths of the `Read` and `Edit` rules the sandbox takes, with no wildcard left once a
     /// trailing `/**` or `/*` is cut: what a deny `Read` rule hides, what a deny `Edit` rule
     /// keeps unwritten, and what an allow `Edit` rule of the user's own settings opens.

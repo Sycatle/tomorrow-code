@@ -209,6 +209,40 @@ impl RuleFile {
     /// A message for the person: the file cannot be read, understood or written, or it is the
     /// local file and git tracks it, so that a rule written there would go to the repository.
     pub(super) fn allow(&self, rule: &str) -> Result<(), String> {
+        self.add("allow", rule)
+    }
+
+    /// The path of the file.
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// [`Self::allow`] for the list `key` of `permissions`: `allow`, `ask` or `deny`.
+    pub(super) fn add(&self, key: &str, rule: &str) -> Result<(), String> {
+        self.edit(key, |list| {
+            let new = !list.iter().any(|entry| entry == rule);
+            if new {
+                list.push(json!(rule));
+            }
+            new
+        })
+    }
+
+    /// Takes `rule` out of the list `key` of `permissions`; whether it was there.
+    pub(super) fn remove(&self, key: &str, rule: &str) -> Result<bool, String> {
+        let mut found = false;
+        self.edit(key, |list| {
+            let before = list.len();
+            list.retain(|entry| entry != rule);
+            found = list.len() != before;
+            found
+        })?;
+        Ok(found)
+    }
+
+    /// Changes the list `key` of `permissions` with `change`, which says whether it changed it;
+    /// writes the file only then.
+    fn edit(&self, key: &str, change: impl FnOnce(&mut Vec<Value>) -> bool) -> Result<(), String> {
         let target = match self.kind {
             RuleFileKind::User => std::fs::canonicalize(&self.path).unwrap_or(self.path.clone()),
             RuleFileKind::Local { .. } => self.path.clone(),
@@ -241,8 +275,8 @@ impl RuleFile {
             json => serde_json::from_str::<Value>(json)
                 .map_err(|error| format!("{shown} is not valid JSONC ({error}); left as it is"))?,
         };
-        let not_a_list = || format!("{shown} does not hold `permissions.allow` as a list");
-        let mut allow = match settings.pointer("/permissions/allow") {
+        let not_a_list = || format!("{shown} does not hold `permissions.{key}` as a list");
+        let mut allow = match settings.pointer(&format!("/permissions/{key}")) {
             None => Vec::new(),
             Some(Value::Array(allow)) => allow.clone(),
             Some(_) => return Err(not_a_list()),
@@ -250,11 +284,10 @@ impl RuleFile {
         if !settings.is_object() || settings.get("permissions").is_some_and(|p| !p.is_object()) {
             return Err(not_a_list());
         }
-        if !allow.iter().any(|entry| entry == rule) {
-            allow.push(json!(rule));
+        if change(&mut allow) {
             let mut document = Document::new(text);
             document
-                .set(&["permissions", "allow"], &Value::Array(allow))
+                .set(&["permissions", key], &Value::Array(allow))
                 .map_err(|error| format!("cannot update {shown}: {error}"))?;
             replace(&target, document.text())
                 .map_err(|error| format!("cannot write {shown}: {error}"))?;
