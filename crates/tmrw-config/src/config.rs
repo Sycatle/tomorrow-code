@@ -772,6 +772,16 @@ pub(crate) fn home_from_env() -> Option<PathBuf> {
 
 /// The project's shared `tmrw.jsonc` that the settings read and write: `.tmrw/tmrw.jsonc` of the
 /// project root, or the older `tmrw.jsonc` at its root when that is all there is.
+/// The directory of the managed `tmrw.jsonc`, set by the machine's administrator: its fields win
+/// over every other file and over `--config`.
+pub fn managed_dir() -> &'static Path {
+    Path::new(if cfg!(target_os = "macos") {
+        "/Library/Application Support/Tmrw"
+    } else {
+        "/etc/tmrw"
+    })
+}
+
 pub(crate) fn project_file(cwd: &Path) -> PathBuf {
     let project = ProjectFiles::of(&project_root(cwd, home_from_env().as_deref()));
     if project.legacy.is_file() && !project.shared.is_file() {
@@ -825,6 +835,9 @@ impl Config {
                     &value,
                 ))),
             );
+        }
+        if let Some(managed) = Layer::read(&managed_dir().join(FILE)) {
+            layers.insert(0, managed);
         }
         Self {
             layers,

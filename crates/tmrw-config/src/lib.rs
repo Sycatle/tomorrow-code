@@ -12,7 +12,7 @@ mod schema;
 mod store;
 mod tuning;
 
-pub use config::{
+pub use config::{managed_dir, 
     AutocompactSetting, ChannelSettings, Config, ConfigError, ContextSettings, KeepaliveSettings,
     NotifyMode, PriceSettings, RelaySettings, StagnationSettings, ToolOutputSettings, WebSettings,
     WebhookSettings, project_root,
