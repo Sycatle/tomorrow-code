@@ -129,6 +129,46 @@ impl Command {
         ReadOnly::recognize(self.allow_forms.last()?)
     }
 
+    /// The program and the path operands of a command that changes files (`rm`, `cp`, `mv`,
+    /// `mkdir`, `touch`, `sed -i`, `tee`...), as written, quotes taken off; `None` for any other
+    /// command.
+    pub(crate) fn written_paths(&self) -> Option<(String, Vec<String>)> {
+        let form = self.deny_forms.last()?;
+        let words = tokens(form)
+            .into_iter()
+            .map(|(start, end)| unquote(&form[start..end]))
+            .collect::<Vec<_>>();
+        let (program, args) = words.split_first()?;
+        let options = |arg: &&String| arg.starts_with('-') && arg.len() > 1;
+        // The first operand of these is not a path: a mode, an owner, a script.
+        let skip = match program.as_str() {
+            "rm" | "rmdir" | "cp" | "mv" | "mkdir" | "touch" | "ln" | "truncate" | "tee"
+            | "install" | "shred" | "unlink" => 0,
+            "chmod" | "chown" | "chgrp" => 1,
+            "sed" if args.iter().any(|arg| arg.starts_with("-i") || arg == "--in-place") => {
+                usize::from(!args.iter().any(|arg| arg == "-e" || arg == "-f"))
+            }
+            _ => return None,
+        };
+        // The script after `sed -e` or `-f` is no operand.
+        let mut script = false;
+        let mut operands = args
+            .iter()
+            .filter(|arg| {
+                let follows = std::mem::replace(&mut script, *arg == "-e" || *arg == "-f");
+                !follows && !options(arg)
+            })
+            .skip(skip)
+            .filter(|arg| !matches!(arg.as_str(), "/dev/null" | "/dev/stdout" | "/dev/stderr"))
+            .cloned()
+            .collect::<Vec<_>>();
+        // A link may point anywhere: only the link itself is written.
+        if program == "ln" && operands.len() > 1 {
+            operands.drain(..operands.len() - 1);
+        }
+        Some((program.clone(), operands))
+    }
+
     /// The pattern matches a form an allow rule may see.
     pub(crate) fn matches_allow(&self, pattern: &str) -> bool {
         self.allow_forms.iter().any(|form| matches(pattern, form))

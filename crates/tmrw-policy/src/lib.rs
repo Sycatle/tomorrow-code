@@ -44,7 +44,7 @@ pub use sandbox::FilesystemRules;
 pub use secret_text::{MASK, SecretScanner};
 pub use settings::{SettingLayers, SettingsFile, SettingsFiles};
 
-use boundary::{Boundary, Held};
+use boundary::{Boundary, Held, Outside};
 use matching::RuleSet;
 use readonly::Reach;
 use rule::Rule;
@@ -699,6 +699,15 @@ impl Policy {
                 DenyCause::Policy,
             )));
         }
+        if shell
+            && let Some(outside) = Outside::find(workspace, call)
+            && let Some((held, text)) = self.boundary.holds_outside(&outside)
+        {
+            return Some(match held {
+                Held::Refused(_) => Decision::Deny(Deny::new(text, DenyCause::Policy)),
+                Held::Asked => mode.resolve_ask(text, AskKind::Mode),
+            });
+        }
         for unit in &call.units {
             if Self::is_plan_file(unit, input, plan) || self.is_memory_file(unit, input) {
                 continue;
@@ -842,6 +851,15 @@ impl Policy {
             if let Some(reason) = mode.plan_blocks(unit) {
                 return mode.resolve_ask(reason, AskKind::Plan);
             }
+        }
+        // A command that changes files outside the working directories asks, whatever an allow
+        // rule says, as in Claude Code; the sandbox holds its writes when it allows it.
+        if bash
+            && !mode.skips_checks()
+            && !auto_allowed
+            && let Some(outside) = Outside::find(workspace, &call)
+        {
+            return mode.resolve_ask(outside.reason(), AskKind::Mode);
         }
         for unit in units {
             if self.rules.allowed_by_rule(unit, input, workspace)

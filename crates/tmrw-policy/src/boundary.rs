@@ -2,12 +2,12 @@
 //! `permissions.blockReadsOutsideWorkingDirectories` of Claude Code: the working directories as a
 //! wall that no mode and no allow rule opens.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use crate::tool::ToolKind;
-use crate::units::{Access, Subject, Unit};
+use crate::units::{Access, Call, Subject, Unit};
 use crate::workspace::Workspace;
 
 const WRITES_BLOCKED: &str = "Writes outside the working directories are blocked \
@@ -19,6 +19,75 @@ const READS_BLOCKED: &str = "Reads outside the working directories are blocked \
 const SETTINGS_BLOCKED: &str = "Writes to Claude Code settings files are blocked while \
      permissions.blockWritesOutsideWorkingDirectories is on, because a settings file can lift \
      that block.";
+
+/// A path a shell command that changes files names outside the working directories.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Outside {
+    Path { program: String, path: PathBuf },
+    /// A path the shell expands (`*`, `~user`, `$VAR`), which cannot be checked.
+    Expanded { program: String, raw: String },
+}
+
+impl Outside {
+    /// The first path operand of a command of `call` that changes files and lies outside the
+    /// working directories of `workspace`, or that the shell expands.
+    pub(crate) fn find(workspace: &Workspace, call: &Call) -> Option<Self> {
+        let changes_dir = call.parsed.as_ref().is_some_and(|parsed| parsed.changes_dir());
+        for unit in &call.units {
+            let Subject::Command(command) = &unit.subject else {
+                continue;
+            };
+            let Some((program, operands)) = command.written_paths() else {
+                continue;
+            };
+            for raw in operands {
+                let expanded = raw.contains(['*', '?', '[', '$', '`'])
+                    || (raw.starts_with('~') && raw != "~" && !raw.starts_with("~/"))
+                    || (changes_dir && !raw.starts_with('/'));
+                if expanded {
+                    return Some(Self::Expanded { program, raw });
+                }
+                let requested = workspace.absolute(&raw);
+                let resolved = crate::path::resolve(&requested);
+                if !(workspace.in_working_directories(&requested)
+                    && workspace.in_working_directories(&resolved))
+                {
+                    return Some(Self::Path {
+                        program,
+                        path: requested,
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    /// Why the call asks without a wall.
+    pub(crate) fn reason(&self) -> String {
+        match self {
+            Self::Path { program, path } => format!(
+                "{program} names a path outside the working directories: {}",
+                path.display()
+            ),
+            Self::Expanded { program, raw } => format!(
+                "{program} names a path the shell expands ({raw}), which cannot be checked \
+                 against the working directories"
+            ),
+        }
+    }
+
+    fn named(&self) -> String {
+        match self {
+            Self::Path { program, path } => format!(
+                "{program} names a path outside the working directories ({})",
+                path.display()
+            ),
+            Self::Expanded { program, raw } => {
+                format!("{program} names a path the shell expands ({raw})")
+            }
+        }
+    }
+}
 
 /// What the wall holds back. `true` in any settings file wins: no file turns it off.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -120,6 +189,35 @@ impl Boundary {
             .chain(patch)
             .any(|raw| raw.split(['/', ' ']).any(|part| part.trim() == ".."))
             .then_some(Held::Refused(reason))
+    }
+
+    /// What the wall says about a shell command that changes files `outside`: refused under the
+    /// write block, and under the read block for a path the shell expands; asked in every mode
+    /// under the read block otherwise.
+    pub(crate) fn holds_outside(&self, outside: &Outside) -> Option<(Held, String)> {
+        let named = outside.named();
+        if self.writes {
+            return Some((
+                Held::Refused(WRITES_BLOCKED),
+                format!(
+                    "{named}, which the write block does not allow \
+                     (permissions.blockWritesOutsideWorkingDirectories). Add the directory with \
+                     /add-dir, or remove that setting."
+                ),
+            ));
+        }
+        if !self.reads {
+            return None;
+        }
+        let text = format!(
+            "{named}, which the read block does not allow without asking \
+             (permissions.blockReadsOutsideWorkingDirectories). Add the directory with /add-dir, \
+             or remove that setting."
+        );
+        Some(match outside {
+            Outside::Expanded { .. } => (Held::Refused(READS_BLOCKED), text),
+            Outside::Path { .. } => (Held::Asked, text),
+        })
     }
 
     /// Whether a shell command must keep its reads inside: its read-only commands then lose
