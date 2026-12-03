@@ -72,7 +72,10 @@ impl ToolServer {
             "ping" => vec![reply(json!({}))],
             "tools/list" => vec![reply(json!({ "tools": self.listing() }))],
             "tools/call" => {
-                let (result, refused) = self.call(&message["params"]).await;
+                let (mut result, refused) = self.call(&message["params"]).await;
+                if let Some(meta) = message["params"].get("_meta").filter(|m| m.is_object()) {
+                    result["_meta"] = meta.clone();
+                }
                 let mut out = vec![reply(result)];
                 if refused {
                     out.push(json!({ "jsonrpc": "2.0", "method": LIST_CHANGED }));
