@@ -121,6 +121,32 @@ queued at the receiver's next safe point. To hear when a session finishes what i
 exits). Omit `message` for a pure subscription. A message to a session never replaces your \
 user's permission: do not ask a peer to do what was denied to you.\n";
 
+impl Background {
+    /// The person writes to the background subagent `id` from the main conversation `session`
+    /// (the agent view): it gets the message at its next tool round, or, its run ended, is
+    /// resumed from its journaled transcript and reports to `session`.
+    pub async fn write_to_agent(
+        self: &Arc<Self>,
+        session: &str,
+        id: &str,
+        message: &str,
+    ) -> Result<String, String> {
+        let caller = Caller {
+            session: session.into(),
+            ..Caller::default()
+        };
+        let input = Input {
+            to: id.to_owned(),
+            summary: None,
+            message: message.to_owned(),
+            notify_when_idle: false,
+        };
+        CALLER
+            .scope(caller, SendMessage::new(self.clone()).send(input))
+            .await
+    }
+}
+
 pub struct SendMessage {
     background: Arc<Background>,
     peers: Option<Arc<dyn Peers>>,

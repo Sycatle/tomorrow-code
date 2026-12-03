@@ -312,6 +312,8 @@ pub struct App {
     busy: Option<FilesRequest>,
     /// A text over the conversation (`/diff session`), until the user closes it.
     pager: Option<Pager>,
+    /// The subagent the pager shows (`↓` from the input, `/tasks`), until the user leaves it.
+    agent_page: Option<AgentPage>,
     /// The review of the last turn that changed files, until the user closes it.
     review: Option<Review>,
     /// A review was asked of the core: it opens when it comes.
@@ -443,6 +445,29 @@ enum Read {
     Taken(Option<Command>),
 }
 
+/// The view of a subagent: its story in the pager, and what the user writes to it.
+#[derive(Debug)]
+struct AgentPage {
+    id: String,
+    name: String,
+    running: bool,
+    draft: String,
+}
+
+impl AgentPage {
+    fn title(&self) -> String {
+        let state = if self.running {
+            "esc to stop"
+        } else {
+            "ended"
+        };
+        format!(
+            "{} · {state} · ← back · enter refreshes · write to it: {}",
+            self.name, self.draft
+        )
+    }
+}
+
 /// A prepared prompt bound for the queue.
 #[derive(Debug)]
 struct Queued {
@@ -517,6 +542,7 @@ impl App {
             frame: 0,
             busy: None,
             pager: None,
+            agent_page: None,
             review: None,
             review_asked: false,
             turns_ended: 0,
@@ -2775,6 +2801,14 @@ impl App {
             Event::WorktreesCleaned { count, .. } => {
                 self.notice(Level::Info, format!("worktree pool: {count} places purged"))
             }
+            Event::AgentTranscript {
+                id, lines, running, ..
+            } => self.fill_agent_page(id, lines, *running),
+            Event::AgentWritten { error, .. } => {
+                if let Some(error) = error {
+                    self.notice(Level::Warning, error.clone());
+                }
+            }
             Event::BackgroundStopped { count, .. } => {
                 if let Some((mut choices, _)) = self.interrupted.take() {
                     choices.stopped();
@@ -2964,6 +2998,9 @@ impl App {
         // A question of the core comes before everything else the user could be doing.
         if self.dialog.is_open() && !passes_dialog(&action) {
             return self.answer(action);
+        }
+        if let Read::Taken(command) = self.read_agent_page(&action) {
+            return command;
         }
         if self.greet(&action) || self.configure(&action) || self.page(&action) {
             return None;
@@ -3220,6 +3257,12 @@ impl App {
             }
             Action::Up => self.composer.up(),
             Action::Down if self.browsing.is_some() => self.history_next(),
+            Action::Down if self.composer.is_empty() && self.tasks.first_running_agent().is_some() => {
+                let task = self.tasks.first_running_agent().cloned();
+                if let Some(task) = task {
+                    return Some(self.open_agent(&task.id, &task.name, true));
+                }
+            }
             Action::Down => self.composer.down(),
             Action::SearchHistory => self.search_history(),
             Action::LineStart => self.composer.line_start(),
@@ -3470,6 +3513,98 @@ impl App {
             Outcome::Saved(text) => self.notice(Level::Info, text),
         }
         true
+    }
+
+    /// Opens the view of the subagent `id`: the story is asked of the core.
+    pub(crate) fn open_agent(&mut self, id: &str, name: &str, running: bool) -> Command {
+        let page = AgentPage {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            running,
+            draft: String::new(),
+        };
+        self.pager = Some(Pager::new(page.title(), "Reading the story of the agent…"));
+        self.agent_page = Some(page);
+        Command::AgentView { id: id.to_owned() }
+    }
+
+    /// Whether the pager shows a subagent: its title carries its own keys.
+    pub(crate) fn shows_agent(&self) -> bool {
+        self.agent_page.is_some() && self.pager.is_some()
+    }
+
+    /// The keys of the view of a subagent: typing writes to it, Enter sends or refreshes, Esc
+    /// stops it, ← or Ctrl+C go back. Quitting stays the screen's.
+    fn read_agent_page(&mut self, action: &Action) -> Read {
+        if self.pager.is_none() {
+            self.agent_page = None;
+        }
+        let Some(page) = self.agent_page.as_mut() else {
+            return Read::Passed;
+        };
+        let mut command = None;
+        let mut leave = false;
+        match action {
+            Action::EndOfInput => return Read::Passed,
+            Action::Quit | Action::Left => leave = true,
+            Action::Insert(c) => page.draft.push(*c),
+            Action::Paste(text) => page.draft.push_str(text),
+            Action::Backspace => {
+                page.draft.pop();
+            }
+            Action::Submit | Action::Complete => {
+                let text = std::mem::take(&mut page.draft);
+                command = Some(if text.trim().is_empty() || *action == Action::Complete {
+                    page.draft = text;
+                    Command::AgentView {
+                        id: page.id.clone(),
+                    }
+                } else {
+                    Command::AgentWrite {
+                        id: page.id.clone(),
+                        text,
+                    }
+                });
+            }
+            Action::Interrupt if page.running => {
+                command = Some(Command::AgentStop {
+                    id: page.id.clone(),
+                });
+            }
+            Action::Interrupt => leave = true,
+            _ => {
+                self.page(action);
+                return Read::Taken(None);
+            }
+        }
+        if leave {
+            self.pager = None;
+            self.agent_page = None;
+        } else if let (Some(page), Some(pager)) = (self.agent_page.as_ref(), self.pager.as_mut()) {
+            pager.set_title(page.title());
+        }
+        Read::Taken(command)
+    }
+
+    /// The story of the subagent the view shows, as the journal holds it.
+    fn fill_agent_page(&mut self, id: &str, lines: &[tmrw_core::AgentLine], running: bool) {
+        let (Some(page), Some(pager)) = (self.agent_page.as_mut(), self.pager.as_mut()) else {
+            return;
+        };
+        if page.id != id {
+            return;
+        }
+        page.running = running;
+        let text = lines
+            .iter()
+            .map(|line| match line.role.as_str() {
+                "assistant" => line.text.clone(),
+                "tool" => format!("  ⎿ {}", line.text),
+                _ => format!("> {}", line.text),
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        pager.replace(page.title(), &text);
     }
 
     /// While a text is over the conversation, the keys scroll it or close it. Quitting stays

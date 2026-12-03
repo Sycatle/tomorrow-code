@@ -18,6 +18,7 @@ use tmrw_tools::{
 use tokio::sync::mpsc;
 
 use crate::allowed::AllowedTools;
+use crate::AgentLine;
 use crate::aside::Asides;
 use crate::checkout::{CheckoutWatch, Repository};
 use crate::context::{CachedTail, ContextBudget};
@@ -552,6 +553,7 @@ impl Core {
                     project: self.unattended.clone().unwrap_or_default(),
                     commands: command_tx.downgrade(),
                 }),
+                journal: config.journal.clone(),
                 events,
                 session: session_id,
                 asides,
@@ -773,6 +775,9 @@ impl Queued {
             Command::Interrupt
             | Command::StopBackground
             | Command::CleanWorktrees
+            | Command::AgentView { .. }
+            | Command::AgentWrite { .. }
+            | Command::AgentStop { .. }
             | Command::Aside { .. }
             | Command::Recap { .. }
             | Command::Permission { .. }
@@ -824,6 +829,18 @@ impl Queued {
             }
             Command::CleanWorktrees => {
                 routes.clean_worktrees().await?;
+                Ok(None)
+            }
+            Command::AgentView { id } => {
+                routes.agent_view(id).await?;
+                Ok(None)
+            }
+            Command::AgentWrite { id, text } => {
+                routes.agent_write(id, text).await?;
+                Ok(None)
+            }
+            Command::AgentStop { id } => {
+                routes.agent_stop(&id).await?;
                 Ok(None)
             }
             Command::Aside { question } => {
@@ -906,6 +923,8 @@ struct Routes {
     parking: Option<Parking>,
     /// Where the session parks when its OAuth credit is refused.
     plan_b: Option<Seat>,
+    /// Where the transcripts of the subagents are read.
+    journal: Option<Arc<dyn Journal>>,
     events: mpsc::Sender<Event>,
     session: SessionId,
     /// Where `/btw` and `/recap` go.
@@ -996,6 +1015,59 @@ impl Routes {
     }
 
     /// Stops every task of the tree that runs in the background, and says how many ran.
+    /// Answers [`Command::AgentView`] from the journal.
+    async fn agent_view(&self, id: String) -> Result<(), Closed> {
+        let running = self.background.as_ref().is_some_and(|b| b.runs(&id));
+        let history = match &self.journal {
+            Some(journal) => journal.read_history(&SessionId(id.clone())).await,
+            None => Ok(None),
+        };
+        let event = match history {
+            Ok(history) => Event::AgentTranscript {
+                session_id: self.session.clone(),
+                id,
+                lines: history
+                    .map(|(messages, _)| agent_lines(&messages))
+                    .unwrap_or_default(),
+                running,
+            },
+            Err(message) => Event::Error {
+                session_id: self.session.clone(),
+                kind: ErrorKind::Server,
+                message,
+            },
+        };
+        self.events.send(event).await.map_err(|_| Closed)
+    }
+
+    /// Answers [`Command::AgentWrite`].
+    async fn agent_write(&self, id: String, text: String) -> Result<(), Closed> {
+        let sent = match &self.background {
+            Some(background) => background.write_to_agent(&self.session.0, &id, &text).await,
+            None => Err("This session starts no subagents.".to_owned()),
+        };
+        let written = Event::AgentWritten {
+            session_id: self.session.clone(),
+            id,
+            error: sent.err(),
+        };
+        self.events.send(written).await.map_err(|_| Closed)
+    }
+
+    /// Answers [`Command::AgentStop`].
+    async fn agent_stop(&self, id: &str) -> Result<(), Closed> {
+        let stopped = self
+            .background
+            .as_ref()
+            .and_then(|background| background.stop_agent(id))
+            .is_some_and(|result| result.is_ok());
+        let event = Event::BackgroundStopped {
+            session_id: self.session.clone(),
+            count: usize::from(stopped),
+        };
+        self.events.send(event).await.map_err(|_| Closed)
+    }
+
     async fn stop_background(&self) -> Result<(), Closed> {
         let count = self
             .background
@@ -1007,6 +1079,36 @@ impl Routes {
         };
         self.events.send(stopped).await.map_err(|_| Closed)
     }
+}
+
+/// The lines a subagent's journaled messages read as: what it was asked, what it said, the calls
+/// it made and what they returned, cut to a line each for the calls and results.
+fn agent_lines(messages: &[crate::history::JournaledMessage]) -> Vec<AgentLine> {
+    let cut = |text: &str| text.lines().next().unwrap_or("").chars().take(200).collect();
+    let mut lines = Vec::new();
+    for journaled in messages {
+        let Ok(message) = serde_json::from_str::<Message>(&journaled.json) else {
+            continue;
+        };
+        let role = if message.role == Role::Assistant {
+            "assistant"
+        } else {
+            "user"
+        };
+        for block in &message.content {
+            let (role, text) = match block {
+                ContentBlock::Text { text, .. } => (role, text.clone()),
+                ContentBlock::ToolUse { name, input, .. } => ("tool", cut(&format!("{name} {input}"))),
+                ContentBlock::ToolResult { content, .. } => ("tool", cut(&content.text())),
+                _ => continue,
+            };
+            lines.push(AgentLine {
+                role: role.to_owned(),
+                text,
+            });
+        }
+    }
+    lines
 }
 
 /// Runs `work` until it ends, or until an `Interrupt` cancels it (`None`): dropping it cancels

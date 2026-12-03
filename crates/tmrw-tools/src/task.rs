@@ -1504,7 +1504,7 @@ impl Background {
     }
 
     /// Whether the background subagent `id` runs.
-    pub(crate) fn runs(&self, id: &str) -> bool {
+    pub fn runs(&self, id: &str) -> bool {
         self.agents.runs(id)
     }
 
@@ -1627,7 +1627,7 @@ impl Background {
 
     /// Stops the background subagent whose agent ID or name is `key`, with the ones it launched;
     /// `None` when none answers to it.
-    pub(crate) fn stop_agent(&self, key: &str) -> Option<Result<String, String>> {
+    pub fn stop_agent(&self, key: &str) -> Option<Result<String, String>> {
         self.agents.stop(key)
     }
 

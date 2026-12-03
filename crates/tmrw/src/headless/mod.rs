@@ -816,6 +816,8 @@ impl Turns {
                 | Event::Review { .. }
                 | Event::TurnSnapshot { .. }
                 | Event::BackgroundStopped { .. }
+                | Event::AgentTranscript { .. }
+                | Event::AgentWritten { .. }
                 | Event::WorktreesCleaned { .. }
                 | Event::MissionView { .. }
                 | Event::TaskCreated { .. }

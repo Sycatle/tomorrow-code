@@ -22,7 +22,7 @@ images?: Array<ImageSource>, } | { "type": "compact", instructions: string | nul
  * Sent while a turn ran: [`Event::Delivered`] says when it opens its own, as for a
  * queued prompt.
  */
-queued?: boolean, } | { "type": "subtask", task: string, } | { "type": "stop_background" } | { "type": "clean_worktrees" } | { "type": "aside", question: string, } | { "type": "recap", away?: boolean, } | { "type": "enqueue", 
+queued?: boolean, } | { "type": "subtask", task: string, } | { "type": "stop_background" } | { "type": "agent_view", id: string, } | { "type": "agent_write", id: string, text: string, } | { "type": "agent_stop", id: string, } | { "type": "clean_worktrees" } | { "type": "aside", question: string, } | { "type": "recap", away?: boolean, } | { "type": "enqueue", 
 /**
  * What the user typed: the queue, the recall and [`Event::Delivered`] show it.
  */

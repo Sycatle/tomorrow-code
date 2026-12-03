@@ -20,6 +20,17 @@ impl Pager {
         }
     }
 
+    /// Puts the text of the pager in its place, scrolled to its end.
+    pub fn replace(&mut self, title: impl Into<String>, text: &str) {
+        self.title = title.into();
+        self.lines = text.lines().map(str::to_owned).collect();
+        self.top = usize::MAX;
+    }
+
+    pub fn set_title(&mut self, title: impl Into<String>) {
+        self.title = title.into();
+    }
+
     pub fn title(&self) -> &str {
         &self.title
     }

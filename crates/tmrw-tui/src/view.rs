@@ -220,17 +220,13 @@ fn element_rows(lines: &[Line<'static>]) -> usize {
 /// A diff is coloured by what its lines are: added, removed, a hunk, a file.
 fn draw_pager(app: &mut App, frame: &mut Frame, area: Rect) {
     let theme = app.theme();
+    let agent = app.shows_agent();
     let Some(pager) = app.pager_mut() else {
         return;
     };
     let width = area.width as usize;
-    let title = wrap::truncate(
-        &format!(
-            "{} · ↑↓ PgUp PgDn scroll · q or Esc closes",
-            clean(pager.title())
-        ),
-        width,
-    );
+    let hints = if agent { "" } else { " · ↑↓ PgUp PgDn scroll · q or Esc closes" };
+    let title = wrap::truncate(&format!("{}{hints}", clean(pager.title())), width);
     let mut rows = vec![Line::from(Span::styled(
         title,
         Style::new().add_modifier(Modifier::BOLD),

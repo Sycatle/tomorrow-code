@@ -174,6 +174,12 @@ impl Tasks {
         self.tasks.iter().filter(|task| task.ended.is_none())
     }
 
+    /// The first subagent that runs, which ↓ from an empty input opens.
+    pub fn first_running_agent(&self) -> Option<&Task> {
+        self.running()
+            .find(|task| task.kind == Kind::Agent && !task.id.is_empty())
+    }
+
     /// What the pile over the input shows: the tasks that run, and those that ended a few
     /// seconds ago, with their outcome.
     pub fn in_pile(&self) -> impl Iterator<Item = &Task> {

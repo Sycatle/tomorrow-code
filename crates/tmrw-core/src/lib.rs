@@ -213,6 +213,23 @@ pub enum Command {
     /// [`Event::BackgroundStopped`]; each task tells the model it was stopped with the next turn,
     /// and starts none of its own.
     StopBackground,
+    /// Asks for the transcript of the subagent `id` (the agent view), running or ended, read from
+    /// the journal: answered at once with [`Event::AgentTranscript`], even while a turn runs.
+    AgentView {
+        id: String,
+    },
+    /// The person writes to the subagent `id` from its view: it gets the message at its next tool
+    /// round, or, its run ended, is resumed with it. Answered at once with
+    /// [`Event::AgentWritten`].
+    AgentWrite {
+        id: String,
+        text: String,
+    },
+    /// Stops the background subagent `id` alone (Escape in its view). Answered at once with
+    /// [`Event::BackgroundStopped`], counting 1, or 0 when it did not run.
+    AgentStop {
+        id: String,
+    },
     /// Purges the ignored files of the free places of the worktree pool when it outweighs
     /// `worktree.poolDiskGb`. Answered at once with [`Event::WorktreesCleaned`].
     CleanWorktrees,
@@ -522,6 +539,13 @@ pub trait Journal: Send + Sync {
     fn flush(&self) -> BoxFuture<'static, ()> {
         Box::pin(async {})
     }
+}
+
+/// One line of the transcript of a subagent: `role` is `user`, `assistant` or `tool`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentLine {
+    pub role: String,
+    pub text: String,
 }
 
 /// What `Command::Autocompact` and `Command::Pin` changed.
@@ -928,6 +952,20 @@ pub enum Event {
     BackgroundStopped {
         session_id: SessionId,
         count: usize,
+    },
+    /// The answer to [`Command::AgentView`]: what the subagent `id` said and did, as its journal
+    /// holds it; `running` while its run goes on.
+    AgentTranscript {
+        session_id: SessionId,
+        id: String,
+        lines: Vec<AgentLine>,
+        running: bool,
+    },
+    /// The answer to [`Command::AgentWrite`]; `error` says why it was not sent.
+    AgentWritten {
+        session_id: SessionId,
+        id: String,
+        error: Option<String>,
     },
     /// The answer to [`Command::CleanWorktrees`]: how many places of the pool were purged.
     WorktreesCleaned {

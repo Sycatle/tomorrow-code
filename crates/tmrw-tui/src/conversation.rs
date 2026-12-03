@@ -1117,7 +1117,9 @@ impl Conversation {
             // The deltas show the message as it comes, `AssistantMessage` once it is whole.
             Event::MessageStart { .. } | Event::BlockDone { .. } => {}
             // The summary of a turn counts the calls of the conversation, not of its subagents.
-            Event::SubagentUsage { .. } => {}
+            Event::SubagentUsage { .. }
+            | Event::AgentTranscript { .. }
+            | Event::AgentWritten { .. } => {}
             // The queue stands over the input, the quota and the cost in the status row.
             Event::Queue { .. }
             | Event::Quota { .. }

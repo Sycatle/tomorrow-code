@@ -314,6 +314,12 @@ pub(crate) fn show_task(app: &mut App, at: usize) {
     if !task.report.is_empty() {
         text.push_str(&format!("\n{}\n", task.report));
     }
+    if task.kind == crate::tasks::Kind::Agent && !task.id.is_empty() {
+        let (id, name, running) = (task.id.clone(), task.name.clone(), task.ending().is_none());
+        let command = app.open_agent(&id, &name, running);
+        app.ask(command);
+        return;
+    }
     let title = task.name.clone();
     let reopen =
         (task.kind == crate::tasks::Kind::Agent && task.ending().is_some() && !task.id.is_empty())
