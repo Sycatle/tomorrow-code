@@ -51,6 +51,7 @@ mod subagents;
 mod switcher;
 mod titles;
 mod transcripts;
+mod injection;
 mod untrusted;
 mod worktree;
 
@@ -768,6 +769,10 @@ impl Harness {
             gray_zone::GrayZone::configured(user_settings.as_ref(), &judge_vars, Arc::new(small));
         warnings.extend(judge_warnings);
         permissions.judge_with(zone.journaled(Arc::new(writer.clone())));
+        if let Some(guard) = injection::InjectionGuard::configured(user_settings.as_ref(), &judge_vars)
+        {
+            permissions.guard_injection_with(guard);
+        }
         let context = instructions.render();
         // Snapshots are for `/undo` and `/diff`, which only the terminal client has. They live
         // beside the journal, one shadow git per project.

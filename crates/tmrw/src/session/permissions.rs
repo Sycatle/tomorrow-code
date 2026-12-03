@@ -33,6 +33,7 @@ use super::prompt_tool::PromptTool;
 use super::rule_secret::RuleSecret;
 use super::rules::{RuleFile, rule_for, summarize};
 use super::subagent_modes::SubagentModes;
+use super::injection::{self, InjectionGuard};
 use super::untrusted::{self, Exposure};
 use crate::cli::PermissionMode;
 use crate::trust::Kind;
@@ -141,6 +142,8 @@ pub struct Permissions {
     hosts: Arc<HostQuestions>,
     /// The judge of the calls no rule settles, once the provider is known (#73).
     judge: Arc<OnceLock<Arc<GrayZone>>>,
+    /// Jev's reading of the outputs from outside, when there is a Jev.
+    injection: Arc<OnceLock<Arc<InjectionGuard>>>,
     /// What each turn read from outside the project, and the hosts each session reached (#72).
     exposure: Arc<Exposure>,
     /// `~/.claude`, or `$CLAUDE_CONFIG_DIR`: where the user's settings are.
@@ -317,6 +320,7 @@ impl Permissions {
             skill_turns: SkillTurns::default(),
             hosts: Arc::default(),
             judge: Arc::default(),
+            injection: Arc::default(),
             exposure: Arc::default(),
         }
     }
@@ -574,6 +578,38 @@ impl Permissions {
     /// Puts the calls no rule settles to `zone` before the person (#73).
     pub(super) fn judge_with(&self, zone: GrayZone) {
         let _ = self.judge.set(Arc::new(zone));
+    }
+
+    /// Reads the outputs from outside with `guard` from now on.
+    pub(super) fn guard_injection_with(&self, guard: InjectionGuard) {
+        let _ = self.injection.set(Arc::new(guard));
+    }
+
+    /// `content`, the output of `tool`, with the warning in front of it when Jev flags it; the
+    /// session is then marked and the auto mode approves nothing on its own for ten minutes.
+    async fn screened(&self, tool: &str, content: ToolContent) -> ToolContent {
+        let Some(guard) = self.injection.get().filter(|guard| guard.reads(tool)) else {
+            return content;
+        };
+        if !guard.flags(&content.text()).await {
+            return content;
+        }
+        let session = CALLER
+            .try_with(|caller| caller.session.clone())
+            .unwrap_or_default();
+        guard.mark(&session);
+        tracing::warn!(target: "tmrw::injection", tool, "output flagged as an injection");
+        with_reminders(content, vec![injection::WARNING.to_owned()])
+    }
+
+    /// Whether a flagged output marked the session of the call, ten minutes ago at most.
+    fn injection_marked(&self) -> bool {
+        let session = CALLER
+            .try_with(|caller| caller.session.clone())
+            .unwrap_or_default();
+        self.injection
+            .get()
+            .is_some_and(|guard| guard.is_marked(&session))
     }
 
     /// Moves to the next mode of Shift+Tab: `default`, `acceptEdits`, `plan`, `bypassPermissions`
@@ -1235,7 +1271,7 @@ impl Permissions {
                 .consult(
                     call,
                     self.audience.can_ask(),
-                    self.mode() == PermissionMode::Auto,
+                    self.mode() == PermissionMode::Auto && !self.injection_marked(),
                 )
                 .await {
                 Consulted::Ruled(ruling, event) => {
@@ -1953,7 +1989,10 @@ impl Tool for Guarded {
                 decided.extend(permissions.exposed_to(&name, outside, host));
             }
             let edits = reported.take_edits();
-            let result = reported.into_result();
+            let result = match reported.into_result() {
+                Ok(content) => Ok(permissions.screened(&name, content).await),
+                failed => failed,
+            };
             let result = match result {
                 // A command the sandbox kept off the network is a refused request.
                 Err(failure)
