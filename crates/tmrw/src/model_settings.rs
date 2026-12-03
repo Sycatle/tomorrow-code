@@ -23,6 +23,7 @@ pub struct ModelSettings {
     overrides: HashMap<String, String>,
     default: Option<String>,
     advisor: Option<String>,
+    oss_provider: Option<String>,
     cleanup_days: Option<u64>,
 }
 
@@ -69,6 +70,13 @@ impl ModelSettings {
             {
                 settings.default = Some(model.to_owned());
             }
+            if let Some(name) = json
+                .get("oss_provider")
+                .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty())
+            {
+                settings.oss_provider = Some(name.to_owned());
+            }
             if let Some(model) = json
                 .get("advisorModel")
                 .and_then(Value::as_str)
@@ -103,6 +111,11 @@ impl ModelSettings {
     /// The `advisorModel` setting.
     pub fn advisor_model(&self) -> Option<&str> {
         self.advisor.as_deref()
+    }
+
+    /// The `oss_provider` setting: the local server `--oss` goes to.
+    pub fn oss_provider(&self) -> Option<&str> {
+        self.oss_provider.as_deref()
     }
 
     /// The `model` setting.

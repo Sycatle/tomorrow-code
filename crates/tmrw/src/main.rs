@@ -262,7 +262,7 @@ async fn run() -> ExitCode {
             };
             let cwd = std::env::current_dir().unwrap_or_default();
             let settings = model_settings::ModelSettings::read(&cwd, dirs.config());
-            let default = Cli::parse_from(["tmrw"]).model_name_or(settings.default_model());
+            let default = Cli::parse_from(["tmrw"]).model_name_or(settings.default_model(), settings.oss_provider());
             match settings.list(&default, &mut io::stdout()) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(_) => ExitCode::FAILURE,

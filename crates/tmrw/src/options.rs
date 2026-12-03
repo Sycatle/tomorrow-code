@@ -142,7 +142,7 @@ impl RunOptions {
             |_| ModelSettings::default(),
             |dirs| ModelSettings::read(&std::env::current_dir().unwrap_or_default(), dirs.config()),
         );
-        let model = cli.model_name_or(models.default_model());
+        let model = cli.model_name_or(models.default_model(), models.oss_provider());
         let advisor = cli
             .advisor
             .clone()
