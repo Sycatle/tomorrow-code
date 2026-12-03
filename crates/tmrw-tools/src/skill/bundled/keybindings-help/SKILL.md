@@ -126,3 +126,58 @@ Claude Code validates `~/.claude/keybindings.json` when it loads; warnings go to
 ```
 
 **Errors** mean some or all of your bindings are ignored or don't work as written, and must be fixed. **Warnings** indicate potential conflicts but the binding may still work.
+
+## Available Contexts
+
+| Context | Where it applies |
+| --- | --- |
+| `Global` | Everywhere on the screen |
+| `Chat` | The prompt input |
+| `Scroll` | Scrolling the conversation |
+| `Transcript` | The transcript view (`app:toggleTranscript`) |
+| `Select` | Lists and menus |
+| `Footer` | The footer row |
+| `Attachments` | Attached images and files |
+| `HistorySearch` | The `history:search` prompt |
+
+## Available Actions
+
+| Action | Default key | Effect |
+| --- | --- | --- |
+| `chat:submit` | `enter` | Send the message |
+| `chat:sendNow` | `ctrl+enter`, `ctrl+x ctrl+s` | Send now, interrupting the turn |
+| `chat:queueAfterTurn` / `chat:queueSubmit` | `ctrl+q`, `ctrl+x enter` | Queue after the running turn |
+| `chat:queueToFront` | `alt+up` | Move the queued message to the front |
+| `chat:killAgents` | `ctrl+x ctrl+k` | Stop background agents |
+| `chat:externalEditor` | `ctrl+g`, `ctrl+x ctrl+e` | Edit the prompt in `$EDITOR` |
+| `chat:clearInput` | `ctrl+l` | Clear the input |
+| `chat:stash` | `ctrl+s` | Stash the prompt |
+| `chat:undo` | `ctrl+_`, `ctrl+shift+-` | Undo in the input |
+| `chat:modelPicker` | `meta+p` | Pick the model |
+| `chat:increaseEffort` / `chat:decreaseEffort` | `shift+up` / `shift+down` | Change the effort |
+| `chat:newline` | `shift+enter`, `alt+enter`, `ctrl+j` | Insert a newline |
+| `chat:cycleMode` | `shift+tab` | Cycle the permission mode |
+| `chat:imagePaste` | `ctrl+v` | Paste an image |
+| `chat:cancel` | `escape` | Cancel |
+| `chat:fullHistory` | `ctrl+f` | Show the full history |
+| `chat:toggleDepth` | `meta+d` | Toggle the detail depth |
+| `chat:backspace`, `chat:delete` | `backspace`, `delete` | Delete a character |
+| `chat:lineStart`, `chat:lineEnd` | `ctrl+a`, `ctrl+e` | Move to the line start or end |
+| `chat:cursorLeft`, `chat:cursorRight` | `left`, `right` | Move the cursor |
+| `chat:pageUp`, `chat:pageDown`, `scroll:pageUp`, `scroll:pageDown` | `pageup`, `pagedown` | Scroll a page |
+| `chat:openQuestions` | none | Open the pending questions |
+| `history:previous`, `history:next` | `up`, `down` | Walk the prompt history |
+| `history:search` | `ctrl+r` | Search the history |
+| `autocomplete:accept` | `tab` | Accept the completion |
+| `app:palette` | `ctrl+k` | Open the command palette |
+| `app:toggleSidePanel` | `ctrl+\` | Toggle the side panel |
+| `app:toggleTodos` | `ctrl+t` | Toggle the task details |
+| `app:toggleTranscript` | `ctrl+o` | Toggle the transcript |
+| `app:interrupt` | `ctrl+c` | Interrupt, then quit |
+| `app:exit` | `ctrl+d` | Exit on an empty input |
+| `theme:editCustom` | none | Edit the custom theme |
+| `voice:pushToTalk` | `meta+v` | Push to talk |
+
+## Reserved Shortcuts
+
+`ctrl+c` (interrupt) and `ctrl+d` (end of input) are claimed by the terminal; `ctrl+z` suspends the process and `ctrl+b` / `ctrl+a` collide with tmux and screen.

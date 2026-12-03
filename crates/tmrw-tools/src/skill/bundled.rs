@@ -48,7 +48,23 @@ const VERIFY_EXAMPLES: [(&str, &str); 2] = [
     ),
 ];
 
-const DATAVIZ_FILES: [(&str, &str); 5] = [
+const DATAVIZ_FILES: [(&str, &str); 9] = [
+    (
+        "references/anti-patterns.md",
+        include_str!("bundled/dataviz/references/anti-patterns.md"),
+    ),
+    (
+        "references/choosing-a-form.md",
+        include_str!("bundled/dataviz/references/choosing-a-form.md"),
+    ),
+    (
+        "references/components.md",
+        include_str!("bundled/dataviz/references/components.md"),
+    ),
+    (
+        "references/marks-and-anatomy.md",
+        include_str!("bundled/dataviz/references/marks-and-anatomy.md"),
+    ),
     (
         "references/color-formula.md",
         include_str!("bundled/dataviz/references/color-formula.md"),
