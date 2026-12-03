@@ -9,6 +9,7 @@ pub mod jobs;
 mod log;
 pub(crate) mod protocol;
 mod pty;
+mod routines;
 mod server;
 mod service;
 pub mod sessions;

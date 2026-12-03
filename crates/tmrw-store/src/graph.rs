@@ -69,6 +69,8 @@ pub enum NodeKind {
     Pr,
     Review,
     Supervision,
+    /// A routine of the scheduler that came due: one run of it.
+    Routine,
 }
 
 impl NodeKind {
@@ -78,6 +80,7 @@ impl NodeKind {
             Self::Pr => "pr",
             Self::Review => "review",
             Self::Supervision => "supervision",
+            Self::Routine => "routine",
         }
     }
 
@@ -87,6 +90,7 @@ impl NodeKind {
             "pr" => Self::Pr,
             "review" => Self::Review,
             "supervision" => Self::Supervision,
+            "routine" => Self::Routine,
             _ => return None,
         })
     }

@@ -22,6 +22,7 @@ use super::protocol::{
     self, DaemonStatus, INVALID_REQUEST, METHOD_NOT_FOUND, Origin, REFUSED, Request, Response,
     RpcError,
 };
+use super::routines::Routines;
 use super::work::Work;
 use super::worktree;
 
@@ -69,6 +70,7 @@ struct State {
     stop: watch::Sender<bool>,
     jobs: Arc<Jobs>,
     work: Work,
+    routines: Arc<Routines>,
     connections: AtomicU64,
     /// Whether the workers outlive the daemon, as the `stop` call said.
     keep_workers: std::sync::atomic::AtomicBool,
@@ -115,6 +117,7 @@ impl Supervisor {
         ));
         let jobs = Jobs::open(paths.jobs());
         let work = Work::new(paths.journal.clone(), paths.visits());
+        let routines = Routines::new(paths.journal.clone(), jobs.clone());
         Ok(Self {
             paths,
             _lock: lock,
@@ -127,6 +130,7 @@ impl Supervisor {
                 stop,
                 jobs,
                 work,
+                routines,
                 connections: AtomicU64::new(0),
                 keep_workers: std::sync::atomic::AtomicBool::new(false),
             }),
@@ -169,6 +173,7 @@ impl Supervisor {
     /// Serves connections until a `stop` call, SIGINT or SIGTERM; then removes the socket.
     pub async fn serve(self) {
         self.state.jobs.recover();
+        self.state.routines.resume();
         let mut stopped = self.state.stop.subscribe();
         let mut terminate = signal(SignalKind::terminate()).ok();
         let reason = loop {
@@ -192,6 +197,7 @@ impl Supervisor {
         let _ = std::fs::remove_file(self.paths.socket());
         let keep = self.state.keep_workers.load(Ordering::Relaxed);
         self.state.work.shutdown();
+        self.state.routines.shutdown();
         self.state.jobs.shutdown(keep).await;
         self.state.log.line(&format!("[daemon] exit: {reason}"));
     }
@@ -442,6 +448,7 @@ impl Connection {
             .as_str()
             .ok_or_else(|| RpcError::new(INVALID_REQUEST, "work.watch needs a root"))?;
         let github = params["github"].as_str().map(str::to_owned);
+        state.routines.watch(root.into());
         state
             .work
             .watch(root.into(), github)

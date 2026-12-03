@@ -1,0 +1,203 @@
+//! The scheduler in the daemon (decision D1): the scheduler of a session, hosted here for each
+//! project the daemon watches. A job that comes due becomes a `Routine` node of the task graph,
+//! runs in a background session and files its run in the journal. A fire missed while the machine
+//! slept or the daemon was down is caught up once and journaled with the reason `catch_up`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use jiff::tz::TimeZone;
+use tmrw_schedule::{Fire, Jitter, LoopTicks, Scheduler};
+use tmrw_store::{NewNode, NodeId, NodeKind, TaskGraph, TaskRun};
+use tokio::task::JoinHandle;
+use tokio::time::sleep;
+
+use super::jobs::{JobState, Jobs, Launch};
+
+/// What an idle project waits at most before it reads its tasks file again.
+const IDLE_POLL: Duration = Duration::from_secs(300);
+/// How often a run in flight is looked at.
+const RUN_POLL: Duration = Duration::from_secs(5);
+/// A fire later than this was missed.
+const LATE_MS: i64 = 60_000;
+/// The gap between the wall clock and the monotonic one that says the machine slept.
+const WAKE_GAP_MS: i64 = 5_000;
+
+#[derive(Debug)]
+pub(super) struct Routines {
+    journal: Option<PathBuf>,
+    jobs: Arc<Jobs>,
+    projects: Mutex<HashMap<PathBuf, JoinHandle<()>>>,
+}
+
+impl Routines {
+    pub(super) fn new(journal: Option<PathBuf>, jobs: Arc<Jobs>) -> Arc<Self> {
+        Arc::new(Self {
+            journal,
+            jobs,
+            projects: Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// Hosts the scheduler of the project at `root`, once.
+    pub(super) fn watch(self: &Arc<Self>, root: PathBuf) {
+        let Some(journal) = self.journal.clone() else {
+            return;
+        };
+        let mut projects = self.lock();
+        if projects.contains_key(&root) {
+            return;
+        }
+        let task = tokio::spawn(Self::host(self.jobs.clone(), journal, root.clone()));
+        projects.insert(root, task);
+    }
+
+    /// Looks again at the runs a cut left running: the session was resumed by the jobs.
+    pub(super) fn resume(self: &Arc<Self>) {
+        let Some(journal) = &self.journal else { return };
+        let Ok(graph) = TaskGraph::open(journal) else {
+            return;
+        };
+        for node in graph.running() {
+            if let (NodeKind::Routine, Some(session)) = (node.kind, node.session_id.clone()) {
+                tokio::spawn(Self::follow(
+                    self.jobs.clone(),
+                    journal.clone(),
+                    node.id,
+                    session,
+                    "resumed".to_owned(),
+                ));
+            }
+        }
+    }
+
+    pub(super) fn shutdown(&self) {
+        for (_, task) in self.lock().drain() {
+            task.abort();
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, JoinHandle<()>>> {
+        self.projects.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn host(jobs: Arc<Jobs>, journal: PathBuf, root: PathBuf) {
+        let mut scheduler = Scheduler::new("daemon", &root, TimeZone::system(), Jitter::default());
+        let changed = scheduler.changed();
+        let mut ticks = LoopTicks::default();
+        loop {
+            let planned = scheduler.next_fire();
+            let (wall, mono) = (now_ms(), Instant::now());
+            match planned {
+                Some(at) if at > wall => {
+                    let wait = Duration::from_millis(u64::try_from(at - wall).unwrap_or(0));
+                    tokio::select! {
+                        () = sleep(wait) => {}
+                        () = changed.notified() => continue,
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    tokio::select! {
+                        () = sleep(IDLE_POLL) => {}
+                        () = changed.notified() => {}
+                    }
+                    continue;
+                }
+            }
+            let now = now_ms();
+            let slept = (now - wall) - i64::try_from(mono.elapsed().as_millis()).unwrap_or(0)
+                > WAKE_GAP_MS;
+            let late = planned.is_some_and(|at| now - at > LATE_MS);
+            let reason = if slept || late { "catch_up" } else { "scheduled" };
+            for fire in scheduler.due(now) {
+                let _ = Self::run(&jobs, &journal, &root, &mut ticks, fire, reason);
+            }
+        }
+    }
+
+    /// Files the fire as a node, starts its session and follows it to its end.
+    fn run(
+        jobs: &Arc<Jobs>,
+        journal: &Path,
+        root: &Path,
+        ticks: &mut LoopTicks,
+        fire: Fire,
+        reason: &str,
+    ) -> Result<(), String> {
+        let mut prompt = ticks.expand(&fire.prompt, root, None);
+        if fire.last {
+            prompt.push_str("\n\n(This recurring task has expired: this is its last run.)");
+        }
+        let title = prompt.lines().next().unwrap_or_default().chars().take(80).collect();
+        let mut graph = TaskGraph::open(journal).map_err(|error| error.to_string())?;
+        let node = graph
+            .add(NewNode {
+                kind: NodeKind::Routine,
+                title,
+                ticket: None,
+                depends_on: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+        let session = crate::session::uuid();
+        let launch = Launch {
+            id: session.clone(),
+            name: Some(format!("routine {}", fire.id)),
+            cwd: root.to_owned(),
+            exe: std::env::current_exe().unwrap_or_default(),
+            args: Vec::new(),
+            prompt: Some(prompt),
+            env: std::env::vars().filter(|(name, _)| name != "TMRW_JOB_ID").collect(),
+            resume_from: None,
+        };
+        if let Err(error) = jobs.spawn(launch) {
+            let _ = graph.finish(node, false, run(node, &session, "refused", reason));
+            return Err(error.message);
+        }
+        graph
+            .start(node, &session, None, None)
+            .map_err(|error| error.to_string())?;
+        tokio::spawn(Self::follow(
+            jobs.clone(),
+            journal.to_owned(),
+            node,
+            session,
+            reason.to_owned(),
+        ));
+        Ok(())
+    }
+
+    /// Waits for the session to rest or exit, then files the run.
+    async fn follow(jobs: Arc<Jobs>, journal: PathBuf, node: NodeId, session: String, reason: String) {
+        let issue = loop {
+            sleep(RUN_POLL).await;
+            match jobs.list().iter().find(|card| card.id == session) {
+                None => break "lost",
+                Some(card) => match card.state {
+                    JobState::Idle => break "ok",
+                    JobState::Exited => break "failed",
+                    _ => {}
+                },
+            }
+        };
+        if let Ok(mut graph) = TaskGraph::open(journal) {
+            let _ = graph.finish(node, issue == "ok", run(node, &session, issue, &reason));
+        }
+    }
+}
+
+fn run(node: NodeId, session: &str, issue: &str, reason: &str) -> TaskRun {
+    TaskRun {
+        node,
+        session_id: session.to_owned(),
+        issue: issue.to_owned(),
+        cost_micro_usd: None,
+        proofs: vec![format!("reason:{reason}")],
+    }
+}
+
+fn now_ms() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}
