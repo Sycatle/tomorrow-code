@@ -61,6 +61,47 @@ impl StepKind {
     }
 }
 
+/// How full the fullest usage window of the account is: past 85 % the session winds up, past 95 %
+/// it winds up for good.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Wrap {
+    #[default]
+    Open,
+    Soon,
+    Now,
+}
+
+impl Wrap {
+    const SOON: f64 = 0.85;
+    const NOW: f64 = 0.95;
+
+    /// The wrap-up a window at `fullest` (0 to 1) calls for.
+    pub(crate) fn of(fullest: f64) -> Self {
+        match fullest {
+            f if f >= Self::NOW => Self::Now,
+            f if f >= Self::SOON => Self::Soon,
+            _ => Self::Open,
+        }
+    }
+
+    /// Whether commands may run detached: a background command outlives the window.
+    pub(crate) fn allows_background(self) -> bool {
+        self == Self::Open
+    }
+
+    /// The effort a step of `kind` may not exceed: the decisive steps (a failure, a review) keep
+    /// one level more than the others.
+    fn cap(self, kind: StepKind) -> Option<Effort> {
+        let decisive = matches!(kind, StepKind::Debug | StepKind::Review);
+        match (self, decisive) {
+            (Self::Open, _) => None,
+            (Self::Soon, true) => Some(Effort::High),
+            (Self::Soon, false) | (Self::Now, false) => Some(Effort::Low),
+            (Self::Now, true) => Some(Effort::Medium),
+        }
+    }
+}
+
 /// The table and where the steps of the turn stand.
 #[derive(Debug, Clone)]
 pub(crate) struct Pacer {
@@ -74,6 +115,7 @@ pub(crate) struct Pacer {
     stuck: bool,
     /// The calls of the last step, to see the same ones again.
     last_calls: Vec<(String, Value)>,
+    wrap: Wrap,
 }
 
 impl Pacer {
@@ -85,7 +127,13 @@ impl Pacer {
             successes: 0,
             stuck: false,
             last_calls: Vec::new(),
+            wrap: Wrap::Open,
         }
+    }
+
+    /// The usage windows of the account are `wrap` full: the table lowers its efforts.
+    pub(crate) fn winding(&mut self, wrap: Wrap) {
+        self.wrap = wrap;
     }
 
     /// A prompt opens a turn: the effort of its first call.
@@ -132,7 +180,7 @@ impl Pacer {
 
     fn effort(&self) -> Effort {
         let effort = self.kind.effort(self.family);
-        match self.stuck {
+        let effort = match self.stuck {
             true => match effort {
                 Effort::Low => Effort::Medium,
                 Effort::Medium => Effort::High,
@@ -140,6 +188,10 @@ impl Pacer {
                 Effort::XHigh | Effort::Max => Effort::Max,
             },
             false => effort,
+        };
+        match self.wrap.cap(self.kind) {
+            Some(cap) => effort.min(cap),
+            None => effort,
         }
     }
 }

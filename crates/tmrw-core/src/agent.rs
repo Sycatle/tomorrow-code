@@ -33,7 +33,7 @@ use crate::hooked::{
 };
 use crate::narrative::PlanClock;
 use crate::outputs::{OutputRoom, ToolOutputs};
-use crate::pace::Pacer;
+use crate::pace::{Pacer, Wrap};
 use crate::parking::Parking;
 use crate::planb::PlanB;
 use crate::queue::{Delivery, PromptQueue, Sent};
@@ -453,6 +453,7 @@ impl Core {
                 plan_hinted: false,
                 occupation: None,
                 cooldown: Cooldown::default(),
+                wrap: Wrap::Open,
                 decision: None,
                 id,
                 events: event_tx,
@@ -663,6 +664,8 @@ pub(crate) struct Session {
     pub(crate) occupation: Option<Occupation>,
     /// The models that gave way, left out of the Router's candidates for a while.
     pub(crate) cooldown: Cooldown,
+    /// The wrap-up the usage windows call for.
+    pub(crate) wrap: Wrap,
     /// The decision of the Router the step in progress follows, by its number in the journal.
     pub(crate) decision: Option<u64>,
 }
@@ -1659,10 +1662,13 @@ impl Session {
                     Ok(StreamEvent::CacheMiss(miss)) => self.cache.diagnosed(miss),
                     Ok(StreamEvent::Declined { feature }) => self.declined(feature),
                     Ok(StreamEvent::Quota(quota)) => {
-                        self.occupation = Some(Occupation {
+                        let occupation = Occupation {
                             five_hour: quota.five_hour.as_ref().map_or(0.0, |w| w.utilization),
                             seven_day: quota.seven_day.as_ref().map_or(0.0, |w| w.utilization),
-                        });
+                        };
+                        self.wrap = Wrap::of(occupation.five_hour.max(occupation.seven_day));
+                        self.pacer.winding(self.wrap);
+                        self.occupation = Some(occupation);
                         let now = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .map_or(0, |since| since.as_secs());
@@ -2704,6 +2710,15 @@ impl Session {
         let Some(tool) = self.tools.get(name) else {
             return tmrw_tools::Reported::new(Err(Failure::error(self.tools.missing(name))));
         };
+        if name == "Bash"
+            && !self.wrap.allows_background()
+            && input.get("run_in_background") == Some(&Value::Bool(true))
+        {
+            return tmrw_tools::Reported::new(Err(Failure::error(
+                "The usage windows of the account are nearly full: no command runs in the background, run it in the foreground or wrap up."
+                    .to_owned(),
+            )));
+        }
         let caller = Caller {
             session: self.caller.0.clone(),
             model: self.caller.1.clone(),

@@ -572,6 +572,7 @@ impl Subagents {
             plan_hinted: false,
             occupation: None,
             cooldown: Default::default(),
+            wrap: crate::pace::Wrap::Open,
             decision: None,
             asides: None,
             id: SessionId(id.clone()),
