@@ -180,6 +180,68 @@ impl PluginHome {
         }))
     }
 
+    /// `marketplace update [name]`: pulls the copy of a repository marketplace and stamps
+    /// `lastUpdated`; a folder or file marketplace is read in place and only stamped.
+    pub(super) fn update_markets(&self, name: Option<&str>) -> Result<Report, String> {
+        let mut report = Report::new(
+            "marketplace-update",
+            "Failed to update marketplace".to_owned(),
+        );
+        let known_path = self.known_file();
+        let mut known = ordered::read(&known_path)?;
+        let names = match name {
+            Some(name) if known.get(name).is_none() => {
+                return Ok(report.failed(
+                    format!("Marketplace '{name}' not found"),
+                    "not_configured",
+                ));
+            }
+            Some(name) => vec![name.to_owned()],
+            None => known.keys().into_iter().map(str::to_owned).collect(),
+        };
+        if names.is_empty() {
+            return Ok(report.ok("No marketplaces configured".to_owned()));
+        }
+        match name {
+            Some(name) => report.progress(format!("Updating marketplace: {name}…")),
+            None => report.progress("Updating all marketplaces…".to_owned()),
+        }
+        let mut failures = Vec::new();
+        for each in &names {
+            let Some(entry) = known.get(each).cloned() else {
+                continue;
+            };
+            let repository = matches!(
+                entry.get("source").and_then(|s| s.get("source")).and_then(Node::as_str),
+                Some("github" | "git")
+            );
+            if repository {
+                let location = entry
+                    .get("installLocation")
+                    .and_then(Node::as_str)
+                    .unwrap_or_default();
+                let dir = Path::new(location);
+                let pulled = git(dir, &["fetch", "--quiet", "--depth", "1", "origin"])
+                    .and_then(|_| git(dir, &["reset", "--quiet", "--hard", "FETCH_HEAD"]));
+                if let Err(error) = pulled {
+                    failures.push(format!("{each}: {error}"));
+                    continue;
+                }
+            }
+            if let Some(entry) = known.entry(each) {
+                entry.set("lastUpdated", Node::Scalar(now().into()));
+            }
+        }
+        ordered::write(&known_path, &known, Ending::Brace)?;
+        if !failures.is_empty() {
+            return Ok(report.failed(failures.join("\n"), "update_failed"));
+        }
+        Ok(report.ok(match name {
+            Some(name) => format!("Successfully updated marketplace: {name}"),
+            None => format!("Successfully updated {} marketplace(s)", names.len()),
+        }))
+    }
+
     /// `install <plugin>[@<marketplace>]`: copies the plugin from its marketplace, records the
     /// install for `scope` and enables it there.
     pub(super) fn install(&self, arg: &str, scope: PluginScope) -> Result<Report, String> {

@@ -1265,6 +1265,13 @@ pub enum MarketplaceCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Update marketplace(s) from their source - updates all if no name specified
+    Update {
+        name: Option<String>,
+        /// Print one machine-readable result line on stdout (same exit codes)
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// The settings a plugin is enabled in, and the install it is recorded under.

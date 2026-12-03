@@ -136,6 +136,9 @@ impl PluginHome {
             PluginCommand::Marketplace(MarketplaceCommand::Remove { name, json }) => self
                 .remove_market(&name)
                 .map(|report| report.print(json, out, err)),
+            PluginCommand::Marketplace(MarketplaceCommand::Update { name, json }) => self
+                .update_markets(name.as_deref())
+                .map(|report| report.print(json, out, err)),
         };
         result.unwrap_or_else(|error| {
             let _ = writeln!(err, "✘ {error}");
