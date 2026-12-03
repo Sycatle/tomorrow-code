@@ -1012,6 +1012,44 @@ impl SessionHost for Switcher {
         })
     }
 
+    fn turn_messages(&self, id: &str, ordinal: usize) -> Option<Vec<tmrw_provider::Message>> {
+        use tmrw_provider::{ContentBlock, Role};
+        let journal = Journal::open(&self.inner.journal).ok()?;
+        let mut seen = 0;
+        let mut turn = Vec::new();
+        let mut after = 0;
+        loop {
+            let page = journal.messages_page(id, after, 256).ok()?;
+            let Some((last, _)) = page.last() else {
+                break;
+            };
+            after = *last;
+            for (_, row) in &page {
+                let message = serde_json::from_str::<tmrw_provider::Message>(&row.json).ok()?;
+                let prompts = match message.role {
+                    Role::User => message
+                        .content
+                        .iter()
+                        .filter(|block| {
+                            matches!(block, ContentBlock::Text { .. } | ContentBlock::Image { .. })
+                        })
+                        .count(),
+                    _ => 0,
+                };
+                if prompts > 0 {
+                    if seen > ordinal {
+                        return Some(turn);
+                    }
+                    seen += prompts;
+                }
+                if seen > ordinal {
+                    turn.push(message);
+                }
+            }
+        }
+        (!turn.is_empty()).then_some(turn)
+    }
+
     fn journal_path(&self) -> Option<String> {
         Some(self.inner.journal.display().to_string())
     }

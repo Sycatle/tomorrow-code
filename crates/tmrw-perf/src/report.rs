@@ -24,6 +24,7 @@ use tmrw::bench::perf::Perf;
 use crate::daemon::DaemonFootprint;
 use crate::hot::{Micro, Peak};
 use crate::load::Point;
+use crate::tui::TuiFootprint;
 use crate::web::WebFootprint;
 
 /// Spec target: first input of `tmrw -p`, in ms.
@@ -40,6 +41,8 @@ pub const TARGET_PEAK_RATIO: f64 = 1.5;
 /// solo turns peak at side by side (`sessions` x `solo_turn_peak_heap_kib`).
 pub const TARGET_CONCURRENT_PEAK_RATIO: f64 = 1.5;
 
+/// Spec target (3, memory control): what the terminal screen holds at 10 000 turns, in KiB.
+pub const TARGET_TUI_KIB: f64 = 25.0 * 1024.0;
 /// Spec target (2-web § 1): what the idle web server adds to the daemon, in KiB.
 pub const TARGET_WEB_IDLE_KIB: f64 = 2.0 * 1024.0;
 /// Spec target (2-web § 1): what one connected web client costs, in KiB.
@@ -70,6 +73,9 @@ pub struct Report {
     /// The web server's memory, idle and per client.
     #[serde(default)]
     pub web: Option<WebFootprint>,
+    /// The terminal screen's memory after 10 000 turns.
+    #[serde(default)]
+    pub tui: Option<TuiFootprint>,
     /// The sessions of the real daemon, informational: it never blocks.
     #[serde(default)]
     pub daemon: Option<DaemonFootprint>,
@@ -287,6 +293,14 @@ impl Report {
                 Some(0.0),
             );
         }
+        if let Some(tui) = &self.tui {
+            push(
+                "tui.growth_kib".into(),
+                tui.growth_kib,
+                Unit::Kib,
+                Some(TARGET_TUI_KIB),
+            );
+        }
         for peak in &self.peaks {
             push(
                 format!("peak.{}.ratio", peak.name),
@@ -491,6 +505,13 @@ pub fn render_summary(report: &Report) -> String {
             TARGET_WEB_SLOW_KIB
         );
     }
+    if let Some(tui) = &report.tui {
+        let _ = writeln!(
+            out,
+            "terminal screen: {:.0} KiB at 10 000 turns (target {} KiB)",
+            tui.growth_kib, TARGET_TUI_KIB
+        );
+    }
     if let Some(daemon) = &report.daemon {
         let _ = writeln!(
             out,
@@ -607,6 +628,7 @@ mod tests {
             }],
             peaks: Vec::new(),
             web: None,
+            tui: None,
             daemon: None,
             not_measurable: Vec::new(),
             known_misses: BTreeMap::new(),

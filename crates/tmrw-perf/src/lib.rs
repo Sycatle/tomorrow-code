@@ -23,5 +23,6 @@ pub mod instr;
 pub mod load;
 pub mod report;
 pub mod tool_block;
+pub mod tui;
 pub mod web;
 pub mod workload;

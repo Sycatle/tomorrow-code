@@ -1045,8 +1045,8 @@ fn entry_lines(
         Entry::Interrupted { interruption, cut } => {
             lines.push(interrupted_line(interruption, cut, width, theme, lang));
         }
-        // Drawn from its turn.
-        Entry::TurnEnd(_) => {}
+        // Drawn from its turn, or dropped from it.
+        Entry::TurnEnd(_) | Entry::Evicted => {}
         Entry::Compacted {
             at,
             manual,

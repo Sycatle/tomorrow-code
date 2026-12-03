@@ -4225,6 +4225,7 @@ dependencies = [
  "tmrw-provider",
  "tmrw-store",
  "tmrw-tools",
+ "tmrw-tui",
  "tmrw-web",
  "tmrw-web-types",
  "tmrw-worktree",

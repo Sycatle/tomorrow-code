@@ -309,6 +309,12 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         None
     }
 
+    /// The messages of the `ordinal`-th prompt of the session `id` and of what answered it, the
+    /// prompt first, read from the journal by pages: what an evicted turn gets back on unfolding.
+    fn turn_messages(&self, _id: &str, _ordinal: usize) -> Option<Vec<Message>> {
+        None
+    }
+
     /// The file of the journal that holds the sessions (`/rollout`).
     fn journal_path(&self) -> Option<String> {
         None

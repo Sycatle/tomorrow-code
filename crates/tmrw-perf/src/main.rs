@@ -14,7 +14,7 @@ use tmrw_perf::instr::Instructions;
 use tmrw_perf::report::{
     FirstInput, Meta, Report, SCHEMA, Status, compare, render_hot, render_rows, render_summary,
 };
-use tmrw_perf::{daemon, hot, load, tool_block, web};
+use tmrw_perf::{daemon, hot, load, tool_block, tui, web};
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
@@ -69,6 +69,9 @@ enum Command {
     /// One measure of the web server in this process; run by the others, which read its JSON
     #[command(hide = true)]
     WebPoint,
+    /// One measure of the terminal screen in this process; run by the others, which read its JSON
+    #[command(hide = true)]
+    TuiPoint,
 }
 
 #[derive(Subcommand)]
@@ -133,6 +136,13 @@ fn run(command: Command) -> Result<ExitCode, String> {
             println!(
                 "{}",
                 serde_json::to_string(&point).map_err(|error| error.to_string())?
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::TuiPoint => {
+            println!(
+                "{}",
+                serde_json::to_string(&tui::run_point()).map_err(|error| error.to_string())?
             );
             Ok(ExitCode::SUCCESS)
         }
@@ -243,6 +253,8 @@ fn collect(measure: &Measure) -> Result<Report, String> {
     )?;
     eprintln!("web server");
     let web = web::run_points(measure.runs)?;
+    eprintln!("terminal screen");
+    let tui = tui::run_points(measure.runs)?;
     eprintln!("daemon sessions");
     let daemon = daemon::run(&tmrw_bin)
         .map_err(|error| eprintln!("daemon bench skipped: {error}"))
@@ -264,6 +276,7 @@ fn collect(measure: &Measure) -> Result<Report, String> {
         micro,
         peaks,
         web: Some(web),
+        tui: Some(tui),
         daemon,
         not_measurable: not_measurable(),
         known_misses: Default::default(),

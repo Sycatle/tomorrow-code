@@ -30,6 +30,7 @@ tmrw-policy.workspace = true
 tmrw-provider = { workspace = true, features = ["bench"] }
 tmrw-store.workspace = true
 tmrw-tools.workspace = true
+tmrw-tui.workspace = true
 tmrw-web.workspace = true
 tmrw-web-types.workspace = true
 tmrw-worktree.workspace = true

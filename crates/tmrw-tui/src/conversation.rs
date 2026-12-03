@@ -242,6 +242,8 @@ pub struct Turn {
     summary: Option<TurnSummary>,
     /// The snapshot it took before its first change, as the core named it.
     snapshot: Option<String>,
+    /// Its entries after the prompt were dropped: the journal still holds them.
+    evicted: bool,
 }
 
 impl Turn {
@@ -254,6 +256,7 @@ impl Turn {
             outcome: Outcome::Running,
             summary: None,
             snapshot: None,
+            evicted: false,
         }
     }
 
@@ -367,6 +370,8 @@ pub enum Entry {
         level: Level,
         text: String,
     },
+    /// Dropped from a folded turn far behind; the journal re-reads it on unfolding.
+    Evicted,
     /// Closes turn `.0`, which holds its summary.
     TurnEnd(usize),
     /// The conversation goes on from a summary prepared while the person was away (ADR 0018):
@@ -467,7 +472,14 @@ pub struct Conversation {
     colors: std::collections::HashMap<String, ratatui::style::Color>,
     /// `/compact` was asked and its answer has not come yet.
     compacting: bool,
+    /// The host can re-read a turn from the journal: old folded turns give up their entries.
+    evicting: bool,
+    /// The turns before this one were looked at for eviction.
+    evicted_to: usize,
 }
+
+/// The folded turns kept whole behind the last one, as a margin for the window.
+const KEPT_TURNS: usize = 24;
 
 impl Conversation {
     /// `model` prices the turns.
@@ -491,6 +503,8 @@ impl Conversation {
             raw: false,
             colors: std::collections::HashMap::new(),
             compacting: false,
+            evicting: false,
+            evicted_to: 0,
         }
     }
 
@@ -641,6 +655,78 @@ impl Conversation {
             }
             self.folded += 1;
         }
+        self.evict();
+    }
+
+    /// The folded turns can drop their entries, as the host re-reads them from the journal.
+    pub fn set_evicting(&mut self, on: bool) {
+        self.evicting = on;
+    }
+
+    /// Drops the entries of the folded turns more than `KEPT_TURNS` behind the last one.
+    fn evict(&mut self) {
+        if !self.evicting {
+            return;
+        }
+        let limit = self.turns.len().saturating_sub(KEPT_TURNS).min(self.folded);
+        while self.evicted_to < limit {
+            let turn = self.evicted_to;
+            self.evicted_to += 1;
+            let (Some(head), Some(end)) = (self.turns[turn].head, self.turns[turn].end) else {
+                continue;
+            };
+            if !matches!(self.places[head], Place::Folds(_)) || end <= head + 1 {
+                continue;
+            }
+            for at in head + 1..end {
+                self.entries[at] = Entry::Evicted;
+                self.places[at] = Place::Own;
+                self.revisions[at] += 1;
+            }
+            self.turns[turn].evicted = true;
+        }
+    }
+
+    /// Which prompt of the session the evicted turn headed by entry `at` is, to re-read it.
+    pub fn evicted(&self, at: usize) -> Option<usize> {
+        let turn = match self.places.get(at)? {
+            Place::Folds(turn) if self.turns[*turn].evicted => *turn,
+            _ => return None,
+        };
+        Some(self.turns[..turn].iter().filter(|t| t.head.is_some()).count())
+    }
+
+    /// Puts back the entries of the evicted turn headed by `at` from its `messages` (the prompt
+    /// first); `false` when they no longer fit the room the turn kept.
+    pub fn restore(&mut self, at: usize, messages: &[Message]) -> bool {
+        let Some(Place::Folds(turn)) = self.places.get(at).copied() else {
+            return false;
+        };
+        let Some(end) = self.turns[turn].end else {
+            return false;
+        };
+        let mut scratch = Conversation::new(&self.model);
+        scratch.summaries = self.summaries;
+        scratch.replay(messages);
+        if scratch.entries.len() <= 1 || scratch.entries.len() - 1 > end - at - 1 {
+            return false;
+        }
+        let entries = scratch.entries.drain(1..).collect::<Vec<_>>();
+        let places = scratch.places.drain(1..).collect::<Vec<_>>();
+        for (i, slot) in (at + 1..end).enumerate() {
+            let (entry, place) = match (entries.get(i), places.get(i)) {
+                (Some(entry), Some(place)) => (entry.clone(), *place),
+                _ => (Entry::Evicted, Place::Own),
+            };
+            self.entries[slot] = entry;
+            self.places[slot] = match place {
+                Place::Explores(to) => Place::Explores(to + at),
+                other => other,
+            };
+            self.revisions[slot] += 1;
+        }
+        self.turns[turn].evicted = false;
+        true
     }
 
     /// Folds turn `turn`, its prompt at `head` and its end before `end`, or unfolds it.
@@ -666,6 +752,9 @@ impl Conversation {
         let Some(end) = self.turns[turn].end else {
             return false;
         };
+        if self.turns[turn].evicted {
+            return false;
+        }
         let folded = matches!(self.places[at], Place::Heads(_));
         self.set_folded(turn, at, end, folded);
         true

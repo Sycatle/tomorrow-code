@@ -1362,6 +1362,7 @@ impl App {
             self.saved_draft = draft;
         }
         self.host = Some(host);
+        self.conversation.set_evicting(true);
         self.context.set_window(self.window());
         self
     }
@@ -3922,6 +3923,11 @@ impl App {
             Action::Insert('n') => transcript.jump(conversation, true, |at| conversation.fails(at)),
             Action::Submit => {
                 let at = transcript.cursor();
+                if let (Some(ordinal), Some(host)) = (conversation.evicted(at), &self.host)
+                    && let Some(messages) = host.turn_messages(&self.header.session_id, ordinal)
+                {
+                    conversation.restore(at, &messages);
+                }
                 if !conversation.toggle_turn(at) {
                     conversation.zoom(at);
                 }
