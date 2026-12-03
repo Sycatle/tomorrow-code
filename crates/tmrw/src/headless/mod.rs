@@ -387,7 +387,7 @@ async fn drive(
         events,
         control,
         prompts,
-        host: Host::new(harness, &info.id, info.effort),
+        host: Host::new(harness, &info),
         ended: false,
         broken: None,
     };

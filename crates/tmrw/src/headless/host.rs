@@ -32,6 +32,9 @@ pub struct Host<'a> {
     session_id: String,
     /// The effort the session started with: `max_thinking_tokens: null` goes back to it.
     effort: Option<Effort>,
+    /// The account the run started on and the model it started with, for `initialize`.
+    account: Option<String>,
+    model_now: String,
     /// `set_model`: the model of the next turn.
     model: Option<String>,
     /// The `get_context_usage` requests waiting for the core's answer, by `request_id`.
@@ -41,11 +44,13 @@ pub struct Host<'a> {
 }
 
 impl<'a> Host<'a> {
-    pub fn new(harness: &'a Harness, session_id: &str, effort: Option<Effort>) -> Self {
+    pub fn new(harness: &'a Harness, info: &crate::session::SessionInfo) -> Self {
         Self {
             harness,
-            session_id: session_id.to_owned(),
-            effort,
+            session_id: info.id.clone(),
+            effort: info.effort,
+            account: info.account.clone(),
+            model_now: info.model.clone(),
             model: None,
             context: VecDeque::new(),
             flags: Value::Object(serde_json::Map::new()),
@@ -73,8 +78,14 @@ impl<'a> Host<'a> {
         let mut reply = Reply::Continue;
         let answer = match subtype {
             "initialize" => {
-                return input::initialize(line, self.harness.style_told(), out)
-                    .map(|()| Reply::Continue);
+                let models = self.harness.host().models();
+                let told = input::Told {
+                    style: self.harness.style_told(),
+                    account: self.account.as_deref(),
+                    model: &self.model_now,
+                    models: &models,
+                };
+                return input::initialize(line, told, out).map(|()| Reply::Continue);
             }
             // Between two turns there is nothing to interrupt.
             "interrupt" => {

@@ -228,7 +228,7 @@ impl Prompts {
                         {
                             *hooks = Some(declared.clone());
                         }
-                        initialize(&request, None, out)
+                        initialize(&request, Told::default(), out)
                             .map_err(|error| format!("cannot write stdout: {error}"))?;
                     }
                     Incoming::Control(request) => early.push_back(request),
@@ -343,18 +343,32 @@ impl Prompts {
     }
 }
 
+/// What `initialize` tells beyond the fixed fields: the styles, the account and the models.
+#[derive(Default)]
+pub struct Told<'a> {
+    pub style: Option<Value>,
+    pub account: Option<&'a str>,
+    pub model: &'a str,
+    pub models: &'a [String],
+}
+
 /// Answers the `initialize` request of an SDK client with what tmrw has to tell (no slash
-/// commands, agents or model list yet).
-pub fn initialize(request: &Value, style: Option<Value>, out: &mut impl Write) -> io::Result<()> {
+/// commands or agents yet).
+pub fn initialize(request: &Value, told: Told<'_>, out: &mut impl Write) -> io::Result<()> {
     let mut response = json!({
         "commands": [],
         "agents": [],
         "output_style": "default",
         "available_output_styles": ["default"],
-        "models": [],
+        "models": told.models.iter().map(|name| json!({
+            "value": name,
+            "displayName": name,
+            "description": if name == told.model { "Current model" } else { "" },
+        })).collect::<Vec<_>>(),
+        "account": { "apiProvider": "tmrw", "tokenSource": told.account.unwrap_or("default") },
         "pid": std::process::id(),
     });
-    if let (Some(Value::Object(style)), Some(fields)) = (style, response.as_object_mut()) {
+    if let (Some(Value::Object(style)), Some(fields)) = (told.style, response.as_object_mut()) {
         fields.extend(style);
     }
     respond(out, &request["request_id"], Ok(Some(response)))
