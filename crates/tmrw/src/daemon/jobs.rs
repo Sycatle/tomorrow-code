@@ -939,4 +939,43 @@ mod tests {
         assert_eq!(bytes.len(), RING);
         assert!(bytes.ends_with(b"abc"));
     }
+
+    fn card(id: &str, cwd: &std::path::Path, state: JobState, crashes: u32) -> Card {
+        Card {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            cwd: cwd.to_owned(),
+            pid: Some(4242),
+            kind: Kind::Background,
+            state,
+            waiting_for: None,
+            crashes,
+            started: 1,
+            updated: 1,
+            args: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_session_killed_with_the_daemon_is_exited_then_stops_after_the_crash_loop() {
+        let dir = tempfile::tempdir().unwrap();
+        let cards = dir.path().join("jobs");
+        std::fs::create_dir_all(&cards).unwrap();
+        let looping = card("looping", dir.path(), JobState::Working, MAX_CRASHES - 1);
+        std::fs::write(
+            cards.join("looping.json"),
+            serde_json::to_vec(&looping).unwrap(),
+        )
+        .unwrap();
+        let jobs = Jobs::open(cards);
+        let listed = jobs.list();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].state, JobState::Exited);
+        assert_eq!(listed[0].pid, None);
+        jobs.recover();
+        let after = jobs.list();
+        assert_eq!(after[0].state, JobState::Exited);
+        assert_eq!(after[0].crashes, MAX_CRASHES);
+        assert_eq!(after[0].waiting_for.as_deref(), Some(CRASH_LOOP));
+    }
 }
