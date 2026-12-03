@@ -22,7 +22,10 @@ const PALETTE_TITLE: Localized = Localized::new(
     "Palette: commands, skills, sessions, models",
 );
 const WAITS: Localized = Localized::new("attend", "waits");
-const SESSION: Localized = Localized::new("session", "session");
+const WORKS: Localized = Localized::new("travaille", "works");
+const DONE: Localized = Localized::new("finie", "done");
+const DONE_TODAY: Localized = Localized::new("{} finies aujourd'hui", "{} finished today");
+const UNFOLD: Localized = Localized::new("entrée déplie", "enter unfolds");
 const MODEL_KIND: Localized = Localized::new("modèle", "model");
 const PENDING: Localized = Localized::new(
     "{} pressé : attend la touche suivante…",
@@ -66,14 +69,24 @@ pub(crate) fn palette_title(lang: Lang) -> &'static str {
     PALETTE_TITLE.get(lang)
 }
 
-/// A session of the palette that waits for the user.
-pub(crate) fn waits(lang: Lang) -> &'static str {
-    WAITS.get(lang)
+/// Where a session of the lists stands.
+pub(crate) fn state(lang: Lang, state: crate::palette::State) -> &'static str {
+    use crate::palette::State;
+    match state {
+        State::Waits => WAITS.get(lang),
+        State::Works => WORKS.get(lang),
+        State::DoneToday | State::Older => DONE.get(lang),
+    }
 }
 
-/// A session of the palette.
-pub(crate) fn session(lang: Lang) -> &'static str {
-    SESSION.get(lang)
+/// The folded row of the sessions finished today.
+pub(crate) fn done_today(lang: Lang, count: usize) -> String {
+    DONE_TODAY.fill(lang, &[&count])
+}
+
+/// What Enter does on the folded row.
+pub(crate) fn unfold(lang: Lang) -> &'static str {
+    UNFOLD.get(lang)
 }
 
 /// A model of the palette.

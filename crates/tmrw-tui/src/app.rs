@@ -1681,6 +1681,11 @@ impl App {
     /// Ctrl+K: one list over everything the user may reach: what waits first, then the commands
     /// and skills, the other sessions and the models.
     fn open_palette(&mut self) {
+        self.open_palette_with(false);
+    }
+
+    /// The palette, with the sessions finished today one by one when `unfold`.
+    fn open_palette_with(&mut self, unfold: bool) {
         let hosted = self
             .commands
             .as_ref()
@@ -1692,12 +1697,21 @@ impl App {
             .and_then(|host| host.sessions().ok())
             .unwrap_or_default();
         let models = host.as_ref().map(|host| host.models()).unwrap_or_default();
+        let sessions = crate::palette::Sessions::group(
+            self.lang,
+            &self.header.session_id,
+            &self.waiting,
+            sessions,
+            crate::palette::Unfold {
+                open: unfold,
+                palette: true,
+            },
+        );
         let items = crate::palette::items(
             self.lang,
             &self.header,
-            &self.waiting,
-            slash::catalog(hosted),
             sessions,
+            slash::catalog(hosted),
             models,
         );
         self.pick(Picker::new(crate::words::keys::palette_title(self.lang), items));
@@ -2027,6 +2041,10 @@ impl App {
                     Some(Picked::Session(id)) => self.request(Switch::Resume(id)),
                     Some(Picked::Effort(effort)) => self.set_effort(effort),
                     Some(Picked::Command(name)) => return self.run_from_palette(&name),
+                    Some(Picked::Unfold { palette: true }) => self.open_palette_with(true),
+                    Some(Picked::Unfold { palette: false }) => {
+                        slash::pick_sessions(self, "", true);
+                    }
                     None => {}
                 }
             }

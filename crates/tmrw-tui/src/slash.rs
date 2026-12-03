@@ -6,12 +6,10 @@
 use tmrw_core::{Autocompact as Setting, Command, DiffScope, SnapshotError, Undo as Undone};
 use tmrw_provider::Effort as Reasoning;
 
-use tmrw_config::Lang;
 
 use crate::app::App;
 use crate::conversation::Level;
-use crate::host::{SessionEntry, Switch};
-use crate::narration;
+use crate::host::Switch;
 use crate::pager::Pager;
 use crate::picker::{Choice, Item, Picker};
 use crate::snapshots::FilesRequest;
@@ -625,19 +623,28 @@ impl SlashCommand for Logout {
 
 /// Opens the list of the project's other sessions, already filtered by `search`.
 pub(crate) fn pick_session(app: &mut App, search: &str) {
+    pick_sessions(app, search, false);
+}
+
+/// The sessions of the project grouped by state, those finished today one by one when `unfold`.
+pub(crate) fn pick_sessions(app: &mut App, search: &str, unfold: bool) {
     let Some(host) = app.host() else {
         return;
     };
     let here = app.header().session_id.clone();
     match host.sessions() {
         Ok(sessions) => {
-            let now = narration::now_ms();
-            let lang = app.lang();
-            let items: Vec<Item> = sessions
-                .into_iter()
-                .filter(|session| session.id != here)
-                .map(|session| session_item(&session, now, lang))
-                .collect();
+            let items = crate::palette::Sessions::group(
+                app.lang(),
+                &here,
+                app.waiting(),
+                sessions,
+                crate::palette::Unfold {
+                    open: unfold,
+                    palette: false,
+                },
+            )
+            .into_items();
             if items.is_empty() {
                 app.notice(Level::Info, "No other session of this project to resume.");
             } else {
@@ -648,18 +655,6 @@ pub(crate) fn pick_session(app: &mut App, search: &str) {
         }
         Err(message) => app.notice(Level::Error, format!("/resume failed: {message}")),
     }
-}
-
-fn session_item(session: &SessionEntry, now_ms: i64, lang: Lang) -> Item {
-    let short: String = session.id.chars().take(8).collect();
-    Item::new(
-        Choice::Session(session.id.clone()),
-        session.title.clone(),
-        format!(
-            "{} · {short}",
-            narration::age(lang, now_ms, session.last_active_ms)
-        ),
-    )
 }
 
 /// `/cost` says what the session used and what it cost.
@@ -911,7 +906,9 @@ mod tests {
     use super::*;
     use crate::app::{Action, Header, Hint};
     use crate::conversation::Entry;
-    use crate::host::{Opened, SessionHost};
+    use crate::host::{Opened, SessionEntry, SessionHost};
+    use crate::narration;
+    use tmrw_config::Lang;
 
     /// The core's snapshots: it records what it was asked and answers as told.
     #[derive(Debug, Default)]
@@ -1618,10 +1615,18 @@ mod tests {
             last_active_ms: 0,
         };
 
-        let item = session_item(&entry, 3 * 3_600_000 + 5, Lang::En);
+        let items = crate::palette::Sessions::group(
+            Lang::En,
+            "",
+            &[],
+            vec![entry],
+            crate::palette::Unfold::default(),
+        )
+        .into_items();
 
-        assert_eq!(item.label, "fix the build");
-        assert_eq!(item.detail, "3 h ago · abcdef01");
+        assert_eq!(items[0].label, "fix the build");
+        assert!(items[0].detail.starts_with("done · "), "{}", items[0].detail);
+        assert!(items[0].detail.ends_with(" · abcdef01"), "{}", items[0].detail);
         assert_eq!(narration::age(Lang::En, 10_000, 0), "just now");
         assert_eq!(narration::age(Lang::En, 5 * 60_000, 0), "5 min ago");
         assert_eq!(narration::age(Lang::En, 2 * 86_400_000, 0), "2 d ago");

@@ -13,6 +13,9 @@ pub(crate) enum Choice {
     Effort(Effort),
     /// A command or a skill of the palette, by its name.
     Command(String),
+    /// The folded row of the sessions finished today: the list opens again with them, in the
+    /// palette or in `/resume`.
+    Unfold { palette: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,6 +201,7 @@ mod tests {
                 Some(name.clone())
             }
             Choice::Effort(effort) => Some(effort.as_str().to_owned()),
+            Choice::Unfold { .. } => None,
         }
     }
 
