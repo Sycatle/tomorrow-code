@@ -48,6 +48,7 @@ pub mod rpc;
 mod signals;
 mod snapshots;
 mod stagger;
+mod switchover;
 mod stagnation;
 mod steering;
 mod subagent;
@@ -107,6 +108,7 @@ pub use narrative::{
 pub use outputs::BoundedOutputs;
 pub use peers::{CrossSessionMessage, Directory, PeerCard, PeerState, peer_name};
 pub use planb::{Choices, PlanB, ProviderChoice};
+pub use switchover::{ParityMatrix, Switchover};
 pub use postmortem::{Failure, Motif, Postmortem};
 pub use proposal::Proposal;
 pub use queue::{Delivery, QueuedPrompt};

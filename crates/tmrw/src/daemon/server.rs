@@ -120,7 +120,16 @@ impl Supervisor {
         if let Some(journal) = &paths.journal
             && let Ok(writer) = tmrw_store::Writer::start(journal)
         {
-            jobs.notify_ends(tmrw_core::Inbox::new(Arc::new(writer)));
+            let inbox = tmrw_core::Inbox::new(Arc::new(writer));
+            let matrix = tmrw_core::ParityMatrix::parse(include_str!("../../../../docs/parity.md"));
+            let project = std::env::current_dir()
+                .map(|dir| dir.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let switchover = tmrw_core::Switchover::new(inbox.clone(), project);
+            tokio::spawn(async move {
+                let _ = switchover.propose(&matrix).await;
+            });
+            jobs.notify_ends(inbox);
         }
         let paths_journal = paths.journal.clone();
         let work = Work::new(paths.journal.clone(), paths.visits());
