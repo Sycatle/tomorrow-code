@@ -895,6 +895,12 @@ pub enum Block {
         edited: Vec<String>,
         background: u32,
     },
+    /// A line of the narrative that is not the agent's: an account switch, a fallback model, a hook
+    /// warning, a refused prompt or an error. `level` is `info`, `warn` or `error`.
+    Notice {
+        level: String,
+        text: String,
+    },
 }
 
 /// A prompt waiting in the session's queue.

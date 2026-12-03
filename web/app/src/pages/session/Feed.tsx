@@ -84,6 +84,9 @@ function BlockView(props: { b: Block; session: string }) {
       >
         {(x) => <InterruptCard session={props.session} b={x()} />}
       </Match>
+      <Match when={props.b.block === "notice" ? (props.b as Extract<Block, { block: "notice" }>) : null}>
+        {(x) => <div class={`notice ${x().level}`}>{x().text}</div>}
+      </Match>
     </Switch>
   );
 }

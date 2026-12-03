@@ -171,6 +171,17 @@
   color: var(--text);
   font-size: var(--fs-sm);
 }
+.pg-session .notice {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.pg-session .notice.warn {
+  color: var(--text);
+}
+.pg-session .notice.error {
+  color: var(--bad);
+}
 .pg-session .askbox {
   margin-top: 12px;
   padding: 12px 14px;
@@ -546,7 +557,7 @@
 }
 
 .refused {
-  color: var(--danger, #c0392b);
+  color: var(--bad);
 }
 .foot .mode.ask {
   color: var(--muted, inherit);

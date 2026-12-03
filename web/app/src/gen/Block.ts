@@ -2,4 +2,4 @@
 import type { Finding } from "./Finding";
 import type { Step } from "./Step";
 
-export type Block = { "block": "intent", text: string, } | { "block": "text", text: string, } | { "block": "step", step: Step, } | { "block": "findings", findings: Array<Finding>, } | { "block": "interrupted", kept_results: number, cut_calls: number, edited: Array<string>, background: number, };
+export type Block = { "block": "intent", text: string, } | { "block": "text", text: string, } | { "block": "step", step: Step, } | { "block": "findings", findings: Array<Finding>, } | { "block": "interrupted", kept_results: number, cut_calls: number, edited: Array<string>, background: number, } | { "block": "notice", level: string, text: string, };

@@ -415,7 +415,26 @@ impl SessionProjection {
                 out.push(DetailChange::DiffSet { diff });
             }
             Event::Interrupted { interruption, .. } => self.interrupted(interruption, out),
+            Event::AccountSwitch { switch, .. } => self.notice(
+                "info",
+                format!(
+                    "Compte {} : {} → {} ({})",
+                    switch.provider, switch.from, switch.to, switch.reason
+                ),
+                out,
+            ),
+            Event::ModelFallback { fallback, .. } => self.notice(
+                "warn",
+                format!(
+                    "Repli de modèle : {} → {} ({})",
+                    fallback.from, fallback.to, fallback.reason
+                ),
+                out,
+            ),
+            Event::HookWarning { message, .. } => self.notice("warn", message.clone(), out),
+            Event::PromptStopped { message, .. } => self.notice("warn", message.clone(), out),
             Event::Error { message, .. } => {
+                self.notice("error", message.clone(), out);
                 self.state = SessionState::Failed;
                 self.status = message.clone();
                 self.fail_running(out);
@@ -423,6 +442,16 @@ impl SessionProjection {
             }
             _ => {}
         }
+    }
+
+    fn notice(&mut self, level: &str, text: String, out: &mut Vec<DetailChange>) {
+        self.add_block(
+            Block::Notice {
+                level: level.into(),
+                text,
+            },
+            out,
+        );
     }
 
     fn clear_asks(&mut self, out: &mut Vec<DetailChange>) {
