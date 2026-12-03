@@ -79,8 +79,10 @@ pub fn render(app: &mut App, frame: &mut Frame) {
                 Constraint::Length(crate::side_panel::WIDTH),
             ])
             .areas(conversation);
+            // A screen reader reads the rule as noise: flat rendering leaves it out.
+            let edge = if app.spinner().flat() { Borders::NONE } else { Borders::LEFT };
             let block = Block::default()
-                .borders(Borders::LEFT)
+                .borders(edge)
                 .border_style(Style::new().fg(app.theme().dim));
             let inner = block.inner(panel);
             let mut rows = crate::side_panel::rows(app, inner.width.saturating_sub(1) as usize);
@@ -134,6 +136,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         cursor,
         app.session_name(),
         app.theme(),
+        app.spinner().flat(),
     );
     frame.render_widget(
         Paragraph::new(status_line(app, status.width as usize)),
@@ -2288,15 +2291,17 @@ fn draw_input(
     cursor: Option<(usize, usize)>,
     name: Option<&str>,
     theme: Theme,
+    flat: bool,
 ) {
-    let visible = area.height.saturating_sub(2) as usize;
+    let edges = if flat { Borders::NONE } else { Borders::TOP | Borders::BOTTOM };
+    let visible = area.height.saturating_sub(if flat { 0 } else { 2 }) as usize;
     // Keep the cursor row on screen when the input is taller than its box; without a cursor, the
     // end of the rows.
     let anchor = cursor.map_or(rows.len().saturating_sub(1), |(row, _)| row);
     let first = (anchor + 1).saturating_sub(visible.max(1));
     let shown: Vec<Line> = rows.into_iter().skip(first).collect();
     let mut block = Block::new()
-        .borders(Borders::TOP | Borders::BOTTOM)
+        .borders(edges)
         .border_style(Style::new().fg(theme.dim));
     // The name of the session, at the bottom right of the box, as Claude Code shows it.
     if let Some(name) = name {
