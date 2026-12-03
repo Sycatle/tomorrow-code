@@ -242,6 +242,14 @@ pub fn run_all() -> Result<Vec<Micro>, String> {
     out.push(time("glob/100k_files", &mut instructions, || {
         black_box(glob.find());
     }));
+    let mut mask = MaskCase::new();
+    out.push(time("secrets/mask_28kb_none", &mut instructions, || {
+        black_box(mask.clean());
+    }));
+    out.push(time("secrets/mask_28kb_three", &mut instructions, || {
+        black_box(mask.three());
+    }));
+    // Last: the pool refills in the background, which would count under the benches after it.
     let pool = PoolCase::new()?;
     out.push(time(
         "worktree/pool_take_give_back",
@@ -250,13 +258,6 @@ pub fn run_all() -> Result<Vec<Micro>, String> {
             pool.cycle();
         },
     ));
-    let mut mask = MaskCase::new();
-    out.push(time("secrets/mask_28kb_none", &mut instructions, || {
-        black_box(mask.clean());
-    }));
-    out.push(time("secrets/mask_28kb_three", &mut instructions, || {
-        black_box(mask.three());
-    }));
     Ok(out)
 }
 
