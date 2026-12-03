@@ -110,10 +110,39 @@ impl Checkup {
         );
         push(&mut text, "Daemon", &daemon);
         problems.extend(daemon_problems);
+        push(&mut text, "Worktrees", &self.worktrees());
         if !problems.is_empty() {
             push(&mut text, lang.pick("Problèmes", "Problems"), &problems);
         }
         (text, !problems.is_empty())
+    }
+
+    /// The warm pool of worktrees of the repository: size, places taken and what they weigh.
+    fn worktrees(&self) -> Vec<String> {
+        let root = tmrw_config::project_root(&self.cwd, self.home.as_deref());
+        let settings = tmrw_worktree::WorktreeSettings::load(&root, self.home.as_deref());
+        let service = tmrw_worktree::Worktrees::new(tmrw_hooks::Hooks::default(), settings.clone());
+        if settings.pool.is_none() {
+            service.auto_pool(std::thread::available_parallelism().map_or(1, usize::from));
+        }
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return vec!["Pool: unknown".to_owned()];
+        };
+        let slots = runtime.block_on(service.slots(&root));
+        if slots.is_empty() {
+            return vec!["Pool: none".to_owned()];
+        }
+        let taken = slots.iter().filter(|slot| slot.taken).count();
+        let bytes: u64 = slots.iter().map(|slot| slot.bytes).sum();
+        vec![format!(
+            "Pool: {} places, {taken} taken, {:.1} GiB (limit {} GiB)",
+            slots.len(),
+            bytes as f64 / f64::from(1_u32 << 30),
+            settings.pool_disk_gb
+        )]
     }
 
     /// The files of settings, of MCP servers and of plugins found, each told valid or not, and

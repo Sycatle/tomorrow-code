@@ -242,6 +242,10 @@ pub fn run_all() -> Result<Vec<Micro>, String> {
     out.push(time("glob/100k_files", &mut instructions, || {
         black_box(glob.find());
     }));
+    let pool = PoolCase::new()?;
+    out.push(time("worktree/pool_take_give_back", &mut instructions, || {
+        pool.cycle();
+    }));
     let mut mask = MaskCase::new();
     out.push(time("secrets/mask_28kb_none", &mut instructions, || {
         black_box(mask.clean());
@@ -250,6 +254,72 @@ pub fn run_all() -> Result<Vec<Micro>, String> {
         black_box(mask.three());
     }));
     Ok(out)
+}
+
+/// The warm pool of worktrees over a small repository: a place taken and given back, the cost a
+/// subagent pays for its worktree once the pool exists.
+pub struct PoolCase {
+    runtime: tokio::runtime::Runtime,
+    service: tmrw_worktree::Worktrees,
+    root: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+impl PoolCase {
+    pub fn new() -> Result<Self, String> {
+        let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let root = dir.path().to_path_buf();
+        std::fs::write(root.join("a.txt"), "a").map_err(|error| error.to_string())?;
+        for args in [
+            &["init", "-q"][..],
+            &["add", "."],
+            &["-c", "user.name=perf", "-c", "user.email=perf@localhost", "commit", "-qm", "base"],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .status()
+                .map_err(|error| error.to_string())?;
+            if !status.success() {
+                return Err(format!("git {args:?} failed"));
+            }
+        }
+        let settings = tmrw_worktree::WorktreeSettings {
+            base_ref: tmrw_worktree::BaseRef::Head,
+            pool: Some(2),
+            ..tmrw_worktree::WorktreeSettings::default()
+        };
+        let case = Self {
+            runtime: tokio::runtime::Runtime::new().map_err(|error| error.to_string())?,
+            service: tmrw_worktree::Worktrees::new(tmrw_hooks::Hooks::default(), settings),
+            root,
+            _dir: dir,
+        };
+        case.cycle();
+        Ok(case)
+    }
+
+    pub fn cycle(&self) {
+        self.runtime.block_on(async {
+            let made = self
+                .service
+                .create(tmrw_worktree::Request {
+                    owner: "perf",
+                    session: "perf",
+                    launch: &self.root,
+                    name: "perf",
+                    branch: "perf",
+                    what: "worktree",
+                    pooled: true,
+                })
+                .await
+                .expect("a pooled worktree");
+            self.service
+                .remove("perf", &made.root, &made.path, made.branch.as_deref())
+                .await
+                .expect("the place given back");
+        });
+    }
 }
 
 /// A tool result of 28 KB, near the most a tool returns: text, URLs and words that start like a

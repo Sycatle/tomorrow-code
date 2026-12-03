@@ -4220,12 +4220,14 @@ dependencies = [
  "tempfile",
  "tmrw",
  "tmrw-core",
+ "tmrw-hooks",
  "tmrw-policy",
  "tmrw-provider",
  "tmrw-store",
  "tmrw-tools",
  "tmrw-web",
  "tmrw-web-types",
+ "tmrw-worktree",
  "tokio",
 ]
 

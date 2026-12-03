@@ -25,12 +25,14 @@ serde_json.workspace = true
 tempfile.workspace = true
 tmrw.workspace = true
 tmrw-core.workspace = true
+tmrw-hooks.workspace = true
 tmrw-policy.workspace = true
 tmrw-provider = { workspace = true, features = ["bench"] }
 tmrw-store.workspace = true
 tmrw-tools.workspace = true
 tmrw-web.workspace = true
 tmrw-web-types.workspace = true
+tmrw-worktree.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 
 [dev-dependencies]
