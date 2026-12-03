@@ -423,6 +423,23 @@ impl RunOptions {
         self.output_last_message.as_deref()
     }
 
+    /// Takes what an SDK client puts in `initialize`: `jsonSchema`, `systemPrompt`,
+    /// `appendSystemPrompt` and `agents` (an object), over what the command line gave.
+    pub fn apply_initialize(&mut self, request: &serde_json::Value) {
+        if let Some(schema) = request.get("jsonSchema").filter(|v| v.is_object()) {
+            self.json_schema = Some(schema.to_string());
+        }
+        if let Some(text) = request["systemPrompt"].as_str() {
+            self.system_prompt = Some(text.to_owned());
+        }
+        if let Some(text) = request["appendSystemPrompt"].as_str() {
+            self.append_system_prompt = Some(text.to_owned());
+        }
+        if let Some(agents) = request.get("agents").filter(|v| v.is_object()) {
+            self.agents = Some(agents.to_string());
+        }
+    }
+
     pub fn json_schema(&self) -> Option<&str> {
         self.json_schema.as_deref()
     }

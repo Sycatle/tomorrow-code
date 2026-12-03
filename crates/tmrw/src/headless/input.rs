@@ -198,7 +198,7 @@ impl Prompts {
     /// A message for the user: no prompt at all, or a first message tmrw cannot take.
     /// With `asking`, the answers of the SDK client go to its questions as they come.
     pub async fn open(
-        options: &RunOptions,
+        options: &mut RunOptions,
         stdin: Option<Stdin>,
         asking: Option<Asking>,
         hooks: &mut Option<Value>,
@@ -220,6 +220,7 @@ impl Prompts {
                 match prompts.next().await?.ok_or(NO_INPUT)? {
                     Incoming::Prompt(first) => break first,
                     Incoming::Control(request) if request["request"]["subtype"] == "initialize" => {
+                        options.apply_initialize(&request["request"]);
                         let declared = &request["request"]["hooks"];
                         if declared
                             .as_object()

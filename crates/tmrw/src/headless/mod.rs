@@ -72,7 +72,8 @@
 //!   `rewind_files`, `seed_read_state` and `mcp_message` are refused with Claude Code's error,
 //!   as is any other subtype. The `hooks` of `initialize` (events, matchers, `hookCallbackIds`)
 //!   run as hooks of the session: each firing is a `hook_callback` request to the host, whose
-//!   answer is read as the output of a command hook.
+//!   answer is read as the output of a command hook. `initialize` also takes `jsonSchema`,
+//!   `systemPrompt`, `appendSystemPrompt` and `agents` (an object), over the command line.
 //! - `stream-json` says the run is alive: a `tool_progress` line (`heartbeat: true`) every 30 s for
 //!   each call that runs without output, a `keep_alive` line when nothing was printed for as long.
 //!   A run left open after its last turn says on a terminal's stderr that it waits for stdin.
@@ -186,12 +187,14 @@ pub async fn run(
     err: &mut impl Write,
 ) -> i32 {
     let started = Instant::now();
+    let mut opened = options.clone();
+    let options = &mut opened;
     // `--permission-prompt-tool stdio`: the SDK client answers the questions on stdin.
     let mut control = (options.permission_prompt_tool() == Some(STDIO)).then(Control::new);
     let asking = control.as_ref().map(Control::asking);
     let mut declared = None;
     let (mut first, prompts) = match Prompts::open(
-        options,
+        &mut *options,
         env.stdin.take(),
         asking.clone(),
         &mut declared,
