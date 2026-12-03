@@ -23,6 +23,7 @@ pub mod sessions;
 pub mod teleport;
 pub mod terminals;
 mod triggers;
+mod web;
 mod work;
 mod worktree;
 

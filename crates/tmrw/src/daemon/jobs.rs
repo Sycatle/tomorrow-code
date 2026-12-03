@@ -13,7 +13,7 @@ use nix::unistd::Pid;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tmrw_core::WaitingSession;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 
 use super::protocol::{REFUSED, RpcError};
 use super::pty::Pty;
@@ -218,6 +218,8 @@ pub struct Attachment {
 pub struct Jobs {
     dir: PathBuf,
     inner: Mutex<Inner>,
+    /// Touched on each change of a card, for the web server's Vue.
+    changed: watch::Sender<()>,
 }
 
 impl std::fmt::Debug for Jobs {
@@ -245,6 +247,7 @@ impl Jobs {
         let jobs = Arc::new(Self {
             dir,
             inner: Mutex::default(),
+            changed: watch::channel(()).0,
         });
         let entries = std::fs::read_dir(&jobs.dir).into_iter().flatten().flatten();
         let mut inner = jobs.lock();
@@ -326,6 +329,11 @@ impl Jobs {
                 tracing::warn!("cannot recover {id}: {error:?}");
             }
         }
+    }
+
+    /// Wakes on each change of a card.
+    pub fn changes(&self) -> watch::Receiver<()> {
+        self.changed.subscribe()
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -717,6 +725,7 @@ impl Jobs {
 
     /// Tells each control channel the sessions that wait, others than its own, when it changed.
     fn broadcast(&self, inner: &mut Inner) {
+        self.changed.send_replace(());
         let mut waiting: Vec<(&str, WaitingSession)> = inner
             .jobs
             .values()
@@ -774,6 +783,7 @@ impl Jobs {
     }
 
     fn write_card(&self, card: &Card) {
+        self.changed.send_replace(());
         let write = || -> std::io::Result<()> {
             use std::io::Write;
             use std::os::unix::fs::PermissionsExt;

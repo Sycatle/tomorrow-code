@@ -238,6 +238,8 @@ impl Supervisor {
         self.state.routines.resume();
         let executor = self.executor();
         let channels = self.channels();
+        let log = self.state.clone();
+        let web = super::web::start(self.state.jobs.clone(), move |line| log.log.line(line)).await;
         let mut stopped = self.state.stop.subscribe();
         let mut terminate = signal(SignalKind::terminate()).ok();
         let reason = loop {
@@ -267,6 +269,9 @@ impl Supervisor {
         }
         if let Some(channels) = channels {
             channels.abort();
+        }
+        for task in web.into_iter().flatten() {
+            task.abort();
         }
         self.state.jobs.shutdown(keep).await;
         self.state.log.line(&format!("[daemon] exit: {reason}"));
