@@ -297,6 +297,14 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         None
     }
 
+    /// Files `intention` as autonomous work: the planner frames it, then the PRs run on their own.
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn launch_autonomous(&self, _intention: &str) -> Result<(), String> {
+        Err("autonomous work is not available in this session.".to_owned())
+    }
+
     /// The first prompt of the session `id` went: the host may title the session from it.
     fn first_prompt(&self, _id: &str, _text: &str) {}
 

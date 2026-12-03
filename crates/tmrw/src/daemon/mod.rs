@@ -5,6 +5,7 @@ mod agents_view;
 pub mod attach;
 mod autonomy;
 pub mod batch;
+pub(crate) mod intent;
 mod channels;
 mod client;
 pub mod control;

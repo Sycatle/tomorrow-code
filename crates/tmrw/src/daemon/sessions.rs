@@ -156,7 +156,7 @@ async fn checked(mut client: Client) -> Result<Client, String> {
 }
 
 /// A call to a daemon that must be running already.
-pub(super) async fn call(
+pub(crate) async fn call(
     paths: &DaemonPaths,
     method: &str,
     params: Value,

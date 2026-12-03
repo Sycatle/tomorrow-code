@@ -23,6 +23,7 @@ pub(crate) const JOB_REPLY: &str = "job.reply";
 pub(crate) const JOB_STATE: &str = "job.state";
 pub(crate) const JOB_BEAT: &str = "job.beat";
 pub(crate) const BATCH_START: &str = "batch.start";
+pub(crate) const INTENT_LAUNCH: &str = "intent.launch";
 pub(crate) const WORK_WATCH: &str = "work.watch";
 pub(crate) const WORK_SYNC: &str = "work.sync";
 pub(crate) const TRIGGER_FIRE: &str = "trigger.fire";

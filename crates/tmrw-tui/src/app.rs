@@ -146,6 +146,8 @@ pub enum Action {
     Interrupt,
     /// Shift+Tab: the next permission mode.
     CycleMode,
+    /// Meta+D: switches between direct and autonomous mode.
+    ToggleDepth,
     /// Ctrl+F: back from the summary of the last chapter to the full history.
     FullHistory,
     /// Tab: takes the suggestion under the cursor.
@@ -2359,10 +2361,26 @@ impl App {
         if asks_deeper(&text) {
             self.notice(Level::Info, "Deeper reasoning requested for this turn");
         }
+        let first = self.titled.as_deref() != Some(self.header.session_id.as_str());
         if self.depth.is_none() {
             let depth = tmrw_core::Depth::choose(&text);
             self.depth = Some(depth);
             self.notice(Level::Info, depth.announcement());
+        }
+        if first
+            && self.depth == Some(tmrw_core::Depth::Autonomous)
+            && let Some(host) = &self.host
+        {
+            match host.launch_autonomous(&text) {
+                Ok(()) => {
+                    self.notice(
+                        Level::Info,
+                        "Filed as autonomous work: the planner frames it with questions in the inbox.",
+                    );
+                    return None;
+                }
+                Err(message) => self.notice(Level::Error, &message),
+            }
         }
         if self.titled.as_deref() != Some(self.header.session_id.as_str()) {
             self.titled = Some(self.header.session_id.clone());
@@ -3286,6 +3304,7 @@ impl App {
                     self.status_line.invalidate();
                 }
             }
+            Action::ToggleDepth => self.toggle_depth(),
             Action::FullHistory => return self.full_history(),
             Action::Quit if hint == Some(Hint::QuitArmed) => self.quit = true,
             Action::Quit => self.hint = Some(Hint::QuitArmed),

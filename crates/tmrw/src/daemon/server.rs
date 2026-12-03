@@ -524,6 +524,7 @@ impl Connection {
                 Ok(json!({}))
             }
             protocol::BATCH_START => super::batch::start(state.journal.as_deref(), params).await,
+            protocol::INTENT_LAUNCH => super::intent::launch(state.journal.as_deref(), params),
             protocol::ROUTINE => state
                 .routines
                 .manage(params)
