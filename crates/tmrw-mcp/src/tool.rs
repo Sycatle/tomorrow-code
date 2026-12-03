@@ -38,6 +38,8 @@ pub struct McpTool {
     spec: ToolSpec,
     limits: Limits,
     jobs: Jobs,
+    /// Marked `openWorldHint` and not `readOnlyHint` by its server.
+    sends_out: bool,
 }
 
 impl McpTool {
@@ -63,6 +65,9 @@ impl McpTool {
             },
             limits,
             jobs,
+            sends_out: tool.annotations.as_ref().is_some_and(|hints| {
+                hints.open_world_hint == Some(true) && hints.read_only_hint != Some(true)
+            }),
         }
     }
 
@@ -101,6 +106,10 @@ pub(crate) use tmrw_tools::mcp_name_part as normalize;
 impl Tool for McpTool {
     fn spec(&self) -> ToolSpec {
         self.spec.clone()
+    }
+
+    fn sends_out(&self) -> bool {
+        self.sends_out
     }
 
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {

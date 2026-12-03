@@ -17,7 +17,9 @@ use tmrw_policy::{
 };
 use tmrw_provider::{ToolContent, ToolSpec};
 use tmrw_sandbox::{Checking, Gate, NotAbsolute, Sandbox, Unavailable, Verdict, Worktree};
-use tmrw_tools::security::{CallGranted, CallSeen, Grantor, Verdict as Answered};
+use tmrw_tools::security::{
+    CallGranted, CallSeen, Grantor, UntrustedContent, Verdict as Answered,
+};
 use tmrw_tools::{
     Answer, ApprovedMode, Bash, BashEditDiff, CALLER, Caller, Failure, OutputLimit, Question,
     Refusal, Reported, ReportedCall, RuleScope, SecurityEvent, SkillTurns, Tool, Topic,
@@ -26,6 +28,7 @@ use tmrw_tools::{
 
 use super::Env;
 use super::gray_zone::{Call as JudgedCall, Consulted, GrayZone, Ruling};
+use super::untrusted::{self, Exposure};
 use super::hooks::{CallHooks, ToolHooks, cwd_changed, replaced_output, with_reminders};
 use super::hosts::{HostAnswer, HostQuestions};
 use super::mode_record::ModeRecord;
@@ -131,6 +134,8 @@ pub struct Permissions {
     hosts: Arc<HostQuestions>,
     /// The judge of the calls no rule settles, once the provider is known (#73).
     judge: Arc<OnceLock<Arc<GrayZone>>>,
+    /// What each turn read from outside the project, and the hosts each session reached (#72).
+    exposure: Arc<Exposure>,
     /// `~/.claude`, or `$CLAUDE_CONFIG_DIR`: where the user's settings are.
     config_dir: Option<PathBuf>,
 }
@@ -305,6 +310,7 @@ impl Permissions {
             skill_turns: SkillTurns::default(),
             hosts: Arc::default(),
             judge: Arc::default(),
+            exposure: Arc::default(),
         }
     }
 
@@ -1043,22 +1049,25 @@ impl Permissions {
     /// paths are where the session's shell is now. Bash gets
     /// `dangerouslyDisableSandbox` set from the policy, so that an excluded command leaves the sandbox and a request the
     /// settings do not allow is ignored. What was decided about the call's security goes with
-    /// the admission, whether the call runs or not.
+    /// the admission, whether the call runs or not. A call that could send something out
+    /// (`sends`: the tool's own word) after the turn read content from outside goes to the judge
+    /// or the person (#72); in `bypassPermissions`, to the judge in mode `on` alone.
     async fn admit(
         &self,
         tool: &str,
         mut input: Value,
         verdict: &ToolVerdict,
         hooks: &CallHooks<'_>,
+        sends: bool,
     ) -> Admission {
-        let session = CALLER
-            .try_with(|caller| caller.session.clone())
+        let (session, prompt) = CALLER
+            .try_with(|caller| (caller.session.clone(), caller.prompt_id.clone()))
             .unwrap_or_default();
         let current = self.dirs.current(&session);
         let mut note = None;
         // The decision is taken before the wait: the lock is never held across it.
         let turn = self.skill_turns.current(&session);
-        let (decision, mode) = {
+        let (decision, mode, exposed) = {
             let live = self.read();
             let mode = policy_mode(live.mode_of(&session));
             let decision = match turn.allowed().is_empty() && turn.disallowed().is_empty() {
@@ -1071,7 +1080,40 @@ impl Permissions {
                         .check_turn(&session, mode, tool, &input, &current, &rules)
                 }
             };
-            (decision, mode)
+            let exposed = match decision {
+                Decision::Allow => self
+                    .exposure
+                    .exposed(&session, prompt.as_ref())
+                    .and_then(|exposed| {
+                        let network = live.policy.network_policy();
+                        let dirs = live.policy.working_directories();
+                        untrusted::reach(
+                            tool,
+                            &input,
+                            sends,
+                            &exposed.known,
+                            |host| network.lists(host),
+                            |path| untrusted::under(dirs, path),
+                            &current,
+                        )
+                        .map(|reach| format!("{reach}, after content from {}", exposed.source))
+                    }),
+                _ => None,
+            };
+            (decision, mode, exposed)
+        };
+        let mut security = Vec::new();
+        let decision = match exposed {
+            Some(reason) if mode == Mode::BypassPermissions => {
+                let ask = Ask::after_untrusted(reason);
+                match self.judge_alone(tool, &input, &ask, &current).await {
+                    Ok(events) => security = events,
+                    Err(refused) => return refused,
+                }
+                decision
+            }
+            Some(reason) => Decision::Ask(Ask::after_untrusted(reason)),
+            None => decision,
         };
         let asked = match (decision, verdict) {
             (Decision::Deny(deny), _) => return Admission::of(Err(denied(&deny))),
@@ -1081,10 +1123,9 @@ impl Permissions {
             (Decision::Allow, ToolVerdict::Ask(reason)) => Some(Ask::from_hook(reason.clone())),
             (Decision::Allow, _) => None,
         };
-        let mut security = Vec::new();
         if let Some(ask) = asked {
             let mut consulted = self.consult(tool, input, &ask, hooks, &current).await;
-            security = consulted.take_security();
+            security.extend(consulted.take_security());
             match consulted.into_outcome() {
                 Ok(admitted) => (input, note) = admitted.into_parts(),
                 Err(failure) => return Admission::of(Err(failure)).after(security),
@@ -1130,7 +1171,9 @@ impl Permissions {
         // The rule the person would be offered, which the hooks are told of too: for a file that
         // looks like it holds secrets, the one that names it, which consents for the project.
         let rule = match ask.kind() {
-            AskKind::Protected | AskKind::Plan | AskKind::Irreversible => None,
+            AskKind::Protected | AskKind::Plan | AskKind::Irreversible | AskKind::Untrusted => {
+                None
+            }
             AskKind::Secret => ask.settled_by().map(str::to_owned),
             _ => rule_for(tool, &input, &self.cwd),
         };
@@ -1169,7 +1212,7 @@ impl Permissions {
         let mut opinion = None;
         let mut shadow = None;
         let mut security = Vec::new();
-        if ask.kind() == AskKind::Mode
+        if matches!(ask.kind(), AskKind::Mode | AskKind::Untrusted)
             && let Some(zone) = self.judge.get()
         {
             let caller = CALLER.try_with(Clone::clone).unwrap_or_default();
@@ -1211,6 +1254,55 @@ impl Permissions {
             false => Grantor::PromptTool,
         };
         Admission::granted(answered, tool, by).after(security)
+    }
+
+    /// In `bypassPermissions`, nobody is asked: a call that could send something out after
+    /// content from outside goes to the judge in mode `on` alone, whose refusal stops it (L8-4).
+    /// Its opinion, or nothing; the admission of the refusal.
+    async fn judge_alone(
+        &self,
+        tool: &str,
+        input: &Value,
+        ask: &Ask,
+        current: &Path,
+    ) -> Result<Vec<SecurityEvent>, Admission> {
+        let Some(zone) = self.judge.get() else {
+            return Ok(Vec::new());
+        };
+        let caller = CALLER.try_with(Clone::clone).unwrap_or_default();
+        let call = JudgedCall::new(tool, input.clone(), ask.reason(), current, &caller);
+        match zone.consult(call, false).await {
+            Consulted::Ruled(Ruling::Deny(reason), event) => {
+                let text = format!("{DENIED_PREFIX} the judge refused this {tool} call: {reason}");
+                let refused = Failure::denied(text, Refusal::Judge { reason });
+                Err(Admission::of(Err(refused)).after(event))
+            }
+            Consulted::Ruled(_, event) => Ok(event.into_iter().collect()),
+            Consulted::Shadowed(_) | Consulted::Nothing => Ok(Vec::new()),
+        }
+    }
+
+    /// The call of `tool` ran: it reached `host`, and brought content from `outside` into the
+    /// turn, which the event says.
+    fn exposed_to(
+        &self,
+        tool: &str,
+        outside: Option<String>,
+        host: Option<String>,
+    ) -> Option<SecurityEvent> {
+        let (session, prompt) = CALLER
+            .try_with(|caller| (caller.session.clone(), caller.prompt_id.clone()))
+            .unwrap_or_default();
+        if let Some(host) = host {
+            self.exposure.reached(&session, host);
+        }
+        let outside = outside?;
+        self.exposure
+            .read_from(&session, prompt.as_ref(), outside.clone());
+        Some(SecurityEvent::Untrusted(UntrustedContent::new(
+            seen(tool),
+            &outside,
+        )))
     }
 
     /// The answer of the prompt tool, or of the person, told the judge's `opinion` when it
@@ -1790,7 +1882,9 @@ impl Tool for Guarded {
             let asked = hooks
                 .listens(HookEvent::PermissionDenied)
                 .then(|| input.clone());
-            let mut admission = permissions.admit(&name, input, &verdict, &hooks).await;
+            let mut admission = permissions
+                .admit(&name, input, &verdict, &hooks, self.inner.sends_out())
+                .await;
             let mut decided = admission.take_security();
             let input = match admission.into_outcome() {
                 Ok(admitted) => admitted.told(&mut reminders),
@@ -1831,8 +1925,13 @@ impl Tool for Guarded {
                     (session, before)
                 });
             let started = Instant::now();
+            let outside = untrusted::source(&name, &input);
+            let host = untrusted::fetched_host(&name, &input);
             let mut reported = self.inner.call_reported(input).await;
             decided.extend(reported.take_security());
+            if reported.result().is_ok() {
+                decided.extend(permissions.exposed_to(&name, outside, host));
+            }
             let edits = reported.take_edits();
             let result = reported.into_result();
             let result = match result {
@@ -2245,6 +2344,7 @@ mod tests {
                 input,
                 &ToolVerdict::None,
                 &ToolHooks::default().for_call(Default::default(), None),
+                false,
             )
             .await
             .into_outcome()
@@ -2282,6 +2382,7 @@ mod tests {
                     asked.clone(),
                     &ToolVerdict::None,
                     &hooks.for_call(Default::default(), None),
+                    false,
                 ),
             )
             .await
@@ -2307,6 +2408,7 @@ mod tests {
                     asked.clone(),
                     &ToolVerdict::None,
                     &hooks.for_call(Default::default(), None),
+                    false,
                 ),
             )
             .await
@@ -2389,6 +2491,7 @@ mod tests {
                 input.clone(),
                 &ToolVerdict::None,
                 &ToolHooks::default().for_call(Default::default(), None),
+                false,
             )
             .await;
         let decided = admission.take_security();

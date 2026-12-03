@@ -379,6 +379,13 @@ pub trait Tool: Send + Sync {
     fn ends_turn(&self) -> bool {
         false
     }
+
+    /// Whether a call reaches the world outside and may send something there: an MCP tool its
+    /// server marks `openWorldHint` and not `readOnlyHint`. After content from outside, such a
+    /// call goes to the judge or the person for the rest of the turn (#72).
+    fn sends_out(&self) -> bool {
+        false
+    }
 }
 
 /// A tool and the name its spec gave it when it was registered: a lookup by name builds no spec.

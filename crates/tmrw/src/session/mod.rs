@@ -50,6 +50,7 @@ mod subagents;
 mod switcher;
 mod titles;
 mod transcripts;
+mod untrusted;
 mod worktree;
 
 use std::collections::HashMap;

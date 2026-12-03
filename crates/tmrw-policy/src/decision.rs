@@ -103,6 +103,9 @@ pub enum AskKind {
     /// The call cannot be taken back (decision `bypass-irreversible`): asked in every mode, only
     /// a person's answer for this call lets it, never an allow rule, a hook nor a prompt tool.
     Irreversible,
+    /// The call could send something out after content from outside the project came into the
+    /// turn (#72): the judge weighs it, or the person answers.
+    Untrusted,
 }
 
 impl Ask {
@@ -144,6 +147,12 @@ impl Ask {
             settled_by: rule,
             ..Self::new(reason, AskKind::Secret)
         }
+    }
+
+    /// The question about a call that could send something out after content from outside the
+    /// project came into the turn (#72).
+    pub fn after_untrusted(reason: String) -> Self {
+        Self::new(reason, AskKind::Untrusted)
     }
 
     /// The question a `PreToolUse` hook puts to the person, with its reason.

@@ -64,6 +64,15 @@ impl NetworkPolicy {
         }
     }
 
+    /// Whether `host` is in the allowed domains of the sandbox or of a `WebFetch` allow rule.
+    pub fn lists(&self, host: &str) -> bool {
+        let host = host
+            .trim_matches(['[', ']'])
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        self.allowed.iter().any(|entry| entry.matches(&host, 443))
+    }
+
     /// The domains `WebSearch` must leave out of its results, as the API's `blocked_domains`
     /// writes them: the denied hosts of the sandbox and of the `WebFetch` deny rules, without
     /// port or `*.` (a subdomain is always included). A pattern the API cannot express is left
