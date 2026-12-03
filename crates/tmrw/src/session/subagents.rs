@@ -387,6 +387,10 @@ pub fn registry(
     let weak_forker = Arc::downgrade(&forker);
     let _ = host.forker.set(weak_forker.clone());
     let teams = tmrw_tools::Teams::open().map(Arc::new);
+    services.deferred().add([Arc::new(Guarded::new(
+        tmrw_tools::Workflow::new(background.clone(), runner.clone(), agents.clone()),
+        guard,
+    )) as Arc<dyn Tool>]);
     let mut task_tool = Task::new(background.clone(), runner.clone(), agents);
     if let Some(teams) = &teams {
         task_tool = task_tool.with_teams(teams.clone());

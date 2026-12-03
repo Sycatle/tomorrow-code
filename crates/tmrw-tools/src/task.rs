@@ -1996,6 +1996,25 @@ impl Task {
     }
 }
 
+/// The agent, description and prompt of an `agent({...})` call of a workflow script.
+pub(crate) fn brief_call(
+    agents: &[AgentDef],
+    options: Value,
+) -> Result<(AgentDef, String, String), String> {
+    let mut options = options;
+    if options.get("description").is_none() {
+        options["description"] = Value::String("workflow agent".into());
+    }
+    let input = parse_input::<Input>("agent", options)?;
+    let name = input.subagent_type.as_deref().unwrap_or(GENERAL_PURPOSE);
+    let agent = agents
+        .iter()
+        .find(|agent| agent.name == name)
+        .ok_or_else(|| format!("Agent type '{name}' not found."))?
+        .briefed(&input);
+    Ok((agent, input.description, input.prompt))
+}
+
 /// What a launch of `Task` gives back.
 enum Launched {
     /// The report of an agent that ran in the foreground.
@@ -2218,7 +2237,7 @@ impl Tool for Task {
 
 /// The result of a subagent that finished: its report, bounded and scanned, then the worktree it
 /// changed, if any.
-fn finish_report(report: Report) -> String {
+pub(crate) fn finish_report(report: Report) -> String {
     report.render(|text| {
         let text = bound(scan(text));
         if text.trim().is_empty() {
@@ -2228,7 +2247,7 @@ fn finish_report(report: Report) -> String {
     })
 }
 
-fn error_report(error: String) -> String {
+pub(crate) fn error_report(error: String) -> String {
     bound(scan(error))
 }
 
