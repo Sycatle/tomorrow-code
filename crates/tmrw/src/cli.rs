@@ -373,6 +373,9 @@ pub enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// List the security decisions of the sessions: rules, sandbox, judge, accords, masked
+    /// secrets, content from outside
+    Audit(crate::audit::AuditArgs),
     /// Run and control the supervisor of background sessions
     Daemon(crate::daemon::DaemonArgs),
     /// Run a prompt and exit, as `codex exec`: the same as `tmrw -p`, whose options go before

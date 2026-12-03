@@ -283,14 +283,14 @@ impl Reported {
         self.result
     }
 
-    pub fn into_parts(
-        self,
-    ) -> (
-        Result<ToolContent, Failure>,
-        Option<BashEditDiff>,
-        Vec<SecurityEvent>,
-    ) {
-        (self.result, self.edits, self.security)
+    /// The security decisions about the call, taken out for the host: the report keeps the rest.
+    pub fn take_security(&mut self) -> Vec<SecurityEvent> {
+        std::mem::take(&mut self.security)
+    }
+
+    /// The files the call changed, taken out.
+    pub fn take_edits(&mut self) -> Option<BashEditDiff> {
+        self.edits.take()
     }
 }
 

@@ -10,8 +10,8 @@ use tmrw_provider::{
     ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, ToolSpecs, Usage,
 };
 use tmrw_tools::{
-    APPROVER, Approver, Background, CALLER, PROGRESS, Caller, Checkpoints, Failure, Finished, ForkedSkill,
-    Forker, OutputLimit, SHELF, SkillTurns, ToolRegistry, Working,
+    APPROVER, Approver, Background, CALLER, Caller, Checkpoints, Failure, Finished, ForkedSkill,
+    Forker, OutputLimit, PROGRESS, SHELF, SecurityEvent, SkillTurns, ToolRegistry, Working,
 };
 use tokio::sync::mpsc;
 
@@ -1987,7 +1987,7 @@ impl Session {
                     (id, name, limit, result)
                 })
                 .buffered(MAX_PARALLEL_TOOLS);
-            while let Some((id, name, limit, reported)) = outcomes.next().await {
+            while let Some((id, name, limit, mut reported)) = outcomes.next().await {
                 if stop.is_none() {
                     stop = reported.stop().map(str::to_owned);
                 }
@@ -1996,7 +1996,9 @@ impl Session {
                     self.defer(&id, &name).await?;
                     continue;
                 }
-                let (result, edits, security) = reported.into_parts();
+                let mut decided = reported.take_security();
+                let edits = reported.take_edits();
+                let result = reported.into_result();
                 // One place for every tool, the MCP ones included: escape sequences and secrets
                 // never reach the model's context, the journal nor the events, and no result goes
                 // over its budget.
@@ -2008,6 +2010,17 @@ impl Session {
                     }
                 };
                 let (content, masked) = masking::mask_content(content);
+                let call = || tmrw_tools::security::CallSeen::new(&name, &id);
+                if let Some(refusal) = &refusal {
+                    decided.push(SecurityEvent::Refused(
+                        tmrw_tools::security::CallRefused::new(call(), refusal.clone()),
+                    ));
+                }
+                if masked > 0 {
+                    decided.push(SecurityEvent::Masked(
+                        tmrw_tools::security::SecretsMasked::new(call(), masked),
+                    ));
+                }
                 let content = self.outputs.bound(&name, content, shared.of(limit)).await;
                 // What this group takes, the groups after it in the message do not have.
                 room = room.spent(content.text_len() as u64);
@@ -2028,7 +2041,14 @@ impl Session {
                     })
                     .await?;
                 }
-                for event in security {
+                for event in decided {
+                    // The judge journals its own opinions, the ones it gives beside the person
+                    // after the call as well.
+                    if let (Some(journal), false) =
+                        (&self.journal, matches!(event, SecurityEvent::Judge(_)))
+                    {
+                        journal.security(&self.id, &event).await;
+                    }
                     self.emit(Event::Security {
                         session_id: self.id.clone(),
                         id: id.to_string(),

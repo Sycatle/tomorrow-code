@@ -68,12 +68,26 @@ pub fn cache_turn(session_id: &str, turn: &CacheTurn) -> Value {
 }
 
 /// A security decision about a call, after its result. Not a Claude Code line, ignored as
-/// `cache_turn` is: the bench counts the judge's opinions from it (#73).
-/// A deferred call has none: the `result` says it.
+/// `cache_turn` is: the bench counts the judge's opinions from it (#73), the other decisions
+/// from `system/security` (#74, #75). A deferred call has none: the `result` says it.
 pub fn security(session_id: &str, event: &SecurityEvent) -> Option<Value> {
     match event {
         SecurityEvent::Judge(opinion) => Some(judge(session_id, opinion)),
         SecurityEvent::Deferred(_) => None,
+        other => {
+            let mut line = json!({
+                "type": "system",
+                "subtype": "security",
+                "session_id": session_id,
+                "uuid": crate::session::uuid(),
+            });
+            if let (Some(line), Ok(Value::Object(event))) =
+                (line.as_object_mut(), serde_json::to_value(other))
+            {
+                line.extend(event);
+            }
+            Some(line)
+        }
     }
 }
 

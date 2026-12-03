@@ -673,6 +673,41 @@ impl Journal {
         Ok(events)
     }
 
+    /// The security decisions `query` asks for, across sessions, oldest first: what `tmrw audit`
+    /// lists. A row that this version does not read is left out.
+    pub fn audit(&self, query: &AuditQuery) -> Result<Vec<Audited>, Error> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT session_id, event, created_at FROM security_events
+             WHERE (?1 IS NULL OR session_id LIKE ?1 || '%')
+               AND (?2 IS NULL OR kind = ?2)
+               AND (?3 IS NULL OR created_at >= ?3)
+               AND (?4 IS NULL OR created_at < ?4)
+             ORDER BY seq",
+        )?;
+        let rows = statement.query_map(
+            params![query.session, query.kind, query.since_ms, query.until_ms],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )?;
+        let mut found = Vec::new();
+        for row in rows {
+            let (session_id, json, at_ms) = row?;
+            if let Ok(event) = serde_json::from_str(&json) {
+                found.push(Audited {
+                    session_id,
+                    at_ms,
+                    event,
+                });
+            }
+        }
+        Ok(found)
+    }
+
     /// The permission mode `session` was last in, if it recorded one.
     pub fn permission_mode(&self, session_id: &str) -> Result<Option<String>, Error> {
         // A branch without a mode of its own is in the one its source was left in.
@@ -1232,6 +1267,54 @@ fn insert_subagent_end(
         now_ms()
     ])?;
     Ok(())
+}
+
+/// What `tmrw audit` asks the journal for: every filter left out lets everything through.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuditQuery {
+    session: Option<String>,
+    kind: Option<String>,
+    since_ms: Option<i64>,
+    until_ms: Option<i64>,
+}
+
+impl AuditQuery {
+    /// The decisions of the sessions whose id starts with `session`.
+    #[must_use]
+    pub fn session(self, session: &str) -> Self {
+        Self {
+            session: Some(session.to_owned()),
+            ..self
+        }
+    }
+
+    /// The decisions of one kind (`judge`, `refused`…).
+    #[must_use]
+    pub fn kind(self, kind: &str) -> Self {
+        Self {
+            kind: Some(kind.to_owned()),
+            ..self
+        }
+    }
+
+    /// The decisions taken at `since_ms` or later, before `until_ms` (Unix milliseconds).
+    #[must_use]
+    pub fn between(self, since_ms: Option<i64>, until_ms: Option<i64>) -> Self {
+        Self {
+            since_ms,
+            until_ms,
+            ..self
+        }
+    }
+}
+
+/// A security decision as the journal keeps it: its session and when it was taken.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Audited {
+    pub session_id: String,
+    /// Unix milliseconds.
+    pub at_ms: i64,
+    pub event: SecurityEvent,
 }
 
 /// Inserts a security decision, under its kind: what [`Journal::record_security`] and the writer

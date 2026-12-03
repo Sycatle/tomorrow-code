@@ -172,6 +172,13 @@ async fn run() -> ExitCode {
             print!("{text}");
             ExitCode::from(u8::from(failed))
         }
+        Some(Command::Audit(args)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let code = args.run(&dirs.journal(), &mut io::stdout(), &mut io::stderr());
+            ExitCode::from(code as u8)
+        }
         Some(Command::Daemon(args)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
