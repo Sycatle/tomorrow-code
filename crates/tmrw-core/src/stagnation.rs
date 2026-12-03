@@ -4,7 +4,7 @@
 //! again, and steps in a row that change nothing useful (no file edited, no proof turned green).
 //! At a threshold the session tells the model to replan, once, and the count starts over.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,10 @@ pub enum StagnationSignal {
     RepeatedCalls { tool: String },
     /// `steps` steps in a row changed no file and turned no proof green.
     NoProgress,
+    /// The same command failed again and again, whatever it printed: the tests stay red.
+    TestsFailing,
+    /// The edits of the model were refused or cancelled, again and again.
+    EditsUndone,
 }
 
 /// A threshold reached: what the journal keeps and the host shows.
@@ -64,6 +68,12 @@ impl Stuck {
             }
             StagnationSignal::NoProgress => {
                 format!("{} steps without a change", self.steps)
+            }
+            StagnationSignal::TestsFailing => {
+                format!("the same command failed {} times", self.steps)
+            }
+            StagnationSignal::EditsUndone => {
+                format!("{} edits refused or cancelled in a row", self.steps)
             }
         }
     }
@@ -89,7 +99,9 @@ pub(crate) struct Stagnation {
     /// Steps in a row without a useful change.
     idle: u32,
     /// The Bash commands whose last run failed: one that passes again is a proof turned green.
-    failing: HashSet<String>,
+    failing: HashMap<String, u32>,
+    /// Edits in a row that failed.
+    undone: u32,
 }
 
 impl Stagnation {
@@ -99,7 +111,8 @@ impl Stagnation {
             pending: HashMap::new(),
             repeats: HashMap::new(),
             idle: 0,
-            failing: HashSet::new(),
+            failing: HashMap::new(),
+            undone: 0,
         }
     }
 
@@ -108,6 +121,7 @@ impl Stagnation {
         self.pending.clear();
         self.repeats.clear();
         self.idle = 0;
+        self.undone = 0;
     }
 
     /// The model calls `tool` with `input`, as the call `id`.
@@ -126,6 +140,8 @@ impl Stagnation {
     pub(crate) fn answered(&mut self, results: &[ContentBlock]) -> Option<Stuck> {
         let mut progress = false;
         let mut looped: Option<(String, u32)> = None;
+        let mut red: Option<u32> = None;
+        let mut refused = false;
         for block in results {
             let ContentBlock::ToolResult {
                 tool_use_id,
@@ -138,15 +154,23 @@ impl Stagnation {
             let Some(call) = self.pending.remove(tool_use_id) else {
                 continue;
             };
-            if !is_error && EDITING_TOOLS.contains(&call.tool.as_str()) {
-                progress = true;
+            if EDITING_TOOLS.contains(&call.tool.as_str()) {
+                match is_error {
+                    true => refused = true,
+                    false => {
+                        progress = true;
+                        self.undone = 0;
+                    }
+                }
             }
             if call.tool == "Bash" {
                 match is_error {
                     true => {
-                        self.failing.insert(call.arguments.clone());
+                        let failures = self.failing.entry(call.arguments.clone()).or_default();
+                        *failures += 1;
+                        red = red.max(Some(*failures));
                     }
-                    false => progress |= self.failing.remove(&call.arguments),
+                    false => progress |= self.failing.remove(&call.arguments).is_some(),
                 }
             }
             let mut hasher = DefaultHasher::new();
@@ -165,6 +189,9 @@ impl Stagnation {
             }
         }
         self.pending.clear();
+        if refused {
+            self.undone += 1;
+        }
         if progress {
             self.repeats.clear();
             self.idle = 0;
@@ -176,6 +203,14 @@ impl Stagnation {
                 signal: StagnationSignal::RepeatedCalls { tool },
                 steps,
             },
+            None if red.is_some_and(|failures| failures >= self.thresholds.repeats) => Stuck {
+                signal: StagnationSignal::TestsFailing,
+                steps: red.unwrap_or_default(),
+            },
+            None if self.undone >= self.thresholds.repeats => Stuck {
+                signal: StagnationSignal::EditsUndone,
+                steps: self.undone,
+            },
             None if self.idle >= self.thresholds.idle_steps => Stuck {
                 signal: StagnationSignal::NoProgress,
                 steps: self.idle,
@@ -184,6 +219,8 @@ impl Stagnation {
         };
         self.repeats.clear();
         self.idle = 0;
+        self.undone = 0;
+        self.failing.clear();
         Some(stuck)
     }
 }

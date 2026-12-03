@@ -1938,6 +1938,13 @@ impl Session {
     /// rewrite its plan in a system message cleared after one step. A model that takes no system
     /// message in the conversation is not told, so that nothing is stuck to a `tool_result`.
     async fn replan(&mut self, stuck: Stuck) -> Result<(), Closed> {
+        let raised = self.pacer.stuck();
+        if self.effort.is_automatic()
+            && (self.provider.effort_notice(&self.model, raised).is_some()
+                || self.provider.effort_update(&self.model, raised).is_some())
+        {
+            self.effort.paced(raised);
+        }
         if let Some(journal) = &self.journal {
             journal.stagnation(&self.id, &stuck).await;
         }

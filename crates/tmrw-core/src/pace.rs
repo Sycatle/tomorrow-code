@@ -10,6 +10,9 @@ use tmrw_provider::Effort;
 /// How many successful steps in a row bring the effort down from debugging.
 const DOWN_AFTER: u32 = 3;
 
+/// How many successful steps in a row bring the effort down after the session was stuck.
+const DOWN_AFTER_STUCK: u32 = 6;
+
 /// What a step of a turn does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StepKind {
@@ -66,6 +69,9 @@ pub(crate) struct Pacer {
     /// The kind the prompt opened, which the loop falls back to after a run of successes.
     opened: StepKind,
     successes: u32,
+    /// The session was stuck: the effort is one level above the table until a longer run of
+    /// successes.
+    stuck: bool,
     /// The calls of the last step, to see the same ones again.
     last_calls: Vec<(String, Value)>,
 }
@@ -77,6 +83,7 @@ impl Pacer {
             kind: StepKind::FirstTry,
             opened: StepKind::FirstTry,
             successes: 0,
+            stuck: false,
             last_calls: Vec::new(),
         }
     }
@@ -86,7 +93,17 @@ impl Pacer {
         self.opened = StepKind::of_prompt(text);
         self.kind = self.opened;
         self.successes = 0;
+        self.stuck = false;
         self.last_calls.clear();
+        self.effort()
+    }
+
+    /// The session is stuck: the effort of the next call is above the table's, and comes down
+    /// only after [`DOWN_AFTER_STUCK`] steps that went well.
+    pub(crate) fn stuck(&mut self) -> Effort {
+        self.stuck = true;
+        self.kind = StepKind::Debug;
+        self.successes = 0;
         self.effort()
     }
 
@@ -102,8 +119,11 @@ impl Pacer {
             return self.effort();
         }
         self.successes += 1;
+        if self.stuck && self.successes >= DOWN_AFTER_STUCK {
+            self.stuck = false;
+        }
         self.kind = match self.kind {
-            StepKind::Debug if self.successes < DOWN_AFTER => StepKind::Debug,
+            StepKind::Debug if self.stuck || self.successes < DOWN_AFTER => StepKind::Debug,
             StepKind::Plan | StepKind::Review => self.opened,
             _ => StepKind::ToolLoop,
         };
@@ -111,7 +131,16 @@ impl Pacer {
     }
 
     fn effort(&self) -> Effort {
-        self.kind.effort(self.family)
+        let effort = self.kind.effort(self.family);
+        match self.stuck {
+            true => match effort {
+                Effort::Low => Effort::Medium,
+                Effort::Medium => Effort::High,
+                Effort::High => Effort::XHigh,
+                Effort::XHigh | Effort::Max => Effort::Max,
+            },
+            false => effort,
+        }
     }
 }
 
