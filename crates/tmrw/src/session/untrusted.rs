@@ -61,6 +61,23 @@ pub(super) fn fetched_host(tool: &str, input: &Value) -> Option<String> {
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
+/// The hosts a call of `tool` reaches: the one `WebFetch` fetches, or the `allowed_domains` a
+/// Bash or Monitor call opens in the sandbox.
+pub(super) fn reached_hosts(tool: &str, input: &Value) -> Vec<String> {
+    match tool {
+        "WebFetch" => fetched_host(tool, input).into_iter().collect(),
+        "Bash" | "Monitor" => input
+            .get("allowed_domains")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Whether the Bash `command` reaches the network by itself: a known client, or `git push`.
 fn sends_over_network(command: &str) -> Option<String> {
     let words: Vec<&str> = command

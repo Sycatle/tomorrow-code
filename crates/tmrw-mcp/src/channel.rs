@@ -26,6 +26,7 @@ const DECISION_ANSWER: &str = "notifications/tomorrow/decision";
 const NOTICE: &str = "notifications/tomorrow/notice";
 const MAX_CONTENT: usize = 16 * 1024;
 const MAX_META_VALUE: usize = 256;
+const MAX_META_KEYS: usize = 32;
 const QUEUE: usize = 256;
 
 /// What a channel server sends the session.
@@ -357,8 +358,9 @@ fn message(server: &str, params: &Value) -> Option<Inbound> {
     if let Some(meta) = params.get("meta").and_then(Value::as_object) {
         let mut keys = meta.keys().collect::<Vec<_>>();
         keys.sort();
-        for key in keys {
+        for key in keys.into_iter().take(MAX_META_KEYS) {
             let identifier = !key.is_empty()
+                && key.len() <= MAX_META_VALUE
                 && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                 && key != "source";
             if let (true, Some(value)) = (identifier, meta[key].as_str()) {
@@ -377,7 +379,7 @@ fn message(server: &str, params: &Value) -> Option<Inbound> {
 }
 
 fn answer(server: &str, params: &Value) -> Option<Inbound> {
-    let request_id = params.get("request_id")?.as_str()?.to_owned();
+    let request_id = truncated(params.get("request_id")?.as_str()?, MAX_META_VALUE).to_owned();
     let allow = match params.get("behavior")?.as_str()? {
         "allow" => true,
         "deny" => false,
@@ -391,7 +393,7 @@ fn answer(server: &str, params: &Value) -> Option<Inbound> {
 }
 
 fn decision(server: &str, params: &Value) -> Option<Inbound> {
-    let id = params.get("id")?.as_str()?.to_owned();
+    let id = truncated(params.get("id")?.as_str()?, MAX_META_VALUE).to_owned();
     let field = |key: &str| {
         params
             .get(key)

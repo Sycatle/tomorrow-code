@@ -1409,18 +1409,18 @@ impl Permissions {
         }
     }
 
-    /// The call of `tool` ran: it reached `host`, and brought content from `outside` into the
+    /// The call of `tool` ran: it reached `hosts`, and brought content from `outside` into the
     /// turn, which the event says.
     fn exposed_to(
         &self,
         tool: &str,
         outside: Option<String>,
-        host: Option<String>,
+        hosts: Vec<String>,
     ) -> Option<SecurityEvent> {
         let (session, prompt) = CALLER
             .try_with(|caller| (caller.session.clone(), caller.prompt_id.clone()))
             .unwrap_or_default();
-        if let Some(host) = host {
+        for host in hosts {
             self.exposure.reached(&session, host);
         }
         let outside = outside?;
@@ -2063,11 +2063,11 @@ impl Tool for Guarded {
                 });
             let started = Instant::now();
             let outside = untrusted::source(&name, &input);
-            let host = untrusted::fetched_host(&name, &input);
+            let hosts = untrusted::reached_hosts(&name, &input);
             let mut reported = self.inner.call_reported(input).await;
             decided.extend(reported.take_security());
             if reported.result().is_ok() {
-                decided.extend(permissions.exposed_to(&name, outside, host));
+                decided.extend(permissions.exposed_to(&name, outside, hosts));
             }
             let edits = reported.take_edits();
             let result = match reported.into_result() {
