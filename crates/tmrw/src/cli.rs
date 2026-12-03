@@ -171,8 +171,9 @@ pub struct Cli {
     #[arg(long, value_enum, value_name = "SERVER")]
     pub local_provider: Option<LocalProvider>,
 
-    /// The reasoning effort: low, medium, high, xhigh or max, clamped to what the model accepts
-    #[arg(long)]
+    /// The reasoning effort: low, medium, high, xhigh or max, clamped to what the model accepts;
+    /// `ultracode` is max on every turn, as in Claude Code
+    #[arg(long, value_parser = effort_or_ultracode)]
     pub effort: Option<Effort>,
 
     /// The named account to use first (see `tmrw auth list`); the failover order still applies
@@ -1177,5 +1178,13 @@ mod tests {
             parse(&["completion"]).command,
             Some(Command::Completion { shell: Shell::Bash })
         ));
+    }
+}
+
+/// `--effort`: a level, or `ultracode`, max on every turn (Claude Code 2.1.257).
+fn effort_or_ultracode(text: &str) -> Result<Effort, String> {
+    match text.eq_ignore_ascii_case("ultracode") {
+        true => Ok(Effort::Max),
+        false => text.parse(),
     }
 }

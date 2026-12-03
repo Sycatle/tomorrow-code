@@ -966,6 +966,29 @@ impl SlashCommand for Effort {
             app.auto_effort();
             return;
         }
+        if let Some(rest) = args
+            .split_once(char::is_whitespace)
+            .map_or((args == "ultracode").then_some(""), |(word, rest)| {
+                (word == "ultracode").then_some(rest.trim())
+            })
+        {
+            let top = levels.last().copied().unwrap_or(Reasoning::Max);
+            match rest {
+                "" | "on" => {
+                    app.set_effort(top);
+                    app.notice(
+                        Level::Info,
+                        format!("Ultracode on · {} effort on every turn", top.as_str()),
+                    );
+                }
+                "off" => {
+                    app.auto_effort();
+                    app.notice(Level::Info, "Ultracode off");
+                }
+                _ => app.notice(Level::Error, "Usage: /effort ultracode [on|off]"),
+            }
+            return;
+        }
         match args.parse::<Reasoning>() {
             Ok(level) if levels.contains(&level) => app.choose_effort(level, true),
             Ok(level) => app.notice(

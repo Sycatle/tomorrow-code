@@ -1625,6 +1625,9 @@ impl App {
             return None;
         }
         self.conversation.say(text.clone());
+        if asks_deeper(&text) {
+            self.notice(Level::Info, "Deeper reasoning requested for this turn");
+        }
         if self.titled.as_deref() != Some(self.header.session_id.as_str()) {
             self.titled = Some(self.header.session_id.clone());
             if let Some(host) = &self.host {
@@ -4242,4 +4245,11 @@ mod tests {
 
         assert_eq!(app.composer().text(), "shot.png is nice");
     }
+}
+
+/// `ultrathink` stands as a word of `text`, as Claude Code reads it: the core raises the turn to
+/// xhigh.
+fn asks_deeper(text: &str) -> bool {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|word| word.eq_ignore_ascii_case("ultrathink"))
 }
