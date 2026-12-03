@@ -753,6 +753,7 @@ impl Harness {
         let deferred = services.deferred();
         let offered = selection.clone();
         let instruction_files = discovery.discovers();
+        let heard = hooks::InstructionsHeard::new(guard.hooks(), &instructions);
         let reminders: ReminderFactory = Arc::new(move |id: &SessionId, past: &[Recalled]| {
             let mut chain: Vec<Box<dyn tmrw_core::Reminders>> = vec![
                 Box::new(planning::PlanReminders::new(
@@ -767,6 +768,7 @@ impl Harness {
                     followed.nested.clone(),
                     followed.changes.clone(),
                     past,
+                    heard.clone().map(|heard| (heard, id.0.clone())),
                 )));
             }
             chain.push(Box::new(reminders::SkillReminders::new(

@@ -10,6 +10,7 @@ use tmrw_core::{Recalled, Reminders, Step};
 use tmrw_provider::ContentBlock;
 use tmrw_tools::{DeferredAnnouncer, LspDiagnostics, Skills};
 
+use super::hooks::InstructionsHeard;
 use super::permissions::Permissions;
 
 /// The files the calls of the model touch, those it reads or writes,
@@ -58,12 +59,19 @@ pub struct InstructionReminders {
     nested: Nested,
     changes: Changes,
     touched: Touched,
+    /// `InstructionsLoaded` hooks, and the conversation they hear of; none when none listens.
+    heard: Option<(InstructionsHeard, String)>,
 }
 
 impl InstructionReminders {
     /// The reminders of a conversation whose past is `past`: what it delivered is not delivered
     /// again, and an instruction file changed since it was told is told after the next prompt.
-    pub fn new(mut nested: Nested, mut changes: Changes, past: &[Recalled]) -> Self {
+    pub fn new(
+        mut nested: Nested,
+        mut changes: Changes,
+        past: &[Recalled],
+        heard: Option<(InstructionsHeard, String)>,
+    ) -> Self {
         for recalled in past {
             if let Recalled::Notice(text) = recalled {
                 nested.recall(text);
@@ -74,6 +82,7 @@ impl InstructionReminders {
             nested,
             changes,
             touched: Touched::default(),
+            heard,
         }
     }
 }
@@ -87,7 +96,19 @@ impl Reminders for InstructionReminders {
         for file in self.touched.take() {
             parts.extend(self.nested.read(&file));
         }
+        let loads = self.nested.take_loads();
+        if let Some((heard, session)) = &self.heard
+            && !loads.is_empty()
+        {
+            heard.lazily(session, loads);
+        }
         (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
+
+    fn summarized(&mut self) {
+        if let Some((heard, session)) = &self.heard {
+            heard.compacted(session);
+        }
     }
 
     fn called(&mut self, id: &str, tool: &str, input: &Value) {

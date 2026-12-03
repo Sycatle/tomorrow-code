@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
-use tmrw_context::Instructions;
+use tmrw_context::{Instructions, LazyLoad};
 use tmrw_core::ModelSwitch;
 use tmrw_hooks::{
     Fire, HookEnv, HookEvent, HookLine, HookObserver, HookSet, Hooks, Judge, ModeSource, Origin,
@@ -670,12 +670,93 @@ pub fn instructions_loaded(hooks: &Hooks, session: &str, instructions: &Instruct
             }
         })
         .collect::<Vec<_>>();
+    fire_in_order(hooks, fires);
+}
+
+/// Fires `fires` one after the other, in the background.
+fn fire_in_order(hooks: &Hooks, fires: Vec<Fire>) {
+    if fires.is_empty() {
+        return;
+    }
     let hooks = hooks.clone();
     tokio::spawn(async move {
         for fire in fires {
             hooks.fire(fire).await;
         }
     });
+}
+
+/// What `InstructionsLoaded` hooks hear of a conversation once it started: the files it is
+/// given as it reads others, and its instruction files again after a compaction.
+#[derive(Clone)]
+pub struct InstructionsHeard {
+    hooks: Hooks,
+    /// The files read as the session started: path, memory type, importing file.
+    started: Arc<[(PathBuf, &'static str, Option<PathBuf>)]>,
+}
+
+impl InstructionsHeard {
+    /// `None` when no hook listens.
+    pub fn new(hooks: &Hooks, instructions: &Instructions) -> Option<Self> {
+        hooks
+            .listens(HookEvent::InstructionsLoaded)
+            .then(|| Self {
+                hooks: hooks.clone(),
+                started: instructions
+                    .loaded()
+                    .map(|file| {
+                        (
+                            file.path.to_path_buf(),
+                            file.memory_type,
+                            file.parent.map(Path::to_path_buf),
+                        )
+                    })
+                    .collect(),
+            })
+    }
+
+    /// The files conversation `session` was given as it read or wrote others.
+    pub fn lazily(&self, session: &str, loads: Vec<LazyLoad>) {
+        let fires = loads
+            .into_iter()
+            .map(|load| {
+                let mut fire = Fire::new(HookEvent::InstructionsLoaded, session)
+                    .target(load.reason)
+                    .field("file_path", load.path.display().to_string())
+                    .field("memory_type", load.memory_type)
+                    .field("load_reason", load.reason)
+                    .field("trigger_file_path", load.trigger.display().to_string());
+                if !load.globs.is_empty() {
+                    fire = fire.field("globs", load.globs);
+                }
+                match load.parent {
+                    Some(parent) => fire.field("parent_file_path", parent.display().to_string()),
+                    None => fire,
+                }
+            })
+            .collect();
+        fire_in_order(&self.hooks, fires);
+    }
+
+    /// The instruction files of conversation `session`, again after a compaction.
+    pub fn compacted(&self, session: &str) {
+        let fires = self
+            .started
+            .iter()
+            .map(|(path, memory_type, parent)| {
+                let fire = Fire::new(HookEvent::InstructionsLoaded, session)
+                    .target("compact")
+                    .field("file_path", path.display().to_string())
+                    .field("memory_type", *memory_type)
+                    .field("load_reason", "compact");
+                match parent {
+                    Some(parent) => fire.field("parent_file_path", parent.display().to_string()),
+                    None => fire,
+                }
+            })
+            .collect();
+        fire_in_order(&self.hooks, fires);
+    }
 }
 
 /// A skill or command the person invokes with `/name`, as `UserPromptExpansion` hooks read it.

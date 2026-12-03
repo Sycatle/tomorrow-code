@@ -23,6 +23,25 @@ pub struct Nested {
     scanned: HashSet<PathBuf>,
     /// The files a resumed conversation delivered, as it delivered them, not met again yet.
     recalled: HashMap<PathBuf, String>,
+    /// The files delivered since [`Self::take_loads`], for `InstructionsLoaded` hooks.
+    loads: Vec<LazyLoad>,
+}
+
+/// An instruction file delivered as the session read another, as `InstructionsLoaded` hooks hear
+/// of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LazyLoad {
+    pub path: PathBuf,
+    /// `Managed`, `User`, `Project` or `Local`.
+    pub memory_type: &'static str,
+    /// `nested_traversal`, `path_glob_match` or `include`.
+    pub reason: &'static str,
+    /// The `paths:` of a rule that matched.
+    pub globs: Vec<String>,
+    /// The file the session read or wrote.
+    pub trigger: PathBuf,
+    /// The file that imports it, for an import.
+    pub parent: Option<PathBuf>,
 }
 
 /// A rule with `paths:` and its globs, read with the syntax of `.gitignore`.
@@ -71,7 +90,13 @@ impl Nested {
                 .collect(),
             scanned: HashSet::new(),
             recalled: HashMap::new(),
+            loads: Vec::new(),
         }
+    }
+
+    /// The files delivered since the last call, taken.
+    pub fn take_loads(&mut self) -> Vec<LazyLoad> {
+        std::mem::take(&mut self.loads)
     }
 
     /// Takes up the files a notice of the past delivered (`--continue`, `--resume`): when the
@@ -125,7 +150,7 @@ impl Nested {
             .into_iter()
             .partition::<Vec<_>, _>(|rule| rule.matches(&file));
         self.rules = rest;
-        for rule in matched {
+        for rule in &matched {
             self.reader.read(&rule.file.path, rule.file.scope, 0);
         }
         let mut files = self.reader.take_files();
@@ -133,6 +158,25 @@ impl Nested {
         files.retain(|file| self.recalled.remove(&file.path).as_ref() != Some(&file.content));
         if files.is_empty() {
             return None;
+        }
+        for loaded in &files {
+            let Some(memory_type) = loaded.scope.memory_type() else {
+                continue;
+            };
+            let rule = matched.iter().find(|rule| rule.file.path == loaded.path);
+            let reason = match (rule, &loaded.parent) {
+                (_, Some(_)) => "include",
+                (Some(_), None) => "path_glob_match",
+                (None, None) => "nested_traversal",
+            };
+            self.loads.push(LazyLoad {
+                path: loaded.path.clone(),
+                memory_type,
+                reason,
+                globs: rule.map(|rule| rule.file.globs.clone()).unwrap_or_default(),
+                trigger: file.clone(),
+                parent: loaded.parent.clone(),
+            });
         }
         let mut text = String::new();
         for file in files {

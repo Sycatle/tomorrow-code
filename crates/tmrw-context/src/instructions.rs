@@ -130,6 +130,18 @@ pub(crate) enum Scope {
 }
 
 impl Scope {
+    /// `Managed`, `User`, `Project` or `Local`, as `InstructionsLoaded` hooks read it; none for
+    /// the index of the auto memory.
+    pub(crate) fn memory_type(self) -> Option<&'static str> {
+        match self {
+            Self::Managed => Some("Managed"),
+            Self::User => Some("User"),
+            Self::Project => Some("Project"),
+            Self::Local => Some("Local"),
+            Self::AutoMem => None,
+        }
+    }
+
     const ALL: [Self; 5] = [
         Self::Managed,
         Self::User,
@@ -310,13 +322,7 @@ impl Instructions {
     /// index of the auto memory is none.
     pub fn loaded(&self) -> impl Iterator<Item = Loaded<'_>> {
         self.files.iter().filter_map(|file| {
-            let memory_type = match file.scope {
-                Scope::Managed => "Managed",
-                Scope::User => "User",
-                Scope::Project => "Project",
-                Scope::Local => "Local",
-                Scope::AutoMem => return None,
-            };
+            let memory_type = file.scope.memory_type()?;
             Some(Loaded {
                 path: &file.path,
                 memory_type,
