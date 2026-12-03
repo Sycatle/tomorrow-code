@@ -912,6 +912,16 @@ pub(crate) fn rewind(app: &mut App, back: usize, conversation: bool, code: bool)
             since
         }
     };
+    let mode = conversation
+        .then(|| {
+            let host = app.host()?;
+            let id = app.header().session_id.clone();
+            let times = host.prompt_times(&id);
+            let at = times.len().checked_sub(back).map(|at| times[at])?;
+            host.permission_mode_at(&id, at)
+        })
+        .flatten();
+    app.set_rewind_mode(mode);
     app.ask(Command::Rewind {
         back,
         conversation,
@@ -929,6 +939,7 @@ pub(crate) fn finish_rewind(
         Ok(Some(prompt)) => {
             app.notice(Level::Info, "Conversation restored to before that prompt.");
             app.take_back_prompt(&prompt);
+            app.restore_rewind_mode();
             true
         }
         Ok(None) => false,

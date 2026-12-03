@@ -886,6 +886,13 @@ impl SessionHost for Switcher {
             .unwrap_or_default()
     }
 
+    fn permission_mode_at(&self, id: &str, at_ms: i64) -> Option<String> {
+        Journal::open(&self.inner.journal)
+            .and_then(|journal| journal.permission_mode_at(id, at_ms))
+            .ok()
+            .flatten()
+    }
+
     fn prompt_history(&self, everywhere: bool) -> Vec<tmrw_tui::PastPrompt> {
         self.inner.prompts.prompts(everywhere)
     }

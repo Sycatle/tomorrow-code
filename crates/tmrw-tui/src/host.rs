@@ -248,6 +248,12 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         Vec::new()
     }
 
+    /// The permission mode the session `id` was in at `at_ms` (milliseconds since the epoch):
+    /// `/rewind` takes it back with the conversation.
+    fn permission_mode_at(&self, _id: &str, _at_ms: i64) -> Option<String> {
+        None
+    }
+
     /// The prompts typed earlier, newest first: those of this project, or of all of them when
     /// `everywhere`.
     fn prompt_history(&self, _everywhere: bool) -> Vec<PastPrompt> {

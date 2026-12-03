@@ -31,6 +31,12 @@ pub trait PermissionControl: Send + Sync {
     /// approved plan).
     fn mode(&self) -> String;
 
+    /// Goes back to the mode `name` (what `/rewind` restores) and returns the name of the mode in
+    /// force. A host that cannot switch keeps its mode.
+    fn restore_mode(&self, _name: &str) -> String {
+        self.mode()
+    }
+
     /// Whether the file `path`, that the user mentioned with `@`, may travel with the prompt:
     /// not when a deny rule forbids reading it, nor when it is one of the protected files
     /// (`.env`, the settings...). It reads the disk and the rules, so it is asked on a blocking

@@ -53,6 +53,14 @@ impl PermissionControl for Controls {
         self.0.mode().name().to_owned()
     }
 
+    fn restore_mode(&self, name: &str) -> String {
+        use clap::ValueEnum;
+        if let Ok(mode) = crate::cli::PermissionMode::from_str(name, false) {
+            self.0.restore(mode);
+        }
+        self.mode()
+    }
+
     fn may_attach(&self, path: &std::path::Path) -> bool {
         self.0.may_attach(path)
     }

@@ -334,6 +334,9 @@ pub struct App {
     session_name: Option<String>,
     /// What the person added to `/rewind` (`add context`), told to the model once it ran.
     rewind_context: Option<String>,
+    /// The permission mode the session was in before the prompt `/rewind` cuts the conversation
+    /// at, put back once the conversation is.
+    rewind_mode: Option<String>,
     /// The name `/clear <name>` gives the session it opens.
     next_name: Option<String>,
     /// When Esc was last pressed on an empty input.
@@ -508,6 +511,7 @@ impl App {
             titled: None,
             session_name: None,
             rewind_context: None,
+            rewind_mode: None,
             next_name: None,
             last_escape: None,
             browsing: None,
@@ -1030,6 +1034,23 @@ impl App {
     /// Keeps what the person added to `/rewind`, for the model to read after it.
     pub(crate) fn add_rewind_context(&mut self, context: &str) {
         self.rewind_context = Some(context.trim().to_owned()).filter(|text| !text.is_empty());
+    }
+
+    /// Keeps the mode `/rewind` puts back with the conversation.
+    pub(crate) fn set_rewind_mode(&mut self, mode: Option<String>) {
+        self.rewind_mode = mode;
+    }
+
+    /// Puts back the mode kept by [`Self::set_rewind_mode`], once.
+    pub(crate) fn restore_rewind_mode(&mut self) {
+        let (Some(name), Some(control)) = (self.rewind_mode.take(), &self.control) else {
+            return;
+        };
+        let mode = control.restore_mode(&name);
+        if mode != self.header.permission_mode {
+            self.header.permission_mode = mode;
+            self.status_line.invalidate();
+        }
     }
 
     /// What the person added to the `/rewind` that just ran, once.

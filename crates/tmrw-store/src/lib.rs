@@ -990,6 +990,26 @@ impl Journal {
         Ok(found)
     }
 
+    /// The permission mode `session` was in at `at_ms` (milliseconds since the epoch), if it
+    /// recorded one by then: what `/rewind` takes back.
+    pub fn permission_mode_at(&self, session_id: &str, at_ms: i64) -> Result<Option<String>, Error> {
+        for (segment, _) in lineage(&self.conn, session_id)?.iter().rev() {
+            let mode = self
+                .conn
+                .query_row(
+                    "SELECT mode FROM permission_modes WHERE session_id = ?1 AND created_at <= ?2
+                     ORDER BY seq DESC LIMIT 1",
+                    params![segment, at_ms],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if mode.is_some() {
+                return Ok(mode);
+            }
+        }
+        Ok(None)
+    }
+
     /// The permission mode `session` was last in, if it recorded one.
     pub fn permission_mode(&self, session_id: &str) -> Result<Option<String>, Error> {
         // A branch without a mode of its own is in the one its source was left in.
