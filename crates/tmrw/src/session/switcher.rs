@@ -685,13 +685,13 @@ impl Inner {
 
     /// The change of model `switch` makes, when it changes it.
     fn model_switch(&self, switch: &Switch) -> Result<Option<ModelSwitch>, String> {
-        let Switch::Model(name) = switch else {
+        let (Switch::Model(name) | Switch::Picked(name)) = switch else {
             return Ok(None);
         };
         let to = self.target(name)?;
         let from = self.current().model.clone();
         Ok(ModelSwitch::new(&from, &to, name.trim())
-            .map(|switch| switch.with_call(self.last_call())))
+            .map(|changed| changed.with_call(self.last_call()).from_picker(matches!(switch, Switch::Picked(_)))))
     }
 
     /// Opens a branch of the session `from` at its last message, and returns its id.
@@ -716,12 +716,12 @@ impl Inner {
             Switch::New => Some(SessionStart::Clear),
             Switch::Resume(_) => Some(SessionStart::Resume),
             Switch::Branch(_) => Some(SessionStart::Fork),
-            Switch::Model(_) => None,
+            Switch::Model(_) | Switch::Picked(_) => None,
         };
         let (model, id) = match &switch {
             Switch::New => (model, None),
             Switch::Resume(id) => (model, Some(id.clone())),
-            Switch::Model(name) => (self.target(name)?, Some(here)),
+            Switch::Model(name) | Switch::Picked(name) => (self.target(name)?, Some(here)),
             Switch::Branch(args) => (model, Some(self.branch(&here, branch_args(args).0)?)),
         };
         let name = match &switch {
@@ -731,7 +731,7 @@ impl Inner {
         let plan =
             SessionPlan::for_switch(&self.journal, &self.cwd, id.as_deref())?.with_name(name);
         // A conversation that goes on shows what it already shows.
-        let past = if matches!(switch, Switch::Model(_)) {
+        let past = if matches!(switch, Switch::Model(_) | Switch::Picked(_)) {
             Vec::new()
         } else {
             plan.past()
@@ -1054,7 +1054,7 @@ impl SessionHost for Switcher {
             Switch::Resume(_) => Some("resume"),
             // The conversation goes on in the branch; the one it left stays in `/resume`.
             Switch::Branch(_) => None,
-            Switch::Model(_) => None,
+            Switch::Model(_) | Switch::Picked(_) => None,
         };
         Box::pin(async move {
             let changed = inner.model_switch(&switch)?;

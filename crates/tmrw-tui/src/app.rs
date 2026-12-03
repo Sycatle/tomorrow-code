@@ -1877,7 +1877,7 @@ impl App {
     /// The host opened the session `switch` led to: the screen is now that session's.
     pub fn enter(&mut self, switch: &Switch, header: Header, past: &[Message]) {
         match switch {
-            Switch::Model(_) => {
+            Switch::Model(_) | Switch::Picked(_) => {
                 self.conversation.use_model(&header.model);
                 self.notice(
                     Level::Info,
@@ -3857,7 +3857,7 @@ impl App {
                     }
                     Some(Picked::Model(name)) => {
                         self.effort_after_switch = effort;
-                        self.request(Switch::Model(name));
+                        self.request(Switch::Picked(name));
                     }
                     Some(Picked::Session(id)) => self.request(Switch::Resume(id)),
                     Some(Picked::Effort(effort)) => self.choose_effort(effort, true),
