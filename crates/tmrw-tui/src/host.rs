@@ -93,6 +93,8 @@ pub struct SessionEntry {
     pub title: String,
     /// When it last moved, in milliseconds since the epoch.
     pub last_active_ms: i64,
+    /// The pull request the session is linked to.
+    pub pr: Option<i64>,
 }
 
 /// A prompt typed earlier, as ↑ and Ctrl+R go back to it.

@@ -1168,7 +1168,7 @@ fn a_branch_reads_its_source_up_to_the_fork_then_its_own_messages() {
     let first = user("first");
     journal.append("source", &first).unwrap();
     journal
-        .open_fork("branch", "source", "/work", None)
+        .open_fork("branch", "source", "/work", None, None)
         .unwrap();
     let later = user("later in the source");
     journal.append("source", &later).unwrap();

@@ -4604,6 +4604,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
                     id: format!("s{at}"),
                     title: (*title).into(),
                     last_active_ms: now - (at as i64 + 2) * 3_600_000,
+                    pr: None,
                 })
                 .collect())
         }

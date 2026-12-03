@@ -94,7 +94,8 @@ impl Sessions {
             }
             let age = narration::age(lang, now, session.last_active_ms);
             let short: String = session.id.chars().take(8).collect();
-            let detail = format!("{} · {age} · {short}", words::keys::state(lang, state));
+            let pr = session.pr.map_or(String::new(), |pr| format!(" · #{pr}"));
+            let detail = format!("{} · {age} · {short}{pr}", words::keys::state(lang, state));
             let item = Item::new(Choice::Session(session.id), session.title, detail);
             match state {
                 State::Waits => grouped.waiting.push(item),
@@ -170,6 +171,7 @@ mod tests {
             id: id.into(),
             title: title.into(),
             last_active_ms: 0,
+            pr: None,
         };
         let sessions = Sessions::group(
             Lang::En,
@@ -208,6 +210,7 @@ mod tests {
             id: id.into(),
             title: id.into(),
             last_active_ms: now - ago_ms,
+            pr: None,
         };
         let sessions = || {
             let mut today: Vec<SessionEntry> = (3..7)

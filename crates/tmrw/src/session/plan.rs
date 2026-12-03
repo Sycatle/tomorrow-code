@@ -355,7 +355,7 @@ impl SessionPlan {
             .map_err(|error| format!("cannot read the journal: {error}"))?;
         let history = history.with_cache_turns(cache_turns);
         match &forked_from {
-            Some(from) => journal.open_fork(&id, from, &cwd, account),
+            Some(from) => journal.open_fork(&id, from, &cwd, account, None),
             None => journal.open_session_as(&id, &cwd, account),
         }
         .map_err(|error| format!("cannot write the journal: {error}"))?;

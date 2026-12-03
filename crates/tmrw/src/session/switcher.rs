@@ -648,10 +648,12 @@ impl Inner {
     }
 
     /// Opens a branch of the session `from` at its last message, and returns its id.
-    fn branch(&self, from: &str) -> Result<String, String> {
+    fn branch(&self, from: &str, turns: Option<usize>) -> Result<String, String> {
         let id = super::uuid();
         Journal::open(&self.journal)
-            .and_then(|journal| journal.open_fork(&id, from, &self.cwd, self.account.as_deref()))
+            .and_then(|journal| {
+                journal.open_fork(&id, from, &self.cwd, self.account.as_deref(), turns)
+            })
             .map_err(|error| format!("cannot write the journal: {error}"))?;
         Ok(id)
     }
@@ -672,10 +674,10 @@ impl Inner {
             Switch::New => (model, None),
             Switch::Resume(id) => (model, Some(id.clone())),
             Switch::Model(name) => (self.target(name)?, Some(here)),
-            Switch::Branch(_) => (model, Some(self.branch(&here)?)),
+            Switch::Branch(args) => (model, Some(self.branch(&here, branch_args(args).0)?)),
         };
         let name = match &switch {
-            Switch::Branch(name) => Some(name.as_str()).filter(|name| !name.trim().is_empty()),
+            Switch::Branch(args) => Some(branch_args(args).1).filter(|name| !name.is_empty()),
             _ => None,
         };
         let plan =
@@ -993,6 +995,21 @@ fn entry(summary: &SessionSummary) -> SessionEntry {
         id: summary.id.clone(),
         title,
         last_active_ms: summary.last_message_ms,
+        pr: summary.pr,
+    }
+}
+
+/// The arguments of `/branch [--turns N] [name]`: the prompts to keep, and the name.
+fn branch_args(args: &str) -> (Option<usize>, &str) {
+    let args = args.trim();
+    let Some(rest) = args.strip_prefix("--turns") else {
+        return (None, args);
+    };
+    let rest = rest.trim_start();
+    let (number, name) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    match number.parse() {
+        Ok(turns) => (Some(turns), name.trim()),
+        Err(_) => (None, args),
     }
 }
 

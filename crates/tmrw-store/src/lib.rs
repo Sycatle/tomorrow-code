@@ -595,18 +595,26 @@ impl Journal {
 
     /// Opens `id` as a branch of `from` at its last message: it reads the conversation of `from`
     /// so far, then its own (`/branch`, `--fork-session`). `from` stays as it is, resumable.
+    ///
+    /// With `turns`, the branch leaves `from` after that many prompts of the person instead
+    /// (`/branch --turns N`); a number past the end keeps the whole conversation.
     pub fn open_fork(
         &self,
         id: &str,
         from: &str,
         cwd: &str,
         account: Option<&str>,
+        turns: Option<usize>,
     ) -> Result<(), Error> {
         self.conn.execute(
             "INSERT OR IGNORE INTO sessions (id, cwd, created_at, account, forked_from, fork_seq)
-             VALUES (?1, ?2, ?3, ?4, ?5,
-                     (SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?5))",
-            params![id, cwd, now_ms(), account, from],
+             VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(
+                 (SELECT MIN(seq) - 1 FROM (
+                      SELECT seq FROM messages WHERE session_id = ?5 AND role = 'user'
+                      AND content NOT LIKE '%\"type\":\"tool_result\"%'
+                      ORDER BY seq LIMIT -1 OFFSET ?6)),
+                 (SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?5)))",
+            params![id, cwd, now_ms(), account, from, turns.map_or(i64::MAX, |n| n as i64)],
         )?;
         Ok(())
     }
@@ -1028,6 +1036,8 @@ pub struct SessionSummary {
     pub custom_title: Option<String>,
     /// The title the small model gave it after its first prompt.
     pub ai_title: Option<String>,
+    /// The number of the pull request the session is linked to, the last one.
+    pub pr: Option<i64>,
 }
 
 /// A prompt the person typed, as ↑ and Ctrl+R find it.
@@ -1092,7 +1102,9 @@ impl Journal {
                     (SELECT t.title FROM session_titles t WHERE t.session_id = id
                      AND t.kind = 'custom' ORDER BY t.seq DESC LIMIT 1),
                     (SELECT t.title FROM session_titles t WHERE t.session_id = id
-                     AND t.kind = 'ai' ORDER BY t.seq DESC LIMIT 1)
+                     AND t.kind = 'ai' ORDER BY t.seq DESC LIMIT 1),
+                    (SELECT p.number FROM session_prs p WHERE p.session_id = id
+                     ORDER BY p.seq DESC LIMIT 1)
              FROM (
                  SELECT s.id AS id,
                         (SELECT MAX(m.seq) FROM messages m WHERE m.session_id = s.id) AS last,
@@ -1116,11 +1128,12 @@ impl Journal {
                 row.get::<_, i64>(2)?,
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<i64>>(5)?,
             ))
         })?;
         let mut found = Vec::new();
         for row in rows {
-            let (id, last_message_ms, custom_title, ai_title) = row?;
+            let (id, last_message_ms, custom_title, ai_title, pr) = row?;
             let opening = opening
                 .query_map(params![id, OPENING], |row| row.get::<_, String>(0))?
                 .collect::<Result<_, _>>()?;
@@ -1130,6 +1143,7 @@ impl Journal {
                 opening,
                 custom_title,
                 ai_title,
+                pr,
             });
         }
         Ok(found)

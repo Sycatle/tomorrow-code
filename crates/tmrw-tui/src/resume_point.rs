@@ -61,6 +61,7 @@ mod tests {
             id: id.into(),
             title: format!("title {id}"),
             last_active_ms: 0,
+            pr: None,
         }
     }
 

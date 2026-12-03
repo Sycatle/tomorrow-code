@@ -1460,7 +1460,7 @@ impl SlashCommand for Branch {
     }
 
     fn summary(&self) -> &'static str {
-        "create a branch of the current conversation at this point"
+        "create a branch of the conversation, /branch [--turns N] [name] keeps its first N prompts"
     }
 
     fn run(&self, app: &mut App, args: &str) {
@@ -2750,6 +2750,7 @@ mod tests {
                     id: (*id).to_owned(),
                     title: (*title).to_owned(),
                     last_active_ms: narration::now_ms() - 2 * 3_600_000,
+                    pr: None,
                 })
                 .collect(),
         };
@@ -3002,6 +3003,7 @@ mod tests {
             id: "abcdef0123456789".into(),
             title: "fix the build".into(),
             last_active_ms: 0,
+            pr: None,
         };
 
         let items = crate::palette::Sessions::group(
