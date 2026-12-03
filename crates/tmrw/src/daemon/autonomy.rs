@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::json;
 use tmrw_config::Probe;
 use tmrw_context::AgentRole;
-use tmrw_core::{Admission, Event, Load, GoalPlan, SessionId, WindowPace};
+use tmrw_core::{Admission, Estimate, Event, Load, GoalPlan, Router, SessionId, WindowPace};
 use tmrw_provider::AccountRegistry;
 use tmrw_store::{NodeId, NodeKind, NodeState, TaskGraph, TaskNode, TaskRun};
 use tokio::sync::broadcast;
@@ -176,9 +176,31 @@ impl Executor {
         let mission = node.ticket.clone().unwrap_or_else(|| format!("plan-{}", node.id.0));
         let (journal, session) = (self.journal.clone(), node.session_id.clone().unwrap_or_default());
         let project = self.root.to_string_lossy().into_owned();
-        Planning::new(&mut self.graph, &journal)
+        let made = Planning::new(&mut self.graph, &journal)
             .materialize(&plan, &mission, &session, &project)
-            .is_ok()
+            .is_ok();
+        if made {
+            self.journal_estimate(&plan, &session);
+        }
+        made
+    }
+
+    /// Estimates the plan from what the journal counted, journals the calculation; no budget is
+    /// known here, so no decision goes to the inbox yet.
+    fn journal_estimate(&self, plan: &GoalPlan, session: &str) {
+        let Ok(journal) = tmrw_store::Journal::open(&self.journal) else {
+            return;
+        };
+        let tallies = journal.route_cells().unwrap_or_default();
+        let mut candidates: Vec<_> = tallies
+            .iter()
+            .map(|tally| (tally.cell.model.clone(), tally.cell.effort))
+            .collect();
+        candidates.dedup();
+        let Some(estimate) = Estimate::of(plan, &Router::default(), &candidates, &tallies) else {
+            return;
+        };
+        let _ = journal.record_route_decision(session, &estimate.journaled());
     }
 
     /// A parked node whose session beats again runs again.

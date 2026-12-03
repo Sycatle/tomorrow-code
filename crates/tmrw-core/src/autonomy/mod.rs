@@ -6,8 +6,10 @@ use std::fmt;
 
 use crate::gauge::WindowPace;
 
+mod estimate;
 mod planner;
 
+pub use estimate::{Estimate, Phase, PhaseEstimate};
 pub use planner::{GoalPlan, PlannedCriterion, PlannedPr, PlannedQuestion, PlanError};
 
 /// Load of one core above which no node starts (share of the cores busy over one minute).
