@@ -3,7 +3,7 @@
 //! a `session/prompt` is a turn, whose events go out as `session/update` notifications.
 
 mod prompt;
-mod rpc;
+pub(crate) mod rpc;
 mod updates;
 
 use std::collections::HashMap;

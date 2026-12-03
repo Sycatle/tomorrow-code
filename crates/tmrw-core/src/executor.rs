@@ -49,7 +49,7 @@ impl ExecutorSpec {
     /// The command to run: the configured one, or the adapter the executor is known by.
     pub fn command(&self, name: &str) -> String {
         self.command.clone().unwrap_or_else(|| match name {
-            "claude-code" => "claude-code-acp".into(),
+            "claude-code" => "claude-agent-acp".into(),
             _ => "codex-acp".into(),
         })
     }
