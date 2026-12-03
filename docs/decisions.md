@@ -1124,6 +1124,23 @@ bloquent quand elles arrivent au fil de l'eau.
   dessus. Avancées de la tranche 6 à la tranche 5, avec le moteur.
 - **Workflows :** scripts écrits par le modèle (API de l'outil `Workflow` de Claude Code) exécutés par le même moteur.
 
+
+**Leçons d'exécution (2026-12-03, soir).** Tirées du passage de tmrw lui-même en ordonnanceur sobre :
+- **Fiche de nœud :** le planificateur écrit pour chaque nœud une fiche de 4 Ko au plus (spec, décisions utiles,
+  fichiers visés, preuves attendues), stockée dans le graphe ; l'exécutant ne lit que sa fiche et le code. Quand la
+  source est déjà découpée (backlog, cadrage), un extracteur sans LLM produit les fiches.
+- **Modèles par rôle :** exécutant sur le modèle moyen en effort bas, qui passe au modèle fort après deux échecs ; le
+  modèle fort fait le planificateur, le relecteur à froid et les clôtures. Réglable par profil ; le coût de chaque nœud
+  va au journal.
+- **Deux profils de garde, rapide par défaut :** *rapide* = compilation seule par nœud et push direct, garde complète
+  par script sans LLM toutes les N fusions ou X heures, agent seulement si elle est rouge, avec les seules erreurs ;
+  *sûr* = une PR par nœud, garde complète et relecteur à froid avant la fusion. Choisi par projet.
+- **Disque :** aucun nœud ne démarre sous un seuil de disque libre ; le moteur nettoie d'abord les caches de build des
+  worktrees inactifs.
+- **Pas de kill en replanification :** un changement de plan laisse finir les nœuds en cours ; un nœud interrompu
+  reprend le travail laissé dans son worktree.
+- **Budget de tokens par nœud :** estimé au découpage ; un dépassement réveille le superviseur (couper, redécouper,
+  escalader) ; le coût par nœud est montré au cockpit.
 ### Cadrage de la phase 2 (2026-12-03)
 
 Les 63 décisions ouvertes des lots 1 à 15 sont arrêtées (toutes les recommandations de la planche
