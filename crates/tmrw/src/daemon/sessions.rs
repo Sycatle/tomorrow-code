@@ -537,7 +537,7 @@ pub async fn agents(
 
 /// The cards in the shape of `claude agents --json`, the daemon's own fields under `tomorrow`.
 fn script_cards(dirs: &tmrw_config::Dirs, cards: Vec<Value>) -> Value {
-    let journal = tmrw_store::Journal::open(&dirs.journal()).ok();
+    let journal = tmrw_store::Journal::open(dirs.journal()).ok();
     Value::Array(
         cards
             .into_iter()

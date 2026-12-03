@@ -52,7 +52,7 @@ impl ApplyArgs {
                 }
             }
         }
-        candidates.sort_by(|a, b| b.0.cmp(&a.0));
+        candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.0));
         if candidates.is_empty() {
             return Err(match &self.session {
                 Some(id) => format!("no session '{id}' ran in a worktree of this repository"),

@@ -78,8 +78,9 @@ pub use cache::{CacheMiss, CacheTurn, MissCause};
 pub use claude::ClaudeModel;
 pub use compat::{CompatConfig, CompatProvider, Endpoint, Probed, endpoints, is_local_endpoint};
 pub use context_management::{
-    ADVISOR_BETA, ADVISOR_TOOL, CLEAR_AT_BETA, ClearAt, EFFORT_MESSAGES_BETA, Feature, INLINE_TOOLS_BETA, KEPT_TOOL_USES,
-    ServerClearing, SystemNotice, ThinkingKeep, ToolChange, ToolUseClearing,
+    ADVISOR_BETA, ADVISOR_TOOL, CLEAR_AT_BETA, ClearAt, EFFORT_MESSAGES_BETA, Feature,
+    INLINE_TOOLS_BETA, KEPT_TOOL_USES, ServerClearing, SystemNotice, ThinkingKeep, ToolChange,
+    ToolUseClearing,
 };
 pub use fallback::FallbackProvider;
 pub use gemini::{GeminiConfig, GeminiProvider};

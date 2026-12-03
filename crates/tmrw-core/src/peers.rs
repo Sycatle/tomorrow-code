@@ -378,7 +378,7 @@ mod tests {
         dead.session_id = SessionId("dead".into());
         dead.pid = u32::MAX;
         directory.publish(&dead).unwrap();
-        assert_eq!(directory.list(), [card.clone()]);
+        assert_eq!(directory.list(), std::slice::from_ref(&card));
         assert!(!directory.root().join("dead.json").exists());
         directory.withdraw(card.session_id());
         assert!(directory.list().is_empty());

@@ -512,7 +512,7 @@ impl Prepared {
                 .captures_iter(value)
                 .filter_map(|captures| captures.get(1).map(|group| group.range()))
                 .collect(),
-            (None, CredentialTarget::Var(_)) => vec![0..value.len()],
+            (None, CredentialTarget::Var(_)) => std::iter::once(0..value.len()).collect(),
             (None, CredentialTarget::File(_)) => Regex::new(JWT)
                 .ok()?
                 .find_iter(value)

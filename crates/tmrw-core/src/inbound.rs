@@ -77,10 +77,10 @@ impl InboundDesk {
         let Some((key, reply)) = held.waiting.remove(id) else {
             return;
         };
-        if answer == InboundAnswer::Always {
-            if let Some((session, sender)) = key.split_once('\n') {
-                held.always.insert((session.to_owned(), sender.to_owned()));
-            }
+        if answer == InboundAnswer::Always
+            && let Some((session, sender)) = key.split_once('\n')
+        {
+            held.always.insert((session.to_owned(), sender.to_owned()));
         }
         let _ = reply.send(answer);
     }

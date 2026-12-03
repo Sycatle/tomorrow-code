@@ -5,7 +5,9 @@
 
 use std::io;
 
-use crossterm::event::{Event as Input, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    Event as Input, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+};
 use futures::StreamExt;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout};
@@ -135,7 +137,8 @@ impl AgentsView {
             .filter(|(group, _)| !(self.folded && *group == Group::Ready))
             .collect();
         rows.sort_by(|a, b| {
-            (a.0 as u8, std::cmp::Reverse(a.1.updated)).cmp(&(b.0 as u8, std::cmp::Reverse(b.1.updated)))
+            (a.0 as u8, std::cmp::Reverse(a.1.updated))
+                .cmp(&(b.0 as u8, std::cmp::Reverse(b.1.updated)))
         });
         rows
     }
@@ -154,7 +157,9 @@ impl AgentsView {
         if key.kind == KeyEventKind::Release {
             return Step::Stay;
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('c' | 'd')) {
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('c' | 'd'))
+        {
             return Step::Quit;
         }
         if self.typing != Typing::No {
@@ -165,7 +170,9 @@ impl AgentsView {
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => return Step::Quit,
             KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => self.selected = (self.selected + 1).min(count.saturating_sub(1)),
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.selected = (self.selected + 1).min(count.saturating_sub(1))
+            }
             KeyCode::Char('c') => self.folded = !self.folded,
             KeyCode::Char('n') => self.typing = Typing::New,
             KeyCode::Char('r') => {
@@ -173,9 +180,15 @@ impl AgentsView {
                     self.typing = Typing::Reply(id);
                 }
             }
-            KeyCode::Enter => return id.map_or(Step::Stay, |id| Step::Do(AgentsAction::Attach(id))),
-            KeyCode::Char('s') => return id.map_or(Step::Stay, |id| Step::Do(AgentsAction::Stop(id))),
-            KeyCode::Char('d') => return id.map_or(Step::Stay, |id| Step::Do(AgentsAction::Remove(id))),
+            KeyCode::Enter => {
+                return id.map_or(Step::Stay, |id| Step::Do(AgentsAction::Attach(id)));
+            }
+            KeyCode::Char('s') => {
+                return id.map_or(Step::Stay, |id| Step::Do(AgentsAction::Stop(id)));
+            }
+            KeyCode::Char('d') => {
+                return id.map_or(Step::Stay, |id| Step::Do(AgentsAction::Remove(id)));
+            }
             _ => {}
         }
         Step::Stay
@@ -217,17 +230,31 @@ impl AgentsView {
         let dim = Style::new().fg(theme.dim);
         frame.render_widget(
             Paragraph::new(vec![
-                Line::from(Span::styled("Agents", Style::new().add_modifier(Modifier::BOLD))),
+                Line::from(Span::styled(
+                    "Agents",
+                    Style::new().add_modifier(Modifier::BOLD),
+                )),
                 Line::from(Span::styled("Sessions at work, even after you exit", dim)),
             ]),
             head,
         );
-        let [list, preview] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(body);
+        let [list, preview] =
+            Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)])
+                .areas(body);
         frame.render_widget(Paragraph::new(self.list_lines(theme)), list);
-        let tail = self.preview.lines().rev().take(usize::from(preview.height.saturating_sub(2))).collect::<Vec<_>>();
+        let tail = self
+            .preview
+            .lines()
+            .rev()
+            .take(usize::from(preview.height.saturating_sub(2)))
+            .collect::<Vec<_>>();
         let text: Vec<Line<'_>> = tail.into_iter().rev().map(Line::from).collect();
         frame.render_widget(
-            Paragraph::new(text).block(Block::bordered().border_type(BorderType::Rounded).border_style(dim)),
+            Paragraph::new(text).block(
+                Block::bordered()
+                    .border_type(BorderType::Rounded)
+                    .border_style(dim),
+            ),
             preview,
         );
         let line = match &self.typing {
@@ -260,7 +287,10 @@ impl AgentsView {
             if index == self.selected {
                 style = style.bg(theme.selection);
             }
-            lines.push(Line::from(Span::styled(format!("  {}  {}", card.name, what), style)));
+            lines.push(Line::from(Span::styled(
+                format!("  {}  {}", card.name, what),
+                style,
+            )));
         }
         if folded > 0 {
             lines.push(Line::from(Span::styled(
@@ -279,7 +309,11 @@ impl AgentsView {
 ///
 /// # Errors
 /// The terminal cannot be set up, drawn on or read.
-pub async fn run_agents(host: &mut impl AgentsHost, theme: Theme, now: impl Fn() -> u64) -> io::Result<()> {
+pub async fn run_agents(
+    host: &mut impl AgentsHost,
+    theme: Theme,
+    now: impl Fn() -> u64,
+) -> io::Result<()> {
     let mut guard = TerminalGuard::enter()?;
     let mut view = AgentsView::new(now());
     let mut keys = Some(EventStream::new());

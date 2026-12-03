@@ -39,9 +39,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-pub use execrules::{ExecRules, PrefixRule, RuleDecision};
 pub use confinement::{Confinement, SandboxPolicy};
 pub use decision::{Ask, AskKind, Decision, Deny, DenyCause};
+pub use execrules::{ExecRules, PrefixRule, RuleDecision};
 pub use inbound::{InboundPolicy, Verdict};
 pub use irreversible::{Category, Caution};
 pub use matching::RulePaths;
@@ -962,7 +962,7 @@ impl Policy {
                 ));
             }
         }
-        if let Some(decision) = self.boundary_holds(mode, tool, input, &call, workspace, plan) {
+        if let Some(decision) = self.boundary_holds(mode, tool, input, call, workspace, plan) {
             return decision;
         }
         for behavior in [Behavior::Deny, Behavior::Ask] {
@@ -1056,7 +1056,7 @@ impl Policy {
         if bash
             && !mode.skips_checks()
             && !auto_allowed
-            && let Some(outside) = Outside::find(workspace, &call)
+            && let Some(outside) = Outside::find(workspace, call)
         {
             return mode.resolve_ask(outside.reason(), AskKind::Mode);
         }
@@ -1065,7 +1065,7 @@ impl Policy {
                 || self.exec_rules.allows(unit)
                 || turn.is_some_and(|turn| turn.allowed_by_rule(unit, input, workspace))
                 || (auto_allowed && self.sandbox.vouches_for(unit))
-                || (bash && self.reads_only(unit, &call, input, workspace))
+                || (bash && self.reads_only(unit, call, input, workspace))
             {
                 continue;
             }

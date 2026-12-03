@@ -71,8 +71,15 @@ const DATAVIZ_FILES: [(&str, &str); 5] = [
     ),
 ];
 
-/// Each bundled skill: its name, its `SKILL.md`, and the files beside it.
-const SKILLS: [(&str, &str, &[(&str, &str)]); 10] = [
+/// A bundled skill: its name, its `SKILL.md`, and the files beside it.
+type Bundled = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+/// Each bundled skill.
+const SKILLS: [Bundled; 10] = [
     (
         "code-review",
         include_str!("bundled/code-review/SKILL.md"),

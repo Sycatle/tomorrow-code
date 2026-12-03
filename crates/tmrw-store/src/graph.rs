@@ -235,7 +235,10 @@ impl TaskGraph {
         for edge in edges {
             let (node, on): (i64, i64) = edge?;
             if self.nodes.contains_key(&NodeId(node)) {
-                self.deps.entry(NodeId(node)).or_default().insert(NodeId(on));
+                self.deps
+                    .entry(NodeId(node))
+                    .or_default()
+                    .insert(NodeId(on));
             }
         }
         Ok(())
@@ -300,8 +303,11 @@ impl TaskGraph {
             .filter(|node| matches!(node.state, NodeState::Pending | NodeState::Ready))
             .filter(|node| {
                 self.deps.get(&node.id).is_none_or(|deps| {
-                    deps.iter()
-                        .all(|dep| self.nodes.get(dep).is_some_and(|d| d.state == NodeState::Done))
+                    deps.iter().all(|dep| {
+                        self.nodes
+                            .get(dep)
+                            .is_some_and(|d| d.state == NodeState::Done)
+                    })
                 })
             })
             .collect()
@@ -351,7 +357,11 @@ impl TaskGraph {
             ],
         )?;
         self.change(id, |node| {
-            node.state = if success { NodeState::Done } else { NodeState::Failed };
+            node.state = if success {
+                NodeState::Done
+            } else {
+                NodeState::Failed
+            };
         })
     }
 

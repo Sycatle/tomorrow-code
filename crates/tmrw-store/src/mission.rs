@@ -118,7 +118,9 @@ pub struct MissionLedger {
 
 impl MissionLedger {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
-        Ok(Self { conn: connect(path.as_ref())? })
+        Ok(Self {
+            conn: connect(path.as_ref())?,
+        })
     }
 
     /// Sets a criterion: a new one, or a new version of the one with the same id.
@@ -183,7 +185,13 @@ impl MissionLedger {
         self.conn.execute(
             "INSERT INTO mission_ledger (mission, kind, text, source, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![mission, entry.kind.name(), entry.text, entry.source, now_ms()],
+            params![
+                mission,
+                entry.kind.name(),
+                entry.text,
+                entry.source,
+                now_ms()
+            ],
         )?;
         Ok(())
     }
@@ -192,7 +200,11 @@ impl MissionLedger {
     pub fn engine_fact(&self, mission: &str, text: &str) -> Result<(), Error> {
         self.append(
             mission,
-            &LedgerEntry { kind: LedgerKind::Fact, text: text.to_string(), source: "engine".into() },
+            &LedgerEntry {
+                kind: LedgerKind::Fact,
+                text: text.to_string(),
+                source: "engine".into(),
+            },
         )
     }
 
@@ -211,8 +223,11 @@ impl MissionLedger {
         let mut count = 0;
         for (kind, texts) in groups {
             for text in texts {
-                let entry =
-                    LedgerEntry { kind, text: text.clone(), source: session_id.to_string() };
+                let entry = LedgerEntry {
+                    kind,
+                    text: text.clone(),
+                    source: session_id.to_string(),
+                };
                 self.append(mission, &entry)?;
                 count += 1;
             }
@@ -228,7 +243,11 @@ impl MissionLedger {
                  ORDER BY seq DESC LIMIT ?2) ORDER BY seq",
         )?;
         let rows = statement.query_map(params![mission, MAX_PROJECTED], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })?;
         let mut entries = Vec::new();
         for row in rows {

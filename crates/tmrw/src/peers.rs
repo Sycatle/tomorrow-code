@@ -291,9 +291,10 @@ impl PeerHost {
             );
         };
         // A word of a host, or a message the user wrote (`tmrw queue`), is not a session's.
-        let verdict = if message.is_notice() || message.sender().is_empty() {
-            Verdict::Deliver
-        } else if hosted.desk.trusts(&to.0, message.sender()) {
+        let verdict = if message.is_notice()
+            || message.sender().is_empty()
+            || hosted.desk.trusts(&to.0, message.sender())
+        {
             Verdict::Deliver
         } else {
             Hosted::policy(&card).judge(message.mode(), card.permission_mode())

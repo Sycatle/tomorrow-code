@@ -1050,7 +1050,8 @@ impl MemoryFiles {
             let transcripts = self.auto.as_deref()?.parent()?.to_owned();
             return Some(dream.prompt(&transcripts));
         }
-        (turn % tmrw_context::EXTRACT_EVERY == 0).then(|| dream.extraction_prompt())
+        turn.is_multiple_of(tmrw_context::EXTRACT_EVERY)
+            .then(|| dream.extraction_prompt())
     }
 
     /// Writes `autoMemoryEnabled` in the user's `settings.json`.

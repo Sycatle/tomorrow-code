@@ -70,7 +70,7 @@ impl ClientPrompt {
         if !self.text.is_empty() {
             self.text.push('\n');
         }
-        self.text.push_str(&bounded(text));
+        self.text.push_str(bounded(text));
     }
 }
 

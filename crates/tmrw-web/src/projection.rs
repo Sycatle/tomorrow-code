@@ -463,12 +463,12 @@ impl SessionProjection {
         self.streaming_text = None;
         self.turn_cost += usage.cost_usd(&self.identity.model).unwrap_or(0.0);
         let window = self.context.total_k as u64 * 1000;
-        if window > 0 {
-            self.context_pct = (usage.context_tokens() * 100 / window).min(100) as u8;
+        if let Some(pct) = (usage.context_tokens() * 100).checked_div(window) {
+            self.context_pct = pct.min(100) as u8;
         }
         let total = usage.context_tokens();
-        if total > 0 {
-            self.cache_pct = (usage.cache_read_input_tokens * 100 / total) as u8;
+        if let Some(pct) = (usage.cache_read_input_tokens * 100).checked_div(total) {
+            self.cache_pct = pct as u8;
         }
         out.push(DetailChange::HeadSet { head: self.head() });
     }
@@ -669,13 +669,13 @@ impl SessionProjection {
                 .collect(),
             }],
         };
-        if report.window > 0 {
-            self.context_pct = (used * 100 / report.window).min(100) as u8;
+        if let Some(pct) = (used * 100).checked_div(report.window) {
+            self.context_pct = pct.min(100) as u8;
         }
         let cache = &report.cache;
         let total = cache.read + cache.written + cache.input;
-        if total > 0 {
-            self.cache_pct = (cache.read * 100 / total) as u8;
+        if let Some(pct) = (cache.read * 100).checked_div(total) {
+            self.cache_pct = pct as u8;
         }
         out.push(DetailChange::ContextSet {
             context: self.context.clone(),

@@ -216,8 +216,7 @@ fn result_text(stream: &str) -> String {
     stream
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter(|event| event["type"] == "result")
-        .last()
+        .rfind(|event| event["type"] == "result")
         .and_then(|event| event["result"].as_str().map(str::to_owned))
         .unwrap_or_default()
 }

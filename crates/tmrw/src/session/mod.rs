@@ -304,9 +304,9 @@ impl Harness {
             .map_or_else(|| tmrw_provider::route(&model), |chosen| chosen.name());
         let permissions = Permissions::new(
             options.mode(),
-            &options.allowed_tools(),
-            &options.disallowed_tools(),
-            &options.add_dir(),
+            options.allowed_tools(),
+            options.disallowed_tools(),
+            options.add_dir(),
             &env,
             options.layers(),
             audience,
@@ -1358,12 +1358,15 @@ impl Harness {
     }
 }
 
+/// The resources of the `@` menu as listed, and when the next listing may start.
+type Listed = (Vec<(String, String)>, Option<std::time::Instant>);
+
 /// `/mcp` on the screen: the servers answer in a task, and the answer comes back as a notice.
 struct ScreenMcp {
     control: tmrw_mcp::Control,
     updates: mpsc::UnboundedSender<Update>,
     /// The resources of the `@` menu as last listed, and when the next listing may start.
-    resources: Arc<std::sync::Mutex<(Vec<(String, String)>, Option<std::time::Instant>)>>,
+    resources: Arc<std::sync::Mutex<Listed>>,
 }
 
 /// How long the `@` menu shows the resources it has before it lists them again.

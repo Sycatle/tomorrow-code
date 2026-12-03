@@ -346,7 +346,7 @@ pub enum Entry {
         /// The summary, kept only with `showThinkingSummaries`.
         text: String,
     },
-    Tool(ToolCall),
+    Tool(Box<ToolCall>),
     Notice {
         level: Level,
         text: String,
@@ -383,7 +383,7 @@ pub enum Entry {
     },
     /// The findings of a code review, most severe first, as deep as Enter in Ctrl+O opened them.
     Findings {
-        findings: Findings,
+        findings: Box<Findings>,
         zoom: FindingsZoom,
     },
 }
@@ -940,7 +940,7 @@ impl Conversation {
                 if let Activity::Delegating { agent, .. } = &call.activity {
                     call.color = self.agent_color(agent);
                 }
-                self.push(Entry::Tool(call));
+                self.push(Entry::Tool(Box::new(call)));
             }
             Event::ToolResult {
                 id,
@@ -1168,7 +1168,7 @@ impl Conversation {
             }
             Event::HookWarning { message, .. } => self.notice(Level::Warning, message.clone()),
             Event::Findings { findings, .. } => self.push(Entry::Findings {
-                findings: findings.clone(),
+                findings: Box::new(findings.clone()),
                 zoom: FindingsZoom::Lines,
             }),
             Event::Stagnation { stuck, .. } => self.notice(
@@ -1274,12 +1274,12 @@ impl Conversation {
                     });
                 }
                 ContentBlock::ToolUse { id, name, input } if with_tool_calls => {
-                    self.push(Entry::Tool(ToolCall::new(id, name, input)));
+                    self.push(Entry::Tool(Box::new(ToolCall::new(id, name, input))));
                 }
                 ContentBlock::ServerToolUse { id, name, input } => {
                     let mut call = ToolCall::new(id, name, input);
                     call.state = ToolState::Done("run by the API".into());
-                    self.push(Entry::Tool(call));
+                    self.push(Entry::Tool(Box::new(call)));
                 }
                 _ => {}
             }
@@ -1371,7 +1371,7 @@ impl Conversation {
     /// The call `id`, the last one that has it.
     pub(crate) fn call(&self, id: &str) -> Option<&ToolCall> {
         self.entries.iter().rev().find_map(|entry| match entry {
-            Entry::Tool(call) if call.id == id => Some(call),
+            Entry::Tool(call) if call.id == id => Some(&**call),
             _ => None,
         })
     }

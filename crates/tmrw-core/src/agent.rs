@@ -1053,22 +1053,22 @@ async fn run_session(
         let next = match queued.pop_front() {
             Some(next) => next,
             None if !commands_open => return,
-            None => match {
+            None => {
                 session.show_asides();
-                rest(&mut session, &mut commands, &mut working).await
-            } {
-                Err(Reported) => Queued::Reported,
-                Ok(Waited::Woken) => Queued::Woken,
-                Ok(Waited::Command(None)) => return,
-                Ok(Waited::Command(Some(command))) => match command {
-                    Command::Interrupt => continue,
-                    command => match Queued::taking(command, &routes).await {
-                        Ok(Some(next)) => next,
-                        Ok(None) => continue,
-                        Err(Closed) => return,
+                match rest(&mut session, &mut commands, &mut working).await {
+                    Err(Reported) => Queued::Reported,
+                    Ok(Waited::Woken) => Queued::Woken,
+                    Ok(Waited::Command(None)) => return,
+                    Ok(Waited::Command(Some(command))) => match command {
+                        Command::Interrupt => continue,
+                        command => match Queued::taking(command, &routes).await {
+                            Ok(Some(next)) => next,
+                            Ok(None) => continue,
+                            Err(Closed) => return,
+                        },
                     },
-                },
-            },
+                }
+            }
         };
 
         // Dropping a turn cancels what it runs: the model call, the tools, the subagents in the

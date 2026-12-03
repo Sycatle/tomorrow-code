@@ -21,9 +21,9 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 use tmrw::bench::perf::Perf;
 
+use crate::daemon::DaemonFootprint;
 use crate::hot::{Micro, Peak};
 use crate::load::Point;
-use crate::daemon::DaemonFootprint;
 use crate::web::WebFootprint;
 
 /// Spec target: first input of `tmrw -p`, in ms.

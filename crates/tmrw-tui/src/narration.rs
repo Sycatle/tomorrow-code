@@ -448,6 +448,10 @@ pub fn files(lang: Lang, count: usize) -> String {
     }
 }
 
+fn short_id(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -490,8 +494,4 @@ mod tests {
             "Run the tests of tmrw-config"
         );
     }
-}
-
-fn short_id(id: &str) -> &str {
-    id.get(..8).unwrap_or(id)
 }

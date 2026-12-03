@@ -194,12 +194,11 @@ impl Cron {
             }
             let found = zone.to_ambiguous_timestamp(at);
             let skipped = matches!(found.offset(), AmbiguousOffset::Gap { .. });
-            if !skipped || one_shot {
-                if let Ok(found) = found.compatible()
-                    && found > after
-                {
-                    return Some(found);
-                }
+            if (!skipped || one_shot)
+                && let Ok(found) = found.compatible()
+                && found > after
+            {
+                return Some(found);
             }
             at = at.checked_add(jiff::SignedDuration::from_mins(1)).ok()?;
         }

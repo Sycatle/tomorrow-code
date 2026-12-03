@@ -1278,7 +1278,7 @@ async fn the_inbox_keeps_every_version_and_reads_where_each_decision_stands() {
     let page = journal.inbox_pending(0, 2).unwrap();
     assert_eq!(page.entries.len(), 2);
     let rest = journal.inbox_pending(page.next.unwrap(), 2).unwrap();
-    assert_eq!(rest.entries, [budget.clone()]);
+    assert_eq!(rest.entries, std::slice::from_ref(&budget));
 
     let settled = inbox
         .settle(&permission.id, json!("allow"), SettledBy::Person)

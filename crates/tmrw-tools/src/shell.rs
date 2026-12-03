@@ -174,6 +174,9 @@ impl Drop for Listed {
     }
 }
 
+/// Tells the end of an adopted task: its id, label, outcome and output file.
+type Tell = Box<dyn FnOnce(String, String, Result<String, String>, &Path) -> Finished + Send>;
+
 impl Shells {
     /// `dir` receives one `<id>.output` file per command.
     pub fn new(dir: PathBuf) -> Arc<Self> {
@@ -382,7 +385,7 @@ impl Shells {
         label: &str,
         work: BoxFuture<'static, Result<String, String>>,
         stop: Box<dyn FnOnce() + Send>,
-        tell: Box<dyn FnOnce(String, String, Result<String, String>, &Path) -> Finished + Send>,
+        tell: Tell,
     ) -> Result<Started, String> {
         let id = format!("b{}", self.next.fetch_add(1, Ordering::Relaxed));
         let output = self.dir.join(format!("{id}.output"));

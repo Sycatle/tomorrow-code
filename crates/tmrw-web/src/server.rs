@@ -642,7 +642,7 @@ mod tests {
             .await
             .unwrap();
         let mut chunk = [0; 512];
-        stream.read(&mut chunk).await.unwrap();
+        let _ = stream.read(&mut chunk).await.unwrap();
         let revoke = post(
             "/api/commands",
             "localhost",

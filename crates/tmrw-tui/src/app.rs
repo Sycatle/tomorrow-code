@@ -3812,7 +3812,7 @@ impl App {
             Item::new(Picked::NeverMind, "No", ""),
         ];
         self.pick(Picker::new(
-            &format!("Add directory to workspace: {path}"),
+            format!("Add directory to workspace: {path}"),
             items,
         ));
         true
@@ -3870,6 +3870,29 @@ impl std::fmt::Debug for WaitingOn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("WaitingOn")
     }
+}
+
+/// `ultrathink` stands as a word of `text`, as Claude Code reads it: the core raises the turn to
+/// xhigh.
+fn asks_deeper(text: &str) -> bool {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|word| word.eq_ignore_ascii_case("ultrathink"))
+}
+
+/// Opens `path` with the opener of the system (`open` on macOS, `xdg-open` elsewhere), without
+/// waiting for it.
+fn open_with_system(path: &Path) -> std::io::Result<()> {
+    let opener = match cfg!(target_os = "macos") {
+        true => "open",
+        false => "xdg-open",
+    };
+    std::process::Command::new(opener)
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(drop)
 }
 
 #[cfg(test)]
@@ -4946,27 +4969,4 @@ mod tests {
 
         assert_eq!(app.composer().text(), "shot.png is nice");
     }
-}
-
-/// `ultrathink` stands as a word of `text`, as Claude Code reads it: the core raises the turn to
-/// xhigh.
-fn asks_deeper(text: &str) -> bool {
-    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .any(|word| word.eq_ignore_ascii_case("ultrathink"))
-}
-
-/// Opens `path` with the opener of the system (`open` on macOS, `xdg-open` elsewhere), without
-/// waiting for it.
-fn open_with_system(path: &Path) -> std::io::Result<()> {
-    let opener = match cfg!(target_os = "macos") {
-        true => "open",
-        false => "xdg-open",
-    };
-    std::process::Command::new(opener)
-        .arg(path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(drop)
 }

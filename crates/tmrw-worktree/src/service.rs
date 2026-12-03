@@ -248,7 +248,9 @@ impl Worktrees {
     /// The places of the warm pool of the repository at `root`.
     pub async fn slots(&self, root: &Path) -> Vec<Slot> {
         match repository(root).await {
-            Some((root, git_dir)) => pool::slots(&root, &git_dir, self.0.pool.load(Ordering::Relaxed)).await,
+            Some((root, git_dir)) => {
+                pool::slots(&root, &git_dir, self.0.pool.load(Ordering::Relaxed)).await
+            }
             None => Vec::new(),
         }
     }

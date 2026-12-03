@@ -1732,6 +1732,14 @@ fn declined(tool: &str, instruction: Option<&str>) -> Failure {
     Failure::denied(text, Refusal::Person)
 }
 
+/// What a tool did, for the `PostToolUse` hooks: its result, the files a command changed, and
+/// when it started.
+struct Ran<'a> {
+    result: Result<ToolContent, Failure>,
+    edits: Option<&'a BashEditDiff>,
+    started: Instant,
+}
+
 #[cfg(test)]
 impl Permissions {
     /// Permissions without the settings files of the machine running the tests, for the tests
@@ -1855,9 +1863,11 @@ impl Guarded {
         hooks: &CallHooks<'_>,
         name: &str,
         input: Option<Value>,
-        result: Result<ToolContent, Failure>,
-        edits: Option<&BashEditDiff>,
-        started: Instant,
+        Ran {
+            result,
+            edits,
+            started,
+        }: Ran<'_>,
         mut reminders: Vec<String>,
         stop: &mut Option<String>,
     ) -> Result<ToolContent, Failure> {
@@ -2051,9 +2061,11 @@ impl Tool for Guarded {
                 &hooks,
                 &name,
                 kept,
-                result,
-                edits.as_ref(),
-                started,
+                Ran {
+                    result,
+                    edits: edits.as_ref(),
+                    started,
+                },
                 reminders,
                 &mut stop,
             )
@@ -2110,6 +2122,16 @@ impl IgnoredRules {
 
     fn into_warnings(self) -> Vec<String> {
         self.0
+    }
+}
+
+/// What `/permissions` says once a rule is added.
+fn added(rule: &str, key: &str, scope: RuleScope, file: Option<&Path>) -> String {
+    match (scope, file) {
+        (RuleScope::Session, _) | (_, None) => {
+            format!("Added {rule} to the {key} rules of this session")
+        }
+        (_, Some(file)) => format!("Added {rule} to the {key} rules of {}", file.display()),
     }
 }
 
@@ -3214,15 +3236,5 @@ mod tests {
         let expected = [PathBuf::from(CWD), PathBuf::from("/data/shared")];
         assert_eq!(permissions.working_directories(), expected);
         assert_eq!(roots.dirs(), expected);
-    }
-}
-
-/// What `/permissions` says once a rule is added.
-fn added(rule: &str, key: &str, scope: RuleScope, file: Option<&Path>) -> String {
-    match (scope, file) {
-        (RuleScope::Session, _) | (_, None) => {
-            format!("Added {rule} to the {key} rules of this session")
-        }
-        (_, Some(file)) => format!("Added {rule} to the {key} rules of {}", file.display()),
     }
 }

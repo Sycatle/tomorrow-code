@@ -165,7 +165,12 @@ pub struct DaemonStatus {
 impl DaemonStatus {
     /// A client refuses a daemon older than itself: it could not keep the client's sessions.
     pub fn check_version(&self) -> Result<(), String> {
-        if parse(&self.version) < parse(VERSION) {
+        self.check_against(VERSION)
+    }
+
+    /// The check of a client at version `ours`.
+    fn check_against(&self, ours: &str) -> Result<(), String> {
+        if parse(&self.version) < parse(ours) {
             return Err(
                 "the background service that is running is an older version, which can't keep \
                  this session's profile. Run tmrw daemon stop --any, which stops background \
@@ -217,9 +222,10 @@ mod tests {
             origin: Origin::Foreground,
             log: String::new(),
         };
-        assert!(status("0.0.0").check_version().is_err());
+        assert!(status("1.1.9").check_against("1.2.0").is_err());
+        assert!(status("1.2.0").check_against("1.2.0").is_ok());
+        assert!(status("999.0.0").check_against("1.2.0").is_ok());
         assert!(status(VERSION).check_version().is_ok());
-        assert!(status("999.0.0").check_version().is_ok());
     }
 
     #[test]

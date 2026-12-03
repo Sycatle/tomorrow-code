@@ -69,7 +69,9 @@ impl Leaving {
         match (self.exit, attached) {
             (Exit::Stop, _) => None,
             (_, true) => Some(crate::narration::attach_with(self.lang, &self.session)),
-            (Exit::Background, false) => Some(crate::narration::resume_with(self.lang, &self.session)),
+            (Exit::Background, false) => {
+                Some(crate::narration::resume_with(self.lang, &self.session))
+            }
             (Exit::Closed, false) => self
                 .recapped
                 .then(|| crate::narration::resume_with(self.lang, &self.session)),

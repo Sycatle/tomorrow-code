@@ -3,6 +3,7 @@
 //! a `session/prompt` is a turn, whose events go out as `session/update` notifications.
 
 mod prompt;
+mod rpc;
 mod updates;
 
 use std::collections::HashMap;
@@ -10,13 +11,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use agent_client_protocol::v1::ConnectionTo;
-use agent_client_protocol::v1::schema::{
-    AuthenticateRequest, AuthenticateResponse, CancelNotification, InitializeRequest,
-    InitializeResponse, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
-    RequestPermissionRequest, SessionNotification,
-};
-use agent_client_protocol::{Agent, Client, Error, Stdio};
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
 use tmrw_core::{Command, Event};
@@ -27,6 +21,8 @@ use tokio::sync::mpsc;
 use crate::options::RunOptions;
 use crate::session::{Audience, Connection, Ending, Env, Harness, SessionPlan, Started, Startup};
 use prompt::ClientPrompt;
+pub use rpc::Error;
+use rpc::{Connection as Rpc, Incoming, Peer};
 use updates::{Updates, stop_reason};
 
 /// How a session of the core is opened for a client.
@@ -106,7 +102,7 @@ impl State {
         sessions
             .get(id)
             .cloned()
-            .ok_or_else(|| Error::invalid_params().data(format!("unknown session {id}")))
+            .ok_or_else(|| Error::invalid_params(format!("unknown session {id}")))
     }
 
     async fn open(&self, request: &Value) -> Result<Value, Error> {
@@ -114,11 +110,7 @@ impl State {
             .as_str()
             .map(PathBuf::from)
             .unwrap_or_default();
-        let started = self
-            .launch
-            .open(cwd)
-            .await
-            .map_err(|message| Error::internal_error().data(message))?;
+        let started = self.launch.open(cwd).await.map_err(Error::internal)?;
         let Started {
             harness,
             connection: Connection { commands, events },
@@ -140,7 +132,7 @@ impl State {
     }
 
     /// Runs one turn of `live` for the prompt `request`, telling it to the client as it goes.
-    async fn turn(&self, request: &Value, client: &ConnectionTo<Client>) -> Result<Value, Error> {
+    async fn turn(&self, request: &Value, client: &Peer) -> Result<Value, Error> {
         let live = self.session(request["sessionId"].as_str().unwrap_or_default())?;
         let ClientPrompt { text, images } = ClientPrompt::read(&request["prompt"]);
         live.cancelled.store(false, Ordering::SeqCst);
@@ -148,7 +140,7 @@ impl State {
         live.commands
             .send(Command::Prompt { text, images })
             .await
-            .map_err(|_| Error::internal_error().data("the session has ended"))?;
+            .map_err(|_| Error::internal("the session has ended"))?;
         let mut updates = Updates::default();
         while let Some(event) = events.recv().await {
             for update in updates.of(&event) {
@@ -181,7 +173,7 @@ impl State {
                     return Ok(json!({ "stopReason": "end_turn" }));
                 }
                 Event::Error { message, .. } => {
-                    return Err(Error::internal_error().data(message.clone()));
+                    return Err(Error::internal(message.clone()));
                 }
                 Event::PermissionRequest {
                     id, question, call, ..
@@ -202,7 +194,7 @@ impl State {
                 _ => {}
             }
         }
-        Err(Error::internal_error().data("the session has ended"))
+        Err(Error::internal("the session has ended"))
     }
 
     async fn cancel(&self, id: &str) {
@@ -227,16 +219,16 @@ impl State {
     }
 }
 
-fn notify(client: &ConnectionTo<Client>, session: &str, update: Value) -> Result<(), Error> {
-    let notification: SessionNotification =
-        serde_json::from_value(json!({ "sessionId": session, "update": update }))
-            .map_err(Error::into_internal_error)?;
-    client.send_notification(notification)
+fn notify(client: &Peer, session: &str, update: Value) -> Result<(), Error> {
+    client.notify(
+        "session/update",
+        json!({ "sessionId": session, "update": update }),
+    )
 }
 
 /// Asks the client whether the call may run.
 async fn ask(
-    client: &ConnectionTo<Client>,
+    client: &Peer,
     session: &str,
     id: &str,
     call: Option<&str>,
@@ -246,17 +238,17 @@ async fn ask(
         Topic::Call { summary, .. } => format!("{} {summary}", question.tool),
         _ => question.tool.clone(),
     };
-    let request: RequestPermissionRequest = serde_json::from_value(json!({
+    let request = json!({
         "sessionId": session,
         "toolCall": { "toolCallId": call.unwrap_or(id), "title": title },
         "options": [
             { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
             { "optionId": "reject", "name": "Reject", "kind": "reject_once" },
         ],
-    }))
-    .map_err(Error::into_internal_error)?;
-    let response = client.send_request(request).block_task().await?;
-    let outcome = serde_json::to_value(&response).map_err(Error::into_internal_error)?;
+    });
+    let outcome = client
+        .request("session/request_permission", request)
+        .await?;
     Ok(outcome["outcome"]["outcome"] == "selected" && outcome["outcome"]["optionId"] == "allow")
 }
 
@@ -279,14 +271,6 @@ fn initialize() -> Value {
     })
 }
 
-fn response<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Error> {
-    serde_json::from_value(value).map_err(Error::into_internal_error)
-}
-
-fn request_value<T: serde::Serialize>(request: &T) -> Result<Value, Error> {
-    serde_json::to_value(request).map_err(Error::into_internal_error)
-}
-
 /// Serves ACP on stdin and stdout until the client closes them.
 ///
 /// # Errors
@@ -296,61 +280,38 @@ pub async fn serve(launch: Arc<dyn Launch>) -> Result<(), Error> {
         launch,
         sessions: Mutex::new(HashMap::new()),
     });
-    let (for_new, for_prompt, for_cancel) = (state.clone(), state.clone(), state.clone());
-    let served = Agent
-        .v1()
-        .name("tmrw")
-        .on_receive_request(
-            async move |_: InitializeRequest, responder, _cx| {
-                responder.respond(response::<InitializeResponse>(initialize())?)
-            },
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            async move |_: AuthenticateRequest, responder, _cx| {
-                responder.respond(AuthenticateResponse::new())
-            },
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            async move |request: NewSessionRequest, responder, cx| {
-                let state = for_new.clone();
-                cx.spawn(async move {
-                    match state.open(&request_value(&request)?).await {
-                        Ok(session) => responder.respond(response::<NewSessionResponse>(session)?),
-                        Err(error) => responder.respond_with_error(error),
-                    }
-                })
-            },
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            async move |request: PromptRequest, responder, cx| {
-                let state = for_prompt.clone();
-                let client = cx.clone();
+    let mut rpc = Rpc::new(
+        tokio::io::BufReader::new(tokio::io::stdin()),
+        tokio::io::stdout(),
+    );
+    let peer = rpc.peer();
+    while let Some(incoming) = rpc.next().await {
+        match incoming {
+            Incoming::Request { id, method, params } => match method.as_str() {
+                "initialize" => peer.respond(id, Ok(initialize())),
+                "authenticate" => peer.respond(id, Ok(json!({}))),
+                "session/new" => {
+                    let (state, peer) = (state.clone(), peer.clone());
+                    tokio::spawn(async move { peer.respond(id, state.open(&params).await) });
+                }
                 // The turn runs beside the connection, which must go on reading `session/cancel`.
-                cx.spawn(async move {
-                    match state.turn(&request_value(&request)?, &client).await {
-                        Ok(done) => responder.respond(response::<PromptResponse>(done)?),
-                        Err(error) => responder.respond_with_error(error),
-                    }
-                })
+                "session/prompt" => {
+                    let (state, peer) = (state.clone(), peer.clone());
+                    tokio::spawn(async move {
+                        let done = state.turn(&params, &peer).await;
+                        peer.respond(id, done);
+                    });
+                }
+                _ => peer.method_not_found(id, &method),
             },
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_notification(
-            async move |cancel: CancelNotification, _cx| {
-                let session = request_value(&cancel)?["sessionId"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned();
-                for_cancel.cancel(&session).await;
-                Ok(())
-            },
-            agent_client_protocol::on_receive_notification!(),
-        )
-        .connect_to(Stdio::new())
-        .await;
+            Incoming::Notification { method, params } => {
+                if method == "session/cancel" {
+                    let session = params["sessionId"].as_str().unwrap_or_default();
+                    state.cancel(session).await;
+                }
+            }
+        }
+    }
     state.close().await;
-    served
+    Ok(())
 }

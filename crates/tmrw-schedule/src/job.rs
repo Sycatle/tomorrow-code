@@ -251,11 +251,6 @@ impl Job {
         age != i64::MAX && self.recurring && !self.permanent && now - self.created_at >= age
     }
 
-    /// Whether a one-shot came due before `now`, its offset left out.
-    pub(crate) fn missed(&self, now: i64, zone: &TimeZone) -> bool {
-        next(&self.cron, self.created_at, zone, !self.recurring).is_some_and(|at| at < now)
-    }
-
     /// The entry of `.claude/scheduled_tasks.json`.
     pub(crate) fn to_entry(&self) -> Value {
         let mut entry = self.rest.clone();

@@ -94,8 +94,11 @@ pub(crate) struct Picker {
     /// The first row drawn.
     top: usize,
     /// `/model`: the efforts of each model, which ←→ choose among, and the one chosen.
-    efforts: Option<(HashMap<String, Vec<Effort>>, Option<Effort>)>,
+    efforts: Option<(Efforts, Option<Effort>)>,
 }
+
+/// The efforts each model offers, by model.
+type Efforts = HashMap<String, Vec<Effort>>;
 
 impl Picker {
     /// The cursor starts on the current item when there is one.

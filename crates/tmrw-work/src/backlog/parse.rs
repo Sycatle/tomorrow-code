@@ -190,13 +190,11 @@ fn checkbox(line: &str) -> Option<(bool, &str)> {
         .find_map(|bullet| line.strip_prefix(bullet))?;
     let (done, rest) = if let Some(rest) = rest.strip_prefix("[ ]") {
         (false, rest)
-    } else if let Some(rest) = rest
-        .strip_prefix("[x]")
-        .or_else(|| rest.strip_prefix("[X]"))
-    {
-        (true, rest)
     } else {
-        return None;
+        let rest = rest
+            .strip_prefix("[x]")
+            .or_else(|| rest.strip_prefix("[X]"))?;
+        (true, rest)
     };
     (rest.is_empty() || rest.starts_with(' ')).then_some((done, rest))
 }

@@ -218,9 +218,7 @@ impl<'a> Parser<'a> {
         while let Some(c) = chars.next() {
             match c {
                 c if c.is_whitespace() => {}
-                '#' => {
-                    while chars.next_if(|c| *c != '\n').is_some() {}
-                }
+                '#' => while chars.next_if(|c| *c != '\n').is_some() {},
                 '(' => tokens.push(Token::Open),
                 ')' => tokens.push(Token::Close),
                 '[' => tokens.push(Token::LBrack),

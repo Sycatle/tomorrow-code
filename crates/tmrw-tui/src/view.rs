@@ -406,7 +406,7 @@ fn draw_skills(app: &mut App, frame: &mut Frame, area: Rect) {
     ];
     if panel.is_empty() {
         rows.push(dim(
-            &format!("  No skills match \"{}\"", clean(panel.filter())),
+            format!("  No skills match \"{}\"", clean(panel.filter())),
             theme,
         ));
     }
@@ -478,7 +478,7 @@ fn draw_agents(app: &App, frame: &mut Frame, area: Rect) {
                 }
             }
             Drawn::Field(text) => Line::from(vec![Span::raw(PROMPT), Span::raw(clean(&text))]),
-            Drawn::Note(text) => dim(&wrap::truncate(&format!("  {text}"), width), theme),
+            Drawn::Note(text) => dim(wrap::truncate(&format!("  {text}"), width), theme),
         })
         .collect::<Vec<_>>();
     frame.render_widget(Paragraph::new(rows), area);

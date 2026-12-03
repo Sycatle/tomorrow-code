@@ -1656,7 +1656,11 @@ mod tests {
         let written = |deferred: &[&str], marked: bool| {
             let mut specs = vec![spec("Read", false)];
             specs.extend(deferred.iter().map(|name| spec(name, true)));
-            Tools { marked, advisor: true }.write(&specs)
+            Tools {
+                marked,
+                advisor: true,
+            }
+            .write(&specs)
         };
         for marked in [false, true] {
             let none = written(&[], marked);
@@ -1671,8 +1675,16 @@ mod tests {
         let rebuilt = Rebuilt::default();
         let specs = [spec("Read", false)];
         let (long, short) = (
-            Tools { marked: true, advisor: true }.write(&specs),
-            Tools { marked: false, advisor: true }.write(&specs),
+            Tools {
+                marked: true,
+                advisor: true,
+            }
+            .write(&specs),
+            Tools {
+                marked: false,
+                advisor: true,
+            }
+            .write(&specs),
         );
         let system = json!({ "system": [{ "type": "text" }] });
 

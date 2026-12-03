@@ -50,7 +50,7 @@ fn main() {
                 writeln!(
                     table,
                     "    Asset::new({path:?}, {mime:?}, \"\\\"{etag}\\\"\", {immutable}, include_bytes!({blob:?})),",
-                    mime = mime(&path),
+                    mime = mime(path),
                     blob = blob.to_string_lossy(),
                 )
                 .expect("write to a string");

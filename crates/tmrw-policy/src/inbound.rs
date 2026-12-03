@@ -157,7 +157,10 @@ mod tests {
         assert_eq!(policy.judge("default", "default"), Verdict::Hold);
         let managed = json!({"crossSessionInbound": "allow", "dialogExpiry": 30});
         let policy = InboundPolicy::read(&files, Some(&managed));
-        assert_eq!(policy.judge("default", "bypassPermissions"), Verdict::Deliver);
+        assert_eq!(
+            policy.judge("default", "bypassPermissions"),
+            Verdict::Deliver
+        );
         assert_eq!(policy.expiry(), Duration::from_secs(30));
     }
 
@@ -172,7 +175,10 @@ mod tests {
     #[test]
     fn invalid_values_hold_or_refuse() {
         let user = [(Source::User, json!({"dialogExpiry": "soon"}))];
-        assert_eq!(InboundPolicy::read(&user, None).judge("a", "a"), Verdict::Hold);
+        assert_eq!(
+            InboundPolicy::read(&user, None).judge("a", "a"),
+            Verdict::Hold
+        );
         let managed = json!({"crossSessionInbound": "sometimes"});
         assert!(matches!(
             InboundPolicy::read(&[], Some(&managed)).judge("a", "a"),

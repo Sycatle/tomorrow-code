@@ -60,7 +60,7 @@ impl PromptHistory {
         if let Some(dir) = &self.claude_dir {
             found.extend(claude_code(&dir.join("history.jsonl"), cwd));
         }
-        found.sort_by(|a, b| b.0.cmp(&a.0));
+        found.sort_by_key(|found| std::cmp::Reverse(found.0));
         let mut prompts: Vec<PastPrompt> = Vec::new();
         for (_, prompt) in found {
             if prompts.last().is_none_or(|last| last.text != prompt.text) {

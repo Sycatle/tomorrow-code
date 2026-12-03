@@ -1078,7 +1078,10 @@ impl SlashCommand for Background {
 
     fn run(&self, app: &mut App, _args: &str) {
         if std::env::var_os("TMRW_JOB_ID").is_some() {
-            app.notice(Level::Warning, "This session already runs in the background.");
+            app.notice(
+                Level::Warning,
+                "This session already runs in the background.",
+            );
             return;
         }
         app.leave_with(crate::host::Exit::Background);
@@ -1418,7 +1421,10 @@ impl SlashCommand for Fork {
         match host.fork(app.session_id(), args) {
             Ok(id) => {
                 let short = &id[..id.len().min(8)];
-                app.notice(Level::Info, format!("Forked into background session {short}: tmrw attach {short}"));
+                app.notice(
+                    Level::Info,
+                    format!("Forked into background session {short}: tmrw attach {short}"),
+                );
             }
             Err(message) => app.notice(Level::Error, message),
         }

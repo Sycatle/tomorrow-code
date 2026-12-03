@@ -98,7 +98,7 @@ impl TicketSource for BacklogFile {
             .rev()
             .find(|found| found.title() == ticket.title)
             .map(|found| found.reference().clone())
-            .ok_or_else(|| Error::UnknownTicket(ticket.title))
+            .ok_or(Error::UnknownTicket(ticket.title))
     }
 
     async fn set_state(&mut self, ticket: &TicketRef, state: TicketState) -> Result<(), Error> {

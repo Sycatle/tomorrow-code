@@ -359,7 +359,12 @@ impl SubagentRunner for Subagents {
                 )
             })?;
             let child = self.host.reopen(&run, &session.0).await?;
-            Ok(self.started(run, child, Opening::Resumed(history), Routed::default()))
+            Ok(self.started(
+                run,
+                child,
+                Opening::Resumed(Box::new(history)),
+                Routed::default(),
+            ))
         })
     }
 }
@@ -372,7 +377,7 @@ enum Opening {
     Fork(ForkBase),
     /// It goes on with the conversation it had when it ended, from its journal: its task is the
     /// next prompt.
-    Resumed(History),
+    Resumed(Box<History>),
 }
 
 /// What the Router settles for a subagent that names no model or effort: the call, the agent
@@ -657,7 +662,7 @@ impl Subagents {
                     session.record_directive(directive).await;
                 }
                 Opening::Resumed(history) => {
-                    session.adopt(history);
+                    session.adopt(*history);
                     session.record_prompt(prompt, Vec::new()).await;
                 }
                 Opening::Fresh => session.record_prompt(prompt, Vec::new()).await,

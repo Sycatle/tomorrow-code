@@ -695,7 +695,10 @@ impl Config {
             let value = Value::Object(overrides.values().clone());
             layers.insert(
                 0,
-                Layer::Settings(Box::new(Settings::from_value(Path::new("--config"), &value))),
+                Layer::Settings(Box::new(Settings::from_value(
+                    Path::new("--config"),
+                    &value,
+                ))),
             );
         }
         Self {

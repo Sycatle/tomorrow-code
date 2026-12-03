@@ -2280,11 +2280,14 @@ async fn a_hunk_the_person_takes_back_is_told_to_the_model_with_the_next_prompt(
     assert!(told(&requests[1]), "{:?}", sent(&requests[1]));
 }
 
+/// What a forked skill was given and who called it.
+type Forked = (String, String, String, tmrw_tools::Steering, String, u32);
+
 /// Runs the forked skills: records what it was given and who called, asks the person once, and
 /// reports.
 #[derive(Default)]
 struct FakeForker {
-    seen: Mutex<Vec<(String, String, String, tmrw_tools::Steering, String, u32)>>,
+    seen: Mutex<Vec<Forked>>,
 }
 
 impl tmrw_tools::Forker for FakeForker {
