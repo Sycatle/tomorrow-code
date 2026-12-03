@@ -536,6 +536,7 @@ impl Host {
             }),
         );
         let mut only = ToolRegistry::new();
+        only.register(repl.poll());
         only.register(Guarded::new(repl, &self.guard));
         only.set_background(background);
         only

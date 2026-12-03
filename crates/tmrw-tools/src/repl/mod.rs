@@ -5,6 +5,7 @@
 mod shape;
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -108,6 +109,8 @@ struct Inner {
     evals: AtomicU64,
     /// The scripts dispatched that have not ended.
     pending: Arc<AtomicUsize>,
+    /// The label of each script dispatched that has not ended, by number.
+    live: Arc<Mutex<BTreeMap<u64, String>>>,
 }
 
 /// Where a dispatched script goes on: with the background commands, which `TaskStop` stops.
@@ -136,6 +139,7 @@ impl Repl {
                 stop: Mutex::new(StopSignal::new()),
                 evals: AtomicU64::new(0),
                 pending: Arc::new(AtomicUsize::new(0)),
+                live: Arc::default(),
             }),
             lane: None,
         }
@@ -157,6 +161,11 @@ impl Repl {
             open,
         });
         self
+    }
+
+    /// `Poll`: tells which dispatched scripts still run.
+    pub fn poll(&self) -> ReplPoll {
+        ReplPoll(self.inner.live.clone())
     }
 
     /// Esc: stops the running script, which answers with `stoppedBy: "user"`.
@@ -199,9 +208,10 @@ impl Repl {
             };
         }
         let pending = Pending::hold(self.inner.pending.clone());
+        let live = Listing::enter(self.inner.live.clone(), eval, label.clone());
         let late: BoxFuture<'static, Result<String, String>> = Box::pin(async move {
             let (_, children) = work.await;
-            drop(pending);
+            drop((pending, live));
             Ok(children)
         });
         let tell: Tell = Box::new(move |id, label, outcome, output| {
@@ -267,6 +277,76 @@ impl Pending {
 impl Drop for Pending {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A dispatched script in the list `Poll` reads, until it ends or is stopped.
+struct Listing(Arc<Mutex<BTreeMap<u64, String>>>, u64);
+
+impl Listing {
+    fn enter(live: Arc<Mutex<BTreeMap<u64, String>>>, eval: u64, label: String) -> Self {
+        live.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(eval, label);
+        Self(live, eval)
+    }
+}
+
+impl Drop for Listing {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.1);
+    }
+}
+
+/// Reads the state of the scripts `REPL` dispatched: a `repl-status` element, without waiting.
+pub struct ReplPoll(Arc<Mutex<BTreeMap<u64, String>>>);
+
+impl Tool for ReplPoll {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            defer_loading: false,
+            name: "Poll".into(),
+            description: "Reports whether the REPL scripts that were dispatched are still running. \
+                Their output arrives by itself when they end: use this to check, not to wait."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "eval": {
+                        "type": "integer",
+                        "description": "The number N of a `(dispatched #N)` script; omit to list all"
+                    }
+                },
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move {
+            let only = input.get("eval").and_then(Value::as_u64);
+            let live = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let state = |eval: u64, label: &str| {
+                format!(
+                    "<script eval=\"{eval}\" status=\"running\">{}</script>\n",
+                    escape(label)
+                )
+            };
+            let body = match only {
+                Some(eval) => match live.get(&eval) {
+                    Some(label) => state(eval, label),
+                    None => format!(
+                        "<script eval=\"{eval}\" status=\"ended\">Not running: it ended, or never was dispatched.</script>\n"
+                    ),
+                },
+                None if live.is_empty() => "No REPL script is running.\n".to_owned(),
+                None => live.iter().map(|(eval, label)| state(*eval, label)).collect(),
+            };
+            Ok(format!("<repl-status>\n{body}</repl-status>"))
+        })
     }
 }
 

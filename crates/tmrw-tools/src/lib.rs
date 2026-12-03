@@ -102,7 +102,7 @@ pub use plugin::{PluginFolders, PluginParts, PluginVars};
 pub use progress::{PROGRESS, ProgressSink, TAIL_LINES};
 pub use read::Read;
 pub use refusal::Refusal;
-pub use repl::{PART_CHARS as REPL_PART_CHARS, Repl, ReplTools};
+pub use repl::{PART_CHARS as REPL_PART_CHARS, Repl, ReplPoll, ReplTools};
 pub use report_findings::{
     Finding, FindingSeverity, Findings, FixOutcome, ReportFindings, ReviewLevel, Verdict,
 };
