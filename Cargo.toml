@@ -58,6 +58,7 @@ fancy-regex = "0.20.2"
 ratatui = { version = "0.30.0", default-features = false, features = ["crossterm", "underline-color"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 minisign-verify = "0.3.0"
+agent-client-protocol = { version = "5.6.1", default-features = false, features = ["stdio"] }
 rmcp = { version = "3.12.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest", "auth"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 seccompiler = "0.5.0"

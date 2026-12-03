@@ -202,6 +202,7 @@ async fn run() -> ExitCode {
                 &mut io::stderr(),
             ) as u8)
         }
+        Some(Command::Acp) => acp(cli).await,
         Some(Command::Doctor) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
@@ -347,6 +348,32 @@ fn in_tmux(
         Ok(_) => ExitCode::FAILURE,
         Err(error) => {
             eprintln!("Error: cannot run tmux: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `tmrw acp`: the sessions of this process, opened by an ACP client on stdio.
+async fn acp(cli: Cli) -> ExitCode {
+    let options = match RunOptions::from_cli(cli) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("Error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let (env, provider, _) = match wire(&options, None) {
+        Ok(wired) => wired,
+        Err(message) => {
+            eprintln!("Error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let launch = Arc::new(tmrw::acp::agent::Local::new(options, env, provider));
+    match tmrw::acp::agent::serve(launch).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {error}");
             ExitCode::FAILURE
         }
     }

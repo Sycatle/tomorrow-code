@@ -362,6 +362,8 @@ pub enum Command {
     /// Read and write the settings of `tmrw.jsonc`
     #[command(subcommand)]
     Config(ConfigCommand),
+    /// Serve the Agent Client Protocol on stdio, for Zed and the other ACP clients
+    Acp,
     /// Check the machine, the logins and the settings files, and tell what is wrong
     Doctor,
     /// Download a signed release (`stable`, `latest` or a version) and put it in `~/.local/bin`

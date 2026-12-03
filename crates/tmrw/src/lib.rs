@@ -3,6 +3,7 @@
 
 pub mod accounts;
 pub mod apply;
+pub mod acp;
 pub mod audit;
 pub mod bench;
 pub mod cli;
